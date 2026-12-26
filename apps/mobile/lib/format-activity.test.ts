@@ -151,6 +151,8 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
       .toBe("第 1 阶段的 2 个子任务已全部结束，已通知 Jiayuan");
     expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 1, outcome: "none" }), actor))
       .toBe("子任务已结束");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 1, target_type: "agent", target_id: "a1", outcome: "none", reason: "project_access_blocked" }), actor))
+      .toBe("子任务已结束，因无项目访问权限未唤醒 Lambda");
     expect(formatWakeupActivityChip(entry("wakeup_checkin", { wakeup: { id: "w-blk", kind: "event", condition: { type: "blockers_done" } }, note: "ok" }), actor))
       .toBe("当等待的任务结束时");
 
@@ -165,6 +167,10 @@ describe("formatActivity duplicate marks (MUL-7349)", () => {
       .toBe("Waiting tasks ended · woke Lambda");
     expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified" }), actor))
       .toBe("Waiting tasks ended · notified Jiayuan");
+    expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", target_type: "member", target_id: "u1", outcome: "notified", reason: "invocation_not_allowed" }), actor))
+      .toBe("Waiting tasks ended · agent not woken, notified Jiayuan");
+    expect(formatActivity(entry("wakeup_instruction_updated", { rule: "child_done" }), actor))
+      .toBe("changed the wakeup instruction");
     expect(formatActivity(entry("wakeup_triggered", { rule: "blockers_done", outcome: "none" }), actor))
       .toBe("Waiting tasks ended");
     expect(formatActivity(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "agent", target_id: "a1", outcome: "merged" }), actor))

@@ -55,7 +55,7 @@ func createIssueForArchiveTest(t *testing.T, body map[string]any) *httptest.Resp
 		var issue IssueResponse
 		if err := json.Unmarshal(w.Body.Bytes(), &issue); err == nil {
 			t.Cleanup(func() {
-				_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issue.ID)
+				_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issue.ID)
 			})
 		}
 	}
@@ -254,7 +254,7 @@ func TestArchiveProjectPausesAutopilotsAndBlocksResume(t *testing.T) {
 		t.Fatalf("insert autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID)
 	})
 
 	w := archiveProjectForTest(t, testUserID, project.ID)

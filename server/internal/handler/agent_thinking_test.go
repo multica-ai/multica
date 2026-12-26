@@ -835,7 +835,7 @@ func createProviderRuntime(t *testing.T, provider string) string {
 		t.Fatalf("create %s runtime: %v", provider, err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -855,7 +855,7 @@ func createPiProviderRuntime(t *testing.T) string {
 		t.Fatalf("create pi runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -878,7 +878,7 @@ func createCodexProviderRuntime(t *testing.T) string {
 		t.Fatalf("create codex runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }
@@ -902,7 +902,7 @@ func createClaudeProviderRuntime(t *testing.T) string {
 		t.Fatalf("create claude runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, runtimeID)
 	})
 	return runtimeID
 }

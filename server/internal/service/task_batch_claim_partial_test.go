@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -124,8 +125,8 @@ func TestClaimTasksForRuntimes_PartialSuccessOnCandidateQueryFailureAfterReclaim
 	}
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE id = $1`, staleTaskID)
-		pool.Exec(c, `DELETE FROM issue WHERE id = $1`, issueID)
+		pool.Exec(c, testutil.DeleteTaskByID, staleTaskID)
+		pool.Exec(c, testutil.DeleteIssueByID, issueID)
 	})
 
 	ids := []pgtype.UUID{util.MustParseUUID(rt1), util.MustParseUUID(rt2)}

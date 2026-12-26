@@ -615,13 +615,20 @@ var validIssueFields = []string{
 	"labels",
 }
 
+// validIssueListFields are the --fields values `issue list` accepts:
+// validIssueFields without description, which the list does not return
+// (`issue get` does).
+var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), func(f string) bool {
+	return f == "description"
+})
+
 // validIssueDetailFields are the top-level keys `multica issue get --fields`
 // accepts: the issue-list fields plus the detail-only sections GetIssue can
 // populate. `run_outcome` is intentionally absent: only the update response
 // emits it, never GetIssue.
 var validIssueDetailFields = append(append([]string{}, validIssueFields...),
 	"description_revision", "blocking", "reactions", "attachments",
-	"source_context", "autopilot_origin", "pinned_comments",
+	"source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout",
 )
 
 // directionalIssueSortColumns are the sort keys for which --direction is
@@ -728,7 +735,7 @@ func init() {
 	issueListCmd.Flags().Int("offset", 0, "Number of issues to skip (for pagination; while --output json reports has_more, advance it by the number of issues in that same response)")
 	issueListCmd.Flags().String("sort", "", "Sort column: position (default, manual board order), title, created_at, start_date, due_date, priority, or property:<name-or-id> to sort by a custom property (select properties sort by option order)")
 	issueListCmd.Flags().String("direction", "", "Sort direction (asc or desc); requires --sort to be a non-position column or a property sort (position is always ascending)")
-	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter (and skips reading description when omitted), and the CLI still filters client-side for older servers. Omit for the full issue object (default, unchanged). Valid fields: "+strings.Join(validIssueFields, ", "))
+	issueListCmd.Flags().String("fields", "", "JSON output only: comma-separated list of issue fields to include (e.g. id,title,status,priority). The server projects the page when it supports the fields parameter, and the CLI still filters client-side for older servers. Omit for the full issue object, in which description is null: a list does not return descriptions (read one issue's with issue get). Valid fields: "+strings.Join(validIssueListFields, ", "))
 	issueListCmd.Flags().Bool("resolve-properties", false, resolvePropertiesHelp)
 
 	// issue get
@@ -769,7 +776,7 @@ func init() {
 	issueCreateCmd.Flags().Bool("no-start", false, "Suppress starting an agent or squad run for this create write only (does not park the issue or stop later stage/blocker unblocks)")
 	issueCreateCmd.Flags().String("output", "json", "Output format: table or json")
 	issueCreateCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). Each file is uploaded and its markdown reference is appended to the description, which is what makes it render on the issue page. To place it inline instead, reference the same path in the description (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file")
-	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue (can be specified multiple times)")
+	issueCreateCmd.Flags().StringSlice("attachment-id", nil, "Existing attachment UUID(s) to bind to the created issue; one the description does not reference is appended to it (can be specified multiple times)")
 	issueCreateCmd.Flags().StringArray("property", nil, `Set a custom property atomically with creation as "Name=Value" (repeatable, one distinct property per flag). Multi-value properties use comma-separated values; multi_text/multi_url also accept JSON arrays (required for commas in entries or values starting with "["). Property and option/member names are case-insensitive; UUIDs are accepted. Filter-only __none__, >=, <=, and != forms are rejected.`)
 
 	// issue update
@@ -791,8 +798,8 @@ func init() {
 	issueUpdateCmd.Flags().String("parent", "", "Parent issue ID (use --parent \"\" to clear)")
 	issueUpdateCmd.Flags().StringArray("blocked-by", nil, "Add an issue to wait for (repeatable; UUID or identifier)")
 	issueUpdateCmd.Flags().StringArray("remove-blocked-by", nil, "Remove a manual blocker (repeatable; stage waits follow stage/parent)")
-	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see `issue create --stage`")
-	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer `issue reorder` for relative moves")
+	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see issue create --stage")
+	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer issue reorder for relative moves")
 	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
 	issueUpdateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -832,7 +839,7 @@ func init() {
 	issueCommentListCmd.Flags().Int("tail", 0, "Only valid with --thread. Cap reply count to the N most recent replies; the thread root is always included (even with --tail 0). Use --before/--before-id to scroll to older replies.")
 	issueCommentListCmd.Flags().Int("recent", 0, "Return the N most recently active threads. N caps THREADS, not comments: every thread carries its root plus EVERY descendant with no per-thread cap, so on an issue with fewer than N root threads this returns the entire history (minus folded resolved threads). Prefer two bounded reads: scan with --roots-only --summary, then open selected threads with --thread <id> --tail N. Use --before/--before-id from the previous response to scroll to older threads.")
 	issueCommentListCmd.Flags().Bool("roots-only", false, "Only return top-level comments (parent_id is null). Each root also carries reply_count + last_activity_at so you can triage which thread to open.")
-	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, and empty arrays. Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
+	issueCommentListCmd.Flags().Bool("compact", false, "JSON output only: drop response fields that carry no information for a reader — the issue_id echoed from the request path, source_task_id, updated_at when identical to created_at, null-valued fields, empty arrays, and the structured copy of a question card its content already spells out (question_open, question_answered_at, question_answer_comment_id and question_dismissed still report its state). Content and identity fields pass through untouched. Recommended for agent reads; composes with any mode.")
 	issueCommentListCmd.Flags().Bool("summary", false, "Clip each comment's content to a short preview (sets content_truncated) so you can scan a list without pulling full bodies. Composes with any mode.")
 	issueCommentListCmd.Flags().Bool("full", false, "Escape hatch: return every comment in resolved threads verbatim. By default the complete-thread reads (default list, --recent, --thread without --tail) are folded — a resolved thread collapses to its root + conclusion, with the dropped count reported on the root — so you do not pay tokens for settled discussion. Pass --full when you need the folded discussion. No effect on --since/--tail/--roots-only reads, which are never folded.")
 	issueCommentListCmd.Flags().String("before", "", "Cursor (RFC3339Nano timestamp). With --recent: thread cursor (last_activity_at). With --thread + --tail: reply cursor (reply created_at). Read from the X-Multica-Next-Before response header, printed on stderr as \"Next thread cursor\" / \"Next reply cursor\"; must be paired with --before-id.")
@@ -867,7 +874,7 @@ func init() {
 	issueCommentAddCmd.Flags().String("content-file", "", "Read comment content from a UTF-8 file (preserves multi-line content verbatim; use this on Windows when stdin piping mangles non-ASCII bytes). The path must be inside the current working directory unless --allow-external-file is set.")
 	issueCommentAddCmd.Flags().Bool("allow-external-file", false, "Allow --content-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCommentAddCmd.Flags().String("parent", "", "Parent comment ID to reply under. A comment-triggered agent run must reply under its trigger comment, or under the --parent listed for each thread when it answers several; omitting --parent to post a top-level comment is rejected")
-	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a ```html or ```mermaid block in the content instead")
+	issueCommentAddCmd.Flags().StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the content (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting. Non-image files, HTML included, show as file cards that open in the viewer; to render a chart inside the comment, put a fenced html or mermaid code block in the content instead")
 	issueCommentAddCmd.Flags().StringArray("action", nil, "Attach a one-click built-in issue action below the comment (repeatable, up to 3; agent runs only). Formats: status=<key>, duplicate=<issue-id>, assign=<name|id|none>, priority=<urgent|high|medium|low|none>, resolve")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
@@ -936,6 +943,12 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 	offset, _ := cmd.Flags().GetInt("offset")
 	if offset < 0 {
 		return fmt.Errorf("--offset must be zero or greater")
+	}
+	// Also before any request: the filters below resolve names over the API,
+	// and a failure there would hide what is wrong with --fields.
+	fields, err := parseIssueListFieldsFlag(cmd)
+	if err != nil {
+		return err
 	}
 
 	params := url.Values{}
@@ -1055,10 +1068,6 @@ func runIssueList(cmd *cobra.Command, _ []string) error {
 		params.Set("direction", d)
 	}
 
-	fields, err := parseIssueFieldsFlag(cmd)
-	if err != nil {
-		return err
-	}
 	if len(fields) > 0 {
 		// Ask the server to project the page as well: the client-side filter
 		// below still runs for older servers, but on a current server the
@@ -1799,7 +1808,7 @@ func appendAttachmentReferences(description string, attachments []cli.Attachment
 		if descriptionReferencesAttachment(description, att) {
 			continue
 		}
-		snippets = append(snippets, attachmentMarkdown(filepath.Base(att.Filename), att.ContentType, att.MarkdownURL))
+		snippets = append(snippets, attachmentMarkdown(filepath.Base(att.Filename), att.ContentType, attachmentBodyURL(att)))
 	}
 	if len(snippets) == 0 {
 		return description
@@ -1812,21 +1821,35 @@ func appendAttachmentReferences(description string, attachments []cli.Attachment
 }
 
 // descriptionReferencesAttachment reports whether a description body already
-// points at this attachment. It matches the durable `markdown_url` and the
-// `/api/attachments/<id>` path it is built from rather than the raw storage
-// `url`, which bodies never carry — the same rule the web composers use
-// (`contentReferencesAttachment`).
+// points at this attachment, by the rule the server uses to decide which files
+// are on an issue.
 func descriptionReferencesAttachment(description string, att cli.AttachmentResponse) bool {
-	if description == "" {
-		return false
+	return util.ContentReferencesAttachment(description, att.ID, att.MarkdownURL, att.URL)
+}
+
+// loadUnreferencedAttachments fetches the existing attachments a new issue's
+// description does not reference by id, so their references can be appended. An
+// attachment the server does not have (deleted, or not visible to the caller)
+// is skipped with a warning: a quick-create run gets its ids from the
+// environment and could never get past an error here.
+func loadUnreferencedAttachments(ctx context.Context, client *cli.APIClient, description string, ids []string) ([]cli.AttachmentResponse, error) {
+	var out []cli.AttachmentResponse
+	for _, id := range ids {
+		if util.ContentReferencesAttachment(description, id) {
+			continue
+		}
+		var att cli.AttachmentResponse
+		if err := client.GetJSON(ctx, "/api/attachments/"+url.PathEscape(id), &att); err != nil {
+			var httpErr *cli.HTTPError
+			if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+				fmt.Fprintf(os.Stderr, "Attachment %s was not found; the issue is created without it.\n", id)
+				continue
+			}
+			return nil, fmt.Errorf("load attachment %s (no issue created): %w", id, err)
+		}
+		out = append(out, att)
 	}
-	if att.MarkdownURL != "" && strings.Contains(description, att.MarkdownURL) {
-		return true
-	}
-	if att.ID != "" && strings.Contains(description, "/api/attachments/"+att.ID) {
-		return true
-	}
-	return false
+	return out, nil
 }
 
 func appendUniqueStrings(dst []string, values ...string) []string {
@@ -2041,6 +2064,12 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	// Loaded before the uploads so a failure leaves nothing uploaded.
+	referenced, err := loadUnreferencedAttachments(ctx, client, desc, attachmentIDs)
+	if err != nil {
+		return err
+	}
+
 	// Upload BEFORE creating the issue, and append each file's markdown to the
 	// description. A file is visible on an issue only when the description
 	// references it — every other writer honors that (the web create dialog and
@@ -2061,8 +2090,9 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
 	}
 	desc = applyAttachmentLinks(os.Stderr, desc, "issue description", pending, uploaded)
-	desc = appendAttachmentReferences(desc, uploaded)
-	if hasDesc || len(uploaded) > 0 {
+	referenced = append(referenced, uploaded...)
+	desc = appendAttachmentReferences(desc, referenced)
+	if hasDesc || len(referenced) > 0 {
 		body["description"] = desc
 	}
 	if len(attachmentIDs) > 0 {
@@ -3058,6 +3088,13 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 	if summary {
 		params.Set("summary", "true")
 	}
+	// compactComments cannot tell an open question card from an ordinary
+	// comment once the card is gone, so the server leaves it out and says which
+	// state the question is in.
+	compact, _ := cmd.Flags().GetBool("compact")
+	if compact {
+		params.Set("compact", "true")
+	}
 	// Resolve-aware folding is the default on the complete-thread reads (default
 	// list, --recent, --thread without --tail): a resolved thread collapses to
 	// root + conclusion so an agent does not pay tokens for settled discussion.
@@ -3112,7 +3149,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
-		if compact, _ := cmd.Flags().GetBool("compact"); compact {
+		if compact {
 			compactComments(comments)
 		}
 		return cli.PrintJSON(os.Stdout, comments)
@@ -3229,19 +3266,10 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
 		}
 	}
-	var attachmentIDs []string
-	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
-	for _, att := range pending {
-		// Comment attachments are linked by the comment request; upload them unbound first.
-		result, uploadErr := client.UploadIssueAttachment(ctx, att.data, att.path, "")
-		if uploadErr != nil {
-			return fmt.Errorf("upload attachment %s: %w", att.path, uploadErr)
-		}
-		attachmentIDs = append(attachmentIDs, result.ID)
-		uploaded = append(uploaded, result)
-		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
+	content, attachmentIDs, err := uploadCommentAttachments(ctx, client, content, "comment body", pending)
+	if err != nil {
+		return err
 	}
-	content = applyAttachmentLinks(os.Stderr, content, "comment body", pending, uploaded)
 
 	body := map[string]any{"content": content}
 	if len(steerTargets) > 0 {
@@ -3283,6 +3311,25 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("add comment: %w", err)
 	}
 	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, respHeaders.Get("Idempotent-Replayed") == "true")
+}
+
+// uploadCommentAttachments uploads the files a new comment carries and points
+// the links in body that name them at the uploads. It returns the rewritten
+// body and the ids for the comment request, which is what links the files:
+// they are uploaded unbound.
+func uploadCommentAttachments(ctx context.Context, client *cli.APIClient, body, field string, pending []pendingAttachment) (string, []string, error) {
+	var ids []string
+	uploaded := make([]cli.AttachmentResponse, 0, len(pending))
+	for _, att := range pending {
+		result, err := client.UploadIssueAttachment(ctx, att.data, att.path, "")
+		if err != nil {
+			return "", nil, fmt.Errorf("upload attachment %s: %w", att.path, err)
+		}
+		ids = append(ids, result.ID)
+		uploaded = append(uploaded, result)
+		fmt.Fprintf(os.Stderr, "Uploaded %s\n", att.path)
+	}
+	return applyAttachmentLinks(os.Stderr, body, field, pending, uploaded), ids, nil
 }
 
 func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets []steerTarget, result map[string]any, replayed bool) error {
@@ -3345,6 +3392,21 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 	return "The comment may have been posted. " + rerun + " is safe: the server returns the comment already posted instead of posting it twice (servers that do not support Idempotency-Key ignore it)."
 }
 
+// attachmentKeyInput is how an attached file counts toward an idempotency key.
+type attachmentKeyInput struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func attachmentKeyInputs(attachments []pendingAttachment) []attachmentKeyInput {
+	files := make([]attachmentKeyInput, 0, len(attachments))
+	for _, att := range attachments {
+		sum := sha256.Sum256(att.data)
+		files = append(files, attachmentKeyInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
+	}
+	return files
+}
+
 // deriveCommentIdempotencyKey names one logical comment inside one agent run.
 // An agent whose comment add timed out typically reruns the same command; the
 // same run, target and input produce the same key, so the server returns the
@@ -3355,15 +3417,6 @@ func commentAddRerunSafeHint(cmd *cobra.Command) string {
 // uploads, so the request body itself differs between attempts. Attachments
 // count by content, so a rerun with an edited file is a different comment.
 func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, steer []string, steerActive bool, attachments []pendingAttachment, replyActions ...[]replyaction.Action) string {
-	type attachmentInput struct {
-		Path   string `json:"path"`
-		SHA256 string `json:"sha256"`
-	}
-	files := make([]attachmentInput, 0, len(attachments))
-	for _, att := range attachments {
-		sum := sha256.Sum256(att.data)
-		files = append(files, attachmentInput{Path: att.path, SHA256: hex.EncodeToString(sum[:])})
-	}
 	steerSorted := append([]string(nil), steer...)
 	sort.Strings(steerSorted)
 	var actions []replyaction.Action
@@ -3380,9 +3433,9 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 		Content      string               `json:"content"`
 		Steer        []string             `json:"steer"`
 		SteerActive  bool                 `json:"steer_active"`
-		Attachments  []attachmentInput    `json:"attachments"`
+		Attachments  []attachmentKeyInput `json:"attachments"`
 		ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
-	}{taskID, issueID, parentID, content, steerSorted, steerActive, files, actions})
+	}{taskID, issueID, parentID, content, steerSorted, steerActive, attachmentKeyInputs(attachments), actions})
 	sum := sha256.Sum256(payload)
 	return "cli-task-v1:" + hex.EncodeToString(sum[:])
 }
@@ -4413,9 +4466,9 @@ func formatAssignee(issue map[string]any, actors actorDisplayLookup) string {
 	return actors.actor(aType, aID)
 }
 
-// parseIssueFieldsFlag validates --fields against validIssueFields; nil
-// means the flag was not given.
-func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
+// parseIssueFieldsFlag validates --fields against valid, the fields the
+// command's endpoint returns; nil means the flag was not given.
+func parseIssueFieldsFlag(cmd *cobra.Command, valid []string) ([]string, error) {
 	v, _ := cmd.Flags().GetString("fields")
 	if v == "" {
 		return nil, nil
@@ -4423,12 +4476,25 @@ func parseIssueFieldsFlag(cmd *cobra.Command) ([]string, error) {
 	var fields []string
 	for _, f := range strings.Split(v, ",") {
 		f = strings.TrimSpace(f)
-		if !slices.Contains(validIssueFields, f) {
-			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(validIssueFields, ", "))
+		if !slices.Contains(valid, f) {
+			return nil, fmt.Errorf("invalid --fields value %q; valid values: %s", f, strings.Join(valid, ", "))
 		}
 		fields = append(fields, f)
 	}
 	return fields, nil
+}
+
+// parseIssueListFieldsFlag validates --fields for `issue list`. description
+// is a real issue field that only the list does not return, so it is refused
+// with a pointer to `issue get` rather than as an unknown value.
+func parseIssueListFieldsFlag(cmd *cobra.Command) ([]string, error) {
+	v, _ := cmd.Flags().GetString("fields")
+	for _, f := range strings.Split(v, ",") {
+		if strings.TrimSpace(f) == "description" {
+			return nil, fmt.Errorf("--fields cannot include description: issue list does not return it; read one issue's with `multica issue get <id> --fields description`")
+		}
+	}
+	return parseIssueFieldsFlag(cmd, validIssueListFields)
 }
 
 // checkResolvePropertiesFields rejects --resolve-properties combined with a

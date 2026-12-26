@@ -80,7 +80,7 @@
     "copy_link": "Copy project link"
   },
   "agent": {
-    "chat": "Chat with {{name}}",
+    "chat": "New chat with {{name}}",
     "assign_issue": "Assign an issue to {{name}}...",
     "new_issue": "New issue for {{name}}",
     "pin_in_chat": "Pin in chat",
@@ -148,7 +148,7 @@
   },
   "best": {
     "assign": "Assign {{subject}} to {{name}}",
-    "chat": "Chat with {{name}}",
+    "chat": "New chat with {{name}}",
     "new_issue_in": "New issue in {{name}}"
   },
   "types": {

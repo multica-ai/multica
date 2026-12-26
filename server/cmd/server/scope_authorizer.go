@@ -77,7 +77,7 @@ func (a *dbScopeAuthorizer) AuthorizeScope(ctx context.Context, userID, workspac
 			if err != nil {
 				return scopeLookupErr(err)
 			}
-			if sess.WorkspaceID != wsUUID {
+			if sess.IsProjectChannel || sess.WorkspaceID != wsUUID {
 				return false, nil
 			}
 			uidUUID, err := util.ParseUUID(userID)
@@ -92,7 +92,7 @@ func (a *dbScopeAuthorizer) AuthorizeScope(ctx context.Context, userID, workspac
 		if err != nil {
 			return scopeLookupErr(err)
 		}
-		if sess.WorkspaceID != wsUUID {
+		if sess.IsProjectChannel || sess.WorkspaceID != wsUUID {
 			return false, nil
 		}
 		// Chat sessions are private to their creator (see handler/chat.go:

@@ -290,8 +290,8 @@ func frontendTypeMismatches(frontend []string) []string {
 
 // TestMutedSquadHandoff pins that squad_handoffs defaults to muted (MUL-10815):
 // marked intermediate handoff comments and delegated-recovery failures are
-// dropped unless the member explicitly opted into "all", while settled result
-// rows reach default/muted members and are dropped for opt-in "all" members.
+// dropped unless the member explicitly opted into "all". Settled result rows
+// reach everyone (MUL-12028).
 func TestMutedSquadHandoff(t *testing.T) {
 	marked := []byte(`{"comment_id":"c","squad_handoff":"true"}`)
 	markedFailed := []byte(`{"task_id":"t","squad_handoff":"true"}`)
@@ -318,7 +318,7 @@ func TestMutedSquadHandoff(t *testing.T) {
 		{"unreadable details are delivered", muted, "new_comment", []byte(`not json`), false},
 		{"muted keeps a settled result", muted, "new_comment", result, false},
 		{"default keeps a settled result", map[string]string{}, "new_comment", result, false},
-		{"explicit all drops a settled result", all, "new_comment", result, true},
+		{"explicit all keeps a settled result", all, "new_comment", result, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

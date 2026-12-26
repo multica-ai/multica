@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   listChatWakeups: vi.fn(),
   listChatMessagesPage: vi.fn(),
   cancelTaskById: vi.fn(),
+  compactProjectChat: vi.fn(),
   messageListProps: { last: null as Record<string, unknown> | null },
   imageReplyAgent: { last: null as string | null },
   editorProps: {
@@ -49,6 +50,13 @@ vi.mock("@multica/core/paths", () => ({
 }));
 vi.mock("@multica/core/platform", () => ({ getCurrentWsId: () => "ws-1" }));
 vi.mock("@multica/core/api", () => ({
+  ApiError: class ApiError extends Error {
+    code?: string;
+    constructor(message: string, code?: string) {
+      super(message);
+      this.code = code;
+    }
+  },
   api: {
     getIssue: mocks.getIssue,
     sendChatMessage: (...args: unknown[]) => mocks.sendChatMessage(...args),
@@ -58,6 +66,7 @@ vi.mock("@multica/core/api", () => ({
     listChatWakeups: (...args: unknown[]) => mocks.listChatWakeups(...args),
     listChatMessagesPage: (...args: unknown[]) => mocks.listChatMessagesPage(...args),
     cancelTaskById: (...args: unknown[]) => mocks.cancelTaskById(...args),
+    compactProjectChat: (...args: unknown[]) => mocks.compactProjectChat(...args),
   },
   dispatchReasonCode: () => undefined,
 }));
@@ -112,10 +121,6 @@ vi.mock("../../navigation", () => ({
 }));
 vi.mock("../../common/use-app-foreground", () => ({
   useAppForeground: () => true,
-}));
-vi.mock("../../layout/page-header", () => ({
-  CollapsedNavTrigger: () => <button type="button" data-testid="mock-collapsed-nav-trigger" />,
-  usePageHeaderTitleBar: () => ({ className: "", style: undefined }),
 }));
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="mock-avatar" />,
@@ -178,10 +183,13 @@ vi.mock("../../voice", () => ({
   VoiceStrip: () => null,
 }));
 vi.mock("./project-wakeup-control", () => ({
-  ProjectWakeupControl: () => null,
+  ProjectWakeupControl: () => <div data-testid="wakeup-control" />,
 }));
 vi.mock("./project-workbench-lead-picker", () => ({
   ProjectWorkbenchLeadPicker: () => null,
+  ProjectLeadChooser: ({ onSelect }: { onSelect: (id: string) => void }) => (
+    <button data-testid="lead-chooser" onClick={() => onSelect("agent-c")} />
+  ),
 }));
 vi.mock("./project-icon", () => ({
   ProjectIcon: () => null,
@@ -294,15 +302,16 @@ function makeQueryClient() {
   return qc;
 }
 
-function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true) {
+function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true, onSwapLeadAgent = vi.fn()) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { chat, common, editor, issues, projects } }}>
         <ProjectWorkbenchChat
           visible={visible}
           project={project}
-          sessionId={SESSION_ID}
-          onSwapLeadAgent={vi.fn()}
+          sessionId={project.chat_session_id ?? ""}
+          onSwapLeadAgent={onSwapLeadAgent}
+          onToggleRightPanel={vi.fn()}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -312,6 +321,8 @@ function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, v
 describe("ProjectWorkbenchChat Round 3 regressions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks leaves captured props alone; drop the previous test's.
+    mocks.messageListProps.last = null;
     const chatStore = createChatStore({
       storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     });
@@ -338,6 +349,21 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
         steered: opts?.queue !== true,
       }),
     );
+  });
+
+  it("asks a member without a chat to choose, and does not let them write before", async () => {
+    const onSelect = vi.fn();
+    const project = { ...PROJECT_BASE, lead_agent_id: null, chat_session_id: null };
+    renderWorkbenchChat(makeQueryClient(), project, true, onSelect);
+
+    expect(screen.getByText(/Only you can see this conversation/)).toBeInTheDocument();
+    expect(screen.queryByTestId("wakeup-control")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-chat-starter-0")).not.toBeInTheDocument();
+    expect(mocks.editorProps.last).toMatchObject({ placeholder: "Choose a Lead Agent to start" });
+    expect(screen.getByTestId("workbench-chat-editor").closest("[aria-disabled=true]")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("lead-chooser"));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("agent-c");
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
   });
 
   it("loads recent context only for a visible workbench chat", () => {
@@ -515,6 +541,8 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
       mocks.editorProps.last?.onSubmit?.();
     });
     expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+    // The banner shows before the messages load, and the list only after.
+    expect(await screen.findByTestId("mock-chat-messages")).toBeInTheDocument();
     expect(
       (mocks.messageListProps.last?.queue as Record<string, unknown> | undefined)?.sendNowDisabled,
     ).toBe(true);
@@ -561,11 +589,61 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     ]);
   });
 
-  it("renders CollapsedNavTrigger in the workbench chat header so mobile and collapsed-sidebar users can reopen navigation", () => {
+  it("shows the shortcut in the right sidebar button's tooltip", async () => {
+    renderWorkbenchChat(makeQueryClient());
+    const button = screen.getByTestId("project-workbench-toggle-right-btn");
+    expect(button).toHaveAccessibleName("Toggle right sidebar");
+    act(() => button.focus());
+    const keycap = await screen.findByTitle("Enter");
+    expect(keycap.closest('[data-slot="tooltip-content"]')).toHaveTextContent("Toggle right sidebar");
+  });
+
+  it("MUL-11913: triggers manual Organize context from the header menu and appends the divider notice", async () => {
     const qc = makeQueryClient();
+    mocks.compactProjectChat.mockResolvedValue({
+      compacted: true,
+      already_compact: false,
+      summary_updated: true,
+      notice_message: {
+        id: "notice-compact-1",
+        chat_session_id: SESSION_ID,
+        role: "assistant",
+        content: "Earlier context organized",
+        task_id: null,
+        message_kind: "project_notice",
+        created_at: "2026-12-22T22:00:00Z",
+      },
+    });
+    qc.setQueryData(chatKeys.messages(SESSION_ID), []);
+
     renderWorkbenchChat(qc);
 
-    const header = screen.getByTestId("project-workbench-chat").querySelector("header");
-    expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: projects.page.row_menu }));
+    const action = await screen.findByTestId("project-chat-compact-action");
+    expect(action).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(action);
+
+    await waitFor(() => {
+      expect(mocks.compactProjectChat).toHaveBeenCalledWith("proj-wb-1");
+    });
+    expect(qc.getQueryData<Array<{ id: string }>>(chatKeys.messages(SESSION_ID))?.map((m) => m.id)).toContain(
+      "notice-compact-1",
+    );
+  });
+
+  it("MUL-11913: disables Organize context while a turn is running", async () => {
+    const qc = makeQueryClient();
+    const pending: ChatPendingTask = {
+      task_id: "11111111-1111-4111-8111-111111111111",
+      status: "running",
+    };
+    mocks.getPendingChatTask.mockResolvedValue(pending);
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
+
+    renderWorkbenchChat(qc);
+
+    fireEvent.click(screen.getByRole("button", { name: projects.page.row_menu }));
+    const action = await screen.findByTestId("project-chat-compact-action");
+    expect(action).toHaveAttribute("aria-disabled", "true");
   });
 });

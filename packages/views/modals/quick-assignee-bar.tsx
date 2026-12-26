@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { ChevronDown, X as XIcon } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
@@ -167,45 +168,48 @@ export function QuickAssigneeBar({
   const hasChips = frequentActors.length > 0 || pinnedActor !== null;
   const allActorsLabel = t(($) => $.create_issue.all_assignees_tooltip);
   const clearLabel = t(($) => $.create_issue.clear_assignee_aria);
+  const strip = useRef<HTMLDivElement>(null);
+  const fade = useScrollFade(strip, 16, "horizontal");
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-      <span className="text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
-      {hasChips && (
-        <div
-          role="group"
-          aria-label={t(($) => $.create_issue.frequent_assignees_aria)}
-          className="flex min-w-0 flex-wrap items-center gap-0.5"
-        >
-          {frequentActors.map((a, i) => (
+    <div data-mc="assignee-bar" className="flex min-w-0 items-center gap-2 text-caption">
+      <span className="shrink-0 whitespace-nowrap text-muted-foreground">{t(($) => $.create_issue.assign_to)}</span>
+      <div
+        ref={strip}
+        data-mc="assignee-track"
+        style={fade}
+        role="group"
+        aria-label={t(($) => $.create_issue.frequent_assignees_aria)}
+        className="no-scrollbar flex min-w-0 scroll-px-4 items-center gap-0.5 overflow-x-auto empty:hidden max-sm:flex-1"
+      >
+        {frequentActors.map((a, i) => (
+          <AssigneeChip
+            key={`${a.type}:${a.id}`}
+            actor={a}
+            name={getActorName(a.type, a.id)}
+            selected={sameActor(a, selected)}
+            shortcut={QUICK_SWITCH_SHORTCUTS[i]}
+            clearLabel={clearLabel}
+            onSelect={() => onChange(a.type, a.id)}
+            onClear={() => onChange(undefined, undefined)}
+          />
+        ))}
+        {pinnedActor && (
+          <>
+            {frequentActors.length > 0 && (
+              <span aria-hidden="true" className="mx-1 h-3.5 w-px shrink-0 bg-border" />
+            )}
             <AssigneeChip
-              key={`${a.type}:${a.id}`}
-              actor={a}
-              name={getActorName(a.type, a.id)}
-              selected={sameActor(a, selected)}
-              shortcut={QUICK_SWITCH_SHORTCUTS[i]}
+              actor={pinnedActor}
+              name={getActorName(pinnedActor.type, pinnedActor.id)}
+              selected
               clearLabel={clearLabel}
-              onSelect={() => onChange(a.type, a.id)}
+              onSelect={() => onChange(pinnedActor.type, pinnedActor.id)}
               onClear={() => onChange(undefined, undefined)}
             />
-          ))}
-          {pinnedActor && (
-            <>
-              {frequentActors.length > 0 && (
-                <span aria-hidden="true" className="mx-1 h-3.5 w-px bg-border" />
-              )}
-              <AssigneeChip
-                actor={pinnedActor}
-                name={getActorName(pinnedActor.type, pinnedActor.id)}
-                selected
-                clearLabel={clearLabel}
-                onSelect={() => onChange(pinnedActor.type, pinnedActor.id)}
-                onClear={() => onChange(undefined, undefined)}
-              />
-            </>
-          )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
       <AssigneePicker
         assigneeType={assigneeType ?? null}
         assigneeId={assigneeId ?? null}
@@ -220,7 +224,7 @@ export function QuickAssigneeBar({
             type="button"
             aria-label={hasChips ? allActorsLabel : undefined}
             className={cn(
-              "flex h-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-accent-foreground transition-colors cursor-pointer",
+              "flex h-6 shrink-0 max-sm:h-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground data-popup-open:bg-accent data-popup-open:text-accent-foreground transition-colors cursor-pointer",
               hasChips ? "w-6" : "px-1.5",
             )}
           />
@@ -254,12 +258,21 @@ function AssigneeChip({
   onSelect: () => void;
   onClear: () => void;
 }) {
+  const chip = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    // Reveal the whole selection, including its clear button, after a picker or shortcut change.
+    if (selected) chip.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [selected, actor.type, actor.id, name]);
+
   return (
     <span
+      ref={chip}
+      data-mc="assignee-chip"
+      data-selected={selected}
       className={cn(
-        "inline-flex h-6 min-w-0 max-w-40 items-center rounded-md transition-colors",
+        "inline-flex h-6 max-sm:h-8 shrink-0 max-w-40 items-center rounded-md transition-colors",
         selected
-          ? "bg-surface-selected font-medium text-surface-selected-foreground"
+          ? "bg-surface-selected text-surface-selected-foreground"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
       )}
     >
@@ -273,7 +286,8 @@ function AssigneeChip({
           onClick={onSelect}
           className={cn(
             "inline-flex h-full min-w-0 items-center gap-1.5 pl-1 cursor-pointer",
-            selected ? "pr-1" : "pr-2",
+            // Reserve the clear button slot so selecting a chip never moves its neighbors.
+            selected ? "pr-1" : "pr-6",
           )}
         >
           <ActorAvatar

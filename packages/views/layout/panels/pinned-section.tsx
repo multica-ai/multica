@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ProjectReplyMark, useHasProjectReply } from "../../projects/components/project-chat-activity";
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -10,7 +11,7 @@ import {
   closestCenter,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from "@dnd-kit/sortable";
+import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Archive, ChevronRight, Folder, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
@@ -41,7 +42,9 @@ import {
   panelRowAnchor,
   panelRowStateClass,
 } from "../panel-nav";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 import { useDragClickGuard } from "../use-drag-click-guard";
+import { useSortableRow } from "../use-sortable-list";
 import {
   PinnedSectionSettings,
   SECTION_SETTINGS_REVEAL_CLASS,
@@ -49,9 +52,7 @@ import {
 } from "./sidebar-settings";
 import {
   ISSUE_ROW_LINK_CLASS,
-  IssueAgentBadge,
-  IssueUnreadDot,
-  IssueWaitingBadge,
+  IssueRowSignals,
   PrivateProjectLock,
   SIDEBAR_SHIMMER_CLASS,
   SidebarIssueStatus,
@@ -80,7 +81,7 @@ export function usePanelPins(
   currentIssueId: string | null,
 ) {
   const p = useWorkspacePaths();
-  const { data: allPins = EMPTY_PINS } = useQuery({
+  const { data: allPins = EMPTY_PINS, isLoading } = useQuery({
     ...pinListOptions(wsId ?? "", userId ?? ""),
     enabled: !!wsId && !!userId,
   });
@@ -97,12 +98,10 @@ export function usePanelPins(
   const [localPinnedWsId, setLocalPinnedWsId] = useState<string | null>(wsId ?? null);
   const [expandedWsId, setExpandedWsId] = useState<string | null>(null);
   const isDraggingRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isDraggingRef.current) setLocalPinned(pinnedItems);
-  }, [pinnedItems]);
-  useEffect(() => {
     setLocalPinnedWsId(wsId ?? null);
-  }, [wsId]);
+  }, [pinnedItems, wsId]);
 
   const visible = localPinnedWsId === (wsId ?? null) ? localPinned : EMPTY_PINS;
   const expanded = expandedWsId === (wsId ?? null);
@@ -117,11 +116,13 @@ export function usePanelPins(
   const isActivePinnedRoute = !pinnedCollapsed && displayed.some(isPinActive);
 
   return {
+    isLoading,
     visible,
     displayed,
     expanded,
     limit,
     isActivePinnedRoute,
+    pinnedCollapsed,
     isPinActive,
     setExpanded: (next: boolean) => setExpandedWsId(next ? wsId ?? null : null),
     setLocalPinned,
@@ -208,7 +209,11 @@ export function PinnedSection({
           <button
             type="button"
             aria-expanded={expanded}
-            className={cn(PANEL_ROW_CLASS, panelRowStateClass(false), "pl-[2.375rem] text-caption")}
+            className={cn(
+              PANEL_ROW_CLASS,
+              panelRowStateClass(false),
+              v1 ? "min-h-[26px] py-0 pr-2 pl-8 text-caption" : "pl-[2.375rem] text-caption",
+            )}
             onClick={() => setExpanded(!expanded)}
           >
             {expanded
@@ -227,7 +232,7 @@ export function PinnedSection({
         aria-labelledby={headingId}
         className="group/section mt-5 shrink-0"
       >
-        <div className="mb-0.5 flex items-center justify-between pr-0.5 pl-2">
+        <div className="mb-0.5 flex h-5 items-center justify-between pr-0.5 pl-2">
           <h3 id={headingId} className="flex min-w-0 items-center">
             <button
               type="button"
@@ -302,7 +307,7 @@ function SortablePinItem({
   v1?: boolean;
 }) {
   const { t } = useT("layout");
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pin.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortableRow(pin.id);
 
   const row = (
     <div
@@ -324,7 +329,7 @@ function SortablePinItem({
         data-issue-id={issue?.id}
         draggable={false}
         aria-current={active ? "page" : undefined}
-        className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5")}
+        className={cn(ISSUE_ROW_LINK_CLASS, "gap-2")}
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <ShimmerText
@@ -403,9 +408,9 @@ function PinRow({
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
-  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
-  const inFlight = Boolean(agents || waitingWakeup);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
+  const hasReply = useHasProjectReply(isIssue ? "" : pin.item_id);
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -424,9 +429,18 @@ function PinRow({
   }, [isIssue, issueQuery.error, onUnpin, projectQuery.error]);
 
   if (isIssue) {
-    if (issueQuery.isPending) return <PinSkeleton />;
+    if (issueQuery.isPending) return <PinSkeleton v1={v1} />;
     if (issueQuery.isError || !issueQuery.data) return null;
     const issue = issueQuery.data;
+    const statusNode = (
+      <SidebarIssueStatus
+        issue={issue}
+        color={statusCatalog.colorOf(issue.status)}
+        icon={statusCatalog.iconOf(issue.status)}
+        label={statusLabel(issue.status)}
+        className="size-3.5"
+      />
+    );
     return (
       <SortablePinItem
         pin={pin}
@@ -435,32 +449,26 @@ function PinRow({
         label={issue.title}
         active={active}
         running={!!agents?.running}
-        unread={!inFlight && !!unread}
+        unread={!!unread}
         trailing={
-          agents ? (
-            <IssueAgentBadge agents={agents} />
-          ) : waitingWakeup ? (
-            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
-          ) : (
-            unread && <IssueUnreadDot unread={unread} />
+          (agents || waitingWakeup || unread) && (
+            <IssueRowSignals wsId={wsId} agents={agents} waitingWakeup={waitingWakeup} unread={unread} v1={v1} />
           )
         }
         issue={issue}
         v1={v1}
         iconNode={
-          <SidebarIssueStatus
-            issue={issue}
-            color={statusCatalog.colorOf(issue.status)}
-            icon={statusCatalog.iconOf(issue.status)}
-            label={statusLabel(issue.status)}
-            className="size-3.5"
-          />
+          v1 ? (
+            <span className="flex size-4 shrink-0 items-center justify-center">{statusNode}</span>
+          ) : (
+            statusNode
+          )
         }
       />
     );
   }
 
-  if (projectQuery.isPending) return <PinSkeleton />;
+  if (projectQuery.isPending) return <PinSkeleton v1={v1} />;
   if (projectQuery.isError || !projectQuery.data) return null;
   const project = projectQuery.data;
   return (
@@ -473,25 +481,42 @@ function PinRow({
       v1={v1}
       labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
       trailing={
-        project.archived_at ? (
-          <Archive
-            role="img"
-            aria-label={tProjects(($) => $.archive.badge)}
-            className="size-3 shrink-0 text-muted-foreground"
-          />
-        ) : undefined
+        (project.archived_at || hasReply) && (
+          <span className="flex items-center gap-1">
+            {project.archived_at && (
+              <Archive
+                role="img"
+                aria-label={tProjects(($) => $.archive.badge)}
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            )}
+            <ProjectReplyMark projectId={project.id} className={v1 ? V1_UNREAD_DOT_SLOT_CLASS : "size-4"} />
+          </span>
+        )
       }
       iconNode={
-        project.icon ? <ProjectIcon project={project} size="md" /> : <Folder className="size-4 shrink-0" />
+        v1 ? (
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            <ProjectIcon
+              project={project}
+              size="sm"
+              className={cn(active ? "text-foreground" : "text-muted-foreground")}
+            />
+          </span>
+        ) : project.icon ? (
+          <ProjectIcon project={project} size="md" />
+        ) : (
+          <Folder className="size-4 shrink-0" />
+        )
       }
     />
   );
 }
 
-function PinSkeleton() {
+function PinSkeleton({ v1 = false }: { v1?: boolean }) {
   return (
-    <li className="flex h-8 items-center gap-2.5 px-3">
-      <div className="size-3.5 shrink-0 rounded-sm bg-muted" />
+    <li className={cn(PANEL_ROW_CLASS, v1 && "min-h-7 py-0 pl-2")}>
+      <div className={cn("shrink-0 rounded-sm bg-muted", v1 ? "size-4" : "size-3.5")} />
       <div className="h-3 w-24 rounded-xs bg-muted" />
     </li>
   );

@@ -533,6 +533,12 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
+      -- Recheck guest access at delivery, including for workspace-visible projects.
+      AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member pm ON pm.workspace_id = guest_issue.workspace_id AND pm.project_id = guest_issue.project_id
+          WHERE guest_issue.workspace_id = $1 AND guest_issue.id = $6 AND pm.user_id = $3
+      ))
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -789,6 +795,49 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const followUpDismissedQuestion = `-- name: FollowUpDismissedQuestion :many
+UPDATE inbox_item
+SET type = 'question_follow_up', read = read OR recipient_id = $1
+WHERE workspace_id = $2 AND issue_id = $3
+  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_id
+`
+
+type FollowUpDismissedQuestionParams struct {
+	DismissedBy pgtype.UUID `json:"dismissed_by"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   string      `json:"comment_id"`
+}
+
+// Keep each existing reminder's rank and snooze. Only mark the dismisser's
+// reminder read. Leave previously archived or deleted reminders alone.
+func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDismissedQuestionParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, followUpDismissedQuestion,
+		arg.DismissedBy,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var recipient_id pgtype.UUID
+		if err := rows.Scan(&recipient_id); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
@@ -1888,8 +1937,19 @@ func (q *Queries) SnoozeInboxGroup(ctx context.Context, arg SnoozeInboxGroupPara
 }
 
 const unarchiveInboxByIssue = `-- name: UnarchiveInboxByIssue :execrows
-UPDATE inbox_item SET archived = false
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true
+UPDATE inbox_item i SET archived = false
+WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.issue_id = $4 AND i.archived = true
+  AND NOT (
+    i.type = 'agent_question'
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = $1
+        AND c.issue_id = $4
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
 `
 
 type UnarchiveInboxByIssueParams struct {
@@ -1901,7 +1961,10 @@ type UnarchiveInboxByIssueParams struct {
 
 // Issue-level restore, mirroring ArchiveInboxByIssue: archiving one item
 // archives every sibling for the same issue, so unarchiving must bring the
-// whole group back. Leaves `read` untouched for the same reason as above.
+// whole group back, except agent_question rows whose question is already
+// closed (answered, dismissed, or deleted) — reviving those would falsely
+// show "Waiting for your answer" and pin the issue in Needs me.
+// Leaves `read` untouched for the same reason as above.
 func (q *Queries) UnarchiveInboxByIssue(ctx context.Context, arg UnarchiveInboxByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, unarchiveInboxByIssue,
 		arg.WorkspaceID,
@@ -1963,8 +2026,20 @@ func (q *Queries) UnarchiveInboxByIssueTypeAndComment(ctx context.Context, arg U
 }
 
 const unarchiveInboxItem = `-- name: UnarchiveInboxItem :one
-UPDATE inbox_item SET archived = false, returned_at = now()
-WHERE id = $1
+UPDATE inbox_item i SET archived = false, returned_at = now()
+WHERE i.id = $1
+  AND NOT (
+    i.type = 'agent_question'
+    AND i.issue_id IS NOT NULL
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = i.workspace_id
+        AND c.issue_id = i.issue_id
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
 `
 
@@ -1975,6 +2050,11 @@ RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_
 // old notification is not trimmed straight back into the archive. Only the
 // restored row: its issue's older rows, restored by UnarchiveInboxByIssue,
 // keep their rank so a busy issue does not outrank the whole inbox.
+//
+// Shares the closed agent_question guard with UnarchiveInboxByIssue: restoring
+// an answered, dismissed, or deleted question directly would falsely resurrect
+// "Waiting for your answer". Returns pgx.ErrNoRows when skipped so the caller
+// can still restore eligible sibling notifications on the issue.
 func (q *Queries) UnarchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, unarchiveInboxItem, id)
 	var i InboxItem

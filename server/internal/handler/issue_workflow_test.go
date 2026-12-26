@@ -77,7 +77,7 @@ func createWorkflowTestProject(t *testing.T, title string) string {
 		ctx := context.Background()
 		testPool.Exec(ctx, `DELETE FROM issue_workflow WHERE id = (SELECT workflow_id FROM project WHERE id = $1)
 			AND NOT EXISTS (SELECT 1 FROM project p WHERE p.workflow_id = issue_workflow.id AND p.id <> $1)`, projectID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, projectID)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 		testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, projectID)
 	})
 	return projectID

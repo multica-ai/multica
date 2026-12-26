@@ -370,7 +370,7 @@ func TestFailedFirstTurnHandsTheKickoffToAQueuedSuccessor(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
 		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
@@ -458,7 +458,7 @@ func TestReleaseSkipsAnAlreadyStartedSuccessor(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
 		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 

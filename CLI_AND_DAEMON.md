@@ -745,13 +745,15 @@ multica issue list --output json --fields=id,title,status,priority  # narrow the
 multica issue list --output json --resolve-properties  # property names beside the ids
 ```
 
+`issue list` does not return descriptions: each JSON row's `description` is `null`, and `--fields` does not accept it there. Read one issue's description with `multica issue get <id>`.
+
 By default (when `--status` is omitted), `issue list` hides `cancelled` issues and custom statuses in the `closed` category while keeping `done` issues visible. Pass `--include-closed` to include them, or name a status explicitly with `--status` (for example `--status cancelled`).
 
 Table output shows a routable issue `KEY` such as `MUL-123`; copy that key into follow-up commands like `issue get`, `issue comment list`, `issue status`, or `--parent`. Add `--full-id` when you need canonical UUIDs. Available filters: `--status`, `--include-closed`, `--priority`, `--assignee` / `--assignee-id`, `--project`, `--blocked` (only issues waiting for unfinished manual blockers or earlier stages), `--metadata`, `--property`, plus `--limit` and `--offset` for paging. Use `--assignee-id <uuid>` for unambiguous filtering when names overlap.
 
 If the server cannot count the matching issues, the list request fails with `failed to count issues` instead of returning the page length as a fabricated total. Successful response fields are unchanged. This trades availability of a partial page for an explicit failure that callers can retry.
 
-`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, unchanged from before this flag existed. The server projects the page when it supports the `fields` parameter (and skips reading the description column when it is not requested), and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
+`--fields` (JSON output only) whitelists which top-level issue keys come back — pass a comma-separated list such as `--fields=id,title,status,priority`. Omit it for the full issue object, in which `description` is `null`. The server projects the page when it supports the `fields` parameter, and the CLI still filters client-side for older servers. Field names are the real API keys, not table-display labels — assignee is `assignee_type`/`assignee_id` rather than a single `assignee` field. An unknown name is rejected up front with the valid list rather than silently dropped. Has no effect on `--output table`.
 
 Results come back in board order (`position`, ascending) by default. Pass `--sort` to change the column (`position`, `title`, `created_at`, `start_date`, `due_date`, `priority`, or `property:<name-or-id>` for a custom property — select properties order by option order, and issues without the property sort last) and `--direction asc|desc` to flip the order. `position` is always ascending (it is the manual drag order), so `--direction` is rejected when `--sort` is `position` or omitted — use it only with `title`, `created_at`, `start_date`, `due_date`, `priority`, or a `property:` sort.
 
@@ -843,7 +845,7 @@ directory if needed and prints the saved path. **A successful download replaces
 a file of the same name.** The CLI rejects partial HTTP responses, downloads
 over 100 MiB and mismatches with a reported `size_bytes` before writing.
 
-Use `--attachment` on `issue create`, `issue update` or `issue comment add`
+Use `--attachment` on `issue create`, `issue update`, `issue comment add`, or `issue question ask`
 for issue files. `multica attachment upload <path>` attaches a file to a chat reply.
 
 ### Delete Issue
@@ -915,6 +917,10 @@ description or attachment changes. Moving the issue to any other status removes 
 # context windows tight.
 multica issue comment list <issue-id>
 
+# Find question cards still awaiting an answer (question_open: true), including
+# cards posted as replies. --full also covers cards in resolved threads.
+multica issue comment list <issue-id> --full --summary --output json --compact
+
 # Single thread (root + every descendant). Anchor may be the root itself
 # or any reply inside the thread — the server walks up to the root.
 multica issue comment list <issue-id> --thread <comment-id>
@@ -958,7 +964,8 @@ multica issue comment add <issue-id> --parent <comment-id> --content "Thanks!"
 multica issue comment add <issue-id> --content-file result.md --action status=done --action resolve
 
 # Ask for a decision from an agent run triggered by a comment
-multica issue question ask <issue-id> --parent <comment-id> --file questions.json
+multica issue question ask <issue-id> --parent <comment-id> --file questions.json \
+    --content-file proposal.md --attachment ./mockup.png
 
 # Add the comment to an agent's running turn instead of queueing a
 # follow-up run (--steer is repeatable; --steer-active picks every running
@@ -991,8 +998,17 @@ Use a question card when the agent needs an answer to continue.
 
 `multica issue question ask --help` shows the JSON format for a question
 card. In a comment-triggered run, use the triggering comment as `--parent`.
-Keep the file in the working directory. The card is the agent's reply for
-that turn. A person's answer starts the agent's next run.
+Keep the files in the working directory. Use `--content-file` for text above
+the card and repeat `--attachment` for each file. To place the screenshot
+in the proposal, include `![Mockup](./mockup.png)` in `proposal.md` using
+the same path. The card is the agent's reply for that thread. Finish any
+other threads before ending the turn. A person's answer starts the next run.
+
+In `issue comment list` JSON, `--summary` and `--compact` each omit the
+structured `question` and `question_answer` objects. On the original card,
+`question_open: true` means it still needs an answer. A closed card has
+`question_answered_at` and either `question_answer_comment_id` for the
+answer or `question_dismissed: true` if someone closed it without answering.
 
 Bare `@Name` in comment prose is plain text and does not notify a member or trigger an agent. `issue comment add` warns on stderr without resolving names, modifying the comment, or failing the command; use the canonical mention link (`[@Name](mention://member/<id>)`, `[@Name](mention://agent/<id>)`, or `[@Name](mention://squad/<id>)`) when you intend to mention someone. Code spans, links, email addresses, and package/path tokens are excluded from this diagnostic. If a canonical `@agent` or `@squad` mention cannot be triggered (for example, blocked by permissions or routing), the comment is still saved and the CLI prints `Mention not triggered: <type> <id> was blocked (<reason_code>).` to stderr.
 

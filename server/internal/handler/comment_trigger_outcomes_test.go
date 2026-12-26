@@ -350,7 +350,7 @@ func TestCreateComment_AgentHandoffRoute(t *testing.T) {
 				"trigger_comment_id": parent, "trigger_evidence_kind": "comment", "delegated_from_task_id": source,
 				"originator_user_id": testUserID, "accountable_user_id": testUserID,
 			})
-			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issue)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), issue)
 			dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1 AND id <> $2", issue, parent)
 			content := "All tests passed."
 			var want string
@@ -474,7 +474,7 @@ func TestCreateComment_NoAgentRouteFollowsRealMentionDispatch(t *testing.T) {
 		"runtime_id": testRuntimeID, "issue_id": issue, "status": "running",
 		"originator_user_id": testUserID, "accountable_user_id": testUserID,
 	})
-	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issue)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), issue)
 	dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", issue)
 	handoff := postAgentComment(t, issue, coordinator, source, map[string]any{"content": agentMention("Dispatch tester", worker) + " run the tests"})
 	var task string

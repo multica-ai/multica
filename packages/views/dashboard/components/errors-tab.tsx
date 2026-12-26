@@ -388,7 +388,7 @@ function OffendersCard({
   return (
     <div className="rounded-lg border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 pt-4 pb-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <h4 className="text-body font-semibold">
             {effectiveGroupBy === "squad"
               ? t(($) => $.errors.by_squad)

@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "./project-chat-activity";
 import { useCallback, useId, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -43,9 +44,9 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
   isV1ProjectInSidebar,
-  useV1SidebarActions,
   useV1SidebarPrefs,
 } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { useIsGuest } from "@multica/core/permissions";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useAppShell } from "../../layout/app-shell-context";
@@ -334,8 +335,8 @@ function V1ProjectSidebarStarCell({
   project: Project;
 }) {
   const { t: tLayout } = useT("layout");
-  const v1SidebarPrefs = useV1SidebarPrefs(wsId);
-  const v1SidebarActions = useV1SidebarActions(wsId);
+  const v1SidebarPrefs = useV1SidebarPrefs(wsId, { projects: !guest });
+  const v1SidebarActions = useV1SidebarEdits(wsId, { projects: !guest });
   const inSidebar = isV1ProjectInSidebar(project, v1SidebarPrefs, userId, guest);
   return (
     <IconButton
@@ -664,6 +665,7 @@ export function ProjectsPage() {
             icon={<ProjectIcon project={project} size="sm" />}
             title={project.title}
             titleTooltip={project.title}
+            badges={<ProjectReplyMark projectId={project.id} />}
             muted={isProjectArchived(project)}
           />
         ),

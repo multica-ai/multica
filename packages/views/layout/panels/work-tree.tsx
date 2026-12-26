@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
 import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -287,6 +288,7 @@ export function ProjectsSection({
   return (
     <PanelSection
       label={t(($) => $.nav.projects)}
+      icon={collapsed && <ProjectReplyMark />}
       collapsed={collapsed}
       onCollapsedChange={setCollapsed}
       action={
@@ -386,6 +388,7 @@ export function ProjectsSection({
             href={p.projects()}
             icon={<span className="size-4" aria-hidden />}
             label={t(($) => $.panels.work.all_projects, { count: totalProjects })}
+            trailing={<ProjectReplyMark exclude={topIds} />}
             active={pathname === p.projects()}
             className="text-caption"
           />
@@ -786,7 +789,7 @@ function ProjectTreeItem({
         listId={listId}
         toggleLabel={t(($) => $.panels.work.project_issues, { name: project.title })}
         onPrefetch={prefetch}
-        labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
+        labelSuffix={<>{project.visibility === "private" && <PrivateProjectLock />}<ProjectReplyMark projectId={project.id} /></>}
         onContextMenu={(event: MouseEvent) => {
           if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
         }}

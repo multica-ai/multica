@@ -89,7 +89,7 @@ function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: 
 export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetailRouteProps) {
   const wsId = useWorkspaceId();
   const {
-    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry, hasLoaded,
+    canonicalId, issue, isResolving, notFound, loadFailed, isRetrying, retry,
   } = useCanonicalIssue(wsId, routeId);
   const highlight = useHighlightHash();
   const paths = useWorkspacePaths();
@@ -140,7 +140,6 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
     >
       <IssueDetail
         issueId={canonicalId}
-        skipInitialRefetch={hasLoaded}
         onDelete={onDelete}
         highlightCommentId={landsHere ? highlight.commentId : undefined}
         highlightAppRequestId={landsHere ? highlight.appRequestId : undefined}

@@ -1371,14 +1371,14 @@ export function MembersTab() {
           nav takes a share of the window. The toolbar wraps instead of
           squeezing the tabs and search into one row. */}
       <section className="@container/members space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <SettingsViewTabs
             label={t(($) => $.page.tabs.members)}
             items={views}
             value={activeView}
             onChange={setView}
           />
-          <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2.5 @lg/members:ml-auto @lg/members:w-auto @lg/members:justify-end">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-start gap-2 @lg/members:ml-auto @lg/members:w-auto @lg/members:justify-end">
             {enforcedMemberLimit && !seats ? (
               <span className="shrink-0 text-caption text-muted-foreground tabular-nums">
                 {t(($) => $.members.member_limit_usage, {
@@ -1545,7 +1545,7 @@ export function MembersTab() {
                   <label
                     key={role}
                     className={cn(
-                      "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors",
+                      "flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
                       inviteRole === role
                         ? "border-foreground"
                         : "border-border hover:bg-surface-hover",

@@ -483,6 +483,14 @@ func codexSessionStoreKey(profile string, task TaskContextForEnv) string {
 	return filepath.Join(codexSessionStoreNamespace(profile), agent, storeID)
 }
 
+// ConversationKey identifies the conversation a task belongs to: its agent plus
+// its issue, chat session or doc, within one daemon profile. Returns "" for a
+// task no later task will resume. It is the key that names Codex session
+// stores, so both agree on what one conversation is.
+func ConversationKey(profile string, task TaskContextForEnv) string {
+	return codexSessionStoreKey(profile, task)
+}
+
 // sanitizePathSegment reduces s to the characters a UUID uses (hex plus
 // dashes/underscores), dropping everything else so the result is always a single
 // safe path segment — no separators, no "..", no drive letters.

@@ -28,7 +28,7 @@ func seedChannelCommandSession(t *testing.T, pool *pgxpool.Pool, workspaceID, ag
 	}
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM channel_chat_session_binding WHERE chat_session_id = $1`, chatSessionID)
 		_, _ = pool.Exec(cleanupCtx, testutil.DeleteChatSessionByID, chatSessionID)

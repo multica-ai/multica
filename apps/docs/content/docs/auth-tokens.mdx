@@ -79,7 +79,7 @@ API requests are limited per caller with a leaky bucket: a bucket holds one hour
 
 - **Personal access tokens**: one bucket per person per workspace, shared by all of that person's tokens. The workspace is the one a token is bound to, or the one named by the `X-Workspace-ID` header or `workspace_id` query parameter. Requests without a workspace share one more bucket per person, and so do requests that name their workspace by slug or name two different IDs.
 - **Signed-in sessions** on web, Desktop, and mobile, counted apart from tokens, so a script that uses up its limit does not lock you out of the app.
-- **Agent runs**: each run's temporary token has its own bucket.
+- **Agent runs**: one bucket per agent owner per workspace, shared by every run of that person's agents and counted apart from their tokens. An agent nobody owns counts against the owner of the runtime it runs on.
 - **Failed authentication** from one IP address.
 
 On Multica Cloud, the personal access token limit depends on the workspace's plan. Self-hosted instances are unlimited unless an administrator sets limits; see [Environment variables](/environment-variables#redis-and-rate-limiting).

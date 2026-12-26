@@ -433,7 +433,30 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ListAgentTasks :many
-SELECT * FROM agent_task_queue
+-- result is selected as NULL: run history does not return a run's final output,
+-- so that column is never read. Every other column is named, in table order,
+-- so the handler can convert a row to AgentTaskQueue. A column added to the
+-- table must be added here too, and that conversion fails to compile until it
+-- is.
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
+       completed_at, NULL::jsonb AS result, error, created_at, context,
+       runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id,
+       autopilot_run_id, attempt, max_attempts, parent_task_id,
+       failure_reason, trigger_summary, force_fresh_session, is_leader_task,
+       wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at,
+       squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at,
+       originator_user_id, runtime_connected_apps, coalesced_comment_ids,
+       delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at,
+       originator_source, delegated_from_task_id, retry_of_task_id,
+       rerun_of_task_id, rule_version_id, trigger_evidence_kind,
+       trigger_evidence_ref_id, accountable_user_id, session_rollout_missing,
+       retired_session_id, quick_actions_disabled,
+       regenerate_quick_actions_for, branch_name, durable_work_dir,
+       channel_context_revision, comment_thread_id, cancelled_by_type,
+       cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
+       usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
+       transcript_purged_at, transcript_purged_by, first_dispatched_at
+FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
   -- Keep this predicate in sync with handler.visibleTaskHistory.
@@ -918,11 +941,13 @@ SELECT
         )
     END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+              OR COALESCE((p.context->>'isolated_session')::boolean, FALSE)
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity',
+    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+      OR COALESCE((p.context->>'isolated_session')::boolean, FALSE),
     p.is_leader_task,
     p.squad_id,
     p.usage_squad_id,
@@ -1077,11 +1102,15 @@ RETURNING *;
 -- The body may already have been embedded as either the primary trigger or a
 -- coalesced input; cancellation prevents an agent from acting on a stale or
 -- deleted version. Must run before deletion clears trigger_comment_id.
+-- A task's planned comments are always on the task's own issue, so @issue_id
+-- filters nothing out. It lets the scan use the (issue_id, id) index: no index
+-- covers coalesced_comment_ids, and callers hold the issue row lock meanwhile.
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL,
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('comment_change_cancelled_task_id', id::text)
-WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
+WHERE issue_id = @issue_id
+  AND (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
@@ -1233,8 +1262,9 @@ WHERE parent_task_id = $1
 
 -- name: GetAgentTaskInWorkspace :one
 -- Loads a task only when its owning agent lives in the given workspace.
--- agent_id is NOT NULL on every task row (and ON DELETE CASCADE, so the agent
--- always exists), which makes this the universal tenant guard for
+-- agent_id is NOT NULL on every task row (and every agent delete deletes the
+-- agent's tasks first, so the agent always exists), which makes this the
+-- universal tenant guard for
 -- user-initiated cancellation — independent of which optional source FK
 -- (issue / chat_session / autopilot_run) happens to be set. It is what lets
 -- run_only autopilot tasks and quick_create tasks (whose issue does not exist
@@ -2323,14 +2353,15 @@ FOR UPDATE OF t;
 -- name: ReassignQueuedChatTaskToAgent :one
 -- The new runtime comes from an agent read before the caller's transaction, so
 -- it may have been unbound and deleted since. The EXISTS checks take FOR KEY
--- SHARE on the new agent and runtime, the locks the agent_id and runtime_id
--- foreign keys take, so the move either waits for a concurrent delete of either
--- row or writes nothing (pgx.ErrNoRows) once it is gone, and the caller cancels
--- the task. They deliberately skip lock_task_owner_rows: the Lead Agent swap
--- calls this while holding chat_session and agent FOR UPDATE, and that
--- function's FOR KEY SHARE on the workspace would invert DeleteWorkspace's
--- workspace -> chat_session order and deadlock with it. The swap does not
--- change the task's workspace, so the workspace lock adds nothing here.
+-- SHARE on the new agent and runtime, the locks the dropped agent_id and
+-- runtime_id foreign keys took (MUL-11577), so the move either waits for a
+-- concurrent delete of either row or writes nothing (pgx.ErrNoRows) once it is
+-- gone, and the caller cancels the task. They deliberately skip
+-- lock_task_owner_rows: the Lead Agent swap calls this while holding
+-- chat_session and agent FOR UPDATE, and that function's FOR KEY SHARE on the
+-- workspace would invert DeleteWorkspace's workspace -> chat_session order and
+-- deadlock with it. The swap does not change the task's workspace, so the
+-- workspace lock adds nothing here.
 UPDATE agent_task_queue
 SET agent_id = sqlc.arg('agent_id'),
     runtime_id = sqlc.arg('runtime_id'),

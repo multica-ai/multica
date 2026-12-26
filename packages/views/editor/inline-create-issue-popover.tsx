@@ -268,7 +268,7 @@ export function InlineCreateIssuePopover({
         visibility: positioned || !anchor ? "visible" : "hidden",
       }}
       className={cn(
-        "flex w-[344px] max-w-[calc(100vw-1rem)] flex-col gap-2.5 rounded-lg border border-surface-border bg-popover p-3 text-popover-foreground shadow-menu",
+        "flex w-[344px] max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-popover border border-surface-border bg-popover p-3 text-popover-foreground shadow-menu",
         !reduceMotion && "animate-in fade-in duration-150 ease-ui-out motion-reduce:animate-none",
       )}
     >

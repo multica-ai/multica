@@ -15,17 +15,10 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useUpdateProject } from "@multica/core/projects/mutations";
 import { useT } from "../i18n";
+import { EmojiPicker } from "@multica/ui/components/common/emoji-picker";
+import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 
-/**
- * Rename a project from its menus.
- *
- * The title in the project page's properties panel is editable in place, but
- * nothing marks it as editable and the panel can be collapsed, so the project
- * page's name menu and the projects list row menu open this dialog instead. It
- * writes through the same `useUpdateProject` mutation as every other project
- * field edit, so the list, the detail page and the sidebar all reconcile from
- * one code path.
- */
+// Workbench callers pass the current icon (including null). Legacy menus only rename.
 export function RenameProjectModal({
   open = true,
   onClose,
@@ -38,6 +31,12 @@ export function RenameProjectModal({
   data: Record<string, unknown> | null;
 }) {
   const { t } = useT("modals");
+  const { t: projects } = useT("projects");
+  const editIcon = data != null && "icon" in data;
+  const seedIcon = typeof data?.icon === "string" ? data.icon : null;
+  const [icon, setIcon] = useState(seedIcon);
+  const [pickerOpen, setPickerOpen] = useState(data?.openPicker === true);
+  const heading = editIcon ? projects(($) => $.detail.edit_identity) : t(($) => $.rename_project.title);
   const projectId = typeof data?.projectId === "string" ? data.projectId : "";
   const seedTitle = typeof data?.title === "string" ? data.title : "";
   const [title, setTitle] = useState(seedTitle);
@@ -55,7 +54,7 @@ export function RenameProjectModal({
   };
 
   const trimmed = title.trim();
-  const unchanged = trimmed === seedTitle.trim();
+  const titleChanged = trimmed !== seedTitle.trim();
   // Not gated on "empty" or "unchanged": handleSubmit explains the first and
   // closes on the second, so the button never becomes a dead control.
   const canSubmit = !!projectId && !pending;
@@ -68,23 +67,33 @@ export function RenameProjectModal({
       toast.error(t(($) => $.rename_project.title_required));
       return;
     }
-    if (unchanged) {
+    if (!titleChanged && icon === seedIcon) {
       onClose();
       return;
     }
     if (!onlineManager.isOnline()) {
-      toast.error(t(($) => $.rename_project.offline_error));
+      toast.error(
+        editIcon ? projects(($) => $.detail.identity_offline) : t(($) => $.rename_project.offline_error),
+      );
       return;
     }
     try {
-      await updateProject.mutateAsync({ id: projectId, title: trimmed });
-      toast.success(t(($) => $.rename_project.toast_renamed));
+      await updateProject.mutateAsync({
+        id: projectId,
+        ...(titleChanged && { title: trimmed }),
+        ...(icon !== seedIcon && { icon }),
+      });
+      toast.success(
+        editIcon ? projects(($) => $.detail.identity_saved) : t(($) => $.rename_project.toast_renamed),
+      );
       onClose();
     } catch (err) {
       toast.error(
         err instanceof Error && err.message
           ? err.message
-          : t(($) => $.rename_project.toast_failed),
+          : editIcon
+            ? projects(($) => $.detail.identity_failed)
+            : t(($) => $.rename_project.toast_failed),
       );
     }
   };
@@ -98,25 +107,53 @@ export function RenameProjectModal({
       }}
       onOpenChangeComplete={onOpenChangeComplete}
     >
-      <DialogContent className="sm:max-w-md" initialFocus={focusNameInput}>
+      <DialogContent className="sm:max-w-md" initialFocus={data?.openPicker ? false : focusNameInput}>
         <DialogHeader>
-          <DialogTitle>{t(($) => $.rename_project.title)}</DialogTitle>
+          <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
         <form
+          className="flex items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void handleSubmit();
           }}
         >
+          {editIcon && (
+            <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    disabled={pending}
+                    aria-label={projects(($) => $.detail.icon_tooltip)}
+                  >
+                    {icon || "📁"}
+                  </Button>
+                }
+              />
+              <PopoverContent align="start" className="max-h-[var(--available-height)] w-auto max-w-[var(--available-width)] overflow-auto p-0">
+                <EmojiPicker onSelect={(emoji) => {
+                  setIcon(emoji);
+                  setPickerOpen(false);
+                }} />
+              </PopoverContent>
+            </Popover>
+          )}
           <Input
+            className="min-w-0 flex-1"
             ref={inputRef}
             value={title}
             disabled={pending}
             placeholder={t(($) => $.rename_project.placeholder)}
-            aria-label={t(($) => $.rename_project.title)}
+            aria-label={editIcon ? t(($) => $.rename_project.placeholder) : heading}
             onChange={(event) => setTitle(event.target.value)}
           />
         </form>
+        {editIcon && (
+          <p className="text-caption text-muted-foreground">{projects(($) => $.detail.identity_hint)}</p>
+        )}
         <DialogFooter>
           <Button
             type="button"

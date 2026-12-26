@@ -83,7 +83,7 @@ func seedSquadForBriefing(t *testing.T, leaderID string, name, instructions stri
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 	})
 
 	uuid := util.MustParseUUID(squadID)
@@ -493,7 +493,7 @@ RETURNING id
 `, testWorkspaceID, testUserID, squadID, issueNumber).Scan(&issueID); err != nil {
 		t.Fatalf("create squad-assigned issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	if err := testPool.QueryRow(ctx, `
 INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, is_leader_task, squad_id)
@@ -504,7 +504,7 @@ RETURNING id
 `, agentID, runtimeID, issueID, squadID).Scan(&taskID); err != nil {
 		t.Fatalf("queue task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	return
 }
 

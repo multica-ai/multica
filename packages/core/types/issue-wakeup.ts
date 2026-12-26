@@ -181,6 +181,10 @@ export interface IssueWaitingSummaryRow extends WakeupPreview {
    * by an older server or partial mock.
    */
   waiting_until?: string | null;
+  /** Hydrated issue metadata so Inbox Working rows render without N+1 fetches; optional for older servers. */
+  issue_title?: string | null;
+  issue_identifier?: string | null;
+  issue_status?: import("./issue").IssueStatus | null;
 }
 
 export type WakeupScope = "active" | "all" | "paused" | "disabled" | "ended";

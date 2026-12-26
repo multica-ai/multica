@@ -45,6 +45,7 @@
     "copy_image_failed": "无法复制图片",
     "canvas_label": "图片画布，拖动可平移，滚动可缩放，双击可切换实际大小。",
     "unavailable": "这张图片已失效，已跳过。",
+    "load_failed": "图片加载失败",
     "resize_left": "拖动左侧边缘调整图片宽度",
     "resize_right": "拖动右侧边缘调整图片宽度",
     "caption_placeholder": "添加图片说明...",

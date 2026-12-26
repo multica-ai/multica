@@ -57,7 +57,7 @@ func newChildrenBatchFixture(t *testing.T) childrenBatchFixture {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		for _, id := range []string{a1.ID, a2.ID, b1.ID, parentA.ID, parentB.ID} {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, id)
 		}
 	})
 
@@ -185,7 +185,7 @@ func TestListChildrenByParents_IgnoresForeignWorkspaceParents(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(),
-			`DELETE FROM issue WHERE workspace_id = $1`, foreignWorkspaceID)
+			testutil.DeleteIssuesWhere(`workspace_id = $1`), foreignWorkspaceID)
 		testPool.Exec(context.Background(),
 			testutil.DeleteWorkspaceByID, foreignWorkspaceID)
 	})
@@ -266,7 +266,7 @@ func newScrambledChildren(t *testing.T) (IssueResponse, []IssueResponse) {
 	t.Cleanup(func() {
 		ctx := context.Background()
 		for _, c := range append(children, parent) {
-			testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, c.ID)
+			testPool.Exec(ctx, testutil.DeleteIssueByID, c.ID)
 		}
 	})
 

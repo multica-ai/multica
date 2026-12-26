@@ -85,7 +85,7 @@ export interface IssueSurfaceData {
   statusPagination: IssueStatusPagination;
   activeFilters: Omit<IssueFilters, "statusFilters">;
   childProgressMap: Map<string, ChildProgress>;
-  projectMap: Map<string, Project>;
+  projectMap: Map<string, Project> | undefined;
   resolveTableExportLookups: (needs: {
     projects: boolean;
     childProgress: boolean;
@@ -560,7 +560,7 @@ export function useIssueSurfaceData({
     statusPagination: serverStatusBranches.pagination,
     activeFilters,
     childProgressMap,
-    projectMap,
+    projectMap: projectsQuery.isLoading ? undefined : projectMap,
     resolveTableExportLookups,
     isLoading,
     isRefreshing,

@@ -193,7 +193,7 @@ func TestWorkspaceSystemWakeupDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.EnsureChildDoneRule(ctx, tx, q, parent); err != nil {
+	if _, _, err := service.EnsureChildDoneRule(ctx, tx, q, parent); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {

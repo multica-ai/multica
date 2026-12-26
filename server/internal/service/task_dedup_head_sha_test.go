@@ -123,12 +123,12 @@ func createHeadShaDedupFixture(t *testing.T, ctx context.Context, pool *pgxpool.
 
 	t.Cleanup(func() {
 		c := context.Background()
-		pool.Exec(c, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		pool.Exec(c, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 		pool.Exec(c, `DELETE FROM issue_pull_request WHERE issue_id = $1`, issueID)
 		pool.Exec(c, `DELETE FROM github_pull_request WHERE workspace_id = $1`, workspaceID)
-		pool.Exec(c, `DELETE FROM issue WHERE id = $1`, issueID)
+		pool.Exec(c, testutil.DeleteIssueByID, issueID)
 		pool.Exec(c, testutil.DeleteAgentByID, agentID)
-		pool.Exec(c, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		pool.Exec(c, testutil.DeleteRuntimeByID, runtimeID)
 		pool.Exec(c, `DELETE FROM member WHERE workspace_id = $1`, workspaceID)
 		pool.Exec(c, testutil.DeleteWorkspaceByID, workspaceID)
 		pool.Exec(c, testutil.DeleteUserByID, userID)

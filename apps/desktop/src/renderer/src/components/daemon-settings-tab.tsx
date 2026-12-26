@@ -119,6 +119,7 @@ export function DaemonSettingsTab() {
   const [prefs, setPrefs] = useState<DaemonPrefs>({
     autoStart: true,
     autoStop: false,
+    confirmQuitWhenIdle: true,
     showTrayTaskCount: false,
   });
   const [cliInstalled, setCliInstalled] = useState<boolean | null>(null);
@@ -244,10 +245,7 @@ export function DaemonSettingsTab() {
         </SettingsRow>
 
         {window.desktopAPI?.appInfo?.os === "macos" && (
-          <SettingsRow
-            label={t(($) => $.desktop.daemon.show_tray_task_count_title)}
-            description={t(($) => $.desktop.daemon.show_tray_task_count_description)}
-          >
+          <SettingsRow label={t(($) => $.desktop.daemon.show_tray_task_count_title)}>
             <Switch
               checked={Boolean(prefs.showTrayTaskCount)}
               onCheckedChange={(checked) => updatePref("showTrayTaskCount", checked)}
@@ -256,19 +254,12 @@ export function DaemonSettingsTab() {
           </SettingsRow>
         )}
 
-        <CodexHooksRow key={status.profile} status={status} />
-
-        <SettingsRow
-          label={t(($) => $.desktop.daemon.cli_status)}
-          description={
-            cliInstalled === null
-              ? t(($) => $.desktop.daemon.cli_checking)
-              : cliInstalled
-                ? t(($) => $.desktop.daemon.cli_installed)
-                : t(($) => $.desktop.daemon.cli_missing)
-          }
-        >
-          {cliInstalled === false ? (
+        {/* Only a missing CLI needs attention. */}
+        {cliInstalled === false && (
+          <SettingsRow
+            label={t(($) => $.desktop.daemon.cli_status)}
+            description={t(($) => $.desktop.daemon.cli_missing)}
+          >
             <Button
               variant="outline"
               size="sm"
@@ -280,41 +271,38 @@ export function DaemonSettingsTab() {
             >
               {t(($) => $.desktop.daemon.installation_guide)}
             </Button>
-          ) : cliInstalled === true ? (
-            <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-success/10 px-2.5 text-caption font-medium text-success">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-              {t(($) => $.appearance.store.installed)}
-            </span>
-          ) : (
-            <span />
-          )}
-        </SettingsRow>
+          </SettingsRow>
+        )}
       </SettingsCard>
 
-      {/* Diagnostics — collapsed by default so everyday toggles stay clean. */}
+      {/* Rarely needed controls and troubleshooting details, collapsed by default. */}
       <SettingsSection>
         <Collapsible>
-          <div className="flex items-center justify-between gap-3">
-            <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1 text-label font-medium text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
-              <ChevronRight
-                aria-hidden="true"
-                className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
-              />
-              <span>{t(($) => $.desktop.daemon.diagnostics_title)}</span>
-            </CollapsibleTrigger>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void handleCopyDiagnostics()}
-            >
-              <CopyCheckIcon copied={diagCopied} className="size-3.5" />
-              <span>{t(($) => $.desktop.daemon.copy_diagnostics)}</span>
-            </Button>
-          </div>
+          <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1.5 rounded-sm py-1 text-label font-medium text-muted-foreground transition-colors duration-100 ease-ui-out hover:text-foreground outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
+            <ChevronRight
+              aria-hidden="true"
+              className="size-3.5 shrink-0 transition-transform duration-200 ease-ui-out group-aria-expanded:rotate-90 motion-reduce:transition-none"
+            />
+            <span>{t(($) => $.desktop.daemon.advanced_title)}</span>
+          </CollapsibleTrigger>
           <CollapsibleContent>
             <SettingsCard className="mt-2">
-              <div className="px-4 py-2">
+              <CodexHooksRow key={status.profile} status={status} />
+              <div className="px-4 py-3">
+                <div className="mb-1 flex items-center justify-between gap-3">
+                  <span className="text-label font-medium leading-5">
+                    {t(($) => $.desktop.daemon.diagnostics_title)}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyDiagnostics()}
+                  >
+                    <CopyCheckIcon copied={diagCopied} className="size-3.5" />
+                    <span>{t(($) => $.desktop.daemon.copy_diagnostics)}</span>
+                  </Button>
+                </div>
                 <DiagnosticsRow
                   label={t(($) => $.desktop.daemon.state)}
                   value={

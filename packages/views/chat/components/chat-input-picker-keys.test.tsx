@@ -83,7 +83,7 @@ async function mountRunningChat() {
           isRunning
           allowSubmitWhileRunning
           canSteerWhileRunning
-          slashSkills={[{ id: "550e8400-e29b-41d4-a716-446655440000", name: "release-notes", description: "", enabled: true }]}
+          slashSkills={[{ id: "550e8400-e29b-41d4-a716-446655440000", name: "release-notes", enabled: true }]}
           onSend={onSend}
         />
       </I18nProvider>

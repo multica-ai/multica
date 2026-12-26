@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Pencil } from "@multica/ui/icons";
 import { BellToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { SystemWakeup } from "@multica/core/types";
@@ -153,7 +154,7 @@ function SystemWakeupChip({
           <dd>{t(($) => $.wakeups.system.source)}</dd>
         </dl>
         <InstructionEditor rule={rule} pending={update.isPending} onSave={save} />
-        <div className="flex items-center gap-2 border-t border-border pt-2.5">
+        <div className="flex items-center gap-2 border-t border-border pt-3">
           <span className="flex-1 text-caption">{t(($) => $.wakeups.system.enable)}</span>
           <Switch
             checked={rule.enabled}
@@ -247,8 +248,12 @@ function InstructionEditor({
         try {
           await onSave({ enabled: rule.enabled, instruction });
           setEditing(false);
-        } catch {
-          setError(t(($) => $.wakeups.system.save_error));
+        } catch (err) {
+          setError(
+            err instanceof ApiError && err.status === 403
+              ? t(($) => $.wakeups.system.instruction_denied)
+              : t(($) => $.wakeups.system.save_error),
+          );
         }
       }}
     >

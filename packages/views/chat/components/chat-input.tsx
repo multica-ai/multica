@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode, Ref } from "react";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { use, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -42,7 +42,7 @@ import { shortcutModifiersMatchEvent, useShortcut, type ShortcutChord } from "@m
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { AgentSkillSummary, Attachment, ChatSendOptions, Project } from "@multica/core/types";
+import type { AgentSkillRef, Attachment, ChatQuotedMessage, ChatSendOptions, Project } from "@multica/core/types";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { ClearablePillButton } from "../../common/pill-button";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
@@ -61,6 +61,8 @@ import { useCommentDraftStore, useCommentComposerStore, type RunningAgentReply }
 import { composeAnnotatedReply, EMPTY_REPLY_ANNOTATIONS, hasReplyIntent } from "@multica/core/drafts/reply-annotation";
 import { ReplyAnnotations } from "../../issues/components/reply-annotations";
 import type { ChatAnnotations } from "./use-chat-annotations";
+import { ChatQuoteContext, QuoteBar } from "./chat-quote";
+import { CollapsibleSlot } from "./collapsible-slot";
 
 const logger = createLogger("chat.ui");
 const EMPTY_UPLOADS: DraftUpload[] = [];
@@ -110,6 +112,8 @@ export interface ChatInputHandle {
   hasDraft: () => boolean;
   /** Focus the composer editor directly. */
   focus: () => void;
+  /** Reply to a message: replaces the draft's quote, keeps its text, takes focus. */
+  quote: (message: ChatQuotedMessage) => void;
   /** Focus the composer and insert typed or pasted text (used by type/paste-anywhere). */
   focusAndInsertText: (text: string) => void;
   /** Upload dropped or pasted files directly into the composer. */
@@ -139,6 +143,7 @@ interface ChatInputProps {
     id: string;
     content: string;
     attachments?: Attachment[];
+    quotedMessage?: ChatQuotedMessage;
     /**
      * Draft slot this restore targets. When set, the restore only fires while
      * the user is viewing that session — a fire-and-forget send that later
@@ -192,6 +197,8 @@ interface ChatInputProps {
    *  surfaces a distinct placeholder. Kept separate from `disabled` so
    *  archived-session copy stays untouched. */
   noAgent?: boolean;
+  /** Replaces the "create an agent" placeholder shown with `noAgent`. */
+  noAgentPlaceholder?: string;
   /** True when `disabled` is because the bound agent was archived (retired),
    *  as opposed to the session itself being archived — swaps the placeholder
    *  copy so the read-only reason reads accurately. */
@@ -211,12 +218,12 @@ interface ChatInputProps {
   /** Target agent's enabled skills pinned first in the `$` picker. Omitted
    *  for composers that are not talking to a workspace agent (Agent Builder),
    *  which then have no `$` skill picker. */
-  slashSkills?: AgentSkillSummary[];
+  slashSkills?: AgentSkillRef[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
-  /** Chat @ suggestions: current/recent issue/project entries. */
+  /** Current page and recent entries for chat @ suggestions. */
   contextItems?: MentionItem[];
-  /** The issue or project the page behind the composer shows. When set, the
+  /** The issue, project, or doc behind the composer. When set, the
    *  composer offers to send it with the next message (Tab, or the button). */
   pageContext?: MentionItem | null;
   /** Optional project context for the draft or current chat session. */
@@ -289,6 +296,7 @@ export function ChatInput({
   hasOrderedFollowUps,
   disabled,
   noAgent,
+  noAgentPlaceholder,
   agentArchived,
   agentAccessRevoked,
   agentRuntimeRequired,
@@ -368,6 +376,9 @@ export function ChatInput({
   const setInputDraft = useChatStore((s) => s.setInputDraft);
   const setInputDraftAttachments = useChatStore((s) => s.setInputDraftAttachments);
   const clearInputDraft = useChatStore((s) => s.clearInputDraft);
+  const setInputDraftQuote = useChatStore((s) => s.setInputDraftQuote);
+  const canQuote = Boolean(use(ChatQuoteContext)?.onQuote);
+  const draftQuote = useChatStore((s) => (canQuote ? s.inputDraftQuotes[draftKey] : undefined));
   const [isEmpty, setIsEmpty] = useState(!inputDraft.trim());
   // `isEmpty` tracks the LIVE editor, which the persisted draft lags by a
   // debounce, so the send affordance cannot be derived from `inputDraft` alone.
@@ -621,10 +632,11 @@ export function ChatInput({
     return !!(
       drafts.inputDrafts[draftKey]?.trim() ||
       drafts.inputDraftAttachments[draftKey]?.length ||
+      (canQuote && drafts.inputDraftQuotes[draftKey]) ||
       hasAnnotations ||
       editorRef.current?.hasActiveUploads?.()
     );
-  }, [annotationDraftKey, commitDraft, draftKey]);
+  }, [annotationDraftKey, canQuote, commitDraft, draftKey]);
   const stopGuardUntilRef = useRef(0);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const historySavedDraftRef = useRef("");
@@ -644,6 +656,10 @@ export function ChatInput({
     hasDraft: () => hasDraft() ||
       !!editorAreaRef.current?.querySelector('[contenteditable="true"]')?.textContent?.trim(),
     focus: () => {
+      editorRef.current?.focus("end");
+    },
+    quote: (message) => {
+      setInputDraftQuote(draftKey, message);
       editorRef.current?.focus("end");
     },
     focusAndInsertText: (text: string) => {
@@ -667,7 +683,7 @@ export function ChatInput({
       }
     },
     containsNode: (node: Node) => Boolean(composerRef.current?.contains(node)),
-  }), [commitDraft, hasDraft]);
+  }), [commitDraft, draftKey, hasDraft, setInputDraftQuote]);
 
   useEffect(() => {
     if (!restoreDraftRequest) {
@@ -695,6 +711,7 @@ export function ChatInput({
       inputDraft.trim() ||
       draftUploads.length > 0 ||
       annotations.length > 0 ||
+      draftQuote ||
       loadedDraftKey !== draftKey ||
       uploadGate.uploading ||
       hasDraft()
@@ -716,6 +733,9 @@ export function ChatInput({
       draftKey,
       (restoreDraftRequest.attachments ?? []).map(attachmentToDraftUpload),
     );
+    if (restoreDraftRequest.quotedMessage) {
+      setInputDraftQuote(draftKey, restoreDraftRequest.quotedMessage);
+    }
     setIsEmpty(!restoreDraftRequest.content.trim());
     onRestoreDraftApplied?.();
   }, [
@@ -723,6 +743,7 @@ export function ChatInput({
     inputDraft,
     draftUploads,
     annotations.length,
+    draftQuote,
     loadedDraftKey,
     uploadGate.uploading,
     hasDraft,
@@ -731,6 +752,7 @@ export function ChatInput({
     restoreDraftRequest,
     setInputDraft,
     setInputDraftAttachments,
+    setInputDraftQuote,
   ]);
 
   // Drop zone wraps the rounded card so a drop anywhere on the input
@@ -828,6 +850,9 @@ export function ChatInput({
       const draftUploadsSnapshot = [
         ...(useChatStore.getState().inputDraftAttachments[keyAtSend] ?? EMPTY_UPLOADS),
       ];
+      const quoteAtSend = canQuote
+        ? useChatStore.getState().inputDraftQuotes[keyAtSend]
+        : undefined;
       // Context is for the message it went with; the next one starts without.
       const pageKeyAtSend = attachedPage ? attachedPageKey : null;
       let committed = false;
@@ -905,7 +930,7 @@ export function ChatInput({
         attachmentCount: uniqueActiveIds.length,
       });
       // The page goes ahead of the message as a mention, which is how chat
-      // already hands the agent an issue or project to read.
+      // already hands the agent an issue, project, or doc to read.
       const sent = attachedPage
         ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
         : content;
@@ -952,7 +977,8 @@ export function ChatInput({
             useCommentDraftStore.getState().getAnnotations(annotationKeyAtSend).length > 0,
         );
         const composerStillEmpty =
-          sameDraftSlot && !hasLiveText && !hasLiveUploads && !hasLiveAnnotations;
+          sameDraftSlot && !hasLiveText && !hasLiveUploads && !hasLiveAnnotations &&
+          !(canQuote && liveStore.inputDraftQuotes[keyAtSend]);
         if (composerStillEmpty) {
           // When annotations were attached, `content` has already been composed
           // with markdown blockquotes — restore the raw editor draft plus the
@@ -970,6 +996,7 @@ export function ChatInput({
           if (draftUploadsSnapshot.length > 0) {
             setInputDraftAttachments(keyAtSend, draftUploadsSnapshot);
           }
+          if (quoteAtSend) setInputDraftQuote(keyAtSend, quoteAtSend);
           if (annotationKeyAtSend && sentAnnotationsSnapshot.length > 0) {
             const commentDraftStore = useCommentDraftStore.getState();
             for (const annotation of sentAnnotationsSnapshot) {
@@ -1004,6 +1031,7 @@ export function ChatInput({
         onSend(...sendArgs, {
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
+          quotedMessage: quoteAtSend,
         }),
       );
 
@@ -1126,7 +1154,7 @@ export function ChatInput({
   const placeholder = agentAccessRevoked
     ? t(($) => $.input.placeholder_access_revoked)
     : noAgent
-    ? t(($) => $.input.placeholder_no_agent)
+    ? (noAgentPlaceholder ?? t(($) => $.input.placeholder_no_agent))
     : disabled
       ? agentArchived
         ? t(($) => $.input.placeholder_archived_agent)
@@ -1243,7 +1271,7 @@ export function ChatInput({
           // composer without a definite height (percentage max-height would
           // then resolve to none).
           CHAT_COLUMN,
-          "relative flex min-h-16 max-h-96 flex-col rounded-xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25",
+          "relative flex min-h-16 max-h-96 flex-col rounded-2xl border border-surface-border bg-surface shadow-surface transition-[border-color,box-shadow] duration-150 motion-reduce:transition-none focus-within:border-foreground/25",
           // Visual + interaction lock when there's no agent. We don't
           // toggle ContentEditor's editable mode (Tiptap can't switch
           // cleanly post-mount, and the prop has been removed); instead
@@ -1352,20 +1380,28 @@ export function ChatInput({
           togglePageContext();
         }}
       >
+        <CollapsibleSlot slotKey="chat-quote-slot" visible={!!draftQuote}>
+          {draftQuote && (
+            <QuoteBar quoted={draftQuote} onClear={() => setInputDraftQuote(draftKey, null)} />
+          )}
+        </CollapsibleSlot>
         {annotationDraftKey && annotations.length > 0 && (
-          <div className="px-3 pt-2">
+          <div className="px-3 pt-3">
             <ReplyAnnotations draftKey={annotationDraftKey} annotations={annotations} disabled={submitting}
               onEditAnnotation={(id) => annotationSlot.editAnnotation(id, true)} />
           </div>
         )}
         {attachedPage && (
-          <div className="flex min-w-0 items-center px-3 pt-2">
+          <div className="flex min-w-0 items-center px-3 pt-3">
             <span
               data-slot="chat-page-context"
-              className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-surface-raised pr-0.5 pl-2 text-caption ring-1 ring-surface-border"
+              className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-lg bg-surface-raised pr-1 pl-2 text-caption ring-1 ring-surface-border"
             >
               <Scan aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="shrink-0 font-medium text-foreground">{attachedPage.label}</span>
+              {/* An issue's label is its short identifier; other pages show a title of any length. */}
+              <span className={cn("font-medium text-foreground", attachedPage.type === "issue" ? "shrink-0" : "min-w-0 truncate")}>
+                {attachedPage.label}
+              </span>
               {attachedPage.type === "issue" && attachedPage.description && (
                 <span className="min-w-0 truncate text-muted-foreground">{attachedPage.description}</span>
               )}
@@ -1381,7 +1417,7 @@ export function ChatInput({
           </div>
         )}
         {selectedProject && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pt-3">
             <div
               className={cn(
                 "inline-flex max-w-full",
@@ -1412,7 +1448,7 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-2">
+        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.
@@ -1474,7 +1510,7 @@ export function ChatInput({
             className="mx-2 mb-1"
           />
         )}
-        <div className="relative flex items-center justify-between gap-1 px-1.5 pb-1.5 pt-0.5">
+        <div className="relative flex items-center justify-between gap-1 px-2 pb-2 pt-0">
           <ChatInputVoiceOverlay voice={voice} />
           <div
             aria-hidden={voice.showStrip || undefined}

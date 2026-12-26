@@ -79,7 +79,7 @@ Les requêtes API sont limitées par appelant selon un seau percé : un seau con
 
 - **Jetons d'accès personnels** : un seau par personne et par espace de travail, partagé par tous les jetons de cette personne. L'espace de travail est celui auquel le jeton est lié, ou celui que nomme l'en-tête `X-Workspace-ID` ou le paramètre de requête `workspace_id`. Les requêtes sans espace de travail partagent un seau de plus par personne, tout comme celles qui nomment leur espace de travail par son slug ou nomment deux ID différents.
 - **Sessions de connexion** sur le web, Desktop et mobile, comptées à part des jetons : un script qui épuise sa limite ne vous empêche pas d'utiliser l'application.
-- **Exécutions d'agents** : le jeton temporaire de chaque exécution a son propre seau.
+- **Exécutions d'agents** : un seau par propriétaire d'agent et par espace de travail, partagé par toutes les exécutions des agents de cette personne et compté à part de ses jetons. Un agent sans propriétaire est compté pour le propriétaire du runtime sur lequel il s'exécute.
 - **Échecs d'authentification**, par adresse IP.
 
 Sur Multica Cloud, la limite des jetons d'accès personnels dépend de l'offre de l'espace de travail. Les instances auto-hébergées ne sont pas limitées tant qu'un administrateur ne fixe pas de limites ; voir [Variables d'environnement](/environment-variables).

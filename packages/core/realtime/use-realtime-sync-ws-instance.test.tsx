@@ -12,7 +12,7 @@ import type { ProjectResource } from "../types/project";
 import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
 import { EMPTY_ISSUE_VIEW_PREFERENCE } from "../api/schemas";
 import { defaultStorage } from "../platform/storage";
-import { issueKeys } from "../issues/queries";
+import { childIssuesOptions, issueKeys } from "../issues/queries";
 import { issueSystemWakeupsOptions, issueWakeupsOptions } from "../issues/wakeups";
 import { chatKeys } from "../chat/queries";
 import { docKeys } from "../docs/queries";
@@ -32,7 +32,8 @@ import {
 } from "../workspace/pending-delete";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
-import type { AgentTask, Invitation, IssueTableQuerySpec } from "../types";
+import type { AgentTask, Invitation, Issue, IssueTableQuerySpec } from "../types";
+import { createQueryClient } from "../query-client";
 import { getCurrentWsId } from "../platform/workspace-storage";
 import { forgetLocalSearchIndex } from "../search-index/instance";
 import { useRealtimeSync, type RealtimeSyncStores } from "./use-realtime-sync";
@@ -169,6 +170,40 @@ describe("useRealtimeSync — ws instance change", () => {
     // refresh cancels any in-flight request before invalidating (see
     // onInboxSummaryInvalidate), so that one lands after the synchronous ones.
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(22));
+  });
+
+  it("shows a sub-issue created while another workspace was active when its parent is opened again", async () => {
+    const listed = { id: "c1", parent_issue_id: "parent", title: "Listed", revision: 1 } as Issue;
+    const missed = { id: "c2", parent_issue_id: "parent", title: "Missed", revision: 1 } as Issue;
+    const listChildIssues = vi.fn(async () => ({ issues: [listed] }));
+    setApiInstance({ listChildIssues } as unknown as ApiClient);
+    qc = createQueryClient();
+    const wrapper = createWrapper(qc);
+    const openParent = () => renderHook(() => useQuery(childIssuesOptions("ws-1", "parent")), { wrapper });
+    const { rerender } = renderHook(({ ws }) => useRealtimeSync(ws, stores), {
+      initialProps: { ws: createMockWs() as WSClient | null },
+      wrapper,
+    });
+    const before = openParent();
+    await waitFor(() => expect(before.result.current.data).toEqual([listed]));
+    before.unmount();
+
+    // No event reaches this client for the sub-issue created meanwhile.
+    rerender({ ws: null });
+    listChildIssues.mockResolvedValue({ issues: [listed, missed] });
+    const ws = createMockWs();
+    rerender({ ws });
+    // Back in the workspace, an edit of the listed sub-issue patches the list.
+    const onUpdated = vi.mocked(ws.on).mock.calls.find(([name]) => name === "issue:updated")![1];
+    act(() => onUpdated({
+      issue: { ...listed, title: "Renamed", revision: 2 },
+      parent_changed: false,
+      prev_parent_issue_id: "parent",
+    }));
+
+    const after = openParent();
+    await waitFor(() => expect(after.result.current.data).toEqual([listed, missed]));
+    expect(listChildIssues).toHaveBeenCalledTimes(2);
   });
 
   it("does not re-invalidate when rerendered with the same ws instance", () => {
@@ -1699,6 +1734,11 @@ describe("deliverable inventory freshness", () => {
 });
 
 describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  // These refresh together once the coalesced window ends.
+  const windowPassed = () => vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS + 100);
+
   it("invalidates wakeup and waiting summaries on wakeup activity, issue_unread:changed, and issue task events", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const ws = createMockWs();
@@ -1714,35 +1754,33 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
     qc.setQueryData(key, []);
     qc.setQueryData(waitingKey, []);
     act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "description_updated" } }));
-    await new Promise((r) => setTimeout(r, 350));
+    await windowPassed();
     expect(isStale()).toBe(false);
     expect(isWaitingStale()).toBe(false);
 
     act(() => handler("activity:created")({ issue_id: "i-1", entry: { action: "wakeup_created" } }));
-    await waitFor(() => {
-      expect(isStale()).toBe(true);
-      expect(isWaitingStale()).toBe(true);
-    });
+    await windowPassed();
+    expect(isStale()).toBe(true);
+    expect(isWaitingStale()).toBe(true);
 
     qc.setQueryData(key, []);
     qc.setQueryData(waitingKey, []);
     act(() => handler("issue_unread:changed")({ workspace_id: "ws-1" }));
-    await waitFor(() => {
-      expect(isStale()).toBe(true);
-      expect(isWaitingStale()).toBe(true);
-    });
+    await windowPassed();
+    expect(isStale()).toBe(true);
+    expect(isWaitingStale()).toBe(true);
 
     qc.setQueryData(key, []);
     qc.setQueryData(waitingKey, []);
     act(() => onAny({ type: "task:completed", payload: { task_id: "t-1", issue_id: "i-1", agent_id: "a-1" } } as never));
-    await waitFor(() => {
-      expect(isStale()).toBe(true);
-      expect(isWaitingStale()).toBe(true);
-    });
+    await windowPassed();
+    expect(isStale()).toBe(true);
+    expect(isWaitingStale()).toBe(true);
 
     qc.setQueryData(waitingKey, []);
     act(() => onAny({ type: "task:started", payload: { task_id: "t-2", issue_id: "i-child", agent_id: "a-1" } } as never));
-    await waitFor(() => expect(isWaitingStale()).toBe(true));
+    await windowPassed();
+    expect(isWaitingStale()).toBe(true);
 
     qc.clear();
   });
@@ -1761,23 +1799,23 @@ describe("useRealtimeSync — issue-wakeup-summaries freshness", () => {
     qc.setQueryData(key, [{ issue_id: "waiting", id: "w-1", active_count: 1, event_count: 1 }]);
     qc.setQueryData(waitingKey, []);
 
-    // An issue without rules, or an edit that is not a status change, leaves wakeup summaries alone.
-    act(() => handler({ issue: { id: "waiting", title: "Renamed" }, title_changed: true }));
-    await new Promise((r) => setTimeout(r, 350));
+    // An edit neither list shows leaves both alone.
+    act(() => handler({ issue: { id: "waiting", priority: "high" }, priority_changed: true }));
+    await windowPassed();
     expect(isStale()).toBe(false);
     expect(isWaitingStale()).toBe(false);
 
-    // Status change on another issue (e.g. a child or blocker) refreshes waiting summaries immediately.
+    // Status change on another issue (e.g. a child or blocker) refreshes waiting summaries.
     act(() => handler({ issue: { id: "other", status: "done" }, status_changed: true }));
-    await waitFor(() => expect(isWaitingStale()).toBe(true));
+    await windowPassed();
+    expect(isWaitingStale()).toBe(true);
     expect(isStale()).toBe(false);
 
     qc.setQueryData(waitingKey, []);
     act(() => handler({ issue: { id: "waiting", status: "done" }, status_changed: true }));
-    await waitFor(() => {
-      expect(isStale()).toBe(true);
-      expect(isWaitingStale()).toBe(true);
-    });
+    await windowPassed();
+    expect(isStale()).toBe(true);
+    expect(isWaitingStale()).toBe(true);
     qc.clear();
   });
 });
@@ -1894,6 +1932,12 @@ describe("useRealtimeSync — hidden reconnect deferral", () => {
       { name: "issueViews", key: issueViewKeys.all("ws-1") },
       { name: "issueViewPrefs", key: issueViewPrefKeys.all("ws-1") },
       { name: "docs", key: docKeys.tree("ws-1") },
+      { name: "wakeupSummaries", key: ["issue-wakeup-summaries", "ws-1"] as const },
+      { name: "waitingSummaries", key: ["issue-waiting-summaries", "ws-1"] as const },
+      { name: "pausedWakeups", key: ["issue-wakeup-paused", "ws-1"] as const },
+      { name: "workspaceWakeups", key: ["workspace-wakeups", "ws-1", {}] as const },
+      { name: "issueWakeups", key: issueWakeupsOptions("ws-1", "i-1").queryKey },
+      { name: "issueSystemWakeups", key: issueSystemWakeupsOptions("ws-1", "i-1").queryKey },
     ].map((entry) => {
       const fn = vi.fn(async () => []);
       qc.setQueryData(entry.key, []);

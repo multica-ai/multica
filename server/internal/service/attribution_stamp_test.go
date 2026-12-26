@@ -209,7 +209,7 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 		RETURNING id`, agentID, issueID, userA).Scan(&taskID); err != nil {
 		t.Fatalf("seed queued task: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	// B's newly-arrived comment on the same issue.
 	var commentID string
@@ -367,7 +367,7 @@ func TestAttributionInvariantCheck_RejectsBypass(t *testing.T) {
 		agentID, issueID, userA).Scan(&okTaskID); err != nil {
 		t.Fatalf("equal originator/accountable must be accepted, got %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, okTaskID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, okTaskID) })
 }
 
 // TestAttributionInvariantCheck_RejectsUnbackfilledLegacyRows verifies the second
@@ -405,7 +405,7 @@ func TestTriggerOwnerAttribution_ScheduleTriggerCreator(t *testing.T) {
 		workspaceID, agentID, creatorID).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Schedule trigger whose responsible publisher is the creating member.
 	var triggerID string
@@ -450,7 +450,7 @@ func TestTriggerOwnerAttribution_LegacyTriggerFallsBackToRuleOwner(t *testing.T)
 		workspaceID, agentID, publisherID).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Trigger with NO creator recorded (pre-migration style).
 	var triggerID string
@@ -525,7 +525,7 @@ func TestTriggerOwnerAttribution_StaysWithTriggerCreator(t *testing.T) {
 		workspaceID, agentID, creatorA).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Two triggers, both initially published by creator A (the create-site default).
 	seedTrigger := func(cron string) string {
@@ -641,7 +641,7 @@ func TestEnqueueTaskForIssueAutopilotOriginStampsRuleOwner(t *testing.T) {
 		workspaceID, agentID, autopilotID).Scan(&issueID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	task, err := svc.EnqueueTaskForIssue(ctx, db.Issue{
@@ -706,7 +706,7 @@ func TestEnqueueTaskForIssueAutopilotOriginWithoutVersionOwnerFallback(t *testin
 		workspaceID, agentID).Scan(&issueID, &autopilotID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	task, err := svc.EnqueueTaskForIssue(ctx, db.Issue{
@@ -762,7 +762,7 @@ func TestEnqueueTaskFailClosedRefusesUnattributed(t *testing.T) {
 		workspaceID, agentID).Scan(&issueID, &autopilotID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	_, err := svc.EnqueueTaskForIssue(ctx, db.Issue{
@@ -801,7 +801,7 @@ func seedRunOnlyAutopilot(t *testing.T, pool *pgxpool.Pool, workspaceID, agentID
 		workspaceID, agentID, creatorID).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO autopilot_run (autopilot_id, source, status) VALUES ($1, 'manual', 'running') RETURNING id`,
 		autopilotID).Scan(&runID); err != nil {
@@ -947,7 +947,7 @@ func TestDispatchRunOnlyScheduleStaysWithTriggerCreator(t *testing.T) {
 		workspaceID, agentID, creatorA).Scan(&autopilotID); err != nil {
 		t.Fatalf("seed autopilot: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, autopilotID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteAutopilotByID, autopilotID) })
 
 	// Schedule trigger initially published by creator A, then edited by B.
 	var triggerID string
@@ -1035,7 +1035,7 @@ func TestEnqueueTaskForIssueAutopilotManualStampsDirectHuman(t *testing.T) {
 		workspaceID, agentID, autopilotID).Scan(&issueID); err != nil {
 		t.Fatalf("seed autopilot-origin issue: %v", err)
 	}
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	// A distinct triggering member (not the rule publisher) manually triggers.
 	var actorID string

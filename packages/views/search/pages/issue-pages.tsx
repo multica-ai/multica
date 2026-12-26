@@ -231,6 +231,7 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
           <CommandPrimitive.Item
             data-mc="palette-item"
             data-type="option"
+            data-no-auto-select={q ? "true" : undefined}
             value="assignee:none"
             onSelect={() => select(null, null)}
             className={ROW_CLASS}
@@ -526,6 +527,7 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
         <CommandPrimitive.Item
           data-mc="palette-item"
           data-type="option"
+          data-no-auto-select={q ? "true" : undefined}
           value="project:none"
           onSelect={() => {
             palette.close();

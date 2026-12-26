@@ -385,7 +385,7 @@ function VersionModeToggle({
     <div
       role="group"
       aria-label={t(($) => $.detail.files.mode_aria)}
-      className="flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+      className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
     >
       {(["preview", "raw"] as const).map((value) => {
         const active = mode === value;
@@ -396,7 +396,7 @@ function VersionModeToggle({
             aria-pressed={active}
             onClick={() => onModeChange(value)}
             className={cn(
-              "relative h-6 rounded-xs px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "relative h-6 rounded-md px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -406,7 +406,7 @@ function VersionModeToggle({
                 transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
                 aria-hidden="true"
                 data-slot="version-mode-indicator"
-                className="pointer-events-none absolute inset-0 rounded-xs bg-surface shadow-surface"
+                className="pointer-events-none absolute inset-0 rounded-md bg-surface shadow-surface"
               />
             )}
             <span className="relative z-10">

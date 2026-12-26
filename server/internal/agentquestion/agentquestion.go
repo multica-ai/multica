@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 // Kinds of question.
@@ -27,10 +29,12 @@ const (
 	TypeMultiple = "multiple"
 )
 
-// Limits on a question. They keep a card small enough to answer at a glance
-// and bound what one agent turn can put in front of a person.
+// Limits on a question. They bound what one agent turn can put in front of a
+// person. MaxQuestions is a ceiling for the cards a person asked to be long,
+// such as an interview about a feature; the brief keeps an ordinary card to a
+// few questions (MUL-12155).
 const (
-	MaxQuestions              = 4
+	MaxQuestions              = 10
 	MinOptions                = 2
 	MaxOptions                = 6
 	MaxIDLen                  = 64
@@ -39,6 +43,9 @@ const (
 	MaxLabelRunes             = 120
 	MaxOptionDescriptionRunes = 300
 	MaxOtherRunes             = 2000
+	MaxNoteRunes              = 2000
+	MaxAnnotations            = 20
+	MaxQuoteRunes             = 4000
 )
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -80,10 +87,20 @@ type Answer struct {
 	Other      string   `json:"other,omitempty"`
 }
 
+// Annotation is a passage a member quoted from the thread and their note on it,
+// sent along with the answer (MUL-12053).
+type Annotation struct {
+	Quote string `json:"quote"`
+	// Note is Markdown, like the same note in a plain annotated reply.
+	Note string `json:"note"`
+}
+
 // AnswerPayload is stored on the member's answer comment.
 type AnswerPayload struct {
-	QuestionCommentID string   `json:"question_comment_id"`
-	Answers           []Answer `json:"answers"`
+	QuestionCommentID string       `json:"question_comment_id"`
+	Answers           []Answer     `json:"answers"`
+	Annotations       []Annotation `json:"annotations,omitempty"`
+	Note              string       `json:"note,omitempty"`
 }
 
 // OtherAllowed reports whether q offers a free-text answer.
@@ -173,9 +190,9 @@ func Normalize(p Payload) (Payload, error) {
 }
 
 // NormalizeAnswers validates answers against p and returns them in question
-// order with duplicate option ids removed. Every question must be answered:
-// a card is submitted as a whole, so the agent never resumes with half a
-// decision.
+// order with duplicate option ids removed. A person may leave any question
+// unanswered (MUL-12056): one that is missing, or that chooses nothing, is
+// left out of the result, and RenderAnswer tells the agent about it.
 func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 	byID := map[string]Answer{}
 	for i, a := range answers {
@@ -193,7 +210,7 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 	for _, q := range p.Questions {
 		a, ok := byID[q.ID]
 		if !ok {
-			return nil, fmt.Errorf("question %q is not answered", q.ID)
+			continue
 		}
 		delete(byID, q.ID)
 		valid := map[string]bool{}
@@ -226,7 +243,7 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 			picked++
 		}
 		if picked == 0 {
-			return nil, fmt.Errorf("question %q is not answered", q.ID)
+			continue
 		}
 		if q.Type == TypeSingle && picked > 1 {
 			return nil, fmt.Errorf("question %q takes one answer", q.ID)
@@ -237,6 +254,68 @@ func NormalizeAnswers(p Payload, answers []Answer) ([]Answer, error) {
 		return nil, fmt.Errorf("the question has no %q", id)
 	}
 	return out, nil
+}
+
+// NormalizeNote trims and validates the optional card-level supplemental note
+// submitted alongside a card's answers.
+func NormalizeNote(note string) (string, error) {
+	note = strings.TrimSpace(note)
+	if err := checkText("note", note, 0, MaxNoteRunes); err != nil {
+		return "", err
+	}
+	return note, nil
+}
+
+// NormalizeAnnotations validates the annotations submitted alongside a card's
+// answers. A note loses its mention links, keeping the names: the answer is
+// routed to the asking agent only. Notes have no limit of their own; the
+// comment's length limit covers them.
+func NormalizeAnnotations(annotations []Annotation) ([]Annotation, error) {
+	if len(annotations) > MaxAnnotations {
+		return nil, fmt.Errorf("annotations: at most %d per answer", MaxAnnotations)
+	}
+	out := make([]Annotation, 0, len(annotations))
+	for i, a := range annotations {
+		at := fmt.Sprintf("annotations[%d]", i)
+		if strings.TrimSpace(a.Quote) == "" {
+			return nil, fmt.Errorf("%s.quote is required", at)
+		}
+		if err := checkText(at+".quote", a.Quote, 1, MaxQuoteRunes); err != nil {
+			return nil, err
+		}
+		if !utf8.ValidString(a.Note) {
+			return nil, fmt.Errorf("%s.note is not valid UTF-8", at)
+		}
+		a.Note = unlinkMentions(strings.TrimSpace(a.Note))
+		if a.Note == "" {
+			return nil, fmt.Errorf("%s.note is required", at)
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// unlinkMentions replaces every mention link that would notify or start
+// someone with its visible name. Issue links have no side effect and stay.
+func unlinkMentions(s string) string {
+	for {
+		var b strings.Builder
+		end := 0
+		for _, m := range util.ParseMentionOccurrences(s) {
+			if m.Type == "issue" {
+				continue
+			}
+			b.WriteString(s[end:m.Start])
+			b.WriteString(m.Raw[1:strings.LastIndex(m.Raw, "](")])
+			end = m.End
+		}
+		if end == 0 {
+			return s
+		}
+		b.WriteString(s[end:])
+		// Again: a link nested in another one's name is a mention of its own now.
+		s = b.String()
+	}
 }
 
 func checkID(field, id string) error {

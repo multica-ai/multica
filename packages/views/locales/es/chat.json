@@ -212,7 +212,8 @@
     },
     "retry_fresh_context": "Reintentar con contexto nuevo",
     "project_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia conservando el contexto del proyecto.",
-    "in_place_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia."
+    "in_place_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia.",
+    "context_compacted_notice": "Contexto anterior organizado"
   },
   "session_history": {
     "untitled": "Sin título",
@@ -401,7 +402,8 @@
       "fired": "Informado",
       "expired": "Plazo alcanzado",
       "cancelled": "Cancelado",
-      "failed": "No se pudo ejecutar"
+      "failed": "No se pudo ejecutar",
+      "silent_dismissed": "Descartado en silencio"
     },
     "report": {
       "waiting": "Esperando para informar",
@@ -428,6 +430,13 @@
     },
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
+  },
+  "quote": {
+    "reply": "Citar y responder",
+    "clear": "Quitar cita",
+    "you": "Tú",
+    "unavailable": "Mensaje original no disponible",
+    "send_failed_toast": "El mensaje citado ya no está disponible. Quita la cita para enviar."
   },
   "minimap": {
     "aria_label": "Esquema de conversación",

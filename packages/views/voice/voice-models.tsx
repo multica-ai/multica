@@ -77,7 +77,7 @@ function ModelRow({
     void api?.downloadModel(model.id);
   };
   return (
-    <div className="flex items-center gap-4 px-4 py-3.5">
+    <div className="flex items-center gap-4 px-4 py-3">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 text-body font-medium">
           {model.name}

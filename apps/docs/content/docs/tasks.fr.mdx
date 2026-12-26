@@ -72,6 +72,7 @@ Dans le journal d'exécution, vous pouvez :
 - Arrêter les exécutions en file d'attente, en démarrage, en attente d'un répertoire local ou au travail.
 - Cliquer sur **Changer d'agent** sur une exécution de tâche en état `queued` (également disponible sur la ligne d'exécution dans le fil de commentaires et dans la pastille en direct de l'en-tête) pour la confier à un autre agent éligible sans l'annuler ni publier une nouvelle `@mention`. Les agents sont classés en **Disponible maintenant**, **Occupé (restera en file)** et **Hors ligne**. Pour une exécution déclenchée par commentaire, le commentaire et l'assigné de la tâche ne changent pas ; pour une exécution issue d'une assignation directe, l'assigné de la tâche est aussi mis à jour. Si l'exécution a déjà démarré, le changement est refusé sans l'interrompre.
 - Relancer une exécution en échec ou annulée.
+- Cocher **Inclure les sous-tâches**, proposé quand la tâche a des sous-tâches, pour ajouter les exécutions de toutes ses sous-tâches, à tous les niveaux, à la liste, au nombre d'exécutions et au coût. Ce choix est mémorisé sur cet appareil pour toutes les tâches ; le modifier dans la boîte de dialogue **Exécutions** ne concerne que celle-ci.
 
 Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécution, y compris la relance après échec et l'annulation en file ou en cours. Cliquez sur un état pour inspecter ses transitions.
 
@@ -157,9 +158,31 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour démarrer une nouvelle session dans un nouveau répertoire de travail.
+Un UUID d’exécution complet permet d’omettre `--issue` ; un préfixe court exige `--issue`. La commande reprend l’agent et le contexte de déclenchement d’origine, avec les mêmes règles de continuité que le bouton de relance. Ajoutez `--fresh` pour relancer avec une nouvelle session. Les fichiers visibles dépendent des ressources du projet ; voir [Relancer avec une nouvelle session](#fresh-rerun).
 
-L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session et un nouveau répertoire de travail.
+L’ancienne commande `multica issue rerun <issue-id>` est obsolète et masquée dans l’aide. Elle reste disponible pour les scripts existants et lance toujours l’assigné actuel avec une nouvelle session, selon les [mêmes règles de visibilité des fichiers](#fresh-rerun).
+
+### Relancer avec une nouvelle session [#fresh-rerun]
+
+`rerun-task --fresh` transmet à nouveau la demande d'origine à l'agent d'origine, sans la conversation précédente. Utilisez cette option pour relancer cette demande, pas pour passer à l'étape suivante : relancer une exécution qui devait publier demande à l'agent de publier à nouveau. Pour l'étape suivante, écrivez une nouvelle instruction dans la tâche. L'exécution de suivi ainsi déclenchée ne poursuit la session précédente que si elle a lieu sur le même runtime et que la session est encore utilisable.
+
+Les fichiers visibles lors d'une relance avec `--fresh` dépendent de l'origine du code :
+
+| Origine du code | Ce que voit la relance avec `--fresh` |
+|---|---|
+| Dépôt géré | Un nouveau répertoire de travail, sans les fichiers non commités de l'ancien. `multica repo checkout` part du `ref` indiqué, sinon de la branche par défaut du dépôt distant |
+| Répertoire local, `in_place` | Le même dossier, y compris les modifications non commitées |
+| Répertoire local, `worktree` | La branche de l'agent pour cette tâche, si Multica peut confirmer qu'elle lui appartient et si elle n'est pas encore fusionnée dans votre `HEAD`. Sinon, en général, votre `HEAD` actuel. Les exécutions d'attribution et tous les fils de commentaires de la tâche partagent cette branche. Vos modifications locales non commitées sont incluses |
+
+Pour les répertoires locaux, voir [Comment les exécutions partagent le répertoire](/project-resources#comment-les-exécutions-partagent-le-répertoire).
+
+Avant de relancer, enregistrez la progression là où la nouvelle session pourra la trouver :
+
+- **Progression et prochaines étapes d'une tâche** : la description de la tâche ou un commentaire.
+- **Conventions communes à plusieurs tâches** : un [document d'espace de travail](/workspace-docs) dont le lien figure dans la tâche.
+- **Plans qui évoluent avec le code** : des fichiers du dépôt. Dans un dépôt géré, un commit présent uniquement sur la branche de l'exécution précédente ne figure pas par défaut dans un nouveau checkout. Fusionnez-le dans la branche de départ des checkouts, ou poussez la branche et indiquez dans la tâche le dépôt, la branche et le chemin du fichier. Demandez à l'agent d'exécuter `multica repo checkout <url> --ref <branch>` avant de lire le fichier.
+
+Dans les instructions de l'agent, demandez-lui de lire d'abord les documents indiqués par la tâche et de les tenir à jour. Laissez dans la tâche les chemins qui ne concernent qu'elle, car les instructions de l'agent s'appliquent à tout son travail. Les instructions guident l'agent, mais ne garantissent pas qu'il lise ou mette à jour un fichier à chaque fois : vérifiez que la progression est enregistrée avant de relancer.
 
 ## Fin d'exécution et fin de tâche
 

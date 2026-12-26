@@ -31,9 +31,7 @@ type IssueBarActionsProps = {
 /**
  * The issue's own actions as a row of chips: its status and assignee, set as
  * the Properties panel sets them, and its quick actions. Each shows its current
- * value. Used by the Inbox's floating group above the composer, whose menus
- * open upward, and by the issue page header while the properties sidebar is
- * closed, whose menus open downward.
+ * value. Stands in for the properties sidebar while that is off screen.
  */
 export function IssueBarActions({
   issue,
@@ -123,16 +121,14 @@ export function IssueBarActions({
 }
 
 /**
- * The issue's actions in the Inbox detail view (inlined below the H1 title
- * while the right properties sidebar is closed). Each of them can auto-archive
- * the notification, so each is recorded for the settled header tooltip to name.
+ * `IssueBarActions` in the Inbox. Each action can auto-archive the
+ * notification, so each is recorded for the settled header tooltip to name.
  */
 export function InboxIssueActions({
   issue,
   onUpdate,
-  container = "inbox-inline",
   ...props
-}: IssueBarActionsProps & { container?: IssueBarContainer }) {
+}: IssueBarActionsProps & { container: IssueBarContainer; side: "top" | "bottom" }) {
   const update = (
     updates: Partial<UpdateIssueRequest>,
     options?: { skipRunConfirm?: boolean },
@@ -151,8 +147,6 @@ export function InboxIssueActions({
       {...props}
       issue={issue}
       onUpdate={update}
-      container={container}
-      side="bottom"
       onQuickActionRun={(action, ran) => {
         noteInboxBarAction(issue.id, { type: "quick_action", name: action.name });
         void ran.then((posted) => posted || takeInboxBarAction(issue.id));

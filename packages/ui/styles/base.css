@@ -637,16 +637,6 @@ html[data-sidebar-resizing="true"] {
   user-select: none;
 }
 
-/* Right detail sidebars use react-resizable-panels, which sizes panels by
- * updating the outer panel's flex-grow. Animate that property for button
- * toggles only; mount-time layout restoration and resize sync should snap
- * directly to the final state. */
-[data-right-sidebar-panel][data-right-sidebar-motion="enabled"] {
-  transition-property: flex-grow;
-  transition-duration: var(--duration-ui-standard, 200ms);
-  transition-timing-function: var(--ease-ui-out);
-}
-
 /* While a panel separator is dragged (ResizableHandle marks <html>), the
  * resize cursor follows the captured pointer across the panels, and the
  * right sidebar's flex-grow tracks the pointer without easing. */
@@ -658,8 +648,8 @@ html[data-resizing="row"] * {
   cursor: row-resize;
 }
 
-html[data-resizing] [data-right-sidebar-panel] {
-  transition: none;
+html[data-resizing] [data-right-sidebar-panel] [data-sidebar-scroller] {
+  transition: none !important;
 }
 
 /* Each block owns only its own author/body, excluding nested replies.
@@ -724,7 +714,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   }
 
   [data-comment-actions],
-  [data-right-sidebar-panel],
+  [data-right-sidebar-panel] [data-sidebar-scroller],
   [data-sb-fade],
   [data-sb-active="true"],
   .transition-colors[data-sb-fade],
@@ -892,7 +882,7 @@ html[data-resizing] [data-right-sidebar-panel] {
   position: relative;
   height: 100%;
   overflow: hidden;
-  border-radius: calc(var(--radius) * 1.25);
+  border-radius: var(--radius-xl);
   background: var(--surface-raised);
   color: var(--popover-foreground);
   box-shadow:
@@ -916,8 +906,8 @@ html[data-resizing] [data-right-sidebar-panel] {
 .mc-toast-content {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px 12px 12px;
+  gap: 12px;
+  padding: 12px;
   transition: opacity var(--duration-ui-fast) ease;
 }
 .mc-toast-content[data-has-action="true"] {
@@ -1488,4 +1478,58 @@ html[data-resizing] [data-right-sidebar-panel] {
 /* Persistent selection tint while the inline Create Issue popover owns focus. */
 ::highlight(doc-create-issue) {
   background-color: color-mix(in oklch, var(--brand) 18%, transparent);
+}
+
+/* Native progressive continuous corners (Apple-like superellipse curvature) on
+ * ALL rectangular rounded product surfaces (web + desktop), including CSS-only
+ * editor/media containers that read `var(--surface-corner-shape)`. Supported
+ * natively in Chromium 139+ (including Multica Desktop's Electron 44 / Chromium
+ * 152) and silently ignored by browsers without CSS Borders 4 `corner-shape`,
+ * which fall back cleanly to standard circular `border-radius` with zero visual
+ * distortion. True circles and full pills (`rounded-full`, `rounded-avatar`,
+ * `rounded-label`, and toast close circles) are explicitly excluded so circles
+ * stay round.
+ *
+ * `corner-shape` does not inherit, so the rule also covers `::before` and
+ * `::after`: hairlines, highlights and focus rings drawn as overlays must bend
+ * exactly like the surface they trace. Overlays of excluded hosts stay round. */
+:root {
+  --surface-corner-shape: round;
+}
+@supports (corner-shape: superellipse(1.5)) {
+  :root {
+    --surface-corner-shape: superellipse(1.5);
+  }
+  :where(
+      [class*="rounded-"],
+      .mc-toast-card,
+      .mc-toast-btn,
+      .mc-toast-btn-primary,
+      .mc-notice-card
+    ):not([class*="rounded-full"]):not([class*="rounded-avatar"]):not([class*="rounded-label"]) {
+    &,
+    &::before,
+    &::after {
+      corner-shape: var(--surface-corner-shape);
+    }
+  }
+}
+
+/* Rings the places the current layout-tour step talks about. The tour writes
+ * the active names on <html>, so a ring follows its element through re-renders
+ * and scrolling. Names: `TourAnchor` in packages/core/layout-tour/store.ts. */
+:root[data-layout-tour~="chat"] [data-tour-anchor="chat"],
+:root[data-layout-tour~="agents"] [data-tour-anchor="agents"],
+:root[data-layout-tour~="inbox"] [data-tour-anchor="inbox"],
+:root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"],
+:root[data-layout-tour~="lead"] [data-tour-anchor="lead"],
+:root[data-layout-tour~="conversation"] [data-tour-anchor="conversation"],
+:root[data-layout-tour~="board"] [data-tour-anchor="board"] {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+}
+:root[data-layout-tour~="lead-chooser"] [data-tour-anchor="lead-chooser"] {
+  border-radius: 2px;
+  outline: 2px solid var(--brand);
+  outline-offset: 10px;
 }

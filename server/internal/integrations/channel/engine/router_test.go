@@ -342,6 +342,8 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	runtimeOffline      bool
+	runtimeErr          error
 }
 
 func (f *fakeTasks) PromoteChannelChatTasksIfMediaReady(_ context.Context, _ pgtype.UUID) error {
@@ -393,6 +395,9 @@ func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pg
 	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
 }
 func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (f *fakeTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
+	return f.runtimeOffline, f.runtimeErr
+}
 func (f *fakeTasks) wasPrepared() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1202,6 +1207,7 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	h := newHarness(t)
 	timers := &fakeTimerFactory{}
 	h.router.batcher = newTestBatcher(timers)
+	h.tasks.runtimeOffline = true
 	h.binder.appendResult.ContextRevision = 2
 	alice := uuidFromString(t, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	bob := h.ident.id.UserID
@@ -1230,6 +1236,19 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	}
 	if got := h.tasks.initiatorArgs(); len(got) != 2 || got[0] != alice || got[1] != bob {
 		t.Fatalf("recovered initiators = %v, want [%v %v]", got, alice, bob)
+	}
+	// Both runs wait for the offline runtime, but only this message's own run
+	// may answer it.
+	notices := func() (n int) {
+		for _, r := range h.replier.calls() {
+			if r.Outcome == OutcomeAgentWaiting {
+				n++
+			}
+		}
+		return n
+	}
+	if got := notices(); got != 1 {
+		t.Fatalf("waiting notices = %d, want 1", got)
 	}
 }
 
@@ -1797,6 +1816,55 @@ func TestRouter_FlushOffline_RepliesAgentOffline(t *testing.T) {
 		t.Fatalf("unexpected inline flush/async Add ordering: %+v", h.typing.sequence)
 	}
 
+}
+
+// A run queued for an offline runtime answers nothing until the runtime is
+// back, so the sender has to hear that, whichever path queued it.
+func TestRouter_QueuedRunForOfflineRuntimeSaysSo(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		text       string
+		offline    bool
+		lookupErr  error
+		wantNotice int
+	}{
+		{name: "message, runtime offline", text: "hello", offline: true, wantNotice: 1},
+		{name: "message, runtime online", text: "hello"},
+		{name: "message, lookup fails", text: "hello", offline: true, lookupErr: errors.New("db down")},
+		{name: "new chat, runtime offline", text: "/new plan the launch", offline: true, wantNotice: 1},
+		{name: "new chat, runtime online", text: "/new plan the launch"},
+		{name: "new chat, lookup fails", text: "/new plan the launch", offline: true, lookupErr: errors.New("db down")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.media.noMedia = true
+			h.tasks.runtimeOffline, h.tasks.runtimeErr = tt.offline, tt.lookupErr
+			msg := p2pMessage(t)
+			msg.Text = tt.text
+			if err := h.router.Handle(context.Background(), msg); err != nil {
+				t.Fatalf("Handle: %v", err)
+			}
+			if !waitFor(time.Second, func() bool { return h.tasks.calls() == 1 }) {
+				t.Fatalf("task enqueue calls = %d, want 1", h.tasks.calls())
+			}
+			h.router.replyWg.Wait()
+			notices := func() (n int) {
+				for _, r := range h.replier.calls() {
+					if r.Outcome == OutcomeAgentWaiting {
+						n++
+					}
+				}
+				return n
+			}
+			waitFor(100*time.Millisecond, func() bool { return notices() > tt.wantNotice })
+			if got := notices(); got != tt.wantNotice {
+				t.Fatalf("waiting notices = %d, want %d; replies = %+v", got, tt.wantNotice, h.replier.calls())
+			}
+			if h.typing.settledCalls() != 0 {
+				t.Fatal("the run is still queued, its typing indicator must stay")
+			}
+		})
+	}
 }
 
 func TestRouter_FlushArchived_ClearsTyping(t *testing.T) {

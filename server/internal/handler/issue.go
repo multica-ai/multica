@@ -42,6 +42,15 @@ import (
 )
 
 // IssueResponse is the JSON response for an issue.
+// subIssueLayoutResponse describes the sub-issue list an issue page is about
+// to load, counting only the children the caller can see.
+type subIssueLayoutResponse struct {
+	Total int32 `json:"total"`
+	// Groups is the number of stage headings: one per stage plus one for the
+	// unstaged rest, or 0 when no child has a stage.
+	Groups int32 `json:"groups"`
+}
+
 type IssueResponse struct {
 	ID          string  `json:"id"`
 	WorkspaceID string  `json:"workspace_id"`
@@ -133,6 +142,10 @@ type IssueResponse struct {
 	// request (MUL-11318). Omitted when not asked for or when loading failed;
 	// an issue without pins gets [].
 	PinnedComments *[]CommentResponse `json:"pinned_comments,omitempty"`
+	// SubIssueLayout is detail-only and opt-in through
+	// ?include=sub_issue_layout. The issue page reserves its sub-issue list's
+	// height from it. Omitted when not asked for or when loading failed.
+	SubIssueLayout *subIssueLayoutResponse `json:"sub_issue_layout,omitempty"`
 	// duplicateOfIssueID is the raw mark, kept off the wire; see DuplicateOf.
 	duplicateOfIssueID pgtype.UUID
 }
@@ -567,7 +580,8 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 	}
 }
 
-// issueListRowToResponse converts a list-query row (no description) to an IssueResponse.
+// issueListRowToResponse converts a list-query row to an IssueResponse. The
+// row's description is always NULL: the list does not return it.
 func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueResponse {
 	// Same pure built-in resolution as issueToResponse. (MUL-6243)
 	statusCategory := ""
@@ -644,45 +658,6 @@ func labelResponsesByIssue(rows []db.ListLabelsForIssuesRow, err error) map[stri
 		})
 	}
 	return out
-}
-
-func openIssueRowToResponse(i db.ListOpenIssuesRow, issuePrefix string) IssueResponse {
-	// Same pure built-in resolution as issueToResponse. (MUL-6243)
-	statusCategory := ""
-	if issuestatus.IsBuiltIn(i.Status) {
-		statusCategory = i.Status
-	}
-	identifier := issuePrefix + "-" + strconv.Itoa(int(i.Number))
-	return IssueResponse{
-		ID:                 uuidToString(i.ID),
-		WorkspaceID:        uuidToString(i.WorkspaceID),
-		Number:             i.Number,
-		Identifier:         identifier,
-		Title:              i.Title,
-		Description:        textToPtr(i.Description),
-		Status:             i.Status,
-		StatusCategory:     statusCategory,
-		Priority:           i.Priority,
-		AssigneeType:       textToPtr(i.AssigneeType),
-		AssigneeID:         uuidToPtr(i.AssigneeID),
-		CreatorType:        i.CreatorType,
-		CreatorID:          uuidToString(i.CreatorID),
-		RequesterID:        uuidToPtr(i.RequesterUserID),
-		ParentIssueID:      uuidToPtr(i.ParentIssueID),
-		BlockedBy:          []IssueBlockerResponse{},
-		duplicateOfIssueID: duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
-		ProjectID:          uuidToPtr(i.ProjectID),
-		Position:           i.Position,
-		Stage:              int4ToPtr(i.Stage),
-		StartDate:          dateToPtr(i.StartDate),
-		DueDate:            dateToPtr(i.DueDate),
-		CreatedAt:          timestampToString(i.CreatedAt),
-		UpdatedAt:          timestampToString(i.UpdatedAt),
-		Revision:           i.Revision,
-		LastActivityAt:     timestampToNanoPtr(i.LastActivityAt),
-		Metadata:           parseIssueMetadata(i.Metadata),
-		Properties:         parseIssueProperties(i.Properties),
-	}
 }
 
 type IssueAssigneeGroupResponse struct {
@@ -1561,21 +1536,23 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
-	// the description column when the response will not carry it.
+	// open_only=true used to return every open issue without pagination. Reject
+	// it instead of ignoring it: an ignored filter would answer 200 with
+	// finished issues mixed in.
+	if r.URL.Query().Get("open_only") == "true" {
+		writeError(w, http.StatusBadRequest, "open_only is no longer supported; use status_categories=unstarted,started and page with limit and offset")
+		return
+	}
+
+	// Explicit ?fields projection.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
 	// the query return an empty result set (or worse, match a NULL row).
-	var priorityFilter pgtype.Text
-	if p := r.URL.Query().Get("priority"); p != "" {
-		priorityFilter = pgtype.Text{String: p, Valid: true}
-	}
 	var assigneeFilter pgtype.UUID
 	if a := r.URL.Query().Get("assignee_id"); a != "" {
 		id, ok := parseUUIDOrBadRequest(w, a, "assignee_id")
@@ -1644,78 +1621,6 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	dateFilter, ok := parseIssueDateFilter(w, r.URL.Query())
 	if !ok {
-		return
-	}
-
-	// open_only=true returns all non-done/cancelled issues (no limit).
-	if r.URL.Query().Get("open_only") == "true" {
-		// Serialize the parsed AND-of-ORs groups into the single jsonb param
-		// the static query unrolls (see properties_filter in ListOpenIssues).
-		var openPropertiesFilter []byte
-		if len(propertiesFilter) > 0 {
-			marshaled, marshalErr := json.Marshal(propertiesFilter)
-			if marshalErr != nil {
-				writeError(w, http.StatusInternalServerError, "failed to list issues")
-				return
-			}
-			openPropertiesFilter = marshaled
-		}
-		terminalStatusKeys, err := h.terminalIssueStatusKeys(ctx, wsUUID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
-			return
-		}
-		openHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
-		if !ok {
-			return
-		}
-		issues, err := h.Queries.ListOpenIssues(ctx, db.ListOpenIssuesParams{
-			BlockedOnly:        r.URL.Query().Get("blocked") == "true",
-			WorkspaceID:        wsUUID,
-			TerminalStatusKeys: terminalStatusKeys,
-			Priority:           priorityFilter,
-			AssigneeID:         assigneeFilter,
-			AssigneeIds:        assigneeIdsFilter,
-			CreatorID:          creatorFilter,
-			CreatedByUserID:    createdByUserFilter,
-			ProjectID:          projectFilter,
-			InvolvesUserID:     involvesUserFilter,
-			MetadataFilter:     metadataFilter,
-			PropertiesFilter:   openPropertiesFilter,
-			HiddenProjectIds:   openHidden.Param(),
-		})
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to list issues")
-			return
-		}
-
-		prefix := h.getIssuePrefix(ctx, wsUUID)
-		ids := make([]pgtype.UUID, len(issues))
-		var originals []pgtype.UUID
-		var blockerPageIDs []pgtype.UUID
-		for i, issue := range issues {
-			ids[i] = issue.ID
-			originals = appendDuplicateOriginal(originals, issue.Status, issue.DuplicateOfIssueID)
-			blockerPageIDs = append(blockerPageIDs, issue.ID)
-		}
-		labelsMap := h.labelsByIssue(ctx, wsUUID, ids)
-		fillOpen := h.newStatusCategoryFiller(ctx, wsUUID, openHidden, originals, blockerPageIDs...)
-		resp := make([]IssueResponse, len(issues))
-		for i, issue := range issues {
-			resp[i] = openIssueRowToResponse(issue, prefix)
-			fillOpen(&resp[i])
-			labels := labelsMap[resp[i].ID]
-			if labels == nil {
-				labels = []LabelResponse{}
-			}
-			resp[i].Labels = &labels
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{
-			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-			"issues":             resp,
-			"total":              len(resp),
-		})
 		return
 	}
 
@@ -2025,19 +1930,17 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	descriptionColumn := "i.description"
-	if !selectDescription {
-		// The caller projected description out: skip reading the large column.
-		descriptionColumn = "NULL::text AS description"
-	}
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
+	// description is selected as NULL: the list does not return it (the detail
+	// read does), so the column of up to 64k characters per issue is never
+	// read. The key stays in the row because installed clients require it.
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -2448,9 +2351,9 @@ func (h *Handler) ListGroupedIssues(w http.ResponseWriter, r *http.Request) {
 		where = append(where, propertiesFilterPredicate(filter, addArg))
 	}
 	// Mirror the involves_user_id 2-branch predicate from sqlc's ListIssues /
-	// ListOpenIssues / CountIssues. Member-direct assignment is excluded by
-	// design: that semantics belongs to tab 1 (`assignee_id`), and tab 3 must
-	// stay disjoint from tab 1.
+	// CountIssues. Member-direct assignment is excluded by design: that
+	// semantics belongs to tab 1 (`assignee_id`), and tab 3 must stay disjoint
+	// from tab 1.
 	if raw := r.URL.Query().Get("involves_user_id"); raw != "" {
 		id, ok := parseUUIDOrBadRequest(w, raw, "involves_user_id")
 		if !ok {
@@ -2770,9 +2673,10 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	compact := parseBoolQuery(r, "compact")
-	// Determine whether this response can carry description before loading the
-	// row, so an explicit fields whitelist without it never reads the column.
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	// Determine whether this response needs the description before loading the
+	// row, so an explicit fields whitelist that does not never reads the column.
+	// attachments needs it to tell which files the description references.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description") || slices.Contains(fields, "attachments")
 	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
@@ -2781,8 +2685,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave. Skipped when description is not in
-	// the response (the flush exists for the description value).
+	// have typed, not the last autosave. Skipped when the response does not
+	// depend on the description.
 	if selectDescription {
 		issue = h.flushIssueDescriptionCollab(r, issue)
 	}
@@ -2800,6 +2704,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 			Attachments:   slices.Contains(fields, "attachments"),
 		}
 	}
+	includes := strings.Split(r.URL.Query().Get("include"), ",")
+	needs.SubIssueLayout = slices.Contains(includes, "sub_issue_layout") || slices.Contains(fields, "sub_issue_layout")
 	resp, err := h.issueDetailResponse(r, issue, hidden, needs, attachmentURLModeFromRequest(r))
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -2809,7 +2715,7 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if slices.Contains(strings.Split(r.URL.Query().Get("include"), ","), "pinned_comments") || slices.Contains(fields, "pinned_comments") {
+	if slices.Contains(includes, "pinned_comments") || slices.Contains(fields, "pinned_comments") {
 		pinned, err := h.pinnedCommentResponses(r, issue)
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -2847,7 +2753,7 @@ var errIssueSourceContext = errors.New("load issue source context")
 func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds, attachmentMode attachmentURLMode) (IssueResponse, error) {
 	prefix := h.getIssuePrefix(r.Context(), issue.WorkspaceID)
 	resp := issueToResponse(issue, prefix)
-	detail := h.readIssueDetail(r.Context(), issue, needs)
+	detail := h.readIssueDetail(r.Context(), issue, hidden, needs)
 	h.fillStatusCategory(r.Context(), issue.WorkspaceID, hidden, &resp)
 	detailLabels := labelResponsesByIssue(detail.labels, detail.labelsErr)[uuidToString(issue.ID)]
 	if detailLabels == nil {
@@ -2879,10 +2785,27 @@ func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden pr
 	if isQueryCancellation(r, detail.attachmentsErr) {
 		return IssueResponse{}, detail.attachmentsErr
 	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+	if detail.attachmentsErr == nil {
+		// Only what the issue page shows. ListAttachments still returns every
+		// row, which the description editor needs to restore a file.
+		for _, a := range service.AttachmentsOnIssue(issue.Description.String, detail.attachments) {
+			resp.Attachments = append(resp.Attachments, h.attachmentToResponse(a, attachmentMode))
+		}
+	}
+
+	if needs.SubIssueLayout {
+		if isQueryCancellation(r, detail.subIssueLayoutErr) {
+			return IssueResponse{}, detail.subIssueLayoutErr
+		}
+		if detail.subIssueLayoutErr != nil {
+			slog.Warn("load sub-issue layout failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", detail.subIssueLayoutErr)...)
+		} else {
+			row := detail.subIssueLayout
+			layout := subIssueLayoutResponse{Total: row.Total, Groups: row.Stages}
+			if row.Staged > 0 && row.Staged < row.Total {
+				layout.Groups++
+			}
+			resp.SubIssueLayout = &layout
 		}
 	}
 
@@ -4071,6 +3994,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
 	}
 	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
+	h.processChildEvents(r.Context(), issue.ParentIssueID)
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
 
@@ -6030,6 +5954,7 @@ type BatchDeleteIssuesRequest struct {
 
 func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
+	r = h.withWakeupActor(r)
 	var req BatchDeleteIssuesRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")

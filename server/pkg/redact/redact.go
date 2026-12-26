@@ -203,6 +203,43 @@ var patterns = []secretPattern{
 		placeholder: "[REDACTED_HUGGING_FACE_TOKEN]",
 		literals:    []string{"hf_"},
 	},
+
+	// xAI API keys: xai- followed by exactly 80 letters, digits and
+	// underscores. Its position, the kept JSON control escape and the
+	// placeholder without spaces follow the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>xai-[0-9A-Za-z_]{80})\b`),
+		replacement: "${1}[REDACTED_XAI_API_KEY]",
+		rule:        RuleXAIKey,
+		placeholder: "[REDACTED_XAI_API_KEY]",
+		literals:    []string{"xai-"},
+	},
+
+	// DigitalOcean tokens: a personal access token (dop_v1_), an OAuth access
+	// token (doo_v1_) or an OAuth refresh token (dor_v1_), each followed by 64
+	// lowercase hex characters. Its position, the kept JSON control escape and
+	// the placeholder without spaces follow the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>do[por]_v1_[0-9a-f]{64})\b`),
+		replacement: "${1}[REDACTED_DIGITALOCEAN_TOKEN]",
+		rule:        RuleDigitalOceanToken,
+		placeholder: "[REDACTED_DIGITALOCEAN_TOKEN]",
+		literals:    []string{"dop_v1_", "doo_v1_", "dor_v1_"},
+	},
+
+	// Shopify tokens: an access token (shpat_, shpca_, shppa_, shpua_), a
+	// refresh token (shprt_) or a shared secret (shpss_), each followed by
+	// exactly 32 hex characters. Shopify documents these values as opaque, so
+	// the body shape is a detection assumption, not a guarantee. Its position,
+	// the kept JSON control escape and the placeholder without spaces follow
+	// the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32})\b`),
+		replacement: "${1}[REDACTED_SHOPIFY_TOKEN]",
+		rule:        RuleShopifyToken,
+		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
+		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
+	},
 }
 
 // Rules Find reports. JWTs, Bearer headers and KEY=value pairs are masked in
@@ -222,6 +259,9 @@ const (
 	RuleNPMToken           = "npm_token"
 	RuleConnectionPassword = "connection_string_password"
 	RuleHuggingFaceToken   = "huggingface_token"
+	RuleXAIKey             = "xai_api_key"
+	RuleDigitalOceanToken  = "digitalocean_token"
+	RuleShopifyToken       = "shopify_token"
 )
 
 // Match is one secret Find located. Start and End are byte offsets of the
@@ -518,6 +558,10 @@ func Mask(m Match) string {
 	switch {
 	case strings.HasPrefix(v, "AKIA") || strings.HasPrefix(v, "AIza"):
 		prefix = v[:4]
+	case m.Rule == RuleXAIKey:
+		// The key body may hold underscores, which maskPrefix would read as
+		// more prefix and show.
+		prefix = "xai-"
 	default:
 		prefix = maskPrefix.FindString(v)
 	}
@@ -547,7 +591,7 @@ var credentialAssignment = regexp.MustCompile(
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 

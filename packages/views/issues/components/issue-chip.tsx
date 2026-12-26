@@ -54,15 +54,21 @@ export interface IssueChipProps {
 const BASE_CLASS =
   "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted mx-0.5 px-1.5 py-0.5 text-caption";
 
-/** The issue a chip shows, from the issue list cache or, past its first page,
- *  the issue's own query. Undefined until it loads, or when it is gone. */
+/** The issue a chip shows, from the issue list cache or, when that is not
+ *  loaded or lacks it, the issue's own query. Undefined until it loads, or
+ *  when it is gone. */
 export function useChipIssue(issueId: string) {
   const wsId = useWorkspaceId();
-  const { data: issues = [] } = useQuery(issueListOptions(wsId));
+  // Reused when something else loaded it, never requested for a chip: the
+  // fallback below would start alongside it anyway.
+  const { data: issues = [] } = useQuery({
+    ...issueListOptions(wsId),
+    enabled: (query) => query.state.data !== undefined,
+  });
   const listIssue = issues.find((i) => i.id === issueId);
 
   // Fallback fetch for issues outside the list's first page (the first
-  // ISSUE_PAGE_SIZE issues across all categories).
+  // ISSUE_PAGE_SIZE issues across all categories), or without a loaded list.
   const { data: detailIssue } = useQuery({
     ...issueDetailOptions(wsId, issueId),
     enabled: !listIssue,

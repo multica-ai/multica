@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
 import type { AgentTask } from "@multica/core/types";
@@ -13,7 +13,6 @@ const mockState = vi.hoisted(() => ({
   tasks: [] as AgentTask[],
   taskMessagesOptions: vi.fn(),
   popoverOpen: false,
-  reducedMotion: false,
   // Captures the props the chip passes to PopoverTrigger so a test can assert
   // the card is wired to open on hover, not only on click.
   triggerProps: undefined as Record<string, unknown> | undefined,
@@ -26,10 +25,6 @@ vi.mock("@multica/core/api", () => ({
   },
   dispatchReasonCode: () => undefined,
   errorCode: () => undefined,
-}));
-
-vi.mock("@multica/core/appearance", () => ({
-  useReducedMotion: () => mockState.reducedMotion,
 }));
 
 vi.mock("@multica/core/workspace/hooks", () => ({
@@ -144,7 +139,6 @@ vi.mock("@tanstack/react-query", async () => {
 });
 
 import {
-  COMPLETED_LINGER_MS,
   formatCompactClock,
   IssueAgentHeaderChip,
 } from "./issue-agent-header-chip";
@@ -221,16 +215,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockState.tasks = [];
   mockState.popoverOpen = false;
-  mockState.reducedMotion = false;
   mockState.triggerProps = undefined;
   listTaskMessages.mockReset();
   listTaskMessages.mockResolvedValue([]);
   cancelTask.mockReset();
   cancelTask.mockResolvedValue(makeTask({ status: "cancelled" }));
-});
-
-afterEach(() => {
-  vi.useRealTimers();
 });
 
 describe("formatCompactClock", () => {
@@ -533,72 +522,25 @@ describe("IssueAgentHeaderChip", () => {
     expect(screen.getAllByRole("button", { name: "Cancel run" })).toHaveLength(6);
   });
 
-  it("shows a transient completed pill for 4s when an active run finishes, then clears automatically", () => {
-    vi.useFakeTimers();
-    mockState.reducedMotion = true;
-    const qc = newClient();
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID, status: "running" })];
+  it.each(["completed", "failed", "cancelled"] as const)(
+    "renders nothing as soon as the last active run is %s",
+    (status) => {
+      const qc = newClient();
+      mockState.tasks = [makeTask({ status: "running" })];
+      const { container, rerender } = renderChip({ qc });
+      expect(screen.getByRole("button", { name: "Walt is working" })).toBeInTheDocument();
 
-    const { rerender } = renderChip({ qc });
-    expect(screen.getByRole("button", { name: "Walt is working" })).toBeInTheDocument();
+      mockState.tasks = [makeTask({ status, completed_at: "2026-06-08T08:05:00Z" })];
+      rerender(
+        <QueryClientProvider client={qc}>
+          <IssueAgentHeaderChip issueId="issue-1" onJumpToRun={vi.fn()} />
+        </QueryClientProvider>,
+      );
 
-    mockState.tasks = [
-      makeTask({
-        id: LIVE_TASK_ID,
-        status: "completed",
-        completed_at: "2026-06-08T08:05:00Z",
-      }),
-    ];
-    rerender(
-      <QueryClientProvider client={qc}>
-        <IssueAgentHeaderChip issueId="issue-1" onJumpToRun={vi.fn()} />
-      </QueryClientProvider>,
-    );
-
-    const donePill = screen.getByTestId("agent-completed-chip");
-    expect(donePill).toHaveAccessibleName("Walt finished");
-
-    act(() => {
-      vi.advanceTimersByTime(COMPLETED_LINGER_MS);
-    });
-    expect(screen.queryByTestId("agent-completed-chip")).not.toBeInTheDocument();
-  });
-
-  it("jumps to the completed run and dismisses the transient pill on click, and never leaks across issues", () => {
-    vi.useFakeTimers();
-    mockState.reducedMotion = true;
-    const onJumpToRun = vi.fn();
-    const qc = newClient();
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID_2, status: "running" })];
-
-    const { rerender, unmount } = renderChip({ qc, onJumpToRun });
-
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID_2, status: "completed" })];
-    rerender(
-      <QueryClientProvider client={qc}>
-        <IssueAgentHeaderChip
-          issueId="issue-1"
-          onJumpToRun={onJumpToRun}
-          handoffRound={{ agentId: "agent-1", round: 1 }}
-        />
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(screen.getByTestId("agent-completed-chip"));
-    expect(onJumpToRun).toHaveBeenCalledExactlyOnceWith(LIVE_TASK_ID_2);
-    expect(screen.queryByTestId("agent-completed-chip")).not.toBeInTheDocument();
-    unmount();
-
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID, status: "running" })];
-    const second = renderChip({ qc, issueId: "issue-1" });
-    mockState.tasks = [makeTask({ id: LIVE_TASK_ID, status: "completed" })];
-    second.rerender(
-      <QueryClientProvider client={qc}>
-        <IssueAgentHeaderChip issueId="issue-2" />
-      </QueryClientProvider>,
-    );
-    expect(screen.queryByTestId("agent-completed-chip")).not.toBeInTheDocument();
-  });
+      // Zero DOM nodes: the header container hides itself with `empty:hidden`.
+      expect(container).toBeEmptyDOMElement();
+    },
+  );
 
   it("collapses multiple members of the same squad into one squad chip and groups them in the popover", () => {
     mockState.tasks = [

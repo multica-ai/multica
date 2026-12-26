@@ -527,6 +527,13 @@ func validateAndNormalizeWorkspaceRepos(value any) ([]byte, error) {
 	return out, nil
 }
 
+// workspaceQuietHours is what an autopilot without quiet hours of its own gets
+// from the workspace settings; the zero value when they are off.
+func workspaceQuietHours(settings []byte) service.CheckinQuietHours {
+	hours, _ := service.ResolveEffectiveQuietHours(nil, service.ParseWorkspaceAutomationSettings(settings).QuietHours)
+	return hours
+}
+
 func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := workspaceIDFromURL(r, "id")
 	idUUID, ok := parseUUIDOrBadRequest(w, id, "workspace id")
@@ -543,6 +550,8 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
 	}
+	// The default quiet hours before this update; nil when they are unknown.
+	var quietBefore *service.CheckinQuietHours
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" {
@@ -558,18 +567,25 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		params.Context = pgtype.Text{String: *req.Context, Valid: true}
 	}
 	if req.Settings != nil {
+		existing, existingErr := h.Queries.GetWorkspace(r.Context(), idUUID)
+		if existingErr == nil {
+			quiet := workspaceQuietHours(existing.Settings)
+			quietBefore = &quiet
+		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
 			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err := service.ValidateWorkspaceAutomationSettings(incoming); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			// Only an old client's flip of the retired PR switch needs the
 			// stored value; see reconcilePRMergeSettings.
 			var stored map[string]any
-			if _, sent := incoming[prAutoCompleteLegacyKey]; sent {
-				if existing, err := h.Queries.GetWorkspace(r.Context(), idUUID); err == nil {
-					_ = json.Unmarshal(existing.Settings, &stored)
-				}
+			if _, sent := incoming[prAutoCompleteLegacyKey]; sent && existingErr == nil {
+				_ = json.Unmarshal(existing.Settings, &stored)
 			}
 			reconcilePRMergeSettings(stored, incoming)
 		}
@@ -614,6 +630,22 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("update workspace failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to update workspace")
 		return
+	}
+
+	// Most settings edits leave the quiet hours alone. When they do change, the
+	// next runs shown for the autopilots that inherit them move too. The save
+	// itself has succeeded by now, and the scheduler applies quiet hours on its
+	// own, so a failure here only leaves an outdated time on display.
+	if req.Settings != nil {
+		if quiet := workspaceQuietHours(ws.Settings); quietBefore == nil || quiet != *quietBefore {
+			autopilotIDs, err := h.Queries.ListAutopilotIDsInheritingWorkspaceQuietHours(r.Context(), ws.ID)
+			if err == nil {
+				err = refreshAutopilotsNextRun(r.Context(), h.Queries, autopilotIDs, quiet)
+			}
+			if err != nil {
+				slog.Warn("refresh next runs after a quiet hours change failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", id)...)
+			}
+		}
 	}
 
 	slog.Info("workspace updated", append(logger.RequestAttrs(r), "workspace_id", id)...)
@@ -1145,7 +1177,7 @@ var workspaceDeleteOwnerPageSize int32 = 500
 //   - Children first, in the application layer. DetachTaskBatchReferences breaks
 //     inbound references and DeleteTaskBatch removes task_usage, task_message,
 //     task_token, the two outbound card tables and chat_draft_restore before the
-//     task rows themselves. The legacy FK cascades stay a safety net only.
+//     task rows themselves. No foreign key does any of it (MUL-11577).
 //
 // Late arrivals are handled by the fence, not here: migration 284 makes every task
 // write take FOR KEY SHARE on its owners' workspace rows, which conflicts with the
@@ -1442,8 +1474,8 @@ func (h *Handler) workspaceSubscriptionBlocksDelete(ctx context.Context, workspa
 // FOR KEY SHARE on the workspace rows behind the task's owners and then on the
 // owner rows themselves, which conflicts with the FOR UPDATE that
 // LockWorkspaceForDelete holds for this whole transaction. Called from the writing
-// statement, so it is in the writer's transaction by construction, and independent
-// of the legacy foreign keys.
+// statement, so it is in the writer's transaction by construction. The database
+// has no foreign key to take these locks (MUL-11577).
 //
 // These owner-row locks add a second, narrower barrier — they also block
 // ownership-changing UPDATEs of tasks that already exist — and cost nothing to
@@ -1558,7 +1590,7 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	}
 
 	// Invalidate membership cache for all workspace members before deletion.
-	// After CASCADE deletes the member rows, cache entries become harmless
+	// Once teardown deletes the member rows, cache entries become harmless
 	// orphans (downstream lookups for the deleted workspace will fail), but
 	// proactive invalidation prevents any stale-access window up to TTL.
 	var affectedUserIDs []string
@@ -1581,8 +1613,8 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	// The teardown runs in one transaction so the chat_session row locks below
 	// are still held when DeleteWorkspace sweeps chat_draft_restore. Without
 	// them, FinalizeDeferredCancelledChat could commit a restore for one of
-	// these sessions after the sweep's snapshot was taken: the session cascades
-	// away, the restore has no FK to follow it (MUL-3515) and no reaper, and the
+	// these sessions after the sweep's snapshot was taken: the session is
+	// deleted, the restore has no FK to follow it (MUL-3515) and no reaper, and the
 	// user's prompt is stranded forever (#5219). The finalizer takes the same
 	// lock before inserting, so it either blocks until the session is gone and
 	// skips the insert, or commits first and the sweep sees its row.
@@ -1590,7 +1622,7 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	// The workspace row is locked first, because the session locks only cover
 	// sessions that already exist: a CreateChatSession committing inside the
 	// delete window would otherwise slip in a session nobody locked, and its
-	// restore would outlive the cascade the same way. Holding the workspace row
+	// restore would outlive the teardown the same way. Holding the workspace row
 	// FOR UPDATE blocks that insert on the workspace write fence (FOR KEY SHARE,
 	// see LockWorkspaceForDelete), as it does every other workspace-owned write.
 	tx, err := h.TxStarter.Begin(ctx)
@@ -1633,9 +1665,10 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		return timings, workspaceDeleteStepError{step: "list source context pending objects", err: err}
 	}
 
-	// Keep the relationship graph in the application layer. Each step is a
-	// set-based delete scoped by workspace_id; the legacy cascades remain only
-	// as an expand-phase safety net until a later schema contract.
+	// The relationship graph is the application's: no foreign key deletes or
+	// detaches anything (MUL-11569). Each step is a set-based delete scoped by
+	// workspace_id. Rows that name each other within the workspace, such as a
+	// sub-issue and its parent, need no detach step, because both go.
 	var deletedPATHashes []string
 	deleteSteps := []struct {
 		name string
@@ -1651,10 +1684,6 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			// lockWorkspaceTaskOwners.
 			name: "lock task owners",
 			run:  func() error { return lockWorkspaceTaskOwners(ctx, qtx, wsID) },
-		},
-		{
-			name: "prepare relationship graph",
-			run:  func() error { return qtx.PrepareWorkspaceDeletionLinks(ctx, wsID) },
 		},
 		{
 			// These FK-free intents deliberately survive the transaction so the

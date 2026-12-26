@@ -120,7 +120,7 @@ function DialogContent({
               render={
                 <Button
                   variant="ghost"
-                  className="absolute top-2 right-2"
+                  className="absolute top-2 right-2 rounded-button"
                   size="icon-sm"
                 />
               }
@@ -158,7 +158,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-dialog border-t border-surface-border bg-surface-hover/70 p-4 sm:flex-row sm:justify-end",
+        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-dialog border-t border-surface-border bg-surface-hover/70 p-3 sm:flex-row sm:justify-end",
         className
       )}
       {...props}

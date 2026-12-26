@@ -467,8 +467,6 @@ func (s *Service) handleGetProjectContext(ctx context.Context, cc *callContext, 
 		params.Set("project_id", projectID)
 		params.Set("limit", strconv.Itoa(maxIssues))
 		if !includeClosed {
-			// Use status_categories rather than open_only=true so the backend
-			// applies limit/offset pagination and avoids unbounded full scans.
 			params.Set("status_categories", "unstarted,started")
 		}
 		var resp struct {
@@ -551,8 +549,6 @@ func (s *Service) handleListIssues(ctx context.Context, cc *callContext, ws work
 		params.Set("assignee_id", v)
 	}
 	if boolArg(args, "open_only", false) {
-		// Use status_categories so limit, offset, status, and priority filters
-		// are all honored together (the backend's open_only shortcut ignores them).
 		params.Set("status_categories", "unstarted,started")
 	}
 	limit := clampInt(intArg(args, "limit", 25), 1, 50)

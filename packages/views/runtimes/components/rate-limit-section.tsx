@@ -29,7 +29,7 @@ import {
 } from "@multica/core/runtimes/rate-limits";
 import { useT, useTimeAgo } from "../../i18n";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
-import { ObjectSectionCard, ObjectSectionEmpty } from "../../layout/object-page";
+import { ObjectSection, ObjectSectionCard, ObjectSectionEmpty } from "../../layout/object-page";
 import { CollectionEmptyValue } from "../../layout/collection-list";
 
 // Runtime rate limits (MUL-9427 / MUL-11840): the plan windows of the account
@@ -304,17 +304,29 @@ function WindowRow({ view }: { view: RateLimitWindowView }) {
   );
 }
 
-export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
+export function RateLimitSection({ runtime, children }: { runtime: AgentRuntime; children?: React.ReactNode }) {
+  const { t } = useT("runtimes");
+  const { data, isLoading } = useQuery(runtimeRateLimitsOptions(runtime.id));
+  return (
+    <>
+      <ObjectSection title={t(($) => $.rate_limits.title)}>
+        {isLoading ? <Skeleton className="h-32 w-full rounded-lg" /> : (
+          <RateLimitBody rateLimits={data?.rate_limits ?? null} />
+        )}
+      </ObjectSection>
+      {!isLoading && children}
+    </>
+  );
+}
+
+function RateLimitBody({ rateLimits }: { rateLimits: RuntimeRateLimits | null }) {
   const text = useRateLimitText();
   const timeAgo = useTimeAgo();
   const now = useMinuteTick();
-  const { data, isLoading } = useQuery(runtimeRateLimitsOptions(runtime.id));
-  const rateLimits = data?.rate_limits ?? null;
   const views = useWindowViews(rateLimits, now);
   const credits = rateLimits?.credits;
   const showCredits = hasActiveRateLimitCredits(credits);
 
-  if (isLoading) return <Skeleton className="h-32 w-full rounded-lg" />;
   if (!rateLimits || (views.length === 0 && !showCredits)) {
     return (
       <ObjectSectionEmpty
@@ -328,7 +340,7 @@ export function RateLimitSection({ runtime }: { runtime: AgentRuntime }) {
   const plan = planLabel(rateLimits.plan_type);
   return (
     <ObjectSectionCard>
-      <div className="flex min-w-0 items-center gap-2 px-4 py-2.5 text-caption text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 px-4 py-3 text-caption text-muted-foreground">
         {plan && (
           <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 font-medium text-foreground">
             {plan}

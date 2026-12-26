@@ -37,6 +37,21 @@ export function countActiveFilterDimensions(
   return count;
 }
 
+/** Whether a row passes every active filter dimension. */
+export function matchesAutopilotFilters(
+  a: Autopilot,
+  filters: AutopilotListFilters,
+): boolean {
+  const passes = (selected: string[], values: string[]) =>
+    selected.length === 0 || values.some((value) => selected.includes(value));
+  return (
+    passes(filters.assignees, [actorFilterValue(a.assignee_type, a.assignee_id)]) &&
+    passes(filters.modes, [a.execution_mode]) &&
+    passes(filters.triggerKinds, a.trigger_kinds ?? []) &&
+    passes(filters.creators, [actorFilterValue(a.created_by_type, a.created_by_id)])
+  );
+}
+
 /**
  * The header's filter icon and its menu. Status is the title's scope, so it
  * never appears here.

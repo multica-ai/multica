@@ -136,11 +136,15 @@ import {
   type MainRendererMessageChannel,
 } from "../shared/main-renderer-messages";
 import { AuthSessionCoordinator } from "./auth-session-coordinator";
-import { PendingDesktopAuthManager } from "./auth-deep-link";
+import {
+  PendingDesktopAuthManager,
+  parseDesktopLoginRequest,
+} from "./auth-deep-link";
 import { MainWindowRegistry } from "./main-window-registry";
 import {
   NotificationGate,
   parseNativeNotificationPayload,
+  ShownNotifications,
 } from "./notification-gate";
 
 configureLinuxFileDialogs(app.commandLine);
@@ -227,6 +231,7 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
 );
 const pendingDesktopAuth = new PendingDesktopAuthManager();
 const notificationGate = new NotificationGate();
+const shownNotifications = new ShownNotifications<Notification>();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(
   (window, channel, payload) => {
     if (!window.isDestroyed()) window.webContents.send(channel, payload);
@@ -259,30 +264,14 @@ function isSystemTrayDark(): boolean {
   );
 }
 
-// Windows with a full-window overlay open (see `window:setImmersive`).
-const immersiveWindows = new WeakSet<BrowserWindow>();
-
-function applyWindowsTitleBarOverlay(
-  window: BrowserWindow,
-  kind: "main" | "issue",
-  isDark: boolean,
-): void {
-  if (process.platform !== "win32" || typeof window.setTitleBarOverlay !== "function") {
-    return;
-  }
-  window.setTitleBarOverlay(
-    resolveWindowsTitleBarOverlay(kind, isDark, {
-      immersive: immersiveWindows.has(window),
-    }),
-  );
-}
-
 function syncWindowChromeTheme(): void {
   const isDark = isWindowDark();
   const applyToWindow = (window: BrowserWindow, kind: "main" | "issue") => {
     if (window.isDestroyed()) return;
     window.setBackgroundColor(resolveWindowBackgroundColor(kind, isDark));
-    applyWindowsTitleBarOverlay(window, kind, isDark);
+    if (process.platform === "win32" && typeof window.setTitleBarOverlay === "function") {
+      window.setTitleBarOverlay(resolveWindowsTitleBarOverlay(kind, isDark));
+    }
   };
   for (const window of mainWindows.all()) {
     applyToWindow(window, "main");
@@ -1004,6 +993,16 @@ if (!gotTheLock) {
 
     app.on("browser-window-created", (_, window) => {
       optimizer.watchWindowShortcuts(window);
+      // Preserve even the last standalone issue window on Cancel. Auth
+      // teardown removes its windows from the registry before closing them.
+      if (process.platform !== "darwin") {
+        window.on("close", (event) => {
+          if (windowSessionFrozen || (!mainWindows.has(window) && !entityWindows.has(window))) return;
+          if (BrowserWindow.getAllWindows().length !== 1) return;
+          event.preventDefault();
+          app.quit();
+        });
+      }
     });
 
     // IPC: open URL in default browser (used by renderer for Google login).
@@ -1018,12 +1017,13 @@ if (!gotTheLock) {
     // IPC: initiate browser-based sign-in with a one-time CSRF nonce owned by
     // the main process. The callback deep link is accepted only if it returns
     // this exact nonce while the login is pending.
-    ipcMain.handle("auth:start-browser-login", () => {
+    ipcMain.handle("auth:start-browser-login", (_event, request: unknown) => {
       if (!runtimeConfigResult.ok) {
         return { ok: false, reason: "no_runtime_config" } as const;
       }
       const { url } = pendingDesktopAuth.beginLogin(
         runtimeConfigResult.config.appUrl,
+        parseDesktopLoginRequest(request),
       );
       void openExternalSafely(url);
       return { ok: true } as const;
@@ -1237,24 +1237,12 @@ if (!gotTheLock) {
     // IPC: toggle immersive mode for full-screen overlays. macOS hides the
     // traffic lights so overlays (e.g. create-workspace) can place UI in the
     // top-left corner without fighting the native controls' hit-test.
-    // Windows cannot hide its caption buttons; overlays pad around them, and
-    // the glyphs switch to light so they stay visible on the dark overlay.
+    // Windows cannot hide its caption buttons; overlays start below them.
     ipcMain.handle("window:setImmersive", (event, immersive: boolean) => {
       const window = BrowserWindow.fromWebContents(event.sender);
       if (!window || window.isDestroyed()) return;
-      if (process.platform === "darwin") {
-        window.setWindowButtonVisibility(!immersive);
-        return;
-      }
-      if (process.platform === "win32") {
-        if (immersive) immersiveWindows.add(window);
-        else immersiveWindows.delete(window);
-        applyWindowsTitleBarOverlay(
-          window,
-          entityWindows.has(window) ? "issue" : "main",
-          isWindowDark(),
-        );
-      }
+      if (process.platform !== "darwin") return;
+      window.setWindowButtonVisibility(!immersive);
     });
 
     ipcMain.handle("window:foreground", (event) =>
@@ -1326,7 +1314,11 @@ if (!gotTheLock) {
         body: payload.body,
       });
       const notificationSessionGeneration = authSessionGeneration;
+      // Not released on "close": Windows also emits it when a banner times out
+      // into the Action Center, where it can still be clicked.
+      shownNotifications.hold(notification);
       notification.on("click", () => {
+        shownNotifications.release(notification);
         // A banner emitted for user A must not navigate after the main window
         // logs out or switches to user B.
         if (notificationSessionGeneration !== authSessionGeneration) return;
@@ -1339,13 +1331,14 @@ if (!gotTheLock) {
             slug: payload.slug,
             itemId: payload.itemId,
             ...(payload.chatSessionId
-              ? { chatSessionId: payload.chatSessionId }
+              ? { chatSessionId: payload.chatSessionId, projectId: payload.projectId }
               : { issueKey: payload.issueKey }),
           },
           mainWindows.findByWorkspace(payload.slug),
         );
       });
       notification.on("failed", (_event, error) => {
+        shownNotifications.release(notification);
         console.warn("Native notification delivery failed:", error);
       });
       notification.on("show", () => console.info("Native notification displayed"));
@@ -1452,6 +1445,7 @@ if (!gotTheLock) {
       () => mainWindows.mostRecent(),
       () => mainWindows.all(),
       {
+        updater: updaterController,
         onStatusChange: (status) => {
           daemonTrayController?.setStatus(status);
         },

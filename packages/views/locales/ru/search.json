@@ -86,7 +86,7 @@
     "copy_link": "Копировать ссылку на проект"
   },
   "agent": {
-    "chat": "Чат с {{name}}",
+    "chat": "Новый чат с {{name}}",
     "assign_issue": "Назначить задачу агенту {{name}}...",
     "new_issue": "Новая задача для {{name}}",
     "pin_in_chat": "Закрепить в чате",
@@ -154,7 +154,7 @@
   },
   "best": {
     "assign": "Назначить «{{subject}}»: {{name}}",
-    "chat": "Чат с {{name}}",
+    "chat": "Новый чат с {{name}}",
     "new_issue_in": "Новая задача в «{{name}}»"
   },
   "types": {

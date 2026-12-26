@@ -521,7 +521,7 @@ func (s *ChatWakeupService) evaluateChatCondition(ctx context.Context, tx pgx.Tx
 		if err != nil {
 			return false, "", nil, err
 		}
-		children, err := loadSubIssues(ctx, tx, q, parent, w.WorkspaceID)
+		children, err := loadSubIssues(ctx, tx, q, parent, w.WorkspaceID, pgtype.UUID{})
 		if err != nil {
 			return false, "", nil, err
 		}

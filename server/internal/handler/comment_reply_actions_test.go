@@ -12,7 +12,7 @@ import (
 
 func TestCommentReplyActionsCreateAndTimeline(t *testing.T) {
 	f := newSupplementFixture(t, "claude", "running", false)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	// Create another issue in the same workspace to reference as duplicate target.
 	dupTargetID := createTestIssue(t, "Original issue", "todo", "none")
@@ -79,7 +79,7 @@ func TestCommentReplyActionsForbiddenForMembers(t *testing.T) {
 
 func TestCommentReplyActionsRejectInvalidTargets(t *testing.T) {
 	f := newSupplementFixture(t, "claude", "running", false)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	postRaw := func(actions []map[string]any) *testutil.Response {
 		req := newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
@@ -123,7 +123,7 @@ func TestCommentReplyActionsPrivateDuplicateFilteringAndRevocation(t *testing.T)
 	// Attach a running agent task on the public issue owned by testUserID
 	// (who is a member of the private project, so creating the action succeeds).
 	f := newSupplementFixture(t, "claude", "running", false)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, pp.publicIssue)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), pp.publicIssue)
 	// Point the running task's issue_id at pp.publicIssue and create a trigger comment there.
 	triggerID := dbfx.Comment(t, pp.publicIssue, "trigger comment")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET issue_id = $1, trigger_comment_id = $2 WHERE id = $3`, pp.publicIssue, triggerID, f.taskID)
@@ -239,7 +239,7 @@ func TestCommentReplyActionsPrivateDuplicateFilteringAndRevocation(t *testing.T)
 func TestCommentReplyActionsThreadRecentRootsAndSummary(t *testing.T) {
 	pp := newPrivateProjectFixture(t)
 	f := newSupplementFixture(t, "claude", "running", false)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, pp.publicIssue)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), pp.publicIssue)
 
 	// Root comment with a long body (12,000 chars) + reply action, and a reply
 	// under it with mixed private-duplicate + set_priority actions.

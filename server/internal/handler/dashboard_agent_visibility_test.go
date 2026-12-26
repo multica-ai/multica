@@ -83,7 +83,7 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	started := time.Now().UTC().Add(-30 * time.Minute)
 	completed := started.Add(10 * time.Minute) // 600s run
@@ -104,7 +104,7 @@ func TestDashboardPerAgentRollupsFoldRestrictedAgents(t *testing.T) {
 			t.Fatalf("insert %s task: %v", status, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 		})
 		if _, err := testPool.Exec(ctx, `
 			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
@@ -322,7 +322,7 @@ func TestDashboardPerAgentRollupsFoldSystemAgentCarriers(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	rollup := func(label string) {
 		t.Helper()
@@ -443,7 +443,7 @@ func TestDashboardPerAgentRollupsFoldSystemAgentCarriers(t *testing.T) {
 			t.Fatalf("insert carrier %s task: %v", run.status, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+			testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 		})
 		if _, err := testPool.Exec(ctx, `
 			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)

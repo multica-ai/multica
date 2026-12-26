@@ -106,7 +106,7 @@ function SelectContent({
           {...props}
         >
           <SelectScrollUpButton />
-          <SelectPrimitive.List className="relative isolate p-1.5">
+          <SelectPrimitive.List className="relative isolate p-1">
             <MenuHighlight />
             {children}
           </SelectPrimitive.List>
@@ -165,7 +165,7 @@ function SelectSeparator({
   return (
     <SelectPrimitive.Separator
       data-slot="select-separator"
-      className={cn("pointer-events-none -mx-1.5 my-1.5 h-px bg-border", className)}
+      className={cn("pointer-events-none -mx-1 my-1 h-px bg-border", className)}
       {...props}
     />
   )

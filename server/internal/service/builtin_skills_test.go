@@ -689,6 +689,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica agent skills add <agent-id> --skill-ids <skill-id> --output json",
 				"multica agent skills list <agent-id> --output json",
 				"multica agent get <agent-id> --output json",
+				// The agent list carries no instructions or skill descriptions;
+				// an agent reading a row as the whole record would act on gaps.
+				"`agent list` is for finding agents, not for reading them",
 				"255",
 			},
 			notWant: []string{
@@ -729,10 +732,10 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"Remove `<import-dir>` and nothing else",
 				"the status its map gives for finished work",
 				// Review follow-up: check ownership before creating, respect
-				// the four-question card limit, and keep leader vs member
+				// the card's question limit, and keep leader vs member
 				// access distinct.
 				"Check who will own the result",
-				"A card holds at most four questions",
+				"It holds at most ten questions",
 				"The leader's access decides who can assign the squad",
 			},
 			notWant: []string{

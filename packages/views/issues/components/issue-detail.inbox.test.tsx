@@ -93,6 +93,15 @@ describe("IssueDetail (inbox and activity)", () => {
       );
     }
 
+    /** Lays the title out at `bottom`, in a page whose top edge is at 48px. */
+    function scrollTitleTo(container: HTMLElement, bottom: number) {
+      const scrollEl = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      const titleEl = container.querySelector<HTMLElement>('[data-mc="issue-title"]')!.parentElement!;
+      scrollEl.getBoundingClientRect = () => new DOMRect(0, 48, 900, 482);
+      titleEl.getBoundingClientRect = () => new DOMRect(0, bottom - 72, 600, 72);
+      fireEvent.scroll(scrollEl);
+    }
+
     it("opens the issue page from the compact identifier link, revealing the title only once H1 leaves the viewport, with no Inbox crumb", async () => {
       const { container } = renderWithArchive();
 
@@ -106,32 +115,14 @@ describe("IssueDetail (inbox and activity)", () => {
       expect(screen.queryByRole("button", { name: enIssues.detail.open_issue_page })).not.toBeInTheDocument();
       expect(container.querySelector('header a[href="/test/inbox"]')).toBeNull();
 
-      // Simulate a two-line H1 whose bottom is still 47px inside the scroll container
-      // after scrolling 49px — the header must NOT duplicate the title yet.
-      const scrollEl = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
-      const titleEl = container.querySelector<HTMLElement>('[data-mc="issue-title"]')!;
-      let titleBottom = 95;
-      vi.spyOn(scrollEl, "getBoundingClientRect").mockImplementation(
-        () => ({ top: 48, bottom: 530, left: 0, right: 900, width: 900, height: 482, x: 0, y: 48, toJSON: () => ({}) }),
-      );
-      vi.spyOn(titleEl, "getBoundingClientRect").mockImplementation(
-        () => ({ top: titleBottom - 72, bottom: titleBottom, left: 0, right: 600, width: 600, height: 72, x: 0, y: titleBottom - 72, toJSON: () => ({}) }),
-      );
-
-      Object.defineProperty(scrollEl, "scrollTop", { value: 49, configurable: true });
-      fireEvent.scroll(scrollEl);
+      // A two-line title still 47px in view is not repeated in the header.
+      scrollTitleTo(container, 95);
       expect(openLink).not.toHaveTextContent("Implement authentication");
 
-      // Once the title bottom scrolls past the scroll container top, the header reveals it.
-      titleBottom = 46;
-      Object.defineProperty(scrollEl, "scrollTop", { value: 110, configurable: true });
-      fireEvent.scroll(scrollEl);
+      scrollTitleTo(container, 46);
       await waitFor(() => expect(openLink).toHaveTextContent("Implement authentication"));
 
-      // Scrolling back up hides the header title again.
-      titleBottom = 120;
-      Object.defineProperty(scrollEl, "scrollTop", { value: 0, configurable: true });
-      fireEvent.scroll(scrollEl);
+      scrollTitleTo(container, 120);
       await waitFor(() => expect(openLink).not.toHaveTextContent("Implement authentication"));
     });
 
@@ -143,20 +134,50 @@ describe("IssueDetail (inbox and activity)", () => {
       expect(screen.queryByRole("button", { name: enInbox.context_menu.archive })).not.toBeInTheDocument();
     });
 
-    it("moves status and assignee into the page header while the properties sidebar is closed", async () => {
+    it.each(["a closed sidebar", "a phone"])(
+      "keeps status and assignee on the page with %s: under the title, then in the header",
+      async (where) => {
+        mockViewport.isMobile = where === "a phone";
+        const { container } = renderIssueDetail();
+        const toggle = await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+        const inline = () => container.querySelector<HTMLElement>('[data-testid="issue-inline-meta"]');
+        const inHeader = () => container.querySelector<HTMLElement>('header [data-testid="issue-header-actions"]');
+        if (!mockViewport.isMobile) {
+          expect(inline()).toBeNull();
+          fireEvent.click(toggle);
+        }
+        await waitFor(() => expect(inline()).not.toBeNull());
+        expect(inline()!.closest("header")).toBeNull();
+        expect(within(inline()!).getByText(enIssues.status.in_progress)).toBeInTheDocument();
+        expect(inHeader()).toBeNull();
+
+        scrollTitleTo(container, 40);
+        await waitFor(() => expect(inHeader()).not.toBeNull());
+        expect(within(inHeader()!).getByText(enIssues.status.in_progress)).toBeInTheDocument();
+
+        scrollTitleTo(container, 120);
+        await waitFor(() => expect(inHeader()).toBeNull());
+      },
+    );
+
+    it("leaves status and assignee to the sidebar while it is open", async () => {
       const { container } = renderIssueDetail();
-
-      const toggle = await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+      await screen.findByRole("button", { name: enIssues.detail.sidebar_tooltip });
+      scrollTitleTo(container, 40);
+      await waitFor(() => expect(screen.getByRole("link", { name: /TES-1\s*Implement authentication/ })).toBeInTheDocument());
+      expect(container.querySelector('[data-testid="issue-inline-meta"]')).toBeNull();
       expect(container.querySelector('[data-testid="issue-header-actions"]')).toBeNull();
+    });
 
-      fireEvent.click(toggle);
-      const headerActions = await waitFor(() => {
-        const el = container.querySelector<HTMLElement>('[data-testid="issue-header-actions"]');
-        expect(el).not.toBeNull();
-        return el!;
-      });
-      expect(headerActions.closest("header")).not.toBeNull();
-      expect(within(headerActions).getByText(enIssues.status.in_progress)).toBeInTheDocument();
+    it("leaves a phone's Inbox header to the notification: status and assignee stay under the title", async () => {
+      mockViewport.isMobile = true;
+      const { container } = renderWithArchive();
+      const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
+      await waitFor(() => expect(container.querySelector('[data-testid="issue-inline-meta"]')).not.toBeNull());
+      scrollTitleTo(container, 40);
+      await waitFor(() => expect(within(container.querySelector("header")!).getByText("Implement authentication")).toBeInTheDocument());
+      expect(archive).toBeInTheDocument();
+      expect(container.querySelector('[data-testid="issue-header-actions"]')).toBeNull();
     });
 
     it("keeps Inbox triage actions in the header and places status and assignee inline below the title", async () => {
@@ -170,7 +191,7 @@ describe("IssueDetail (inbox and activity)", () => {
       expect(within(bar).queryByText(enInbox.labels.commented)).toBeNull();
 
       expect(container.querySelector('[data-testid="issue-header-actions"]')).toBeNull();
-      const inlineMeta = container.querySelector<HTMLElement>('[data-testid="inbox-inline-meta"]')!;
+      const inlineMeta = container.querySelector<HTMLElement>('[data-testid="issue-inline-meta"]')!;
       expect(inlineMeta).not.toBeNull();
       expect(inlineMeta.closest("header")).toBeNull();
       expect(within(inlineMeta).getByText(enIssues.status.in_progress)).toBeInTheDocument();
@@ -184,10 +205,10 @@ describe("IssueDetail (inbox and activity)", () => {
 
       const archive = await screen.findByRole("button", { name: enInbox.context_menu.archive });
       expect(archive.closest("header")).not.toBeNull();
-      expect(container.querySelector('[data-testid="inbox-inline-meta"]')).toBeNull();
+      expect(container.querySelector('[data-testid="issue-inline-meta"]')).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: enIssues.detail.sidebar_tooltip }));
-      await waitFor(() => expect(container.querySelector('[data-testid="inbox-inline-meta"]')).not.toBeNull());
+      await waitFor(() => expect(container.querySelector('[data-testid="issue-inline-meta"]')).not.toBeNull());
     });
 
     it("prepends inbox menu items into the header's single More actions menu", async () => {
@@ -337,7 +358,7 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
     fireEvent.change(editor, { target: { value: "A new update" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     const pendingCard = await waitFor(() => {
@@ -489,7 +510,7 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
     fireEvent.change(editor, { target: { value: "Following up after status updates" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     await screen.findByText("Following up after status updates");
@@ -540,7 +561,7 @@ describe("IssueDetail (inbox and activity)", () => {
     fireEvent.click(screen.getByTestId("comment-composer-shell"));
     const editor = await screen.findByPlaceholderText("Leave a comment...");
     fireEvent.change(editor, { target: { value: "Following up after 6 updates" } });
-    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
     fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
     await screen.findByText("Following up after 6 updates");
@@ -597,7 +618,7 @@ describe("IssueDetail (inbox and activity)", () => {
       fireEvent.click(screen.getByTestId("comment-composer-shell"));
       const editor = await screen.findByPlaceholderText("Leave a comment...");
       fireEvent.change(editor, { target: { value: "Sounds good!" } });
-      const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+      const composer = editor.closest<HTMLElement>('[data-mc="comment-composer"]')!;
       fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
 
       await screen.findByText("Sounds good!");
@@ -1445,7 +1466,7 @@ describe("IssueDetail (inbox and activity)", () => {
       renderIssueDetail();
 
       expect(await screen.findByText("created this issue on behalf of Test User")).toBeInTheDocument();
-      expect(screen.getByTestId("issue-sidebar-footer")).toHaveTextContent(/^Created by Claude Agent for Test User · Jan 1[45]$/);
+      expect(await screen.findByTestId("issue-sidebar-footer")).toHaveTextContent(/^Created by Claude Agent for Test User · Jan 1[45]$/);
       expect(screen.queryByText("Requested by")).not.toBeInTheDocument();
     });
 
@@ -1465,7 +1486,7 @@ describe("IssueDetail (inbox and activity)", () => {
       renderIssueDetail();
 
       expect(await screen.findByText("created this issue")).toBeInTheDocument();
-      expect(screen.getByTestId("issue-sidebar-footer")).not.toHaveTextContent(" for ");
+      expect(await screen.findByTestId("issue-sidebar-footer")).not.toHaveTextContent(" for ");
       expect(screen.queryByText("Requested by")).not.toBeInTheDocument();
     });
 
@@ -1481,7 +1502,7 @@ describe("IssueDetail (inbox and activity)", () => {
       renderIssueDetail();
 
       expect(await screen.findByText("created this issue on behalf of Unknown")).toBeInTheDocument();
-      expect(screen.getByTestId("issue-sidebar-footer")).toHaveTextContent("for Unknown");
+      expect(await screen.findByTestId("issue-sidebar-footer")).toHaveTextContent("for Unknown");
     });
   });
 

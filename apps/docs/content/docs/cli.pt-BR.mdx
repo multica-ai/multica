@@ -170,10 +170,10 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 Se `issue comment add` der timeout ou perder a conexão, o comentário já pode ter sido salvo. Dentro de uma execução de agente, repetir o mesmo comando é seguro: a CLI envia uma chave de idempotência derivada da execução, da tarefa, do comentário pai, do conteúdo, das opções `--steer` e `--steer-active`, dos valores de `--action` após a resolução e dos caminhos e conteúdos dos anexos, e o servidor devolve o comentário salvo em vez de publicar de novo. Fora disso, passe o mesmo `--idempotency-key <key>` em cada tentativa para ter a mesma proteção. Servidores mais antigos ignoram a chave.
 
-Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão e `--parent` funciona como em `issue comment add`. O cartão de pergunta é a resposta da execução apenas nessa discussão. O agente responde às outras discussões que a execução atende e então encerra o turno, e a próxima execução começa quando alguém responde ao cartão. Veja [Responder à pergunta de um agente](/comments#answer-an-agents-question).
+Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão, `--attachment` anexa imagens e arquivos a esse texto e `--parent` funciona como em `issue comment add`. O cartão de pergunta é a resposta da execução apenas nessa discussão. O agente responde às outras discussões que a execução atende e então encerra o turno, e a próxima execução começa quando alguém responde ao cartão. Veja [Responder à pergunta de um agente](/comments#answer-an-agents-question).
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 Se já existir uma tarefa aberta com o mesmo título (sem distinção entre maiúsculas e minúsculas e ignorando espaços extras) no mesmo projeto e tarefa pai, `issue create` recusa a criação e aponta para essa tarefa. Para criar outra mesmo assim, adicione `--allow-duplicate`. Para marcar uma tarefa como duplicata de outra, execute `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
@@ -237,10 +237,11 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 - `--roots-only` retorna apenas os comentários de nível superior, cada um com sua contagem de respostas e horário da última atividade.
 - `--summary` recorta cada comentário em uma prévia curta.
 - `--compact` aplica-se à saída JSON e remove campos que não carregam informação (como `issue_id` repetido e arrays vazios).
+- Com `--compact`, o JSON também omite `question` e `question_answer`, mas mantém o estado do cartão. `question_open: true` indica uma pergunta pendente, `question_answer_comment_id` identifica a resposta e `question_dismissed: true` indica que o cartão foi fechado sem resposta.
 - `--recent N` retorna os N tópicos com atividade mais recente junto com todas as respostas, o que pode ser extenso.
 - Tópicos resolvidos são recolhidos para a raiz e a conclusão por padrão; adicione `--full` para obter o texto completo.
 
-Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos.
+Listagens também podem ser reduzidas apenas aos campos desejados: `multica issue list --output json --fields id,identifier,title,status`. O servidor projeta a página quando aceita o parâmetro `fields`, e a CLI filtra no cliente caso contrário; de qualquer forma a saída e o contexto são reduzidos. Uma listagem não inclui descrições: o campo `description` de cada linha é `null`, e `--fields` não o aceita ali. Leia a descrição de uma tarefa com `multica issue get`.
 
 Para listar tarefas pela data da última atualização, passe tanto `--updated-since` quanto `--updated-until` como timestamps RFC3339. O servidor retorna tarefas cujo `updated_at` atual é maior ou igual a `since` e menor que `until`: `[since, until)`. Essas flags funcionam com os filtros, ordenação e paginação existentes. Mantenha os mesmos limites entre páginas; atualizações simultâneas podem alterar o conjunto de resultados porque a paginação não oferece snapshot.
 
@@ -268,6 +269,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 Criar um despertar pelo terminal como membro exige `--agent-id`; um agente que cria um despertar dentro da própria execução desperta a si mesmo por padrão.
+
+## Pesquisar no chat atual [#chat-history]
+
+O agente só pode ler a conversa em que está sendo executado, inclusive um chat direto no Multica. `chat history` mostra as mensagens recentes. No Slack, esse comando lista as mensagens de nível superior e `chat thread [id]` abre uma thread.
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` pesquisa as mensagens da conversa atual armazenadas no Multica. Copie o `id` de um resultado em `matches` e passe-o a `--around` para ler as mensagens próximas em ordem cronológica. `--window` define quantas mensagens incluir de cada lado (4 por padrão, no máximo 10). Não combine `--around` com `--before`.
 
 ## Despertar no chat [#chat-wakeups]
 
@@ -305,6 +317,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` não inclui as instruções dos agentes nem a descrição das skills. Use `multica agent get <agent-id>` para lê-las.
+
 Para desvincular várias skills, passe os IDs separados por vírgulas a `remove`. O comando para no primeiro erro e não restaura os vínculos já removidos. Confira a lista com `multica agent skills list <agent-id>` antes de tentar de novo.
 
 `set` substitui toda a lista de skills do agente pelos IDs informados e desvincula as skills que ficarem de fora. Uma skill que continua na lista mantém o estado atual, ativada ou desativada; as skills novas começam ativadas.
@@ -338,7 +352,7 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 
 ### Histórico de execuções de agentes
 
-`multica agent tasks <agent-id> --limit 200` retorna a página mais recente de execuções. O tamanho padrão e máximo da página é 200. Se existirem mais execuções, stderr imprime um cursor; passe-o inalterado em `--before '<cursor>'` para ler a próxima página. `--output json` mantém a saída como array e inclui o uso apenas daquela página.
+`multica agent tasks <agent-id> --limit 200` retorna a página mais recente de execuções. O tamanho padrão e máximo da página é 200. Se existirem mais execuções, stderr imprime um cursor; passe-o inalterado em `--before '<cursor>'` para ler a próxima página. `--output json` mantém a saída como array e inclui o uso apenas daquela página. O campo `result` de cada linha é sempre `null`: o histórico não retorna a saída final de uma execução. Para uma execução ligada a uma tarefa que você pode acessar, liste as execuções dessa tarefa com `multica issue runs <issue-id> --output json`. Uma execução sem tarefa, como as iniciadas em um chat, não tem comando que retorne seu `result`; `multica issue run-messages <run-id>` recebe o UUID completo da execução e retorna suas mensagens.
 
 O endpoint correspondente `GET /api/agents/{id}/tasks` aceita `limit` e `before` e mantém a resposta como array JSON. O cabeçalho de resposta `X-Agent-Tasks-Next-Cursor` fornece o próximo cursor; sua ausência indica a página final. Os cursores preservam a ordem `(created_at, id)`, incluindo precisão de timestamp. Limites ou cursores inválidos retornam HTTP 400; limites acima de 200 são limitados a 200. Clientes que não seguem o cursor recebem apenas as 200 execuções mais recentes.
 
@@ -467,6 +481,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | Ler visualizações salvas de tarefas e listar as tarefas que uma visualização exibe |
 | `doc` | Buscar, ler e editar documentos e pastas do espaço de trabalho; responder em discussões de documentos; ver e restaurar o histórico |
 | `agent`, `skill`, `squad` | Gerenciar agentes, skills e squads |
+| `chat` | [Pesquisar no chat atual](#chat-history) |
 | `autopilot` | Gerenciar automações, gatilhos e histórico de execuções |
 | `workspace` | Criar, visualizar e alternar espaços de trabalho, e convidar membros |
 | `repo` | Gerenciar repositórios do espaço de trabalho e fazer checkout localmente |
@@ -478,8 +493,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
 | `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
 | `update`, `version` | Atualizar a CLI ou imprimir a versão |
-
-`multica chat` lê **a sessão de chat externa que um agente está atendendo no momento**; destina-se principalmente a agentes em integrações de chat, não sendo um comando geral para navegar por conversas arbitrárias do espaço de trabalho.
 
 ## IDs e formatos de saída
 
@@ -535,7 +548,7 @@ Em caso de erro HTTP 401, 403 ou 5xx da API, compartilhe apenas o trecho de diag
 
 ### Anexos de tarefas
 
-Em `issue create`, `issue update` e `issue comment add`, cada `--attachment` recebe um caminho literal de arquivo, incluindo vírgulas ou aspas duplas no nome do arquivo. Repita a flag para vários arquivos: `--attachment 'report,final.csv' --attachment notes.txt`. Omitir a flag não anexa nenhum arquivo; um caminho explicitamente vazio gera erro. Todos os caminhos locais são verificados antes de qualquer arquivo ser enviado.
+Em `issue create`, `issue update`, `issue comment add` e `issue question ask`, cada `--attachment` recebe um caminho literal de arquivo, incluindo vírgulas ou aspas duplas no nome do arquivo. Repita a flag para vários arquivos: `--attachment 'report,final.csv' --attachment notes.txt`. Omitir a flag não anexa nenhum arquivo; um caminho explicitamente vazio gera erro. Todos os caminhos locais são verificados antes de qualquer arquivo ser enviado.
 
 Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a --attachment b` para anexar dois arquivos. O primeiro formato agora seleciona um único arquivo chamado `a,b`. Remova aspas CSV extras da solução alternativa antiga `--attachment '"report,final.csv"'`; use `--attachment 'report,final.csv'`, a menos que o próprio nome do arquivo contenha essas aspas duplas.
 
@@ -561,7 +574,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `pull-requests link <id> <pr-url>` | Vincular um PR sincronizado cujo título e branch não contêm a chave da tarefa | Também restaura um PR removido com `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remover um PR vinculado e mantê-lo removido | `<pr>` é a URL, o número ou o ID do PR |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gerenciar comentários | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (obrigatório), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: fixar ou desafixar comentários em uma tarefa |
-| | `question ask <issue-id>` | Publicar um cartão de pergunta cuja resposta inicia a próxima execução do agente; veja [Responder à pergunta de um agente](/comments#answer-an-agents-question) | `--file` (obrigatório; perguntas em JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--idempotency-key` |
+| | `question ask <issue-id>` | Publicar um cartão de pergunta cuja resposta inicia a próxima execução do agente; veja [Responder à pergunta de um agente](/comments#answer-an-agents-question) | `--file` (obrigatório; perguntas em JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | Listar registros de atividade e comentários em ordem cronológica | `--action` (repetível), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gerenciar despertares de tarefas; veja [Despertar de tarefas](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, condições `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
 | | `subscriber list/add/remove <issue-id>` | Gerenciar inscritos | `--user`, `--user-id` (padrão: usuário atual) |
@@ -621,7 +634,9 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `briefs <squad>` | Mostrar o contexto do squad recebido por cada agente membro; exige permissão para gerenciar o squad | `--agent` (nome ou ID) |
 | | `member list/add/set-role/remove` | Gerenciar membros do squad | |
 | | `activity <issue-id> <outcome>` | Registrar uma avaliação do líder | |
-| `chat` | `history`, `thread [id]` | Ler a sessão de chat externa que um agente está atendendo no momento | `--limit`, `--before` |
+| `chat` | `history` | Ler as mensagens recentes do chat atual | `--limit`, `--before`, `--around`, `--window` |
+| | `thread [id]` | Ler uma thread do canal atual do Slack | `--limit`, `--before` |
+| | `search <query>` | [Pesquisar mensagens armazenadas no chat atual](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | Gerenciar acompanhamentos na execução de chat atual; veja [Despertar no chat](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [Listar suas notificações](/inbox) sem marcá-las como lidas; `--archived` ou `--snoozed` lista essas categorias | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` ou `json`); `--archived` lê todas as páginas |
 | | `count` | Contagem de não lidas neste espaço de trabalho e em cada um dos seus espaços de trabalho; uma execução de agente vê apenas o próprio espaço de trabalho | `--output` |

@@ -136,6 +136,17 @@ describe("RuntimeConcurrencyField", () => {
     );
   });
 
+  it("saves a new limit when the page goes away", async () => {
+    renderField(makeRuntime(3));
+    const input = screen.getByLabelText("Concurrency");
+    input.focus();
+    fireEvent.change(input, { target: { value: "2" } });
+    fireEvent(window, new Event("pagehide"));
+    await waitFor(() =>
+      expect(mockUpdateRuntime).toHaveBeenCalledExactlyOnceWith("rt-1", { max_concurrent_tasks: 2 }),
+    );
+  });
+
   it("clears the limit when emptied", async () => {
     renderField(makeRuntime(3));
     const input = screen.getByLabelText("Concurrency");

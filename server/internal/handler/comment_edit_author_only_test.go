@@ -22,7 +22,7 @@ func TestUpdateComment_OnlyAuthorCanEdit(t *testing.T) {
 	runtimeID := dbfx.Runtime(t, "author-only edit runtime", testutil.Cols{"owner_id": adminID, "visibility": "public"})
 	agentID := dbfx.Agent(t, "author-only edit recipient", runtimeID, testutil.Cols{"owner_id": adminID})
 	issueID := dbfx.Issue(t, "author-only edit issue")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 	commentID := dbfx.Comment(t, issueID, "Author's original words")
 
 	memberID := createPermissionTestMember(t, "comment-edit-member-"+testWorkspaceID+"@multica.test")

@@ -74,7 +74,7 @@ Avec **Les membres se passent la main**, la tâche revient au chef lorsque :
 - l'exécution d'un membre échoue ;
 - la réponse d'un membre ne désigne pas le responsable suivant, ou aucun des agents et squads qu'elle mentionne ne peut démarrer (par exemple, une mention mal saisie).
 
-Ces limites sont fixes. Chaque passation apparaît dans la chronologie de la tâche, avec son tour et, quand la tâche revient au chef, la raison.
+Ces limites sont fixes. Chaque passation apparaît dans la chronologie de la tâche, avec son tour et, quand la tâche revient au chef, la raison. Les limites et ces entrées de la chronologie ne concernent que les tâches assignées au squad.
 
 Dans les deux modes, le premier échec d'un membre réveille le chef, qui peut relancer l'exécution ou choisir quelqu'un d'autre. La reprise automatique s'arrête si le chef confie de nouveau le travail au même membre et que celui-ci échoue encore après un refus de son fournisseur lié au quota ou à l'accès, ou échoue 3 fois pour toute autre raison. Un avis dans la tâche en indique la cause. Corrigez le problème puis relancez manuellement, ou choisissez un autre membre.
 
@@ -96,7 +96,7 @@ Après la première répartition, le chef est automatiquement réveillé par **l
 La déduplication s'ajoute à ces règles : si le chef a déjà une exécution `queued` ou `dispatched` sur cette tâche, un nouveau déclencheur ne met pas de doublon en file.
 
 <Callout type="info">
-Un commentaire `@membre` / `@all` rédigé par un membre humain ne fait que notifier des personnes. Le résultat d'un agent worker portant les mêmes mentions revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation. Une mention explicite `@agent` / `@squad` ne route que vers les cibles nommées, quel que soit l'auteur du commentaire.
+Un commentaire `@membre` / `@all` rédigé par un membre humain ne fait que notifier des personnes. Le résultat d'un agent worker portant les mêmes mentions revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation. Avec **Les membres se passent la main**, dans les deux cas, le résultat d'un membre du squad qui mentionne une personne attend la réponse de cette personne et ne réveille pas le chef. Une mention explicite `@agent` / `@squad` ne route que vers les cibles nommées, quel que soit l'auteur du commentaire.
 </Callout>
 
 ## Assigner ou @mentionner un squad

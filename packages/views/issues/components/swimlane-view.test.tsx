@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { childIssuesOptions, issueKeys } from "@multica/core/issues/queries";
 import { SwimLaneView } from "./swimlane-view";
 import { IssueContextMenuProvider } from "../actions";
 import { ScrollRestorationProvider } from "../../platform";
@@ -28,16 +29,19 @@ vi.mock("@multica/core/hooks", () => ({
 const mockListChildrenByParents = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ issues: [] }),
 );
+const mockListChildIssues = vi.hoisted(() => vi.fn());
 const mockGetAgentTaskSnapshot = vi.hoisted(() =>
   vi.fn().mockResolvedValue([]),
 );
 vi.mock("@multica/core/api", () => ({
   api: {
     listChildrenByParents: mockListChildrenByParents,
+    listChildIssues: mockListChildIssues,
     getAgentTaskSnapshot: mockGetAgentTaskSnapshot,
   },
   getApi: () => ({
     listChildrenByParents: mockListChildrenByParents,
+    listChildIssues: mockListChildIssues,
     getAgentTaskSnapshot: mockGetAgentTaskSnapshot,
   }),
   setApiInstance: vi.fn(),
@@ -359,10 +363,12 @@ function makeServerBranches(
   };
 }
 
-function renderWithI18n(ui: React.ReactNode) {
-  const qc = new QueryClient({
+function renderWithI18n(
+  ui: React.ReactNode,
+  qc = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
+  }),
+) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider resources={TEST_RESOURCES} locale="en">
@@ -1447,6 +1453,23 @@ describe("SwimLaneView", () => {
     });
     const [calledIds] = mockListChildrenByParents.mock.calls[0] as [string[]];
     expect(calledIds.sort()).toEqual(["parent-1", "parent-2"].sort());
+  });
+
+  it("keeps the sub-issues of a parent open in a peek when its list is refetched", async () => {
+    const children = multiParentIssues.filter((issue) => issue.parent_issue_id === "parent-1");
+    mockListChildIssues.mockResolvedValue({ issues: children });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const peek = new QueryObserver(qc, childIssuesOptions("ws-1", "parent-1"));
+    const close = peek.subscribe(() => {});
+    renderWithI18n(<SwimLaneView issues={multiParentIssues} onMoveIssue={vi.fn()} />, qc);
+    await waitFor(() => expect(peek.getCurrentResult().data).toEqual(children));
+
+    await act(() => qc.invalidateQueries({ queryKey: issueKeys.children("ws-1", "parent-1") }));
+
+    expect(children).not.toHaveLength(0);
+    expect(mockListChildIssues).toHaveBeenCalledTimes(2);
+    expect(peek.getCurrentResult().data).toEqual(children);
+    close();
   });
 
   it("does not fire listChildrenByParents when there are no parent lanes", async () => {

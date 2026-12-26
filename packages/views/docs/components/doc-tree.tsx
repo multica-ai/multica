@@ -125,6 +125,7 @@ import {
   ISSUE_DRAG_OVERLAY_CLASS,
 } from "../../issues/components/drag-drop-animation";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { MoveDialog, type MoveTarget } from "./move-dialog";
 import {
   ConfirmVisibilityChangeDialog,
@@ -184,7 +185,7 @@ const FOLDER_LOCATED_CLASS =
   "data-located:font-medium data-located:text-foreground";
 
 const DRAG_OVERLAY_CLASS =
-  "flex min-h-8 max-w-64 items-center gap-2.5 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
+  "flex min-h-8 max-w-64 items-center gap-2 rounded-lg bg-surface-raised px-3 py-1.5 text-body text-foreground ring-1 ring-surface-border";
 
 const DOC_SORTS: {
   value: DocTreeSort;
@@ -425,6 +426,7 @@ function InlineNameInput({
   placeholder,
   maxLength,
   ariaLabel,
+  creating = false,
   onCommit,
   onCancel,
 }: {
@@ -432,6 +434,8 @@ function InlineNameInput({
   placeholder?: string;
   maxLength: number;
   ariaLabel: string;
+  /** Names something that does not exist yet, so leaving the page drops it. */
+  creating?: boolean;
   onCommit: (value: string) => void | Promise<void>;
   onCancel: () => void;
 }) {
@@ -439,6 +443,9 @@ function InlineNameInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const finishedRef = useRef(false);
   const readyForBlurRef = useRef(false);
+  useSaveOnLeave(() => {
+    if (!creating) inputRef.current?.blur();
+  });
 
   useEffect(() => {
     const focusInput = () => {
@@ -524,7 +531,7 @@ function DocTreeSettingsPopover({
             tooltipSide="bottom"
             className="text-muted-foreground data-popup-open:bg-surface-selected data-popup-open:text-foreground"
           >
-            <SlidersHorizontal />
+            <SlidersHorizontal className="size-4" />
           </IconButton>
         }
       />
@@ -1192,6 +1199,7 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
               placeholder={t(($) => $.tree.folder_name_placeholder)}
               maxLength={200}
               ariaLabel={t(($) => $.actions.new_folder)}
+              creating
               onCommit={(title) =>
                 void commitInlineCreateFolder(parent, scope, title)
               }

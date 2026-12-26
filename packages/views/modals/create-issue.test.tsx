@@ -847,6 +847,16 @@ describe("CreateIssueModal", () => {
     }));
   });
 
+  it("exposes independently themeable sections without relying on child order", () => {
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const sections = document.querySelectorAll<HTMLElement>('[data-mc="issue-form-section"]');
+    expect(Array.from(sections, (section) => section.dataset.section).sort()).toEqual([
+      "assignees", "description", "footer", "header", "properties", "title",
+    ]);
+    expect(document.querySelector('[data-section="header"]')).toHaveAttribute("data-expanded", "false");
+    expect(screen.getByRole("button", { name: "Create issue" }).closest('[data-section="footer"]')).not.toBeNull();
+  });
+
   it("dictates into the description and leaves creating to the button", async () => {
     const user = userEvent.setup();
     mockDraftStore.draft.title = "Voice issue";
@@ -1150,6 +1160,24 @@ describe("CreateIssueModal", () => {
       issueId: "issue-123",
       labelId: "bbbbbbbb-1111-2222-3333-444444444444",
     });
+  });
+
+  it("carries the current project through consecutive creates, including a mid-batch switch", async () => {
+    const user = userEvent.setup();
+    mockQuickCreateStore.keepOpen = true;
+    mockListProjects.mockResolvedValue({ projects: [{ id: "proj-live" }, { id: "proj-1" }] });
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-live" }} />);
+
+    for (const [index, project] of ["proj-live", "proj-live", "proj-1", "proj-1"].entries()) {
+      if (index === 2) await user.click(screen.getByTestId("project-picker"));
+      await user.type(screen.getByPlaceholderText("Issue title"), "Task " + index);
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      await waitFor(() => expect(mockCreateIssue).toHaveBeenNthCalledWith(
+        index + 1, expect.objectContaining({ project_id: project }),
+      ));
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", project);
+      expect(mockDraftStore.draft.projectId).toBe(project);
+    }
   });
 
   it("keeps status, assignee, parent, and stage for the next issue in a batch", async () => {
@@ -1887,7 +1915,7 @@ describe("CreateIssueModal", () => {
       "flex-1",
       "min-h-0",
       "overflow-y-auto",
-      "px-5",
+      "px-4",
     );
     expect(sourceContext).toHaveClass("shrink-0");
     expect(description?.parentElement).toBe(sourceContext?.parentElement);
@@ -2283,11 +2311,13 @@ describe("CreateIssueModal", () => {
           purchaseSeats: false,
           changePlan: false,
           checkPlanChange: false,
+          cancelScheduledPlanChange: false,
           purchaseAutopilotRuns: false,
           startTrial: true,
         },
         autopilotAddon: null,
         planChange: null,
+        scheduledPlanChange: null,
         trial: null,
       });
 

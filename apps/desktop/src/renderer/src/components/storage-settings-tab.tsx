@@ -487,7 +487,7 @@ export function StorageSettingsTab() {
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-3.5 tabular-nums">
+                        <div className="flex shrink-0 items-center gap-3 tabular-nums">
                           <span className="min-w-14 text-right text-body font-medium text-foreground">
                             {formatStorageBytes(item.reclaimable_bytes)}
                           </span>
@@ -596,7 +596,7 @@ export function StorageSettingsTab() {
           </AlertDialogHeader>
 
           {deleteTargetRisky && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2.5 text-caption text-destructive">
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-caption text-destructive">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <span>{t(($) => $.desktop.storage.delete_dirty_warning)}</span>
             </div>

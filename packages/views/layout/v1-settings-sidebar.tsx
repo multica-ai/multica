@@ -18,7 +18,6 @@ import { useAuthStore } from "@multica/core/auth";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
-import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { isImeComposing } from "@multica/core/utils";
 import { memberListOptions, skillListOptions } from "@multica/core/workspace/queries";
 import { cn } from "@multica/ui/lib/utils";
@@ -29,7 +28,6 @@ import { useAppShell } from "./app-shell-context";
 import { useViewerAppsOverview } from "../common/use-viewer-apps-overview";
 import { useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
-import { buildRuntimeMachines } from "../runtimes/components/runtime-machines";
 import { HighlightText } from "../search/highlight-text";
 import { resolveSettingsLocation, settingsHref } from "../settings/components/settings-navigation";
 import { searchSettings, type SettingsSearchEntry } from "../settings/components/settings-search";
@@ -37,7 +35,7 @@ import { useSettingsSearchIndex } from "../settings/components/use-settings-sear
 import { useVisibleSettingsTabs } from "../settings/components/use-settings-tabs";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
 import { isPathWithin } from "./panel-nav";
-import { useTeamAgentStatus } from "./panels/team-status";
+import { useOwnOfflineRunsAlert } from "./panels/team-status";
 import { useV1SidebarStore } from "@multica/core/navigation";
 
 interface SettingsNavRow {
@@ -113,10 +111,6 @@ export function V1SettingsSidebar({
     ...skillListOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const { data: runtimes = [] } = useQuery({
-    ...runtimeListOptions(memberWsId ?? ""),
-    enabled: !!memberWsId,
-  });
   const appsAvailable = useComposioAvailable();
   const { data: appsRaw } = useQuery({
     ...appsOverviewOptions(memberWsId ?? ""),
@@ -128,14 +122,7 @@ export function V1SettingsSidebar({
     return buildAppDirectory({ overview: appsOverview, catalog: [], viewerId }).attention.length;
   }, [appsOverview, viewerId]);
 
-  const { stuck } = useTeamAgentStatus(memberWsId);
-  const offlineMachineCount = useMemo(() => {
-    const machines = buildRuntimeMachines(runtimes, { now: Date.now() }).filter(
-      (machine) => !machine.runtimes.every((runtime) => runtime.provider === "qoder_cloud"),
-    );
-    return machines.filter((machine) => machine.onlineCount === 0).length;
-  }, [runtimes]);
-  const runtimeAlertCount = stuck.length > 0 ? Math.max(offlineMachineCount, stuck.length) : 0;
+  const runtimeAlertCount = useOwnOfflineRunsAlert(memberWsId)?.count ?? 0;
 
   const [query, setQuery] = useState("");
   const [activeResult, setActiveResult] = useState(0);
@@ -410,7 +397,7 @@ export function V1SettingsSidebar({
 
   return (
     <div data-slot="v1-settings-sidebar" className="flex min-h-0 flex-1 flex-col">
-      <div className="px-2.5 pt-1 pb-2.5">
+      <div className="px-2.5 pt-1 pb-3">
         <div className="mb-2 flex h-8 items-center gap-1">
           <AppLink
             href={backHref}
@@ -555,7 +542,7 @@ export function V1SettingsSidebar({
                   <section
                     key={headingId}
                     aria-labelledby={headingId}
-                    className={cn(subgroupIndex > 0 && "mt-3.5")}
+                    className={cn(subgroupIndex > 0 && "mt-3")}
                   >
                     <div
                       className={cn(

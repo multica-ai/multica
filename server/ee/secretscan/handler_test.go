@@ -407,9 +407,9 @@ func renderMarkdown(t *testing.T, src string) string {
 
 func TestQuestionCardAutoAndManualRedactCleanStructuredFields(t *testing.T) {
 	e := newEnv(t)
-	e.fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, e.issueID)
+	e.fx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), e.issueID)
 	e.fx.Cleanup(t, testutil.DeleteAgentsWhere("workspace_id = $1"), e.workspaceID)
-	e.fx.Cleanup(t, `DELETE FROM agent_runtime WHERE workspace_id = $1`, e.workspaceID)
+	e.fx.Cleanup(t, testutil.DeleteRuntimesWhere(`workspace_id = $1`), e.workspaceID)
 
 	rtID := e.fx.Runtime(t, "rt-q")
 	agentID := e.fx.Agent(t, "Asker", rtID, testutil.Cols{"visibility": "workspace", "permission_mode": "public_to"})
@@ -505,9 +505,9 @@ func TestQuestionCardAutoAndManualRedactCleanStructuredFields(t *testing.T) {
 func TestQuestionAnswerAndQuickActionCommentsAreScanned(t *testing.T) {
 	e := newEnv(t)
 	e.fx.Cleanup(t, `DELETE FROM quick_action WHERE workspace_id = $1`, e.workspaceID)
-	e.fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, e.issueID)
+	e.fx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), e.issueID)
 	e.fx.Cleanup(t, testutil.DeleteAgentsWhere("workspace_id = $1"), e.workspaceID)
-	e.fx.Cleanup(t, `DELETE FROM agent_runtime WHERE workspace_id = $1`, e.workspaceID)
+	e.fx.Cleanup(t, testutil.DeleteRuntimesWhere(`workspace_id = $1`), e.workspaceID)
 
 	rtID := e.fx.Runtime(t, "rt")
 	agentID := e.fx.Agent(t, "Helper", rtID, testutil.Cols{"visibility": "workspace", "permission_mode": "public_to"})

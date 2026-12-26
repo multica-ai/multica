@@ -683,7 +683,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 // claimTaskSupplement runs the claiming write for an authorized caller.
 func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, taskID pgtype.UUID, chatOnly bool, wsUUID pgtype.UUID, rendersAuthorType bool) {
 	if chatOnly {
-		row, err := h.Queries.ClaimNextChatTaskSupplement(r.Context(), taskID)
+		row, err := h.claimNextChatSupplement(r.Context(), taskID, wsUUID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
@@ -731,6 +731,38 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		body["attachments"] = supplementAttachmentMetas(atts)
 	}
 	writeJSON(w, http.StatusOK, body)
+}
+
+// claimNextChatSupplement claims the next guidance message with its quote. One
+// transaction covers both: if the quoted message cannot be read, the claim
+// rolls back and the next poll delivers the message whole.
+func (h *Handler) claimNextChatSupplement(ctx context.Context, taskID, workspaceID pgtype.UUID) (db.ClaimNextChatTaskSupplementRow, error) {
+	if h.TxStarter == nil {
+		return claimQuotedChatSupplement(ctx, h.Queries, taskID, workspaceID)
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.ClaimNextChatTaskSupplementRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	row, err := claimQuotedChatSupplement(ctx, h.Queries.WithTx(tx), taskID, workspaceID)
+	if err != nil {
+		return db.ClaimNextChatTaskSupplementRow{}, err
+	}
+	return row, tx.Commit(ctx)
+}
+
+func claimQuotedChatSupplement(ctx context.Context, q *db.Queries, taskID, workspaceID pgtype.UUID) (db.ClaimNextChatTaskSupplementRow, error) {
+	row, err := q.ClaimNextChatTaskSupplement(ctx, taskID)
+	if err != nil {
+		return row, err
+	}
+	message := []db.ChatMessage{{ID: row.MessageID, Content: row.Content, QuotedMessageID: row.QuotedMessageID}}
+	if err := prependChatQuotes(ctx, q, row.ChatSessionID, workspaceID, message); err != nil {
+		return row, err
+	}
+	row.Content = message[0].Content
+	return row, nil
 }
 
 func (h *Handler) AckTaskSupplement(w http.ResponseWriter, r *http.Request) {
