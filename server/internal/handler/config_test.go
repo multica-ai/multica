@@ -763,6 +763,26 @@ func TestGetConfigDeclaresCommentDeleteKeepsReplies(t *testing.T) {
 	}
 }
 
+// Desktop and web builds ship on their own cadence and can run against an
+// older self-hosted server, which answers POST question-dismiss with 404. The
+// build must declare the route so those clients hide the ignore button
+// instead of offering one that only ever fails.
+func TestGetConfigDeclaresQuestionDismiss(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	w := httptest.NewRecorder()
+	testHandler.GetConfig(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw config: %v", err)
+	}
+	if raw["question_dismiss_supported"] != true {
+		t.Fatalf("question_dismiss_supported = %v, want true", raw["question_dismiss_supported"])
+	}
+}
+
 func TestGetConfigReportsTheThemeStore(t *testing.T) {
 	orig := testHandler.ThemeStore
 	t.Cleanup(func() { testHandler.ThemeStore = orig })

@@ -137,6 +137,14 @@ type AppConfig struct {
 	// would write — so clients must fail closed when this is absent.
 	IssueBatchOpsSupported bool `json:"issue_batch_ops_supported"`
 
+	// QuestionDismissSupported tells clients that POST
+	// /api/comments/{id}/question-dismiss exists (MUL-11760). Older servers
+	// answer it with 404, so clients must not offer dismissing a question
+	// card unless this is declared: a desktop or web build that ships ahead
+	// of a self-hosted server would otherwise show an ignore button that
+	// only ever fails.
+	QuestionDismissSupported bool `json:"question_dismiss_supported"`
+
 	// ServerVersion is the running API build version, so self-hosted
 	// operators can confirm what's deployed and include it in bug reports.
 	// Only emitted on self-hosted deployments — omitted on the managed cloud,
@@ -162,6 +170,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		IssueAutoTitleLLMEnabled:           h.LLM != nil && h.LLM.Enabled(),
 		CommentDeleteKeepRepliesSupported:  true,
 		IssueBatchOpsSupported:             true,
+		QuestionDismissSupported:           true,
 		AllowSignup:                        os.Getenv("ALLOW_SIGNUP") != "false",
 		GoogleClientID:                     os.Getenv("GOOGLE_CLIENT_ID"),
 		AllowPrivateCliCallback:            os.Getenv("ALLOW_PRIVATE_CLI_CALLBACK") == "true",
