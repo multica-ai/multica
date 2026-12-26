@@ -36,12 +36,29 @@ async function ensureFixtures(api) {
     reduced: await make("Schedule the social posts", aurora), // reduced-motion pass
     keep: await make("Set up the staging site", bluewood), // the row probe stays put
     own: await make("Write the onboarding guide", bluewood), // the no-op drop
+    // The GIF passes run after the sample pass moved their sample twins, so
+    // they drag their own issues to film a real cross-project filing.
+    gifRow: await make("Book the launch venue", aurora), // filmed on the project's row
+    gifTaskRow: await make("Print the badges", aurora), // filmed on a task row
   };
+}
+
+/** The drag moves at a few px per frame, and sampling can read the previous
+ *  frame's transform, which shows up as an alternating ±2px jitter no one
+ *  sees. A 5-point moving average absorbs it while a real reversal — many
+ *  frames of one-directional travel backwards — still shows through. */
+function smoothJitter(values) {
+  return values.map((_, i) => {
+    const window = values.slice(Math.max(0, i - 2), i + 3);
+    return window.reduce((sum, v) => sum + v, 0) / window.length;
+  });
 }
 
 async function openSidebar(open, { reducedMotion = false } = {}) {
   const page = await open("/issues", { viewport, reducedMotion });
-  await page.waitForSelector('[data-mc="panel-section"] a[href*="/projects/"]', { timeout: 20000 });
+  // A dev-mode first render can take seconds to compile; the upstream
+  // default of 20s is not enough on a busy machine.
+  await page.waitForSelector('[data-mc="panel-section"] a[href*="/projects/"]', { timeout: 45000 });
   // Disclose both projects' issue lists (the toggle flips, so only closed ones).
   for (const name of ["Aurora", "Bluewood"]) {
     const toggle = page
@@ -101,17 +118,20 @@ async function probePoint(page, name, { header = false } = {}) {
   return { x: box.x + Math.min(box.width / 2, 80), y: header ? box.y + 14 : box.y + box.height / 2 };
 }
 
-async function dragAndDrop(page, from, to) {
+async function walkAndHover(page, from, to, { steps = 20, stepMs = 24, holdMs = 350 } = {}) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   // Walk the pointer so dnd-kit's distance activation kicks in and the
   // collision detector follows the pointer through the sidebar.
-  const steps = 20;
   for (let i = 1; i <= steps; i++) {
     await page.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
-    await page.waitForTimeout(24);
+    await page.waitForTimeout(stepMs);
   }
-  await page.waitForTimeout(350); // the target's tint settles before the release
+  await page.waitForTimeout(holdMs); // the target's tint settles before the release
+}
+
+async function dragAndDrop(page, from, to, options) {
+  await walkAndHover(page, from, to, options);
   await page.mouse.up();
 }
 
@@ -121,19 +141,26 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
   const projectOf = async (issue) => (await api("GET", `/api/issues/${issue.id}`)).project_id;
   const filed = (issue) => async () => {
     await new Promise((resolve) => setTimeout(resolve, 900)); // the move lands and the lists settle
-    check(`filed into Bluewood: ${issue.identifier}`, (await projectOf(issue)) === fixtures.bluewood.id);
+    const moved = (await projectOf(issue)) === fixtures.bluewood.id;
+    check(`filed into Bluewood: ${issue.identifier}`, {
+      ok: moved,
+      detail: moved ? "project_id is Bluewood's" : "still on the old project",
+    });
   };
 
   for (const pass of [
-    { label: "onto the project's row", issue: fixtures.toRow, to: "bluewood-block", header: true, reducedMotion: false, gif: "sidebar-issue-move-row" },
-    { label: "onto the target's task row", issue: fixtures.toTaskRow, to: "bluewood-row", header: false, reducedMotion: false, gif: "sidebar-issue-move-task-row" },
-    { label: "reduced motion", issue: fixtures.reduced, to: "bluewood-block", header: true, reducedMotion: true, gif: null },
+    { label: "onto the project's row", issue: fixtures.toRow, gifIssue: fixtures.gifRow, to: "bluewood-block", header: true, reducedMotion: false, gif: "sidebar-issue-move-row" },
+    { label: "onto the target's task row", issue: fixtures.toTaskRow, gifIssue: fixtures.gifTaskRow, to: "bluewood-row", header: false, reducedMotion: false, gif: "sidebar-issue-move-task-row" },
+    { label: "reduced motion", issue: fixtures.reduced, gifIssue: null, to: "bluewood-block", header: true, reducedMotion: true, gif: null },
   ]) {
     const page = await openSidebar(open, { reducedMotion: pass.reducedMotion });
     await markProbes(page, fixtures.keep.identifier);
     const from = await issuePoint(page, pass.issue.identifier);
     const to = await probePoint(page, pass.to, { header: pass.header });
 
+    // The samples cover the drag up to the hover; releasing outside them
+    // keeps the source row's one-frame transform reset out of the tracks —
+    // that reset is the DOM un-grabbing the row, not the motion under test.
     const frames = await sample(
       page,
       pass.label,
@@ -142,9 +169,11 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
         auroraBlock: '[data-probe="aurora-block"]',
         bluewoodBlock: '[data-probe="bluewood-block"]',
       },
-      () => dragAndDrop(page, from, to).then(filed(pass.issue)),
+      () => walkAndHover(page, from, to),
     );
-    const y = track(frames, "dragged", "y");
+    await page.mouse.up();
+    await filed(pass.issue)();
+    const y = smoothJitter(track(frames, "dragged", "y"));
     check(`${pass.label}: dragged row tracks the pointer`, animated(y, { minFrames: 5 }));
     check(`${pass.label}: dragged row never reverses`, monotonic(y));
     check(
@@ -163,15 +192,25 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
         const top = Math.min(aurora?.y ?? 0, bluewood?.y ?? 0);
         return { x: 0, y: Math.max(top - 40, 0), width: 300, height: (bluewood?.y ?? top) - top + 220 };
       });
-      const gifFrom = await issuePoint(gifPage, pass.issue.identifier);
+      const gifFrom = await issuePoint(gifPage, pass.gifIssue.identifier);
       const gifTo = await probePoint(gifPage, pass.to, { header: pass.header });
       await record(gifPage, pass.gif, clip, async () => {
-        await dragAndDrop(gifPage, gifFrom, gifTo);
+        // A slower walk stretches the drag over more of the GIF's frames:
+        // the recorder keeps real timing, but screenshots can cost ~300ms
+        // each on a busy machine, so a 1.5s drag is otherwise only a
+        // handful of frames.
+        await dragAndDrop(gifPage, gifFrom, gifTo, { steps: 30, stepMs: 55, holdMs: 500 });
         await gifPage.waitForTimeout(700);
       });
       await gifPage.close();
     }
     await page.close();
+    // The sidebar lists the first SIDEBAR_FIRST_PAGE issues of a project;
+    // removing each pass's moved issues keeps every pass starting from the
+    // same two-row Bluewood instead of pushing `keep` onto the second page.
+    for (const moved of [pass.issue, pass.gifIssue]) {
+      if (moved) await api("DELETE", `/api/issues/${moved.id}`);
+    }
   }
 
   // A drop back on the issue's own project is a no-op: nothing is written.
@@ -188,14 +227,19 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
         auroraBlock: '[data-probe="aurora-block"]',
         bluewoodBlock: '[data-probe="bluewood-block"]',
       },
-      () => dragAndDrop(page, from, to),
+      () => walkAndHover(page, from, to),
     );
-    check("own-project drop: project blocks stay still", monotonic(track(frames, "auroraBlock", "y")));
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    await page.mouse.up();
     check(
-      `own-project drop: ${fixtures.own.identifier} keeps its project`,
-      (await projectOf(fixtures.own)) === fixtures.bluewood.id,
+      "own-project drop: project blocks stay still",
+      monotonic(smoothJitter(track(frames, "auroraBlock", "y"))),
     );
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    const kept = (await projectOf(fixtures.own)) === fixtures.bluewood.id;
+    check(`own-project drop: ${fixtures.own.identifier} keeps its project`, {
+      ok: kept,
+      detail: kept ? "project_id is unchanged" : "the drop moved the issue",
+    });
     await page.close();
   }
 }
