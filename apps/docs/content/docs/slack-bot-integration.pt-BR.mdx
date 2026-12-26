@@ -154,6 +154,8 @@ Anexe arquivos a uma DM ou a uma mensagem de canal que mencione o bot com `@`. E
 
 Isso exige o escopo `files:read`; se o app foi instalado antes de o suporte a anexos existir, consulte a observação no passo 1. Cada arquivo deve ter 20 MiB ou menos, e uma mensagem aceita no máximo 10 arquivos. Arquivos maiores, que ainda estão sendo enviados ou hospedados fora do Slack (por exemplo, um link do Google Drive ou Dropbox) são ignorados; o texto da mensagem ainda chega ao agente.
 
+`multica chat history` e `multica chat thread` mostram `[file]` ou a quantidade de arquivos, como `[2 files]`, após a legenda, se houver. Esses comandos não baixam os arquivos.
+
 ### Listar comandos com `@Multica /help`
 
 Envie `@Multica /help` em uma DM, canal ou thread para listar `@Multica /help`, `@Multica /new [message]`, `@Multica /clear [message]` e `@Multica /issue <title>` (as linhas seguintes viram a descrição). O Multica responde diretamente sem criar um Chat ou uma execução nem alterar o Chat ativo.
