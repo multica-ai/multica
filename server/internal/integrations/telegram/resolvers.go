@@ -66,14 +66,15 @@ type telegramBindingConfig struct {
 }
 
 // telegramSessionRouting derives the session-isolation key, the binding
-// config, and the reply thread from one inbound message. A private chat is one
-// continuous session (key = chat id). A group is one session per chat, except
-// forum topics, which isolate per topic (key = "chat:thread") — the closest
-// analog of Feishu thread isolation. Pure function, unit-tested without a DB.
+// config, and the reply thread from one inbound message. A chat is one
+// continuous session (key = chat id), except forum topics, which isolate per
+// topic (key = "chat:thread") — the closest analog of Feishu thread isolation.
+// A private chat has them too when the bot's owner turned topics on. Pure
+// function, unit-tested without a DB.
 func telegramSessionRouting(msg channel.InboundMessage) (bindingKey string, config []byte, replyThread string) {
 	chatID := msg.Source.ChatID
 	cfg, _ := json.Marshal(telegramBindingConfig{ChatID: chatID})
-	if msg.Source.ChatType == channel.ChatTypeGroup && msg.Source.ThreadID != "" {
+	if msg.Source.ThreadID != "" {
 		return chatID + ":" + msg.Source.ThreadID, cfg, msg.Source.ThreadID
 	}
 	return chatID, cfg, msg.Source.ThreadID
