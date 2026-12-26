@@ -62,7 +62,7 @@ func (p *queryRecordingReplica) ran() []string {
 // The issue run history, the agent run history with its usage, the runs'
 // supplement metadata, and the full chat session list read the replica when
 // one is configured, and still answer from primary when it is unreachable or
-// when only the supplement metadata read fails on it.
+// when only a supplement metadata read fails on it.
 func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -72,7 +72,7 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	taskID := dbfx.Task(t, agentID, testutil.Cols{
 		"runtime_id": handlerTestRuntimeID(t),
 		"issue_id":   issueID,
-		"status":     "completed",
+		"status":     "running",
 	})
 	dbfx.Insert(t, "task_usage", testutil.Cols{
 		"task_id":            taskID,
@@ -96,10 +96,11 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}
 	t.Cleanup(unreachable.Close)
 	recording := &queryRecordingReplica{Pool: testPool}
-	// The metadata read always follows a run-list read, which opens the
-	// replica circuit when the whole replica is unreachable. Failing only the
+	// The metadata reads always follow a run-list read, which opens the
+	// replica circuit when the whole replica is unreachable. Failing only one
 	// metadata read makes it fall back on its own.
-	metadataFails := &queryRecordingReplica{Pool: testPool, failOn: "ListTaskSupplementMetadata"}
+	commentIDsFail := &queryRecordingReplica{Pool: testPool, failOn: "ListTaskSupplementCommentIDs"}
+	capabilitiesFail := &queryRecordingReplica{Pool: testPool, failOn: "ListTaskSupplementCapabilities"}
 
 	for _, tc := range []struct {
 		name    string
@@ -107,7 +108,8 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}{
 		{name: "replica", replica: recording},
 		{name: "unreachable replica", replica: unreachable},
-		{name: "supplement metadata fails on replica", replica: metadataFails},
+		{name: "supplement comment IDs fail on replica", replica: commentIDsFail},
+		{name: "supplement capabilities fail on replica", replica: capabilitiesFail},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := *testHandler
@@ -143,22 +145,67 @@ func TestTaskAndChatHistoryListsReadFromReplica(t *testing.T) {
 	}
 
 	ran := recording.ran()
-	for _, name := range []string{"ListTasksByIssue", "ListAgentTasks", "ListTaskUsageByIDs", "ListTaskSupplementMetadata", "ListAllChatSessionsByCreator"} {
+	for _, name := range []string{"ListTasksByIssue", "ListAgentTasks", "ListTaskUsageByIDs", "ListTaskSupplementCommentIDs", "ListTaskSupplementCapabilities", "ListAllChatSessionsByCreator"} {
 		if !slices.Contains(ran, name) {
 			t.Errorf("%s did not run on the replica; replica ran %v", name, ran)
 		}
 	}
 	// Both run histories tried the metadata on the failing replica before
 	// returning the capability from primary.
-	tried, attempts := metadataFails.ran(), 0
-	for _, name := range tried {
-		if name == "ListTaskSupplementMetadata" {
-			attempts++
+	for _, replica := range []*queryRecordingReplica{commentIDsFail, capabilitiesFail} {
+		tried, attempts := replica.ran(), 0
+		for _, name := range tried {
+			if name == replica.failOn {
+				attempts++
+			}
+		}
+		if attempts != 2 {
+			t.Errorf("%s reached the failing replica %d times, want 2; replica ran %v", replica.failOn, attempts, tried)
 		}
 	}
-	if attempts != 2 {
-		t.Errorf("supplement metadata reached the failing replica %d times, want 2; replica ran %v", attempts, tried)
+}
+
+// Both run histories return steering comments for every run, but look up and
+// return the capability only for a running one.
+func TestRunHistoryReadsSupplementCapabilityOnlyForRunningTasks(t *testing.T) {
+	f := newSupplementFixture(t, "codex", "running", true)
+	var first, second CommentResponse
+	supplementRequest(t, f, "0199a4e8-22ce-7b01-bba5-111111111111", "first").Want(http.StatusCreated).JSON(&first)
+	supplementRequest(t, f, "0199a4e8-22ce-7b01-bba5-222222222222", "second").Want(http.StatusCreated).JSON(&second)
+
+	check := func(status, capability string, canSupplement, wantCapabilityRead bool) {
+		t.Helper()
+		for _, endpoint := range []struct {
+			path, id string
+			handler  func(*Handler) http.HandlerFunc
+		}{
+			{"/api/issues/" + f.issueID + "/task-runs", f.issueID, func(h *Handler) http.HandlerFunc { return h.ListTasksByIssue }},
+			{"/api/agents/" + f.agentID + "/tasks", f.agentID, func(h *Handler) http.HandlerFunc { return h.ListAgentTasks }},
+		} {
+			replica := &queryRecordingReplica{Pool: testPool}
+			h := *testHandler
+			h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+			var runs []AgentTaskResponse
+			req := withURLParam(newRequest(http.MethodGet, endpoint.path, nil), "id", endpoint.id)
+			testutil.Call(t, endpoint.handler(&h), req).Want(http.StatusOK).JSON(&runs)
+			if len(runs) != 1 || runs[0].ID != f.taskID || runs[0].Status != status {
+				t.Fatalf("%s: runs = %+v, want only %s run %s", endpoint.path, runs, status, f.taskID)
+			}
+			if got, want := runs[0].SupplementCommentIDs, []string{first.ID, second.ID}; !slices.Equal(got, want) {
+				t.Errorf("%s: %s run supplement_comment_ids = %v, want %v", endpoint.path, status, got, want)
+			}
+			if runs[0].SupplementCapability != capability || runs[0].CanSupplement != canSupplement {
+				t.Errorf("%s: %s run capability %q can_supplement %v, want %q %v", endpoint.path, status,
+					runs[0].SupplementCapability, runs[0].CanSupplement, capability, canSupplement)
+			}
+			if got := slices.Contains(replica.ran(), "ListTaskSupplementCapabilities"); got != wantCapabilityRead {
+				t.Errorf("%s: %s run read capabilities = %v, want %v", endpoint.path, status, got, wantCapabilityRead)
+			}
+		}
 	}
+	check("running", protocol.DaemonCapabilityTaskSupplementV1, true, true)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	check("completed", "", false, false)
 }
 
 // A replica that has not replayed an issue's deletion still lists the issue's
