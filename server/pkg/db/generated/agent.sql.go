@@ -6614,6 +6614,71 @@ func (q *Queries) ListActiveTasksByIssueFamily(ctx context.Context, arg ListActi
 	return items, nil
 }
 
+const listAgentTaskCheckStates = `-- name: ListAgentTaskCheckStates :many
+SELECT atq.id, atq.status, a.workspace_id, atq.runtime_id,
+       rt.workspace_id AS runtime_workspace_id,
+       rt.daemon_id AS runtime_daemon_id,
+       rt.owner_id AS runtime_owner_id,
+       (atq.status = 'running' AND (
+           EXISTS (
+               SELECT 1 FROM task_supplement s
+               WHERE s.task_id = atq.id AND s.status = 'pending'
+           )
+           OR EXISTS (
+               SELECT 1 FROM chat_task_supplement cs
+               WHERE cs.task_id = atq.id AND cs.status = 'pending'
+           )
+       ))::bool AS supplement_pending
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
+WHERE atq.id = ANY($1::uuid[])
+`
+
+type ListAgentTaskCheckStatesRow struct {
+	ID                 pgtype.UUID `json:"id"`
+	Status             string      `json:"status"`
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	RuntimeID          pgtype.UUID `json:"runtime_id"`
+	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
+	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
+	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
+	SupplementPending  bool        `json:"supplement_pending"`
+}
+
+// Batch form of GetAgentTaskStatus for the tasks.check RPC (MUL-12343), with
+// the same authorization columns. supplement_pending only decides whether the
+// daemon asks the claim route, so it skips that route's finer filters: a row
+// the route then refuses costs one empty claim.
+func (q *Queries) ListAgentTaskCheckStates(ctx context.Context, taskIds []pgtype.UUID) ([]ListAgentTaskCheckStatesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentTaskCheckStates, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentTaskCheckStatesRow{}
+	for rows.Next() {
+		var i ListAgentTaskCheckStatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.WorkspaceID,
+			&i.RuntimeID,
+			&i.RuntimeWorkspaceID,
+			&i.RuntimeDaemonID,
+			&i.RuntimeOwnerID,
+			&i.SupplementPending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentTasks = `-- name: ListAgentTasks :many
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        completed_at, NULL::jsonb AS result, error, created_at, context,

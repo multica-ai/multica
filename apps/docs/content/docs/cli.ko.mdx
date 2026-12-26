@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only`는 최상위 댓글만 반환하며 각 댓글에 답글 수와 마지막 활동 시각이 붙습니다.
+- 범위 플래그가 없는 `comment list`는 기본적으로 최신 댓글 200개를 반환합니다(답글의 상위 체인을 보존하고 이전 댓글 탐색용 `--before` / `--before-id`를 stderr로 출력하며, 페이지 간에는 `id`로 중복을 제거하세요). 더 많은 댓글이 필요하면 `--limit`(최대 2000)를 전달하세요.
 - `--summary`는 각 댓글을 짧은 미리보기로 자릅니다.
 - `--compact`는 JSON 출력에만 적용되며 정보가 없는 필드(반복되는 `issue_id`, 빈 배열 등)를 뺍니다.
 - `--compact`를 사용하면 JSON에서 `question`과 `question_answer`도 생략되지만 카드 상태는 남습니다. 답변 대기 중이면 `question_open: true`, 답변했으면 `question_answer_comment_id`, 답변 없이 닫았으면 `question_dismissed: true`가 표시됩니다.
@@ -573,7 +574,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `pull-requests <id>` | 연결된 PR 목록 | |
 | | `pull-requests link <id> <pr-url>` | 제목과 브랜치에 태스크 키가 없는 동기화된 PR 연결 | `unlink`로 제거한 PR 복원에도 사용 |
 | | `pull-requests unlink <id> <pr>` | 연결된 PR을 제거하고 이후 자동으로 다시 연결하지 않음 | `<pr>`은 PR URL, 번호 또는 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 댓글 관리 | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`. `update`: `--expected-revision`(필수), `--content` / `--content-stdin` / `--content-file`. `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`. `pin` / `unpin`: 태스크 댓글 고정 또는 고정 해제 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 댓글 관리 | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`. `update`: `--expected-revision`(필수), `--content` / `--content-stdin` / `--content-file`. `list`: `--limit`, `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`, `--before`, `--before-id`. `pin` / `unpin`: 태스크 댓글 고정 또는 고정 해제 |
 | | `question ask <issue-id>` | 에이전트의 다음 실행이 기다리는 질문 카드 게시; [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기) 참고 | `--file`(필수, JSON 질문), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | 활동 기록과 댓글을 시간순으로 표시 | `--action`(반복 가능), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 태스크 깨우기 관리. 자세한 내용은 [태스크 깨우기](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind`(`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` 조건, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`. `checkin`: `--note` |

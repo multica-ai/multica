@@ -91,6 +91,9 @@ API 请求按调用方限流，算法是漏桶：每个桶装得下一小时的�
 | `X-RateLimit-Requests-Limit` | 每小时允许的请求数 |
 | `X-RateLimit-Requests-Remaining` | 现在还能发出的请求数 |
 | `X-RateLimit-Requests-Reset` | 桶重新装满的时间，UTC 毫秒时间戳 |
+| `X-RateLimit-Requests-Cost` | 大响应个人访问令牌请求消耗的额度单位（大于 `1` 时返回） |
+
+对个人访问令牌而言，不超过 64 KiB 的响应计为 `1` 次请求，更大的响应按每 64 KiB（未压缩）折算 `1` 个额度单位；对同一 issue 反复拉取大体积评论列表还受单独的单 issue 小时限额约束，请改用 `--since <RFC3339>` 或 `--roots-only --summary` 增量/摘要读取。
 
 超出额度的请求会收到 HTTP `429`，带有以秒为单位的 `Retry-After` header，正文类似：
 

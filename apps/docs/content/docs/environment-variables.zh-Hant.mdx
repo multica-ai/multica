@@ -195,6 +195,11 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 同一工作區內所有管理員在 24 小時滑動視窗內可建立的邀請總數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一規範化收件信箱跨工作區在 24 小時滑動視窗內可收到的邀請數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的個人訪問令牌在每個工作區每小時可發出的 API 請求數，不帶工作區的請求另計一份；`0` 為不限。需要 `REDIS_URL`。見[限流](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 個人訪問令牌每消耗 `1` 個額度單位對應的未壓縮回應位元組數（`0` 表示每次回應固定算 `1` 次） |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（啟用 PAT 限流時，否則 `0`） | 同一人的個人訪問令牌對單個 issue 每小時允許的大體積（不少於 `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES`）`GET /api/issues/{id}/comments` 回應次數；`0` 為關閉 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` 允許的突發次數 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` | `65536` | 計入 `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` 的未壓縮回應位元組閾值 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION` | 繼承 `RATE_LIMIT_API_ACTION` | 單獨覆蓋單 issue 評論大回應限流的策略（`enforce`、`observe` 或 `off`） |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 網頁、桌面端、行動端登入會話的同類額度，和令牌分開計；`0` 為不限 |
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | AI 代理執行每小時可發出的 API 請求數，按 AI 代理所有者在每個工作區計；`0` 為不限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客戶端 IP 每小時允許的認證失敗次數，超出後 API 回傳 `429` 而不是 `401`；`0` 為不限 |

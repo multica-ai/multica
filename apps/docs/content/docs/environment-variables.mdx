@@ -195,6 +195,11 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Workspace invitations all admins may create per workspace per 24-hour sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations one normalized recipient email may receive across workspaces per 24-hour sliding window; `0` disables this gate |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | API requests per hour each person's personal access tokens may make in each workspace, and again outside any workspace; `0` is unlimited. Needs `REDIS_URL`. See [Rate limits](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Uncompressed response bytes per allowance unit for personal access tokens (`0` counts every response as `1`) |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (when PAT limits apply, else `0`) | Large (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` or more) `GET /api/issues/{id}/comments` responses per hour for one person's personal access tokens on one issue; `0` disables |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | Burst size for `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` | `65536` | Uncompressed byte threshold that counts a comment-list response against `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION` | inherits `RATE_LIMIT_API_ACTION` | Override (`enforce`, `observe`, or `off`) for `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` alone |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | The same for signed-in web, Desktop, and mobile sessions, counted apart from tokens; `0` is unlimited |
 | `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | API requests per hour for agent runs, counted per agent owner per workspace; `0` is unlimited |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Failed authentications per hour from one client IP before the API answers `429` instead of `401`; `0` is unlimited |
