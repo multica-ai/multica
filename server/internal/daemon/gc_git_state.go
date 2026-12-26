@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 )
 
 // checkoutGitState classifies the local Git state of a task workdir checkout
@@ -398,7 +399,7 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		return checkoutStateUnchanged
 	}
 
-	if allCommitsPatchMerged(ctx, repoDir, baseRef, "HEAD") {
+	if branchChangesOnBase(ctx, repoDir, baseRef, "HEAD") {
 		return checkoutStateMerged
 	}
 
@@ -479,7 +480,7 @@ func isolatedOtherBranchesSafe(ctx context.Context, repoDir, currentBranch, base
 		if err != nil {
 			return false
 		}
-		if n > 0 && !allCommitsPatchMerged(ctx, repoDir, baseRef, ref) {
+		if n > 0 && !branchChangesOnBase(ctx, repoDir, baseRef, ref) {
 			return false
 		}
 	}
@@ -574,6 +575,103 @@ func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef stri
 		seen++
 	}
 	return seen > 0
+}
+
+// branchChangesOnBase reports whether the work in baseRef..targetRef already
+// landed on baseRef, either commit by commit (cherry-pick, single-commit
+// squash) or as one squash of several commits.
+func branchChangesOnBase(ctx context.Context, repoDir, baseRef, targetRef string) bool {
+	return allCommitsPatchMerged(ctx, repoDir, baseRef, targetRef) ||
+		netChangeLandedOnBase(ctx, repoDir, baseRef, targetRef)
+}
+
+// netChangeLandedOnBase reports whether baseRef's current tip already holds
+// everything the branch did: each path the branch touched has the same mode
+// and object id (or is absent) at targetRef and at baseRef. That covers a
+// squash merge of several commits, which `git cherry` cannot match.
+//
+// Paths are collected per commit, not only from the net change, so a local
+// commit that undid part of a landed change still counts as touching it and
+// keeps the checkout protected. Merge commits are left out of that list so
+// that merging baseRef into the branch does not claim baseRef's own files; a
+// merge result that departs from baseRef shows up in the net change instead.
+//
+// If baseRef later edits or reverts one of those paths, the checkout is kept.
+// Comparing with older baseRef commits would close that gap, but a partly
+// undone branch can equal an older, unrelated commit.
+//
+// Only commit and tree objects are read (no blob contents, no rename
+// detection), so this is safe on partial clones: it never needs a promisor
+// lazy fetch. Any error or ambiguity returns false (fail-closed).
+func netChangeLandedOnBase(ctx context.Context, repoDir, baseRef, targetRef string) bool {
+	mbOut, err := runGitGCTreeOnlyCommandContext(ctx, repoDir, "", "merge-base", "--all", baseRef, targetRef)
+	if err != nil {
+		return false
+	}
+	mergeBases := strings.Fields(mbOut)
+	if len(mergeBases) != 1 {
+		return false
+	}
+	netPaths, err := treeDiffPaths(ctx, repoDir, "", mergeBases[0], targetRef)
+	// No net change means nothing can have landed: the commits were undone
+	// locally and exist nowhere else.
+	if err != nil || len(netPaths) == 0 {
+		return false
+	}
+	commits, err := runGitGCTreeOnlyCommandContext(ctx, repoDir, "", "rev-list", "--no-merges", baseRef+".."+targetRef)
+	if err != nil {
+		return false
+	}
+	commitPaths, err := treeDiffPaths(ctx, repoDir, commits, "--stdin", "--root", "--no-commit-id")
+	if err != nil {
+		return false
+	}
+	differing, err := treeDiffPaths(ctx, repoDir, "", baseRef, targetRef)
+	if err != nil {
+		return false
+	}
+	for path := range differing {
+		if netPaths[path] || commitPaths[path] {
+			return false
+		}
+	}
+	return true
+}
+
+// treeDiffPaths returns the set of paths `git diff-tree` reports for args.
+func treeDiffPaths(ctx context.Context, repoDir, stdin string, args ...string) (map[string]bool, error) {
+	out, err := runGitGCTreeOnlyCommandContext(ctx, repoDir, stdin, append([]string{
+		"diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none",
+	}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	paths := make(map[string]bool)
+	for _, path := range strings.Split(out, "\x00") {
+		if path != "" {
+			paths[path] = true
+		}
+	}
+	return paths, nil
+}
+
+// runGitGCTreeOnlyCommandContext runs a read-only Git command that needs only
+// commit and tree objects and returns its untrimmed stdout, so NUL-delimited
+// paths survive intact. GIT_NO_LAZY_FETCH makes Git versions that support it
+// error out instead of fetching a missing object from a promisor remote.
+func runGitGCTreeOnlyCommandContext(parent context.Context, repoDir, stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, gitCmdTimeout)
+	defer cancel()
+	cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Env = append(os.Environ(),
+		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_TERMINAL_PROMPT=0",
+		"GCM_INTERACTIVE=never",
+		"GIT_NO_LAZY_FETCH=1",
+	)
+	out, err := processtree.Output(ctx, cmd, 5*time.Second)
+	return string(out), err
 }
 
 func classifyAheadCheckoutPushState(ctx context.Context, repoDir, branch string) checkoutGitState {
