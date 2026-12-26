@@ -173,17 +173,6 @@ func claimAgentForPresetTest(t *testing.T, runtimeID string) (taskID string, age
 	return resp.Task.ID, resp.Task.Agent
 }
 
-func toStrings(v any) []string {
-	out := []string{}
-	if list, ok := v.([]any); ok {
-		for _, item := range list {
-			s, _ := item.(string)
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // One agent, two issues, two different run settings: each claim carries the
 // settings its issue selected, layered on the agent's base preset and its own
 // fields; an issue with no selection runs on base + agent.
