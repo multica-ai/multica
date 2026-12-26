@@ -347,9 +347,13 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		// The accepted record remains available for retry after transient failure.
 		return DispatchDeferred, ReasonDeferred
 	}
-	if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
-		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID,
-		AgentID: obligation.AgentID, CommentRevision: obligation.CommentRevision,
+	if err := h.Queries.SettleRefusedCommentDeliveryObligation(ctx, db.SettleRefusedCommentDeliveryObligationParams{
+		WorkspaceID:     obligation.WorkspaceID,
+		CommentID:       obligation.CommentID,
+		AgentID:         obligation.AgentID,
+		CommentRevision: obligation.CommentRevision,
+		CommentContent:  obligation.CommentContent,
+		LeaseUntil:      obligation.LeaseUntil,
 	}); err != nil {
 		return DispatchBlocked, ReasonInternalError
 	}

@@ -6302,6 +6302,11 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 	scheduled := 0
 	for i := range comments {
 		c := comments[i]
+		// Suppressed agents include author opt-outs, open-question discussions,
+		// and terminal delivery refusals persisted for this comment revision.
+		if slices.Contains(c.SuppressedAgentIds, task.AgentID) {
+			continue
+		}
 		if _, ok := delivered[uuidToString(c.ID)]; ok {
 			// Already delivered to this run (trigger or pre-claim coalesced).
 			continue

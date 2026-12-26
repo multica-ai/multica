@@ -465,6 +465,81 @@ func (q *Queries) ReleaseCommentDeliveryObligation(ctx context.Context, arg Rele
 	return err
 }
 
+const settleRefusedCommentDeliveryObligation = `-- name: SettleRefusedCommentDeliveryObligation :exec
+WITH locked_issue AS MATERIALIZED (
+    SELECT issue.id
+    FROM issue
+    JOIN comment ON comment.issue_id = issue.id
+                AND comment.workspace_id = issue.workspace_id
+    WHERE comment.id = $2
+      AND comment.workspace_id = $3
+    FOR KEY SHARE OF issue
+), issue_fence AS MATERIALIZED (
+    SELECT count(*) AS locked_count FROM locked_issue
+), locked_comment AS MATERIALIZED (
+    SELECT c.id
+    FROM comment c
+    CROSS JOIN issue_fence
+    WHERE c.id = $2
+      AND c.workspace_id = $3
+      AND issue_fence.locked_count >= 0
+    FOR NO KEY UPDATE OF c
+), comment_fence AS MATERIALIZED (
+    SELECT count(*) AS comment_count FROM locked_comment
+), deleted_obligation AS (
+    DELETE FROM comment_delivery_obligation o
+    USING comment_fence
+    WHERE o.workspace_id = $3
+      AND o.comment_id = $2
+      AND o.agent_id = $1
+      AND o.comment_revision = $4
+      AND o.lease_until = $6
+      AND comment_fence.comment_count >= 0
+    RETURNING o.comment_id
+)
+UPDATE comment
+SET suppressed_agent_ids = CASE
+    WHEN COALESCE($1::uuid = ANY(comment.suppressed_agent_ids), false)
+    THEN comment.suppressed_agent_ids
+    ELSE array_append(COALESCE(comment.suppressed_agent_ids, ARRAY[]::uuid[]), $1::uuid)
+END
+WHERE comment.id = $2
+  AND comment.workspace_id = $3
+  AND EXISTS (SELECT 1 FROM deleted_obligation)
+  AND comment.deleted_at IS NULL
+  AND comment.revision >= $4
+  AND comment.content = $5
+`
+
+type SettleRefusedCommentDeliveryObligationParams struct {
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	CommentRevision int64              `json:"comment_revision"`
+	CommentContent  string             `json:"comment_content"`
+	LeaseUntil      pgtype.Timestamptz `json:"lease_until"`
+}
+
+// Settles a deterministic terminal refusal for one claimed (comment, revision,
+// agent) obligation: deletes the claimed obligation and records the refused
+// agent in comment.suppressed_agent_ids for this exact comment text without
+// advancing comment.revision or updated_at. Completion reconciliation skips
+// suppressed agents for this version, while a later content edit resets
+// suppressed_agent_ids in UpdateComment.
+// Lock order matches UpdateComment / DeleteComment:
+// issue -> comment -> comment_delivery_obligation.
+func (q *Queries) SettleRefusedCommentDeliveryObligation(ctx context.Context, arg SettleRefusedCommentDeliveryObligationParams) error {
+	_, err := q.db.Exec(ctx, settleRefusedCommentDeliveryObligation,
+		arg.AgentID,
+		arg.CommentID,
+		arg.WorkspaceID,
+		arg.CommentRevision,
+		arg.CommentContent,
+		arg.LeaseUntil,
+	)
+	return err
+}
+
 const tryClaimCommentDeliveryObligation = `-- name: TryClaimCommentDeliveryObligation :one
 UPDATE comment_delivery_obligation
 SET lease_until = now() + interval '30 seconds',
@@ -533,6 +608,7 @@ WITH admission_agent AS MATERIALIZED (
     WHERE c.id = $9
       AND c.revision = $10 AND c.content = $11
       AND c.deleted_at IS NULL
+      AND NOT COALESCE($7::uuid = ANY(c.suppressed_agent_ids), false)
     FOR SHARE OF c
 )
 INSERT INTO comment_delivery_obligation (
