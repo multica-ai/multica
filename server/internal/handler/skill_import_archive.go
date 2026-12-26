@@ -121,6 +121,8 @@ func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
 	// primary content — keeping every accepted entry zip-slip-safe.
 	var skillMd *zip.File
 	rootPrefix := ""
+	rootDepth := 0
+	rootHidden := false
 	skillMdEntries := make(map[string]string)
 	for _, f := range zr.File {
 		// Compress-Archive directory markers may have no directory attributes.
@@ -131,17 +133,22 @@ func parseSkillArchive(data []byte, filename string) (*importedSkill, error) {
 		if !strings.EqualFold(path.Base(clean), skillpkg.ContentFilename) {
 			continue
 		}
-		if !validateArchiveFilePath(clean) {
+		if !validateArchiveFilePath(clean) || isExcludedSkillDiscoveryEntry(clean) {
 			continue
 		}
-		if previous, exists := skillMdEntries[clean]; exists {
+		prefix := archiveEntryPrefix(clean)
+		canonicalKey := prefix + strings.ToLower(path.Base(clean))
+		if previous, exists := skillMdEntries[canonicalKey]; exists {
 			return nil, fmt.Errorf("archive entries %q and %q resolve to the same path %q", previous, f.Name, clean)
 		}
-		skillMdEntries[clean] = f.Name
-		prefix := archiveEntryPrefix(clean)
-		if skillMd == nil || len(prefix) < len(rootPrefix) {
+		skillMdEntries[canonicalKey] = f.Name
+		depth := strings.Count(prefix, "/")
+		hidden := hasHiddenPathSegment(prefix)
+		if skillMd == nil || isBetterSkillRoot(hidden, depth, len(prefix), rootHidden, rootDepth, len(rootPrefix)) {
 			skillMd = f
 			rootPrefix = prefix
+			rootDepth = depth
+			rootHidden = hidden
 		}
 	}
 	if skillMd == nil {
@@ -271,6 +278,43 @@ func skillNameFromArchive(rootPrefix, filename string) string {
 		base = strings.TrimSuffix(base, ext)
 	}
 	return strings.TrimSpace(base)
+}
+
+// isExcludedSkillDiscoveryEntry reports whether a cleaned archive entry sits
+// under a metadata directory (__MACOSX or .git) that must never be selected as
+// a skill root, even when falling back to hidden directories.
+func isExcludedSkillDiscoveryEntry(clean string) bool {
+	for _, seg := range strings.Split(clean, "/") {
+		if seg == "" || seg == "__MACOSX" || seg == ".git" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasHiddenPathSegment reports whether any slash-delimited segment of p starts
+// with a dot (e.g. ".claude/skills/release-notes/" or "app-main/.claude/").
+func hasHiddenPathSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// isBetterSkillRoot ranks candidate SKILL.md roots: non-hidden paths are
+// preferred over hidden paths (falling back to hidden ones only when no
+// non-hidden SKILL.md exists), then shallower directory depth, then shorter
+// prefix length.
+func isBetterSkillRoot(hidden bool, depth, prefixLen int, rootHidden bool, rootDepth, rootPrefixLen int) bool {
+	if hidden != rootHidden {
+		return !hidden
+	}
+	if depth != rootDepth {
+		return depth < rootDepth
+	}
+	return prefixLen < rootPrefixLen
 }
 
 // isIgnoredArchiveEntry filters editor/OS noise and license files out of the

@@ -262,6 +262,163 @@ func TestParseSkillArchive_RejectsCanonicalSkillMdCollision(t *testing.T) {
 	}
 }
 
+func TestParseSkillArchive_RejectsCaseInsensitiveSkillMdCollision(t *testing.T) {
+	cases := []struct {
+		name  string
+		files map[string]string
+	}{
+		{
+			name: "root",
+			files: map[string]string{
+				"SKILL.md": testSkillMd,
+				"skill.md": skillMdWithName("other", "other"),
+			},
+		},
+		{
+			name: "wrapped",
+			files: map[string]string{
+				"my-skill/SKILL.md": testSkillMd,
+				"my-skill/Skill.md": skillMdWithName("other", "other"),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := buildTestZip(t, tc.files)
+			if _, err := parseSkillArchive(data, "s.skill"); err == nil || !strings.Contains(err.Error(), "same path") {
+				t.Fatalf("error = %v, want case-insensitive SKILL.md collision error", err)
+			}
+		})
+	}
+}
+
+func TestParseSkillArchive_PrefersShallowestDepthOverShorterBytePrefix(t *testing.T) {
+	data := buildTestZip(t, map[string]string{
+		"a/b/SKILL.md":                skillMdWithName("nested-short", "deeper nested skill"),
+		"my-workspace-skill/SKILL.md": skillMdWithName("top-wrapper", "real top-level skill"),
+		"my-workspace-skill/guide.md": "guide body",
+	})
+	imported, err := parseSkillArchive(data, "wrapper.skill")
+	if err != nil {
+		t.Fatalf("parseSkillArchive: %v", err)
+	}
+	if imported.name != "top-wrapper" {
+		t.Fatalf("name = %q, want top-wrapper (depth 1 should beat depth 2 with shorter byte length)", imported.name)
+	}
+	if got := filePaths(imported); len(got) != 1 || got[0] != "guide.md" {
+		t.Fatalf("files = %v, want [guide.md]", got)
+	}
+}
+
+func TestParseSkillArchive_PrefersNonHiddenAndSkipsMetadataSkillMd(t *testing.T) {
+	data := buildTestZip(t, map[string]string{
+		"__MACOSX/SKILL.md":                skillMdWithName("macosx-junk", "junk"),
+		".hidden/SKILL.md":                 skillMdWithName("hidden-junk", "junk"),
+		"repo/my-workspace-skill/SKILL.md": skillMdWithName("real-skill", "real"),
+		"repo/my-workspace-skill/notes.md": "notes",
+	})
+	imported, err := parseSkillArchive(data, "real.skill")
+	if err != nil {
+		t.Fatalf("parseSkillArchive: %v", err)
+	}
+	if imported.name != "real-skill" {
+		t.Fatalf("name = %q, want real-skill (non-hidden should beat shallower hidden and metadata dirs)", imported.name)
+	}
+	if got := filePaths(imported); len(got) != 1 || got[0] != "notes.md" {
+		t.Fatalf("files = %v, want [notes.md]", got)
+	}
+
+	onlyMetadata := buildTestZip(t, map[string]string{
+		"__MACOSX/SKILL.md":      skillMdWithName("macosx-junk", "junk"),
+		"repo/__MACOSX/SKILL.md": skillMdWithName("nested-macosx-junk", "junk"),
+		".git/SKILL.md":          skillMdWithName("git-junk", "junk"),
+		"repo/.git/SKILL.md":     skillMdWithName("nested-git-junk", "junk"),
+	})
+	if _, err := parseSkillArchive(onlyMetadata, "junk.skill"); err == nil || !strings.Contains(err.Error(), "does not contain a SKILL.md") {
+		t.Fatalf("error = %v, want missing SKILL.md when only __MACOSX/.git contain SKILL.md", err)
+	}
+}
+
+func TestParseSkillArchive_FallsBackToHiddenSkillDirectory(t *testing.T) {
+	cases := []struct {
+		name      string
+		files     map[string]string
+		wantName  string
+		wantFiles []string
+	}{
+		{
+			name: "claude skills dir",
+			files: map[string]string{
+				".claude/skills/release-notes/SKILL.md":       skillMdWithName("release-notes", "release notes"),
+				".claude/skills/release-notes/scripts/run.sh": "#!/bin/sh\necho hi\n",
+				".claude/skills/release-notes/.DS_Store":      "junk",
+			},
+			wantName:  "release-notes",
+			wantFiles: []string{"scripts/run.sh"},
+		},
+		{
+			name: "agents skills dir",
+			files: map[string]string{
+				".agents/skills/code-review/SKILL.md":     skillMdWithName("code-review", "review"),
+				".agents/skills/code-review/checklist.md": "- check tests",
+			},
+			wantName:  "code-review",
+			wantFiles: []string{"checklist.md"},
+		},
+		{
+			name: "repo wrapper with hidden skills dir",
+			files: map[string]string{
+				"app-main/__MACOSX/SKILL.md":                        skillMdWithName("macosx-junk", "junk"),
+				"app-main/.git/SKILL.md":                            skillMdWithName("git-junk", "junk"),
+				"app-main/.claude/skills/release-notes/SKILL.md":    skillMdWithName("repo-release-notes", "repo skill"),
+				"app-main/.claude/skills/release-notes/template.md": "template",
+				"app-main/README.md":                                "repo readme",
+			},
+			wantName:  "repo-release-notes",
+			wantFiles: []string{"template.md"},
+		},
+		{
+			name: "shallowest hidden dir wins over deeper shorter-prefix hidden dir",
+			files: map[string]string{
+				".a/b/c/SKILL.md":              skillMdWithName("deep-hidden", "deep"),
+				".claude/my-long-dir/SKILL.md": skillMdWithName("shallow-hidden", "shallow"),
+			},
+			wantName:  "shallow-hidden",
+			wantFiles: nil,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := buildTestZip(t, tc.files)
+			imported, err := parseSkillArchive(data, "repo.zip")
+			if err != nil {
+				t.Fatalf("parseSkillArchive: %v", err)
+			}
+			if imported.name != tc.wantName {
+				t.Fatalf("name = %q, want %q", imported.name, tc.wantName)
+			}
+			got := filePaths(imported)
+			if len(got) != len(tc.wantFiles) {
+				t.Fatalf("files = %v, want %v", got, tc.wantFiles)
+			}
+			for i := range got {
+				if got[i] != tc.wantFiles[i] {
+					t.Fatalf("files = %v, want %v", got, tc.wantFiles)
+				}
+			}
+		})
+	}
+
+	// Case-insensitive SKILL.md collisions inside hidden skill roots are still rejected.
+	collision := buildTestZip(t, map[string]string{
+		".claude/skills/release-notes/SKILL.md": skillMdWithName("release-notes", "one"),
+		".claude/skills/release-notes/skill.md": skillMdWithName("release-notes", "two"),
+	})
+	if _, err := parseSkillArchive(collision, "repo.zip"); err == nil || !strings.Contains(err.Error(), "same path") {
+		t.Fatalf("error = %v, want case-insensitive SKILL.md collision error in hidden dir", err)
+	}
+}
+
 func TestParseSkillArchive_RejectsCanonicalSupportingFileCollision(t *testing.T) {
 	data := buildTestZip(t, map[string]string{
 		"SKILL.md":           testSkillMd,
