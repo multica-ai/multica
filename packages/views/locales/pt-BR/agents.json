@@ -1013,6 +1013,7 @@
     "details_triggered_by": "Iniciado por",
     "details_source": "Origem",
     "files_title": "Arquivos alterados nesta execução",
+    "files_annotate_hint": "Clique no número de uma linha para anotar",
     "files_back": "Voltar às etapas",
     "files_view_anyway": "Ver mesmo assim",
     "files_binary": "Arquivo binário — não exibido como texto.",

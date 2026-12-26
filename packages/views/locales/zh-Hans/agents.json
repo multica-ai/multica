@@ -982,6 +982,7 @@
     "details_triggered_by": "发起人",
     "details_source": "触发方式",
     "files_title": "这次运行改动的文件",
+    "files_annotate_hint": "点击行号添加批注",
     "files_back": "返回步骤",
     "files_view_anyway": "仍要查看",
     "files_binary": "二进制文件，不以文本展示。",

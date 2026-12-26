@@ -1013,6 +1013,7 @@
     "details_triggered_by": "Déclenché par",
     "details_source": "Origine",
     "files_title": "Files this run changed",
+    "files_annotate_hint": "Cliquez sur un numéro de ligne pour annoter",
     "files_back": "Back to steps",
     "files_view_anyway": "View anyway",
     "files_binary": "Binary file — not shown as text.",

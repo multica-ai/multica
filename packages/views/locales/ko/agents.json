@@ -839,6 +839,7 @@
     "details_triggered_by": "실행 요청자",
     "details_source": "트리거 방식",
     "files_title": "이 실행에서 변경한 파일",
+    "files_annotate_hint": "줄 번호를 클릭해 주석을 다세요",
     "files_back": "단계로 돌아가기",
     "files_view_anyway": "그래도 보기",
     "files_binary": "바이너리 파일이라 텍스트로 표시하지 않습니다.",

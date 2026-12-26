@@ -1013,6 +1013,7 @@
     "details_triggered_by": "Triggered by",
     "details_source": "Source",
     "files_title": "Files this run changed",
+    "files_annotate_hint": "Click a line number to annotate",
     "files_back": "Back to steps",
     "files_view_anyway": "View anyway",
     "files_binary": "Binary file — not shown as text.",

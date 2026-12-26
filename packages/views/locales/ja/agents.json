@@ -839,6 +839,7 @@
     "details_triggered_by": "実行元",
     "details_source": "トリガー種別",
     "files_title": "この実行で変更したファイル",
+    "files_annotate_hint": "行番号をクリックして注釈を付けます",
     "files_back": "ステップに戻る",
     "files_view_anyway": "それでも表示",
     "files_binary": "バイナリファイルのためテキストでは表示しません。",

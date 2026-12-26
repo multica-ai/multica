@@ -988,6 +988,7 @@
     "details_triggered_by": "Iniciado por",
     "details_source": "Origen",
     "files_title": "Files this run changed",
+    "files_annotate_hint": "Haz clic en un número de línea para anotar",
     "files_back": "Back to steps",
     "files_view_anyway": "View anyway",
     "files_binary": "Binary file — not shown as text.",
