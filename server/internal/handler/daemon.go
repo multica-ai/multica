@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
@@ -4338,20 +4339,49 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// context across turns. The "Focus on the comment below" guard in
 			// prompt.go defends against inheriting the prior turn's "Done."
 			// marker, and GetLastTaskSession already excludes poisoned sessions.
+			autoFreshSession := false
 			if prior, err := h.Queries.GetLastTaskSession(r.Context(), db.GetLastTaskSessionParams{
 				AgentID: task.AgentID,
 				IssueID: task.IssueID,
 			}); err == nil && prior.SessionID.Valid {
 				if prior.RuntimeID == task.RuntimeID {
-					resp.PriorSessionID = prior.SessionID.String
-					resumedRunStartedAt = prior.StartedAt
-					// Same rule as the rerun path: date the deltas from the run
-					// this session belongs to. GetLastTaskSession skips poisoned
-					// and retired sessions, so `prior` can be an older run than
-					// the newest one on the issue; it also accepts failed and
-					// cancelled rows, which keep the session resumable but prove
-					// nothing about delivery (MUL-7344).
-					resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
+					maxResumeTurns := agentconfig.ParseMaxResumeTurns(agent.RuntimeConfig)
+					if maxResumeTurns > 0 {
+						turns, countErr := h.Queries.CountTaskSessionTurns(r.Context(), db.CountTaskSessionTurnsParams{
+							AgentID:   task.AgentID,
+							IssueID:   task.IssueID,
+							SessionID: prior.SessionID,
+						})
+						if countErr != nil {
+							slog.Warn("daemon claim: could not count session turns; resuming prior session",
+								"task_id", uuidToString(task.ID),
+								"agent_id", uuidToString(task.AgentID),
+								"issue_id", uuidToString(task.IssueID),
+								"error", countErr,
+							)
+						} else if turns > int64(maxResumeTurns) {
+							autoFreshSession = true
+							slog.Info("daemon claim: max_resume_turns reached; starting a fresh session",
+								"task_id", uuidToString(task.ID),
+								"agent_id", uuidToString(task.AgentID),
+								"issue_id", uuidToString(task.IssueID),
+								"session_id", prior.SessionID.String,
+								"turns", turns,
+								"max_resume_turns", maxResumeTurns,
+							)
+						}
+					}
+					if !autoFreshSession {
+						resp.PriorSessionID = prior.SessionID.String
+						resumedRunStartedAt = prior.StartedAt
+						// Same rule as the rerun path: date the deltas from the run
+						// this session belongs to. GetLastTaskSession skips poisoned
+						// and retired sessions, so `prior` can be an older run than
+						// the newest one on the issue; it also accepts failed and
+						// cancelled rows, which keep the session resumable but prove
+						// nothing about delivery (MUL-7344).
+						resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
+					}
 				}
 				if prior.WorkDir.Valid {
 					resp.PriorWorkDir = prior.WorkDir.String
@@ -4363,11 +4393,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// the next run tells the user the most recent turn's context could not
 			// be carried over — even when that older session resumes cleanly,
 			// which the resume-presence gate would otherwise pass silently.
-			if missing, err := h.Queries.GetLatestTaskRolloutMissing(r.Context(), db.GetLatestTaskRolloutMissingParams{
-				AgentID: task.AgentID,
-				IssueID: task.IssueID,
-			}); err == nil && missing {
-				resp.PriorSessionResumeUnavailable = true
+			if !autoFreshSession {
+				if missing, err := h.Queries.GetLatestTaskRolloutMissing(r.Context(), db.GetLatestTaskRolloutMissingParams{
+					AgentID: task.AgentID,
+					IssueID: task.IssueID,
+				}); err == nil && missing {
+					resp.PriorSessionResumeUnavailable = true
+				}
 			}
 		} else if task.RetryOfTaskID.Valid {
 			// Automatic retry that must start a fresh session: continue in the

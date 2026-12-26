@@ -1848,6 +1848,18 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
 ORDER BY terminal_at DESC
 LIMIT 1;
 
+-- name: CountTaskSessionTurns :one
+-- Counts the terminal runs that share one provider session on an issue. The
+-- first row created the session and every later row resumed it; the claim path
+-- uses this count with runtime_config.max_resume_turns to start fresh once the
+-- session has served its configured number of resumed turns. Mirrors
+-- GetLastTaskSession's process-type exclusion and terminal status set.
+SELECT COUNT(*)::bigint AS turns
+FROM agent_task_queue
+WHERE agent_id = $1 AND issue_id = $2 AND session_id = $3
+  AND COALESCE(context->>'type', '') NOT IN ('triage', 'quick_create')
+  AND status IN ('completed', 'failed', 'cancelled');
+
 -- name: GetLatestTaskRolloutMissing :one
 -- Reports whether the most recent terminal task for (agent_id, issue_id)
 -- withheld its Codex session because the rollout was missing (MUL-5305). When

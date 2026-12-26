@@ -96,6 +96,18 @@ CLI 可用 `agent create` / `agent update` 的 `--conversation-starters` 设置�
 
 不同工具支持的模型、会话恢复、skill 和 MCP 能力不同，见[AI 编程工具对照](/providers)。
 
+## 会话续用上限
+
+默认情况下，同一 issue 上的后续运行会恢复智能体最近的会话，以延续之前的对话。将 `runtime_config.max_resume_turns` 设为 1 到 100 之间的整数，可在同一个会话已累计达到该续用次数后自动开启新会话。创建该会话的那次运行不计入次数；例如设为 `3` 时，最多允许三次后续运行续用该会话，再下一次运行会从干净上下文开始。之前的工作目录仍会复用。
+
+在 CLI 中更新整个 `runtime_config` 对象：
+
+```bash
+multica agent update <agent-id> --runtime-config '{"max_resume_turns": 3}'
+```
+
+`runtime_config` 会整体替换，因此传入的 JSON 需要包含已有的运行时专属配置键。省略 `max_resume_turns` 表示不限制会话续用。
+
 ## 设置 Access
 
 Access 决定哪些成员可以运行这名智能体（分配、@提及或对话）：

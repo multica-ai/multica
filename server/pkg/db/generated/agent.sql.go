@@ -2661,6 +2661,32 @@ func (q *Queries) CountSquadsLedByAgents(ctx context.Context, agentIds []pgtype.
 	return led, err
 }
 
+const countTaskSessionTurns = `-- name: CountTaskSessionTurns :one
+SELECT COUNT(*)::bigint AS turns
+FROM agent_task_queue
+WHERE agent_id = $1 AND issue_id = $2 AND session_id = $3
+  AND COALESCE(context->>'type', '') NOT IN ('triage', 'quick_create')
+  AND status IN ('completed', 'failed', 'cancelled')
+`
+
+type CountTaskSessionTurnsParams struct {
+	AgentID   pgtype.UUID `json:"agent_id"`
+	IssueID   pgtype.UUID `json:"issue_id"`
+	SessionID pgtype.Text `json:"session_id"`
+}
+
+// Counts the terminal runs that share one provider session on an issue. The
+// first row created the session and every later row resumed it; the claim path
+// uses this count with runtime_config.max_resume_turns to start fresh once the
+// session has served its configured number of resumed turns. Mirrors
+// GetLastTaskSession's process-type exclusion and terminal status set.
+func (q *Queries) CountTaskSessionTurns(ctx context.Context, arg CountTaskSessionTurnsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTaskSessionTurns, arg.AgentID, arg.IssueID, arg.SessionID)
+	var turns int64
+	err := row.Scan(&turns)
+	return turns, err
+}
+
 const createAgent = `-- name: CreateAgent :one
 INSERT INTO agent (
     workspace_id, name, description, avatar_url, runtime_mode,
