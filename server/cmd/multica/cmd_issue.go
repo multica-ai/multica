@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -1769,6 +1771,12 @@ type pendingAttachment struct {
 // created (which would duplicate on retry). `issue update` also uses this
 // preflight so an invalid later path cannot leave earlier files uploaded.
 func collectLocalAttachments(cmd *cobra.Command, attachments []string) ([]pendingAttachment, error) {
+	if len(attachments) > 0 {
+		// Every caller reports each upload before it sends the issue or comment.
+		// With `2>&1 | head`, the reader can be gone by then, and SIGPIPE would
+		// end the command with the files uploaded and nothing posted.
+		signal.Ignore(syscall.SIGPIPE)
+	}
 	pending := make([]pendingAttachment, 0, len(attachments))
 	for _, filePath := range attachments {
 		if isHTTPURL(filePath) {
