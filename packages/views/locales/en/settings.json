@@ -2054,7 +2054,19 @@
     "save_projects": "Save",
     "toast_projects_updated": "Projects updated",
     "revoke_invitation_confirm": "Revoke invitation",
-    "remove_member_confirm": "Remove member"
+    "remove_member_confirm": "Remove member",
+    "retry": "Retry",
+    "clear_search": "Clear search",
+    "members_load_failed": "Couldn't load members.",
+    "members_refresh_failed": "Couldn't refresh members. Showing the last loaded list.",
+    "invitations_load_failed": "Couldn't load pending invitations.",
+    "invitations_refresh_failed": "Couldn't refresh pending invitations. Showing the last loaded list.",
+    "share_links_load_failed": "Couldn't load general links.",
+    "share_links_refresh_failed": "Couldn't refresh general links. Showing the last loaded list.",
+    "share_links_no_permission": "Only workspace owners and admins can view general links.",
+    "loading_members": "Loading members",
+    "loading_invitations": "Loading pending invitations",
+    "loading_share_links": "Loading general links"
   },
   "integrations": {
     "status_connected": "Connected",

@@ -716,38 +716,73 @@ func (q *Queries) GetTaskSupplementForRun(ctx context.Context, arg GetTaskSupple
 	return i, err
 }
 
-const listTaskSupplementMetadata = `-- name: ListTaskSupplementMetadata :many
-SELECT cap.task_id, cap.capability,
-       COALESCE(array_agg(s.comment_id ORDER BY s.created_at, s.comment_id)
-                FILTER (WHERE s.comment_id IS NOT NULL), '{}'::uuid[])::uuid[] AS comment_ids
-FROM task_supplement_capability cap
-LEFT JOIN task_supplement s ON s.task_id = cap.task_id
-WHERE cap.workspace_id = $1
-  AND cap.task_id = ANY($2::uuid[])
-GROUP BY cap.task_id, cap.capability
+const listTaskSupplementCapabilities = `-- name: ListTaskSupplementCapabilities :many
+SELECT task_id, capability
+FROM task_supplement_capability
+WHERE workspace_id = $1
+  AND task_id = ANY($2::uuid[])
 `
 
-type ListTaskSupplementMetadataParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	TaskIds     []pgtype.UUID `json:"task_ids"`
+type ListTaskSupplementCapabilitiesParams struct {
+	WorkspaceID    pgtype.UUID   `json:"workspace_id"`
+	RunningTaskIds []pgtype.UUID `json:"running_task_ids"`
 }
 
-type ListTaskSupplementMetadataRow struct {
-	TaskID     pgtype.UUID   `json:"task_id"`
-	Capability string        `json:"capability"`
-	CommentIds []pgtype.UUID `json:"comment_ids"`
+type ListTaskSupplementCapabilitiesRow struct {
+	TaskID     pgtype.UUID `json:"task_id"`
+	Capability string      `json:"capability"`
 }
 
-func (q *Queries) ListTaskSupplementMetadata(ctx context.Context, arg ListTaskSupplementMetadataParams) ([]ListTaskSupplementMetadataRow, error) {
-	rows, err := q.db.Query(ctx, listTaskSupplementMetadata, arg.WorkspaceID, arg.TaskIds)
+// Only a running task's capability means anything to a client, so callers pass
+// running tasks only: this table has a row for nearly every run ever started.
+func (q *Queries) ListTaskSupplementCapabilities(ctx context.Context, arg ListTaskSupplementCapabilitiesParams) ([]ListTaskSupplementCapabilitiesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskSupplementCapabilities, arg.WorkspaceID, arg.RunningTaskIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTaskSupplementMetadataRow{}
+	items := []ListTaskSupplementCapabilitiesRow{}
 	for rows.Next() {
-		var i ListTaskSupplementMetadataRow
-		if err := rows.Scan(&i.TaskID, &i.Capability, &i.CommentIds); err != nil {
+		var i ListTaskSupplementCapabilitiesRow
+		if err := rows.Scan(&i.TaskID, &i.Capability); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskSupplementCommentIDs = `-- name: ListTaskSupplementCommentIDs :many
+SELECT task_id, array_agg(comment_id ORDER BY created_at, comment_id)::uuid[] AS comment_ids
+FROM task_supplement
+WHERE workspace_id = $1
+  AND task_id = ANY($2::uuid[])
+GROUP BY task_id
+`
+
+type ListTaskSupplementCommentIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+}
+
+type ListTaskSupplementCommentIDsRow struct {
+	TaskID     pgtype.UUID   `json:"task_id"`
+	CommentIds []pgtype.UUID `json:"comment_ids"`
+}
+
+func (q *Queries) ListTaskSupplementCommentIDs(ctx context.Context, arg ListTaskSupplementCommentIDsParams) ([]ListTaskSupplementCommentIDsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskSupplementCommentIDs, arg.WorkspaceID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskSupplementCommentIDsRow{}
+	for rows.Next() {
+		var i ListTaskSupplementCommentIDsRow
+		if err := rows.Scan(&i.TaskID, &i.CommentIds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

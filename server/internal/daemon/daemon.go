@@ -2457,6 +2457,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 
 	taskWakeups := make(chan taskWakeup, 256)
 	go d.taskWakeupLoop(ctx, taskWakeups)
+	go d.taskCheckLoop(ctx)
 	go d.heartbeatLoop(ctx)
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
@@ -6787,9 +6788,9 @@ func shouldInterruptAgent(status string, err error) bool {
 //
 // While the WebSocket is attached and its server pushes daemon:task_terminal,
 // the hint triggers the check and a tick only polls once the hinted interval
-// has passed since the last answered check. Ticks keep the base cadence, so
-// when the connection drops, or a check fails, the watcher polls again within
-// one tick.
+// has passed since the last answered check, and not at all while tasks.check
+// covers the task. Ticks keep the base cadence, so when the connection drops,
+// or a check fails, the watcher polls again within one tick.
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
 	// Subscribe to the reconcile broadcaster and the task's terminal hints
@@ -6846,7 +6847,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 					return
 				}
 			case <-ticker.C:
-				if d.wsRPC.supportsTaskTerminalHints() && !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval()) {
+				// A failed check (zero lastCheck) is always retried: it may
+				// have consumed a hint.
+				if d.wsRPC.supportsTaskTerminalHints() && !lastCheck.IsZero() &&
+					(d.wsRPC.tasksChecked() || !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval())) {
 					continue
 				}
 				if check() {

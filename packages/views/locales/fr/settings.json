@@ -2054,7 +2054,19 @@
     "save_projects": "Enregistrer",
     "toast_projects_updated": "Projets mis à jour",
     "revoke_invitation_confirm": "Révoquer l'invitation",
-    "remove_member_confirm": "Retirer le membre"
+    "remove_member_confirm": "Retirer le membre",
+    "retry": "Réessayer",
+    "clear_search": "Effacer la recherche",
+    "members_load_failed": "Impossible de charger les membres.",
+    "members_refresh_failed": "Impossible d’actualiser les membres. Affichage de la dernière liste chargée.",
+    "invitations_load_failed": "Impossible de charger les invitations en attente.",
+    "invitations_refresh_failed": "Impossible d’actualiser les invitations en attente. Affichage de la dernière liste chargée.",
+    "share_links_load_failed": "Impossible de charger les liens généraux.",
+    "share_links_refresh_failed": "Impossible d’actualiser les liens généraux. Affichage de la dernière liste chargée.",
+    "share_links_no_permission": "Seuls les propriétaires et administrateurs de l’espace de travail peuvent voir les liens généraux.",
+    "loading_members": "Chargement des membres",
+    "loading_invitations": "Chargement des invitations en attente",
+    "loading_share_links": "Chargement des liens généraux"
   },
   "integrations": {
     "status_connected": "Connecté",

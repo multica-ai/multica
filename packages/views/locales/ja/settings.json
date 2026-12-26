@@ -2037,7 +2037,19 @@
     "save_projects": "保存",
     "toast_projects_updated": "プロジェクトを更新しました",
     "revoke_invitation_confirm": "招待を取り消す",
-    "remove_member_confirm": "メンバーを削除"
+    "remove_member_confirm": "メンバーを削除",
+    "retry": "再試行",
+    "clear_search": "検索をクリア",
+    "members_load_failed": "メンバーを読み込めませんでした。",
+    "members_refresh_failed": "メンバーを更新できませんでした。前回読み込んだ一覧を表示しています。",
+    "invitations_load_failed": "承認待ちの招待を読み込めませんでした。",
+    "invitations_refresh_failed": "承認待ちの招待を更新できませんでした。前回読み込んだ一覧を表示しています。",
+    "share_links_load_failed": "共通リンクを読み込めませんでした。",
+    "share_links_refresh_failed": "共通リンクを更新できませんでした。前回読み込んだ一覧を表示しています。",
+    "share_links_no_permission": "共通リンクを閲覧できるのはワークスペースのオーナーと管理者のみです。",
+    "loading_members": "メンバーを読み込み中",
+    "loading_invitations": "承認待ちの招待を読み込み中",
+    "loading_share_links": "共通リンクを読み込み中"
   },
   "integrations": {
     "status_connected": "接続済み",

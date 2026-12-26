@@ -2054,7 +2054,19 @@
     "save_projects": "Guardar",
     "toast_projects_updated": "Proyectos actualizados",
     "revoke_invitation_confirm": "Revocar invitación",
-    "remove_member_confirm": "Eliminar miembro"
+    "remove_member_confirm": "Eliminar miembro",
+    "retry": "Reintentar",
+    "clear_search": "Borrar búsqueda",
+    "members_load_failed": "No se pudieron cargar los miembros.",
+    "members_refresh_failed": "No se pudieron actualizar los miembros. Mostrando la última lista cargada.",
+    "invitations_load_failed": "No se pudieron cargar las invitaciones pendientes.",
+    "invitations_refresh_failed": "No se pudieron actualizar las invitaciones pendientes. Mostrando la última lista cargada.",
+    "share_links_load_failed": "No se pudieron cargar los enlaces generales.",
+    "share_links_refresh_failed": "No se pudieron actualizar los enlaces generales. Mostrando la última lista cargada.",
+    "share_links_no_permission": "Solo los propietarios y administradores del espacio de trabajo pueden ver los enlaces generales.",
+    "loading_members": "Cargando miembros",
+    "loading_invitations": "Cargando invitaciones pendientes",
+    "loading_share_links": "Cargando enlaces generales"
   },
   "integrations": {
     "status_connected": "Conectado",

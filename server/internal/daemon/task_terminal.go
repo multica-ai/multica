@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"maps"
+	"slices"
 	"sync"
 	"time"
 )
@@ -9,8 +11,10 @@ import (
 // status poll and the idle supplement claim while the server pushes the
 // matching hint (daemon:task_terminal, daemon:task_supplement_available) over a
 // live WebSocket. The hint is the delivery path; the poll only bounds the delay
-// when one hint is lost on a connection that still looks healthy. Without a
-// live connection both loops keep their short base interval.
+// when one hint is lost on a connection that still looks healthy. It is also
+// the interval of the batched check that takes these polls over when the server
+// supports it (taskCheckLoop). Without a live connection both loops keep their
+// short base interval.
 const defaultHintedTaskPollInterval = 60 * time.Second
 
 // hintedPollDue reports whether a base tick should poll while hints are live:
@@ -66,6 +70,12 @@ func (s *taskTerminalSignals) notify(taskID string) {
 		default:
 		}
 	}
+}
+
+func (s *taskTerminalSignals) taskIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.byTask))
 }
 
 func (d *Daemon) effectiveHintedCancelPollInterval() time.Duration {
