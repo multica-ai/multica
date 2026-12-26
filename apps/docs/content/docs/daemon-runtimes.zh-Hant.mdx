@@ -57,6 +57,8 @@ multica daemon start
 | `multica daemon stop` | 停止守護程序 |
 | `multica daemon start --foreground` | 在當前終端中執行，便於除錯 |
 
+如果本機程序仍持有設定檔鎖定，但健康檢查端點無法使用，`daemon stop` 會回報錯誤並結束。強制停止前，請先執行 `daemon status` 查看狀態。
+
 守護程序沒有回應時，`multica daemon stop --force` 會先等待正常結束，逾時後再強制終止。在 macOS 和 Linux 上，強制終止後，CLI 會嘗試停止該守護程序記錄的 AI 代理程序群組，無法確認清理結果時會回報錯誤。守護程序當機後，下次啟動時也會先檢查殘留的程序群組，再恢復執行。
 
 如需把執行工作目錄放到其他磁碟，可用 `multica config set workspaces_root <path>` 為當前 profile 持久化根目錄，也可在 `daemon start` 或 `daemon restart` 中傳入 `--workspaces-root <path>`。flag 的優先順序高於 `MULTICA_WORKSPACES_ROOT`，環境變數又高於 profile 配置。修改根目錄不會遷移已有的執行目錄。請使用守護程序專用的目錄，不要指向存放自己檔案的目錄：守護程序啟動後，你在該根目錄下任何位置執行的 `multica` 命令都會被拒絕。

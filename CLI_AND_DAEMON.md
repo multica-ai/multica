@@ -237,6 +237,10 @@ that daemon's lifecycle through its own app-start daemon preference.
 multica daemon stop
 ```
 
+If a local process holds the profile lock and the health endpoint is unavailable,
+`multica daemon stop` exits with an error. After a shutdown request, the CLI
+checks that the lock has been released before reporting that the daemon stopped.
+
 If the daemon is unresponsive, `multica daemon stop --force` waits for a graceful
 shutdown before forcing it to exit. On macOS and Linux, after a forced exit the
 CLI tries to stop the agent process groups recorded for that daemon. If it cannot
@@ -264,6 +268,8 @@ multica daemon status --output json
 ```
 
 Shows PID, uptime, detected agents (including why any detected agent was skipped), and watched workspaces.
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts.
 
 ### Logs
 

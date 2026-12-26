@@ -374,6 +374,8 @@ multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
 
+Se um processo local mantiver o perfil bloqueado e o endpoint de integridade estiver indisponível, `daemon status` informará essa condição. A saída JSON inclui `profile_lock_held: true` e mantém o valor de `status` usado pelos scripts. Nesse caso, `daemon stop` retorna um erro.
+
 ```bash
 multica daemon autostart enable
 multica runtime usage <runtime-id> --days 30

@@ -57,6 +57,8 @@ The daemon runs in the background by default. Common commands:
 | `multica daemon stop` | Stop the daemon |
 | `multica daemon start --foreground` | Run in the current terminal, for debugging |
 
+When a local process holds the profile lock and the health endpoint is unavailable, `daemon stop` exits with an error. Check `daemon status` before forcing a shutdown.
+
 If the daemon stops responding, `multica daemon stop --force` waits for a graceful shutdown before forcing it to exit. On macOS and Linux, after a forced exit the CLI tries to stop the agent process groups recorded for that daemon and reports an error if it cannot confirm cleanup. After a crash, the daemon checks for leftover groups on startup before recovering runs.
 
 To place run workspaces on another disk, persist a root for the current profile with `multica config set workspaces_root <path>`, or pass `--workspaces-root <path>` to `daemon start` or `daemon restart`. The flag overrides `MULTICA_WORKSPACES_ROOT`, which overrides the profile config. Existing run directories are not moved when the root changes. Use a directory that only the daemon uses, not one you keep your own files in: once the daemon has started, `multica` commands you run anywhere under the root are refused.
