@@ -24,6 +24,7 @@ import type {
   LocalRuntimeProbe,
   StorageCleanRequest,
   StorageCleanResult,
+  StorageFetchOptions,
   StorageFetchResult,
   StorageRevealResult,
 } from "../shared/daemon-types";
@@ -312,7 +313,7 @@ interface DaemonAPI {
   stopLogStream: () => void;
   onLogLine: (callback: (line: string) => void) => () => void;
   openLogFile: () => Promise<{ success: boolean; error?: string }>;
-  getStorage: (opts?: { includeGit?: boolean; refresh?: boolean }) => Promise<StorageFetchResult>;
+  getStorage: (opts?: StorageFetchOptions) => Promise<StorageFetchResult>;
   cleanStorage: (req: StorageCleanRequest) => Promise<StorageCleanResult>;
   revealStoragePath: (targetPath: string) => Promise<StorageRevealResult>;
 }

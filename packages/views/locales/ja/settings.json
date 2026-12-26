@@ -1874,6 +1874,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "ストレージを確認するには、ローカルデーモンを起動してください。",
       "error_reveal_failed": "このフォルダを開けませんでした。",
+      "error_scan_timeout": "ストレージのスキャンがタイムアウトしました。もう一度更新してみてください。",
+      "scanning_progress": "ローカルストレージを確認中 ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
