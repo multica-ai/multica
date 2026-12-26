@@ -212,7 +212,8 @@
     },
     "retry_fresh_context": "Réessayer dans un contexte neuf",
     "project_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session en conservant le contexte du projet.",
-    "in_place_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session."
+    "in_place_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session.",
+    "context_compacted_notice": "Contexte antérieur organisé"
   },
   "session_history": {
     "untitled": "Sans titre",
@@ -401,7 +402,8 @@
       "fired": "Point fait",
       "expired": "Échéance atteinte",
       "cancelled": "Annulé",
-      "failed": "N'a pas pu s'exécuter"
+      "failed": "N'a pas pu s'exécuter",
+      "silent_dismissed": "Clos silencieusement"
     },
     "report": {
       "waiting": "En attente du compte rendu",
@@ -428,6 +430,13 @@
     },
     "queue_label": "Réveil : {{title}}",
     "queue_fallback": "Réveil"
+  },
+  "quote": {
+    "reply": "Citer et répondre",
+    "clear": "Retirer la citation",
+    "you": "Vous",
+    "unavailable": "Message d'origine indisponible",
+    "send_failed_toast": "Le message cité n'est plus disponible. Retirez la citation pour envoyer."
   },
   "minimap": {
     "aria_label": "Plan de conversation",

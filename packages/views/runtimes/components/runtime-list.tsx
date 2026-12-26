@@ -69,6 +69,7 @@ import {
 } from "./pending-runtime";
 import { canDeleteRuntime } from "./runtime-permissions";
 import { useT, useTimeAgo } from "../../i18n";
+import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
 // The machine detail's runtimes table. A machine hosts 1-5 runtimes, so no
@@ -204,7 +205,7 @@ function PendingRuntimeBadge({ runtime }: { runtime: AgentRuntime }) {
 // it (idle is the unremarkable default). If "queued but nothing running"
 // ever becomes a signal worth surfacing, it belongs to the HEALTH layer
 // (a new deriveRuntimeHealth state), not to vocabulary hints here.
-function HealthCell({
+export function HealthCell({
   runtime,
   workload,
   now,
@@ -222,13 +223,23 @@ function HealthCell({
   }
   const registrationFailure = customRuntimeRegistrationFailure(runtime);
   if (registrationFailure) {
+    const command = pendingRuntimeCommandName(runtime);
+    const detail = command
+      ? `${command}: ${registrationFailure}`
+      : registrationFailure;
     return (
-      <>
-        <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
-        <span className="min-w-0 truncate text-destructive" title={registrationFailure}>
-          {t(($) => $.list.pending_health_error)}
-        </span>
-      </>
+      <DeferredTooltip
+        content={detail}
+        contentClassName="max-w-xs break-words"
+        trigger={
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-destructive">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">
+              {t(($) => $.list.pending_health_error)}
+            </span>
+          </span>
+        }
+      />
     );
   }
   if (isPendingCustomRuntime(runtime)) {

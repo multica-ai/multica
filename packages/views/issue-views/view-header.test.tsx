@@ -19,10 +19,14 @@ const setVisibility = vi.hoisted(() => vi.fn());
 const save = vi.hoisted(() => vi.fn());
 const create = vi.hoisted(() => vi.fn());
 const active = vi.hoisted(() => ({ view: null as IssueView | null }));
-const viewer = vi.hoisted(() => ({ guest: false }));
+const viewer = vi.hoisted(() => ({ guest: false, v1Enabled: false }));
+
+vi.mock("../layout/app-shell-context", () => ({
+  useAppShell: () => (viewer.v1Enabled ? { v1Enabled: true } : null),
+}));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-vi.mock("@multica/core/permissions", () => ({ useIsGuest: () => viewer.guest }));
+vi.mock("@multica/core/permissions", () => ({ useCurrentMember: () => ({ role: viewer.guest ? "guest" : "member", isLoading: false }) }));
 vi.mock("@multica/core/paths", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@multica/core/paths")>();
   return { ...actual, useWorkspacePaths: () => actual.paths.workspace("acme") };
@@ -111,6 +115,7 @@ beforeEach(() => {
   create.mockClear();
   active.view = null;
   viewer.guest = false;
+  viewer.v1Enabled = false;
   useIssueViewRenameStore.setState({ target: null });
   useIssueViewEditStore.setState({ viewId: null });
   myIssuesViewStore.setState({ scope: "assigned" });
@@ -289,5 +294,44 @@ describe("IssueViewHeader assignee type save and reset", () => {
 
     await user.click(screen.getByRole("button", { name: "Reset" }));
     expect(store.getState().assigneeTypeFilter).toBe("agents");
+  });
+});
+
+describe("IssueViewHeader sidebar star controls under Multica 1.0", () => {
+  it("keeps Add to sidebar for built-in views in classic layout", async () => {
+    viewer.v1Enabled = false;
+    renderHeader("workspace", "header-star-classic");
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "All issues" }));
+    expect(await screen.findByRole("menuitem", { name: "Add to sidebar" })).toBeInTheDocument();
+  });
+
+  it("hides Add/Remove sidebar items for built-in views in Multica 1.0 while keeping them for custom views", async () => {
+    viewer.v1Enabled = true;
+    const user = userEvent.setup();
+
+    // Built-in All issues
+    const first = renderHeader("workspace", "header-star-v1-all");
+    await user.click(screen.getByRole("button", { name: "All issues" }));
+    await screen.findByRole("menuitem", { name: "Copy link" });
+    expect(screen.queryByRole("menuitem", { name: "Add to sidebar" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove from sidebar" })).toBeNull();
+    first.unmount();
+
+    // Filtered built-in Subscribed
+    active.view = { ...savedView(), id: "subscribed", name: "Subscribed" } as IssueView;
+    const second = renderHeader("workspace", "header-star-v1-subscribed");
+    await user.click(screen.getByRole("button", { name: "Subscribed" }));
+    await screen.findByRole("menuitem", { name: "Copy link" });
+    expect(screen.queryByRole("menuitem", { name: "Add to sidebar" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Remove from sidebar" })).toBeNull();
+    second.unmount();
+
+    // Custom saved view keeps Add to sidebar
+    active.view = savedView();
+    renderHeader("workspace", "header-star-v1-custom");
+    await user.click(screen.getByRole("button", { name: "Untitled view" }));
+    expect(await screen.findByRole("menuitem", { name: "Add to sidebar" })).toBeInTheDocument();
   });
 });

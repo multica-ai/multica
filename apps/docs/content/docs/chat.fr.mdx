@@ -15,6 +15,8 @@ Une discussion n'est **liée à aucune tâche**. L'agent ne regarde pas votre ta
 
 Une discussion peut aussi porter un contexte. Cliquez sur **+** en bas à gauche de la zone de saisie et choisissez **Contexte de projet** pour rattacher un [projet](/projects) à la conversation ; lorsque l'agent s'exécute, il reçoit la description, les dépôts et les autres ressources de ce projet.
 
+Dans une discussion, appuyez sur `⌘K` (`Ctrl+K` sous Windows et Linux) et choisissez **Associer à un projet...**. Saisissez un nom de projet et appuyez sur `Entrée` pour sélectionner le premier projet correspondant. Choisir un autre projet ouvre une nouvelle discussion sans modifier le lien d’origine. Si seul **Aucun projet** correspond, `Entrée` laisse le menu ouvert. Pour retirer le lien, cliquez sur **Aucun projet** ou sélectionnez cette option avec les flèches et appuyez sur `Entrée`.
+
 ## Démarrer une conversation
 
 <Steps>
@@ -54,6 +56,8 @@ Sur la page de discussion des applications web et de bureau, les fichiers Markdo
 
 Inutile de quitter la page en cours pour discuter. Les pages de l'espace de travail peuvent ouvrir une discussion dans une fenêtre flottante. Cette fenêtre et la page **Discussion** partagent les mêmes conversations : une discussion commencée d'un côté se poursuit de l'autre.
 
+Sur une tâche, un projet ou un document portant un titre, cliquez sur **Ajouter cette page comme contexte** dans la fenêtre flottante ou appuyez sur `Tab` dans la zone de saisie. Le prochain message contiendra un lien vers cette page. Le bouton est masqué pour les documents sans titre.
+
 Dans une fenêtre de bureau large (Web sans écran tactile principal ou application Desktop), la discussion rapide se trouve à l'extrémité droite de la barre d'état, en bas de l'application :
 
 - **Demander à Multica** démarre une nouvelle discussion.
@@ -71,7 +75,7 @@ Une fenêtre étroite (comme un téléphone en mode portrait) n'a pas de barre d
 - Faites glisser les bords de la fenêtre pour la redimensionner, ou développez-la et réduisez-la.
 - Sur la page **Discussion** elle-même, la discussion rapide n'apparaît pas dans la barre d'état et le bouton rond ne s'affiche pas ; ni `⌘J` ni `⇧⌘J` n'y font rien : la page montre déjà la même conversation.
 
-Si vous ne voulez pas de la fenêtre flottante, désactivez **Fenêtre de discussion flottante** dans **Paramètres → Préférences → Commentaires et discussion**. La discussion rapide quitte alors la barre d'état, le bouton rond n'apparaît plus, et la discussion n'est accessible que depuis la barre latérale. Ce réglage ne s'applique qu'à l'appareil utilisé.
+Si vous ne voulez pas de la fenêtre flottante, désactivez **Fenêtre de discussion flottante** dans **Paramètres → Préférences → Chat et agents**. La discussion rapide quitte alors la barre d'état, le bouton rond n'apparaît plus, et la discussion n'est accessible que depuis la barre latérale. Ce réglage ne s'applique qu'à l'appareil utilisé.
 
 ## Discussion ou tâches
 
@@ -108,9 +112,9 @@ Si l'agent n'avait encore rien produit, le message que vous venez d'envoyer est 
 
 Vous pouvez écrire pendant que l’agent répond. Lorsque l’exécution en cours prend en charge le guidage, vous pouvez choisir entre **Guider** (ajoute le message — pièces jointes comprises — à la réponse en cours au prochain point sûr sans l’arrêter) et **File** (met le message en attente pour un nouveau tour après la fin de la réponse). Le guidage nécessite un daemon et un [outil de codage IA](/providers) compatibles.
 
-Sur le Web et dans Desktop, **Paramètres → Préférences → Commentaires et discussion → En répondant à un agent en cours d'exécution** règle le mode par défaut des discussions et des commentaires de tâches sur cet appareil. Le choix initial est **Ajouter à l'exécution en cours**.
+Sur le Web et dans Desktop, **Paramètres → Préférences → Chat et agents → En répondant à un agent en cours d'exécution** règle le mode par défaut des discussions et des commentaires de tâches sur cet appareil. Le choix initial est **Ajouter à l'exécution en cours**.
 
-Dans le chat, le bouton indique l’action du raccourci pendant la réponse. Si un message doit attendre au démarrage, les suivants restent dans l’ordre, même après actualisation, jusqu’au retrait de ces messages ou au prochain tour. Si les deux modes sont disponibles, maintenez `Option` / `Alt` et les éventuelles touches de modification du raccourci d’envoi pour afficher l’autre mode sur le bouton. Sans les relâcher, appuyez sur `Entrée` ou cliquez sur le bouton pour envoyer le message dans ce mode. Vous pouvez aussi faire un clic droit sur le bouton. Une mise en file volontaire ou un lien de skill ne change pas le mode suivant.
+Dans le chat, le bouton indique l’action du raccourci pendant la réponse. Si un message doit attendre au démarrage, les suivants restent dans l’ordre, même après actualisation, jusqu’au retrait de ces messages ou au prochain tour. Si les deux modes sont disponibles, maintenez `Option` / `Alt` et les éventuelles touches de modification du raccourci d’envoi pour afficher l’autre mode sur le bouton. Sans les relâcher, appuyez sur `Entrée` ou cliquez sur le bouton pour envoyer le message dans ce mode. Vous pouvez aussi faire un clic droit sur le bouton. Si une liste de suggestions est ouverte, le raccourci choisit d’abord l’élément en surbrillance. Dès que le brouillon contient un lien de skill, le message ne peut être que mis en file. Une mise en file volontaire ou un lien de skill ne change pas le mode suivant.
 
 Sur mobile, ouvrez **More**, touchez votre profil et réglez **Preferences → When replying to a running agent** sur chaque téléphone. Quand les deux modes sont disponibles, **Send** utilise le mode par défaut du téléphone ; un appui long permet d'envoyer un seul message dans l'autre mode.
 

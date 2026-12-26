@@ -1,4 +1,4 @@
-import type { MemberRole } from "@multica/core/types";
+import type { ListWecomInstallationsResponse, MemberRole } from "@multica/core/types";
 
 /** Messaging integrations that live under the Channels page. */
 export const CHANNEL_INTEGRATIONS = [
@@ -11,6 +11,12 @@ export const CHANNEL_INTEGRATIONS = [
 ] as const;
 
 export type ChannelIntegration = (typeof CHANNEL_INTEGRATIONS)[number];
+
+// Don't advertise WeCom before the deployment enables it. Keep existing
+// bots reachable from both the settings list and its search results.
+export function showWecomInSettings(data: ListWecomInstallationsResponse | undefined) {
+  return !!data && (data.configured || data.installations.some((bot) => bot.status === "active"));
+}
 
 export function isChannelIntegration(
   value: string | null,

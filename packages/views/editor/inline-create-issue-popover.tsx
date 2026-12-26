@@ -14,7 +14,6 @@ import {
 import { toast } from "sonner";
 import {
   AlertCircle,
-  Check,
   Loader2,
   Maximize2,
   UserRound,
@@ -210,31 +209,18 @@ export function InlineCreateIssuePopover({
 
       onCreated(issue);
 
-      toast.custom(
-        (toastId) => (
-          <div className="flex items-center gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 text-label text-popover-foreground shadow-menu">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">
-              <Check className="size-3" />
-            </span>
-            <span className="font-medium">
-              {tModals(($) => $.create_issue.toast_created)}
-            </span>
-            {router && (
-              <button
-                type="button"
-                className="ml-1 cursor-pointer text-caption font-medium text-brand hover:underline"
-                onClick={() => {
-                  router.push(p.issueDetail(issueRouteRef(issue)));
-                  toast.dismiss(toastId);
-                }}
-              >
-                {tModals(($) => $.create_issue.view_issue)}
-              </button>
-            )}
-          </div>
-        ),
-        { duration: 5000 },
-      );
+      toast.success(tModals(($) => $.create_issue.toast_created), {
+        description: `${issue.identifier} – ${issue.title}`,
+        duration: 5000,
+        action: router
+          ? {
+              label: tModals(($) => $.create_issue.view_issue),
+              onClick: () => {
+                router.push(p.issueDetail(issueRouteRef(issue)));
+              },
+            }
+          : undefined,
+      });
 
       onClose();
     } catch (err) {
@@ -282,7 +268,7 @@ export function InlineCreateIssuePopover({
         visibility: positioned || !anchor ? "visible" : "hidden",
       }}
       className={cn(
-        "flex w-[344px] max-w-[calc(100vw-1rem)] flex-col gap-2.5 rounded-lg border border-surface-border bg-popover p-3 text-popover-foreground shadow-menu",
+        "flex w-[344px] max-w-[calc(100vw-1rem)] flex-col gap-2 rounded-popover border border-surface-border bg-popover p-3 text-popover-foreground shadow-menu",
         !reduceMotion && "animate-in fade-in duration-150 ease-ui-out motion-reduce:animate-none",
       )}
     >

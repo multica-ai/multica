@@ -60,6 +60,8 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 | 變數 | 預設值 | 說明 |
 |---|---|---|
 | `MULTICA_VERIFICATION_CODE_SECRET` | 空（從 `JWT_SECRET` 派生） | 可選的專用金鑰，用於計算信箱驗證碼的 HMAC-SHA256 摘要；未設定時透過 HKDF-SHA256 從 `JWT_SECRET` 派生域隔離的 32 位元組金鑰 |
+| `MULTICA_TWO_FACTOR_SECRET_KEY` | 空（不提供驗證器應用） | base64 編碼的 32 位元組金鑰（`openssl rand -base64 32`），用於加密[兩步驟驗證](/two-step-verification#self-hosting)中驗證器應用的金鑰。所有副本使用同一把金鑰；缺少它時，所有人都無法用驗證器應用登入 |
+| `MULTICA_PASSKEY_RP_ID` | `MULTICA_APP_URL` 的主機名稱 | 通行密鑰繫結的網域。設為上層網域後，多個子網域可以共用通行密鑰。修改後，所有已有的通行密鑰都會失效 |
 | `MULTICA_DATA_KEY_KMS_KEY_ID` | 空（明文儲存） | 開啟 AI 代理 `custom_env`、`custom_args`、`mcp_config`、工作區 MCP 服務配置及單次執行 MCP 覆蓋配置的 AES-256-GCM 靜態加密，並固定用於解包 `data_encryption_key` 表資料金鑰的 AWS KMS 金鑰 ARN。未設定時保持明文儲存並在啟動時記錄告警（若表中已有金鑰或已存在密文則拒絕啟動） |
 | `MULTICA_DATA_KEY_RELOAD_INTERVAL` | `1h` | 輪詢 `data_encryption_key` 表以載入新增金鑰的 Go 時長（最小 `1m`） |
 | `MULTICA_AGENT_SECRET_WRITE_MODE` | `sealed` | `sealed` 或 `plaintext`；`plaintext` 仍可讀取密文，用於回滾時的寫入模式 |
@@ -193,12 +195,17 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | 同一工作區內所有管理員在 24 小時滑動視窗內可建立的邀請總數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一規範化收件信箱跨工作區在 24 小時滑動視窗內可收到的邀請數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的個人訪問令牌在每個工作區每小時可發出的 API 請求數，不帶工作區的請求另計一份；`0` 為不限。需要 `REDIS_URL`。見[限流](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | 個人訪問令牌每消耗 `1` 個額度單位對應的未壓縮回應位元組數（`0` 表示每次回應固定算 `1` 次） |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30`（啟用 PAT 限流時，否則 `0`） | 同一人的個人訪問令牌對單個 issue 每小時允許的大體積（不少於 `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES`）`GET /api/issues/{id}/comments` 回應次數；`0` 為關閉 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` 允許的突發次數 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` | `65536` | 計入 `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` 的未壓縮回應位元組閾值 |
+| `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION` | 繼承 `RATE_LIMIT_API_ACTION` | 單獨覆蓋單 issue 評論大回應限流的策略（`enforce`、`observe` 或 `off`） |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 網頁、桌面端、行動端登入會話的同類額度，和令牌分開計；`0` 為不限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 每次 AI 代理執行的臨時令牌每小時可發出的 API 請求數；`0` 為不限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | AI 代理執行每小時可發出的 API 請求數，按 AI 代理所有者在每個工作區計；`0` 為不限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客戶端 IP 每小時允許的認證失敗次數，超出後 API 回傳 `429` 而不是 `401`；`0` 為不限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 以 `429` 拒絕超出 `RATE_LIMIT_API_*` 額度的請求；`observe` 只在指標和 `X-RateLimit-*` header 中回報；`off` 關閉 |
-| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允許提供 `X-Forwarded-For` 的代理 CIDR，逗號分隔 |
-| `MULTICA_TRUSTED_PROXIES` | 空 | 自動化 webhook 與實時連線使用的可信代理 CIDR |
+| `MULTICA_TRUSTED_PROXIES` | 空 | 允許透過 `X-Forwarded-For` 回報用戶端位址的代理 CIDR，逗號分隔。限流、webhook、即時連線、請求日誌與稽核紀錄都使用它。部署在反向代理後面時必須設定 |
+| `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `MULTICA_TRUSTED_PROXIES` 的舊名稱，已棄用；兩者都設定時同時信任 |
 
 反向代理後的部署需要填寫真實代理網段。不要直接信任所有來源，否則客戶端可以偽造轉發 IP。
 
@@ -216,7 +223,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 | `COMPOSE_PROFILES` | Compose | 空 | 加入 `collab`（`COMPOSE_PROFILES=collab`）以啟動 collab 服務 |
 | `COLLAB_INTERNAL_URL` | backend | 空（Compose 在設定 `COLLAB_SECRET` 時推導為 `http://collab:8095`） | 後端連線到 collab 的位址；此項或 `COLLAB_SECRET` 任一為空時關閉即時協同編輯 |
 | `COLLAB_CALLBACK_ADDR` | backend | `:8096` | 後端提供給 collab 讀取和儲存文件的回呼監聽位址。不要對外開放連接埠或經反向代理轉發；公開監聽連接埠對這些路徑回傳 `403` |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `RATE_LIMIT_TRUSTED_PROXIES` |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | `100` | 單一用戶端 IP 透過 `/collab` 可同時保持的即時編輯 WebSocket 上限；經代理時遵循 `MULTICA_TRUSTED_PROXIES` |
 | `MULTICA_API_URL` | collab | 必填（Compose 設為 `http://backend:8096`） | collab 連線至後端回呼監聽器的位址 |
 | `COLLAB_PORT` | collab | `8095` | collab 服務監聽連接埠 |
 | `MULTICA_CDN_DOMAIN` | collab | 空 | 須與後端回報的 CDN 網域一致（使用 S3 時為 `CLOUDFRONT_DOMAIN`，使用本機上傳時為 `LOCAL_UPLOAD_BASE_URL` 的主機名稱，未設定則留空） |
@@ -251,7 +258,7 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回覆中展示的工具步驟：`auto`（預設，私聊顯示細節，群聊只顯示工作型別）、`off`、`summary` 或 `detail`（開啟 **限制查看工具詳情** 的 AI 代理仍不顯示工具引數） |
 | 自託管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 整合開關，compose 預設開啟 |
 | 自託管 Git | `MULTICA_VCS_SECRET_KEY` | [Git 連線](/vcs-integration)和 Webhook 使用的 32 位元組金鑰，以 Base64 編碼（`openssl rand -base64 32`）。缺少有效金鑰時，整合項目仍可顯示，但**連線**按鈕無法使用。 |
-| 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
+| 金鑰輪換 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可選的舊版 base64 編碼 32 位元組金鑰，用於不停機輪換 `MULTICA_<NAME>_SECRET_KEY`（支援 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`、`TWO_FACTOR`）。服務端使用新金鑰加密，並同時解密新舊兩把金鑰的密文 |
 | 主題商店 | `MULTICA_THEME_REGISTRY_URL` | 主題來源 `index.json` 的完整 HTTP 或 HTTPS 網址。留空使用官方來源，網址格式無效會關閉商店。見 [主題與外觀](/themes#自託管) |
 
 如需在不中斷已有連線的情況下輪換整合金鑰，先將新金鑰寫入 `MULTICA_<NAME>_SECRET_KEY`、舊金鑰寫入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 並部署，隨後執行 `server/cmd/rekey_secrets` 重新加密存量資料（步驟見 `server/cmd/rekey_secrets/README.md`），待校驗命令以退出碼 0 完成後再移除 `*_PREVIOUS`。
@@ -269,10 +276,10 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 相容 API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 相容 endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | 請求未指定模型時使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 單次呼叫的重試上限；`0` 表示禁用重試，`1`–`5` 表示最多重試 N 次 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | 每個請求的傳輸重試次數（`0`–`5`）。設為 `0` 時仍可在調整參數後重新傳送請求 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每個請求中附帶 `chat_template_kwargs: {"enable_thinking": false}`，供支援該欄位的閘道器關閉模型思考 |
 
-`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示每次呼叫只發一個請求；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
+`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議或任務自動成題的請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型會先跑一段推理（thinking）並吃掉輔助呼叫延遲預算"的閘道器。設為 `true`（或 `1`）時，服務端會在每個請求體中附帶 `chat_template_kwargs: {"enable_thinking": false}`；支援透傳該欄位的閘道器（vLLM/sglang 類部署、部分 GLM/Qwen 系的 LiteLLM 路由）會因此跳過思考階段。標準 OpenAI 端點會拒絕未知的請求體欄位，所以僅在上游接受時啟用。GPT-5.6 系模型和 GPT-6 Luna 在 JSON 輔助請求（後續提問建議和任務自動成題）中已由服務端附帶 `reasoning_effort: none`。會話自動命名不傳送推理欄位；只有當所配置的上游接受 `chat_template_kwargs` 時，此項才會影響它。可接受的取值為 `true`/`false` 和 `1`/`0`（不區分大小寫）；其它取值會讓服務啟動失敗。啟動日誌會在重試策略旁列印生效狀態。
 
@@ -342,6 +349,9 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 從執行結束到守護程序清理可重新生成內容的時間。下一行的目錄名稱規則僅作用於未關閉任務與使用受管工作目錄之未歸檔聊天的 `workdir/` 下。守護程序管理的 Codex 快取也適用相同時長。設為 `0` 可保留這些快取 |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | 按目錄名匹配 `workdir/` 下可再生成內容，逗號分隔。保留被 Git 追蹤的檔案、巢狀倉庫與符號連結；`dist`、`build`、`out`、`target`、`venv`、`coverage` 等通用名稱還須在 Git 檢出內經 `.gitignore` 確認。設定後**替換**預設列表；含 `/` 或 `\` 的項會被忽略 |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作區根目錄的軟磁碟配額上限（支援位元組數或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限時按安全優先級 LRU 驅逐（終態目錄 → 建置產物 → 乾淨無改動/已合入檢出 → 乾淨已推送檢出）；`0` 表示關閉 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 各次執行共用的 Go 建置快取（`~/.multica` 下的 `cache/go-build`，以 `GOCACHE` 提供給執行）的容量上限。超限時從最久未使用的項目開始刪除；最近 2 小時內用過的項目和有行程正在執行的可執行檔會保留。`0` 表示執行繼續使用你自己的 Go 快取，守護程序不會清理它。你自己設定的 `GOCACHE`（守護程序的環境變數、`go env -w` 或 AI 代理的自訂環境變數）保持不變 |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 工作區根目錄所在磁碟區的剩餘空間低於該值時立即清理，不等下一輪：先清理共用的 Go 建置快取，仍不足的部分再按 `MULTICA_GC_MAX_BYTES` 的配額優先級回收（該配額為 `0` 時跳過）。最多取磁碟區容量的 15%，但不低於 `MULTICA_GC_DISK_CRITICAL_WATERMARK`；`0` 表示關閉 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩餘空間低於該值時，守護程序暫停領取新任務，空間恢復後繼續。執行中的任務不受影響，`multica daemon status` 會顯示原因。預設值最多取磁碟區容量的 10%，自行設定的值按原值生效；`0` 表示關閉 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也沒有 worktree 的裸倉庫快取，多久沒有檢出後刪除；`0` 表示不刪 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 刪掉過期的 AI 代理分支後，是否對閒置倉庫快取執行 `git reflog expire` 和 `git gc`；設為 `false` 只關掉這一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸倉庫維護執行 `git reflog expire` 和 `git gc --prune` 時使用的過期視窗 |

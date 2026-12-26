@@ -26,7 +26,6 @@ vi.mock("../../navigation", () => ({
 }));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
-const mockReload = vi.hoisted(() => vi.fn());
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
@@ -65,8 +64,9 @@ vi.mock("@multica/core/chat", () => ({
 // Reads the workspace's agents; covered by its own test.
 vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
 
+const flags = vi.hoisted(() => ({ multica_v1: false }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", feature_flags: flags }),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -121,22 +121,67 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
+type JsdomVirtualConsole = {
+  on(event: "jsdomError", listener: (error: Error) => void): void;
+  off(event: "jsdomError", listener: (error: Error) => void): void;
+};
+
+const jsdomWindow = window as Window & {
+  jsdom?: { virtualConsole: JsdomVirtualConsole };
+};
+
+describe("PreferencesTab — layout", () => {
+  afterEach(() => {
+    cleanup();
+    flags.multica_v1 = false;
+    userRef.current = null;
+  });
+
+  it("only offers the personal override during rollout and restores it on remount", async () => {
+    const user = userEvent.setup();
+    userRef.current = { id: "layout-user" };
+    const option = { name: "Use classic layout" };
+    const view = render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("switch", option)).toBeNull();
+
+    flags.multica_v1 = true;
+    view.rerender(<PreferencesTab />);
+    const toggle = screen.getByRole("switch", option);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    view.unmount();
+
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const restored = screen.getByRole("switch", option);
+    expect(restored.getAttribute("aria-checked")).toBe("true");
+    await user.click(restored);
+    expect(restored.getAttribute("aria-checked")).toBe("false");
+  });
+});
+
 describe("PreferencesTab — Language switcher", () => {
-  const location = Object.getOwnPropertyDescriptor(window, "location")!;
   const originalLang = document.documentElement.lang;
+  const navErrors: Error[] = [];
+  const onJsdomError = (error: Error) => {
+    if (error.message.includes("Not implemented: navigation")) {
+      navErrors.push(error);
+    }
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
     userRef.current = null;
-    Object.defineProperty(window, "location", {
-      writable: true,
-      configurable: true,
-      value: { reload: mockReload },
-    });
+    navErrors.length = 0;
+    // Vitest's jsdom environment emits navigation attempts (including
+    // window.location.reload()) as `jsdomError` on `window.jsdom.virtualConsole`.
+    const virtualConsole = jsdomWindow.jsdom?.virtualConsole;
+    expect(virtualConsole).toBeDefined();
+    virtualConsole?.on("jsdomError", onJsdomError);
   });
 
   afterEach(() => {
-    Object.defineProperty(window, "location", location);
+    jsdomWindow.jsdom?.virtualConsole.off("jsdomError", onJsdomError);
+    expect(navErrors).toEqual([]);
     document.documentElement.lang = originalLang;
   });
 
@@ -147,7 +192,7 @@ describe("PreferencesTab — Language switcher", () => {
     const trigger = screen.getByRole("combobox", { name: "Language" });
     await user.click(trigger);
     await user.click(await screen.findByRole("option", { name }));
-    await waitFor(() => expect(trigger.textContent).toContain(name));
+    await waitFor(() => expect(trigger.textContent).toContain(name), { timeout: 3000 });
     expect(document.querySelector(".language-scene")).toBeNull();
   }
 
@@ -159,7 +204,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -173,7 +217,6 @@ describe("PreferencesTab — Language switcher", () => {
 
     expect(mockPersist).toHaveBeenCalledWith(locale);
     expect(mockUpdateMe).not.toHaveBeenCalled();
-    expect(mockReload).not.toHaveBeenCalled();
     expect(mockToastSuccess).not.toHaveBeenCalled();
     expect(mockToastWarning).not.toHaveBeenCalled();
   });
@@ -195,7 +238,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockUpdateMe).toHaveBeenCalledWith({ language: locale });
     expect(mockToastWarning).not.toHaveBeenCalled();
     expect(mockSetUser).toHaveBeenCalledWith({ id: "user-1", language: locale });
-    expect(mockReload).not.toHaveBeenCalled();
   });
 
   it("when logged in + PATCH fails: keeps the local choice and warns without reloading", async () => {
@@ -211,7 +253,6 @@ describe("PreferencesTab — Language switcher", () => {
     expect(mockToastWarning).toHaveBeenCalledTimes(1);
     expect(mockSetUser).not.toHaveBeenCalled();
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(mockReload).not.toHaveBeenCalled();
   });
 });
 
@@ -417,6 +458,29 @@ describe("PreferencesTab — Create-issue fields", () => {
 describe("PreferencesTab — Sections & issue opening", () => {
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    useIssueOpeningStore.setState({ newTabTarget: "create" });
+  });
+
+  it("omits the new-tab preference on web", () => {
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("group", { name: "New tabs open" })).toBeNull();
+  });
+
+  it("lets desktop users change the new-tab destination without changing card clicks", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    useIssueOpeningStore.setState({ newTabTarget: "create", openMode: "peek" });
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const group = within(screen.getByRole("group", { name: "New tabs open" }));
+    const create = group.getByRole("button", { name: "New issue" });
+    const issues = group.getByRole("button", { name: "All issues" });
+    expect(create).toHaveAttribute("aria-pressed", "true");
+    await user.click(issues);
+    expect(issues).toHaveAttribute("aria-pressed", "true");
+    expect(useIssueOpeningStore.getState()).toMatchObject({ newTabTarget: "issues", openMode: "peek" });
+    await user.click(create);
+    expect(useIssueOpeningStore.getState().newTabTarget).toBe("create");
   });
 
   it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
@@ -442,5 +506,43 @@ describe("PreferencesTab — Sections & issue opening", () => {
     await user.click(preview);
     expect(useIssueOpeningStore.getState().openMode).toBe("peek");
     expect(preview).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("PreferencesTab — Desktop auto-open (web only)", () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+  });
+
+  it("renders the auto-open switch on web, defaults to on, and persists changes to localStorage", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", {
+      name: "Automatically open links in Desktop",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(window.localStorage.getItem("multica_desktop_auto_open")).toBe("false");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(window.localStorage.getItem("multica_desktop_auto_open")).toBe("true");
+  });
+
+  it("hides the auto-open switch in Desktop shell", () => {
+    (window as { desktopAPI?: unknown }).desktopAPI = {
+      pickDirectory: vi.fn(),
+    };
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(
+      screen.queryByRole("switch", {
+        name: "Automatically open links in Desktop",
+      }),
+    ).toBeNull();
   });
 });

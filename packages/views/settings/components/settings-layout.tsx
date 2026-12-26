@@ -24,6 +24,7 @@ import {
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
+import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
@@ -195,7 +196,7 @@ export function SettingsTab({
         {!header && breadcrumb ? <div className="mb-2">{breadcrumb}</div> : null}
         <div className="flex min-w-0 items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <h2 className="font-heading text-display-sm font-medium tracking-tight text-foreground">
                 {title}
               </h2>
@@ -273,11 +274,53 @@ export function SettingsCard({
   className?: string;
 }) {
   return (
-    <Card className={cn("gap-0 py-0 shadow-surface", className)}>
+    <Card className={cn("gap-0 rounded-2xl py-0 shadow-surface", className)}>
       <CardContent className="divide-y divide-surface-border px-0">
         {children}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Full-width load-error card matching a single SettingsCard row, used when an
+ * uncached settings list cannot be loaded.
+ */
+export function SettingsLoadError({
+  message,
+  retryLabel,
+  retrying,
+  onRetry,
+}: {
+  message: ReactNode;
+  retryLabel?: ReactNode;
+  retrying?: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <SettingsCard>
+      <div
+        role="alert"
+        className="flex min-h-14 items-center justify-between gap-3 px-4 py-3"
+      >
+        <div className="flex min-w-0 items-center gap-2 text-label text-foreground">
+          <AlertCircle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <span className="min-w-0 text-pretty">{message}</span>
+        </div>
+        {onRetry && retryLabel ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            disabled={retrying}
+            onClick={onRetry}
+          >
+            {retryLabel}
+          </Button>
+        ) : null}
+      </div>
+    </SettingsCard>
   );
 }
 
@@ -294,8 +337,9 @@ export function SettingsInsetBlock({
 }) {
   return (
     <div
+      data-slot="settings-inset-block"
       className={cn(
-        "mx-4 mb-3.5 flex items-center justify-between gap-4 rounded-lg bg-muted/55 px-3.5 py-2.5",
+        "mx-2 mb-2 flex items-center justify-between gap-4 rounded-lg bg-muted/55 p-3",
         className,
       )}
     >
@@ -321,8 +365,9 @@ export function SettingsInfoNote({
   return (
     <div
       role="note"
+      data-slot="settings-info-note"
       className={cn(
-        "flex items-center justify-between gap-4 rounded-card border border-surface-border bg-muted/45 px-3.5 py-2.5 text-caption text-muted-foreground",
+        "flex items-center justify-between gap-4 rounded-card border border-surface-border bg-muted/45 px-4 py-3 text-caption text-muted-foreground",
         className,
       )}
     >
@@ -383,7 +428,7 @@ export function SettingsRow({
     <div
       {...(anchor ? { [SETTINGS_ANCHOR_ATTR]: anchor } : {})}
       className={cn(
-        "flex min-h-14 scroll-mt-6 gap-4 px-4 py-2.5 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected sm:justify-between sm:gap-6",
+        "flex min-h-14 scroll-mt-6 gap-4 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected sm:justify-between sm:gap-6",
         size ? "flex-col sm:flex-row" : "flex-row justify-between",
         align === "center"
           ? size
@@ -458,7 +503,7 @@ export function SettingsSkeletonRow({
   return (
     <div
       className={cn(
-        "flex min-h-14 items-center justify-between gap-6 px-4 py-2.5",
+        "flex min-h-14 items-center justify-between gap-6 px-4 py-3",
         className,
       )}
     >
@@ -566,10 +611,10 @@ export function SettingsViewTabs<T extends string>({
             )}
             <span className="relative z-10 inline-flex items-center gap-1.5">
               {item.label}
-              {item.count !== undefined ? (
+              {"count" in item ? (
                 <>
                   {" "}
-                  <span className="text-caption font-normal tabular-nums text-muted-foreground">
+                  <span className="min-w-[2ch] text-center text-caption font-normal tabular-nums text-muted-foreground">
                     {item.count}
                   </span>
                 </>

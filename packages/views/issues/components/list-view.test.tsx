@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -69,6 +69,7 @@ vi.mock("@multica/core/auth", () => ({
 // View store. `listCollapsedStatuses` is mutable so `toggleListCollapsed`
 // models the real store: the accordion's expanded set is derived from it.
 const mockViewState: {
+  listGrouping: "status" | "none";
   sortBy: string;
   sortDirection: string;
   cardProperties: Record<string, boolean>;
@@ -78,6 +79,7 @@ const mockViewState: {
   showStatus: (status: IssueStatus) => void;
   hiddenStatuses: IssueStatus[];
 } = {
+  listGrouping: "status",
   sortBy: "position",
   sortDirection: "asc",
   cardProperties: {},
@@ -160,8 +162,8 @@ vi.mock("@dnd-kit/utilities", () => ({
 // jsdom has no layout, so the real Virtuoso measures a 0-height viewport and
 // renders nothing. Render rows inline so the panel's contents are assertable.
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: ({ data, itemContent, defaultItemHeight }: any) => (
-    <div data-testid="virtuoso-mock" data-estimated-height={defaultItemHeight}>
+  Virtuoso: ({ data, itemContent, defaultItemHeight, style }: any) => (
+    <div data-testid="virtuoso-mock" data-estimated-height={defaultItemHeight} style={style}>
       {(data ?? []).map((item: any, i: number) => (
         <div key={i}>{itemContent(i, item)}</div>
       ))}
@@ -223,14 +225,14 @@ function renderListView(
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   queryClient.setQueryData(issueStatusKeys.list("ws-1"), { statuses });
-  return render(
+  const tree = () => (
     <QueryClientProvider client={queryClient}>
       <I18nProvider resources={TEST_RESOURCES} locale="en">
         <IssueContextMenuProvider>
           <ScrollRestorationProvider adapter={scrollAdapter}>
             <ListView
               issues={issues}
-              visibleStatuses={visibleStatuses}
+              visibleStatuses={[...visibleStatuses]}
               statusPagination={pagination}
               compact={compact}
               onMoveIssue={onMoveIssue}
@@ -239,12 +241,15 @@ function renderListView(
           </ScrollRestorationProvider>
         </IssueContextMenuProvider>
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree());
+  return { ...view, refresh: () => view.rerender(tree()) };
 }
 
 describe("ListView status header collapse", () => {
   beforeEach(() => {
+    mockViewState.listGrouping = "status";
     mockViewState.sortBy = "position";
     mockViewState.sortDirection = "asc";
     mockViewState.listCollapsedStatuses = [];
@@ -261,6 +266,28 @@ describe("ListView status header collapse", () => {
     renderListView();
 
     expect(screen.queryByTestId("priority-icon")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { grouping: "status", compact: false },
+    { grouping: "none", compact: true },
+  ] as const)("sizes inline identifiers across the whole list ($grouping, compact=$compact)", ({ grouping, compact }) => {
+    mockViewState.listGrouping = grouping;
+    const { container } = renderListView(
+      [
+        { ...ISSUES[0]!, identifier: "DEV-9999" },
+        { ...ISSUES[1]!, identifier: "DEV-10000", status: "in_progress" },
+      ],
+      ["todo", "in_progress"], undefined, [], undefined, undefined, compact,
+    );
+
+    const list = container.querySelector<HTMLElement>('[data-tab-scroll-root="list"]')!;
+    expect(list.style.getPropertyValue("--issue-identifier-sample")).toBe('"DEV-10000"');
+    const statuses = list.querySelectorAll('[data-slot="issue-row-status"]');
+    expect(statuses).toHaveLength(2);
+    for (const status of statuses) {
+      expect(status.previousElementSibling).toHaveClass("after:content-(--issue-identifier-sample)");
+    }
   });
 
   it.each([32, 36, 48])("reserves token-sized rows before restoring scroll and hands %ipx rows to Virtuoso", (height) => {
@@ -285,7 +312,10 @@ describe("ListView status header collapse", () => {
       expect(get).toHaveBeenCalledWith("list");
       expect(seedRows).toBe(30);
       expect(spacerHeight).toBe("calc(70 * var(--issue-row-height))");
-      expect(screen.getByTestId("virtuoso-mock")).toHaveAttribute("data-estimated-height", String(height));
+      const list = screen.getByTestId("virtuoso-mock");
+      expect(list).toHaveAttribute("data-estimated-height", String(height));
+      // The virtualizer's transient 30-row window cannot shrink the scroller.
+      expect(list.style.minHeight).toBe("calc(100 * var(--issue-row-height))");
     } finally {
       styles.remove();
     }
@@ -342,11 +372,17 @@ describe("ListView status header collapse", () => {
         identifier: `MUL-${index + 100}`,
         position: index,
       }));
-      renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
+      const view = renderListView(manyIssues, ["todo"], vi.fn(), [], { get: () => undefined }, undefined, false, {
         todo: { ...emptyPage, total: 50 },
       } as unknown as IssueStatusPagination);
 
-      const panel = document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      const getPanel = () => document.querySelector<HTMLElement>("[data-slot='accordion-panel']");
+      expect(getPanel()?.style.getPropertyValue("--accordion-panel-max-height")).toBe("");
+      mockViewState.listCollapsedStatuses = ["todo"];
+      view.refresh();
+      mockViewState.listCollapsedStatuses = [];
+      view.refresh();
+      const panel = getPanel();
       expect(panel).not.toBeNull();
       expect(panel?.className).toContain("transition-[height,opacity]");
       expect(panel?.className).toContain(
@@ -660,6 +696,7 @@ describe("ListView live motion transitions", () => {
   }
 
   beforeEach(() => {
+    mockViewState.listGrouping = "status";
     mockViewState.sortBy = "position";
     mockViewState.sortDirection = "asc";
     mockViewState.listCollapsedStatuses = [];
@@ -1018,4 +1055,85 @@ describe("ListView vertical status ordering and header polish (MUL-11896)", () =
       ).toHaveLength(1);
     },
   );
+
+  it("renders a flat list without status headers or drag handlers when listGrouping is none", () => {
+    lastOnDragStart = null;
+    mockViewState.listGrouping = "none";
+    mockViewState.sortBy = "updated_at";
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const flatIssues: Issue[] = [
+      { ...ISSUES[0]!, id: "i-1", identifier: "MUL-1", title: "In progress item", status: "in_progress" },
+      { ...ISSUES[1]!, id: "i-2", identifier: "MUL-2", title: "Todo item", status: "todo" },
+    ];
+    const onLoadMore = vi.fn();
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <IssueContextMenuProvider>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <ListView
+                issues={flatIssues}
+                visibleStatuses={["in_progress", "todo"]}
+                flatPagination={{
+                  total: 3,
+                  loaded: 2,
+                  hasMore: true,
+                  isLoading: false,
+                  isFetching: false,
+                  isError: false,
+                  loadMore: onLoadMore,
+                  retry: vi.fn(),
+                }}
+                onMoveIssue={vi.fn()}
+              />
+            </ScrollRestorationProvider>
+          </IssueContextMenuProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(container.querySelector('[data-slot="issue-flat-list"]')).not.toBeNull();
+    expect(container.querySelector('[data-slot="issue-group-header"]')).toBeNull();
+    expect(screen.getByText("In progress item")).toBeInTheDocument();
+    expect(screen.getByText("Todo item")).toBeInTheDocument();
+    const rows = container.querySelectorAll('[data-slot="issue-list-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveAttribute("data-parity", "even");
+    expect(rows[1]).toHaveAttribute("data-parity", "odd");
+    expect(lastOnDragStart).toBeNull();
+  });
+
+  it("renders flat error retry footer when flatPagination fails with zero rows", () => {
+    mockViewState.listGrouping = "none";
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onRetry = vi.fn();
+    render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <IssueContextMenuProvider>
+            <ScrollRestorationProvider adapter={{ get: () => undefined }}>
+              <ListView
+                issues={[]}
+                visibleStatuses={["todo"]}
+                flatPagination={{
+                  total: 0,
+                  loaded: 0,
+                  hasMore: false,
+                  isLoading: false,
+                  isFetching: false,
+                  isError: true,
+                  loadMore: vi.fn(),
+                  retry: onRetry,
+                }}
+              />
+            </ScrollRestorationProvider>
+          </IssueContextMenuProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    const retryButton = screen.getByRole("button", { name: /Retry/i });
+    fireEvent.click(retryButton);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
 });

@@ -225,7 +225,7 @@ func TestActivityRefsToDeletedIssuesAreRedacted(t *testing.T) {
 	}
 
 	insertActivity("duplicate_marked", map[string]string{"original_id": original, "original_identifier": "SECRET-9", "to": "cancelled"})
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, original)
+	dbfx.Exec(t, testutil.DeleteIssueByID, original)
 	insertActivity("duplicate_unmarked", map[string]string{"original_id": original, "original_identifier": "SECRET-9", "reason": "original_deleted"})
 
 	for _, reader := range []struct{ name, id string }{{"outsider", f.outsider}, {"outside admin", f.outsideAdmin}} {

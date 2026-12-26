@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -42,7 +43,7 @@ func TestListRootCommentsQueries_ThreadShapes(t *testing.T) {
 		`, testWorkspaceID, testUserID, title).Scan(&id); err != nil {
 			t.Fatalf("create issue: %v", err)
 		}
-		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, id) })
 		return id
 	}
 	issueID := newIssue("roots query fixture")
@@ -166,14 +167,14 @@ func TestListRootCommentsQueries_ThreadShapes(t *testing.T) {
 	fromAll := func(rows []db.ListRootCommentsForIssueRow) []got {
 		out := make([]got, len(rows))
 		for i, r := range rows {
-			out[i] = got{r.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
+			out[i] = got{r.Comment.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
 		}
 		return out
 	}
 	fromSince := func(rows []db.ListRootCommentsSinceForIssueRow) []got {
 		out := make([]got, len(rows))
 		for i, r := range rows {
-			out[i] = got{r.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
+			out[i] = got{r.Comment.ID, r.ReplyCount, r.LastActivityAt, r.ResolutionID, r.ResolutionContent}
 		}
 		return out
 	}

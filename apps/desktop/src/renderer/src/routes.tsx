@@ -1,6 +1,7 @@
 import { lazy, useLayoutEffect } from "react";
 import { createMemoryRouter, Outlet, useLocation } from "react-router-dom";
 import type { RouteObject } from "react-router-dom";
+import { CreateIssueTab } from "./components/create-issue-tab";
 import { WorkspaceRouteLayout } from "./components/workspace-route-layout";
 import { DesktopRouteErrorPage } from "./components/route-error-page";
 import { IssueViewUrlSync } from "./platform/issue-view-tabs";
@@ -116,6 +117,7 @@ export const appRoutes: RouteObject[] = [
               </IssueViewUrlSync>
             ),
           },
+          { path: "compose/:draftId", element: <CreateIssueTab /> },
           { path: "issues/:id", element: <IssueDetailPage /> },
           {
             // The issue, opened on the newest version of one deliverable.

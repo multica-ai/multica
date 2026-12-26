@@ -52,9 +52,11 @@ func knownIssueResponseFields() map[string]bool {
 }
 
 // issueListUnsupportedFields are IssueResponse keys that GET /api/issues never
-// fills: detail-only sections and the update-only run outcome. Accepting them
-// would return a `{}` row for every issue instead of an error.
+// fills: the description, detail-only sections and the update-only run
+// outcome. Accepting them would return a `{}` row for every issue instead of
+// an error.
 var issueListUnsupportedFields = map[string]bool{
+	"description":          true,
 	"description_revision": true,
 	"blocking":             true,
 	"reactions":            true,
@@ -62,6 +64,7 @@ var issueListUnsupportedFields = map[string]bool{
 	"source_context":       true,
 	"autopilot_origin":     true,
 	"pinned_comments":      true,
+	"sub_issue_layout":     true,
 	"run_outcome":          true,
 }
 

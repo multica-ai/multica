@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 type VoiceOptions = { insert: (text: string) => boolean; submit?: () => void };
 const voiceOptions = vi.hoisted(() => ({ last: null as VoiceOptions | null }));
 const editorDebounce = vi.hoisted(() => ({ hold: false }));
+const focusDescription = vi.hoisted(() => vi.fn());
 
 vi.mock("../voice", () => ({
   useComposerVoice: (options: VoiceOptions) => {
@@ -221,7 +222,7 @@ vi.mock("../editor", async () => {
         setValue("");
       },
       hasActiveUploads: () => false,
-      focus: vi.fn(),
+      focus: focusDescription,
       insertUploadPlaceholder: () => true,
       settleUploadPlaceholder: () => false,
     }));
@@ -396,16 +397,18 @@ vi.mock("@multica/ui/lib/utils", () => ({
 }));
 
 vi.mock("sonner", () => ({
-  toast: { custom: vi.fn(), dismiss: vi.fn(), error: vi.fn() },
+  toast: { custom: vi.fn(), dismiss: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
 vi.mock("./issue-picker-modal", () => ({
-  IssuePickerModal: () => null,
+  IssuePickerCommand: () => null,
 }));
 
+import { CreateIssuePanel } from "./create-issue";
 import { CreateIssueDialog } from "./create-issue-dialog";
 import { configStore } from "@multica/core/config";
 import {
+  createIssueDraftStore,
   useIssueDraftStore,
   type IssueCreateDraft,
 } from "@multica/core/issues/stores/draft-store";
@@ -716,5 +719,68 @@ describe("command palette prompt seed preserves existing ordinary draft", () => 
 
     expect(draftState().isolatedDraftBackup).toBeUndefined();
     expect(draftState().draft).toEqual(expectedDraft);
+  });
+});
+
+describe("issue tab composer", () => {
+  it("places the caret at the end of the description when returning to a draft", async () => {
+    configStore.getState().setIssueAutoTitleConfig({ supported: true, llmEnabled: true });
+    const useDraft = createIssueDraftStore("tab-resume");
+    useDraft.getState().setDraft({ description: "First sentence." });
+    renderUi(<CreateIssuePanel tab={{ useDraft, registryKey: "resume", onCreated: vi.fn() }} />);
+    await waitFor(() => expect(focusDescription).toHaveBeenCalledWith("end"));
+  });
+
+  it("exposes a required title immediately on servers without auto-title", () => {
+    const useDraft = createIssueDraftStore("tab-required");
+    const tab = { useDraft, registryKey: "required", onCreated: vi.fn() };
+    renderUi(<CreateIssuePanel tab={tab} />);
+    expect(screen.getByPlaceholderText("Issue title")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add title" })).toBeNull();
+  });
+
+  it("submits a description alone, preserving both drafts on failure and clearing only the tab on success", async () => {
+    const user = userEvent.setup();
+    configStore.getState().setIssueAutoTitleConfig({ supported: true, llmEnabled: true });
+    draftState().setDraft({ title: "Dialog draft" });
+    const useDraft = createIssueDraftStore("tab-retry");
+    const tab = { useDraft, registryKey: "retry", onCreated: vi.fn() };
+    mockCreateIssue.mockRejectedValueOnce(new Error("offline"));
+    renderUi(<CreateIssuePanel tab={tab} />);
+    expect(screen.getByRole("button", { name: "Add title" })).toBeVisible();
+    expect(screen.getByText("Create another").closest('[data-section="footer"]')).toBeNull();
+    await user.type(screen.getByRole("textbox"), "Fix search");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(useDraft.getState().tabSubmitting).toBe(false));
+    expect(useDraft.getState().draft.description).toBe("Fix search");
+    expect(tab.onCreated).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(tab.onCreated).toHaveBeenCalledOnce());
+    expect(mockCreateIssue).toHaveBeenLastCalledWith(expect.objectContaining({
+      description: "Fix search", title: "", auto_title: true,
+    }));
+    expect(useDraft.getState().draft.description).toBe("");
+    expect(draftState().draft.title).toBe("Dialog draft");
+  });
+
+  it("retains the batch fields if the tab unmounts before creation completes", async () => {
+    const user = userEvent.setup();
+    const useDraft = createIssueDraftStore("tab-batch");
+    const tab = { useDraft, registryKey: "batch", onCreated: vi.fn() };
+    const fields = { status: "in_progress", projectId: "proj-1", assigneeType: "member", assigneeId: "user-1" } as const;
+    useDraft.getState().setDraft({ ...fields, title: "Batch", priority: "high" });
+    useQuickCreateStore.setState({ keepOpen: true });
+    let finish!: () => void;
+    mockCreateIssue.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ id: "issue-1", identifier: "MUL-1", title: "Batch", status: "in_progress" });
+    }));
+    const view = renderUi(<CreateIssuePanel tab={tab} />);
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(useDraft.getState().tabSubmitting).toBe(true);
+    view.unmount();
+    finish();
+    await waitFor(() => expect(useDraft.getState().tabSubmitting).toBe(false));
+    expect(tab.onCreated).not.toHaveBeenCalled();
+    expect(useDraft.getState().draft).toMatchObject({ ...fields, title: "", priority: "none" });
   });
 });

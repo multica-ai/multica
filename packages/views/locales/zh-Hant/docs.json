@@ -13,7 +13,9 @@
     "history": "歷史",
     "more": "更多",
     "copy_link": "複製連結",
-    "open_folder": "開啟資料夾頁"
+    "open_folder": "開啟資料夾頁",
+    "open_in_new_tab": "在新標籤頁開啟",
+    "open_in_new_window": "在新視窗中開啟"
   },
   "errors": {
     "move": "無法移動項目",
@@ -92,7 +94,7 @@
   },
   "not_found": {
     "title": "未找到該文件",
-    "description": "它可能已被刪除。"
+    "description": "它可能已被刪除，或你沒有存取權限。"
   },
   "edited": "{{time}}編輯",
   "view_history": "查看歷史",

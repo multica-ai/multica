@@ -10,6 +10,7 @@ import type { ApiClient } from "@multica/core/api/client";
 import type {
   Issue,
   IssueStatus,
+  IssueStatusCategory,
   IssueTableQuerySpec,
   IssueTableRowsRequest,
 } from "@multica/core/types";
@@ -779,5 +780,207 @@ describe("useIssueStatusBranches", () => {
     expect(result.current.isLoading).toBe(true);
 
     queryClient.clear();
+  });
+});
+
+describe("useIssueStatusBranches — exact status columns", () => {
+  const QA_ENTRY = {
+    id: "s-qa",
+    workspace_id: "ws-1",
+    key: "qa",
+    name: "QA",
+    description: "",
+    category: "in_review" as unknown as IssueStatusCategory,
+    color: "#ff0000",
+    is_system: false,
+    position: 1,
+    archived_at: null,
+    created_at: "",
+    updated_at: "",
+  };
+  const CAT_QUERY: IssueTableQuerySpec = {
+    scope: { kind: "workspace" },
+    filters: {},
+    sort: { field: "position", direction: "asc" },
+  };
+  const makeCatIssue = (id: string, status: string, category: IssueStatusCategory): Issue => ({
+    ...makeIssue(id),
+    status,
+    status_category: category,
+  } as Issue);
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("pages custom statuses separately and rejects stale rows from a sibling status", async () => {
+    const requests: IssueTableRowsRequest[] = [];
+    const listIssueTableRows = vi.fn(async (request: IssueTableRowsRequest) => {
+      requests.push(request);
+      const rows =
+        request.group_key === "status:qa"
+          ? [
+              { issue: makeCatIssue("qa-1", "qa", "started"), direct_child_count: 0 },
+              { issue: makeCatIssue("std-1", "in_review", "started"), direct_child_count: 0 },
+            ]
+          : request.group_key === "status:in_review"
+            ? [{ issue: makeCatIssue("std-1", "in_review", "started"), direct_child_count: 0 }]
+            : [];
+      return {
+        query_fingerprint: "test",
+        group_key: request.group_key ?? null,
+        parent_id: null,
+        total: rows.length,
+        rows,
+        branch_total: rows.length,
+        next_cursor: null,
+      };
+    });
+    setApiInstance({
+      listIssueTableRows,
+      listIssueStatuses: async () => ({ statuses: [QA_ENTRY], categories: [], total: 1 }),
+    } as unknown as ApiClient);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const { result } = renderHook(
+      () =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query: CAT_QUERY,
+          statuses: ["qa", "in_review"],
+          facets: undefined,
+          facetsPending: false,
+          facetsFetching: false,
+          enabled: true,
+        }),
+      { wrapper: wrapper(qc) },
+    );
+
+    await waitFor(() => expect(result.current.issues.length).toBe(2));
+    expect(requests[0]?.group).toEqual({ kind: "status" });
+    expect(requests[0]?.group_key).toBe("status:qa");
+    expect(requests.at(-1)?.group).toEqual({ kind: "status" });
+    expect(requests.map((r) => r.group_key)).toContain("status:in_review");
+    expect(result.current.issues.map((i) => i.id).sort()).toEqual(["qa-1", "std-1"]);
+  });
+
+  it("keeps independent facet totals for statuses in the same category", async () => {
+    setApiInstance({
+      listIssueTableRows: async (request: IssueTableRowsRequest) => ({
+        query_fingerprint: "test",
+        group_key: request.group_key ?? null,
+        parent_id: null,
+        total: 0,
+        rows: [],
+        branch_total: 0,
+        next_cursor: null,
+      }),
+      listIssueStatuses: async () => ({ statuses: [QA_ENTRY], categories: [], total: 1 }),
+    } as unknown as ApiClient);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const { result } = renderHook(
+      () =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query: CAT_QUERY,
+          statuses: ["qa", "in_review"],
+          facets: {
+            query_fingerprint: "test",
+            total: 5,
+            facets: [{ kind: "status", values: [{ key: "in_review", count: 2 }, { key: "qa", count: 3 }] }],
+          },
+          facetsPending: false,
+          facetsFetching: false,
+          enabled: true,
+        }),
+      { wrapper: wrapper(qc) },
+    );
+
+    await waitFor(() => expect(result.current.pagination.qa?.total).toBe(3));
+    expect(result.current.pagination.in_review?.total).toBe(2);
+  });
+
+  it("counts only the selected statuses while a status filter is active", async () => {
+    setApiInstance({
+      listIssueTableRows: async (request: IssueTableRowsRequest) => ({
+        query_fingerprint: "test",
+        group_key: request.group_key ?? null,
+        parent_id: null,
+        total: 0,
+        rows: [],
+        branch_total: 0,
+        next_cursor: null,
+      }),
+      listIssueStatuses: async () => ({ statuses: [QA_ENTRY], categories: [], total: 1 }),
+    } as unknown as ApiClient);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const { result } = renderHook(
+      () =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query: { ...CAT_QUERY, filters: { statuses: ["qa"] } },
+          statuses: ["qa", "in_review"],
+          facets: {
+            query_fingerprint: "test",
+            total: 5,
+            facets: [{ kind: "status", values: [{ key: "in_review", count: 2 }, { key: "qa", count: 3 }] }],
+          },
+          facetsPending: false,
+          facetsFetching: false,
+          enabled: true,
+        }),
+      { wrapper: wrapper(qc) },
+    );
+
+    await waitFor(() => expect(result.current.pagination.qa?.total).toBe(3));
+  });
+
+  it("uses exact status grouping without custom statuses", async () => {
+    const requests: IssueTableRowsRequest[] = [];
+    const listIssueStatuses = vi.fn(async () => ({
+      statuses: [{ ...QA_ENTRY, id: "s-in-review", key: "in_review", name: "In Review", is_system: true, position: 0 }],
+      categories: [],
+      total: 1,
+    }));
+    setApiInstance({
+      listIssueTableRows: async (request: IssueTableRowsRequest) => {
+        requests.push(request);
+        return {
+          query_fingerprint: "test",
+          group_key: request.group_key ?? null,
+          parent_id: null,
+          total: 0,
+          rows: [],
+          branch_total: 0,
+          next_cursor: null,
+        };
+      },
+      listIssueStatuses,
+    } as unknown as ApiClient);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    renderHook(
+      () =>
+        useIssueStatusBranches({
+          wsId: "ws-1",
+          query: CAT_QUERY,
+          statuses: ["in_review"],
+          facets: undefined,
+          facetsPending: false,
+          facetsFetching: false,
+          enabled: true,
+        }),
+      { wrapper: wrapper(qc) },
+    );
+
+    await waitFor(() => expect(listIssueStatuses).toHaveBeenCalled());
+    await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+    for (const request of requests) {
+      expect(request.group).toEqual({ kind: "status" });
+      expect(request.group_key).toBe("status:in_review");
+    }
   });
 });

@@ -73,7 +73,7 @@ func createAutopilotAs(t *testing.T, userID, title string) string {
 		testPool.Exec(context.Background(), `DELETE FROM autopilot_run WHERE autopilot_id = $1`, ap.ID)
 		testPool.Exec(context.Background(), `DELETE FROM autopilot_trigger WHERE autopilot_id = $1`, ap.ID)
 		testPool.Exec(context.Background(), `DELETE FROM autopilot_collaborator WHERE autopilot_id = $1`, ap.ID)
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, ap.ID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, ap.ID)
 	})
 	return ap.ID
 }

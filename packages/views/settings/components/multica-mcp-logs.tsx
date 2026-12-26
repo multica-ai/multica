@@ -248,7 +248,7 @@ export function MulticaMcpLogs({
   return (
     <div className="space-y-4">
       {focusedCommentId ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-surface-border bg-muted/40 px-3.5 py-2.5 text-caption">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-surface-border bg-muted/40 p-3 text-caption">
           <span className="min-w-0 truncate text-foreground">
             {t(($) => $.multica_mcp.logs.focused_comment_notice, {
               id: focusedCommentId.slice(0, 8),
@@ -268,7 +268,7 @@ export function MulticaMcpLogs({
           ) : null}
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {canViewWorkspace ? (
               <div
@@ -519,8 +519,8 @@ export function MulticaMcpLogs({
                   </div>
 
                   {expanded ? (
-                    <div className="px-4 pb-3.5 pl-9.5">
-                      <div className="grid grid-cols-1 gap-x-5 gap-y-2.5 rounded-md border border-surface-border bg-card p-3 text-caption sm:grid-cols-2">
+                    <div className="px-4 pb-3 pl-9.5">
+                      <div className="grid grid-cols-1 gap-x-5 gap-y-2 rounded-md border border-surface-border bg-card p-3 text-caption sm:grid-cols-2">
                         <div>
                           <div className="text-micro text-muted-foreground">
                             {t(($) => $.multica_mcp.logs.detail.client)}

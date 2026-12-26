@@ -345,7 +345,7 @@ func TestDocDiscussionWritesFitOneConnection(t *testing.T) {
 
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(context.Background(), "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("One Conn %d", time.Now().UnixNano()), nil)

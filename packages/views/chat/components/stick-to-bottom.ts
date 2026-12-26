@@ -8,17 +8,12 @@ import {
 
 // Bottom-stick for the chat list.
 //
-// Virtuoso's `followOutput` only fires when the ITEM COUNT changes (and when
-// passed a function, react-virtuoso ignores its return value on SIZE_INCREASED
-// and VIEWPORT_HEIGHT_DECREASING and calls `scrollToIndex("LAST")`, which in
-// turn arms an uncancellable 150ms `listRefresh` retry loop). A streaming
-// assistant reply is ONE row that keeps growing, and a growing composer
-// shrinks the list's viewport — so this hook owns bottom-following directly.
+// One latch owns following for both appended messages and streamed growth.
 //
 // Reader intent is judged from `scrollTop` movement rather than
 // `distanceFromBottom` deltas: `distanceFromBottom` mixes content growth
 // (`scrollHeight`) with reader scrolling (`scrollTop`), so a streaming chunk
-// or Virtuoso row measurement landing in the same frame used to defeat
+// or a row measurement landing in the same frame used to defeat
 // delta-equality checks and yank the reader back to the bottom. Judging
 // `prevScrollTop - scrollTop` makes upward reading immune to simultaneous
 // streaming growth, browser zoom, and OS wheel acceleration.
@@ -263,7 +258,7 @@ export function createChatBottomFollow(
       // Confirmed user UPWARD scroll. Uses `upwardDelta` (`prevScrollTop -
       // scrollTop`), so simultaneous `scrollHeight` growth during streaming or
       // zoom/acceleration delta mismatches never reject the reader's scroll.
-      // Also handles Virtuoso compensating `scrollTop` while mounting an older
+      // Also handles the virtual list compensating `scrollTop` while mounting an older
       // row on upward wheel input (`hasUpwardInput && distDelta > 0`).
       if (
         dist > SCROLL_SETTLE_EPSILON &&
@@ -368,8 +363,21 @@ export function isShowingLiveEndRow(scrollEl: HTMLElement): boolean {
  */
 const LIVE_END_SETTLE_MS = 32;
 
+/**
+ * Whether content on screen will change size once a request answers: an issue
+ * tag that still lacks its title, a reply whose steps are loading. The list
+ * stays hidden meanwhile, up to the reveal deadline. Rows above the viewport
+ * do not count: when they resize, the list holds the visible ones in place.
+ */
+export function isAwaitingSize(scrollEl: HTMLElement): boolean {
+  const top = scrollEl.getBoundingClientRect().top;
+  return Array.from(scrollEl.querySelectorAll("[data-awaiting-size]")).some(
+    (el) => el.getBoundingClientRect().bottom > top,
+  );
+}
+
 // A list whose content never stops moving must not stay hidden. Past this,
-// reveal whatever Virtuoso has: a shift beats a blank chat.
+// reveal whatever the virtual list has: a shift beats a blank chat.
 const REVEAL_DEADLINE_MS = 280;
 
 /**
@@ -406,13 +414,15 @@ export function resetRevealedLists(): void {
 }
 
 export interface StickToBottom {
-  /** Synchronous check for whether the reader is still following the live end. */
-  isFollowing(): boolean;
+  /** Whether an explicit index jump is still allowed to reconcile. */
+  canJump(): boolean;
   /** Follow latch state independent of `active` (for persisting scroll memory on unmount/close). */
   isLatched(): boolean;
-  /** Reactive follow state so `<Virtuoso followOutput>` can become literal `false` immediately on disengage. */
+  /** Whether the reader is following and no output has grown out of view. */
+  isReaderAtLiveEnd(): boolean;
+  /** Release the list for reading history as soon as the reader disengages. */
   following: boolean;
-  /** Wire to Virtuoso's `totalListHeightChanged`: the content resized. */
+  /** Report changes to the measured list height. */
   onContentHeightChanged(): void;
   /** Release the follow before scrolling to an older row on the reader's behalf. */
   disengage(): void;
@@ -420,13 +430,13 @@ export interface StickToBottom {
   engage(): void;
   /**
    * Run an explicit non-follow programmatic jump (minimap turn, jump to top,
-   * annotation reveal, saved-scroll restore) through the scrollTo guard.
+   * annotation reveal) and allow the list to align it after measuring.
    * Cancelled immediately if the user scrolls.
    */
   runExplicitScroll(fn: () => void): void;
   /**
    * False until the newest message has actually arrived at the bottom of the
-   * viewport. Keep the list hidden until then: Virtuoso opens it by scrolling
+   * viewport. Keep the list hidden until then: the virtual list opens it by scrolling
    * to where it PREDICTS that message is, paints there, and only then
    * measures and corrects — so the first painted frame shows the wrong part
    * of the conversation and the next one jumps (MUL-6879).
@@ -434,16 +444,23 @@ export interface StickToBottom {
   hasReachedLiveEnd: boolean;
 }
 
+/** True when the browser currently holds a non-collapsed text selection inside `container`. */
+function hasSelectionIn(container: HTMLElement | null): boolean {
+  if (!container || typeof window === "undefined") return false;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+  const { anchorNode, focusNode } = selection;
+  return Boolean(
+    (anchorNode && container.contains(anchorNode)) ||
+      (focusNode && container.contains(focusNode)),
+  );
+}
+
 /**
  * Keeps `scrollEl` pinned to the bottom while the reader follows the live
  * end. Viewport resizes (the composer) are observed here; content resizes
  * (streaming) must be reported through `onContentHeightChanged`, because a
  * ResizeObserver on the container never sees its scroll extent.
- *
- * Also guards `scrollEl.scrollTo` while disengaged so react-virtuoso's
- * uncancellable 150ms `listRefresh` retry loop inside `scrollToIndex`
- * (triggered by `initialTopMostItemIndex` or a jump-to-bottom) cannot yank
- * the reader back to the bottom once they scroll up during live streaming.
  *
  * `revealKey` names the conversation for `revealedLists`; without one, every
  * mount pays the settle window.
@@ -456,7 +473,7 @@ export function useStickToBottom(
   options?: {
     /** Skip waiting for the live-end row when restoring a saved non-bottom offset. */
     initialRestored?: boolean;
-    /** Suppress automatic bottom-pinning while a newly sent turn is top-anchored. */
+    /** Suppress automatic bottom-pinning while the reader is quoting or top-anchored. */
     suppressed?: boolean;
   },
 ): StickToBottom {
@@ -474,15 +491,13 @@ export function useStickToBottom(
     });
   }
   const follow = followRef.current;
-  // followOutput reads this latch in the same render, so an effect would update
-  // it too late. Retained exit callbacks must also stop before the list unmounts.
+  // Retained exit callbacks must also stop before the list unmounts.
   follow.setActive(active);
   const activeRef = useRef(active);
   activeRef.current = active;
 
-  // Explicit non-follow programmatic jump allowance (minimap, jump-to-top,
-  // annotation reveal, saved-scroll restore). Revoked immediately on any user
-  // scroll input so a stale Virtuoso `scrollToIndex` retry cannot yank back.
+  // Jump allowance for the minimap and annotations. Revoked immediately on user
+  // scroll input so a stale list `scrollToIndex` retry cannot yank back.
   const explicitScrollAllowedRef = useRef(false);
   const explicitScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearExplicitScroll = useCallback(() => {
@@ -511,10 +526,44 @@ export function useStickToBottom(
   const pinRef = useRef(pinToLiveEnd);
   pinRef.current = pinToLiveEnd;
   const pin = useCallback(() => {
-    if (activeRef.current && !suppressedRef.current) pinRef.current();
-  }, []);
+    if (activeRef.current && !suppressedRef.current && !hasSelectionIn(scrollEl)) {
+      pinRef.current();
+    }
+  }, [scrollEl]);
 
-  // Polled rather than driven off Virtuoso's callbacks: `atBottomStateChange`
+  // If new output grew below the fold while auto-follow was suppressed (e.g.
+  // during chat quotation), disengage follow before releasing suppression so
+  // finishing or closing the quotation leaves the viewport calmly parked
+  // instead of snapping down to the bottom.
+  //
+  // Only the content counts: saving an annotation also grows the composer,
+  // which moves the bottom away without anything new to read. So growth is
+  // measured from the lowest content visible when suppression began.
+  const suppressedFromRef = useRef<number | null>(null);
+  const hasOutputBelow = useCallback(() => {
+    if (!scrollEl || distanceFromBottom(scrollEl) <= DISENGAGE_SCROLL_UP_PX) return false;
+    const from = suppressedFromRef.current;
+    return from === null || scrollEl.scrollHeight - from > DISENGAGE_SCROLL_UP_PX;
+  }, [scrollEl]);
+  useEffect(() => {
+    if (!scrollEl) return;
+    if (suppressed) {
+      suppressedFromRef.current ??= scrollEl.scrollTop + scrollEl.clientHeight;
+      return;
+    }
+    if (suppressedFromRef.current === null) return;
+    if (follow.isFollowing()) {
+      if (hasOutputBelow()) follow.disengage();
+      else pin();
+    }
+    suppressedFromRef.current = null;
+  }, [follow, hasOutputBelow, pin, scrollEl, suppressed]);
+  const isReaderAtLiveEnd = useCallback(
+    () => follow.isLatched() && !hasOutputBelow(),
+    [follow, hasOutputBelow],
+  );
+
+  // Polled rather than driven off the virtual list's callbacks: `atBottomStateChange`
   // still reads true from before the rows existed, `itemsRendered` reports
   // rows that a measuring pass is about to unmount again, and neither fires
   // on the frame the correcting scroll lands. A frame loop that stops as soon
@@ -537,7 +586,10 @@ export function useStickToBottom(
     const poll = (now: number) => {
       if (!activeRef.current) return;
       const height = scrollEl.scrollHeight;
-      const steady = height === lastHeight && isShowingLiveEndRow(scrollEl);
+      const steady =
+        height === lastHeight &&
+        isShowingLiveEndRow(scrollEl) &&
+        !isAwaitingSize(scrollEl);
       lastHeight = height;
       if (!steady) steadySince = null;
       else {
@@ -561,8 +613,17 @@ export function useStickToBottom(
   // so it can never promote staged reader input.
   const onResize = useCallback(() => {
     if (!activeRef.current || !scrollEl) return;
+    if (suppressedRef.current || hasSelectionIn(scrollEl)) {
+      if (follow.isFollowing() && hasOutputBelow()) {
+        follow.disengage();
+      }
+      return;
+    }
     if (follow.onResize(scrollEl)) pin();
-  }, [scrollEl, follow, pin]);
+  }, [scrollEl, follow, hasOutputBelow, pin]);
+
+  // Called in the layout effect of the committed list size.
+  const onContentHeightChanged = onResize;
 
   useEffect(() => {
     if (!active || !scrollEl) return;
@@ -570,23 +631,6 @@ export function useStickToBottom(
     // Seed baseline metrics immediately so the first upward scroll measures
     // `prevScrollTop - scrollTop` accurately instead of guessing from 0.
     follow.onResize(scrollEl);
-
-    // Guard `scrollEl.scrollTo` against react-virtuoso's uncancellable 150ms
-    // `listRefresh` retry loop inside `scrollToIndex`: once the reader scrolls
-    // away (`!isFollowing()`) or holds the pointer/touch, stale retries cannot
-    // yank the viewport back to the bottom (or back to a previous jump target).
-    const hasOwnScrollTo = Object.prototype.hasOwnProperty.call(scrollEl, "scrollTo");
-    const prevScrollTo = scrollEl.scrollTo;
-    if (typeof prevScrollTo === "function") {
-      scrollEl.scrollTo = ((...args: unknown[]) => {
-        if (!activeRef.current) return;
-        const allowed =
-          explicitScrollAllowedRef.current ||
-          (follow.isFollowing() && !suppressedRef.current && !follow.isPointerOrTouchHeld());
-        if (!allowed) return;
-        return (prevScrollTo as (...a: unknown[]) => void).apply(scrollEl, args);
-      }) as HTMLElement["scrollTo"];
-    }
 
     let inputFrame: number | null = null;
     const cancelInputFrame = () => {
@@ -723,11 +767,6 @@ export function useStickToBottom(
       scrollEl.removeEventListener("keydown", onKeyDown);
       scrollEl.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("mouseup", onPointerUp, { capture: true });
-      // Restore the container's original scrollTo method.
-      if (typeof prevScrollTo === "function") {
-        if (hasOwnScrollTo) scrollEl.scrollTo = prevScrollTo;
-        else delete (scrollEl as { scrollTo?: unknown }).scrollTo;
-      }
       // The scroller can detach mid-drag; a stuck held-mouse flag would
       // suppress pinning forever.
       follow.pointerUp();
@@ -745,10 +784,7 @@ export function useStickToBottom(
     follow.reset();
   }, [clearExplicitScroll, follow]);
 
-  const isFollowing = useCallback(
-    () => !suppressedRef.current && follow.isFollowing(),
-    [follow],
-  );
+  const canJump = useCallback(() => activeRef.current && explicitScrollAllowedRef.current, []);
   const isLatched = useCallback(
     () => !suppressedRef.current && follow.isLatched(),
     [follow],
@@ -756,10 +792,11 @@ export function useStickToBottom(
 
   return useMemo(
     () => ({
-      isFollowing,
+      canJump,
       isLatched,
+      isReaderAtLiveEnd,
       following: active && !suppressed && followingState,
-      onContentHeightChanged: onResize,
+      onContentHeightChanged,
       disengage,
       engage,
       runExplicitScroll,
@@ -771,9 +808,10 @@ export function useStickToBottom(
       engage,
       followingState,
       hasReachedLiveEnd,
-      isFollowing,
+      canJump,
       isLatched,
-      onResize,
+      isReaderAtLiveEnd,
+      onContentHeightChanged,
       runExplicitScroll,
       suppressed,
     ],

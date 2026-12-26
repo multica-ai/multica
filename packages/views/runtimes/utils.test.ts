@@ -198,6 +198,16 @@ describe("estimateCost", () => {
 
   it.each([
     {
+      model: "claude-opus-5-6",
+      dotted: "claude-opus-5.6",
+      expected: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    },
+    {
+      model: "claude-sonnet-5-6",
+      dotted: "claude-sonnet-5.6",
+      expected: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    },
+    {
       model: "claude-sonnet-5-5",
       dotted: "claude-sonnet-5.5",
       expected: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
@@ -235,15 +245,18 @@ describe("estimateCost", () => {
     }
   });
 
-  it("keeps unknown Sonnet and Haiku variants unmapped", () => {
+  it("keeps unknown Opus, Sonnet and Haiku variants unmapped", () => {
     for (const model of [
-      "claude-sonnet-5-6",
-      "claude-sonnet-5.6",
+      "claude-opus-5-7",
+      "claude-opus-5.7",
+      "claude-opus-5-66",
+      "claude-sonnet-5-7",
+      "claude-sonnet-5.7",
       "claude-sonnet-5-55",
       "claude-haiku-5-6",
       "claude-haiku-5.6",
       "claude-haiku-5-55",
-      ...["claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-5-5"].flatMap(
+      ...["claude-opus-5-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"].flatMap(
         (base) => ["x", "-preview", "-latest-preview", "-20261001x", "[1m]junk", "[1m][2m]", "[]"].map(
           (suffix) => base + suffix,
         ),
@@ -888,6 +901,8 @@ describe("estimateCost", () => {
     const opus55 = 4 + 20 + 0.2 + 5;
     expect(cost("claude-opus-5-5-high")).toBeCloseTo(opus55, 5);
     expect(cost("claude-opus-5-5-max")).toBeCloseTo(opus55, 5);
+    expect(cost("claude-opus-5-6-high")).toBeCloseTo(4 + 20 + 0.2 + 5, 5);
+    expect(cost("claude-sonnet-5-6-medium")).toBeCloseTo(2 + 10 + 0.1 + 2.5, 5);
     expect(cost("claude-fable-5-1-thinking-high")).toBeCloseTo(10 + 50 + 0.25 + 12.5, 5);
     expect(cost("claude-fable-5-2-xhigh")).toBeCloseTo(8 + 40 + 0.2 + 10, 5);
     // Thinking after the effort level, and the older `claude-4.6-sonnet` naming.

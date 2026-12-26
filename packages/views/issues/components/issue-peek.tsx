@@ -15,7 +15,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, animate, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ChevronDown, ChevronUp, Maximize2, X } from "@multica/ui/icons";
+import { ArrowUpRight, ChevronDown, ChevronUp, X } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
@@ -109,12 +109,15 @@ export function IssuePeekHost({
   scopeLabel,
   scopeIcon,
   highlightStepMention = false,
+  onPeekOpen,
 }: {
   children: ReactNode;
   scopeLabel?: string;
   scopeIcon?: ReactNode;
   /** When true, stepping via J / K or the header arrows highlights the target issue's first mention chip in the host content. */
   highlightStepMention?: boolean;
+  /** Fired whenever an issue peek opens inside this host (e.g. so an enclosing drawer can yield). */
+  onPeekOpen?: () => void;
 }) {
   const isCompact = useIsCompact();
   const [peek, setPeek] = useState<IssuePeekState | null>(null);
@@ -154,6 +157,11 @@ export function IssuePeekHost({
     [showDetails],
   );
   const openId = peekId;
+  const onPeekOpenRef = useRef(onPeekOpen);
+  onPeekOpenRef.current = onPeekOpen;
+  useEffect(() => {
+    if (openId) onPeekOpenRef.current?.();
+  }, [openId]);
   const visiblePeekId = peekHidden ? null : openId;
   const visibleAnchorId = peekHidden ? null : peekAnchorId;
   // A dock needs room for both columns; in a narrower host the panel becomes
@@ -453,7 +461,8 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
             <div className="flex flex-1 min-h-0 flex-col">
               <div className={cn("flex h-12 shrink-0 items-center justify-end gap-1 border-b", PAGE_GUTTER)}>
                 {back}
-                <IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />
+                <IssuePeekFallbackOpenLink issueId={issueId} />
+                <IssuePeekTrailingActions hasBack={!!back} />
               </div>
               <div className="flex flex-1 min-h-0 items-center justify-center px-4 text-center text-body text-muted-foreground">
                 {error.message}
@@ -468,7 +477,7 @@ const IssuePeekPanel = memo(function IssuePeekPanel({
               variant="peek"
               defaultSidebarOpen={false}
               leadingAction={<>{back}<IssuePeekNav onStep={onStep} scopeLabel={back ? undefined : scopeLabel} scopeIcon={scopeIcon} /></>}
-              trailingActions={<IssuePeekTrailingActions issueId={issueId} hasBack={!!back} />}
+              trailingActions={<IssuePeekTrailingActions hasBack={!!back} />}
               onDelete={handleDelete}
             />
           </IssuePeekAnchorContext.Provider>
@@ -720,48 +729,56 @@ function IssuePeekNav({
   );
 }
 
-function IssuePeekTrailingActions({ issueId, hasBack }: { issueId: string; hasBack: boolean }) {
+function IssuePeekFallbackOpenLink({ issueId }: { issueId: string }) {
   const { t } = useT("issues");
-  const actions = useIssuePeekActions()!;
   const paths = useWorkspacePaths();
   const issueRef = useIssueRouteRef(useWorkspaceId(), issueId);
+  const openLabel = t(($) => $.peek.open_full_page);
 
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <AppLink
-              href={paths.issueDetail(issueRef)}
-              aria-label={t(($) => $.peek.open_full_page)}
-              className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
-            />
-          }
-        >
-          <Maximize2 />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{t(($) => $.peek.open_full_page)}</TooltipContent>
-      </Tooltip>
-      {!hasBack && <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label={t(($) => $.peek.close)}
-              onClick={actions.close}
-            />
-          }
-        >
-          <X />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {t(($) => $.peek.close)}
-          <ShortcutKeycaps shortcut={CLOSE_KEY} decorative className="ml-1.5" />
-        </TooltipContent>
-      </Tooltip>}
-    </>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <AppLink
+            href={paths.issueDetail(issueRef)}
+            aria-label={issueRef !== issueId ? `${issueRef}: ${openLabel}` : openLabel}
+            className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "text-muted-foreground")}
+          />
+        }
+      >
+        <ArrowUpRight aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{openLabel}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function IssuePeekTrailingActions({ hasBack }: { hasBack: boolean }) {
+  const { t } = useT("issues");
+  const actions = useIssuePeekActions()!;
+
+  if (hasBack) return null;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground"
+            aria-label={t(($) => $.peek.close)}
+            onClick={actions.close}
+          />
+        }
+      >
+        <X />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {t(($) => $.peek.close)}
+        <ShortcutKeycaps shortcut={CLOSE_KEY} decorative className="ml-1.5" />
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

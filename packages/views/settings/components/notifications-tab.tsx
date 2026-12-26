@@ -337,7 +337,7 @@ export function NotificationsTab() {
               </Select>
             </SettingsRow>
             {autoArchiveChoice === "custom" && (
-              <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2.5 px-4 pb-3.5">
+              <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 px-4 pb-3">
                 {AUTO_ARCHIVE_GROUPS.map((group) => (
                   <Fragment key={group.key}>
                     <div className="text-caption text-muted-foreground">

@@ -275,7 +275,7 @@ function SwitchAgentOptions({
         type="button"
         data-picker-item
         onClick={() => onSelect(candidate)}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent"
+        className="relative flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
       >
         <ActorAvatar actorType="agent" actorId={agent.id} size="sm" showStatusDot profileLink={false} />
         <span className={cn("min-w-0 flex-1 truncate", !isAvailable && "text-muted-foreground")}>

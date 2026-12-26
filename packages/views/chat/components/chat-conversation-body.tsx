@@ -12,9 +12,11 @@ import type { ChatMessage, Project } from "@multica/core/types";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
 import { ChatAppRequests } from "../../common/app-requests";
+import { useAppShell } from "../../layout/app-shell-context";
 import { AgentAccessRevokedBanner } from "./agent-access-revoked-banner";
 import { ArchivedAgentBanner } from "./archived-agent-banner";
 import { ChatInput } from "./chat-input";
+import { ChatQuoteContext, useChatQuote } from "./chat-quote";
 import {
   ChatMessageList,
   ChatMessageSkeleton,
@@ -112,6 +114,8 @@ export interface ChatConversationBodyProps {
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
+  /** Why the composer is locked while no agent is chosen (defaults to "create an agent"). */
+  inputNoAgentPlaceholder?: string;
   inputContextItems?: MentionItem[];
   inputPageContext?: MentionItem | null;
   inputProjects?: Project[];
@@ -152,6 +156,7 @@ export function ChatConversationBody({
   freshContextMode,
   onRetryProjectCheckin,
   inputLeftAdornment,
+  inputNoAgentPlaceholder,
   inputContextItems,
   inputPageContext,
   inputProjects,
@@ -175,7 +180,6 @@ export function ChatConversationBody({
     optimisticMessages = EMPTY_MESSAGES,
     showSkeleton = false,
     hasMessages = false,
-    firstItemIndex = 0,
     hasOlderMessages = false,
     isFetchingOlderMessages = false,
     fetchOlderMessages,
@@ -218,13 +222,21 @@ export function ChatConversationBody({
     [retryChatWakeup, sessionId, t],
   );
 
+  const messagePages = unmountMessagesWhenInactive ? windowMessagesSource : messagePagesSource;
   const annotations = useChatAnnotationsFromPages({
     sessionId,
     agentName: agent?.name,
     enabled: canSend && isMessagesVisible,
-    messagePages: unmountMessagesWhenInactive
-      ? windowMessagesSource
-      : messagePagesSource,
+    messagePages,
+  });
+  const quote = useChatQuote({
+    enabled: useAppShell()?.workspaceV1 ?? false,
+    canQuote: canSend,
+    sessionId,
+    agentName: agent?.name,
+    messagePages,
+    revealRef: annotations.revealSourceRef,
+    inputRef: conversation.inputRef,
   });
 
   const imageReply = useImageReply();
@@ -289,8 +301,13 @@ export function ChatConversationBody({
   );
 
   const handleResendMessage = useCallback(
-    (content: string) => handleSend(content),
-    [handleSend],
+    (message: ChatMessage) =>
+      quote?.onQuote && message.quoted_message
+        ? handleSend(message.content, undefined, undefined, undefined, {
+            quotedMessage: message.quoted_message,
+          })
+        : handleSend(message.content),
+    [handleSend, quote?.onQuote],
   );
 
   useChatFocusRedirect({
@@ -368,6 +385,7 @@ export function ChatConversationBody({
   const messageListKey = stableListKeyRef.current.key;
 
   return (
+    <ChatQuoteContext value={quote}>
     <ImageReplyContext value={imageReplyValue}>
       <div ref={stageRef} className="relative flex min-h-0 flex-1 flex-col">
         {unmountMessagesWhenInactive ? (
@@ -419,7 +437,6 @@ export function ChatConversationBody({
             messages={messages}
             pendingTask={pendingTask}
             availability={availability}
-            firstItemIndex={firstItemIndex}
             hasOlderMessages={hasOlderMessages}
             isFetchingOlderMessages={isFetchingOlderMessages}
             onLoadOlderMessages={() => void fetchOlderMessages?.()}
@@ -464,9 +481,16 @@ export function ChatConversationBody({
             optimisticClear
             promptHistory={promptHistory}
             onPageScroll={handlePageScroll}
-            onSend={async (...args) => {
+            onSend={async (content, attachmentIds, commitInput, attachments, options) => {
               const close = imageReply.dismiss.current;
-              const accepted = await handleSend(...args);
+              // Quoting while reading history stays put; at the live end it
+              // follows the reply like any other send.
+              const keepReadingPosition =
+                options?.keepReadingPosition && scrollHandleRef.current?.isAtLiveEnd() === false;
+              const accepted = await handleSend(content, attachmentIds, commitInput, attachments, {
+                ...options,
+                keepReadingPosition,
+              });
               if (accepted) close?.();
               return accepted;
             }}
@@ -486,6 +510,7 @@ export function ChatConversationBody({
             hasOrderedFollowUps={conversation.hasOrderedFollowUps}
             disabled={conversation.inputDisabled}
             noAgent={conversation.inputNoAgent}
+            noAgentPlaceholder={inputNoAgentPlaceholder}
             agentArchived={conversation.isAgentArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
             agentRuntimeRequired={conversation.isAgentRuntimeRequired}
@@ -507,5 +532,6 @@ export function ChatConversationBody({
         </ReplyComposer>
       </div>
     </ImageReplyContext>
+    </ChatQuoteContext>
   );
 }

@@ -73,7 +73,8 @@
     "no_description": "説明なし",
     "fallback_runtime_cloud": "クラウド",
     "actions_aria": "行の操作",
-    "task_count_other": "{{count}} 件の実行"
+    "task_count_other": "{{count}} 件の実行",
+    "queued_count_other": "待機中 {{count}} 件"
   },
   "activity_tooltip": {
     "last_7_days": "過去7日",
@@ -137,7 +138,7 @@
     "archive_failed_toast": "エージェントをアーカイブできませんでした",
     "agent_restored_toast": "エージェントを復元しました",
     "restore_failed_toast": "エージェントを復元できませんでした",
-    "dm": "DM",
+    "dm": "{{name}} と新しいチャット",
     "dm_no_permission_toast": "このエージェントとチャットする権限がありません。",
     "runtime_required_toast": "このエージェントを実行する前にランタイムを設定してください。",
     "assign_work": "作業を割り当てる",
@@ -847,6 +848,7 @@
       "runtime_reconnect_timeout": "デーモンが時間内に再接続しませんでした",
       "runtime_recovery": "デーモンが再起動しました",
       "runtime_access_revoked": "ランタイムへのアクセスが取り消されました",
+      "project_access_revoked": "プロジェクトへのアクセス権を失いました",
       "timeout": "実行がタイムアウトしました",
       "cleanup_unconfirmed": "エージェントプロセスの終了を確認できませんでした",
       "cleanup_blocked": "前回の実行が未終了の可能性。手動で再実行",

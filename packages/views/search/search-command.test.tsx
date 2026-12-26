@@ -24,7 +24,8 @@ import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { issueDetailOptions, issueSubscribersOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
+import { pinListOptions } from "@multica/core/pins";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
@@ -40,7 +41,7 @@ import {
   squadListOptions,
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
-import { RESOURCES } from "../locales";
+import { getTestResources, renderWithI18n } from "../test/i18n";
 import enLayout from "../locales/en/layout.json";
 import zhHansProjects from "../locales/zh-Hans/projects.json";
 import zhHansSearch from "../locales/zh-Hans/search.json";
@@ -196,6 +197,7 @@ vi.mock("@multica/core/auth", async (importOriginal) => {
   };
 });
 
+const workbench = vi.hoisted(() => ({ enabled: false }));
 const composio = vi.hoisted(() => ({ available: true }));
 vi.mock("../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
 
@@ -214,6 +216,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
   return {
     ...actual,
     useWorkspacePaths: () => actual.paths.workspace("ws-test"),
+    useWorkspaceFeatureEnabled: (flag: string) => flag === "multica_v1" && workbench.enabled,
     useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
   };
 });
@@ -283,7 +286,7 @@ const ME = "user-me";
 
 function I18nWrapper({ children }: { children: ReactNode }) {
   return (
-    <I18nProvider locale="en" resources={{ en: RESOURCES.en }}>
+    <I18nProvider locale="en" resources={getTestResources("en")}>
       {children}
     </I18nProvider>
   );
@@ -296,7 +299,7 @@ function ChineseI18nWrapper({ children }: { children: ReactNode }) {
   return (
     <I18nProvider
       locale="zh-Hans"
-      resources={{ "zh-Hans": { ...RESOURCES.en, projects: zhHansProjects } }}
+      resources={{ "zh-Hans": { ...getTestResources("en").en, projects: zhHansProjects } }}
     >
       {children}
     </I18nProvider>
@@ -403,6 +406,7 @@ describe("SearchCommand", () => {
     apiFns.set("searchIssues", vi.fn(() => Promise.resolve({ issues: [], total: 0 })));
     apiFns.set("searchProjects", vi.fn(() => Promise.resolve({ projects: [], total: 0 })));
     apiFns.set("searchDocs", vi.fn(() => Promise.resolve({ docs: [] })));
+    workbench.enabled = false;
     mockPush.mockReset();
     mockPathname.current = "/ws-test/issues";
     mockGetShareableUrl.mockReset().mockImplementation((p: string) => `https://app.multica/${p}`);
@@ -537,18 +541,24 @@ describe("SearchCommand", () => {
     });
 
     it("does not ask for the autopilot, skill or doc lists the server refuses it (MUL-9883)", async () => {
-      const user = userEvent.setup();
-      renderSearch();
-      await user.type(input(), "a");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        renderSearch();
+        fireEvent.change(input(), { target: { value: "a" } });
 
-      // Past the doc search debounce, so a request would have gone out.
-      await act(() => new Promise((resolve) => setTimeout(resolve, DOC_SEARCH_DEBOUNCE_MS + 100)));
-      expect(api("searchDocs")).not.toHaveBeenCalled();
+        // Past the doc search debounce, so a request would have gone out.
+        await act(async () => {
+          vi.advanceTimersByTime(DOC_SEARCH_DEBOUNCE_MS + 100);
+        });
+        expect(api("searchDocs")).not.toHaveBeenCalled();
 
-      expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
-      expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
+        expect(requestedKeys).toContain(JSON.stringify(agentListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(autopilotListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(skillListOptions("ws-test").queryKey));
+        expect(requestedKeys).not.toContain(JSON.stringify(docTreeOptions("ws-test").queryKey));
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("drops Change status and New issue from a project's context commands", () => {
@@ -626,7 +636,7 @@ describe("SearchCommand", () => {
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/settings",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
       expect(mockPush).not.toHaveBeenCalled();
       expect(useSearchStore.getState().open).toBe(false);
@@ -644,7 +654,7 @@ describe("SearchCommand", () => {
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/settings",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
       expect(mockPush).not.toHaveBeenCalled();
       open.mockRestore();
@@ -1064,14 +1074,17 @@ describe("SearchCommand", () => {
       expect(useSearchStore.getState().open).toBe(false);
     });
 
-    it("names the project a project view opens in", async () => {
+    it.each([false, true])("opens a project view with workbench enabled = %s", async (enabled) => {
+      workbench.enabled = enabled;
       const user = userEvent.setup();
       renderSearch();
       await user.type(input(), "launch");
 
       await waitFor(() => expect(viewRows()[0]).toHaveTextContent("Launch blockersWebsite"));
       fireEvent.click(viewRows()[0]!);
-      expect(mockPush).toHaveBeenCalledWith("/ws-test/projects/proj-1?view=view-launch");
+      expect(mockPush).toHaveBeenCalledWith(
+        enabled ? "/ws-test/projects/proj-1?view=view-launch&tab=issues" : "/ws-test/projects/proj-1?view=view-launch",
+      );
     });
 
     it("opens a built-in view", async () => {
@@ -1103,7 +1116,7 @@ describe("SearchCommand", () => {
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/issues?view=view-bugs",
         "_blank",
-        "noopener,noreferrer",
+        "noopener",
       );
       expect(mockPush).not.toHaveBeenCalled();
       expect(useActiveIssueViewStore.getState().active).toEqual({});
@@ -1125,6 +1138,64 @@ describe("SearchCommand", () => {
       );
       await user.click(await rowText("Open agent settings"));
       expect(mockPush).toHaveBeenCalledWith("/ws-test/agents/agent-lambda?view=general");
+    });
+  });
+
+  describe("chat project picker", () => {
+    async function openPicker() {
+      const user = userEvent.setup();
+      const changeProject = vi.fn();
+      registerContext({
+        kind: "chat",
+        session: {
+          id: "chat-1",
+          workspace_id: "ws-test",
+          agent_id: "agent-1",
+          creator_id: ME,
+          project_id: "orchard",
+          title: "Release plan",
+          status: "active",
+          has_unread: false,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+        archive: vi.fn(),
+        changeProject,
+      });
+      seed(projectListOptions("ws-test"), {
+        projects: [
+          { id: "orchard", title: "Orchard" },
+          { id: "north", title: "North Star" },
+        ],
+      });
+      renderSearch();
+      await user.click(await rowText("Link to project..."));
+      return { user, changeProject };
+    }
+
+    it("selects the matching project even when No project appears first", async () => {
+      const { user, changeProject } = await openPicker();
+      await user.type(screen.getByRole("combobox"), "no");
+      expect(renderedValues()).toEqual(["chat-project:none", "chat-project:north"]);
+      await user.keyboard("{Enter}");
+      expect(changeProject).toHaveBeenCalledExactlyOnceWith("north");
+    });
+
+    it("requires an explicit choice to unlink when only No project matches", async () => {
+      const { user, changeProject } = await openPicker();
+      const field = screen.getByRole("combobox");
+      expect(selectedValue()).toBe("chat-project:none");
+      await user.type(field, "  ");
+      expect(selectedValue()).toBe("chat-project:none");
+      await user.type(field, "no project");
+      expect(renderedValues()).toEqual(["chat-project:none"]);
+      await user.keyboard("{Enter}");
+      expect(changeProject).not.toHaveBeenCalled();
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(selectedValue()).toBeNull();
+
+      await user.keyboard("{ArrowDown}{Enter}");
+      expect(changeProject).toHaveBeenCalledExactlyOnceWith(null);
     });
   });
 
@@ -1340,6 +1411,42 @@ describe("SearchCommand", () => {
       expect(requestedKeys).not.toContain(JSON.stringify(issueTasksOptions("issue-1").queryKey));
     });
 
+    it("renders unified PinToggleIcon and BellToggleIcon for issue and project pin/subscribe commands while keeping action labels", async () => {
+      seed(pinListOptions("ws-test", ME), [
+        { id: "pin-1", workspace_id: "ws-test", user_id: ME, item_type: "issue", item_id: "issue-1", position: 0, created_at: "2026-01-01T00:00:00Z" },
+      ]);
+      seed(issueSubscribersOptions("issue-1"), [
+        { issue_id: "issue-1", user_type: "member", user_id: ME, created_at: "2026-01-01T00:00:00Z" },
+      ]);
+      const user = userEvent.setup();
+      const { unmount } = renderSearch();
+      await user.type(input(), ">");
+
+      const unpinItem = document.querySelector('[data-value="command:context-issue:issue-pin"]');
+      const unsubItem = document.querySelector('[data-value="command:context-issue:issue-subscribe"]');
+      expect(unpinItem).toHaveTextContent("Unpin from sidebar");
+      expect(unpinItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+      expect(unpinItem?.querySelector(".icon-pin-off")).toBeNull();
+      expect(unsubItem).toHaveTextContent("Unsubscribe");
+      expect(unsubItem?.querySelector('[data-slot="bell-toggle-icon"]')).toHaveAttribute("data-active", "true");
+      expect(unsubItem?.querySelector(".icon-bell-off")).toBeNull();
+      unmount();
+
+      // Switch to an unpinned project context to verify context-commands pin icon too.
+      act(() => {
+        for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);
+      });
+      registerContext({
+        kind: "project",
+        project: { id: "proj-1", title: "Shared project", archived_at: null },
+      } as CommandBarContext);
+      renderSearch();
+      await user.type(input(), ">");
+      const projectPinItem = document.querySelector('[data-value="command:context-project:project-pin"]');
+      expect(projectPinItem).toHaveTextContent("Pin to sidebar");
+      expect(projectPinItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "false");
+    });
+
     it("offers a guest no Assign action on a person's best match (MUL-9883)", async () => {
       seed(memberListOptions("ws-test"), [
         { ...makeMember(ME, "Me Myself", "me@example.com"), role: "guest" },
@@ -1404,7 +1511,7 @@ describe("SearchCommand", () => {
         {
           issue_id: issue.id,
           item_id: "inbox-1",
-          snoozed_until: "2026-12-25T09:00:00Z",
+          snoozed_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           standalone: true,
         },
       ]);
@@ -1489,6 +1596,28 @@ describe("SearchCommand", () => {
       expect(api("updateIssue")).not.toHaveBeenCalled();
     });
 
+    it("assigns the selection to Wei when pinyin also matches the unassigned option", async () => {
+      const user = userEvent.setup();
+      seed(memberListOptions("ws-test"), [
+        makeMember(ME, "Me Myself", "me@example.com"),
+        makeMember("user-wei", "Wei", "wei@example.com"),
+      ]);
+      api("batchUpdateIssues").mockResolvedValue({ updated: issues.length });
+      renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
+
+      await user.click(await rowText(zhHansSearch.issue.assign_to));
+      await user.type(screen.getByRole("combobox"), "wei");
+      expect(renderedValues()).toEqual(["assignee:none", "assignee:member:user-wei"]);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(api("batchUpdateIssues")).toHaveBeenCalledWith(["issue-a", "issue-b", "issue-c"], {
+          assignee_type: "member",
+          assignee_id: "user-wei",
+        }),
+      );
+    });
+
     it("previews the run fan-out before assigning the selection to an agent", async () => {
       const user = userEvent.setup();
       seed(agentListOptions("ws-test"), [makeAgent("agent-lambda", "Lambda")]);
@@ -1542,6 +1671,42 @@ describe("SearchCommand", () => {
       expect(press(key, { shiftKey }).defaultPrevented).toBe(true);
       expect(useSearchStore.getState().open).toBe(true);
       expect(await screen.findByRole("navigation", { name: "Current menu" })).toHaveTextContent(`MUL-42${page}`);
+    });
+
+    it("moves the issue to the matching project when pinyin also matches the no-project option", async () => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      seed(projectListOptions("ws-test"), { projects: [{ id: "proj-1", title: "物流" }] });
+      renderWithI18n(<SearchCommand />, { locale: "zh-Hans" });
+      press("P", { shiftKey: true });
+
+      await user.type(await screen.findByRole("combobox"), "wu");
+      expect(renderedValues()).toEqual(["project:none", "project:proj-1"]);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", { project_id: "proj-1" }));
+    });
+
+    it.each([
+      ["a", "unassigned", "assignee:none", { assignee_type: null, assignee_id: null }],
+      ["P", "no project", "project:none", { project_id: null }],
+    ] as const)("requires an explicit choice to clear after searching via %s", async (key, query, value, patch) => {
+      const user = userEvent.setup();
+      registerContext({ kind: "issue", issue });
+      renderSearch();
+      press(key, { shiftKey: key === "P" });
+
+      const field = await screen.findByRole("combobox");
+      expect(selectedValue()).toBe(value);
+      await user.type(field, query);
+      expect(renderedValues()).toEqual([value]);
+      expect(selectedValue()).toBeNull();
+      await user.keyboard("{Enter}");
+      expect(useSearchStore.getState().open).toBe(true);
+      expect(api("updateIssue")).not.toHaveBeenCalled();
+
+      await user.keyboard("{ArrowDown}{Enter}");
+      await waitFor(() => expect(api("updateIssue")).toHaveBeenCalledWith("issue-1", patch));
     });
 
     it("goes back to the palette root on Backspace", async () => {
@@ -1800,6 +1965,61 @@ describe("SearchCommand", () => {
 
       await waitFor(() => expect(renderedValues()).toContain("command:theme"));
       expect(handRow()).toBeNull();
+    });
+  });
+
+  describe("a search that could not cover everything", () => {
+    const issue = () => ({
+      ...makeIssue({ id: "issue-812", identifier: "MUL-812", title: "Login callback fails" }),
+      match_source: "title",
+    });
+    const incomplete = "Comments weren't fully searched, so some issues may be missing.";
+    const retryRow = () => document.querySelector<HTMLElement>('[cmdk-item=""][data-value="retry-search"]');
+
+    it("says comments were not fully searched above the matches it found", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({ issues: [issue()], comments_incomplete: true });
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(() => expect(screen.getByText(incomplete)).toBeInTheDocument(), { timeout: 2000 });
+      expect(renderedValues()).toContain("issue-812");
+      await waitFor(() => expect(selectedValue()).toBe("issue-812"));
+    });
+
+    it("does not claim there are no results when only comments are left", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockResolvedValue({ issues: [], comments_incomplete: true });
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(
+        () =>
+          expect(
+            screen.getByText("No matches in titles or descriptions. Comments weren't fully searched."),
+          ).toBeInTheDocument(),
+        { timeout: 2000 },
+      );
+      expect(screen.queryByText("No results found.")).toBeNull();
+    });
+
+    it("reports a failure instead of no results, and retries it", async () => {
+      const user = userEvent.setup();
+      api("searchIssues").mockRejectedValueOnce(new Error("503"));
+      renderSearch();
+      await user.type(input(), "login");
+
+      await waitFor(() => expect(screen.getByText("The search didn't finish.")).toBeInTheDocument(), {
+        timeout: 2000,
+      });
+      expect(screen.queryByText("No results found.")).toBeNull();
+      expect(selectedValue()).not.toBe("retry-search");
+
+      api("searchIssues").mockResolvedValue({ issues: [issue()] });
+      fireEvent.click(retryRow()!);
+      await waitFor(() => expect(renderedValues()).toContain("issue-812"), { timeout: 2000 });
+      expect(screen.queryByText("The search didn't finish.")).toBeNull();
+      expect(retryRow()).toBeNull();
     });
   });
 
@@ -2832,7 +3052,7 @@ describe("SearchCommand", () => {
     it("supports Chinese labels, breadcrumbs, and pinyin queries", async () => {
       const user = userEvent.setup();
       const zhWrapper = ({ children }: { children: ReactNode }) => (
-        <I18nProvider locale="zh-Hans" resources={{ "zh-Hans": RESOURCES["zh-Hans"] }}>
+        <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
           {children}
         </I18nProvider>
       );

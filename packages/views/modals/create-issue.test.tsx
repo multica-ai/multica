@@ -34,7 +34,7 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | null }));
+const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | Promise<Issue> | null }));
 const mockPush = vi.hoisted(() => vi.fn());
 const mockCreateIssue = vi.hoisted(() => vi.fn());
 const mockUpdateIssue = vi.hoisted(() => vi.fn());
@@ -63,10 +63,10 @@ const mockClearDraft = vi.hoisted(() => vi.fn());
 const mockEndBatchContinuation = vi.hoisted(() => vi.fn());
 const mockSetLastAssignee = vi.hoisted(() => vi.fn());
 const mockSetKeepOpen = vi.hoisted(() => vi.fn());
-const mockToastCustom = vi.hoisted(() => vi.fn());
 const mockToastDismiss = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
+const mockToastWarning = vi.hoisted(() => vi.fn());
 // Uploads flow through the module-level coordinator, which calls
 // `api.uploadFile(file, ctx, signal)` (MUL-5181 L2). Tests drive uploads by
 // mocking that call; it resolves a plain server Attachment row.
@@ -302,7 +302,7 @@ vi.mock("@multica/core/issues/mutations", () => ({
       data: unknown;
     }) => mockCreateCommentSubIssue(anchorCommentId, data),
   }),
-  useUpdateIssue: () => ({ mutate: mockUpdateIssue }),
+  useUpdateIssue: () => ({ mutate: mockUpdateIssue, mutateAsync: mockUpdateIssue }),
 }));
 
 vi.mock("@multica/core/labels", () => ({
@@ -615,7 +615,16 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
 }));
 
 vi.mock("./issue-picker-modal", () => ({
-  IssuePickerModal: () => null,
+  IssuePickerCommand: ({ excludeIds, onSelect, onOpenChange }: {
+    excludeIds: string[];
+    onSelect: (issue: Pick<Issue, "id" | "identifier" | "priority">) => void;
+    onOpenChange: (open: boolean) => void;
+  }) => ["TES-1", "TES-2", "TES-3"].filter((id) => !excludeIds.includes(id)).map((id) => (
+    <button key={id} onClick={() => {
+      onSelect({ id, identifier: id, priority: "none" });
+      onOpenChange(false);
+    }}>{id}</button>
+  )),
 }));
 
 vi.mock("@multica/ui/components/ui/tooltip", () => ({
@@ -678,10 +687,10 @@ vi.mock("@multica/ui/lib/utils", () => ({
 
 vi.mock("sonner", () => ({
   toast: {
-    custom: mockToastCustom,
     dismiss: mockToastDismiss,
     error: mockToastError,
     success: mockToastSuccess,
+    warning: mockToastWarning,
   },
 }));
 
@@ -824,6 +833,54 @@ describe("CreateIssueModal", () => {
     });
   });
 
+  it("picks relations in place and excludes both the parent and previously added children", async () => {
+    const user = userEvent.setup();
+    mockDraftStore.draft.title = "Release checklist";
+    mockDraftStore.draft.projectId = "project-1";
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const more = screen.getByRole("button", { name: "More options" });
+    await user.click(screen.getByText("Set parent issue..."));
+    const picker = await screen.findByRole("dialog", { name: "Set parent issue" });
+    expect(picker).toHaveAttribute("data-slot", "popover-content");
+    await user.click(screen.getByText("TES-1"));
+    await user.click(screen.getByText("Add sub-issue..."));
+    expect(screen.queryByText("TES-1")).toBeNull();
+    await user.click(screen.getByText("TES-2"));
+    await user.click(screen.getByText("Add sub-issue..."));
+    expect(screen.queryByText("TES-1")).toBeNull();
+    expect(screen.queryByText("TES-2")).toBeNull();
+    expect(screen.getByText("TES-3")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(screen.getByText("Sub-issue: TES-2")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Release checklist", project_id: "project-1", parent_issue_id: "TES-1",
+    }));
+    await waitFor(() => expect(mockUpdateIssue).toHaveBeenCalledWith({
+      id: "TES-2", parent_issue_id: "issue-123",
+    }));
+  });
+
+  it("keeps the parent chip focused while fetching the replacement parent's fields", async () => {
+    const user = userEvent.setup();
+    mockParentIssue.value = { id: "TES-1", identifier: "TES-1", priority: "none" } as Issue;
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ parent_issue_id: "TES-1" }} />);
+    const chip = await screen.findByRole("button", { name: "Sub-issue of TES-1" });
+    let resolveDetail!: (issue: Issue) => void;
+    mockParentIssue.value = new Promise<Issue>((resolve) => { resolveDetail = resolve; });
+
+    await user.click(chip);
+    await user.click(await screen.findByText("TES-2"));
+    await waitFor(() => expect(chip).toHaveFocus());
+    expect(chip).toHaveTextContent("Sub-issue of TES-2");
+    expect(screen.getByRole("button", { name: "Copy parent fields" })).toBeDisabled();
+
+    resolveDetail({ id: "TES-2", identifier: "TES-2", priority: "high" } as Issue);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy parent fields" })).toBeEnabled());
+    expect(chip).toHaveFocus();
+  });
+
   it("applies selected parent fields to the submitted issue without replacing its scope", async () => {
     const user = userEvent.setup();
     mockParentIssue.value = {
@@ -845,6 +902,16 @@ describe("CreateIssueModal", () => {
       priority: "high", start_date: "2026-11-05", due_date: undefined,
       properties: { "property-tier": "option-enterprise" }, parent_issue_id: "parent-copy",
     }));
+  });
+
+  it("exposes independently themeable sections without relying on child order", () => {
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const sections = document.querySelectorAll<HTMLElement>('[data-mc="issue-form-section"]');
+    expect(Array.from(sections, (section) => section.dataset.section).sort()).toEqual([
+      "assignees", "description", "footer", "header", "properties", "title",
+    ]);
+    expect(document.querySelector('[data-section="header"]')).toHaveAttribute("data-expanded", "false");
+    expect(screen.getByRole("button", { name: "Create issue" }).closest('[data-section="footer"]')).not.toBeNull();
   });
 
   it("dictates into the description and leaves creating to the button", async () => {
@@ -898,21 +965,23 @@ describe("CreateIssueModal", () => {
     expect(mockSetLastAssignee).toHaveBeenCalledWith(undefined, undefined);
     expect(mockClearDraft).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
-    expect(mockToastCustom).toHaveBeenCalledTimes(1);
+    expect(mockToastSuccess).toHaveBeenCalledTimes(1);
 
-    const renderToast = mockToastCustom.mock.calls[0]?.[0];
-    expect(typeof renderToast).toBe("function");
-
-    render(renderToast("toast-1"));
-
-    expect(screen.getByText("Issue created")).toBeInTheDocument();
+    const [toastTitle, toastOpts] = mockToastSuccess.mock.calls[0] as [
+      string,
+      {
+        description?: ReactElement;
+        action?: { label: string; onClick: () => void };
+      },
+    ];
+    expect(toastTitle).toBe("Issue created");
+    render(<I18nWrapper>{toastOpts.description}</I18nWrapper>);
     expect(screen.getByText(/TES-123/)).toBeInTheDocument();
     expect(screen.getByText(/Ship create issue regression coverage/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "View issue" }));
-
+    expect(toastOpts.action?.label).toBe("View issue");
+    toastOpts.action?.onClick();
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/TES-123");
-    expect(mockToastDismiss).toHaveBeenCalledWith("toast-1");
   });
 
   // MUL-10485: every title input event (IME composition updates included)
@@ -1148,6 +1217,24 @@ describe("CreateIssueModal", () => {
       issueId: "issue-123",
       labelId: "bbbbbbbb-1111-2222-3333-444444444444",
     });
+  });
+
+  it("carries the current project through consecutive creates, including a mid-batch switch", async () => {
+    const user = userEvent.setup();
+    mockQuickCreateStore.keepOpen = true;
+    mockListProjects.mockResolvedValue({ projects: [{ id: "proj-live" }, { id: "proj-1" }] });
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-live" }} />);
+
+    for (const [index, project] of ["proj-live", "proj-live", "proj-1", "proj-1"].entries()) {
+      if (index === 2) await user.click(screen.getByTestId("project-picker"));
+      await user.type(screen.getByPlaceholderText("Issue title"), "Task " + index);
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      await waitFor(() => expect(mockCreateIssue).toHaveBeenNthCalledWith(
+        index + 1, expect.objectContaining({ project_id: project }),
+      ));
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", project);
+      expect(mockDraftStore.draft.projectId).toBe(project);
+    }
   });
 
   it("keeps status, assignee, parent, and stage for the next issue in a batch", async () => {
@@ -1732,21 +1819,24 @@ describe("CreateIssueModal", () => {
     await user.type(screen.getByPlaceholderText("Issue title"), "Login bug");
     await user.click(screen.getByRole("button", { name: "Create issue" }));
 
-    await waitFor(() => expect(mockToastCustom).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockToastWarning).toHaveBeenCalledTimes(1));
     expect(mockToastError).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 
-    const renderToast = mockToastCustom.mock.calls[0]?.[0];
-    expect(typeof renderToast).toBe("function");
-    render(renderToast("toast-dup"));
+    const [dupTitle, dupOpts] = mockToastWarning.mock.calls[0] as [
+      string,
+      {
+        description?: string;
+        action?: { label: string; onClick: () => void };
+      },
+    ];
+    expect(dupTitle).toBe("Duplicate issue");
+    expect(dupOpts.description).toContain("MUL-7");
+    expect(dupOpts.description).toContain("Login bug");
+    expect(dupOpts.action?.label).toBe("View existing issue");
 
-    expect(screen.getByText("Duplicate issue")).toBeInTheDocument();
-    expect(screen.getByText(/MUL-7/)).toBeInTheDocument();
-    expect(screen.getByText(/Login bug/)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "View existing issue" }));
+    dupOpts.action?.onClick();
     expect(mockPush).toHaveBeenCalledWith("/ws-test/issues/MUL-7");
-    expect(mockToastDismiss).toHaveBeenCalledWith("toast-dup");
   });
 
   // Schema drift safety: server returns a 409 with a body that doesn't match
@@ -1767,7 +1857,7 @@ describe("CreateIssueModal", () => {
 
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
     expect(mockToastError).toHaveBeenCalledWith("Backend says title is taken");
-    expect(mockToastCustom).not.toHaveBeenCalled();
+    expect(mockToastWarning).not.toHaveBeenCalled();
   });
 
   // Non-409 errors with a real message: surface the backend reason rather
@@ -1882,7 +1972,7 @@ describe("CreateIssueModal", () => {
       "flex-1",
       "min-h-0",
       "overflow-y-auto",
-      "px-5",
+      "px-4",
     );
     expect(sourceContext).toHaveClass("shrink-0");
     expect(description?.parentElement).toBe(sourceContext?.parentElement);
@@ -2278,11 +2368,13 @@ describe("CreateIssueModal", () => {
           purchaseSeats: false,
           changePlan: false,
           checkPlanChange: false,
+          cancelScheduledPlanChange: false,
           purchaseAutopilotRuns: false,
           startTrial: true,
         },
         autopilotAddon: null,
         planChange: null,
+        scheduledPlanChange: null,
         trial: null,
       });
 
@@ -2540,12 +2632,19 @@ describe("CreateIssueModal", () => {
         ),
       );
 
-      // Render the custom toast produced by onSubmit and click "Move to Todo & start".
-      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
-      expect(renderToast).toBeTypeOf("function");
-      const toastView = render(<I18nWrapper>{renderToast!("toast-1")}</I18nWrapper>);
-      expect(toastView.getByText("Issue created (paused in Backlog)")).toBeInTheDocument();
-      await user.click(toastView.getByRole("button", { name: "Move to Todo & start" }));
+      // Verify the unified warning toast offers "Move to Todo & start" as primary action.
+      await waitFor(() => expect(mockToastWarning).toHaveBeenCalled());
+      const [parkedTitle, parkedOpts] = mockToastWarning.mock.lastCall as [
+        string,
+        {
+          action?: { label: string; onClick: () => void };
+          cancel?: { label: string; onClick: () => void };
+        },
+      ];
+      expect(parkedTitle).toBe("Issue created (paused in Backlog)");
+      expect(parkedOpts.action?.label).toBe("Move to Todo & start");
+      expect(parkedOpts.cancel?.label).toBe("View issue");
+      parkedOpts.action?.onClick();
 
       expect(openSpy).toHaveBeenCalledWith("issue-workflow-handoff", {
         issueId: "issue-parked-1",
@@ -2580,11 +2679,13 @@ describe("CreateIssueModal", () => {
       await user.type(screen.getByPlaceholderText("Issue title"), "Suppressed after concurrent toggle");
       await user.click(screen.getByRole("button", { name: "Create & park" }));
 
-      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
-      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
-      const toastView = render(<I18nWrapper>{renderToast!("toast-suppressed")}</I18nWrapper>);
-      expect(toastView.getByText("Issue created (not started)")).toBeInTheDocument();
-      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
+      await waitFor(() => expect(mockToastWarning).toHaveBeenCalled());
+      const [suppressedTitle, suppressedOpts] = mockToastWarning.mock.lastCall as [
+        string,
+        { action?: { label: string } },
+      ];
+      expect(suppressedTitle).toBe("Issue created (not started)");
+      expect(suppressedOpts.action?.label).toBe("View issue");
     });
 
     it("trusts server run_outcome over a stale local parked cache in the post-create toast", async () => {
@@ -2611,11 +2712,13 @@ describe("CreateIssueModal", () => {
       await user.type(screen.getByPlaceholderText("Issue title"), "Already started");
       await user.click(screen.getByRole("button", { name: "Create & park" }));
 
-      await waitFor(() => expect(mockToastCustom).toHaveBeenCalled());
-      const renderToast = mockToastCustom.mock.lastCall?.[0] as ((id: string) => ReactElement) | undefined;
-      const toastView = render(<I18nWrapper>{renderToast!("toast-2")}</I18nWrapper>);
-      expect(toastView.getByText("Issue created")).toBeInTheDocument();
-      expect(toastView.queryByRole("button", { name: "Move to Todo & start" })).not.toBeInTheDocument();
+      await waitFor(() => expect(mockToastSuccess).toHaveBeenCalled());
+      const [startedTitle, startedOpts] = mockToastSuccess.mock.lastCall as [
+        string,
+        { action?: { label: string } },
+      ];
+      expect(startedTitle).toBe("Issue created");
+      expect(startedOpts.action?.label).toBe("View issue");
     });
   });
 

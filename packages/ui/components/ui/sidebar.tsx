@@ -40,6 +40,14 @@ const LIST_COLUMN_WIDTH_DEFAULT = 320
 const LIST_COLUMN_WIDTH_MIN = 280
 const LIST_COLUMN_WIDTH_MAX = 480
 const LIST_COLUMN_WIDTH_STORAGE_KEY = "list_column_width"
+// Docs tree column (Multica 1.0) keeps its own width so resizing it never
+// resizes the outer left sidebar or Inbox/Chat list columns.
+const DOCS_TREE_WIDTH_DEFAULT = 248
+const DOCS_TREE_WIDTH_MIN = 200
+const DOCS_TREE_WIDTH_MAX = 360
+const DOCS_TREE_WIDTH_STORAGE_KEY = "docs_tree_width"
+// Chat thread list column keeps its own width independent of Inbox.
+const CHAT_LIST_WIDTH_STORAGE_KEY = "chat_list_width"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_DRAG_THRESHOLD = 2
@@ -72,33 +80,34 @@ function clampListColumnWidth(width: number) {
   return Math.max(LIST_COLUMN_WIDTH_MIN, Math.min(LIST_COLUMN_WIDTH_MAX, width))
 }
 
+function clampDocsTreeWidth(width: number) {
+  return Math.max(DOCS_TREE_WIDTH_MIN, Math.min(DOCS_TREE_WIDTH_MAX, width))
+}
+
 function useStoredWidth(
   storageKey: string,
   defaultWidth: number,
   clamp: (width: number) => number
 ) {
-  const [width, setWidth] = React.useState(defaultWidth)
-  const [stored, setStored] = React.useState(false)
-  React.useEffect(() => {
-    const raw = localStorage.getItem(storageKey)
-    if (raw) {
-      const storedWidth = Number(raw)
-      if (Number.isFinite(storedWidth)) {
-        setWidth(clamp(storedWidth))
-        setStored(true)
-      }
+  // The dashboard mounts after auth. Read once here so restoring a width
+  // cannot trigger the same transition as dragging the divider.
+  const [width, setWidth] = React.useState(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      return raw && Number.isFinite(Number(raw)) ? clamp(Number(raw)) : null
+    } catch {
+      return null
     }
-  }, [storageKey, clamp])
+  })
   const commit = React.useCallback(
     (w: number) => {
       const clamped = clamp(w)
       setWidth(clamped)
-      setStored(true)
       localStorage.setItem(storageKey, String(clamped))
     },
     [storageKey, clamp]
   )
-  return [width, commit, stored] as const
+  return [width ?? defaultWidth, commit, width !== null] as const
 }
 
 type SidebarContextProps = {
@@ -129,6 +138,8 @@ type SidebarContextProps = {
 type SidebarResizeContextProps = {
   commitWidth: (width: number) => void
   commitListWidth: (width: number) => void
+  commitDocsTreeWidth: (width: number) => void
+  commitChatListWidth: (width: number) => void
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null)
@@ -164,6 +175,7 @@ function SidebarProvider({
   open: openProp,
   onOpenChange: setOpenProp,
   hasExternalTrigger = false,
+  compactBreakpoint,
   className,
   style,
   children,
@@ -181,8 +193,13 @@ function SidebarProvider({
    * forgets leaves a collapsed nav with no way back.
    */
   hasExternalTrigger?: boolean
+  /**
+   * Optional viewport width (exclusive) below which the sidebar renders as a
+   * compact overlay drawer. Defaults to the standard `md` (768px) breakpoint.
+   */
+  compactBreakpoint?: number
 }) {
-  const isCompact = useIsCompact()
+  const isCompact = useIsCompact(compactBreakpoint)
   const [openMobile, setOpenMobile] = React.useState(false)
 
   const [width, commitWidth, widthStored] = useStoredWidth(
@@ -192,6 +209,16 @@ function SidebarProvider({
   )
   const [listWidth, commitListWidth] = useStoredWidth(
     LIST_COLUMN_WIDTH_STORAGE_KEY,
+    LIST_COLUMN_WIDTH_DEFAULT,
+    clampListColumnWidth
+  )
+  const [docsTreeWidth, commitDocsTreeWidth] = useStoredWidth(
+    DOCS_TREE_WIDTH_STORAGE_KEY,
+    DOCS_TREE_WIDTH_DEFAULT,
+    clampDocsTreeWidth
+  )
+  const [chatListWidth, commitChatListWidth] = useStoredWidth(
+    CHAT_LIST_WIDTH_STORAGE_KEY,
     LIST_COLUMN_WIDTH_DEFAULT,
     clampListColumnWidth
   )
@@ -207,7 +234,18 @@ function SidebarProvider({
   // asked for out of the `md`–`lg` band and into their next session on a wider
   // display. Persisting this needs a source that distinguishes a user toggle
   // from an automated one — not a cookie on this callback.
-  const [_open, _setOpen] = React.useState(defaultOpen)
+  const autoCollapseQuery =
+    compactBreakpoint && compactBreakpoint > 768 && compactBreakpoint < 1024
+      ? `(min-width: ${compactBreakpoint}px) and (max-width: 1023px)`
+      : SIDEBAR_AUTO_COLLAPSE_QUERY
+  // Park the original preference before the first paint as well as on
+  // later crossings. Controlled callers still own their initial state.
+  const [startCollapsed] = React.useState(() =>
+    openProp === undefined && typeof window !== "undefined" &&
+    window.matchMedia?.(autoCollapseQuery).matches
+  )
+  const parkedOpenRef = React.useRef<boolean | null>(startCollapsed ? defaultOpen : null)
+  const [_open, _setOpen] = React.useState(startCollapsed ? false : defaultOpen)
   const open = openProp ?? _open
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
@@ -234,9 +272,8 @@ function SidebarProvider({
   React.useEffect(() => {
     latest.current = { open, setOpen }
   })
-  const parkedOpenRef = React.useRef<boolean | null>(null)
   React.useEffect(() => {
-    const mql = window.matchMedia(SIDEBAR_AUTO_COLLAPSE_QUERY)
+    const mql = window.matchMedia(autoCollapseQuery)
     const apply = (matches: boolean) => {
       if (matches) {
         if (parkedOpenRef.current !== null) return
@@ -251,7 +288,7 @@ function SidebarProvider({
     const onChange = (e: MediaQueryListEvent) => apply(e.matches)
     mql.addEventListener("change", onChange)
     return () => mql.removeEventListener("change", onChange)
-  }, [])
+  }, [autoCollapseQuery])
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
@@ -288,8 +325,10 @@ function SidebarProvider({
     () => ({
       commitWidth,
       commitListWidth,
+      commitDocsTreeWidth,
+      commitChatListWidth,
     }),
-    [commitWidth, commitListWidth]
+    [commitWidth, commitListWidth, commitDocsTreeWidth, commitChatListWidth]
   )
 
   return (
@@ -301,6 +340,8 @@ function SidebarProvider({
             {
               "--sidebar-width": widthStored ? `${width}px` : SIDEBAR_WIDTH_THEMED,
               "--list-column-width": `${listWidth}px`,
+              "--docs-tree-width": `${docsTreeWidth}px`,
+              "--chat-list-width": `${chatListWidth}px`,
               "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
               ...style,
             } as React.CSSProperties
@@ -455,7 +496,7 @@ function SidebarToggleIcon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={ICON_STROKE_WIDTH + 0.2}
+      strokeWidth={ICON_STROKE_WIDTH + 0.05}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={cn("size-4", className)}
@@ -856,7 +897,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-body ring-sidebar-ring outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent data-active:[&_svg_.icon-body]:fill-current data-active:[&_svg_.icon-body]:[fill-opacity:0.2] [&_svg]:size-4.5 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-body ring-sidebar-ring outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground data-active:hover:bg-sidebar-accent data-active:[&_svg_.icon-body]:fill-current [&_svg]:size-4.5 [&_svg]:shrink-0 [&>span:last-child]:truncate",
   {
     variants: {
       variant: {
@@ -1102,6 +1143,7 @@ export {
   SidebarSeparator,
   SidebarToggleIcon,
   SidebarTrigger,
+  clampDocsTreeWidth,
   clampListColumnWidth,
   clampSidebarWidth,
   useSidebar,

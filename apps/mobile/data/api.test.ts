@@ -39,6 +39,24 @@ describe("workspace headers", () => {
   });
 });
 
+describe("api.searchIssues", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    [true, true],
+    ["yes", undefined],
+  ])("asks for partial results and reads comments_incomplete %j as %j", async (raw, want) => {
+    const fetchMock = vi.fn(async () => Response.json({ issues: [], comments_incomplete: raw }));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await api.searchIssues({ q: "bug", allow_partial: true });
+    expect(res).toEqual({ issues: [], comments_incomplete: want });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "https://api.example.test/api/issues/search?q=bug&allow_partial=true",
+      expect.any(Object),
+    );
+  });
+});
+
 describe("api.listAgents", () => {
   afterEach(() => vi.unstubAllGlobals());
 

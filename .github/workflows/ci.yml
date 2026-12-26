@@ -284,12 +284,11 @@ jobs:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
-  # Split views across three runners. Most of the suite's cost is per file
-  # (a fresh jsdom and module graph for each of ~830 files), so it divides
-  # across runners almost linearly; with two shards it was the frontend's
-  # long pole at 6-10 minutes depending on the runner's CPU. GitHub reports
-  # the matrix job's combined result, so the aggregate gate can continue
-  # depending on this one job ID.
+  # Split views across five runners. Even with vmThreads slashing per-file
+  # jsdom/import overhead, keeping ~175 files per runner avoids V8 VM-context
+  # GC pressure and keeps full runs (~2-2.5m) faster than frontend-build and e2e.
+  # GitHub reports the matrix job's combined result, so the aggregate gate can
+  # continue depending on this one job ID.
   frontend-views-test:
     name: frontend-views-test (${{ matrix.index }}/${{ matrix.total }})
     needs: changes
@@ -299,11 +298,15 @@ jobs:
       matrix:
         include:
           - index: 1
-            total: 3
+            total: 5
           - index: 2
-            total: 3
+            total: 5
           - index: 3
-            total: 3
+            total: 5
+          - index: 4
+            total: 5
+          - index: 5
+            total: 5
     runs-on: ubuntu-latest
     env:
       TURBO_CACHE_DIR: .turbo/cache
@@ -1404,11 +1407,14 @@ jobs:
         #
         # Long repository URLs and the legacy cache upgrade.
         #
+        # Locale variables whose names Windows matches without regard to case.
+        #
         # Exact names keep unrelated package tests out of this Windows check.
         run: |
           $run = @(
             '^(TestIsolatedCheckoutIsCommittableOnWindows|TestIsolatedCheckoutAcrossVolumesOnWindows)$'
             '^(TestCheckoutLongRepoURL|TestMigrateUnusedLegacyCache|TestMigrationDoesNotOverwriteExistingDestination|TestMigrationKeepsLockedWorktree|TestMigrationFailureKeepsUsableLegacyCache|TestMigrationFailureRespectsCancellation|TestCreateWorktreeFailureDoesNotLeakBranch)$'
+            '^TestGitEnvForcesCMessagesOnly$'
           ) -join '|'
           go test ./internal/daemon/repocache -v -run $run -count=1 -timeout=10m
 

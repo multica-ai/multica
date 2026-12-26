@@ -347,7 +347,7 @@ export function CodeTab() {
                 key={installation.id}
                 className="pl-16"
                 label={
-                  <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="break-words">
                       {t(($) => $.github.connected_to, { login: installation.account_login })}
                     </span>
@@ -434,7 +434,7 @@ export function CodeTab() {
                   disabled={disabled}
                   onClick={() => persistAgentGitIdentityMode(option.mode)}
                   className={cn(
-                    "flex w-full items-start gap-3 px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                     selected ? "bg-surface-selected/40" : "hover:bg-surface-hover/50",
                     disabled && "cursor-not-allowed opacity-70",
                   )}
@@ -476,7 +476,7 @@ export function CodeTab() {
           </div>
           {connected && flags.agentGitIdentityMode === "host" && isManager ? (
             <div className="flex flex-col gap-3 bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-2.5">
+              <div className="flex min-w-0 items-start gap-2">
                 <Sparkles
                   className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                   aria-hidden="true"

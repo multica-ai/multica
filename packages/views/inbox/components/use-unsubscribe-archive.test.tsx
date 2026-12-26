@@ -34,6 +34,7 @@ function makeNav(): NavigationAdapter & { push: ReturnType<typeof vi.fn<(path: s
 it.each(["failure", "undo"])("keeps the last row on a later side-effect archive after unsubscribe %s", async (outcome) => {
   useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: {} });
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   const nav = makeNav();
   const row = { id: "notification-review", issue_id: "issue-review", archived: false } as InboxItem;
   const filters = {};
@@ -79,6 +80,7 @@ it.each(["failure", "undo"])("keeps the last row on a later side-effect archive 
 
 it.each([[false, false], [false, true], [true, false], [true, true]])("reports completion (navigation=%s, failure=%s)", async (navigate, fail) => {
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   const nav = makeNav();
   let finish!: () => void;
   let reject!: (error: Error) => void;
@@ -116,6 +118,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])("reports c
 
 it("undoes from the toast after the page is gone by restoring and focusing the returned row", async () => {
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   const nav = makeNav();
   const invalidate = vi.spyOn(qc, "invalidateQueries");
   const subscribeToIssue = vi.fn(async () => {});
@@ -160,6 +163,7 @@ it("undoes from the toast after the page is gone by restoring and focusing the r
 
 it("confirms subtree unsubscribe with a concise single-line toast", async () => {
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   const nav = makeNav();
   setApiInstance({
     unsubscribeFromIssueSubtree: vi.fn(async () => ({})),

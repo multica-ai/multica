@@ -118,7 +118,6 @@ func TestScopeAuthorizer_ChatTaskRequiresCreator(t *testing.T) {
 	otherStr, _ := mustUUID(t)
 	sessStr, sessUUID := mustUUID(t)
 	taskStr, taskUUID := mustUUID(t)
-	_ = sessStr
 
 	q := &fakeScopeQuerier{
 		tasks: map[[16]byte]db.AgentTaskQueue{
@@ -146,6 +145,15 @@ func TestScopeAuthorizer_ChatTaskRequiresCreator(t *testing.T) {
 	ok, err = a.AuthorizeScope(ctx, otherStr, wsStr, realtime.ScopeTask, taskStr)
 	if err != nil || ok {
 		t.Fatalf("peer must be denied for chat task: ok=%v err=%v", ok, err)
+	}
+
+	sess := q.sessions[sessUUID.Bytes]
+	sess.IsProjectChannel = true
+	q.sessions[sessUUID.Bytes] = sess
+	for scope, id := range map[string]string{realtime.ScopeTask: taskStr, realtime.ScopeChat: sessStr} {
+		if ok, err := a.AuthorizeScope(ctx, creatorStr, wsStr, scope, id); err != nil || ok {
+			t.Fatalf("project channel creator subscribed to %s: ok=%v err=%v", scope, ok, err)
+		}
 	}
 }
 

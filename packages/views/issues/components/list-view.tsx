@@ -40,6 +40,7 @@ import { ListLoadMoreFooter } from "./list-load-more-footer";
 import {
   AnimatedListRow,
   AnimatedStatusGroup,
+  LIST_VIRTUALIZE_THRESHOLD,
   listRowMotionKey,
   selectPlainAnimatedStatuses,
   useListLiveMotion,
@@ -151,31 +152,211 @@ function buildListGroups(visibleStatuses: IssueStatus[]): BoardColumnGroup[] {
   }));
 }
 
-function ListViewImpl({
-  issues,
-  visibleStatuses,
-  childProgressMap = EMPTY_PROGRESS_MAP,
-  projectMap,
-  statusPagination,
-  projectId,
-  compact = false,
-  querySignature = "default",
-  isRefreshing = false,
-  onMoveIssue,
-  onCreateIssue,
-}: {
+interface ListViewProps {
   issues: Issue[];
   visibleStatuses: IssueStatus[];
   childProgressMap?: Map<string, ChildProgress>;
   projectMap?: Map<string, Project>;
-  statusPagination: IssueStatusPagination;
+  statusPagination?: IssueStatusPagination;
+  flatPagination?: IssueStatusPageState;
   projectId?: string;
   compact?: boolean;
   querySignature?: string;
   isRefreshing?: boolean;
   onMoveIssue?: (issueId: string, updates: DragMoveUpdates, onSettled?: () => void) => void;
   onCreateIssue?: (defaults: IssueCreateDefaults) => void;
-}) {
+}
+
+const EMPTY_STATUS_PAGINATION = {} as IssueStatusPagination;
+
+function useListScrollerProps(issues: Issue[], compact: boolean) {
+  // Rows share a workspace prefix and tabular digits. Size against the longest
+  // loaded identifier across groups, even when its row is outside the viewport.
+  const sample = useMemo(() => {
+    let longest = "";
+    for (const { identifier } of issues) {
+      if (identifier.length > longest.length) longest = identifier;
+    }
+    return longest;
+  }, [issues]);
+
+  return {
+    className: compact
+      ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-2 @container/workbench-list"
+      : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-4 pt-2",
+    style: { "--issue-identifier-sample": JSON.stringify(sample) } as React.CSSProperties,
+  };
+}
+
+function FlatListView({
+  issues,
+  childProgressMap = EMPTY_PROGRESS_MAP,
+  projectMap,
+  flatPagination = EMPTY_STATUS_PAGE,
+  projectId,
+  compact = false,
+}: Pick<
+  ListViewProps,
+  "issues" | "childProgressMap" | "projectMap" | "flatPagination" | "projectId" | "compact"
+>) {
+  const { t } = useT("issues");
+  const peek = useIssuePeekActions();
+
+  useEffect(() => {
+    peek?.publishColumns([issues.map((issue) => issue.id)]);
+  }, [peek, issues]);
+  useEffect(() => () => peek?.publishColumns(null), [peek]);
+
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [rowHeight, setRowHeight] = useState<number>();
+  const restoreScrollRef = useRestoredScrollRef("list");
+
+  const attachScroller = useCallback(
+    (el: HTMLDivElement | null) => {
+      const row = el?.querySelector<HTMLElement>('[data-slot="issue-list-row"]');
+      const height = row ? Number.parseFloat(getComputedStyle(row).height) : 0;
+      setRowHeight(height > 0 ? height : undefined);
+      setScrollEl(el);
+      restoreScrollRef(el);
+    },
+    [restoreScrollRef],
+  );
+
+  const listComponents = useMemo(
+    () => ({
+      Footer: () => (
+        <ListLoadMoreFooter
+          hasMore={flatPagination.hasMore}
+          isLoading={flatPagination.isLoading || flatPagination.isFetching}
+          total={flatPagination.total}
+          onLoadMore={flatPagination.loadMore}
+          isError={flatPagination.isError}
+          onRetry={flatPagination.retry}
+        />
+      ),
+    }),
+    [flatPagination],
+  );
+
+  const computeItemKey = useCallback((_index: number, issue: Issue) => issue.id, []);
+  const itemContent = useCallback(
+    (index: number, issue: Issue) => (
+      <ListRow
+        issue={issue}
+        parity={rowParity(index)}
+        childProgress={childProgressMap.get(issue.id)}
+        project={
+          issue.project_id && issue.project_id !== projectId
+            ? projectMap?.get(issue.project_id)
+            : undefined
+        }
+        hideProjectSlot={!!projectId}
+        compact={compact}
+      />
+    ),
+    [childProgressMap, compact, projectId, projectMap],
+  );
+
+  const scrollerProps = useListScrollerProps(issues, compact);
+
+  const usePlainRows =
+    !flatPagination.hasMore && issues.length <= LIST_VIRTUALIZE_THRESHOLD;
+
+  const content =
+    issues.length === 0 && flatPagination.isError ? (
+      <ListLoadMoreFooter
+        hasMore={flatPagination.hasMore}
+        isLoading={flatPagination.isLoading || flatPagination.isFetching}
+        total={flatPagination.total}
+        onLoadMore={flatPagination.loadMore}
+        isError
+        onRetry={flatPagination.retry}
+        errorLabel={t(($) => $.detail.section_load_failed_retry)}
+      />
+    ) : issues.length === 0 && !flatPagination.isLoading ? (
+      <p className="py-6 text-center text-caption text-muted-foreground">
+        {t(($) => $.list.empty_status)}
+      </p>
+    ) : usePlainRows ? (
+      <>
+        {issues.map((issue, index) => (
+          <Fragment key={issue.id}>{itemContent(index, issue)}</Fragment>
+        ))}
+        <ListLoadMoreFooter
+          hasMore={flatPagination.hasMore}
+          isLoading={flatPagination.isLoading || flatPagination.isFetching}
+          total={flatPagination.total}
+          onLoadMore={flatPagination.loadMore}
+          isError={flatPagination.isError}
+          onRetry={flatPagination.retry}
+        />
+      </>
+    ) : scrollEl ? (
+      <Virtuoso
+        customScrollParent={scrollEl}
+        data={issues}
+        computeItemKey={computeItemKey}
+        initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
+        defaultItemHeight={rowHeight}
+        increaseViewportBy={{ top: 400, bottom: 400 }}
+        components={listComponents}
+        itemContent={itemContent}
+      />
+    ) : (
+      <VirtuosoSeed
+        data={issues}
+        itemContent={itemContent}
+        computeItemKey={computeItemKey}
+        estimatedItemHeight={LIST_ROW_HEIGHT}
+      />
+    );
+
+  return (
+    <div
+      ref={attachScroller}
+      data-tab-scroll-root="list"
+      data-slot="issue-flat-list"
+      {...scrollerProps}
+    >
+      {content}
+    </div>
+  );
+}
+
+function ListViewImpl(props: ListViewProps) {
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
+  if (listGrouping === "none") {
+    return (
+      <FlatListView
+        issues={props.issues}
+        childProgressMap={props.childProgressMap}
+        projectMap={props.projectMap}
+        flatPagination={props.flatPagination}
+        projectId={props.projectId}
+        compact={props.compact}
+      />
+    );
+  }
+  return <GroupedListView {...props} />;
+}
+
+function GroupedListView({
+  issues,
+  visibleStatuses,
+  childProgressMap = EMPTY_PROGRESS_MAP,
+  projectMap,
+  statusPagination = EMPTY_STATUS_PAGINATION,
+  projectId,
+  compact = false,
+  querySignature = "default",
+  isRefreshing = false,
+  onMoveIssue,
+  onCreateIssue,
+}: ListViewProps) {
   const reducedMotion = useReducedMotion();
   const listCollapsedStatuses = useViewStore(
     (s) => s.listCollapsedStatuses
@@ -649,16 +830,14 @@ function ListViewImpl({
     </>
   );
 
-  const scrollerClass = compact
-    ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-2 @container/workbench-list"
-    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-4 pt-2";
+  const scrollerProps = useListScrollerProps(issues, compact);
 
   if (!dragEnabled) {
     return (
       <div
         ref={attachScroller}
         data-tab-scroll-root="list"
-        className={scrollerClass}
+        {...scrollerProps}
       >
         {content}
       </div>
@@ -677,7 +856,7 @@ function ListViewImpl({
       <div
         ref={attachScroller}
         data-tab-scroll-root="list"
-        className={scrollerClass}
+        {...scrollerProps}
       >
         {content}
       </div>
@@ -866,6 +1045,11 @@ function StatusAccordionItem({
       wasVirtualized: false,
     };
   }
+  // On a restored tab, Base UI measures an already-open panel before
+  // marking it settled. Capping that first measurement to one viewport
+  // clamps the scroll root. Only cap after a real collapse or expand.
+  const [openSinceMount, setOpenSinceMount] = useState(isExpanded);
+  if (openSinceMount && !isExpanded) setOpenSinceMount(false);
   const isVirtualizedPanel = isExpanded
     ? !usePlainRows
     : closingSnapshotRef.current.wasVirtualized;
@@ -951,6 +1135,10 @@ function StatusAccordionItem({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}
@@ -1032,7 +1220,7 @@ function StatusAccordionItem({
       </div>
       <AccordionPanel
         animated={canAnimatePanel}
-        maxTransitionHeight={isVirtualizedPanel ? virtualMaxTransitionHeight : undefined}
+        maxTransitionHeight={isVirtualizedPanel && !openSinceMount ? virtualMaxTransitionHeight : undefined}
         onTransitionEnd={(e) => {
           if (e.target === e.currentTarget && e.propertyName === "height" && !isExpanded) {
             closingSnapshotRef.current = {

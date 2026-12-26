@@ -13,6 +13,7 @@ import {
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
   memberListOptions,
@@ -23,6 +24,7 @@ import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAuthStore } from "@multica/core/auth";
 import { api } from "@multica/core/api";
 import { useModalStore } from "@multica/core/modals";
+import { V1_SIDEBAR_AGENTS_ENABLED } from "@multica/core/navigation";
 import {
   useSquadImportHandoffStore,
   useSquadsViewStore,
@@ -66,6 +68,12 @@ import {
   CollectionResetButton,
   CollectionScopeItems,
 } from "../../layout/collection-page";
+import { useAppShell } from "../../layout/app-shell-context";
+import {
+  V1AgentSidebarMenuItem,
+  V1AgentSidebarStarCell,
+} from "../../layout/v1-agent-sidebar-toggle";
+import { V1AgentsDirectoryTabs } from "../../layout/v1-section-tabs";
 import {
   CollectionDisplayMenu,
   CollectionEmptyValue,
@@ -250,6 +258,7 @@ function SquadRowActions({
           <ExternalLink className="size-3.5" />
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
+        <V1AgentSidebarMenuItem entry={{ kind: "squad", squad }} />
         <DropdownMenuItem
           onClick={() =>
             useModalStore.getState().open("export-squad", {
@@ -419,6 +428,10 @@ export function SquadsPage() {
   const wsId = workspace?.id ?? "";
   const p = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
+  const starsEnabled = V1_SIDEBAR_AGENTS_ENABLED && v1Enabled && !guest;
 
   const { data: squads = [], isLoading } = useQuery({
     ...squadListOptions(wsId),
@@ -445,7 +458,7 @@ export function SquadsPage() {
     return me?.role === "owner" || me?.role === "admin";
   }, [members, currentUser]);
 
-  const scope = useSquadsViewStore((s) => s.scope);
+  const scope = useSquadsViewStore((s) => s.scope) ?? (v1Enabled ? "all" : "mine");
   const setScope = useSquadsViewStore((s) => s.setScope);
   const sortField = useSquadsViewStore((s) => s.sortField);
   const sortDirection = useSquadsViewStore((s) => s.sortDirection);
@@ -621,8 +634,24 @@ export function SquadsPage() {
           </span>
         ),
       },
+      ...(starsEnabled
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (squad: Squad) => (
+                <V1AgentSidebarStarCell
+                  wsId={wsId}
+                  entry={{ kind: "squad", squad }}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, locale, agentsById, membersById],
+    [t, locale, agentsById, membersById, starsEnabled, wsId],
   );
 
   const sort: CollectionSort = {
@@ -651,6 +680,7 @@ export function SquadsPage() {
         }
         tools={
           <>
+            <V1AgentsDirectoryTabs />
             <SquadFilterMenu
               filters={filters}
               onToggleFilter={toggleFilter}

@@ -24,6 +24,7 @@
     "go_to_dashboard": "Ir al espacio de trabajo"
   },
   "linked": {
+    "wrong_account": "Inicia sesión con la cuenta invitada para aceptar la invitación.",
     "not_found": "Es posible que esta invitación haya caducado, se haya revocado o no pertenezca a tu cuenta.",
     "accepted": "Esta invitación ya se ha aceptado.",
     "declined": "Esta invitación ya se ha rechazado.",

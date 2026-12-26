@@ -68,9 +68,10 @@ export const zhPricingCopy: PricingDict = {
       features: [
         { label: "私有项目" },
         { label: "最多 50 位免费访客" },
-        { label: "按成员分配智能体和运行时" },
+        { label: "按成员控制智能体、运行时和 skill 的访问权限" },
         { label: "团队应用账号" },
         { label: "评论敏感信息扫描" },
+        { label: "优先邮件支持" },
         { label: "每人每月 3,000 次自动化运行" },
         { label: "每人每月 1,500 次应用调用" },
         { label: "每人 100 GB 存储" },
@@ -150,6 +151,7 @@ export const zhPricingCopy: PricingDict = {
           { label: "私有项目", cells: [false, false, true, true, true] },
           { label: "指定成员使用智能体", cells: [false, false, true, true, true] },
           { label: "运行时共享给指定成员", cells: [false, false, true, true, true] },
+          { label: "指定成员查看 skill", cells: [false, false, true, true, true] },
           { label: "团队应用账号", cells: [false, false, true, true, true] },
         ],
       },
@@ -198,7 +200,7 @@ export const zhPricingCopy: PricingDict = {
       {
         question: "试用结束后会怎样？",
         answer:
-          "新工作区可以免费试用 14 天 Business，不需要绑卡；已有的工作区也可以在「账单与套餐」页开始同样的试用。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。评论敏感信息扫描会暂停，升级后恢复。",
+          "每个人可以免费试用一次 Business，共 14 天，不需要绑卡：你创建的第一个工作区会自动开始试用，之前没试用过的老工作区也可以在「账单与套餐」页开启。试用期间的应用调用次数和存储空间有单独的额度，可以在「账单与套餐」页查看。试用结束后，你可以选择一个套餐，或者切换到 Free。数据不会被删除，已经设置好的 Business 功能继续生效，升级后可以再修改。评论敏感信息扫描会暂停，升级后恢复。",
       },
       {
         question: "席位怎么计费？",
@@ -208,7 +210,7 @@ export const zhPricingCopy: PricingDict = {
       {
         question: "可以退款吗？",
         answer:
-          "月付不退款；取消后，套餐会用到已付周期结束。首次购买年付后 14 天内可以申请全额退款，续费不退。降级和减少席位不退现金：降级的差价抵扣下期账单，减掉的席位从下次续费起不再收费。自动化加购包不退。如果是我们扣错了款，会全额退还。其他情况请发邮件到 support@multica.ai。以上内容不影响你依法享有的消费者权利。",
+          "月付不退款；取消后，套餐会用到已付周期结束。首次购买年付后 14 天内可以申请全额退款，续费不退。降级和减少席位不退款：降级后，原套餐会用到已付周期结束，下次续费按新套餐收费；减掉的席位从下次续费起不再收费。自动化加购包不退。如果是我们扣错了款，会全额退还。其他情况请发邮件到 support@multica.ai。以上内容不影响你依法享有的消费者权利。",
       },
       {
         question: "发布优惠怎么用？",

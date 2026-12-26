@@ -264,7 +264,7 @@ function PopoverRuntimeCard({
   const showCredits = hasActiveRateLimitCredits(credits);
 
   return (
-    <div className="space-y-2.5 px-3.5 py-3">
+    <div className="space-y-2.5 px-4 py-3">
       <button
         type="button"
         onClick={() => onOpen(entry.runtime)}
@@ -326,9 +326,17 @@ function PopoverRuntimeCard({
 export function RuntimeQuotaStatus({
   wsId,
   tooltipDelay,
+  pendingSlot,
+  variant = "rail",
 }: {
   wsId: string;
   tooltipDelay?: number;
+  pendingSlot?: React.ReactNode;
+  /**
+   * - `rail`: monochrome icon button in the legacy AppRail.
+   * - `v1-inline`: quiet monochrome icon button beside Settings in V1Sidebar.
+   */
+  variant?: "rail" | "v1-inline";
 }) {
   const { t } = useT("runtimes");
   const timeAgo = useTimeAgo();
@@ -336,17 +344,17 @@ export function RuntimeQuotaStatus({
   const { push } = useNavigation();
   // Gate runtime queries on resolved non-guest membership so guests never fire
   // a 403 request while workspace members load.
-  const { userId, role } = useCurrentMember(wsId);
+  const { userId, role, isLoading: roleLoading } = useCurrentMember(wsId);
   const canReadRuntimes = role !== null && role !== "guest";
   const now = useMinuteTick();
   const [open, setOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<QuotaTab | null>(null);
 
-  const { data: runtimes = [] } = useQuery({
+  const { data: runtimes = [], isLoading: runtimesLoading } = useQuery({
     ...runtimeListOptions(wsId),
     enabled: canReadRuntimes,
   });
-  const { data: rateLimitsResp } = useQuery({
+  const { data: rateLimitsResp, isLoading: limitsLoading } = useQuery({
     ...workspaceRuntimeRateLimitsOptions(wsId),
     enabled: canReadRuntimes,
   });
@@ -364,6 +372,7 @@ export function RuntimeQuotaStatus({
 
   const othersCount = partitioned.myOffline.length + partitioned.shared.length;
   const totalCount = partitioned.myOnline.length + othersCount;
+  if (roleLoading || runtimesLoading || limitsLoading) return pendingSlot ?? null;
   if (totalCount === 0) return null;
 
   const showTabs = partitioned.myOnline.length > 0 && othersCount > 0;
@@ -396,11 +405,15 @@ export function RuntimeQuotaStatus({
         if (!isOpen) setSelectedTab(null);
       }}
     >
-      <TooltipHint label={triggerLabel} side="right" delay={tooltipDelay}>
+      <TooltipHint label={triggerLabel} side={variant === "v1-inline" ? "top" : "right"} delay={tooltipDelay}>
         <PopoverTrigger
           data-slot="runtime-quota-trigger"
           aria-label={triggerLabel}
-          className={RAIL_ICON_BUTTON_CLASS}
+          className={
+            variant === "v1-inline"
+              ? "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-sidebar-accent data-popup-open:text-foreground [&_svg]:size-[15px]"
+              : RAIL_ICON_BUTTON_CLASS
+          }
         >
           <Gauge aria-hidden="true" />
         </PopoverTrigger>
@@ -454,7 +467,7 @@ export function RuntimeQuotaStatus({
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between border-b border-border/70 px-3.5 py-2.5">
+          <div className="flex items-center justify-between border-b border-border/70 p-3">
             <span className="text-label font-medium text-foreground">
               {triggerLabel}
             </span>
@@ -483,7 +496,7 @@ export function RuntimeQuotaStatus({
             <div>
               {partitioned.myOffline.length > 0 && (
                 <div>
-                  <div className="bg-surface/40 px-3.5 py-1.5 text-micro font-medium text-muted-foreground">
+                  <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
                     {t(($) => $.rate_limits.group_my_offline)}
                   </div>
                   <div className="divide-y divide-border/50">
@@ -500,7 +513,7 @@ export function RuntimeQuotaStatus({
               )}
               {partitioned.shared.length > 0 && (
                 <div className={cn(partitioned.myOffline.length > 0 && "border-t border-border/60")}>
-                  <div className="bg-surface/40 px-3.5 py-1.5 text-micro font-medium text-muted-foreground">
+                  <div className="bg-surface/40 px-3 py-1.5 text-micro font-medium text-muted-foreground">
                     {t(($) => $.rate_limits.group_shared)}
                   </div>
                   <div className="divide-y divide-border/50">
@@ -518,7 +531,7 @@ export function RuntimeQuotaStatus({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-surface/35 px-3.5 py-2">
+        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-surface/35 px-4 py-2">
           <span className="truncate text-micro text-muted-foreground tabular-nums">
             {syncedAt ? t(($) => $.rate_limits.synced_ago, { ago: timeAgo(syncedAt) }) : null}
           </span>

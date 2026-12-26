@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMarkIssueInboxRead } from "@multica/core/inbox";
+import { useQueryClient } from "@tanstack/react-query";
+import { isIssueInboxKnownRead, useMarkIssueInboxRead } from "@multica/core/inbox";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import type { InboxNewPayload } from "@multica/core/types";
 import { useAppForeground } from "../../common/use-app-foreground";
@@ -16,18 +17,21 @@ import { useAppForeground } from "../../common/use-app-foreground";
  * The inbox passes `enabled: false` for the issue it has open. It reads the
  * row it selected itself, and keeps a row the reader marked unread there.
  *
- * The deduplicated badge can be zero while older notifications are unread,
- * so each opening, arrival and reconnect is written regardless of the badge.
+ * The deduplicated badge can be zero while older notifications are unread, so
+ * the badge never decides. An opening is skipped only when the cached inbox
+ * list shows nothing unread on the issue. An arrival or a reconnect is always
+ * written: that list may not reflect it yet.
  * Each is written at most once: a failed write is not retried here, and the
  * next one of those tries again.
  */
 export function useMarkIssueInboxReadWhileViewing(wsId: string, issueId: string, enabled = true) {
+  const qc = useQueryClient();
   const foreground = useAppForeground();
   const { mutate: markRead } = useMarkIssueInboxRead(wsId);
   // Bumped by every reason to read again since the issue opened. The unread
   // summary alone cannot tell which issue a new notification is for.
   const [generation, setGeneration] = useState(0);
-  const written = useRef<string | null>(null);
+  const written = useRef<{ issue: string; generation: number } | null>(null);
 
   const onInboxNew = useCallback(
     (payload: unknown) => {
@@ -48,9 +52,12 @@ export function useMarkIssueInboxReadWhileViewing(wsId: string, issueId: string,
       return;
     }
     if (!foreground) return;
-    const key = `${wsId}|${issueId}|${generation}`;
-    if (written.current === key) return;
-    written.current = key;
+    const issue = `${wsId}|${issueId}`;
+    const last = written.current;
+    const opening = last?.issue !== issue;
+    if (!opening && last.generation === generation) return;
+    written.current = { issue, generation };
+    if (opening && isIssueInboxKnownRead(qc, wsId, issueId)) return;
     markRead(issueId);
-  }, [enabled, wsId, issueId, foreground, generation, markRead]);
+  }, [qc, enabled, wsId, issueId, foreground, generation, markRead]);
 }

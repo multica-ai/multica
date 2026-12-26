@@ -160,9 +160,6 @@
     --dialog-exit-duration: var(--duration-ui-micro, 100ms);
     --dialog-enter-easing: cubic-bezier(0.23, 1, 0.32, 1);
     --dialog-exit-easing: cubic-bezier(0.4, 0, 1, 1);
-    /* Nav panel collapse, shared by the space panel and list columns. */
-    --nav-panel-duration: var(--duration-ui-standard, 200ms);
-    --nav-panel-easing: cubic-bezier(0.23, 1, 0.32, 1);
     /* Layering scale (z-index) — keeps floating overlays, sticky chrome,
        and popovers on a predictable ladder instead of ad-hoc z-[100] or
        scattered inline zIndex values. */

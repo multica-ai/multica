@@ -4,7 +4,7 @@ import type { WebPreferences } from "electron";
  * WebPreferences shared by every renderer window — the tabbed main window and
  * the dedicated issue windows.
  *
- * Extracted from index.ts so the security-relevant flags are pinned by a unit
+ * Extracted from main-app.ts so the security-relevant flags are pinned by a unit
  * test beside this file: a silent regression here re-opens the renderer attack
  * surface, and the entry module cannot be imported in tests (it registers app
  * lifecycle handlers on import).

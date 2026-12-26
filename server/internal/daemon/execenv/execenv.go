@@ -221,6 +221,11 @@ type TaskContextForEnv struct {
 	// question ask` only when it is true. Like DocsEnabled it is a server-wide
 	// fact, stable across a session's runs, so it may shape the brief.
 	AgentQuestionsEnabled bool
+	// ReplyActionsEnabled is whether the server takes built-in reply actions
+	// (MUL-11939), from the claim. Current servers always say true; older ones
+	// omit it. The brief teaches `multica issue comment add --action` only when
+	// it is true.
+	ReplyActionsEnabled bool
 
 	AutopilotRunID          string // non-empty for autopilot run_only tasks
 	AutopilotID             string

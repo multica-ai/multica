@@ -727,7 +727,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue({ ...att, download_url: fresh });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       rtlRender(<QueryClientProvider client={qc}><AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} /></QueryClientProvider>);
       const audio = await waitFor(() => {
@@ -741,7 +742,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
       clock.mockReturnValue(now + 61000);
       fireEvent.error(audio);
-      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument(), { timeout: 6000 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument());
       act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
       await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledTimes(5));
       expect(qc.getQueryData<Attachment>(["attachment-stream-resign", id])?.download_url).toBe(fresh);
@@ -755,7 +757,7 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       expect(restored.playbackRate).toBe(1.5);
       expect(play).toHaveBeenCalled();
       play.mockRestore();
-    } finally { clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
+    } finally { vi.useRealTimers(); clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
   });
 
   it.each(["video", "audio"] as const)("renews an expired local %s and restores the seek and play state", async (kind) => {
@@ -926,14 +928,21 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
-  it("keeps the viewer toolbar clear of the host's window controls", () => {
-    // Windows desktop draws its native caption buttons over the top-right
-    // corner of the window; the host publishes their width as
-    // --window-controls-inset-end (unset, so 0, everywhere else).
+  it("starts below the host's window controls, and a click up there closes", () => {
+    // Windows desktop draws its native caption buttons over the top of the
+    // window; the host publishes their height as --window-controls-inset-top
+    // (unset, so 0, everywhere else).
+    const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
-    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
-    const header = screen.getByRole("dialog").querySelector("header");
-    expect(header?.className).toContain("var(--window-controls-inset-end,0px)");
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveClass("inset-0", "top-[var(--window-controls-inset-top,0px)]");
+    const scrim = dialog.querySelector('[data-slot="preview-title-bar-scrim"]')!;
+    expect(scrim).toHaveClass("bottom-full", "h-[var(--window-controls-inset-top,0px)]");
+    fireEvent.mouseDown(scrim);
+    fireEvent.mouseUp(scrim);
+    fireEvent.click(scrim, { detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("clicking the backdrop closes the modal", () => {

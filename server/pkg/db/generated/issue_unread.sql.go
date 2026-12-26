@@ -132,7 +132,7 @@ LEFT JOIN notification_preference np
 WHERE i.id = $4
   AND (
       s.user_id = ANY($5::uuid[])
-      OR np.preferences->>'squad_handoffs' = 'all'
+      OR ($6::boolean AND np.preferences->>'squad_handoffs' = 'all')
   )
 ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
 SET outcome = EXCLUDED.outcome,
@@ -143,11 +143,12 @@ RETURNING workspace_id, user_id
 `
 
 type MarkIssueUnreadForSelectedSubscribersParams struct {
-	Outcome       string        `json:"outcome"`
-	AgentID       pgtype.UUID   `json:"agent_id"`
-	TaskID        pgtype.UUID   `json:"task_id"`
-	IssueID       pgtype.UUID   `json:"issue_id"`
-	TargetUserIds []pgtype.UUID `json:"target_user_ids"`
+	Outcome              string        `json:"outcome"`
+	AgentID              pgtype.UUID   `json:"agent_id"`
+	TaskID               pgtype.UUID   `json:"task_id"`
+	IssueID              pgtype.UUID   `json:"issue_id"`
+	TargetUserIds        []pgtype.UUID `json:"target_user_ids"`
+	IncludeLiveFollowers bool          `json:"include_live_followers"`
 }
 
 type MarkIssueUnreadForSelectedSubscribersRow struct {
@@ -157,8 +158,9 @@ type MarkIssueUnreadForSelectedSubscribersRow struct {
 
 // Marks an issue unread only for explicitly targeted active member subscribers
 // (e.g. directed @member mentions or an addressed agent_question) and
-// subscribers who opted into verbose squad_handoffs ("all"). Quiet bystanders
-// stay undisturbed (MUL-11687).
+// subscribers who opted into verbose squad_handoffs ("all"), unless
+// @include_live_followers is false. Quiet bystanders stay undisturbed
+// (MUL-11687).
 func (q *Queries) MarkIssueUnreadForSelectedSubscribers(ctx context.Context, arg MarkIssueUnreadForSelectedSubscribersParams) ([]MarkIssueUnreadForSelectedSubscribersRow, error) {
 	rows, err := q.db.Query(ctx, markIssueUnreadForSelectedSubscribers,
 		arg.Outcome,
@@ -166,6 +168,7 @@ func (q *Queries) MarkIssueUnreadForSelectedSubscribers(ctx context.Context, arg
 		arg.TaskID,
 		arg.IssueID,
 		arg.TargetUserIds,
+		arg.IncludeLiveFollowers,
 	)
 	if err != nil {
 		return nil, err

@@ -146,7 +146,7 @@ export function ChatWindow() {
     "absolute z-50 flex flex-col overflow-hidden bg-surface-raised @container",
     isMobile
       ? "inset-x-0"
-      : "rounded-xl shadow-floating ring-1 ring-floating-border",
+      : "rounded-2xl shadow-floating ring-1 ring-floating-border",
   );
   // Soft keyboards shrink only the *visual* viewport — the layout viewport
   // (and this panel's bottom-anchored parent) keeps its full height, so
@@ -252,7 +252,7 @@ export function ChatWindow() {
     >
       {!isMobile && <ChatResizeHandles onDragStart={startDrag} />}
       {/* Header — ⊕ new + session dropdown | window tools */}
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex items-center gap-1 min-w-0">
           <Tooltip>
             <TooltipTrigger

@@ -24,6 +24,19 @@ SELECT * FROM (
 ) AS recent
 ORDER BY created_at ASC, id ASC;
 
+-- name: ListCommentsForIssueBefore :many
+-- The newest @row_limit comments strictly older than (@before_at, @before_id),
+-- returned in chronological order. Uses idx_comment_issue_keyset.
+SELECT * FROM (
+    SELECT * FROM comment
+    WHERE issue_id = @issue_id
+      AND workspace_id = @workspace_id
+      AND (created_at, id) < (@before_at::timestamptz, @before_id::uuid)
+    ORDER BY created_at DESC, id DESC
+    LIMIT @row_limit
+) AS older
+ORDER BY created_at ASC, id ASC;
+
 -- name: ListCommentsByIDsForIssue :many
 -- The subset of @ids that exists within this issue and workspace.
 --
@@ -39,6 +52,106 @@ WHERE id = ANY(@ids::uuid[])
   AND issue_id = @issue_id
   AND workspace_id = @workspace_id
 ORDER BY created_at ASC, id ASC;
+
+-- name: ListCommentAncestorsForIssue :many
+-- Batched, depth- and row-bounded upward walk for ListComments parent closure.
+-- Uses UNION so converging reply branches deduplicate shared ancestors during
+-- the recursive walk rather than multiplying paths across every depth, and uses
+-- parameterized LATERAL LIMIT 1 lookups with IS NOT DISTINCT FROM tenant checks
+-- so cached generic plans always perform point lookups on comment_pkey
+-- (Index Cond: id = ...) rather than full-index Hash/Merge joins or scans on
+-- idx_comment_issue / idx_comment_workspace, while enforcing both tenant
+-- columns at every recursion level and on the final row fetch.
+WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+    SELECT c.id, c.parent_id, 1::int AS depth
+    FROM comment c
+    WHERE c.id = ANY(@seed_parent_ids::uuid[])
+      AND c.issue_id IS NOT DISTINCT FROM @issue_id
+      AND c.workspace_id IS NOT DISTINCT FROM @workspace_id
+    UNION
+    SELECT p.id, p.parent_id, a.depth + 1
+    FROM ancestors a
+    CROSS JOIN LATERAL (
+        SELECT p.id, p.parent_id
+        FROM comment p
+        WHERE p.id = a.parent_id
+          AND p.issue_id IS NOT DISTINCT FROM @issue_id
+          AND p.workspace_id IS NOT DISTINCT FROM @workspace_id
+        LIMIT 1
+    ) p
+    WHERE a.parent_id IS NOT NULL
+      AND a.depth < @max_depth::int
+      AND NOT (a.parent_id = ANY(@known_ids::uuid[]))
+),
+deduped AS MATERIALIZED (
+    SELECT id, MIN(depth) AS min_depth
+    FROM ancestors
+    GROUP BY id
+    ORDER BY min_depth ASC, id ASC
+    LIMIT @row_limit
+)
+SELECT c.*
+FROM deduped d
+CROSS JOIN LATERAL (
+    SELECT c.*
+    FROM comment c
+    WHERE c.id = d.id
+      AND c.issue_id IS NOT DISTINCT FROM @issue_id
+      AND c.workspace_id IS NOT DISTINCT FROM @workspace_id
+    LIMIT 1
+) c
+ORDER BY d.min_depth ASC, c.created_at ASC, c.id ASC;
+
+-- name: ListCommentDescendantsForRoots :many
+-- Batched, depth- and row-bounded downward walk for cut thread roots up to the
+-- window snapshot (@through_at, @through_id). Enforces issue_id and
+-- workspace_id at every recursion level via parameterized parent_id index
+-- lookups, walks up to @max_depth + 1 so over-deep threads are detected,
+-- streams lazily into a materialized LIMIT @row_limit CTE, and fetches full
+-- comment rows via parameterized LATERAL LIMIT 1 probes on comment_pkey so
+-- generic plans never rescan idx_comment_issue per returned row.
+WITH RECURSIVE descendants(id, depth) AS (
+    SELECT c.id, 1::int AS depth
+    FROM unnest(@root_ids::uuid[]) AS r(root_id)
+    CROSS JOIN LATERAL (
+        SELECT c.id
+        FROM comment c
+        WHERE c.parent_id = r.root_id
+          AND c.issue_id = @issue_id
+          AND c.workspace_id = @workspace_id
+          AND (c.created_at, c.id) <= (@through_at::timestamptz, @through_id::uuid)
+        OFFSET 0
+    ) c
+    UNION
+    SELECT ch.id, d.depth + 1
+    FROM descendants d
+    CROSS JOIN LATERAL (
+        SELECT ch.id
+        FROM comment ch
+        WHERE ch.parent_id = d.id
+          AND ch.issue_id = @issue_id
+          AND ch.workspace_id = @workspace_id
+          AND (ch.created_at, ch.id) <= (@through_at::timestamptz, @through_id::uuid)
+        OFFSET 0
+    ) ch
+    WHERE d.depth <= @max_depth::int
+),
+limited AS MATERIALIZED (
+    SELECT id, depth
+    FROM descendants
+    LIMIT @row_limit
+)
+SELECT sqlc.embed(c), l.depth
+FROM limited l
+CROSS JOIN LATERAL (
+    SELECT c.*
+    FROM comment c
+    WHERE c.id = l.id
+      AND c.issue_id IS NOT DISTINCT FROM @issue_id
+      AND c.workspace_id IS NOT DISTINCT FROM @workspace_id
+    LIMIT 1
+) c
+ORDER BY l.depth ASC, c.created_at ASC, c.id ASC;
 
 -- name: ListCommentOriginsForIssue :many
 -- Author and time of the live comments in @ids, without their bodies: the
@@ -144,10 +257,7 @@ thread_resolutions AS (
       AND m.resolved_at IS NOT NULL
     ORDER BY m.root_id, m.resolved_at DESC, m.comment_created_at ASC, m.id ASC
 )
-SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
-       c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
-       c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at,
+SELECT sqlc.embed(c),
        ts.reply_count AS reply_count,
        ts.last_activity_at AS last_activity_at,
        tr.resolution_id AS resolution_id,
@@ -208,10 +318,7 @@ thread_resolutions AS (
       AND m.resolved_at IS NOT NULL
     ORDER BY m.root_id, m.resolved_at DESC, m.comment_created_at ASC, m.id ASC
 )
-SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
-       c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
-       c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at,
+SELECT sqlc.embed(c),
        ts.reply_count AS reply_count,
        ts.last_activity_at AS last_activity_at,
        tr.resolution_id AS resolution_id,
@@ -239,6 +346,9 @@ ORDER BY c.created_at ASC, c.id ASC;
 -- toward older replies; the outer SELECT then re-sorts the combined output
 -- ASC so the body stays chronological (oldest → newest), matching every
 -- other comment list path.
+--
+-- The walk carries only ids and timestamps; full rows are read for the
+-- returned page alone.
 WITH RECURSIVE root_of AS (
     SELECT c.id, c.parent_id
     FROM comment c
@@ -253,28 +363,19 @@ thread_root AS (
     SELECT id FROM root_of WHERE parent_id IS NULL LIMIT 1
 ),
 descendants AS (
-    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
-           c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-           c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
-           c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
+    SELECT c.id, c.created_at
     FROM comment c
     JOIN thread_root tr ON c.id = tr.id
     -- Each reply has one parent, so there is only one path from this
-    -- root to each descendant. UNION would also hash every reply body.
+    -- root to each descendant and UNION would only add a hash.
     UNION ALL
-    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
-           c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-           c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
-           c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at
+    SELECT c.id, c.created_at
     FROM comment c
     JOIN descendants d ON c.parent_id = d.id
     WHERE c.issue_id = @issue_id AND c.workspace_id = @workspace_id
 ),
 reply_page AS (
-    SELECT d.id, d.issue_id, d.author_type, d.author_id, d.content, d.type,
-           d.created_at, d.updated_at, d.parent_id, d.workspace_id,
-           d.resolved_at, d.resolved_by_type, d.resolved_by_id, d.pinned_at, d.pinned_by_type, d.pinned_by_id,
-           d.source_task_id, d.quick_action_id, d.actor_source, d.actor_source_label, d.revision, d.deleted_at
+    SELECT d.id
     FROM descendants d
     WHERE d.id NOT IN (SELECT id FROM thread_root)
       AND (
@@ -284,25 +385,14 @@ reply_page AS (
     ORDER BY d.created_at DESC, d.id DESC
     LIMIT @reply_limit
 )
-SELECT id, issue_id, author_type, author_id, content, type,
-       created_at, updated_at, parent_id, workspace_id,
-       resolved_at, resolved_by_type, resolved_by_id, pinned_at, pinned_by_type, pinned_by_id,
-       source_task_id, quick_action_id, actor_source, actor_source_label, revision, deleted_at
+SELECT c.*
 FROM (
-    SELECT d.id, d.issue_id, d.author_type, d.author_id, d.content, d.type,
-           d.created_at, d.updated_at, d.parent_id, d.workspace_id,
-           d.resolved_at, d.resolved_by_type, d.resolved_by_id, d.pinned_at, d.pinned_by_type, d.pinned_by_id,
-           d.source_task_id, d.quick_action_id, d.actor_source, d.actor_source_label, d.revision, d.deleted_at
-    FROM descendants d
-    JOIN thread_root tr ON d.id = tr.id
+    SELECT id FROM thread_root
     UNION ALL
-    SELECT id, issue_id, author_type, author_id, content, type,
-           created_at, updated_at, parent_id, workspace_id,
-           resolved_at, resolved_by_type, resolved_by_id, pinned_at, pinned_by_type, pinned_by_id,
-           source_task_id, quick_action_id, actor_source, actor_source_label, revision, deleted_at
-    FROM reply_page
-) combined
-ORDER BY created_at ASC, id ASC;
+    SELECT id FROM reply_page
+) page
+JOIN comment c ON c.id = page.id
+ORDER BY c.created_at ASC, c.id ASC;
 
 -- name: ListRecentThreadCommentsForIssue :many
 -- Returns the N most recently active threads (root + every descendant) rather
@@ -361,10 +451,7 @@ picked AS (
     ORDER BY ts.last_activity_at DESC, ts.root_id DESC
     LIMIT @thread_limit
 )
-SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type,
-       c.created_at, c.updated_at, c.parent_id, c.workspace_id,
-       c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.pinned_at, c.pinned_by_type, c.pinned_by_id,
-       c.source_task_id, c.quick_action_id, c.actor_source, c.actor_source_label, c.revision, c.deleted_at,
+SELECT sqlc.embed(c),
        p.root_id AS thread_root_id,
        p.last_activity_at AS thread_last_activity_at
 FROM picked p
@@ -560,8 +647,8 @@ WITH touched_issue AS (
     WHERE issue.id = sqlc.arg(issue_id) AND issue.workspace_id = sqlc.arg(workspace_id)
     RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
 ), inserted_comment AS (
-    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, id)
-    SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, reply_actions, id)
+    SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb, sqlc.narg(reply_actions)::jsonb, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
     FROM touched_issue ti
     WHERE sqlc.narg(parent_id)::uuid IS NULL OR EXISTS (
         SELECT 1 FROM comment parent
@@ -658,7 +745,7 @@ WITH locked_issue AS MATERIALIZED (
               comment.pinned_by_type, comment.pinned_by_id, comment.source_task_id,
               comment.quick_action_id, comment.via_plugin_id, comment.actor_source, comment.actor_source_label, comment.revision,
               comment.deleted_at, comment.question, comment.question_answer,
-              comment.question_answered_at, comment.question_answer_comment_id, target.did_change
+              comment.question_answered_at, comment.question_answer_comment_id, comment.reply_actions, target.did_change
 ), withdrawn_inputs AS (
     DELETE FROM comment_delivery_obligation obligation
     USING updated_comment
@@ -685,6 +772,7 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
        updated_comment.deleted_at, updated_comment.question, updated_comment.question_answer,
        updated_comment.question_answered_at, updated_comment.question_answer_comment_id,
+       updated_comment.reply_actions,
        COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
        (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
        (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
@@ -731,7 +819,7 @@ WITH locked_issue AS MATERIALIZED (
               comment.pinned_by_type, comment.pinned_by_id, comment.source_task_id,
               comment.quick_action_id, comment.via_plugin_id, comment.actor_source, comment.actor_source_label, comment.revision,
               comment.deleted_at, comment.question, comment.question_answer,
-              comment.question_answered_at, comment.question_answer_comment_id, target.did_change
+              comment.question_answered_at, comment.question_answer_comment_id, comment.reply_actions, target.did_change
 ), touched_issue AS (
     UPDATE issue
     SET revision = issue.revision + 1,
@@ -752,6 +840,7 @@ SELECT updated_comment.id, updated_comment.issue_id, updated_comment.author_type
        updated_comment.via_plugin_id, updated_comment.actor_source, updated_comment.actor_source_label, updated_comment.revision,
        updated_comment.deleted_at, updated_comment.question, updated_comment.question_answer,
        updated_comment.question_answered_at, updated_comment.question_answer_comment_id,
+       updated_comment.reply_actions,
        COALESCE((SELECT revision FROM touched_issue), 0)::bigint AS issue_revision,
        (SELECT updated_at FROM touched_issue)::timestamptz AS issue_updated_at,
        (SELECT last_activity_at FROM touched_issue)::timestamptz AS issue_last_activity_at
@@ -815,13 +904,17 @@ WHERE id = @id
   AND workspace_id = @workspace_id
 RETURNING *;
 
--- name: HasAgentCommentedSince :one
+-- name: HasRunCommented :one
+-- Whether the agent left a comment on the issue during a run that began at
+-- @since. A comment names the run that wrote it; the same agent can be answering
+-- another request on this issue meanwhile. One that names no run counts by time.
 SELECT EXISTS (
     SELECT 1 FROM comment
     WHERE issue_id = @issue_id
       AND author_type = 'agent'
       AND author_id = @author_id
       AND created_at >= @since
+      AND (source_task_id = sqlc.arg('task_id')::uuid OR source_task_id IS NULL)
       AND deleted_at IS NULL
 ) AS commented;
 
@@ -903,6 +996,7 @@ UPDATE comment SET
     -- answered.
     question = NULL,
     question_answer = NULL,
+    reply_actions = NULL,
     deleted_at = now(),
     resolved_at = NULL,
     resolved_by_type = NULL,

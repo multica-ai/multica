@@ -56,10 +56,13 @@ export function AutopilotAddonDialog({
   wsId,
   open,
   onOpenChange,
+  triggerSource,
 }: {
   wsId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The surface that led here, for the checkout funnel. */
+  triggerSource?: string;
 }) {
   const { t } = useT("billing");
   const locale = useLocale();
@@ -116,6 +119,7 @@ export function AutopilotAddonDialog({
         expectedUnitAmount: price.unitAmount,
         currency: price.currency,
         idempotencyKey: intentRef.current.key,
+        ...(triggerSource ? { triggerSource } : {}),
       });
       if (!session?.url) {
         setError(t(($) => $.autopilot_addon.error));

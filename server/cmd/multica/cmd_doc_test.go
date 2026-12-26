@@ -541,7 +541,7 @@ func TestRunDocHistoryListsVersionsAndShowsOne(t *testing.T) {
 				map[string]any{"number": 3, "action": "restore", "action_ref": 1, "author_type": "agent",
 					"author_id": "aaaaaaaa-0000-0000-0000-000000000000", "message": "roll back", "updated_at": "2026-11-23T04:53:02Z"},
 				map[string]any{"number": 2, "action": "edit", "author_type": "member",
-					"author_id": "bbbbbbbb-0000-0000-0000-000000000000", "message": "", "updated_at": "2026-11-22T10:00:00Z"},
+					"author_id": "bbbbbbbb-0000-0000-0000-000000000000", "message": "", "updated_at": "2026-11-23T04:53:00+08:00"},
 			}})
 		case "/api/docs/" + docID + "/versions/2":
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 2, "title": "Runbook", "content": "# Old body\n"})
@@ -554,7 +554,7 @@ func TestRunDocHistoryListsVersionsAndShowsOne(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	for _, want := range []string{"restore of v1", "agent:aaaaaaaa", "roll back", "2026-11-23 04:53", "member:bbbbbbbb"} {
+	for _, want := range []string{"restore of v1", "agent:aaaaaaaa", "roll back", "2026-11-23T04:53Z", "2026-11-23T04:53+08:00", "member:bbbbbbbb"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("history table missing %q:\n%s", want, out)
 		}

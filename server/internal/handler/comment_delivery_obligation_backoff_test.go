@@ -25,7 +25,7 @@ func TestCommentDeliveryObligationBacksOffWhilePlanned(t *testing.T) {
 	commentID := dbfx.Comment(t, issueID, "Accepted instruction")
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM comment_delivery_obligation WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2`, issueID, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id=$1 AND agent_id=$2`), issueID, agentID)
 	})
 	key := db.GetCommentDeliveryObligationParams{
 		WorkspaceID: parseUUID(testWorkspaceID), CommentID: parseUUID(commentID), AgentID: parseUUID(agentID),

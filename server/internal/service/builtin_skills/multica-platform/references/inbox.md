@@ -71,7 +71,7 @@ place, counts 0.
 
 Snoozing takes the whole issue out of the inbox until the time. It comes back
 early when someone mentions the owner by name, assigns it to them, a run
-fails, an app asks for their action, or all its sub-issues finish. A day or more chosen between 22:00 and
+fails, an app asks for their action, or all its sub-issues finish or are delivered. A day or more chosen between 22:00 and
 6:00 comes back at 9:00, as in the app.
 
 `snooze --issue` also works on an issue with no notifications in the inbox: it

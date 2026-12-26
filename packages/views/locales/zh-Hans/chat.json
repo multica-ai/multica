@@ -204,7 +204,8 @@
     },
     "retry_fresh_context": "在全新上下文中重试",
     "project_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会在保留项目上下文的前提下开启新的模型会话继续。",
-    "in_place_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会开启新的模型会话继续。"
+    "in_place_fresh_context_guidance": "当前对话已超出模型上下文上限。直接重试或发送下一条消息，会开启新的模型会话继续。",
+    "context_compacted_notice": "已整理早期上下文"
   },
   "session_history": {
     "untitled": "无标题",
@@ -393,7 +394,8 @@
       "fired": "已汇报",
       "expired": "已到期",
       "cancelled": "已取消",
-      "failed": "未能运行"
+      "failed": "未能运行",
+      "silent_dismissed": "已静默消音"
     },
     "report": {
       "waiting": "等待汇报",
@@ -420,6 +422,13 @@
     },
     "queue_label": "唤醒：{{title}}",
     "queue_fallback": "唤醒"
+  },
+  "quote": {
+    "reply": "引用回复",
+    "clear": "移除引用",
+    "you": "你",
+    "unavailable": "原消息已不可用",
+    "send_failed_toast": "你引用的消息已不可用，移除引用后即可发送。"
   },
   "minimap": {
     "aria_label": "对话大纲",

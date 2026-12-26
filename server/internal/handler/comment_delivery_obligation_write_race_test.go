@@ -130,7 +130,7 @@ func TestCommentDeliveryObligationWithdrawalAtActualWrite(t *testing.T) {
 				root := dbfx.Comment(t, issueID, "Old-head input")
 				blocker := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID, "trigger_comment_id": root, "status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA}})
 				dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 				var accepted CommentResponse
 				testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", "/api/issues/"+issueID+"/comments", map[string]any{"content": "[@Target](mention://agent/" + agentID + ") Process this input", "parent_id": root}), "id", issueID)).Want(201).JSON(&accepted)
 				if len(accepted.TriggerOutcomes) != 1 || accepted.TriggerOutcomes[0].Status != DispatchDeferred {

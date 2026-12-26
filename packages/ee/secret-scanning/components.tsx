@@ -358,7 +358,7 @@ function CommentNotice({ issueId, commentId }: { issueId: string; commentId: str
   return (
     <div
       role="status"
-      className="mt-2 flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption"
+      className="mt-2 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-caption"
     >
       <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
       <div className="min-w-0 flex-1">

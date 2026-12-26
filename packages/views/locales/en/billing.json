@@ -40,7 +40,8 @@
       "check_status": "Check status",
       "billing_and_invoices": "Billing & invoices",
       "compare_plans": "Compare plans",
-      "compare_all_plans": "Compare all plans"
+      "compare_all_plans": "Compare all plans",
+      "keep_plan": "Keep {{plan}}"
     },
     "errors": {
       "action_title": "Billing action failed",
@@ -102,6 +103,9 @@
       "title_with_seats": "Subscription & seats",
       "renews_on": "Renews {{date}}",
       "ends_on": "Ends {{date}}",
+      "scheduled_change": "Changes to {{plan}} on {{date}}",
+      "scheduled_change_description": "{{current}} stays active until then. The next renewal is billed as {{plan}}.",
+      "scheduled_change_renewal": "The renewal counts members and pending invitations on that day. As of now: {{renewal}}.",
       "dashboard_history_meta": "Analytics history: {{days}} days",
       "unlimited_members": "Unlimited members, flat price",
       "scale_savings_title": "Save with Scale",
@@ -136,6 +140,7 @@
         "business_storage": "100 GB of attachment storage per member",
         "business_dashboard": "365 days of analytics history",
         "business_secret_scanning": "Comment secret scanning",
+        "business_support": "Priority email support",
         "scale_everything": "Everything in Business",
         "scale_members": "Unlimited members, flat price",
         "scale_autopilots": "{{limit}} autopilot runs / month (shared)",
@@ -283,6 +288,11 @@
       "error_title": "Could not change the plan",
       "success_title": "Plan changed",
       "success_description": "This workspace is now on {{plan}}.",
+      "scheduled_title": "Plan change scheduled",
+      "scheduled_description": "This workspace changes to {{plan}} on {{date}}.",
+      "kept_title": "Scheduled change cancelled",
+      "kept_description": "This workspace stays on {{plan}}.",
+      "keep_failed": "The scheduled change could not be cancelled. Try again.",
       "unresolved": "The previous plan change could not be confirmed. Contact support before changing plans.",
       "check_failed": "Could not check the plan change. Try again.",
       "addon_downgrade_notice": "This month's limit becomes {{limit}} runs after the switch, including runs you bought. {{used}} runs are used this month.",
@@ -290,10 +300,13 @@
       "unlimited_members": "Unlimited members",
       "immediate_description": "Takes effect immediately.",
       "credit_description": "Takes effect immediately. The unused difference is credited to your next invoice.",
+      "period_end_description": "{{current}} stays active until {{date}}, then the next renewal is billed as {{plan}}. Nothing is refunded or credited for the current period.",
       "next_invoice_charge_description": "Takes effect immediately. The difference for the rest of this billing period will be added to your next invoice.",
       "business_features_retained": "Business settings you already configured keep working; you can still remove from them, but adding needs Business.",
       "per_seat_resumes": "Billing switches back to per-seat pricing based on current members and pending invitations.",
       "scale_to_business_note": "All Business features stay active, and billing switches back to per-seat pricing based on current members and pending invitations.",
+      "business_features_stay": "All Business features stay active.",
+      "per_seat_at_renewal": "From then on, billing is per seat. The renewal counts members and pending invitations on that day, so adding people before then raises the amount.",
       "scale_flat_note": "Includes all Business features with unlimited members and flat pricing.",
       "next_invoice_adjustment": "Added to next invoice"
     },
@@ -320,7 +333,8 @@
       "title": "Compare plans",
       "description": "Agents and runtimes are unlimited on every plan and never use a seat.",
       "current_badge": "Current plan",
-      "active_plan": "Current plan"
+      "active_plan": "Current plan",
+      "scheduled": "Starts {{date}}"
     }
   },
   "return_page": {
@@ -453,7 +467,7 @@
     "started_one": "Your {{count}}-day Business trial has started",
     "started_other": "Your {{count}}-day Business trial has started",
     "unavailable_title": "This workspace can't start a trial",
-    "unavailable_body": "It has already had one, or it has a paid plan.",
+    "unavailable_body": "It has already had one or has a paid plan, or you have already used your own trial.",
     "failed": "Couldn't start the trial. Try again.",
     "card_title": "Try Business free",
     "card_description_one": "{{count}} day of Business with no card. The workspace moves back to Free when the trial ends.",
@@ -535,5 +549,26 @@
     "success": "Freed {{size}}",
     "partial": "Freed {{size}}. Some attachments are left; run the cleanup again to free the rest.",
     "error": "Couldn't free up space. Try again."
+  },
+  "autopilot_limit": {
+    "stopped": "All {{limit}} autopilot runs for this month are used, so scheduled and webhook runs have stopped.",
+    "stopped_no_figures": "This month's autopilot runs are used up, so scheduled and webhook runs have stopped.",
+    "resumes": "They resume on {{date}}. You can still run autopilots manually.",
+    "stopped_until": "All {{limit}} autopilot runs for this month are used, so scheduled and webhook runs have stopped until {{date}}.",
+    "manual_runs": "You can still run autopilots manually.",
+    "subscribe_business": "Subscribe to Business",
+    "buy_runs": "Buy more runs",
+    "trial_note": "No card needed. Runs resume as soon as the trial starts.",
+    "subscribe_note": "Subscribing restarts this month's allowance, so runs resume right away.",
+    "admins_notified": "Workspace admins have been notified.",
+    "ask_admin": "Ask a workspace admin for more runs.",
+    "check_failed": "Couldn't load the upgrade options.",
+    "recovered_title": "Autopilots are running again",
+    "recovered_trial": "Your Business trial has started and ends on {{date}}. Scheduled and webhook runs will start as usual from now on.",
+    "recovered_body": "Scheduled and webhook runs will start as usual from now on.",
+    "missed": "Didn't run because the limit was reached",
+    "ran_since": "Has run again since",
+    "run_missed": "Run it now",
+    "view_autopilot": "View autopilot"
   }
 }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SidebarProvider, useSidebar } from "@multica/ui/components/ui/sidebar";
 import { configStore } from "@multica/core/config";
+import { useV1LayoutOverrideStore } from "@multica/core/navigation";
 import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   PLUGINS_V1_FLAG,
@@ -67,24 +68,38 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: () => ({ data: undefined }),
 }));
 
+const refetchRole = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const shell = vi.hoisted(() => ({
   appsAvailable: false,
   role: "owner" as "owner" | "admin" | "member" | "guest" | null,
   roleLoading: false,
+  roleError: false,
+  roleFetching: false,
+  v1Enabled: false,
 }));
 vi.mock("../../common/use-composio-available", () => ({
   useComposioAvailable: () => shell.appsAvailable,
 }));
 
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({
+    id: "ws-1",
+    name: "Acme",
+    feature_flags: shell.v1Enabled ? { multica_v1: true } : {},
+  }),
   useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps" }),
 }));
 vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (url: string | null | undefined) => url ?? null,
 }));
 vi.mock("@multica/core/permissions", () => ({
-  useCurrentMember: () => ({ role: shell.role, isLoading: shell.roleLoading }),
+  useCurrentMember: () => ({
+    role: shell.role,
+    isLoading: shell.roleLoading,
+    isError: shell.roleError,
+    isFetching: shell.roleFetching,
+    refetch: refetchRole,
+  }),
 }));
 vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "user-1", name: "Ada Lovelace", avatar_url: null } };
@@ -139,6 +154,10 @@ beforeEach(() => {
   shell.appsAvailable = false;
   shell.role = "owner";
   shell.roleLoading = false;
+  shell.roleError = false;
+  shell.roleFetching = false;
+  refetchRole.mockClear();
+  shell.v1Enabled = false;
   tabs.channelDetail = false;
   configStore.getState().setFeatureFlags({});
   replace.mockClear();
@@ -386,6 +405,34 @@ describe("SettingsPage workspace subscription feature flag", () => {
     rerender(<SettingsPage />);
     expect(screen.queryByText("BillingTab")).not.toBeInTheDocument();
   });
+
+  it("shows a retryable load error instead of mounting workspace tabs when the initial member read fails", async () => {
+    navigationState.search = "tab=members";
+    shell.role = null;
+    shell.roleLoading = false;
+    shell.roleError = true;
+
+    renderWithI18n(<SettingsPage />);
+
+    expect(screen.queryByText("MembersTab")).not.toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load members.");
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(refetchRole).toHaveBeenCalledTimes(1);
+    await screen.findByRole("button", { name: "Retry" });
+  });
+
+  it("keeps TaxonomyTab mounted when the initial member read fails", () => {
+    navigationState.search = "tab=taxonomy";
+    shell.role = null;
+    shell.roleLoading = false;
+    shell.roleError = true;
+
+    renderWithI18n(<SettingsPage />);
+
+    expect(screen.getByText("TaxonomyTab")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });
 
 describe("SettingsPage information architecture", () => {
@@ -607,7 +654,7 @@ describe("SettingsPage search", () => {
   });
 });
 
-describe("SettingsPage search for the browser notifications row", () => {
+describe("SettingsPage search for platform-specific preferences", () => {
   // The row only renders on web with the Notification API, so search must
   // follow the same rule or a result opens the page and finds nothing.
   class FakeNotification {
@@ -623,6 +670,20 @@ describe("SettingsPage search for the browser notifications row", () => {
       target: { value },
     });
   }
+
+  it("links desktop searches for the new-tab target to its preference", () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    renderWithI18n(<SettingsPage />);
+    search("new tab");
+    fireEvent.click(screen.getByRole("option", { name: /New tabs open/ }));
+    expect(push).toHaveBeenCalledWith("/acme/settings?tab=preferences&section=new-tab");
+  });
+
+  it("does not offer the desktop new-tab preference on web", () => {
+    renderWithI18n(<SettingsPage />);
+    search("new tab");
+    expect(screen.queryByRole("option", { name: /New tabs open/ })).toBeNull();
+  });
 
   it("offers it on web when the Notification API exists", () => {
     vi.stubGlobal("Notification", FakeNotification);
@@ -665,5 +726,64 @@ describe("SettingsPage search for the browser notifications row", () => {
     expect(
       within(results).getByRole("option", { name: /Show system notifications/ }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage under multica_v1", () => {
+  it("unmounts the inner ListColumn and its resize handle on wide screens so only the outer sidebar handle exists", () => {
+    shell.v1Enabled = true;
+    layout.compact = false;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector("[data-slot='list-column']")).toBeNull();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("keeps the narrow-screen navigation select without mounting a resize handle on compact screens", () => {
+    shell.v1Enabled = true;
+    layout.compact = true;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(screen.getByRole("combobox", { name: "Go to settings page" })).toBeInTheDocument();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(0);
+  });
+
+  it("restores the inner ListColumn on wide screens when the user opted into classic layout under multica_v1", () => {
+    shell.v1Enabled = true;
+    layout.compact = false;
+    useV1LayoutOverrideStore.setState({ classicByUserId: { "user-1": true } });
+    const { container, unmount } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+    try {
+      expect(container.querySelector("[data-slot='list-column']")).not.toBeNull();
+      expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(1);
+    } finally {
+      unmount();
+      useV1LayoutOverrideStore.setState({ classicByUserId: {} });
+    }
+  });
+
+  it("control: keeps the inner ListColumn and its resize handle on wide screens when multica_v1 is off", () => {
+    shell.v1Enabled = false;
+    layout.compact = false;
+    const { container } = renderWithI18n(
+      <SidebarProvider>
+        <SettingsPage />
+      </SidebarProvider>,
+    );
+
+    expect(container.querySelector("[data-slot='list-column']")).not.toBeNull();
+    expect(container.querySelectorAll("[data-slot='space-panel-resize']")).toHaveLength(1);
   });
 });

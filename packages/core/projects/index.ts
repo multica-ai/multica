@@ -15,6 +15,7 @@ export {
   useArchiveProject,
   useRestoreProject,
   useSetProjectSubscription,
+  useCompactProjectChat,
   ProjectDeletionOfflineError,
 } from "./mutations";
 export { isProjectArchived, selectableProjects } from "./archive";

@@ -260,7 +260,7 @@ func seedIssueForAvatarTest(t *testing.T, workspaceID string) string {
 		t.Fatalf("seed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, id)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, id)
 	})
 	return id
 }

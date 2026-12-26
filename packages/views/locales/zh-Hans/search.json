@@ -47,7 +47,9 @@
     "copy_issue_link": "复制任务链接",
     "copy_identifier": "复制编号（{{identifier}}）",
     "fold_all_comments": "收起全部评论",
-    "unfold_all_comments": "展开全部评论"
+    "unfold_all_comments": "展开全部评论",
+    "switch_to_classic_layout": "切回旧版布局",
+    "switch_to_new_layout": "切回新版布局"
   },
   "issue": {
     "change_status": "更改状态...",
@@ -75,7 +77,7 @@
     "copy_link": "复制项目链接"
   },
   "agent": {
-    "chat": "和 {{name}} 对话",
+    "chat": "与 {{name}} 新建对话",
     "assign_issue": "把任务指派给 {{name}}...",
     "new_issue": "新建任务给 {{name}}",
     "pin_in_chat": "在对话中固定",
@@ -131,6 +133,12 @@
     "update_failed": "更新失败",
     "assigned": "已把 {{identifier}} 指派给 {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "评论未搜完，可能有任务没有列出。",
+    "no_title_matches": "标题和描述中没有匹配结果，评论未搜完。",
+    "failed": "搜索没有完成。",
+    "retry": "重试"
+  },
   "empty": {
     "no_results": "未找到结果。",
     "no_labels": "没有标签",
@@ -143,7 +151,7 @@
   },
   "best": {
     "assign": "把 {{subject}} 指派给 {{name}}",
-    "chat": "和 {{name}} 对话",
+    "chat": "与 {{name}} 新建对话",
     "new_issue_in": "在 {{name}} 下新建任务"
   },
   "types": {

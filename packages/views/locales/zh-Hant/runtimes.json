@@ -270,7 +270,9 @@
     "toast_deleted": "已刪除執行時",
     "toast_delete_failed": "刪除執行時失敗",
     "running_chip_other": "· {{count}} 個進行中",
-    "queued_chip_other": "· {{count}} 個排隊中"
+    "queued_chip_other": "· {{count}} 個排隊中",
+    "registration_error_title": "自定義執行時註冊失敗",
+    "registration_error_hint": "請確認該命令已安裝，並且在這臺機器的守護程序使用的 PATH 中，然後重新啟動守護程序。如果命令本身填寫有誤，工作區管理員可以在自定義執行時中修改。"
   },
   "detail_page": {
     "not_found_title": "未找到執行時",
