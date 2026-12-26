@@ -10,6 +10,7 @@ import { api, ApiError } from "../api";
 import { cacheIssueLabels } from "../labels/queries";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import type {
+  AgentTask,
   Issue,
   IssueAssigneeType,
   IssueStatusCategory,
@@ -36,6 +37,25 @@ export function issueTasksOptions(issueId: string, includeDescendants = false, v
     enabled: !!issueId,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
+  });
+}
+
+function selectRunHealth(rows: AgentTask[]) {
+  return new Map(rows
+    .filter((row) => row.status === "running" && !row.restricted && row.health)
+    .map((row) => [row.id, row.health]));
+}
+
+// One active-only request for the open dialog. Keep it separate from history
+// so polling never downloads completed runs or replaces the sidebar index.
+export function issueRunHealthOptions(issueId: string, includeDescendants: boolean) {
+  const key = includeDescendants ? issueKeys.subtreeTasks(issueId) : issueKeys.tasks(issueId);
+  return queryOptions({
+    queryKey: [...key, "health"],
+    queryFn: () => api.listTasksByIssue(issueId, includeDescendants, { view: "timeline", activeHealth: true }),
+    select: selectRunHealth,
+    refetchInterval: 60_000,
+    gcTime: 0,
   });
 }
 

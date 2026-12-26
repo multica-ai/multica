@@ -402,6 +402,7 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
+	Health *runHealth `json:"health,omitempty"`
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller

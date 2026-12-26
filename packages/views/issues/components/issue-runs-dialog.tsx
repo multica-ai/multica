@@ -4,8 +4,8 @@ import { useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { issueTasksOptions } from "@multica/core/issues/queries";
-import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
+import { issueRunHealthOptions, issueTasksOptions } from "@multica/core/issues/queries";
+import { AlertTriangle, ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import type { AgentTask } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
@@ -149,6 +149,11 @@ function IssueRunsDialogContent({
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeChildren, "history"),
   );
+  const health = useQuery({
+    ...issueRunHealthOptions(issueId, includeChildren),
+    enabled: tasks.some((task) => task.status === "running" && !task.restricted),
+  });
+  const byRun = health.isError ? undefined : health.data;
   // `estimateCost` reads custom rates imperatively out of the Zustand store,
   // so nothing re-renders this dialog when the user saves a new rate. Subscribe
   // to the snapshot and carry it into every memo that prices usage — same
@@ -158,10 +163,14 @@ function IssueRunsDialogContent({
   // changes or the dialog mounts rather than ticking: the bars move by
   // minutes, and a live timer already runs in the sidebar row.
   const timeline = useMemo(
-    () => buildRunTimeline(tasks, Date.now()),
+    () => buildRunTimeline(tasks.map((task) =>
+      task.status === "running" && !task.restricted && byRun?.has(task.id)
+        ? { ...task, health: byRun.get(task.id) }
+        : task,
+    ), Date.now()),
     // `pricings` re-prices on a saved custom rate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks, pricings],
+    [tasks, pricings, byRun],
   );
   // Models with no rate-table entry and no provider-reported cost: their tokens
   // are counted but their spend is not, so the totals understate reality.
@@ -907,6 +916,11 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   const label = quoted ? t(($) => $.runs_timeline.quoted, { text: trigger }) : trigger;
   const model = run.usage?.models[0];
   const detailsId = `run-details-${task.id}`;
+  const reasons = task.status === "running" && !task.restricted ? task.health?.reasons : undefined;
+  const warning = !!reasons?.length;
+  const statusTitle = warning
+    ? [t(($) => $.run_health.warning), ...reasons.map((key) => t(($) => $.run_health[key]))].join(" · ")
+    : reason ?? statusLabel;
 
   return (
     <div className={cn("border-b", expanded && "bg-accent/40")}>
@@ -955,11 +969,15 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
             <span className="text-faint-foreground">—</span>
           )}
         </span>
-        <span className={cn(COL.status, "flex items-center gap-1")} title={reason ?? statusLabel}>
+        <span className={cn(COL.status, "flex items-center gap-1")} title={statusTitle}>
           {run.active ? (
-            <span className="flex items-center gap-1 text-info">
-              <span className="size-1.5 rounded-full bg-info" />
-              {statusLabel}
+            <span className={cn("flex min-w-0 items-center gap-1", warning ? "text-warning" : "text-info")}>
+              {warning ? (
+                <AlertTriangle className="size-3.5 shrink-0" aria-label={t(($) => $.run_health.warning)} />
+              ) : (
+                <span className="size-1.5 shrink-0 rounded-full bg-info" />
+              )}
+              <span className="truncate">{statusLabel}</span>
             </span>
           ) : task.status === "failed" ? (
             <span className="flex min-w-0 items-center gap-1 text-destructive">
@@ -1053,6 +1071,63 @@ function RunDetailsDisclosure({ open, children }: { open: boolean; children: Rea
   );
 }
 
+function RunHealthDetails({ health }: { health: NonNullable<AgentTask["health"]> }) {
+  const { t } = useT("issues");
+  const locale = useLocale();
+  const date = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const stamp = (iso: string) => date.format(new Date(iso));
+  const warning = health.reasons.length > 0;
+  const metrics = [
+    [t(($) => $.run_health.event), stamp(health.last_event_at)],
+    [t(($) => $.run_health.success), health.inferred_success_at ? stamp(health.inferred_success_at) : t(($) => $.run_health.unknown)],
+    [t(($) => $.run_health.repeated, { results: health.recent_results }), health.eligible_outputs ? `${health.most_frequent} / ${health.eligible_outputs}` : "—"],
+    [t(($) => $.run_health.distinct), health.sample_outputs ? `${health.distinct_outputs} / ${health.sample_outputs}` : "—"],
+    [t(($) => $.run_health.sleeps), health.consecutive_sleeps],
+    [t(($) => $.run_health.argument_errors), health.argument_errors],
+    [t(($) => $.run_health.transport_errors), health.transport_errors],
+    [t(($) => $.run_health.push_rejections), health.push_rejections],
+  ] as const;
+
+  return (
+    <section className="col-span-full space-y-2 border-b pb-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <h4 className={cn("font-medium", warning && "text-warning")}>
+          {warning ? t(($) => $.run_health.warning) : t(($) => $.run_health.title)}
+        </h4>
+        <span className="text-micro text-muted-foreground">
+          {t(($) => health.truncated ? $.run_health.tail : $.run_health.sample, {
+            events: health.events, time: stamp(health.checked_at),
+          })}
+        </span>
+      </div>
+      {warning && (
+        <p className="font-medium">{health.reasons.map((reason) => t(($) => $.run_health[reason])).join(" · ")}</p>
+      )}
+      {health.pending_since && (
+        <div>
+          <p>
+            {health.pending_tool && <code className="mr-2">{health.pending_tool}</code>}
+            {t(($) => $.run_health.pending, {
+              calls: health.pending_calls,
+              time: stamp(health.pending_since),
+              duration: formatDuration(Math.max(0, Date.parse(health.checked_at) - Date.parse(health.pending_since)) / 1000, UNDER_A_SECOND),
+            })}
+          </p>
+          <p className="text-muted-foreground">{t(($) => $.run_health.limited)}</p>
+        </div>
+      )}
+      <dl className="grid gap-x-8 gap-y-1 tabular-nums sm:grid-cols-2">
+        {metrics.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-2">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="text-right">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason: string | null }) {
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
@@ -1076,6 +1151,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
 
   return (
     <div id={id} className="grid grid-cols-1 gap-x-8 gap-y-4 px-3 pt-2 pb-4 pl-[4.5rem] text-caption md:grid-cols-[minmax(0,1fr)_16rem]">
+      {run.task.status === "running" && !run.task.restricted && run.task.health && <RunHealthDetails health={run.task.health} />}
       {usage && breakdown ? (
         <div className="min-w-0">
           <div className="mb-2 text-micro font-medium uppercase tracking-wider text-muted-foreground">

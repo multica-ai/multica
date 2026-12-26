@@ -1807,6 +1807,27 @@
     "issue_scope": "En esta incidencia",
     "resize": "Cambiar el ancho de la vista previa"
   },
+  "run_health": {
+    "low_diversity": "Pocas salidas distintas",
+    "limited": "Solo se muestran los eventos recibidos. La falta de un resultado no confirma un bloqueo.",
+    "title": "Actividad de herramientas",
+    "warning": "Posible bloqueo",
+    "event": "Último evento",
+    "success": "Último éxito estimado",
+    "unknown": "No observado",
+    "repeated": "Salida más frecuente / válidas ({{results}} resultados)",
+    "distinct": "Distintas / válidas en la muestra",
+    "sleeps": "Pausas consecutivas",
+    "argument_errors": "Errores de argumentos",
+    "transport_errors": "Fallos de conexión",
+    "push_rejections": "Push rechazados",
+    "sleep_loop": "Pausas repetidas",
+    "repeated_output": "Salida repetida",
+    "waiting_for_result": "Sin eventos nuevos ni respuesta",
+    "pending": "Llamadas pendientes {{calls}} · Primera a las {{time}} ({{duration}})",
+    "sample": "Eventos registrados {{events}} · Revisado {{time}}",
+    "tail": "Solo los últimos {{events}} eventos · Revisado {{time}}"
+  },
   "runs_timeline": {
     "title": "Ejecuciones",
     "stat_spent": "Gastado",

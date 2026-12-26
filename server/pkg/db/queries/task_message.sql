@@ -255,3 +255,35 @@ SELECT type, COALESCE(CASE WHEN type = 'text' THEN content END, '')::text AS con
 FROM task_message
 WHERE task_id = $1 AND type IN ('text', 'tool_use', 'error')
 ORDER BY seq ASC;
+
+-- name: ListRunHealthEvents :many
+-- Only issue runs already visible to the reader. Recheck liveness, purge and
+-- the GetAgentToolDetailsReaders audience on primary before reading previews.
+-- Limit by (task_id, seq) BEFORE filtering message types or reading text: a
+-- long stream of reasoning must cost no more rows than a busy tool loop.
+SELECT t.id AS task_id, m.seq, m.created_at,
+       left(m.type, 32)::text AS type,
+       CASE WHEN octet_length(m.tool) <= 128 THEN m.tool ELSE '' END::text AS tool,
+       CASE WHEN octet_length(m.call_id) <= 512 THEN m.call_id ELSE '' END::text AS call_id,
+       CASE m.type
+            WHEN 'tool_result' THEN left(COALESCE(m.output, ''), 2048)
+            WHEN 'error' THEN left(COALESCE(m.content, ''), 2048)
+            ELSE ''
+       END::text AS preview
+FROM agent_task_queue t
+JOIN agent a ON a.id = t.agent_id
+JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
+CROSS JOIN LATERAL (
+    SELECT msg.seq, msg.created_at, msg.type, msg.tool, msg.call_id, msg.output, msg.content
+    FROM task_message msg WHERE msg.task_id = t.id
+    ORDER BY msg.seq DESC
+    LIMIT sqlc.arg(event_limit)::int
+) m
+WHERE t.id = ANY(sqlc.arg(task_ids)::uuid[])
+  AND a.workspace_id = sqlc.arg(workspace_id)
+  AND t.status = 'running' AND t.transcript_purged_at IS NULL
+  AND t.chat_session_id IS NULL AND t.doc_id IS NULL
+  AND (a.tool_details_visibility = 'everyone'
+       OR a.owner_id = sqlc.narg(reader_id)::uuid
+       OR EXISTS (SELECT 1 FROM member admin WHERE admin.workspace_id = a.workspace_id
+                  AND admin.user_id = sqlc.narg(reader_id)::uuid AND admin.role IN ('owner', 'admin')));

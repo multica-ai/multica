@@ -1131,6 +1131,27 @@
     "more_runs_other": "{{count}}개 더 보기",
     "queued_count_other": "{{count}}개 대기 중"
   },
+  "run_health": {
+    "low_diversity": "서로 다른 출력 비율이 낮음",
+    "limited": "보고된 이벤트만 표시됩니다. 결과가 없어도 도구가 멈췄다고 단정할 수 없습니다.",
+    "title": "도구 활동",
+    "warning": "실행 정체 가능성",
+    "event": "최근 이벤트",
+    "success": "최근 성공 시각(추정)",
+    "unknown": "관측되지 않음",
+    "repeated": "최다 반복 횟수 / 유효 출력(결과 {{results}}개)",
+    "distinct": "서로 다른 출력 / 표본 내 유효 출력",
+    "sleeps": "연속 대기 횟수",
+    "argument_errors": "인수 분석 오류",
+    "transport_errors": "전송 실패",
+    "push_rejections": "푸시 거부",
+    "sleep_loop": "대기 도구 반복 호출",
+    "repeated_output": "출력 반복",
+    "waiting_for_result": "새 이벤트 및 도구 결과 없음",
+    "pending": "결과 대기 {{calls}}건 · 가장 이른 시작 {{time}}({{duration}})",
+    "sample": "기록된 이벤트 {{events}}개 · 확인 {{time}}",
+    "tail": "최근 이벤트 {{events}}개만 집계 · 확인 {{time}}"
+  },
   "runs_timeline": {
     "title": "실행 기록",
     "stat_spent": "비용",

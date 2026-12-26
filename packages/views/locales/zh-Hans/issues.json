@@ -1131,6 +1131,27 @@
     "more_runs_other": "显示其余 {{count}} 次运行",
     "queued_count_other": "{{count}} 个排队中"
   },
+  "run_health": {
+    "low_diversity": "不同输出占比较低",
+    "limited": "这里只显示已上报的事件。未收到结果，无法确定工具是否卡住。",
+    "title": "工具活动",
+    "warning": "运行可能停滞",
+    "event": "最近事件",
+    "success": "最近成功时间（估计）",
+    "unknown": "未观测到",
+    "repeated": "最高重复次数 / 有效输出（共 {{results}} 条结果）",
+    "distinct": "样本内不同输出 / 有效输出",
+    "sleeps": "连续休眠次数",
+    "argument_errors": "参数解析错误",
+    "transport_errors": "传输失败",
+    "push_rejections": "推送被拒",
+    "sleep_loop": "连续调用休眠工具",
+    "repeated_output": "输出重复",
+    "waiting_for_result": "未收到新事件或工具结果",
+    "pending": "有 {{calls}} 次调用尚未观测到结果，最早于 {{time}} 开始（{{duration}}）",
+    "sample": "已记录 {{events}} 条事件 · 检查于 {{time}}",
+    "tail": "仅统计最近 {{events}} 条事件 · 检查于 {{time}}"
+  },
   "runs_timeline": {
     "title": "运行记录",
     "stat_spent": "已花费",

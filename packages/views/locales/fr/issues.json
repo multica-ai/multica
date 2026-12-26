@@ -1187,6 +1187,27 @@
     "queued_count_one": "{{count}} en attente",
     "queued_count_other": "{{count}} en attente"
   },
+  "run_health": {
+    "low_diversity": "Peu de sorties distinctes",
+    "limited": "Seuls les événements reçus sont visibles. Un résultat manquant ne prouve pas que l’outil est bloqué.",
+    "title": "Activité des outils",
+    "warning": "Blocage possible",
+    "event": "Dernier événement",
+    "success": "Dernier succès estimé",
+    "unknown": "Non observé",
+    "repeated": "Sortie majoritaire / valides ({{results}} résultats)",
+    "distinct": "Distinctes / valides dans l’échantillon",
+    "sleeps": "Pauses consécutives",
+    "argument_errors": "Erreurs d’arguments",
+    "transport_errors": "Échecs de connexion",
+    "push_rejections": "Push refusés",
+    "sleep_loop": "Pauses répétées",
+    "repeated_output": "Sortie répétée",
+    "waiting_for_result": "Aucun nouvel événement ni résultat",
+    "pending": "Appels sans réponse {{calls}} · Premier à {{time}} ({{duration}})",
+    "sample": "Événements enregistrés {{events}} · Vérifié le {{time}}",
+    "tail": "Derniers événements uniquement ({{events}}) · Vérifié le {{time}}"
+  },
   "runs_timeline": {
     "title": "Exécutions",
     "stat_spent": "Dépensé",

@@ -1187,6 +1187,27 @@
     "queued_count_one": "{{count}} na fila",
     "queued_count_other": "{{count}} na fila"
   },
+  "run_health": {
+    "low_diversity": "Poucas saídas distintas",
+    "limited": "Apenas eventos recebidos aparecem aqui. A falta de um resultado não confirma que a ferramenta travou.",
+    "title": "Atividade das ferramentas",
+    "warning": "Possível travamento",
+    "event": "Último evento",
+    "success": "Último sucesso estimado",
+    "unknown": "Não observado",
+    "repeated": "Saída mais frequente / válidas ({{results}} resultados)",
+    "distinct": "Distintas / válidas na amostra",
+    "sleeps": "Pausas consecutivas",
+    "argument_errors": "Erros de argumentos",
+    "transport_errors": "Falhas de conexão",
+    "push_rejections": "Pushes rejeitados",
+    "sleep_loop": "Pausas repetidas",
+    "repeated_output": "Saída repetida",
+    "waiting_for_result": "Sem novos eventos ou resultado",
+    "pending": "Chamadas pendentes {{calls}} · Primeira às {{time}} ({{duration}})",
+    "sample": "Eventos registrados {{events}} · Verificado em {{time}}",
+    "tail": "Apenas os últimos {{events}} eventos · Verificado em {{time}}"
+  },
   "runs_timeline": {
     "title": "Execuções",
     "stat_spent": "Gasto",

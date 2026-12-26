@@ -1131,6 +1131,27 @@
     "more_runs_other": "顯示其餘 {{count}} 次執行",
     "queued_count_other": "{{count}} 個排隊中"
   },
+  "run_health": {
+    "low_diversity": "不同輸出占比偏低",
+    "limited": "這裡只顯示已回報的事件。未收到結果，無法確定工具是否卡住。",
+    "title": "工具活動",
+    "warning": "執行可能停滯",
+    "event": "最近事件",
+    "success": "最近成功時間（估計）",
+    "unknown": "未觀測到",
+    "repeated": "最高重複次數 / 有效輸出（共 {{results}} 筆結果）",
+    "distinct": "樣本中不同輸出 / 有效輸出",
+    "sleeps": "連續休眠次數",
+    "argument_errors": "參數解析錯誤",
+    "transport_errors": "傳輸失敗",
+    "push_rejections": "推送遭拒",
+    "sleep_loop": "連續呼叫休眠工具",
+    "repeated_output": "輸出重複",
+    "waiting_for_result": "未收到新事件或工具結果",
+    "pending": "有 {{calls}} 次呼叫未傳回，最早於 {{time}} 開始（{{duration}}）",
+    "sample": "已記錄 {{events}} 筆事件 · 檢查於 {{time}}",
+    "tail": "僅統計最近 {{events}} 筆事件 · 檢查於 {{time}}"
+  },
   "runs_timeline": {
     "title": "執行記錄",
     "stat_spent": "已花費",
