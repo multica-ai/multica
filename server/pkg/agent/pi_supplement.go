@@ -21,6 +21,7 @@ import (
 // dequeues steering by exact message text, so the same match is used here.
 type piSupplementSession struct {
 	stdin    io.WriteCloser
+	ompMode  chan struct{} // non-nil only for OMP, acknowledged before the prompt
 	writeMu  sync.Mutex
 	sendMu   sync.Mutex
 	mu       sync.Mutex
@@ -154,13 +155,39 @@ func (s *piSupplementSession) write(ctx context.Context, command any) error {
 	return json.NewEncoder(s.stdin).Encode(command)
 }
 
+func (s *piSupplementSession) start(ctx context.Context, prompt string, timeout time.Duration) error {
+	if s.ompMode != nil {
+		// OMP defaults to immediate interruption. This RPC changes only this
+		// session and must succeed before any task input can be dispatched.
+		if timeout <= 0 {
+			timeout = 30 * time.Second
+		}
+		setup, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		if err := s.write(setup, map[string]string{"id": "wait-mode", "type": "set_interrupt_mode", "mode": "wait"}); err != nil {
+			return err
+		}
+		select {
+		case <-s.ompMode:
+		case <-s.done:
+			return fmt.Errorf("omp exited before confirming wait mode")
+		case <-setup.Done():
+			return fmt.Errorf("omp wait mode: %w", setup.Err())
+		}
+	}
+	return s.write(ctx, map[string]string{"id": "initial-prompt", "type": "prompt", "message": prompt})
+}
+
 func (s *piSupplementSession) send(ctx context.Context, text string) error {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 	s.mu.Lock()
 	if !s.active || s.stopped {
 		s.mu.Unlock()
-		return fmt.Errorf("pi turn is no longer active")
+		if s.ompMode == nil {
+			return fmt.Errorf("pi turn is no longer active")
+		}
+		return ErrSupplementTurnEnded
 	}
 	s.next++
 	p := &piSupplementPending{id: fmt.Sprintf("steer-%d", s.next), text: text, result: make(chan error, 1), ack: make(chan struct{}, 1)}
@@ -185,7 +212,10 @@ func (s *piSupplementSession) send(ctx context.Context, text string) error {
 			ackTimer.Stop()
 			ack = nil
 		case <-ackTimer.C:
-			return fmt.Errorf("pi steer acknowledgement timed out")
+			if s.ompMode == nil {
+				return fmt.Errorf("pi steer acknowledgement timed out")
+			}
+			return fmt.Errorf("steer acknowledgement: %w", context.DeadlineExceeded)
 		case err := <-p.result:
 			return err
 		case <-ctx.Done():
@@ -196,7 +226,10 @@ func (s *piSupplementSession) send(ctx context.Context, text string) error {
 				return err
 			default:
 			}
-			return fmt.Errorf("pi run ended before steering was consumed")
+			if s.ompMode == nil {
+				return fmt.Errorf("pi run ended before steering was consumed")
+			}
+			return ErrSupplementTurnEnded
 		}
 	}
 }
@@ -204,18 +237,22 @@ func (s *piSupplementSession) send(ctx context.Context, text string) error {
 // observe runs only on the stdout reader and never waits for stdin writes.
 func (s *piSupplementSession) observe(raw []byte) error {
 	var event struct {
-		Type    string `json:"type"`
-		ID      string `json:"id"`
-		Command string `json:"command"`
-		Success bool   `json:"success"`
-		Error   string `json:"error"`
-		Data    struct {
-			Disposition string `json:"disposition"`
+		Type           string          `json:"type"`
+		ID             string          `json:"id"`
+		Command        string          `json:"command"`
+		Success        bool            `json:"success"`
+		Error          json.RawMessage `json:"error"`
+		SessionSettled bool            `json:"sessionSettled"`
+		Yielded        *bool           `json:"yielded"`
+		Data           struct {
+			Disposition  string `json:"disposition"`
+			AgentInvoked *bool  `json:"agentInvoked"`
 		} `json:"data"`
 		Steering []string `json:"steering"`
 		Message  struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
+			Role     string          `json:"role"`
+			Steering bool            `json:"steering"`
+			Content  json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
 	if json.Unmarshal(raw, &event) != nil {
@@ -223,26 +260,50 @@ func (s *piSupplementSession) observe(raw []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if event.Type == "agent_end" {
+	omp := s.ompMode != nil
+	switch event.Type {
+	case "agent_start":
+		s.active = !s.stopped && !s.settled
+	case "agent_end":
 		s.active = false
-	}
-	if event.Type == "agent_settled" {
-		s.settled = true
-		s.active = false
-	}
-	if event.Type == "response" && event.ID == "initial-prompt" && event.Command == "prompt" && event.Success && event.Data.Disposition == "handled" && !s.active {
-		s.settled = true
-	}
-	if event.Type == "agent_start" && !s.stopped {
-		s.active = true
-	}
-	if event.Type == "response" && event.ID == "initial-prompt" && event.Command == "prompt" && !event.Success {
-		return fmt.Errorf("pi prompt rejected: %s", event.Error)
+		// A final yield closes this turn even if background work will start
+		// another one. A later user message cannot prove consumption here.
+		if omp && s.pending != nil && (event.Yielded == nil || *event.Yielded) {
+			s.pending.resolve(ErrSupplementTurnEnded)
+		}
+	case "session_settled", "agent_settled":
+		if (omp && event.Type == "session_settled") || (!omp && event.Type == "agent_settled") {
+			s.settled, s.active = true, false
+		}
+	case "prompt_result":
+		// A local OMP command may finish without ever opening a session.
+		if omp && event.ID == "initial-prompt" && event.SessionSettled {
+			s.settled, s.active = true, false
+		}
+	case "response":
+		if omp && event.ID == "wait-mode" && event.Command == "set_interrupt_mode" {
+			if !event.Success {
+				return fmt.Errorf("omp wait mode rejected: %s", decodePiString(event.Error))
+			}
+			select {
+			case s.ompMode <- struct{}{}:
+			default:
+			}
+		}
+		if event.ID == "initial-prompt" && event.Command == "prompt" {
+			if !event.Success {
+				return fmt.Errorf("prompt rejected: %s", decodePiString(event.Error))
+			}
+			if !s.active && ((!omp && event.Data.Disposition == "handled") ||
+				(omp && event.Data.AgentInvoked != nil && !*event.Data.AgentInvoked)) {
+				s.settled = true
+			}
+		}
 	}
 	// Track the queue even without a pending steer so additions are diffed
 	// against Pi's real state, including extension-injected steering.
 	var queued []string
-	if event.Type == "queue_update" {
+	if !omp && event.Type == "queue_update" {
 		queued = piQueueAdditions(s.steering, event.Steering)
 		s.steering = slices.Clone(event.Steering)
 	}
@@ -257,14 +318,16 @@ func (s *piSupplementSession) observe(raw []byte) error {
 		}
 	case event.Type == "response" && event.ID == p.id && event.Command == "steer":
 		if !event.Success {
-			p.resolve(fmt.Errorf("pi steer rejected: %s", event.Error))
+			p.resolve(fmt.Errorf("steer rejected: %s", decodePiString(event.Error)))
 			return nil
 		}
-		switch event.Data.Disposition {
-		case "handled":
+		// OMP returns a bare success, even for input swallowed by an
+		// extension. Require both that ACK and the exact user message.
+		switch {
+		case !omp && event.Data.Disposition == "handled":
 			// An input handler consumed the steer; nothing was queued.
 			p.resolve(nil)
-		case "queued":
+		case omp || event.Data.Disposition == "queued":
 			p.replied = true
 			p.target = p.queuedText()
 			select {
@@ -278,15 +341,20 @@ func (s *piSupplementSession) observe(raw []byte) error {
 			p.resolve(fmt.Errorf("pi steer returned an invalid disposition"))
 		}
 	case event.Type == "message_start" && event.Message.Role == "user":
+		// OMP marks consumed steers. A normal user prompt with the same
+		// text (including the initial prompt) isn't a delivery receipt.
+		if omp && !event.Message.Steering {
+			return nil
+		}
 		// Only the queued text proves delivery. Other user messages, such as
 		// the initial prompt or extension-injected input, are not receipts.
 		// Before the reply, only an unchanged copy is conclusive: the latest
 		// queued entry may still be an extension's, with this steer to follow.
 		text := piUserMessageText(event.Message.Content)
 		switch {
-		case p.replied && text == p.target, !p.replied && text == p.text:
+		case p.replied && text == p.target, !omp && !p.replied && text == p.text:
 			p.resolve(nil)
-		case !p.replied:
+		case !p.replied && (!omp || text == p.text):
 			p.started = append(p.started, text)
 		}
 	}

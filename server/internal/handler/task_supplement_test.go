@@ -193,7 +193,8 @@ func TestTaskSupplementNegotiationFailsClosed(t *testing.T) {
 		{name: "claude old daemon", provider: "claude", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "old daemon", provider: "codex", daemonAdvertises: false, wantCapabilityRow: false},
 		{name: "unsupported runtime", provider: "kimi", daemonAdvertises: true, wantCapabilityRow: false},
-		{name: "omp is not pi", provider: "omp", daemonAdvertises: true, wantCapabilityRow: false},
+		{name: "omp negotiated", provider: "omp", daemonAdvertises: true, wantCapabilityRow: true},
+		{name: "omp old daemon", provider: "omp", daemonAdvertises: false, wantCapabilityRow: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newSupplementFixture(t, tc.provider, "dispatched", false)
@@ -223,7 +224,7 @@ func TestTaskSupplementCapabilityDoesNotBreakNonIssueStarts(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode", "opencode"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "omp", "antigravity", "hermes", "mcode", "opencode"} {
 		t.Run(provider, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "supplement-no-issue", testutil.Cols{"provider": provider})
 			agentID := dbfx.Agent(t, "Supplement no issue", runtimeID)
@@ -240,11 +241,18 @@ func TestTaskSupplementCapabilityDoesNotBreakNonIssueStarts(t *testing.T) {
 }
 
 func TestPiTaskSupplementLifecycle(t *testing.T) {
-	f := newSupplementFixture(t, "pi", "dispatched", false)
+	for _, provider := range []string{"pi", "omp"} {
+		t.Run(provider, func(t *testing.T) { testPiTaskSupplementLifecycle(t, provider) })
+	}
+}
+
+func testPiTaskSupplementLifecycle(t *testing.T, provider string) {
+	t.Helper()
+	f := newSupplementFixture(t, provider, "dispatched", false)
 	generation := time.Now().UTC().Truncate(time.Microsecond)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET dispatched_at = $2 WHERE id = $1`, f.taskID, generation)
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
-		agentMention("Pi", f.agentID)+" original objective")
+		agentMention(provider, f.agentID)+" original objective")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
 	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
@@ -256,7 +264,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 		}), "taskId", f.taskID)
 		testutil.Call(t, testHandler.StartTask, req).Want(http.StatusOK).JSON(&started)
 		if started.ID != f.taskID || started.SupplementCapability != protocol.DaemonCapabilityTaskSupplementV1 {
-			t.Fatalf("start/replay did not negotiate Pi: %+v", started)
+			t.Fatalf("start/replay did not negotiate steering: %+v", started)
 		}
 	}
 
@@ -264,14 +272,20 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 	testutil.Call(t, testHandler.ListTasksByIssue, withURLParam(
 		newRequest(http.MethodGet, "/tasks", nil), "id", f.issueID)).Want(http.StatusOK).JSON(&runs)
 	if len(runs) != 1 || runs[0].ID != f.taskID || !runs[0].CanSupplement {
-		t.Fatalf("composer cannot offer the Pi run: %+v", runs)
+		t.Fatalf("composer cannot offer the run: %+v", runs)
 	}
 
 	var bound, submitted CommentResponse
-	postSteeredComment(t, f.issueID, f.triggerID, "Steer this Pi run.", f.taskID).
+	postSteeredComment(t, f.issueID, f.triggerID, "Steer this run.", f.taskID).
 		Want(http.StatusCreated).JSON(&bound)
 	supplementRequest(t, f, "0199a4e8-22ce-7b01-bba5-888888888888", "Also keep the original objective.").
 		Want(http.StatusCreated).JSON(&submitted)
+	var replay CommentResponse
+	supplementRequest(t, f, "0199a4e8-22ce-7b01-bba5-888888888888", "Also keep the original objective.").
+		Want(http.StatusOK).JSON(&replay)
+	if replay.ID != submitted.ID {
+		t.Fatalf("submission replay created another comment: %s vs %s", replay.ID, submitted.ID)
+	}
 	for _, comment := range []CommentResponse{bound, submitted} {
 		if comment.SupplementTaskID != f.taskID || comment.SupplementStatus != "pending" {
 			t.Fatalf("message did not bind to the original run: %+v", comment)
@@ -302,7 +316,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 }
 
 func TestTaskSupplementCompletionDoesNotReplayBoundComments(t *testing.T) {
-	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "antigravity", "hermes", "mcode", "opencode"} {
+	for _, provider := range []string{"codex", "claude", "grok", "cursor", "kiro", "pi", "omp", "antigravity", "hermes", "mcode", "opencode"} {
 		for _, status := range []string{"pending", "delivering", "delivered", "failed"} {
 			for _, ordinary := range []string{"none", "unhandled", "queued"} {
 				t.Run(provider+"/"+status+"/"+ordinary, func(t *testing.T) {

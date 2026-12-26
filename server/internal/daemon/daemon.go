@@ -10620,6 +10620,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	supplementSupported := agent.SupportsTaskSupplement(provider, resolvedVersion) && (task.IssueID != "" || task.ChatSessionID != "")
 	if supplementSupported {
 		switch provider {
+		case "omp":
+			// Only the built-in OMP CLI has the verified issue steering protocol.
+			supplementSupported = !usesCustomProfileCommand && task.IssueID != ""
 		case "hermes":
 			// The version floor describes Hermes Agent. Other CLIs speaking
 			// the Hermes protocol family, such as jcode, have no `/steer`.
@@ -10661,6 +10664,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		stopPrepareLease()
 		return TaskResult{}, fmt.Errorf("start task failed: %w", err)
 	}
+	started.SupplementNegotiated = supplementSupported && started.SupplementNegotiated
 	if started.SupplementNegotiated {
 		// Register before provider launch so a hint cannot arrive in the gap
 		// between the committed server transition and turn/started. The row is

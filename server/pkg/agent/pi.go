@@ -384,7 +384,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		return nil, fmt.Errorf("%s process cleanup unavailable before start: %w", label, err)
 	}
 
-	rpcMode := label == "pi" && opts.EnableTaskSupplement
+	// Use the same decision for argv, stdin framing and the live session.
+	rpcMode := opts.EnableTaskSupplement && (label == "pi" ||
+		(label == "omp" && b.cfg.BuiltinRuntime && SupportsTaskSupplement(label, b.cfg.CLIVersion)))
+	opts.EnableTaskSupplement = rpcMode
 	timeout := opts.Timeout
 
 	// The persisted JSONL path is our opaque session identifier. OMP's
@@ -525,6 +528,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	var supplements *piSupplementSession
 	if rpcMode {
 		supplements = newPiSupplementSession(stdin)
+		if label == "omp" {
+			supplements.ompMode = make(chan struct{}, 1)
+		}
 	}
 	var closeStdinOnce sync.Once
 	closeStdin := func() { closeStdinOnce.Do(func() { _ = stdin.Close() }) }
@@ -585,13 +591,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 
 	// Write concurrently with stdout consumption. A large prompt can fill the
 	// stdin pipe while the child fills stdout; serialising those operations can
-	// deadlock both processes. RPC keeps stdin open until agent_settled; print
+	// deadlock both processes. RPC keeps stdin open until settlement; print
 	// mode closes it to signal the end of the initial prompt.
 	writeErrCh := make(chan error, 1)
 	go func() {
 		var err error
 		if rpcMode {
-			err = supplements.write(processCtx, map[string]string{"id": "initial-prompt", "type": "prompt", "message": prompt})
+			err = supplements.start(processCtx, prompt, opts.HandshakeTimeout)
 		} else {
 			_, err = io.WriteString(stdin, prompt)
 			closeStdin()
@@ -682,8 +688,17 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			cleanup.observe(evt.Type)
 
 			switch evt.Type {
+			case "prompt_result":
+				if rpcMode && label == "omp" && evt.ID == "initial-prompt" && finalStatus == "completed" {
+					switch evt.Status {
+					case "aborted":
+						finalStatus, finalError = "aborted", "omp execution aborted"
+					case "error":
+						finalStatus, finalError = "failed", "omp prompt failed: "+decodePiString(evt.Error)
+					}
+				}
 			case "agent_settled":
-				if rpcMode && evt.Aborted && finalStatus == "completed" {
+				if rpcMode && label == "pi" && evt.Aborted && finalStatus == "completed" {
 					finalStatus = "aborted"
 					finalError = "pi execution aborted"
 				}
@@ -826,6 +841,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
 			finalStatus = "failed"
 			finalError = "pi RPC exited before agent_settled"
+			if label == "omp" {
+				finalError = "omp RPC exited before session_settled"
+			}
 		}
 		if errors.Is(scanErr, os.ErrDeadlineExceeded) {
 			select {
@@ -917,6 +935,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			if lastTurnError != "" {
 				finalError = lastTurnError + "; " + finalError
 			}
+		} else if rpcMode && label == "omp" && writeErr != nil && finalStatus == "completed" {
+			authoritativeTerminal = true
+			finalStatus, finalError = "failed", fmt.Sprintf("omp RPC startup failed: %v", writeErr)
 		} else if waitErr != nil && finalStatus == "completed" {
 			authoritativeTerminal = true
 			finalStatus = "failed"
@@ -1088,6 +1109,11 @@ func (w *piStderrWatcher) resumeRefused() bool {
 type piStreamEvent struct {
 	Type    string `json:"type"`
 	Aborted bool   `json:"aborted,omitempty"`
+
+	// OMP prompt_result
+	ID     string          `json:"id,omitempty"`
+	Status string          `json:"status,omitempty"`
+	Error  json.RawMessage `json:"error,omitempty"`
 
 	// message_update
 	AssistantMessageEvent *piAssistantMessageEvent `json:"assistantMessageEvent,omitempty"`
