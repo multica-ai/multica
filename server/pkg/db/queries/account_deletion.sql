@@ -192,6 +192,9 @@ unread AS (
 notification_prefs AS (
     DELETE FROM notification_preference AS n WHERE n.user_id = $1
 ),
+runtime_prefs AS (
+    DELETE FROM user_runtime_preference AS urp WHERE urp.user_id = $1
+),
 search_access AS (
     DELETE FROM member_search_access AS msa WHERE msa.user_id = $1
 ),

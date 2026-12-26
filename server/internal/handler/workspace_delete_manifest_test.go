@@ -25,6 +25,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_builder_draft":                workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
+	"agent_user_runtime_config":          workspaceDelete,
 	"data_encryption_key":                workspaceDeleteKeep, // Global data keys, not workspace-owned.
 	"agent_skill":                        workspaceDelete,
 	"agent_task_queue":                   workspaceDelete,
@@ -134,6 +135,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mcp_call_log":                       workspaceDelete,
 	"storage_cleanup_preview":            workspaceDelete,
 	"storage_cleanup_preview_attachment": workspaceDelete,
+	"recent_agent_selection":             workspaceDelete,
 	"workspace_mcp_server":               workspaceDelete,
 	"workspace_object_purge":             workspaceDeleteSettle, // Durable purge intent for the deleted workspace's stored objects.
 	"notification_preference":            workspaceDelete,
@@ -185,6 +187,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"task_usage_hourly_dirty":            workspaceDelete,
 	"task_usage_hourly_rollup_state":     workspaceDeleteKeep,
 	"user":                               workspaceDeleteKeep,
+	"user_runtime_preference":            workspaceDelete,
 	"user_composio_connection":           workspaceDelete, // personal accounts made in the workspace; older rows have no workspace and stay
 	"vcs_commit_status":                  workspaceDelete,
 	"vcs_connection":                     workspaceDelete,

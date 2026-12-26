@@ -25,10 +25,12 @@ WITH admission_agent AS MATERIALIZED (
 )
 INSERT INTO comment_delivery_obligation (
     workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
-    actor_type, actor_id, originator_user_id, authoring_task_id
+    actor_type, actor_id, originator_user_id, authoring_task_id,
+    runtime_requester_user_id, runtime_source_task_id
 )
 SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
-       @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid
+       @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid,
+       sqlc.narg(runtime_requester_user_id)::uuid, sqlc.narg(runtime_source_task_id)::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
 ON CONFLICT (comment_id, agent_id) DO UPDATE
@@ -60,6 +62,16 @@ SET comment_revision = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
         THEN EXCLUDED.authoring_task_id ELSE comment_delivery_obligation.authoring_task_id
+    END,
+    runtime_requester_user_id = CASE
+        WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
+             AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
+        THEN EXCLUDED.runtime_requester_user_id ELSE comment_delivery_obligation.runtime_requester_user_id
+    END,
+    runtime_source_task_id = CASE
+        WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
+             AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
+        THEN EXCLUDED.runtime_source_task_id ELSE comment_delivery_obligation.runtime_source_task_id
     END,
     input_updated_at = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
@@ -238,7 +250,7 @@ WHERE id = @agent_id AND workspace_id = @workspace_id AND kind = 'user'
 FOR KEY SHARE;
 
 -- name: LockCommentDeliveryOwners :one
-SELECT lock_task_owner_rows(@agent_id::uuid, @issue_id::uuid, @runtime_id::uuid)::boolean AS locked;
+SELECT lock_task_owner_rows(@agent_id::uuid, @issue_id::uuid, sqlc.narg(runtime_id)::uuid)::boolean AS locked;
 
 -- name: LockCommentDeliverySource :one
 SELECT * FROM comment

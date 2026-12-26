@@ -688,11 +688,22 @@ func TestAccountDeletionRemovesPersonalDataFromWorkspacesLeftEarlier(t *testing.
 	dbfx.Insert(t, "pinned_item", testutil.Cols{
 		"workspace_id": ws, "user_id": userID, "item_type": "issue", "item_id": issue, "position": 1,
 	})
+	otherUser := dbfx.User(t, "Other", "account-kept-pref-"+uuid.NewString()+"@example.test")
+	for _, uid := range []string{userID, otherUser} {
+		dbfx.Exec(t, `INSERT INTO user_runtime_preference (workspace_id, user_id, model) VALUES ($1, $2, 'pref-model')`, ws, uid)
+	}
+	dbfx.Cleanup(t, `DELETE FROM user_runtime_preference WHERE workspace_id = $1`, ws)
 	deletion := commitTestDeletion(t, userID, accountDeletionReport{})
 
 	testHandler.RunAccountDeletionCleanup(ctx, deletion.ID)
 	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("pins left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_runtime_preference WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("user_runtime_preference left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_runtime_preference WHERE user_id = $1`, otherUser); n != 1 {
+		t.Fatalf("other user's preference affected: count = %d", n)
 	}
 }
 

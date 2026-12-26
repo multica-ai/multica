@@ -29,7 +29,7 @@ SET next_attempt_at = now() + interval '30 seconds',
     lease_until = now() + interval '30 seconds'
 FROM due
 WHERE o.workspace_id = due.workspace_id AND o.comment_id = due.comment_id AND o.agent_id = due.agent_id
-RETURNING o.workspace_id, o.issue_id, o.comment_id, o.agent_id, o.comment_revision, o.comment_content, o.input_updated_at, o.actor_type, o.actor_id, o.originator_user_id, o.authoring_task_id, o.created_at, o.next_attempt_at, o.lease_until
+RETURNING o.workspace_id, o.issue_id, o.comment_id, o.agent_id, o.comment_revision, o.comment_content, o.input_updated_at, o.actor_type, o.actor_id, o.originator_user_id, o.authoring_task_id, o.created_at, o.next_attempt_at, o.lease_until, o.runtime_requester_user_id, o.runtime_source_task_id
 `
 
 // Retry backoff is independent of active ownership. Completed attempts release
@@ -63,6 +63,8 @@ func (q *Queries) ClaimCommentDeliveryObligations(ctx context.Context, batchSize
 			&i.CreatedAt,
 			&i.NextAttemptAt,
 			&i.LeaseUntil,
+			&i.RuntimeRequesterUserID,
+			&i.RuntimeSourceTaskID,
 		); err != nil {
 			return nil, err
 		}
@@ -225,7 +227,7 @@ func (q *Queries) DeleteCommentDeliveryObligationsForIssue(ctx context.Context, 
 }
 
 const getCommentDeliveryObligation = `-- name: GetCommentDeliveryObligation :one
-SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until FROM comment_delivery_obligation
+SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, runtime_requester_user_id, runtime_source_task_id FROM comment_delivery_obligation
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
 `
 
@@ -253,12 +255,14 @@ func (q *Queries) GetCommentDeliveryObligation(ctx context.Context, arg GetComme
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.RuntimeRequesterUserID,
+		&i.RuntimeSourceTaskID,
 	)
 	return i, err
 }
 
 const lockAgentForCommentDelivery = `-- name: LockAgentForCommentDelivery :one
-SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility, share_runtime, recommended_cli FROM agent
 WHERE id = $1 AND workspace_id = $2 AND kind = 'user'
 FOR KEY SHARE
 `
@@ -306,12 +310,14 @@ func (q *Queries) LockAgentForCommentDelivery(ctx context.Context, arg LockAgent
 		&i.CustomArgsSealed,
 		&i.McpConfigSealed,
 		&i.ToolDetailsVisibility,
+		&i.ShareRuntime,
+		&i.RecommendedCli,
 	)
 	return i, err
 }
 
 const lockClaimedCommentDeliveryObligation = `-- name: LockClaimedCommentDeliveryObligation :one
-SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until FROM comment_delivery_obligation
+SELECT workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, runtime_requester_user_id, runtime_source_task_id FROM comment_delivery_obligation
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
   AND comment_revision = $4 AND lease_until = $5
   AND lease_until > clock_timestamp()
@@ -350,6 +356,8 @@ func (q *Queries) LockClaimedCommentDeliveryObligation(ctx context.Context, arg 
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.RuntimeRequesterUserID,
+		&i.RuntimeSourceTaskID,
 	)
 	return i, err
 }
@@ -463,7 +471,7 @@ SET lease_until = now() + interval '30 seconds',
     next_attempt_at = now() + interval '30 seconds'
 WHERE workspace_id = $1 AND comment_id = $2 AND agent_id = $3
   AND comment_revision = $4 AND lease_until <= now()
-RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until
+RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, runtime_requester_user_id, runtime_source_task_id
 `
 
 type TryClaimCommentDeliveryObligationParams struct {
@@ -498,6 +506,8 @@ func (q *Queries) TryClaimCommentDeliveryObligation(ctx context.Context, arg Try
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.RuntimeRequesterUserID,
+		&i.RuntimeSourceTaskID,
 	)
 	return i, err
 }
@@ -505,13 +515,13 @@ func (q *Queries) TryClaimCommentDeliveryObligation(ctx context.Context, arg Try
 const upsertCommentDeliveryObligation = `-- name: UpsertCommentDeliveryObligation :one
 WITH admission_agent AS MATERIALIZED (
     SELECT a.id, a.workspace_id FROM agent a
-    WHERE a.id = $5 AND a.workspace_id = $6
+    WHERE a.id = $7 AND a.workspace_id = $8
     FOR KEY SHARE OF a
 ), admission_owners AS MATERIALIZED (
     SELECT a.id, a.workspace_id,
            lock_task_owner_rows(a.id, (
                SELECT c.issue_id FROM comment c
-               WHERE c.id = $7 AND c.workspace_id = a.workspace_id
+               WHERE c.id = $9 AND c.workspace_id = a.workspace_id
            ), NULL)::boolean AS locked
     FROM admission_agent a
 ), admission_source AS MATERIALIZED (
@@ -520,17 +530,19 @@ WITH admission_agent AS MATERIALIZED (
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions FROM comment c
     JOIN admission_owners a ON a.workspace_id = c.workspace_id AND a.locked
     JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
-    WHERE c.id = $7
-      AND c.revision = $8 AND c.content = $9
+    WHERE c.id = $9
+      AND c.revision = $10 AND c.content = $11
       AND c.deleted_at IS NULL
     FOR SHARE OF c
 )
 INSERT INTO comment_delivery_obligation (
     workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
-    actor_type, actor_id, originator_user_id, authoring_task_id
+    actor_type, actor_id, originator_user_id, authoring_task_id,
+    runtime_requester_user_id, runtime_source_task_id
 )
 SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
-       $1, $2::uuid, $3::uuid, $4::uuid
+       $1, $2::uuid, $3::uuid, $4::uuid,
+       $5::uuid, $6::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
 ON CONFLICT (comment_id, agent_id) DO UPDATE
@@ -563,6 +575,16 @@ SET comment_revision = CASE
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
         THEN EXCLUDED.authoring_task_id ELSE comment_delivery_obligation.authoring_task_id
     END,
+    runtime_requester_user_id = CASE
+        WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
+             AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
+        THEN EXCLUDED.runtime_requester_user_id ELSE comment_delivery_obligation.runtime_requester_user_id
+    END,
+    runtime_source_task_id = CASE
+        WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
+             AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
+        THEN EXCLUDED.runtime_source_task_id ELSE comment_delivery_obligation.runtime_source_task_id
+    END,
     input_updated_at = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
@@ -578,19 +600,21 @@ SET comment_revision = CASE
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content THEN '-infinity'::timestamptz
         ELSE comment_delivery_obligation.lease_until
     END
-RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until
+RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at, actor_type, actor_id, originator_user_id, authoring_task_id, created_at, next_attempt_at, lease_until, runtime_requester_user_id, runtime_source_task_id
 `
 
 type UpsertCommentDeliveryObligationParams struct {
-	ActorType        string      `json:"actor_type"`
-	ActorID          pgtype.UUID `json:"actor_id"`
-	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
-	AuthoringTaskID  pgtype.UUID `json:"authoring_task_id"`
-	AgentID          pgtype.UUID `json:"agent_id"`
-	WorkspaceID      pgtype.UUID `json:"workspace_id"`
-	CommentID        pgtype.UUID `json:"comment_id"`
-	SourceRevision   int64       `json:"source_revision"`
-	SourceContent    string      `json:"source_content"`
+	ActorType              string      `json:"actor_type"`
+	ActorID                pgtype.UUID `json:"actor_id"`
+	OriginatorUserID       pgtype.UUID `json:"originator_user_id"`
+	AuthoringTaskID        pgtype.UUID `json:"authoring_task_id"`
+	RuntimeRequesterUserID pgtype.UUID `json:"runtime_requester_user_id"`
+	RuntimeSourceTaskID    pgtype.UUID `json:"runtime_source_task_id"`
+	AgentID                pgtype.UUID `json:"agent_id"`
+	WorkspaceID            pgtype.UUID `json:"workspace_id"`
+	CommentID              pgtype.UUID `json:"comment_id"`
+	SourceRevision         int64       `json:"source_revision"`
+	SourceContent          string      `json:"source_content"`
 }
 
 // Only persist references in the selected workspace. An old admission racing
@@ -601,6 +625,8 @@ func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg Upser
 		arg.ActorID,
 		arg.OriginatorUserID,
 		arg.AuthoringTaskID,
+		arg.RuntimeRequesterUserID,
+		arg.RuntimeSourceTaskID,
 		arg.AgentID,
 		arg.WorkspaceID,
 		arg.CommentID,
@@ -623,6 +649,8 @@ func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg Upser
 		&i.CreatedAt,
 		&i.NextAttemptAt,
 		&i.LeaseUntil,
+		&i.RuntimeRequesterUserID,
+		&i.RuntimeSourceTaskID,
 	)
 	return i, err
 }
