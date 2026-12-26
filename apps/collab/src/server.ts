@@ -282,7 +282,9 @@ export function createCollabServer(
         throw reauthenticate("ticket is for another connection");
       }
       if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
-      if (verified.readOnly) connection.readOnly = true;
+      // Follows the latest ticket both ways: a permission change that lands
+      // while the connection is open applies without a reconnect.
+      connection.readOnly = verified.readOnly;
       context.expiresAt = verified.expiresAt * 1000;
       context.issuedAt = verified.issuedAt;
       context.dueBy = undefined;
