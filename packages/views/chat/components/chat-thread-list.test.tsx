@@ -516,7 +516,7 @@ describe("ChatThreadList double-click rename", () => {
   it("does not open rename from a double-click in the archived view", () => {
     const archived = [makeSession({ id: "a1", status: "archived" })];
     renderList(null, { renderedSessions: [...sessions, ...archived] });
-    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "Archived" }));
 
     fireEvent.doubleClick(screen.getByText("Chat a1"));
 
