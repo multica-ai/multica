@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { RuntimeProfile } from "@multica/core/types";
 import {
   buildRuntimeCatalog,
+  DEFAULT_COMMAND_NAMES,
   formatCommandLine,
+  getDefaultCommandForFamily,
   parseCommandLine,
   runtimeTypeLabel,
   RUNTIME_TYPES,
@@ -155,5 +157,31 @@ describe("formatCommandLine", () => {
     expect(formatCommandLine("agent", ["--flag", "a b c"])).toBe(
       'agent --flag "a b c"',
     );
+  });
+});
+
+describe("getDefaultCommandForFamily", () => {
+  it("returns the default command for known providers", () => {
+    expect(getDefaultCommandForFamily("claude")).toBe("claude");
+    expect(getDefaultCommandForFamily("opencode")).toBe("opencode");
+    expect(getDefaultCommandForFamily("copilot")).toBe("copilot");
+    expect(getDefaultCommandForFamily("cursor")).toBe("cursor-agent");
+    expect(getDefaultCommandForFamily("codex")).toBe("codex");
+  });
+
+  it("returns undefined for unknown families", () => {
+    expect(getDefaultCommandForFamily("future-runtime" as any)).toBeUndefined();
+  });
+
+  it("matches DEFAULT_COMMAND_NAMES for all known types", () => {
+    for (const type of RUNTIME_TYPES) {
+      expect(getDefaultCommandForFamily(type)).toBe(DEFAULT_COMMAND_NAMES[type]);
+    }
+  });
+
+  it("prefills a nonempty command for every selectable runtime type", () => {
+    for (const type of RUNTIME_TYPES) {
+      expect(DEFAULT_COMMAND_NAMES[type].trim(), `runtime type ${type}`).not.toBe("");
+    }
   });
 });

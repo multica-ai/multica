@@ -83,10 +83,58 @@ export function buildRuntimeCatalog(
   return { customs, builtins };
 }
 
+// Default command names for every selectable runtime type, based on the
+// agent CLIs detected on the user's PATH. These are the recommended commands
+// that Multica uses when auto-prefilling the launch command for a new custom
+// runtime profile.
+export const DEFAULT_COMMAND_NAMES: Record<RuntimeProfileType, string> = {
+  claude: "claude",
+  codebuddy: "codebuddy",
+  codex: "codex",
+  copilot: "copilot",
+  opencode: "opencode",
+  codearts: "codearts",
+  deveco: "deveco",
+  openclaw: "openclaw",
+  hermes: "hermes",
+  pi: "pi",
+  cursor: "cursor-agent",
+  kimi: "kimi",
+  reasonix: "reasonix",
+  dsh: "dsh",
+  dim: "dim",
+  kiro: "kiro-cli",
+  antigravity: "agy",
+  qoder: "qodercli",
+  qoderclicn: "qoderclicn",
+  traecli: "traecli",
+  grok: "grok",
+  qwen: "qwen",
+  qwenpaw: "qwenpaw",
+  droid: "droid",
+  amp: "amp",
+  mcode: "mcode",
+  muse: "muse",
+  devin: "devin",
+  zeroclaw: "zeroclaw",
+  zcode: "zcode",
+  omp: "omp",
+} as const;
+
+export type DefaultCommandName = (typeof DEFAULT_COMMAND_NAMES)[keyof typeof DEFAULT_COMMAND_NAMES];
+
 export interface ProfileFormValues {
   displayName: string;
   commandLine: string;
   description: string;
+}
+
+// Helper function to get the default command name for a family.
+// Returns undefined if the family is not a known provider.
+export function getDefaultCommandForFamily(
+  family: RuntimeProfileType,
+): string | undefined {
+  return DEFAULT_COMMAND_NAMES[family];
 }
 
 export type ProfileFormErrorField = "displayName" | "commandLine";
