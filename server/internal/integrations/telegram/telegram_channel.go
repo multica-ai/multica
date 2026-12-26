@@ -248,6 +248,9 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 		}
 		return c.moveChat(ctx, strconv.FormatInt(c.botID, 10), from, to)
 	}
+	if u.Message != nil && u.Message.isServiceMessage() {
+		return nil
+	}
 	_, _, err := c.deliver(ctx, []Update{u}, false)
 	return err
 }
