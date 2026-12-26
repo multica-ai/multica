@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -98,7 +99,7 @@ func TestRegisterBYO_PersistsEncryptedSecretKeyedByAppID(t *testing.T) {
 	if strings.Contains(cfg.AppSecretEncrypted, "ding-app-secret-xyz") {
 		t.Error("app secret must be stored encrypted, not plaintext")
 	}
-	secret, err := decryptToken(cfg.AppSecretEncrypted, svc.box.Open)
+	secret, err := channel.DecryptToken(cfg.AppSecretEncrypted, svc.box.Open)
 	if err != nil || secret != "ding-app-secret-xyz" {
 		t.Errorf("decrypted app secret = %q, %v", secret, err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -494,7 +495,7 @@ func mentionOpenID(binding ChatSessionBinding) string {
 // content BEFORE the mention is attached, so a mention can never flip a plain
 // prose answer onto the card path.
 func (p *Patcher) sendChatReply(ctx context.Context, creds InstallationCredentials, binding ChatSessionBinding, mentionOpenID string, workspaceID pgtype.UUID, payload any) error {
-	content := chatDoneContent(payload)
+	content := channel.ChatDoneContent(payload)
 	if topicSendWithoutTrigger(binding) {
 		p.cfg.Logger.Warn("lark: no trigger for a topic-isolated session; skipping reply rather than posting it to the parent group",
 			"chat_session_id", uuidString(binding.ChatSessionID),
@@ -825,18 +826,6 @@ func taskAndSessionFromEvent(e events.Event) (taskID, chatSessionID pgtype.UUID,
 		}
 	}
 	return taskID, chatSessionID, taskID.Valid
-}
-
-func chatDoneContent(payload any) string {
-	switch p := payload.(type) {
-	case protocol.ChatDonePayload:
-		return p.Content
-	case map[string]any:
-		if s, ok := p["content"].(string); ok {
-			return s
-		}
-	}
-	return ""
 }
 
 func errorMessageFromPayload(payload any) string {

@@ -14,11 +14,11 @@
 package slack
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
 
 // installConfig is the JSON shape stored in channel_installation.config for a
@@ -69,7 +69,7 @@ func decodeCredentials(raw json.RawMessage, decrypt Decrypter) (credentials, err
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return credentials{}, fmt.Errorf("decode slack installation config: %w", err)
 	}
-	botToken, err := decryptToken(cfg.BotTokenEncrypted, decrypt)
+	botToken, err := channel.DecryptToken(cfg.BotTokenEncrypted, decrypt)
 	if err != nil {
 		return credentials{}, fmt.Errorf("decrypt bot token: %w", err)
 	}
@@ -103,42 +103,4 @@ func DecodePublicConfig(raw json.RawMessage) PublicConfig {
 		teamID = cfg.AppID
 	}
 	return PublicConfig{AppID: cfg.AppID, TeamID: teamID, BotUserID: cfg.BotUserID}
-}
-
-// decryptToken base64-decodes the stored ciphertext (tolerating the MIME
-// newline wrapping PostgreSQL's encode(...,'base64') emits) and runs it through
-// the injected Decrypter. An empty stored value decodes to an empty token; a
-// nil Decrypter treats the decoded bytes as plaintext (test convenience).
-func decryptToken(enc string, decrypt Decrypter) (string, error) {
-	if enc == "" {
-		return "", nil
-	}
-	ciphertext, err := base64.StdEncoding.DecodeString(stripWhitespace(enc))
-	if err != nil {
-		return "", fmt.Errorf("base64 decode: %w", err)
-	}
-	if decrypt == nil {
-		return string(ciphertext), nil
-	}
-	plaintext, err := decrypt(ciphertext)
-	if err != nil {
-		return "", err
-	}
-	return string(plaintext), nil
-}
-
-// stripWhitespace removes ASCII whitespace so a MIME-wrapped base64 string
-// (newlines every 64 chars) and an unwrapped one decode identically.
-func stripWhitespace(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch r {
-		case ' ', '\t', '\n', '\r':
-			continue
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }

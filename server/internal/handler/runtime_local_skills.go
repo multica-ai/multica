@@ -130,47 +130,35 @@ type LocalSkillImportStore interface {
 	Fail(ctx context.Context, id string, errMsg string) error
 }
 
-// applyLocalSkillListTimeout transitions a request into the timeout terminal
-// state if it has been pending / running past the configured thresholds.
-// Returns true when the record was modified so callers can persist the change.
-func applyLocalSkillListTimeout(req *RuntimeLocalSkillListRequest, now time.Time) bool {
-	switch req.Status {
+func applyLocalSkillTimeout(status *RuntimeLocalSkillRequestStatus, createdAt time.Time, runStartedAt *time.Time, errMsg *string, updatedAt *time.Time, now time.Time) bool {
+	switch *status {
 	case RuntimeLocalSkillPending:
-		if now.Sub(req.CreatedAt) > runtimeLocalSkillPendingTimeout {
-			req.Status = RuntimeLocalSkillTimeout
-			req.Error = "daemon did not respond within 3 minutes"
-			req.UpdatedAt = now
+		if now.Sub(createdAt) > runtimeLocalSkillPendingTimeout {
+			*status = RuntimeLocalSkillTimeout
+			*errMsg = "daemon did not respond within 3 minutes"
+			*updatedAt = now
 			return true
 		}
 	case RuntimeLocalSkillRunning:
-		if req.RunStartedAt != nil && now.Sub(*req.RunStartedAt) > runtimeLocalSkillRunningTimeout {
-			req.Status = RuntimeLocalSkillTimeout
-			req.Error = "daemon did not finish within 60 seconds"
-			req.UpdatedAt = now
+		if runStartedAt != nil && now.Sub(*runStartedAt) > runtimeLocalSkillRunningTimeout {
+			*status = RuntimeLocalSkillTimeout
+			*errMsg = "daemon did not finish within 60 seconds"
+			*updatedAt = now
 			return true
 		}
 	}
 	return false
 }
 
+// applyLocalSkillListTimeout transitions a request into the timeout terminal
+// state if it has been pending / running past the configured thresholds.
+// Returns true when the record was modified so callers can persist the change.
+func applyLocalSkillListTimeout(req *RuntimeLocalSkillListRequest, now time.Time) bool {
+	return applyLocalSkillTimeout(&req.Status, req.CreatedAt, req.RunStartedAt, &req.Error, &req.UpdatedAt, now)
+}
+
 func applyLocalSkillImportTimeout(req *RuntimeLocalSkillImportRequest, now time.Time) bool {
-	switch req.Status {
-	case RuntimeLocalSkillPending:
-		if now.Sub(req.CreatedAt) > runtimeLocalSkillPendingTimeout {
-			req.Status = RuntimeLocalSkillTimeout
-			req.Error = "daemon did not respond within 3 minutes"
-			req.UpdatedAt = now
-			return true
-		}
-	case RuntimeLocalSkillRunning:
-		if req.RunStartedAt != nil && now.Sub(*req.RunStartedAt) > runtimeLocalSkillRunningTimeout {
-			req.Status = RuntimeLocalSkillTimeout
-			req.Error = "daemon did not finish within 60 seconds"
-			req.UpdatedAt = now
-			return true
-		}
-	}
-	return false
+	return applyLocalSkillTimeout(&req.Status, req.CreatedAt, req.RunStartedAt, &req.Error, &req.UpdatedAt, now)
 }
 
 type RuntimeLocalSkillSummary struct {

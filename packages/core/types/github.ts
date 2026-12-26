@@ -195,13 +195,6 @@ export interface IssuePullRequestHandoff {
   candidates: IssuePullRequestHandoffCandidate[];
 }
 
-export interface ListIssuePullRequestsResponse {
-  pull_requests: GitHubPullRequest[];
-  /** Omitted by older servers. Absence must not be presented as a confirmed
-   * missing handoff because that server never evaluated the handoff state. */
-  handoff?: IssuePullRequestHandoff;
-}
-
 /** One issue -> PR link as issue cards, list rows and table cells render it.
  * The CI / merge snapshot stays on the issue's own PR list. */
 export interface IssuePullRequestSummary {

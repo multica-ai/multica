@@ -119,7 +119,7 @@ func TestOutboundLateCancellationDoesNotReplaceFinalAnswer(t *testing.T) {
 	if !result.done || result.err != nil {
 		t.Fatalf("late cancel did not settle: %+v", result)
 	}
-	if got := h.sent(); len(got) != 2 || got[1].text != chatDoneContent(e.Payload) {
+	if got := h.sent(); len(got) != 2 || got[1].text != channel.ChatDoneContent(e.Payload) {
 		t.Fatalf("late cancellation changed the answer: %+v", got)
 	}
 }

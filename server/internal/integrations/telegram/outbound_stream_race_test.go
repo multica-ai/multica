@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -91,7 +92,7 @@ func TestOutboundChatDoneWaitsForInFlightPlaceholderSend(t *testing.T) {
 	done.Payload = protocol.ChatDonePayload{
 		TaskID: taskID, ChatSessionID: done.ChatSessionID, Content: "hello world",
 	}
-	reply := &terminalReply{event: done, byteSize: len(chatDoneContent(done.Payload))}
+	reply := &terminalReply{event: done, byteSize: len(channel.ChatDoneContent(done.Payload))}
 
 	// Explicit handshake rather than a scheduling window: terminal delivery
 	// runs here, with the send provably mid-flight, and must defer instead of
@@ -218,7 +219,7 @@ func TestOutboundCapacityRetryRechecksInstallation(t *testing.T) {
 	done.Payload = protocol.ChatDonePayload{
 		TaskID: done.TaskID, ChatSessionID: done.ChatSessionID, Content: "hello world",
 	}
-	reply := &terminalReply{event: done, byteSize: len(chatDoneContent(done.Payload))}
+	reply := &terminalReply{event: done, byteSize: len(channel.ChatDoneContent(done.Payload))}
 
 	result := o.sendNextTerminalRequest(ctx, reply)
 	if result.done || !result.retryAt.After(o.now()) {

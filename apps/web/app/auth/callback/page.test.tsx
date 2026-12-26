@@ -18,7 +18,6 @@ const {
   mockLoginWithGoogle,
   mockListWorkspaces,
   mockListMyInvitations,
-  mockSetQueryData,
   mockQueryClient,
 } = vi.hoisted(() => {
   const mockPush = vi.fn();
@@ -30,7 +29,6 @@ const {
     mockLoginWithGoogle: vi.fn(),
     mockListWorkspaces: vi.fn(),
     mockListMyInvitations: vi.fn(),
-    mockSetQueryData,
     mockQueryClient: { setQueryData: mockSetQueryData },
   };
 });

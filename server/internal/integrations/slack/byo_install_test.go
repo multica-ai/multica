@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -147,11 +148,11 @@ func TestRegisterBYO_PersistsEncryptedTokensKeyedByAppID(t *testing.T) {
 	if strings.Contains(cfg.BotTokenEncrypted, "xoxb-") || strings.Contains(cfg.AppTokenEncrypted, "xapp-") {
 		t.Error("tokens must be stored encrypted, not plaintext")
 	}
-	botTok, err := decryptToken(cfg.BotTokenEncrypted, svc.box.Open)
+	botTok, err := channel.DecryptToken(cfg.BotTokenEncrypted, svc.box.Open)
 	if err != nil || botTok != "xoxb-real-bot-token" {
 		t.Errorf("decrypted bot token = %q, %v", botTok, err)
 	}
-	appTok, err := decryptToken(cfg.AppTokenEncrypted, svc.box.Open)
+	appTok, err := channel.DecryptToken(cfg.AppTokenEncrypted, svc.box.Open)
 	if err != nil || appTok != "xapp-1-A0BCXGVCS7R-111-appsecret" {
 		t.Errorf("decrypted app token = %q, %v", appTok, err)
 	}

@@ -191,43 +191,12 @@ func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.Resolv
 // NewDeduper builds the claim store the Router and the adapter share. Both must
 // go through it: they claim the same (installation, message) key on the same
 // table, which is what keeps one message from being answered in both places.
-func NewDeduper(store *Store) engine.Deduper { return &deduper{store: store} }
-
-// deduper is the wecom Deduper. It uses the shared channel_inbound_message_dedup
-// sqlc queries — the same table Feishu / Slack use — so the two-phase
-// idempotency invariant is enforced uniformly across channels.
-type deduper struct{ store *Store }
-
-func (d *deduper) Claim(ctx context.Context, installationID pgtype.UUID, messageID string) (pgtype.UUID, error) {
-	row, err := d.store.Queries.ClaimChannelInboundDedup(ctx, db.ClaimChannelInboundDedupParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return pgtype.UUID{}, engine.ErrDuplicate
-		}
-		return pgtype.UUID{}, err
+func NewDeduper(store *Store) engine.Deduper {
+	var q *db.Queries
+	if store != nil {
+		q = store.Queries
 	}
-	return row.ClaimToken, nil
-}
-
-func (d *deduper) Mark(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
-	_, err := d.store.Queries.MarkChannelInboundDedupProcessed(ctx, db.MarkChannelInboundDedupProcessedParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-		ClaimToken:     claimToken,
-	})
-	return err
-}
-
-func (d *deduper) Release(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
-	_, err := d.store.Queries.ReleaseChannelInboundDedup(ctx, db.ReleaseChannelInboundDedupParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-		ClaimToken:     claimToken,
-	})
-	return err
+	return engine.NewDBDeduper(q)
 }
 
 // ---- session binding ----
@@ -290,23 +259,7 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 // what let the description reference them. Feishu passes all of them
 // (lark/feishu_resolvers.go:223).
 func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {
-	in := engine.BindMediaInput{
-		MessageID:            p.MessageID,
-		SessionID:            p.SessionID,
-		WorkspaceID:          p.WorkspaceID,
-		Sender:               p.Sender,
-		IssueID:              p.IssueID,
-		IssueDescriptionBase: p.IssueDescriptionBase,
-		IssueCommandText:     p.IssueCommandText,
-		Body:                 p.Body,
-		MediaRefs:            p.MediaRefs,
-	}
-	if richer, ok := r.session.(interface {
-		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)
-	}); ok {
-		return richer.BindMediaRefsWithResult(ctx, in)
-	}
-	return engine.BindMediaResult{}, r.session.BindMediaRefs(ctx, in)
+	return engine.BindSessionMedia(ctx, r.session, engine.BindMediaInputFromParams(p))
 }
 
 // ---- audit ----

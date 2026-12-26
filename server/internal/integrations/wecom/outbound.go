@@ -228,7 +228,7 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 	// and two subscribers would answer the same failure twice. So the reply
 	// text comes straight off the chat:done payload rather than through
 	// deliverableContent, which exists to serve both.
-	content := chatDoneContent(e.Payload)
+	content := channel.ChatDoneContent(e.Payload)
 
 	// An empty completion does NOT end the turn here, and that is the one
 	// place this path has to differ from main. A bubble is already on the
@@ -815,20 +815,6 @@ func (o *Outbound) sendRest(ctx context.Context, h streamHandle, rest []string) 
 			"installation_id", uuidStringPub(h.InstallationID),
 			"pieces", len(rest)+1, "error", err)
 	}
-}
-
-// chatDoneContent extracts the reply text from an EventChatDone payload
-// (the typed payload, or its map form after a serialization round trip).
-func chatDoneContent(payload any) string {
-	switch p := payload.(type) {
-	case protocol.ChatDonePayload:
-		return p.Content
-	case map[string]any:
-		if s, ok := p["content"].(string); ok {
-			return s
-		}
-	}
-	return ""
 }
 
 // handleInboxNew is the inbox:new subscriber that delivers a member

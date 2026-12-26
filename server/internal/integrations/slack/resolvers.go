@@ -33,7 +33,7 @@ func NewSlackResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.Outb
 	set := engine.ResolverSet{
 		Installation: &installationResolver{q: q},
 		Identity:     &identityResolver{q: q},
-		Dedup:        &deduper{q: q},
+		Dedup:        engine.NewDBDeduper(q),
 		Session: &sessionBinder{session: engine.NewChatSession(q, tx, TypeSlack, engine.SessionTitles{
 			Group:    "Slack channel",
 			Direct:   "Slack direct message",
@@ -55,7 +55,6 @@ func NewSlackResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.Outb
 var (
 	_ engine.InstallationResolver = (*installationResolver)(nil)
 	_ engine.IdentityResolver     = (*identityResolver)(nil)
-	_ engine.Deduper              = (*deduper)(nil)
 	_ engine.SessionBinder        = (*sessionBinder)(nil)
 	_ engine.Auditor              = (*auditor)(nil)
 	_ engine.TypingNotifier       = (*slackTypingNotifier)(nil)
@@ -278,42 +277,6 @@ func (r *identityResolver) reusableBinding(ctx context.Context, inst engine.Reso
 	return cand, true, nil
 }
 
-// ---- dedup ----
-
-type deduper struct{ q *db.Queries }
-
-func (r *deduper) Claim(ctx context.Context, installationID pgtype.UUID, messageID string) (pgtype.UUID, error) {
-	claim, err := r.q.ClaimChannelInboundDedup(ctx, db.ClaimChannelInboundDedupParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return pgtype.UUID{}, engine.ErrDuplicate
-		}
-		return pgtype.UUID{}, err
-	}
-	return claim.ClaimToken, nil
-}
-
-func (r *deduper) Mark(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
-	_, err := r.q.MarkChannelInboundDedupProcessed(ctx, db.MarkChannelInboundDedupProcessedParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-		ClaimToken:     claimToken,
-	})
-	return err
-}
-
-func (r *deduper) Release(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
-	_, err := r.q.ReleaseChannelInboundDedup(ctx, db.ReleaseChannelInboundDedupParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-		ClaimToken:     claimToken,
-	})
-	return err
-}
-
 // ---- session bind / append ----
 
 type sessionBinder struct{ session *engine.ChatSession }
@@ -373,17 +336,7 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 }
 
 func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {
-	return r.session.BindMediaRefsWithResult(ctx, engine.BindMediaInput{
-		MessageID:            p.MessageID,
-		SessionID:            p.SessionID,
-		WorkspaceID:          p.WorkspaceID,
-		Sender:               p.Sender,
-		IssueID:              p.IssueID,
-		IssueDescriptionBase: p.IssueDescriptionBase,
-		IssueCommandText:     p.IssueCommandText,
-		Body:                 p.Body,
-		MediaRefs:            p.MediaRefs,
-	})
+	return r.session.BindMediaRefsWithResult(ctx, engine.BindMediaInputFromParams(p))
 }
 
 // ---- audit ----

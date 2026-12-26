@@ -306,8 +306,8 @@ func writeDocMergeConflict(w http.ResponseWriter, result collab.Result) {
 	})
 }
 
-func writeDocEditFailed(w http.ResponseWriter, failure *collab.EditFailure, revision int64, content string) {
-	msg := "old_text was not found in the doc"
+func writeCollabEditFailed(w http.ResponseWriter, target, code string, failure *collab.EditFailure, revision int64, content string) {
+	msg := "old_text was not found in the " + target
 	switch failure.Reason {
 	case "ambiguous":
 		msg = "old_text matches more than once; quote more context or set replace_all"
@@ -316,11 +316,15 @@ func writeDocEditFailed(w http.ResponseWriter, failure *collab.EditFailure, revi
 	}
 	writeJSON(w, http.StatusConflict, map[string]any{
 		"error":           msg,
-		"code":            "doc_edit_failed",
+		"code":            code,
 		"failure":         failure,
 		"actual_revision": revision,
 		"content":         content,
 	})
+}
+
+func writeDocEditFailed(w http.ResponseWriter, failure *collab.EditFailure, revision int64, content string) {
+	writeCollabEditFailed(w, "doc", "doc_edit_failed", failure, revision, content)
 }
 
 // updateDocViaCollab sends a write through the live session, so it merges

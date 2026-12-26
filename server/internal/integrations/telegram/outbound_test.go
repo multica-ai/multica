@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -101,7 +102,7 @@ func telegramTestEventFor(sessionByte, taskByte byte, content string) events.Eve
 }
 
 func sendTerminalReplySynchronouslyForTest(ctx context.Context, o *Outbound, e events.Event) error {
-	reply := &terminalReply{event: e, byteSize: len(chatDoneContent(e.Payload))}
+	reply := &terminalReply{event: e, byteSize: len(channel.ChatDoneContent(e.Payload))}
 	for {
 		result := o.sendNextTerminalRequest(ctx, reply)
 		if result.done {

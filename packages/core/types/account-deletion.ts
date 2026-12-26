@@ -40,11 +40,3 @@ export interface AccountDeletionPreflight {
   /** Workspaces the account leaves; what it wrote there stays. */
   workspaces_to_leave: AccountDeletionWorkspace[];
 }
-
-/** Machine-readable `code` values of the deletion endpoints' errors. */
-export type AccountDeletionErrorCode =
-  | "email_mismatch"
-  | "invalid_code"
-  | "account_deletion_blocked"
-  | "account_deletion_changed"
-  | "account_deleted";

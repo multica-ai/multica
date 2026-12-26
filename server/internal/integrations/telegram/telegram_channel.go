@@ -277,7 +277,7 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		if err := json.Unmarshal(cfg.Raw, &ic); err != nil {
 			return nil, fmt.Errorf("telegram: decode installation config: %w", err)
 		}
-		token, err := decryptToken(ic.BotTokenEncrypted, deps.Decrypt)
+		token, err := channel.DecryptToken(ic.BotTokenEncrypted, deps.Decrypt)
 		if err != nil {
 			return nil, fmt.Errorf("telegram: decrypt bot token: %w", err)
 		}

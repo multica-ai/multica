@@ -374,7 +374,7 @@ func fallbackMediaName(msgID string, index int, kind channel.MsgType, contentTyp
 	case channel.MsgTypeVideo:
 		prefix = "wecom-video"
 	}
-	return fmt.Sprintf("%s-%s-%d%s", prefix, safeMediaSegment(msgID), index, mediaExtension(contentType))
+	return fmt.Sprintf("%s-%s-%d%s", prefix, channel.SafePathSegment(msgID), index, mediaExtension(contentType))
 }
 
 // mediaExtension picks a file extension for a content type, preferring the
@@ -402,28 +402,6 @@ func mediaExtension(contentType string) string {
 		return exts[0]
 	}
 	return ""
-}
-
-// safeMediaSegment reduces an id to characters that are safe in a filename.
-func safeMediaSegment(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "unknown"
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		return "unknown"
-	}
-	return out
 }
 
 // ---- telling the sender ----

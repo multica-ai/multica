@@ -398,7 +398,7 @@ func mediaFilename(lm InboundMessage, res larkMediaResource, got DownloadedResou
 	case channel.MsgTypeAudio:
 		prefix = "feishu-audio"
 	}
-	name := prefix + "-" + safePathSegment(lm.MessageID)
+	name := prefix + "-" + channel.SafePathSegment(lm.MessageID)
 	if index > 0 {
 		name += "-" + strconv.Itoa(index+1)
 	}
@@ -494,27 +494,6 @@ func mediaExtension(contentType string) string {
 		return exts[0]
 	}
 	return ""
-}
-
-func safePathSegment(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "unknown"
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		return "unknown"
-	}
-	return out
 }
 
 func firstNonEmpty(values ...string) string {

@@ -762,7 +762,7 @@ func (o *Outbound) enqueueTerminalReply(e events.Event) {
 	// now — it costs nothing and frees the chat's scheduler slot — while the
 	// close itself is a database write and belongs on a worker, not on the
 	// synchronous bus.
-	if settleOnly := chatDoneContent(e.Payload) == ""; settleOnly {
+	if settleOnly := channel.ChatDoneContent(e.Payload) == ""; settleOnly {
 		o.enqueueTerminal(e, terminalKindClose, "empty_reply", o.takeStream(e))
 		return
 	}
@@ -784,7 +784,7 @@ func (o *Outbound) enqueueTerminal(e events.Event, kind terminalKind, settleReas
 		return
 	}
 	sessionKey := e.ChatSessionID
-	replyBytes := len(chatDoneContent(e.Payload))
+	replyBytes := len(channel.ChatDoneContent(e.Payload))
 	o.terminalMu.Lock()
 	if o.terminalStopped {
 		o.terminalMu.Unlock()
@@ -1153,7 +1153,7 @@ func (o *Outbound) initializeTerminalReply(ctx context.Context, reply *terminalR
 	if reply.kind == terminalKindNotice {
 		return terminalRequestResult{retryAt: o.now()}
 	}
-	reply.chunks = chunkMessage(chatDoneContent(reply.event.Payload), maxMessageUnits)
+	reply.chunks = chunkMessage(channel.ChatDoneContent(reply.event.Payload), maxMessageUnits)
 	if len(reply.chunks) == 0 {
 		o.settleDelivery(ctx, lease, "empty_reply")
 		return terminalRequestResult{done: true}
@@ -1836,19 +1836,6 @@ func eventTaskID(e events.Event) (pgtype.UUID, bool) {
 	}
 	id, err := util.ParseUUID(raw)
 	return id, err == nil && id.Valid
-}
-
-// chatDoneContent extracts the reply text from an EventChatDone payload.
-func chatDoneContent(payload any) string {
-	switch p := payload.(type) {
-	case protocol.ChatDonePayload:
-		return p.Content
-	case map[string]any:
-		if s, ok := p["content"].(string); ok {
-			return s
-		}
-	}
-	return ""
 }
 
 // isNotModified reports Telegram's "message is not modified" edit error, which

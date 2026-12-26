@@ -374,7 +374,7 @@ func slackFileName(f slackRawFile, index int, contentType string) string {
 	if name := cleanFileName(f.Name); name != "" {
 		return name
 	}
-	return fmt.Sprintf("slack-file-%s-%d%s", safeMediaSegment(f.ID), index+1, mediaExtension(contentType))
+	return fmt.Sprintf("slack-file-%s-%d%s", channel.SafePathSegment(f.ID), index+1, mediaExtension(contentType))
 }
 
 func cleanFileName(name string) string {
@@ -416,28 +416,6 @@ func mediaExtension(contentType string) string {
 		return exts[0]
 	}
 	return ""
-}
-
-// safeMediaSegment reduces an id to characters that are safe in a filename.
-func safeMediaSegment(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "unknown"
-	}
-	var b strings.Builder
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		return "unknown"
-	}
-	return out
 }
 
 func (r *slackMediaResolver) logWarn(msg channel.InboundMessage, err error) {

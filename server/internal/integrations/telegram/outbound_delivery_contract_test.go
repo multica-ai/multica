@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -130,7 +131,7 @@ func auditSetup(t *testing.T, bot *auditBot) (*Outbound, *fakeTelegramOutboundQu
 
 func auditPartial(e events.Event) events.Event {
 	return events.Event{Type: protocol.EventTaskMessage, TaskID: e.TaskID,
-		Payload: protocol.TaskMessagePayload{TaskID: e.TaskID, Type: "text", Content: chatDoneContent(e.Payload)}}
+		Payload: protocol.TaskMessagePayload{TaskID: e.TaskID, Type: "text", Content: channel.ChatDoneContent(e.Payload)}}
 }
 
 // Drive the real terminal queue without wall-clock sleeps or worker races.
@@ -335,7 +336,7 @@ func TestAuditAutomaticRetryPreservesSingleReply(t *testing.T) {
 	o.handleTaskFailed(events.Event{TaskID: first.TaskID, Type: protocol.EventTaskFailed,
 		Payload: map[string]any{"retry_pending": true}})
 	c.advance(privateEditInterval + time.Millisecond)
-	retry := telegramTestEventFor(3, 5, chatDoneContent(first.Payload))
+	retry := telegramTestEventFor(3, 5, channel.ChatDoneContent(first.Payload))
 	_ = retryTask
 	o.handleTaskMessage(auditPartial(retry))
 	o.enqueueTerminalReply(retry)

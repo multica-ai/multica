@@ -390,7 +390,7 @@ func PruneHermesMemoryStores(daemonProfile string, retention time.Duration, now 
 				continue
 			}
 			storeDir := filepath.Join(agentDir, p.Name())
-			newest, size := hermesMemoryStoreStat(storeDir)
+			newest, size := dirStat(storeDir)
 			if newest.IsZero() || now.Sub(newest) <= retention {
 				kept++
 				continue
@@ -423,26 +423,4 @@ func PruneHermesMemoryStores(daemonProfile string, retention time.Duration, now 
 		}
 	}
 	return removed, bytesFreed
-}
-
-// hermesMemoryStoreStat walks dir once, returning the newest modification time
-// seen (the store's last activity) and its total byte size (for GC accounting).
-func hermesMemoryStoreStat(dir string) (newest time.Time, size int64) {
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		info, ierr := d.Info()
-		if ierr != nil {
-			return nil
-		}
-		if info.ModTime().After(newest) {
-			newest = info.ModTime()
-		}
-		if !d.IsDir() {
-			size += info.Size()
-		}
-		return nil
-	})
-	return newest, size
 }

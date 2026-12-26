@@ -247,23 +247,7 @@ func (r *feishuSessionBinder) AppendMessage(ctx context.Context, p engine.Append
 }
 
 func (r *feishuSessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {
-	in := engine.BindMediaInput{
-		MessageID:            p.MessageID,
-		SessionID:            p.SessionID,
-		WorkspaceID:          p.WorkspaceID,
-		Sender:               p.Sender,
-		IssueID:              p.IssueID,
-		IssueDescriptionBase: p.IssueDescriptionBase,
-		IssueCommandText:     p.IssueCommandText,
-		Body:                 p.Body,
-		MediaRefs:            p.MediaRefs,
-	}
-	if richer, ok := r.session.(interface {
-		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)
-	}); ok {
-		return richer.BindMediaRefsWithResult(ctx, in)
-	}
-	return engine.BindMediaResult{}, r.session.BindMediaRefs(ctx, in)
+	return engine.BindSessionMedia(ctx, r.session, engine.BindMediaInputFromParams(p))
 }
 
 // ---- audit ----

@@ -118,7 +118,6 @@ import type {
   RuntimeUsage,
   IssueUsageSummary,
   RuntimeUsageByAgent,
-  RuntimeUsageByHour,
   DashboardUsageDaily,
   DashboardUsageByAgent,
   DashboardUsageBySquad,
@@ -228,7 +227,6 @@ import type {
   PluginInvocation,
   PluginMCPTool,
   PluginPreview,
-  PluginTokenIssue,
   PluginPreviewRequest,
   PluginInstallRequest,
   PluginConfigRequest,
@@ -249,7 +247,6 @@ import type {
   LarkInstallStatusResponse,
   RedeemLarkBindingTokenResponse,
   ComposioToolkit,
-  ComposioConnection,
   ComposioConnectInitResponse,
   AppsOverview,
   AppCatalogResponse,
@@ -291,15 +288,6 @@ import type {
   SquadMemberStatusListResponse,
   SquadBriefsResponse,
   SquadHandoffMode,
-  BillingBalance,
-  BillingTransactionsPage,
-  BillingBatchesPage,
-  BillingTopupsPage,
-  BillingPriceTier,
-  CreateBillingCheckoutSessionRequest,
-  CreateBillingCheckoutSessionResponse,
-  BillingCheckoutSessionStatus,
-  CreateBillingPortalSessionResponse,
   WorkspaceSubscriptionSummary,
   WorkspaceSubscriptionPrices,
   CreateWorkspaceAutopilotAddonCheckoutRequest,
@@ -432,7 +420,6 @@ import {
   CommentSubIssueTaskResponseSchema,
   ListWebhookDeliveriesResponseSchema,
   RuntimeUsageByAgentListSchema,
-  RuntimeUsageByHourListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
@@ -467,14 +454,6 @@ import {
   TimelineEntriesSchema,
   UserSchema,
   WebhookDeliveryResponseSchema,
-  BillingBalanceSchema,
-  BillingTransactionsPageSchema,
-  BillingBatchesPageSchema,
-  BillingTopupsPageSchema,
-  BillingPriceTierListSchema,
-  CreateBillingCheckoutSessionResponseSchema,
-  BillingCheckoutSessionStatusSchema,
-  CreateBillingPortalSessionResponseSchema,
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
@@ -521,14 +500,6 @@ import {
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
-  EMPTY_BILLING_BALANCE,
-  EMPTY_BILLING_TRANSACTIONS_PAGE,
-  EMPTY_BILLING_BATCHES_PAGE,
-  EMPTY_BILLING_TOPUPS_PAGE,
-  EMPTY_BILLING_PRICE_TIER_LIST,
-  EMPTY_CREATE_BILLING_CHECKOUT_SESSION_RESPONSE,
-  EMPTY_BILLING_CHECKOUT_SESSION_STATUS,
-  EMPTY_CREATE_BILLING_PORTAL_SESSION_RESPONSE,
   EMPTY_CANCEL_TASK_RESPONSE,
   EMPTY_CHAT_DRAFT_RESTORES,
   EMPTY_CHAT_WAKEUP_LIST,
@@ -641,7 +612,6 @@ import {
   PluginSurfaceLaunchSchema,
   PluginInvocationListSchema,
   PluginMCPToolListSchema,
-  PluginTokenIssueSchema,
   PluginInstallationSchema,
   PluginPreviewSchema,
   WorkspaceMcpServerListSchema,
@@ -1595,19 +1565,6 @@ export class ApiClient {
     });
     return parseWithFallback(raw, UserSchema, EMPTY_USER, {
       endpoint: "POST /api/me/onboarding/complete",
-    });
-  }
-
-  async joinCloudWaitlist(payload: {
-    email: string;
-    reason?: string;
-  }): Promise<User> {
-    const raw = await this.fetch<unknown>("/api/me/onboarding/cloud-waitlist", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-    return parseWithFallback(raw, UserSchema, EMPTY_USER, {
-      endpoint: "POST /api/me/onboarding/cloud-waitlist",
     });
   }
 
@@ -2710,133 +2667,6 @@ export class ApiClient {
     return parseWithFallback(raw, AgentRuntimeSchema.array(), [], { endpoint: "listRuntimes" });
   }
 
-  // Cloud Billing — proxies to multica-cloud /api/v1/billing/*. The
-  // multica-api server stamps X-User-ID and forwards bytes; everything
-  // here is upstream-shaped. See packages/core/types/billing.ts for the
-  // response field documentation.
-
-  async getCloudBillingBalance(): Promise<BillingBalance> {
-    const raw = await this.fetch<unknown>("/api/cloud-billing/balance");
-    return parseWithFallback(raw, BillingBalanceSchema, EMPTY_BILLING_BALANCE, {
-      endpoint: "GET /api/cloud-billing/balance",
-    });
-  }
-
-  async listCloudBillingTransactions(
-    params?: { page?: number; page_size?: number },
-  ): Promise<BillingTransactionsPage> {
-    const search = new URLSearchParams();
-    if (params?.page !== undefined) search.set("page", String(params.page));
-    if (params?.page_size !== undefined) search.set("page_size", String(params.page_size));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-billing/transactions${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      BillingTransactionsPageSchema,
-      EMPTY_BILLING_TRANSACTIONS_PAGE,
-      { endpoint: "GET /api/cloud-billing/transactions" },
-    );
-  }
-
-  async listCloudBillingBatches(
-    params?: { page?: number; page_size?: number },
-  ): Promise<BillingBatchesPage> {
-    const search = new URLSearchParams();
-    if (params?.page !== undefined) search.set("page", String(params.page));
-    if (params?.page_size !== undefined) search.set("page_size", String(params.page_size));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-billing/batches${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      BillingBatchesPageSchema,
-      EMPTY_BILLING_BATCHES_PAGE,
-      { endpoint: "GET /api/cloud-billing/batches" },
-    );
-  }
-
-  async listCloudBillingTopups(
-    params?: { page?: number; page_size?: number },
-  ): Promise<BillingTopupsPage> {
-    const search = new URLSearchParams();
-    if (params?.page !== undefined) search.set("page", String(params.page));
-    if (params?.page_size !== undefined) search.set("page_size", String(params.page_size));
-    const query = search.toString();
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-billing/topups${query ? `?${query}` : ""}`,
-    );
-    return parseWithFallback(
-      raw,
-      BillingTopupsPageSchema,
-      EMPTY_BILLING_TOPUPS_PAGE,
-      { endpoint: "GET /api/cloud-billing/topups" },
-    );
-  }
-
-  async listCloudBillingPriceTiers(): Promise<BillingPriceTier[]> {
-    const raw = await this.fetch<unknown>("/api/cloud-billing/price-tiers");
-    return parseWithFallback(
-      raw,
-      BillingPriceTierListSchema,
-      EMPTY_BILLING_PRICE_TIER_LIST,
-      { endpoint: "GET /api/cloud-billing/price-tiers" },
-    );
-  }
-
-  async createCloudBillingCheckoutSession(
-    data: CreateBillingCheckoutSessionRequest,
-  ): Promise<CreateBillingCheckoutSessionResponse> {
-    const res = await this.fetchRaw("/api/cloud-billing/checkout-sessions", {
-      method: "POST",
-      body: JSON.stringify(data),
-      extraHeaders: { "Content-Type": "application/json" },
-    });
-    const raw = (await res.json()) as unknown;
-    return parseWithFallback(
-      raw,
-      CreateBillingCheckoutSessionResponseSchema,
-      EMPTY_CREATE_BILLING_CHECKOUT_SESSION_RESPONSE,
-      { endpoint: "POST /api/cloud-billing/checkout-sessions" },
-    );
-  }
-
-  async getCloudBillingCheckoutSession(
-    sessionId: string,
-  ): Promise<BillingCheckoutSessionStatus> {
-    // Stripe session ids are `cs_<base62>` so they're URL-safe by
-    // construction; encodeURIComponent is paranoia for the case where a
-    // future Stripe format change adds a non-alphanumeric character. The
-    // server has its own allow-list rejection for unsafe ids.
-    const raw = await this.fetch<unknown>(
-      `/api/cloud-billing/checkout-sessions/${encodeURIComponent(sessionId)}`,
-    );
-    return parseWithFallback(
-      raw,
-      BillingCheckoutSessionStatusSchema,
-      EMPTY_BILLING_CHECKOUT_SESSION_STATUS,
-      { endpoint: "GET /api/cloud-billing/checkout-sessions/{sessionId}" },
-    );
-  }
-
-  async createCloudBillingPortalSession(): Promise<CreateBillingPortalSessionResponse> {
-    const res = await this.fetchRaw("/api/cloud-billing/portal-sessions", {
-      method: "POST",
-      // Body is intentionally absent — the upstream endpoint requires no
-      // payload today. fetchRaw with no body skips the Content-Type
-      // default; that's fine because there's nothing to declare.
-    });
-    const raw = (await res.json()) as unknown;
-    return parseWithFallback(
-      raw,
-      CreateBillingPortalSessionResponseSchema,
-      EMPTY_CREATE_BILLING_PORTAL_SESSION_RESPONSE,
-      { endpoint: "POST /api/cloud-billing/portal-sessions" },
-    );
-  }
-
   // Workspace subscriptions — the server resolves the workspace from the
   // authenticated request context, so no caller names one.
   //
@@ -3324,24 +3154,6 @@ export class ApiClient {
       RuntimeUsageByAgentListSchema,
       [],
       { endpoint: "GET /api/runtimes/:id/usage/by-agent" },
-    );
-  }
-
-  async getRuntimeUsageByHour(
-    runtimeId: string,
-    params?: { days?: number; tz?: string },
-  ): Promise<RuntimeUsageByHour[]> {
-    const search = new URLSearchParams();
-    if (params?.days) search.set("days", String(params.days));
-    if (params?.tz) search.set("tz", params.tz);
-    const raw = await this.fetch<unknown>(
-      `/api/runtimes/${runtimeId}/usage/by-hour?${search}`,
-    );
-    return parseWithFallback<RuntimeUsageByHour[]>(
-      raw,
-      RuntimeUsageByHourListSchema,
-      [],
-      { endpoint: "GET /api/runtimes/:id/usage/by-hour" },
     );
   }
 
@@ -4154,21 +3966,6 @@ export class ApiClient {
     });
   }
 
-  /**
-   * Publishes from a directory the operator hosts (MULTICA_PLUGIN_DIR) — the
-   * development channel, so iterating on a surface does not mean zipping and
-   * uploading after every edit. It still produces an immutable version.
-   */
-  async publishLocalPluginPackage(workspaceId: string, name: string): Promise<PluginPackage> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/plugins/packages/local`, {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    });
-    return parseWithFallback(raw, PluginPackageSchema, EMPTY_PLUGIN_PACKAGE, {
-      endpoint: "POST /api/workspaces/{id}/plugins/packages/local",
-    });
-  }
-
   async deletePluginPackage(workspaceId: string, packageId: string): Promise<void> {
     await this.fetch<void>(`/api/workspaces/${workspaceId}/plugins/packages/${packageId}`, { method: "DELETE" });
   }
@@ -4283,19 +4080,6 @@ export class ApiClient {
     return parseWithFallback(raw, PluginInvocationListSchema, { invocations: [] }, {
       endpoint: "GET /api/workspaces/{id}/plugins/{installationId}/invocations",
     }).invocations;
-  }
-
-  async rotatePluginToken(workspaceId: string, installationId: string): Promise<PluginTokenIssue> {
-    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/plugins/${installationId}/token`, {
-      method: "POST",
-    });
-    return parseWithFallback(raw, PluginTokenIssueSchema, { token: "", signing_secret: "" }, {
-      endpoint: "POST /api/workspaces/{id}/plugins/{installationId}/token",
-    });
-  }
-
-  async revokePluginToken(workspaceId: string, installationId: string): Promise<void> {
-    await this.fetch(`/api/workspaces/${workspaceId}/plugins/${installationId}/token`, { method: "DELETE" });
   }
 
   /**
@@ -5751,13 +5535,6 @@ export class ApiClient {
     });
   }
 
-  async getIssueView(id: string): Promise<IssueView | null> {
-    const raw = await this.fetch<unknown>(`/api/issue-views/${id}`);
-    return parseWithFallback(raw, IssueViewSchema.nullable(), null, {
-      endpoint: "GET /api/issue-views/{id}",
-    });
-  }
-
   async deleteIssueView(id: string): Promise<void> {
     await this.fetch(`/api/issue-views/${id}`, { method: "DELETE" });
   }
@@ -6367,11 +6144,6 @@ export class ApiClient {
    * 502 rather than an empty list. */
   async listComposioToolkits(): Promise<ComposioToolkit[]> {
     return this.fetch(`/api/integrations/composio/toolkits`);
-  }
-
-  /** The caller's active Composio connections. */
-  async listComposioConnections(): Promise<ComposioConnection[]> {
-    return this.fetch(`/api/integrations/composio/connections`);
   }
 
   /** Disconnects a Composio connection the caller owns. */

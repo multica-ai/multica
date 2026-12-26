@@ -394,7 +394,7 @@ func (b *devecoBackend) handleToolUseEvent(event devecoEvent, ch chan<- Message)
 	// counter permanently elevated and suppress the normal idle watchdog.
 	state := event.Part.State
 	if state != nil && (state.Status == "completed" || state.Status == "error") {
-		outputStr := extractDevecoToolOutput(state.Output)
+		outputStr := extractToolOutput(state.Output)
 		if state.Status == "error" && state.Error != "" {
 			outputStr = state.Error
 		}
@@ -423,19 +423,6 @@ func (b *devecoBackend) handleErrorEvent(event devecoEvent, ch chan<- Message, f
 
 	*finalStatus = "failed"
 	*finalError = errMsg
-}
-
-// extractDevecoToolOutput converts the tool state output (which may be a string
-// or a structured object) into a string.
-func extractDevecoToolOutput(output any) string {
-	if output == nil {
-		return ""
-	}
-	if s, ok := output.(string); ok {
-		return s
-	}
-	data, _ := json.Marshal(output)
-	return string(data)
 }
 
 // ── JSON types for `deveco run --format json` stdout events ──

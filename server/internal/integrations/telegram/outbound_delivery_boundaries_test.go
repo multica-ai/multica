@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -89,8 +90,8 @@ func TestReview8545PostgresFinalTextReplacesPartial(t *testing.T) {
 	auditDrain(t, o, c, e.ChatSessionID)
 	bot.mu.Lock()
 	defer bot.mu.Unlock()
-	if got := bot.messages[1]; got != chatDoneContent(e.Payload) {
-		t.Fatalf("Telegram kept %q, want final %q; methods=%v", got, chatDoneContent(e.Payload), bot.methods)
+	if got := bot.messages[1]; got != channel.ChatDoneContent(e.Payload) {
+		t.Fatalf("Telegram kept %q, want final %q; methods=%v", got, channel.ChatDoneContent(e.Payload), bot.methods)
 	}
 }
 
@@ -308,7 +309,7 @@ func (q *review8545PauseStreamRead) AcquireChannelReplyDelivery(ctx context.Cont
 func TestReview8545PostgresStaleStreamCannotOverwriteSettledAnswer(t *testing.T) {
 	bot := &auditBot{}
 	a, base, c, e := review8545Setup(t, bot)
-	a.handleTaskMessage(telegramPartialEvent(e.TaskID, chatDoneContent(e.Payload)))
+	a.handleTaskMessage(telegramPartialEvent(e.TaskID, channel.ChatDoneContent(e.Payload)))
 	c.advance(privateEditInterval + time.Millisecond)
 	q := &review8545PauseStreamRead{review8545Queries: base, entered: make(chan struct{}), release: make(chan struct{})}
 	q.pause.Store(true)
@@ -329,7 +330,7 @@ func TestReview8545PostgresStaleStreamCannotOverwriteSettledAnswer(t *testing.T)
 	<-done
 	bot.mu.Lock()
 	defer bot.mu.Unlock()
-	if bot.messages[1] != chatDoneContent(e.Payload) {
+	if bot.messages[1] != channel.ChatDoneContent(e.Payload) {
 		t.Fatalf("settled final answer was overwritten: %q; methods=%v", bot.messages[1], bot.methods)
 	}
 }

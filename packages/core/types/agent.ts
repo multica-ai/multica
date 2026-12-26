@@ -1214,24 +1214,6 @@ export interface RuntimeUsageByAgent {
   task_count: number;
 }
 
-// One (hour, model) row for the "By hour" tab; hour ∈ 0..23. Hours with
-// zero activity are omitted by the server; the client fills the gap to
-// render a continuous axis. Model preserved for client-side cost math.
-export interface RuntimeUsageByHour {
-  hour: number;
-  model: string;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_write_tokens: number;
-  cost_usd_ticks?: number;
-  uncosted_input_tokens?: number;
-  uncosted_output_tokens?: number;
-  uncosted_cache_read_tokens?: number;
-  uncosted_cache_write_tokens?: number;
-  task_count: number;
-}
-
 // One (date, provider, model) bucket of token usage for the workspace
 // dashboard. Workspace-scoped (no runtime_id) and optionally narrowed to a
 // single project on the server side. `provider` is kept on the wire so the

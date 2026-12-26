@@ -42,8 +42,8 @@ func NewDingTalkResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.O
 	}
 	set := engine.ResolverSet{
 		Installation: &installationResolver{q: q},
-		Identity:     &identityResolver{q: q},
-		Dedup:        &deduper{q: q},
+		Identity:     engine.NewDBIdentityResolver(q),
+		Dedup:        engine.NewDBDeduper(q),
 		Session: &sessionBinder{session: engine.NewChatSession(q, tx, TypeDingTalk, engine.SessionTitles{
 			Group:    "DingTalk group",
 			Direct:   "DingTalk direct message",
@@ -66,8 +66,6 @@ func NewDingTalkResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.O
 
 var (
 	_ engine.InstallationResolver = (*installationResolver)(nil)
-	_ engine.IdentityResolver     = (*identityResolver)(nil)
-	_ engine.Deduper              = (*deduper)(nil)
 	_ engine.SessionBinder        = (*sessionBinder)(nil)
 	_ engine.Auditor              = (*auditor)(nil)
 )
@@ -200,70 +198,6 @@ func (r *installationResolver) ResolveInstallation(ctx context.Context, msg chan
 		Active:          inst.Status == "active",
 		Platform:        inst,
 	}, nil
-}
-
-// ---- identity ----
-
-type identityResolver struct{ q *db.Queries }
-
-func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (engine.ResolvedIdentity, error) {
-	binding, err := r.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
-		InstallationID: inst.ID,
-		ChannelUserID:  msg.Source.SenderID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
-		}
-		return engine.ResolvedIdentity{}, err
-	}
-	// Binding existence no longer proves membership (no FK); re-check.
-	if _, err := r.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		UserID:      binding.MulticaUserID,
-		WorkspaceID: inst.WorkspaceID,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return engine.ResolvedIdentity{}, engine.ErrSenderNotMember
-		}
-		return engine.ResolvedIdentity{}, err
-	}
-	return engine.ResolvedIdentity{UserID: binding.MulticaUserID}, nil
-}
-
-// ---- dedup ----
-
-type deduper struct{ q *db.Queries }
-
-func (r *deduper) Claim(ctx context.Context, installationID pgtype.UUID, messageID string) (pgtype.UUID, error) {
-	claim, err := r.q.ClaimChannelInboundDedup(ctx, db.ClaimChannelInboundDedupParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return pgtype.UUID{}, engine.ErrDuplicate
-		}
-		return pgtype.UUID{}, err
-	}
-	return claim.ClaimToken, nil
-}
-
-func (r *deduper) Mark(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
-	_, err := r.q.MarkChannelInboundDedupProcessed(ctx, db.MarkChannelInboundDedupProcessedParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-		ClaimToken:     claimToken,
-	})
-	return err
-}
-
-func (r *deduper) Release(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
-	_, err := r.q.ReleaseChannelInboundDedup(ctx, db.ReleaseChannelInboundDedupParams{
-		InstallationID: installationID,
-		MessageID:      messageID,
-		ClaimToken:     claimToken,
-	})
-	return err
 }
 
 // ---- session bind / append ----
@@ -497,24 +431,9 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 }
 
 func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {
-	in := engine.BindMediaInput{
-		MessageID:            p.MessageID,
-		SessionID:            p.SessionID,
-		WorkspaceID:          p.WorkspaceID,
-		Sender:               p.Sender,
-		IssueID:              p.IssueID,
-		IssueDescriptionBase: p.IssueDescriptionBase,
-		IssueCommandText:     p.IssueCommandText,
-		Body:                 p.Body,
-		MediaRefs:            p.MediaRefs,
-		PersistBody:          p.PersistBody,
-	}
-	if richer, ok := r.session.(interface {
-		BindMediaRefsWithResult(context.Context, engine.BindMediaInput) (engine.BindMediaResult, error)
-	}); ok {
-		return richer.BindMediaRefsWithResult(ctx, in)
-	}
-	return engine.BindMediaResult{}, r.session.BindMediaRefs(ctx, in)
+	in := engine.BindMediaInputFromParams(p)
+	in.PersistBody = p.PersistBody
+	return engine.BindSessionMedia(ctx, r.session, in)
 }
 
 // ---- audit ----

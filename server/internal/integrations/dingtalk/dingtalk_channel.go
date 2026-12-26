@@ -337,7 +337,7 @@ func newDingTalkFactoryWithRegistry(deps ChannelDeps, slots *dispatchSlotRegistr
 		if err := json.Unmarshal(cfg.Raw, &ic); err != nil {
 			return nil, fmt.Errorf("dingtalk: decode installation config: %w", err)
 		}
-		appSecret, err := decryptToken(ic.AppSecretEncrypted, deps.Decrypt)
+		appSecret, err := channel.DecryptToken(ic.AppSecretEncrypted, deps.Decrypt)
 		if err != nil {
 			return nil, fmt.Errorf("dingtalk: decrypt app secret: %w", err)
 		}

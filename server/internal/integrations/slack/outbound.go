@@ -94,7 +94,7 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		// Issue / autopilot tasks carry no chat_session.
 		return nil
 	}
-	content := chatDoneContent(e.Payload)
+	content := channel.ChatDoneContent(e.Payload)
 	if content == "" {
 		return nil // nothing to say (empty completion)
 	}
@@ -234,18 +234,4 @@ func outboundTarget(b db.ChannelChatSessionBinding) (channelID, threadTS string)
 		threadTS = b.LastThreadID.String
 	}
 	return channelID, threadTS
-}
-
-// chatDoneContent extracts the reply text from an EventChatDone payload (the
-// typed payload, or its map form after a serialization round trip).
-func chatDoneContent(payload any) string {
-	switch p := payload.(type) {
-	case protocol.ChatDonePayload:
-		return p.Content
-	case map[string]any:
-		if s, ok := p["content"].(string); ok {
-			return s
-		}
-	}
-	return ""
 }

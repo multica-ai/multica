@@ -884,7 +884,7 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAgentArchive(cmd *cobra.Command, args []string) error {
+func runAgentLifecycleAction(cmd *cobra.Command, agentID, action, pastTense string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -894,8 +894,8 @@ func runAgentArchive(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/agents/"+args[0]+"/archive", nil, &result); err != nil {
-		return fmt.Errorf("archive agent: %w", err)
+	if err := client.PostJSON(ctx, "/api/agents/"+agentID+"/"+action, nil, &result); err != nil {
+		return fmt.Errorf("%s agent: %w", action, err)
 	}
 
 	output, _ := cmd.Flags().GetString("output")
@@ -903,31 +903,16 @@ func runAgentArchive(cmd *cobra.Command, args []string) error {
 		return cli.PrintJSON(os.Stdout, result)
 	}
 
-	fmt.Printf("Agent archived: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
+	fmt.Printf("Agent %s: %s (%s)\n", pastTense, strVal(result, "name"), strVal(result, "id"))
 	return nil
 }
 
+func runAgentArchive(cmd *cobra.Command, args []string) error {
+	return runAgentLifecycleAction(cmd, args[0], "archive", "archived")
+}
+
 func runAgentRestore(cmd *cobra.Command, args []string) error {
-	client, err := newAPIClient(cmd)
-	if err != nil {
-		return err
-	}
-
-	ctx, cancel := cli.APIContext(context.Background())
-	defer cancel()
-
-	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/agents/"+args[0]+"/restore", nil, &result); err != nil {
-		return fmt.Errorf("restore agent: %w", err)
-	}
-
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Agent restored: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
-	return nil
+	return runAgentLifecycleAction(cmd, args[0], "restore", "restored")
 }
 
 func runAgentTasks(cmd *cobra.Command, args []string) error {

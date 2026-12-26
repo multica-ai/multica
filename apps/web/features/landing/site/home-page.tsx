@@ -10,7 +10,6 @@ import {
   ActionLink,
   Container,
   actionClassName,
-  Eyebrow,
   Section,
   SectionHeader,
   focusRing,

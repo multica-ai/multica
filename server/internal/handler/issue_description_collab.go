@@ -224,20 +224,7 @@ func writeIssueDescriptionMergeConflict(w http.ResponseWriter, result collab.Res
 }
 
 func writeIssueDescriptionEditFailed(w http.ResponseWriter, failure *collab.EditFailure, revision int64, content string) {
-	msg := "old_text was not found in the description"
-	switch failure.Reason {
-	case "ambiguous":
-		msg = "old_text matches more than once; quote more context or set replace_all"
-	case "empty":
-		msg = "old_text must not be empty"
-	}
-	writeJSON(w, http.StatusConflict, map[string]any{
-		"error":           msg,
-		"code":            "issue_description_edit_failed",
-		"failure":         failure,
-		"actual_revision": revision,
-		"content":         content,
-	})
+	writeCollabEditFailed(w, "description", "issue_description_edit_failed", failure, revision, content)
 }
 
 // writeFieldTooLong reports a text field over its limit. The status is 413

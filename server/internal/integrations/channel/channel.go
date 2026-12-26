@@ -2,7 +2,10 @@ package channel
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -107,3 +110,25 @@ type Config struct {
 // instantiate a per-installation Channel. A Factory should validate Raw
 // and return an error rather than a half-built Channel.
 type Factory func(cfg Config) (Channel, error)
+
+// DecryptToken base64-decodes a stored ciphertext (tolerating MIME newline
+// wrapping from PostgreSQL's encode(...,'base64')) and runs it through decrypt.
+// An empty stored value decodes to ""; a nil decrypt returns the decoded bytes.
+func DecryptToken(enc string, decrypt func([]byte) ([]byte, error)) (string, error) {
+	if enc == "" {
+		return "", nil
+	}
+	cleaned := strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "").Replace(enc)
+	ciphertext, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("base64 decode: %w", err)
+	}
+	if decrypt == nil {
+		return string(ciphertext), nil
+	}
+	plaintext, err := decrypt(ciphertext)
+	if err != nil {
+		return "", err
+	}
+	return string(plaintext), nil
+}

@@ -51,8 +51,6 @@ export function defaultWorkflow(workflows: readonly IssueWorkflow[] | undefined)
 /** Statuses with fixed places at the ends of a workflow, in the order they sit. */
 export const WORKFLOW_HEAD_STATUSES = ["backlog", "todo"] as const;
 export const WORKFLOW_TAIL_STATUSES = ["blocked", "done", "cancelled"] as const;
-/** Fixed statuses a workflow may leave out; the others every workflow lists. */
-export const WORKFLOW_OPTIONAL_STATUSES = ["backlog", "blocked"] as const;
 const FIXED_STATUSES = new Set<string>([...WORKFLOW_HEAD_STATUSES, ...WORKFLOW_TAIL_STATUSES]);
 const NO_HANDOFF_STATUSES = new Set(["backlog", "done", "cancelled"]);
 

@@ -1,6 +1,11 @@
 package channel
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
 
 // ChatType discriminates a 1:1 direct conversation with the bot from a
 // multi-party group chat. Product behavior differs: direct chats ingest
@@ -233,4 +238,40 @@ type SendResult struct {
 	// logical reply is split into multiple messages. Adapters that never chunk
 	// may leave it empty and return only MessageID for compatibility.
 	MessageIDs []string
+}
+
+// SafePathSegment reduces an id to characters safe in an attachment filename.
+func SafePathSegment(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "unknown"
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "unknown"
+	}
+	return out
+}
+
+// ChatDoneContent extracts the reply text from an EventChatDone payload
+// (typed ChatDonePayload in-process, map[string]any after JSON round-trip).
+func ChatDoneContent(payload any) string {
+	switch p := payload.(type) {
+	case protocol.ChatDonePayload:
+		return p.Content
+	case map[string]any:
+		if s, ok := p["content"].(string); ok {
+			return s
+		}
+	}
+	return ""
 }

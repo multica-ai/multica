@@ -286,3 +286,15 @@ func TestOutbound_RegisterAndHandleEventNoopOnNonWecom(t *testing.T) {
 	// Publishing must not panic; the handler runs synchronously on the bus.
 	bus.Publish(events.Event{Type: protocol.EventChatDone, ChatSessionID: "55555555-5555-5555-5555-555555555555", Payload: protocol.ChatDonePayload{Content: "x"}})
 }
+
+func TestNewResolverSet_NilStoreDoesNotPanic(t *testing.T) {
+	t.Parallel()
+	session := engine.NewChatSession(nil, nil, channel.Type("wecom"), engine.SessionTitles{})
+	set := NewResolverSet(nil, session, nil, nil)
+	if set.Session == nil {
+		t.Fatal("expected non-nil Session binder when store is nil")
+	}
+	if set.Dedup == nil {
+		t.Fatal("expected non-nil Dedup when store is nil")
+	}
+}

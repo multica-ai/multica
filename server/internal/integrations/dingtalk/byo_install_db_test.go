@@ -157,7 +157,7 @@ VALUES ($1, $2, $3, 'https://storage.example.test/old-image', $4)
 		t.Fatalf("different AppKey reused installation id %s", oldInstallID)
 	}
 
-	resolver := identityResolver{q: db.New(pool)}
+	resolver := engine.NewDBIdentityResolver(db.New(pool))
 	_, err = resolver.ResolveSender(ctx, engine.ResolvedInstallation{
 		ID:          row.ID,
 		WorkspaceID: util.MustParseUUID(workspaceID),

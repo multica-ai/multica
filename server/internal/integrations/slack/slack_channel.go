@@ -244,14 +244,14 @@ func newSlackFactory(deps ChannelDeps) channel.Factory {
 		if err := json.Unmarshal(cfg.Raw, &ic); err != nil {
 			return nil, fmt.Errorf("slack: decode installation config: %w", err)
 		}
-		appToken, err := decryptToken(ic.AppTokenEncrypted, deps.Decrypt)
+		appToken, err := channel.DecryptToken(ic.AppTokenEncrypted, deps.Decrypt)
 		if err != nil {
 			return nil, fmt.Errorf("slack: decrypt app token: %w", err)
 		}
 		if appToken == "" {
 			return nil, errors.New("slack: installation has no app-level token")
 		}
-		botToken, err := decryptToken(ic.BotTokenEncrypted, deps.Decrypt)
+		botToken, err := channel.DecryptToken(ic.BotTokenEncrypted, deps.Decrypt)
 		if err != nil {
 			return nil, fmt.Errorf("slack: decrypt bot token: %w", err)
 		}

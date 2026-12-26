@@ -43,7 +43,7 @@ func (s *slackDMControlStarter) StartSlackDMChat(ctx context.Context, inst engin
 	if envelopeID == "" {
 		return errors.New("slack /new: missing socket envelope id")
 	}
-	d := &deduper{q: s.q}
+	d := engine.NewDBDeduper(s.q)
 	claim, err := d.Claim(ctx, inst.ID, envelopeID)
 	if err != nil {
 		return err
@@ -121,7 +121,7 @@ func (s *slackDMControlStarter) ClearSlackDMContext(ctx context.Context, inst en
 	if envelopeID == "" {
 		return errors.New("slack /clear: missing socket envelope id")
 	}
-	d := &deduper{q: s.q}
+	d := engine.NewDBDeduper(s.q)
 	claim, err := d.Claim(ctx, inst.ID, envelopeID)
 	if err != nil {
 		return err

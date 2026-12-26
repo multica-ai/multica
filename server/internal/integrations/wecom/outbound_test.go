@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -981,17 +982,17 @@ func TestHandleInboxNew_IgnoresNonMemberRecipient(t *testing.T) {
 
 func TestChatDoneContent(t *testing.T) {
 	t.Parallel()
-	if got := chatDoneContent(protocol.ChatDonePayload{Content: "typed"}); got != "typed" {
+	if got := channel.ChatDoneContent(protocol.ChatDonePayload{Content: "typed"}); got != "typed" {
 		t.Errorf("typed payload = %q, want typed", got)
 	}
 	roundTripped := map[string]any{"content": "mapped"}
-	if got := chatDoneContent(roundTripped); got != "mapped" {
+	if got := channel.ChatDoneContent(roundTripped); got != "mapped" {
 		t.Errorf("map payload = %q, want mapped", got)
 	}
-	if got := chatDoneContent(map[string]any{"other": 1}); got != "" {
+	if got := channel.ChatDoneContent(map[string]any{"other": 1}); got != "" {
 		t.Errorf("payload without content = %q, want empty", got)
 	}
-	if got := chatDoneContent(json.RawMessage(`{}`)); got != "" {
+	if got := channel.ChatDoneContent(json.RawMessage(`{}`)); got != "" {
 		t.Errorf("unknown payload type = %q, want empty", got)
 	}
 }

@@ -368,7 +368,7 @@ func PruneHermesSessionStores(daemonProfile string, retention time.Duration, now
 				// Same "newest mtime is last activity, plus total size" walk the
 				// memory store prunes on; SQLite bumps the database's mtime on
 				// every commit, so an advancing conversation keeps its shard fresh.
-				newest, size := hermesMemoryStoreStat(storeDir)
+				newest, size := dirStat(storeDir)
 				if newest.IsZero() || now.Sub(newest) <= retention {
 					kept++
 					continue

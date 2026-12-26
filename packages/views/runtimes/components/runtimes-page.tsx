@@ -1118,5 +1118,3 @@ function OrphanRuntimeProfiles({
     </section>
   );
 }
-
-export default RuntimesPage;

@@ -20,7 +20,6 @@
 package telegram
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -76,7 +75,7 @@ func decodeCredentials(raw json.RawMessage, decrypt Decrypter) (credentials, err
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return credentials{}, fmt.Errorf("decode telegram installation config: %w", err)
 	}
-	token, err := decryptToken(cfg.BotTokenEncrypted, decrypt)
+	token, err := channel.DecryptToken(cfg.BotTokenEncrypted, decrypt)
 	if err != nil {
 		return credentials{}, fmt.Errorf("decrypt bot token: %w", err)
 	}
@@ -101,41 +100,6 @@ func DecodePublicConfig(raw json.RawMessage) PublicConfig {
 	var cfg installConfig
 	_ = json.Unmarshal(raw, &cfg)
 	return PublicConfig{BotID: cfg.AppID, BotUsername: cfg.BotUsername}
-}
-
-// decryptToken base64-decodes the stored ciphertext (tolerating MIME newline
-// wrapping) and runs it through the injected Decrypter; mirrors the Slack
-// helper of the same name.
-func decryptToken(enc string, decrypt Decrypter) (string, error) {
-	if enc == "" {
-		return "", nil
-	}
-	ciphertext, err := base64.StdEncoding.DecodeString(stripWhitespace(enc))
-	if err != nil {
-		return "", fmt.Errorf("base64 decode: %w", err)
-	}
-	if decrypt == nil {
-		return string(ciphertext), nil
-	}
-	plaintext, err := decrypt(ciphertext)
-	if err != nil {
-		return "", err
-	}
-	return string(plaintext), nil
-}
-
-func stripWhitespace(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch r {
-		case ' ', '\t', '\n', '\r':
-			continue
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 // parseBotID extracts the bot's numeric id from a bot token. BotFather tokens

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -132,7 +133,7 @@ func TestRegisterValidatesAndEncryptsBotToken(t *testing.T) {
 	if cfg.AppID != "12345" || cfg.BotUsername != "multica_test_bot" || strings.Contains(cfg.BotTokenEncrypted, "secret") {
 		t.Fatalf("unsafe or incorrect config = %+v", cfg)
 	}
-	plain, err := decryptToken(cfg.BotTokenEncrypted, svc.box.Open)
+	plain, err := channel.DecryptToken(cfg.BotTokenEncrypted, svc.box.Open)
 	if err != nil || plain != "12345:secret" {
 		t.Fatalf("decrypted token = %q, %v", plain, err)
 	}

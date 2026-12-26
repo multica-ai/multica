@@ -510,3 +510,103 @@ type TypingSettlement struct {
 	WorkspaceID, InstallationID, ThroughMessageID pgtype.UUID
 	ContextRevision                               int64
 }
+
+// NewDBIdentityResolver returns the standard IdentityResolver backed by the
+// shared channel_user_binding and member tables.
+func NewDBIdentityResolver(q *db.Queries) IdentityResolver {
+	return &dbIdentityResolver{q: q}
+}
+
+type dbIdentityResolver struct{ q *db.Queries }
+
+func (r *dbIdentityResolver) ResolveSender(ctx context.Context, inst ResolvedInstallation, msg channel.InboundMessage) (ResolvedIdentity, error) {
+	binding, err := r.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
+		InstallationID: inst.ID,
+		ChannelUserID:  msg.Source.SenderID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ResolvedIdentity{}, ErrSenderUnbound
+		}
+		return ResolvedIdentity{}, err
+	}
+	// Binding existence no longer proves membership (no FK); re-check.
+	if _, err := r.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      binding.MulticaUserID,
+		WorkspaceID: inst.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ResolvedIdentity{}, ErrSenderNotMember
+		}
+		return ResolvedIdentity{}, err
+	}
+	return ResolvedIdentity{UserID: binding.MulticaUserID}, nil
+}
+
+// NewDBDeduper returns the standard Deduper backed by channel_inbound_message_dedup.
+func NewDBDeduper(q *db.Queries) Deduper {
+	return &dbDeduper{q: q}
+}
+
+type dbDeduper struct{ q *db.Queries }
+
+func (r *dbDeduper) Claim(ctx context.Context, installationID pgtype.UUID, messageID string) (pgtype.UUID, error) {
+	claim, err := r.q.ClaimChannelInboundDedup(ctx, db.ClaimChannelInboundDedupParams{
+		InstallationID: installationID,
+		MessageID:      messageID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return pgtype.UUID{}, ErrDuplicate
+		}
+		return pgtype.UUID{}, err
+	}
+	return claim.ClaimToken, nil
+}
+
+func (r *dbDeduper) Mark(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
+	_, err := r.q.MarkChannelInboundDedupProcessed(ctx, db.MarkChannelInboundDedupProcessedParams{
+		InstallationID: installationID,
+		MessageID:      messageID,
+		ClaimToken:     claimToken,
+	})
+	return err
+}
+
+func (r *dbDeduper) Release(ctx context.Context, installationID pgtype.UUID, messageID string, claimToken pgtype.UUID) error {
+	_, err := r.q.ReleaseChannelInboundDedup(ctx, db.ReleaseChannelInboundDedupParams{
+		InstallationID: installationID,
+		MessageID:      messageID,
+		ClaimToken:     claimToken,
+	})
+	return err
+}
+
+// BindMediaInputFromParams copies the standard media-binding fields from
+// BindMediaParams (leaving PersistBody false unless the caller opts in).
+func BindMediaInputFromParams(p BindMediaParams) BindMediaInput {
+	return BindMediaInput{
+		MessageID:            p.MessageID,
+		SessionID:            p.SessionID,
+		WorkspaceID:          p.WorkspaceID,
+		Sender:               p.Sender,
+		IssueID:              p.IssueID,
+		IssueDescriptionBase: p.IssueDescriptionBase,
+		IssueCommandText:     p.IssueCommandText,
+		Body:                 p.Body,
+		MediaRefs:            p.MediaRefs,
+	}
+}
+
+// BindSessionMedia forwards in to session.BindMediaRefsWithResult when
+// supported, falling back to session.BindMediaRefs.
+func BindSessionMedia(ctx context.Context, session interface {
+	BindMediaRefs(context.Context, BindMediaInput) error
+}, in BindMediaInput) (BindMediaResult, error) {
+	if richer, ok := session.(interface {
+		BindMediaRefsWithResult(context.Context, BindMediaInput) (BindMediaResult, error)
+	}); ok {
+		return richer.BindMediaRefsWithResult(ctx, in)
+	}
+	return BindMediaResult{}, session.BindMediaRefs(ctx, in)
+}

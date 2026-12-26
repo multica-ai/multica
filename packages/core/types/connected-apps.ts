@@ -198,11 +198,3 @@ export interface AppRequestList {
 export interface UpdateAgentAppsRequest {
   apps: { toolkit_slug: string; account_scope: AppAccountScope; level: AppAccessLevel }[];
 }
-
-/** `app_request:changed` realtime payload: ids and status only. */
-export interface AppRequestChangedPayload {
-  request_id: string;
-  issue_id: string | null;
-  chat_session_id: string | null;
-  status: string;
-}
