@@ -434,7 +434,9 @@ var antigravityUpstreamRequestFailedRe = regexp.MustCompile(
 // so it stays a plain failure.
 func antigravityTransientMidTurnError(providerError string, toolFinishedThisTurn bool) bool {
 	trimmed := strings.TrimSpace(providerError)
-	if strings.EqualFold(trimmed, antigravityNetworkIssueError) || strings.EqualFold(trimmed, antigravityStreamInterruptedError) {
+	if strings.EqualFold(trimmed, antigravityNetworkIssueError) ||
+		strings.EqualFold(trimmed, antigravityNetworkIssueError+" (response may be truncated)") ||
+		strings.EqualFold(trimmed, antigravityStreamInterruptedError) {
 		return true
 	}
 	if match := antigravityUpstreamRequestFailedRe.FindStringSubmatch(trimmed); match != nil {
