@@ -1311,6 +1311,8 @@ jobs:
         # Chocolatey-installed opencode.exe is a real PE binary, not a .cmd
         # shim) with an oversized prompt and pins that the process starts, argv
         # stays free of the prompt, and the full payload arrives on stdin.
+        # The exit fixture also needs Windows to reproduce the full 32-bit
+        # teardown status (0xc0000409) reported in #5872.
         #
         # Process-tree ownership: a Job Object is the only way to prove
         # whole-tree termination on Windows, and only a real Windows runner can
@@ -1338,7 +1340,7 @@ jobs:
         run: |
           $run = @(
             '^(TestCursorExecutePromptSurvivesPowerShellShim|TestPiExecutePromptSurvivesPowerShellShim|TestQwenExecutePromptSurvivesPowerShellShim|TestPlatformCursorInvocation|TestPlatformCopilotInvocation|TestPlatformPiInvocation|TestPlatformQwenInvocation)'
-            '^TestOpencodeExecuteOversizedPromptStartsOnWindows$'
+            '^(TestOpencodeExecuteOversizedPromptStartsOnWindows|TestOpencodeBackendCrashOnExit)$'
             '^(TestStartOwnedProcessTreeCapturesImmediateDescendants|TestStartOwnedProcessTreeLeavesNoSuspendedChild|TestWaitProcessGroupGoneWithoutOwnershipReportsUnconfirmed|TestCodexInitializeRetrySupportedWithOwnedProcessTree|TestCodexWindowsDescendantsDieWithTheOwnedProcessTree|TestCodeArtsWindowsCancellationTerminatesDescendants|TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout)$'
             '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$'
             '^TestWindowsRunCollect'
