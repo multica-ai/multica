@@ -2144,7 +2144,8 @@ WHERE c.issue_id = $1
             OR c.id = ANY(cancelled.coalesced_comment_ids)
         )
   )
-  -- Nor does a comment whose author chose not to start this agent for it.
+  -- Nor does a comment whose author chose not to start this agent for it,
+  -- or whose delivery to this agent was terminally refused for this revision.
   AND NOT COALESCE($5::uuid = ANY(c.suppressed_agent_ids), false)
   AND (
       (

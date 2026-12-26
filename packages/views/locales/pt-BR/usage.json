@@ -12,7 +12,9 @@
     "attribution_label": "Atribuição",
     "all_attribution": "Todas as atribuições",
     "standalone_only": "Apenas agentes individuais",
-    "squads_group": "Squads"
+    "squads_group": "Squads",
+    "caller_label": "Solicitante",
+    "all_callers": "Qualquer pessoa"
   },
   "history_limit": {
     "note": "Seu plano cobre os últimos {{days}} dias. Faça upgrade para ver dados anteriores. Nada é excluído.",

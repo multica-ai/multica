@@ -1,4 +1,5 @@
 import { qoderAgentId } from "./qoder-runtime-config";
+import { catalogRuntimeForCli } from "./runtime-cli";
 import { isRuntimeUsableForUser } from "../runtimes/access";
 import type {
   Agent,
@@ -41,6 +42,8 @@ export interface AgentDraft {
   thinkingLevel: string;
   /** Runtime-native execution tier (Codex Speed), scoped to `model`. */
   serviceTier: string;
+  /** Optional per-agent concurrency override; omitted falls back to backend default. */
+  maxConcurrentTasks?: number;
   skillIds: Set<string>;
   permissionScope: AgentPermissionScope;
   memberIds: Set<string>;
@@ -64,6 +67,17 @@ export const EMPTY_AGENT_DRAFT: AgentDraft = {
   memberIds: new Set(),
   teamIds: new Set(),
 };
+
+function isValidAgentMaxConcurrentTasks(
+  value: number | null | undefined,
+): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= AGENT_MAX_CONCURRENT_TASKS_MIN &&
+    value <= AGENT_MAX_CONCURRENT_TASKS_MAX
+  );
+}
 
 /**
  * Draft fields whose only meaning comes from the currently selected
@@ -192,13 +206,13 @@ export function buildDuplicateDraft(
     canAddInvocationMembers?: boolean;
   },
 ): AgentDraft {
-  const keepsRuntime =
-    !!source.runtime_id &&
-    options.runtimes.some(
-      (runtime) =>
-        runtime.id === source.runtime_id &&
-        isRuntimeUsableForUser(runtime, options.currentUserId),
-    );
+  const recommendedCli = source.cli || source.runtime_config_summary?.recommended.cli || "";
+  const sourceRuntimeId = source.share_runtime === false
+    ? catalogRuntimeForCli(options.runtimes, recommendedCli, options.currentUserId)?.id
+    : options.runtimes.find((runtime) =>
+        runtime.id === source.runtime_id && isRuntimeUsableForUser(runtime, options.currentUserId),
+      )?.id;
+  const keepsRuntime = !!sourceRuntimeId;
   return {
     ...EMPTY_AGENT_DRAFT,
     name: `${source.name}${options.nameSuffix}`,
@@ -206,13 +220,14 @@ export function buildDuplicateDraft(
     instructions: source.instructions ?? "",
     conversationStarters: (source.conversation_starters ?? []).map((item) => ({ ...item })),
     avatarUrl: source.avatar_url ?? null,
-    runtimeId: keepsRuntime
-      ? (source.runtime_id as string)
-      : options.fallbackRuntimeId,
+    runtimeId: sourceRuntimeId ?? options.fallbackRuntimeId,
     qoderAgentId: keepsRuntime ? qoderAgentId(source.runtime_config) : "",
     model: keepsRuntime ? source.model ?? "" : "",
     thinkingLevel: keepsRuntime ? source.thinking_level ?? "" : "",
     serviceTier: keepsRuntime ? source.service_tier ?? "" : "",
+    ...(isValidAgentMaxConcurrentTasks(source.max_concurrent_tasks)
+      ? { maxConcurrentTasks: source.max_concurrent_tasks }
+      : {}),
     // A restricted skill can't be added to a new agent by someone who can't
     // open it, so the copy leaves it out (see restrictedSkillsLeftOut).
     skillIds: new Set(source.skills.filter((skill) => !skill.restricted).map((skill) => skill.id)),
@@ -229,13 +244,14 @@ export function buildDuplicateDraft(
 export function buildCreateAgentRequest(options: {
   draft: AgentDraft;
   runtimeId: string;
+  runtimeCli?: string;
   /** Provider of `runtimeId`; drafts outlive runtime switches, so fields the target runtime cannot run are dropped here. */
   runtimeProvider?: string;
   /** Creation-source attribution for the `agent_created` analytics event. */
   template?: string;
   duplicateSource?: AgentDetail | null;
 }): CreateAgentRequest {
-  const { runtimeId, runtimeProvider, template, duplicateSource } = options;
+  const { runtimeId, runtimeCli, runtimeProvider, template, duplicateSource } = options;
   const qoder = runtimeProvider === QODER_PROVIDER;
   // The Qoder bridge refuses skills and execution overrides, and the form
   // hides them once Qoder is chosen.
@@ -263,7 +279,8 @@ export function buildCreateAgentRequest(options: {
         }
       : {}),
     avatar_url: draft.avatarUrl ?? draft.defaultAvatarUrl,
-    runtime_id: runtimeId,
+    runtime_id: runtimeCli ? "" : runtimeId,
+    ...(runtimeCli ? { cli: runtimeCli.trim().toLowerCase() } : {}),
     ...(draft.qoderAgentId ? { runtime_config: { qoder_agent_id: draft.qoderAgentId } } : {}),
     model: draft.model.trim() || undefined,
     thinking_level: draft.thinkingLevel.trim() || undefined,
@@ -274,17 +291,17 @@ export function buildCreateAgentRequest(options: {
     skill_ids: [...draft.skillIds],
     template,
   };
+  if (isValidAgentMaxConcurrentTasks(draft.maxConcurrentTasks)) {
+    request.max_concurrent_tasks = draft.maxConcurrentTasks;
+  } else if (
+    duplicateSource &&
+    isValidAgentMaxConcurrentTasks(duplicateSource.max_concurrent_tasks)
+  ) {
+    request.max_concurrent_tasks = duplicateSource.max_concurrent_tasks;
+  }
   if (duplicateSource) {
     if (!qoder && duplicateSource.custom_args.length > 0) {
       request.custom_args = duplicateSource.custom_args;
-    }
-    const sourceConcurrency = duplicateSource.max_concurrent_tasks;
-    if (
-      Number.isInteger(sourceConcurrency) &&
-      sourceConcurrency >= AGENT_MAX_CONCURRENT_TASKS_MIN &&
-      sourceConcurrency <= AGENT_MAX_CONCURRENT_TASKS_MAX
-    ) {
-      request.max_concurrent_tasks = sourceConcurrency;
     }
   }
   return request;

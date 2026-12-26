@@ -222,6 +222,14 @@ describe("agent draft execution overrides", () => {
   });
 
   it("carries the runtime-independent duplicate config", () => {
+    const copiedDraft = buildDuplicateDraft(sourceAgent(), {
+      runtimes: [CODEX_RUNTIME],
+      currentUserId: "user-1",
+      fallbackRuntimeId: "runtime-1",
+      nameSuffix: " copy",
+    });
+    expect(copiedDraft.maxConcurrentTasks).toBe(9);
+
     const request = buildCreateAgentRequest({
       draft: { ...draft(), thinkingLevel: "high", serviceTier: "priority" },
       runtimeId: "runtime-1",
@@ -231,6 +239,46 @@ describe("agent draft execution overrides", () => {
     expect(request.custom_args).toEqual(["--verbose"]);
     expect(request.max_concurrent_tasks).toBe(9);
     expect(request.thinking_level).toBe("high");
+
+    const editedRequest = buildCreateAgentRequest({
+      draft: { ...copiedDraft, maxConcurrentTasks: 4 },
+      runtimeId: "runtime-1",
+      duplicateSource: sourceAgent(),
+    });
+    expect(editedRequest.max_concurrent_tasks).toBe(4);
+  });
+
+  it("sends draft maxConcurrentTasks on smart and fixed creates and omits when unset", () => {
+    expect(
+      buildCreateAgentRequest({
+        draft: draft(),
+        runtimeId: "runtime-1",
+      }).max_concurrent_tasks,
+    ).toBeUndefined();
+
+    expect(
+      buildCreateAgentRequest({
+        draft: { ...draft(), maxConcurrentTasks: 12 },
+        runtimeId: "runtime-1",
+        runtimeCli: "codex",
+        runtimeProvider: "codex",
+      }),
+    ).toMatchObject({
+      runtime_id: "",
+      cli: "codex",
+      max_concurrent_tasks: 12,
+    });
+
+    expect(
+      buildCreateAgentRequest({
+        draft: { ...draft(), maxConcurrentTasks: 8 },
+        runtimeId: "runtime-1",
+        runtimeProvider: "codex",
+      }),
+    ).toMatchObject({
+      runtime_id: "runtime-1",
+      max_concurrent_tasks: 8,
+    });
   });
 
   it.each([0, -1, 51])(
@@ -249,11 +297,12 @@ describe("agent draft execution overrides", () => {
     },
   );
 
-  it("clears model, thinking level and service tier on a runtime change", () => {
+  it("clears model, thinking level and service tier on a runtime change while keeping concurrency", () => {
     const current = {
       ...draft(),
       thinkingLevel: "high",
       serviceTier: "priority",
+      maxConcurrentTasks: 9,
     };
 
     expect(applyDraftRuntimeChange(current, "runtime-2")).toMatchObject({
@@ -261,6 +310,7 @@ describe("agent draft execution overrides", () => {
       model: "",
       thinkingLevel: "",
       serviceTier: "",
+      maxConcurrentTasks: 9,
     });
   });
 

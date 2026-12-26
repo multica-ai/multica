@@ -66,6 +66,10 @@ import {
   ListPropertiesResponseSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   RuntimeModelListRequestSchema,
+  AgentRuntimeConfigSummarySchema,
+  UserRuntimePreferenceSchema,
+  MALFORMED_USER_RUNTIME_PREFERENCE,
+  RuntimeConfigHintSchema,
   SearchProjectsResponseSchema,
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
@@ -3362,5 +3366,77 @@ describe("IssueWaitingSummaryRowSchema", () => {
     expect(blockerRow.agent_id).toBe("");
     // Unknown/system-only condition shapes catch cleanly to null while waiting_source drives the badge label.
     expect(blockerRow.condition).toBeNull();
+  });
+});
+
+describe("user preference schemas", () => {
+  it("accepts user_preference source on AgentRuntimeConfigSummarySchema and preference source on RuntimeConfigHintSchema", () => {
+    const parsedSummary = AgentRuntimeConfigSummarySchema.parse({
+      recommended: {
+        cli: "cursor",
+        runtime_id: "",
+        model: "composer-2.5",
+        thinking_level: "medium",
+        max_concurrent_tasks: 2,
+        editable: false,
+      },
+      current: {
+        runtime_id: "rt-codex",
+        model: "gpt-5.4",
+        thinking_level: "high",
+        service_tier: "priority",
+        max_concurrent_tasks: 4,
+        strategy: "recommended",
+        source: "user_preference",
+        persisted: false,
+        editable: true,
+        notice_required: false,
+        resolution_status: "ready",
+      },
+    });
+    expect(parsedSummary.current.source).toBe("user_preference");
+
+    const hint = RuntimeConfigHintSchema.parse({
+      kind: "agent",
+      should_show: false,
+      runtime_name: "Codex Local",
+      model_label: "gpt-5.4",
+      source: "preference",
+    });
+    expect(hint).toMatchObject({ kind: "agent", source: "preference" });
+  });
+
+  it("parses complete UserRuntimePreference payloads and falls back cleanly on malformed data", () => {
+    const parsed = UserRuntimePreferenceSchema.parse({
+      runtime_id: "rt-codex",
+      model: "gpt-5.4",
+      thinking_level: "high",
+      service_tier: "priority",
+      max_concurrent_tasks: 4,
+      prioritize_over_recommended: true,
+      persisted: true,
+      editable: true,
+      resolution_status: "ready",
+    });
+    expect(parsed).toMatchObject({
+      runtime_id: "rt-codex",
+      model: "gpt-5.4",
+      thinking_level: "high",
+      service_tier: "priority",
+      max_concurrent_tasks: 4,
+      prioritize_over_recommended: true,
+      persisted: true,
+      editable: true,
+      resolution_status: "ready",
+    });
+
+    expect(
+      parseWithFallback(
+        { max_concurrent_tasks: "invalid" },
+        UserRuntimePreferenceSchema,
+        MALFORMED_USER_RUNTIME_PREFERENCE,
+        { endpoint: "GET /api/runtime-preferences" },
+      ),
+    ).toEqual(MALFORMED_USER_RUNTIME_PREFERENCE);
   });
 });

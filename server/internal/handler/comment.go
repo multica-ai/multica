@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -1949,6 +1950,12 @@ func keepRootConnected(byID map[string]db.Comment) []db.Comment {
 }
 
 type CreateCommentRequest struct {
+	RuntimeOriginatorMode     string   `json:"runtime_originator_mode"`
+	RuntimeOriginatorAgentIDs []string `json:"runtime_originator_agent_ids"`
+	// RuntimeSourceTaskIDs pins a sticky "current task" continuation to the
+	// run the member picked in the popover (agent id → that run's task id).
+	// Sticky-only: an explicit requester override ignores it.
+	RuntimeSourceTaskIDs map[string]string `json:"runtime_source_task_ids"`
 	// Content is the comment body. With Question it is the optional text shown
 	// above the card; the server appends the question's Markdown rendering.
 	Content          string   `json:"content"`
@@ -2006,10 +2013,12 @@ const (
 )
 
 type commentAgentTrigger struct {
-	Agent          db.Agent
-	Source         commentAgentTriggerSource
-	Squad          *db.Squad
-	AlreadyPending bool
+	RuntimeRequester    pgtype.UUID
+	RuntimeSourceTaskID pgtype.UUID
+	Agent               db.Agent
+	Source              commentAgentTriggerSource
+	Squad               *db.Squad
+	AlreadyPending      bool
 	// NonLeaderAgentReply marks an agent comment routed back to a squad leader
 	// from worker context. The worker need not be a squad member. Completion may
 	// replay it only if creation recorded it as a planned input.
@@ -2297,6 +2306,21 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	routing, ok := parseCommentRuntimeRouting(w, r, req.RuntimeOriginatorMode, req.RuntimeOriginatorAgentIDs, authorType, authorID)
+	if !ok {
+		return
+	}
+	sourceTasks, ok := parseRuntimeSourceTaskIDs(w, req.RuntimeSourceTaskIDs, authorType)
+	if !ok {
+		return
+	}
+	// Picks are per-agent: a comment may pin one agent's continuation to its
+	// current task while routing another agent through the member's own
+	// runtime. Each map applies only to the agents it names.
+	if len(sourceTasks) > 0 {
+		routing.sourceTasks = sourceTasks
+	}
+
 	// A member's explicit skill selection cannot ride the running-turn channel:
 	// the text-only injection cannot invoke a skill, so the comment needs a
 	// turn of its own. Attachments ride fine: the composer inlines each one's
@@ -2580,7 +2604,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).
-	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer, routing)
 	resp.TriggerOutcomes = outcomes
 	resp.NoAgentRoute = unrouted && h.commentMissedAgent(r.Context(), issue, parentComment, authorType, authorID)
 	if !steer.empty() {
@@ -2632,7 +2656,7 @@ func isNoteComment(content string) bool {
 //
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
-func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
+func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest, routing ...commentRuntimeRouting) ([]CommentTriggerOutcome, bool) {
 	if isNoteComment(comment.Content) {
 		return nil, false
 	}
@@ -2644,6 +2668,17 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		handoffPlan:             handoffPlan,
 	})
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
+	if len(routing) > 0 {
+		for i := range triggers {
+			id := triggers[i].Agent.ID
+			if !triggers[i].Agent.ShareRuntime && (len(routing[0].agents) == 0 || routing[0].agents[id]) {
+				triggers[i].RuntimeRequester = routing[0].user
+			}
+			if sourceTaskID, ok := routing[0].sourceTasks[id]; ok && !triggers[i].Agent.ShareRuntime {
+				triggers[i].RuntimeSourceTaskID = sourceTaskID
+			}
+		}
+	}
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
 	triggers, steered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, triggers, steer)
 	enqueued := h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, triggers)
@@ -2773,10 +2808,15 @@ func filterSuppressedCommentAgentTriggers(triggers []commentAgentTrigger, suppre
 // leader can be reported honestly as coalesced rather than as if its own leader
 // context ran.
 type commentEnqueueResult struct {
-	status      DispatchStatus
-	reason      DispatchReasonCode
-	execSquadID string
+	status          DispatchStatus
+	reason          DispatchReasonCode
+	execSquadID     string
+	explicitRouting bool
 }
+
+// ReasonStaleRuntimePick mirrors dispatch.ReasonStaleRuntimePick: the picked
+// run is stale, and the client asks for a re-selection.
+const ReasonStaleRuntimePick = dispatch.ReasonStaleRuntimePick
 
 // enqueueCommentAgentTriggers enqueues each resolved trigger (already deduped by
 // executing agent) and returns the result keyed by executing agent id
@@ -2786,16 +2826,16 @@ type commentEnqueueResult struct {
 // was handled, no duplicate task); only a real enqueue failure is blocked.
 func (h *Handler) enqueueCommentAgentTriggers(ctx context.Context, issue db.Issue, source commentDeliverySource, triggers []commentAgentTrigger) map[string]commentEnqueueResult {
 	results := make(map[string]commentEnqueueResult, len(triggers))
-	record := func(trigger commentAgentTrigger, status DispatchStatus, reason DispatchReasonCode) {
+	record := func(trigger commentAgentTrigger, status DispatchStatus, reason DispatchReasonCode, explicitRouting bool) {
 		execSquadID := ""
 		if trigger.Squad != nil {
 			execSquadID = uuidToString(trigger.Squad.ID)
 		}
-		results[uuidToString(trigger.Agent.ID)] = commentEnqueueResult{status: status, reason: reason, execSquadID: execSquadID}
+		results[uuidToString(trigger.Agent.ID)] = commentEnqueueResult{status: status, reason: reason, execSquadID: execSquadID, explicitRouting: explicitRouting}
 	}
 	for _, trigger := range triggers {
-		status, reason := h.resolveCommentTriggerEnqueue(ctx, issue, trigger, source)
-		record(trigger, status, reason)
+		status, reason, explicitRouting := h.resolveCommentTriggerEnqueue(ctx, issue, trigger, source)
+		record(trigger, status, reason, explicitRouting)
 	}
 	return results
 }
@@ -2804,7 +2844,7 @@ func (h *Handler) enqueueCommentAgentTriggers(ctx context.Context, issue db.Issu
 // Producers and background replay share a claim for the same comment revision.
 // A queued task may merge input only at the same reviewed head; otherwise the
 // durable record retains responsibility until delivery or withdrawal.
-func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, source commentDeliverySource) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, source commentDeliverySource) (DispatchStatus, DispatchReasonCode, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	comment := source.Comment
@@ -2816,14 +2856,22 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	if source.OriginatorUserID != "" {
 		originatorID = parseUUID(source.OriginatorUserID)
 	}
+	var runtimeRequesterID, runtimeSourceTaskID pgtype.UUID
+	if !trigger.Agent.ShareRuntime {
+		runtimeRequesterID = trigger.RuntimeRequester
+		if !runtimeRequesterID.Valid {
+			runtimeSourceTaskID = trigger.RuntimeSourceTaskID
+		}
+	}
 	obligation, err := h.Queries.UpsertCommentDeliveryObligation(ctx, db.UpsertCommentDeliveryObligationParams{
 		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
 		SourceRevision: comment.Revision, SourceContent: comment.Content,
 		ActorType: source.ActorType, ActorID: actorID, OriginatorUserID: originatorID, AuthoringTaskID: comment.SourceTaskID,
+		RuntimeRequesterUserID: runtimeRequesterID, RuntimeSourceTaskID: runtimeSourceTaskID,
 	})
 	if err != nil {
 		slog.Error("persist comment input failed", "issue_id", uuidToString(issue.ID), "error", err)
-		return DispatchBlocked, ReasonInternalError
+		return DispatchBlocked, ReasonInternalError, false
 	}
 	obligation, err = h.Queries.TryClaimCommentDeliveryObligation(ctx, db.TryClaimCommentDeliveryObligationParams{
 		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
@@ -2833,30 +2881,32 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		if _, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
 			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
 		}); err != nil {
-			return DispatchBlocked, ReasonInternalError
+			return DispatchBlocked, ReasonInternalError, false
 		}
-		return DispatchDeferred, ReasonDeferred
+		return DispatchDeferred, ReasonDeferred, false
 	}
 	if err != nil {
-		return DispatchBlocked, ReasonInternalError
+		return DispatchBlocked, ReasonInternalError, false
 	}
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
+	explicitRouting := obligation.RuntimeRequesterUserID.Valid || obligation.RuntimeSourceTaskID.Valid
 	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
-		return DispatchDeferred, ReasonDeferred
+		return DispatchDeferred, ReasonDeferred, explicitRouting
 	}
 	if coverage.Settled.Valid && coverage.Settled.Bool {
 		if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, CommentRevision: obligation.CommentRevision,
 		}); err != nil {
-			return DispatchDeferred, ReasonDeferred
+			return DispatchDeferred, ReasonDeferred, explicitRouting
 		}
-		return DispatchCoalesced, ReasonCoalesced
+		return DispatchCoalesced, ReasonCoalesced, explicitRouting
 	}
 	if coverage.Planned {
-		return DispatchDeferred, ReasonDeferred
+		return DispatchDeferred, ReasonDeferred, explicitRouting
 	}
-	return h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+	status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+	return status, reason, explicitRouting
 }
 
 func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation) (status DispatchStatus, reason DispatchReasonCode, retry bool) {
@@ -2895,7 +2945,7 @@ func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.
 			}
 			// No same-head QUEUED row to fold into (merge missed). The two paths
 			// resolve differently.
-			if !lostRace && !trigger.NonLeaderAgentReply {
+			if !lostRace && !trigger.NonLeaderAgentReply && !trigger.RuntimeRequester.Valid && !trigger.RuntimeSourceTaskID.Valid {
 				// (b) AlreadyPending path: this comment arrived AFTER its task, so
 				// it is newer than the task and completion reconcile covers it by
 				// timestamp; MUL-4195 leaves the claimed task untouched. Defer to
@@ -3007,6 +3057,12 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	if errors.Is(err, service.ErrAttributionPolicyRead) {
 		return ReasonInternalError
 	}
+	if errors.Is(err, service.ErrStickySourceUnavailable) {
+		return ReasonStaleRuntimePick
+	}
+	if reason, ok := service.RuntimeConfigDispatchReason(err); ok {
+		return reason
+	}
 	if errors.Is(err, service.ErrAttributionFailClosed) {
 		return ReasonAttributionBlocked
 	}
@@ -3033,6 +3089,11 @@ func commentDeliveryEnqueueFailure(err error) (reason DispatchReasonCode, retry 
 		return ReasonTargetUnavailable, false
 	case errors.Is(err, service.ErrAgentNoRuntime):
 		return ReasonAgentRuntimeRequired, false
+	case errors.Is(err, service.ErrStickySourceUnavailable):
+		return ReasonStaleRuntimePick, false
+	}
+	if reason, ok := service.RuntimeConfigDispatchReason(err); ok {
+		return reason, reason == ReasonInternalError
 	}
 	reason = commentEnqueueFailureReason(err)
 	return reason, reason == ReasonInternalError
@@ -3112,6 +3173,15 @@ const (
 	commentMergeAttributionBlocked
 	// commentMergeProjectAccessBlocked: project access was explicitly denied.
 	commentMergeProjectAccessBlocked
+	// commentMergeAgentRuntimeRequired: no usable runtime for this target.
+	commentMergeAgentRuntimeRequired
+	// commentMergeTargetUnavailable: target agent/model unavailable.
+	commentMergeTargetUnavailable
+	// commentMergeRuntimeOffline: resolved runtime is offline without fallback.
+	commentMergeRuntimeOffline
+	// commentMergeStaleRuntimePick: explicitly selected continuation source task
+	// is missing, never dispatched, or no longer eligible.
+	commentMergeStaleRuntimePick
 	// commentMergeError: an unknown attribution/DB error. Fail closed (keep the
 	// task, no duplicate enqueue), but the merge did not complete → outcome
 	// internal_error, not success.
@@ -3130,6 +3200,14 @@ func commentMergeTerminalOutcome(result commentMergeResult) (status DispatchStat
 		return DispatchBlocked, ReasonAttributionBlocked, true
 	case commentMergeProjectAccessBlocked:
 		return DispatchBlocked, ReasonProjectAccessBlocked, true
+	case commentMergeAgentRuntimeRequired:
+		return DispatchBlocked, ReasonAgentRuntimeRequired, true
+	case commentMergeTargetUnavailable:
+		return DispatchBlocked, ReasonTargetUnavailable, true
+	case commentMergeRuntimeOffline:
+		return DispatchBlocked, ReasonRuntimeOffline, true
+	case commentMergeStaleRuntimePick:
+		return DispatchBlocked, ReasonStaleRuntimePick, true
 	case commentMergeError:
 		return DispatchBlocked, ReasonInternalError, true
 	default: // commentMergeNoPendingTask
@@ -3138,11 +3216,25 @@ func commentMergeTerminalOutcome(result commentMergeResult) (status DispatchStat
 }
 
 func commentMergeFailureResult(err error) commentMergeResult {
+	switch {
+	case errors.Is(err, service.ErrAgentArchived):
+		return commentMergeTargetUnavailable
+	case errors.Is(err, service.ErrAgentNoRuntime):
+		return commentMergeAgentRuntimeRequired
+	}
 	switch commentEnqueueFailureReason(err) {
 	case ReasonAttributionBlocked:
 		return commentMergeAttributionBlocked
 	case ReasonProjectAccessBlocked:
 		return commentMergeProjectAccessBlocked
+	case ReasonAgentRuntimeRequired:
+		return commentMergeAgentRuntimeRequired
+	case ReasonTargetUnavailable:
+		return commentMergeTargetUnavailable
+	case ReasonRuntimeOffline:
+		return commentMergeRuntimeOffline
+	case ReasonStaleRuntimePick:
+		return commentMergeStaleRuntimePick
 	default:
 		return commentMergeError
 	}
@@ -3216,7 +3308,111 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		HeadSha:                 headSha,
 	}
 	var row db.AgentTaskQueue
-	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+	if !trigger.Agent.ShareRuntime {
+		requester := trigger.RuntimeRequester
+		if !requester.Valid {
+			requester = obligation.RuntimeRequesterUserID
+		}
+		if !requester.Valid {
+			sourceTaskID := trigger.RuntimeSourceTaskID
+			if !sourceTaskID.Valid {
+				sourceTaskID = obligation.RuntimeSourceTaskID
+			}
+			var requiredRuntimeID pgtype.UUID
+			if sourceTaskID.Valid {
+				src, srcErr := service.StickyRuntimeForExplicitSource(ctx, h.Queries, issue.ID, trigger.Agent.ID, sourceTaskID)
+				if srcErr != nil {
+					return commentMergeFailureResult(srcErr)
+				}
+				requiredRuntimeID = src.RuntimeID
+				params.RequiredRuntimeID = requiredRuntimeID
+			}
+			// Continuing an authorized task keeps its machine, catalog snapshot,
+			// and execution attribution. An explicit personal selection may move it,
+			// while an explicit source-task continuation only folds into a non-shared
+			// task already targeting that same machine.
+			params.KeepExecutionSnapshot = true
+			err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, requiredRuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+				if sourceTaskID.Valid {
+					fresh, srcErr := service.StickyRuntimeForExplicitSource(ctx, q, issue.ID, trigger.Agent.ID, sourceTaskID)
+					if srcErr != nil {
+						return srcErr
+					}
+					if fresh.RuntimeID != requiredRuntimeID {
+						return service.ErrCommentDeliveryChanged
+					}
+				}
+				params.HeadSha = currentHead
+				var writeErr error
+				row, writeErr = q.MergeCommentIntoPendingTask(ctx, params)
+				return writeErr
+			})
+			if err != nil {
+				if isNotFound(err) {
+					return commentMergeNoPendingTask
+				}
+				slog.Warn("merge comment into pending task failed",
+					"issue_id", uuidToString(issue.ID),
+					"agent_id", uuidToString(trigger.Agent.ID),
+					"error", err)
+				return commentMergeFailureResult(err)
+			}
+			h.TaskService.BroadcastTaskCoalesced(ctx, row)
+			return commentMergeSucceeded
+		}
+		if obligation.ActorType != "member" || requester != obligation.ActorID || attr.UserID != requester {
+			return commentMergeAttributionBlocked
+		}
+		resolveRequesterRuntime := func(q *db.Queries) (service.EffectiveRuntimeConfig, error) {
+			effective, resolveErr := service.ResolveEffectiveRuntimeConfig(ctx, q, trigger.Agent, requester, h.liveRuntimeModels())
+			if resolveErr != nil {
+				if status, _, ok := service.RuntimeConfigResolutionFromError(resolveErr); !ok || status != service.RuntimeConfigResolutionRuntimeOffline || !effective.RuntimeID.Valid {
+					return service.EffectiveRuntimeConfig{}, resolveErr
+				}
+			}
+			return effective, nil
+		}
+		effective, resolveErr := resolveRequesterRuntime(h.Queries)
+		if resolveErr != nil {
+			return commentMergeFailureResult(resolveErr)
+		}
+		params.NewRuntimeID = effective.RuntimeID
+		params.EffectiveModel = service.TaskEffectiveModel(effective)
+		params.EffectiveThinkingLevel = service.TaskEffectiveThinkingLevel(effective)
+		params.EffectiveServiceTier = service.TaskEffectiveServiceTier(effective)
+		params.EffectiveRuntimeConfig = effective.RuntimeConfig
+		params.EffectiveMaxConcurrentTasks = service.TaskEffectiveMaxConcurrentTasks(effective)
+		params.RuntimeConfigSource = service.TaskRuntimeConfigSource(effective)
+		params.RuntimeConfigHint = service.RuntimeConfigHintJSON(effective.Hint)
+		err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, effective.RuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+			fresh, rerr := resolveRequesterRuntime(q)
+			if rerr != nil {
+				return rerr
+			}
+			if fresh.RuntimeID != effective.RuntimeID {
+				return service.ErrCommentDeliveryChanged
+			}
+			params.HeadSha = currentHead
+			var writeErr error
+			row, writeErr = q.MergeCommentIntoPendingTask(ctx, params)
+			return writeErr
+		})
+		if err != nil {
+			if isNotFound(err) {
+				return commentMergeNoPendingTask
+			}
+			slog.Warn("merge comment into pending task failed",
+				"issue_id", uuidToString(issue.ID),
+				"agent_id", uuidToString(trigger.Agent.ID),
+				"error", err)
+			return commentMergeFailureResult(err)
+		}
+		h.TaskService.RecordHumanDelegation(ctx, attr)
+		h.TaskService.BroadcastTaskCoalesced(ctx, row)
+		h.TaskService.NotifyRuntimeMayHaveWork(effective.RuntimeID)
+		return commentMergeSucceeded
+	}
+	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, trigger.Agent.RuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
 		params.HeadSha = currentHead
 		var writeErr error
 		row, writeErr = q.MergeCommentIntoPendingTask(ctx, params)
@@ -3266,9 +3462,33 @@ func (h *Handler) registerPlannedCommentForActiveTask(ctx context.Context, issue
 	if err != nil {
 		return false, err
 	}
-	params := db.RegisterPlannedCommentForActiveTaskParams{CommentID: obligation.CommentID, IssueID: issue.ID, AgentID: trigger.Agent.ID, HeadSha: headSha}
+	var runtimeOriginatorOverride, runtimeSourceTaskID pgtype.UUID
+	if !trigger.Agent.ShareRuntime {
+		runtimeOriginatorOverride = trigger.RuntimeRequester
+		if !runtimeOriginatorOverride.Valid {
+			runtimeOriginatorOverride = obligation.RuntimeRequesterUserID
+		}
+		if !runtimeOriginatorOverride.Valid {
+			runtimeSourceTaskID = trigger.RuntimeSourceTaskID
+			if !runtimeSourceTaskID.Valid {
+				runtimeSourceTaskID = obligation.RuntimeSourceTaskID
+			}
+		}
+	}
+	params := db.RegisterPlannedCommentForActiveTaskParams{
+		CommentID:               obligation.CommentID,
+		IssueID:                 issue.ID,
+		AgentID:                 trigger.Agent.ID,
+		RuntimeOriginatorUserID: runtimeOriginatorOverride,
+		RuntimeSourceTaskID:     runtimeSourceTaskID,
+		HeadSha:                 headSha,
+	}
+	var targetRuntimeID pgtype.UUID
+	if trigger.Agent.ShareRuntime {
+		targetRuntimeID = trigger.Agent.RuntimeID
+	}
 	var row db.RegisterPlannedCommentForActiveTaskRow
-	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, targetRuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
 		params.HeadSha = currentHead
 		var writeErr error
 		row, writeErr = q.RegisterPlannedCommentForActiveTask(ctx, params)
@@ -3298,9 +3518,6 @@ func logCommentEnqueueFailure(msg string, err error, attrs ...any) {
 	slog.Warn(msg, append(attrs, "error", err)...)
 }
 
-// enqueueSingleCommentTrigger creates a fresh task for one computed trigger.
-// Split out of enqueueCommentAgentTriggers so the merge-not-drop path
-// (MUL-4195) can fall back to it when a pending task vanished mid-flight.
 // enqueueSingleCommentTrigger enqueues one resolved trigger and returns the
 // enqueue error (nil on success) so the caller can surface a
 // trigger_outcome (MUL-4525 §2).
@@ -3557,7 +3774,7 @@ func (h *Handler) routeReplyToParentAuthor(ctx context.Context, issue db.Issue, 
 		ID:          parent.AuthorID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || !agent.RuntimeID.Valid || agent.ArchivedAt.Valid {
+	if err != nil || !service.AgentHasRuntimeBinding(agent) || agent.ArchivedAt.Valid {
 		return commentAgentTrigger{}, false
 	}
 	if !h.canInvokeAgent(ctx, agent, authorType, authorID, opts.OriginatorUserID, uuidToString(issue.WorkspaceID)) {
@@ -3756,7 +3973,7 @@ func (h *Handler) routeConversationContinuationToAgent(ctx context.Context, issu
 		ID:          agentID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || !agent.RuntimeID.Valid || agent.ArchivedAt.Valid {
+	if err != nil || !service.AgentHasRuntimeBinding(agent) || agent.ArchivedAt.Valid {
 		return commentAgentTrigger{}, false
 	}
 	if !h.canInvokeAgent(ctx, agent, "member", memberID, memberID, uuidToString(issue.WorkspaceID)) {
@@ -3847,7 +4064,7 @@ func (h *Handler) routeAssignedSquadLeaderFallback(ctx context.Context, issue db
 		ID:          squad.LeaderID,
 		WorkspaceID: issue.WorkspaceID,
 	})
-	if err != nil || !agent.RuntimeID.Valid || agent.ArchivedAt.Valid {
+	if err != nil || !service.AgentHasRuntimeBinding(agent) || agent.ArchivedAt.Valid {
 		return commentAgentTrigger{}, false
 	}
 	if !h.canInvokeAgent(ctx, agent, authorType, authorID, opts.OriginatorUserID, uuidToString(issue.WorkspaceID)) {
@@ -4220,15 +4437,33 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Content          string    `json:"content"`
-		ContentBase      *string   `json:"content_base,omitempty"`
-		AttachmentIDs    *[]string `json:"attachment_ids"`
-		SuppressAgentIDs []string  `json:"suppress_agent_ids"`
-		ExpectedRevision *int64    `json:"expected_revision,omitempty"`
+		RuntimeOriginatorMode     string            `json:"runtime_originator_mode"`
+		RuntimeOriginatorAgentIDs []string          `json:"runtime_originator_agent_ids"`
+		RuntimeSourceTaskIDs      map[string]string `json:"runtime_source_task_ids"`
+		Content                   string            `json:"content"`
+		ContentBase               *string           `json:"content_base,omitempty"`
+		AttachmentIDs             *[]string         `json:"attachment_ids"`
+		SuppressAgentIDs          []string          `json:"suppress_agent_ids"`
+		ExpectedRevision          *int64            `json:"expected_revision,omitempty"`
 	}
 	if !decodeCommentRequest(w, r, &req) {
 		return
 	}
+	routing, ok := parseCommentRuntimeRouting(w, r, req.RuntimeOriginatorMode, req.RuntimeOriginatorAgentIDs, actorType, actorID)
+	if !ok {
+		return
+	}
+	sourceTasks, ok := parseRuntimeSourceTaskIDs(w, req.RuntimeSourceTaskIDs, actorType)
+	if !ok {
+		return
+	}
+	// Picks are per-agent: a comment may pin one agent's continuation to its
+	// current task while routing another agent through the member's own
+	// runtime. Each map applies only to the agents it names.
+	if len(sourceTasks) > 0 {
+		routing.sourceTasks = sourceTasks
+	}
+
 	// See CreateComment: strip NUL / invalid-UTF-8 bytes PostgreSQL's TEXT column
 	// rejects before the empty check, so an edit that introduces such a byte
 	// can't 500 (GH #5388).
@@ -4483,7 +4718,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, existing.ID)
-		outcomes, _ := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), suppressAgentIDs, commentSteerRequest{})
+		outcomes, _ := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), suppressAgentIDs, commentSteerRequest{}, routing)
 		return outcomes
 	}
 
@@ -5198,6 +5433,7 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 				}, agentID)...)
 			}
 		}
+		scoped = filterSuppressedCommentAgentTriggers(scoped, comment.SuppressedAgentIds)
 		if len(scoped) > 0 {
 			h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, scoped)
 		}
@@ -5413,4 +5649,67 @@ func filterHiddenDelegatedFailureComments(
 		}
 	}
 	return filtered
+}
+
+// A requester override can only name the authenticated human. Agent IDs scope
+// which of the already authorized triggers use that override.
+type commentRuntimeRouting struct {
+	user   pgtype.UUID
+	agents map[pgtype.UUID]bool
+	// sourceTasks pins a sticky continuation to the run the member picked
+	// (agent id → that run's task id). Only consulted in sticky mode.
+	sourceTasks map[pgtype.UUID]pgtype.UUID
+}
+
+// parseRuntimeSourceTaskIDs validates the pick map: every key and value must
+// be a UUID, and human members only — machine credentials have no popover.
+func parseRuntimeSourceTaskIDs(w http.ResponseWriter, raw map[string]string, actorType string) (map[pgtype.UUID]pgtype.UUID, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if actorType != "member" {
+		writeError(w, http.StatusForbidden, "runtime_source_task_ids requires a human member")
+		return nil, false
+	}
+	out := make(map[pgtype.UUID]pgtype.UUID, len(raw))
+	for agentRaw, taskRaw := range raw {
+		agentID, ok := parseUUIDOrBadRequest(w, agentRaw, "runtime_source_task_ids agent id")
+		if !ok {
+			return nil, false
+		}
+		taskID, ok := parseUUIDOrBadRequest(w, taskRaw, "runtime_source_task_ids task id")
+		if !ok {
+			return nil, false
+		}
+		out[agentID] = taskID
+	}
+	return out, true
+}
+
+func parseCommentRuntimeRouting(w http.ResponseWriter, r *http.Request, mode string, rawIDs []string, actorType, actorID string) (commentRuntimeRouting, bool) {
+	ids, ok := parseUUIDSliceOrBadRequest(w, rawIDs, "runtime_originator_agent_ids")
+	if !ok {
+		return commentRuntimeRouting{}, false
+	}
+	switch strings.TrimSpace(mode) {
+	case "", "sticky":
+		return commentRuntimeRouting{}, true
+	case "requester":
+		if actorType != "member" || isMachineCredentialActor(r) {
+			writeError(w, http.StatusForbidden, "requester runtime routing requires a human member")
+			return commentRuntimeRouting{}, false
+		}
+		user, ok := parseUUIDOrBadRequest(w, actorID, "requester")
+		if !ok {
+			return commentRuntimeRouting{}, false
+		}
+		routing := commentRuntimeRouting{user: user, agents: make(map[pgtype.UUID]bool, len(ids))}
+		for _, id := range ids {
+			routing.agents[id] = true
+		}
+		return routing, true
+	default:
+		writeError(w, http.StatusBadRequest, "runtime_originator_mode must be sticky or requester")
+		return commentRuntimeRouting{}, false
+	}
 }

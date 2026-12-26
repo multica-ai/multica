@@ -66,6 +66,12 @@ vi.mock("./tabs/activity-tab", () => ({
     {children}
     </>
   ),
+  resolveAgentCallerId: (callerOverride: string | "all" | undefined, currentUserId: string | null) =>
+    callerOverride === undefined
+      ? currentUserId
+      : callerOverride === "all"
+        ? null
+        : callerOverride,
 }));
 // Reports what the page handed it, so a test can tell the agent's own record
 // apart from a list row and from "not loaded yet".
@@ -183,7 +189,8 @@ const mockCopyText = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
-vi.mock("@multica/core/agents", () => ({
+vi.mock("@multica/core/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/agents")>()),
   isAgentRuntimeBound: (agent: { runtime_id: string; runtime_bound?: boolean }) =>
     agent.runtime_bound !== false && agent.runtime_id.length > 0,
   useWorkspacePresenceMap: () => ({ byAgent: presenceRef.current }),

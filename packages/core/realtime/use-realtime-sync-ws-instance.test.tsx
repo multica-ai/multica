@@ -2598,7 +2598,7 @@ describe("useRealtimeSync — coalesced squad member-status refreshes", () => {
 
   it("coalesces squad member-status refetches across daemon, agent, and task events, defers while hidden, and leaves the static squad list alone", async () => {
     const { emit } = mountRealtime();
-    const memberStatusKey = workspaceKeys.squadMemberStatus("ws-1", "squad-1");
+    const memberStatusKey = workspaceKeys.squadMemberStatus("ws-1", "squad-1", "user-1");
     const squadsListKey = workspaceKeys.squads("ws-1");
     const memberStatusFn = vi.fn(async () => []);
     const squadsListFn = vi.fn(async () => []);

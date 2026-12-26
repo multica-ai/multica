@@ -217,6 +217,26 @@
     "auto_open_in_desktop": {
       "title": "自动在桌面端打开链接",
       "hint": "从浏览器外部打开任务、聊天、项目和文档链接时，自动转到桌面端。仅对当前浏览器生效。"
+    },
+    "runtime_title": "偏好运行时",
+    "runtime": {
+      "description": "智能运行时与新建智能体的默认配置。",
+      "runtime": "运行时",
+      "model": "模型",
+      "thinking": "思考",
+      "speed": "速度",
+      "concurrency": "并发数",
+      "concurrency_hint": "默认 {{count}}。",
+      "prioritize_over_recommended": "优先级高于推荐",
+      "prioritize_over_recommended_hint": "优先使用此处配置，而非智能体推荐配置。",
+      "reset": "恢复默认",
+      "loading": "加载中...",
+      "load_failed": "加载偏好运行时失败。",
+      "saved_toast": "偏好运行时已更新",
+      "reset_toast": "已恢复默认偏好运行时",
+      "save_failed_toast": "更新偏好运行时失败",
+      "reset_failed_toast": "恢复默认偏好运行时失败",
+      "model_unavailable_named": "模型 \"{{model}}\" 不可用，请更换或清空。"
     }
   },
   "appearance": {

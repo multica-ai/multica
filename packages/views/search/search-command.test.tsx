@@ -631,7 +631,7 @@ describe("SearchCommand", () => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       renderSearch();
       await user.type(input(), "settings");
-      fireEvent.click(await screen.findByText("Settings"), { metaKey: true });
+      fireEvent.click(await rowText("Settings"), { metaKey: true });
 
       expect(open).toHaveBeenCalledWith(
         "https://app.multica//ws-test/settings",
@@ -648,7 +648,7 @@ describe("SearchCommand", () => {
       const open = vi.spyOn(window, "open").mockReturnValue(null);
       renderSearch();
       await user.type(input(), "settings");
-      await screen.findByText("Settings");
+      await rowText("Settings");
       fireEvent.keyDown(input(), { key: "Enter", metaKey: true });
 
       expect(open).toHaveBeenCalledWith(
@@ -666,7 +666,7 @@ describe("SearchCommand", () => {
       renderSearch();
       fireEvent.click(input(), { metaKey: true });
       await user.type(input(), "settings");
-      await user.click(await screen.findByText("Settings"));
+      await user.click(await rowText("Settings"));
 
       expect(mockPush).toHaveBeenCalledWith("/ws-test/settings");
       expect(open).not.toHaveBeenCalled();

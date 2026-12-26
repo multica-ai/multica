@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -244,7 +245,12 @@ func (r commentDeliveryReadRows) Err() error {
 func (h *Handler) commentDeliveryReader() (*Handler, *commentDeliveryReads) {
 	reads := &commentDeliveryReads{dbExecutor: h.DB}
 	q := db.New(reads)
-	return &Handler{Queries: q, TaskService: &service.TaskService{Queries: q}, Metrics: h.Metrics}, reads
+	return &Handler{
+		Queries:           q,
+		TaskService:       &service.TaskService{Queries: q, LiveRuntimeModels: h.liveRuntimeModels()},
+		ModelCatalogCache: h.ModelCatalogCache,
+		Metrics:           h.Metrics,
+	}, reads
 }
 
 func commentDeliveryInputMatches(obligation db.CommentDeliveryObligation, comment db.Comment) bool {
@@ -309,7 +315,7 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 	case err != nil || target.ArchivedAt.Valid:
 		// A removed or archived target cannot run this input later either.
 		reason = ReasonTargetUnavailable
-	case !target.RuntimeID.Valid:
+	case !service.AgentHasRuntimeBinding(target):
 		reason = ReasonAgentRuntimeRequired
 	default:
 		reader, reads := h.commentDeliveryReader()
@@ -319,6 +325,18 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		}
 		if allowed {
 			trigger.Agent = target
+			if !target.ShareRuntime {
+				if obligation.RuntimeRequesterUserID.Valid {
+					trigger.RuntimeRequester = obligation.RuntimeRequesterUserID
+					trigger.RuntimeSourceTaskID = pgtype.UUID{}
+				} else if obligation.RuntimeSourceTaskID.Valid {
+					trigger.RuntimeRequester = pgtype.UUID{}
+					trigger.RuntimeSourceTaskID = obligation.RuntimeSourceTaskID
+				}
+			} else {
+				trigger.RuntimeRequester = pgtype.UUID{}
+				trigger.RuntimeSourceTaskID = pgtype.UUID{}
+			}
 			status, reason, retry = h.resolveCommentTriggerEnqueueNow(ctx, issue, trigger, obligation)
 		}
 	}
@@ -329,9 +347,13 @@ func (h *Handler) dispatchClaimedCommentDelivery(ctx context.Context, obligation
 		// The accepted record remains available for retry after transient failure.
 		return DispatchDeferred, ReasonDeferred
 	}
-	if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
-		WorkspaceID: obligation.WorkspaceID, CommentID: obligation.CommentID,
-		AgentID: obligation.AgentID, CommentRevision: obligation.CommentRevision,
+	if err := h.Queries.SettleRefusedCommentDeliveryObligation(ctx, db.SettleRefusedCommentDeliveryObligationParams{
+		WorkspaceID:     obligation.WorkspaceID,
+		CommentID:       obligation.CommentID,
+		AgentID:         obligation.AgentID,
+		CommentRevision: obligation.CommentRevision,
+		CommentContent:  obligation.CommentContent,
+		LeaseUntil:      obligation.LeaseUntil,
 	}); err != nil {
 		return DispatchBlocked, ReasonInternalError
 	}

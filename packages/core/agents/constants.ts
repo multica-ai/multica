@@ -21,7 +21,8 @@ export const AGENT_CONVERSATION_STARTERS_MAX = 3;
 export const AGENT_CONVERSATION_STARTER_LABEL_MAX_LENGTH = 80;
 export const AGENT_CONVERSATION_STARTER_MAX_LENGTH = 4000;
 
-// Valid range for the per-agent scheduler cap. Kept here so creation,
-// duplication, and settings editing cannot silently drift.
+// Valid range and default for the per-agent scheduler cap. Kept here so
+// creation, duplication, and settings editing cannot silently drift.
 export const AGENT_MAX_CONCURRENT_TASKS_MIN = 1;
 export const AGENT_MAX_CONCURRENT_TASKS_MAX = 50;
+export const AGENT_MAX_CONCURRENT_TASKS_DEFAULT = 6;

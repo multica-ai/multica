@@ -361,7 +361,7 @@ func resolveWakeTarget(ctx context.Context, q *db.Queries, issue db.Issue) (wake
 	target := wakeTarget{Type: issue.AssigneeType.String, ID: issue.AssigneeID}
 	assign := func(a db.Agent) {
 		target.Assigned = a
-		if a.RuntimeID.Valid && !a.ArchivedAt.Valid {
+		if AgentHasRuntimeBinding(a) && !a.ArchivedAt.Valid {
 			target.Agent = a
 		}
 	}
@@ -945,6 +945,21 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
+	effective, err := resolveTaskRuntimeConfigOn(ctx, q, agent, attr.UserID, s.Tasks.LiveRuntimeModels)
+	if err != nil {
+		reason, ok := RuntimeConfigDispatchReason(err)
+		if !ok {
+			return err
+		}
+		facts["outcome"], facts["reason"] = "none", string(reason)
+		if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+			return err
+		}
+		if err = note(wakeupActivityTriggered, facts); err != nil {
+			return err
+		}
+		return commit()
+	}
 	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
 	if err != nil {
 		return err
@@ -958,7 +973,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_system": w.SystemRule.String})
 	task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{
-		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: agent.RuntimeID, IssueID: issue.ID, Priority: priorityToInt(issue.Priority),
+		ID: dbid.NewV7(), AgentID: agent.ID, RuntimeID: effective.RuntimeID, EffectiveModel: TaskEffectiveModel(effective), EffectiveThinkingLevel: TaskEffectiveThinkingLevel(effective), EffectiveServiceTier: TaskEffectiveServiceTier(effective), EffectiveRuntimeConfig: effective.RuntimeConfig, EffectiveMaxConcurrentTasks: TaskEffectiveMaxConcurrentTasks(effective), RuntimeConfigSource: TaskRuntimeConfigSource(effective), RuntimeConfigHint: RuntimeConfigHintJSON(effective.Hint), IssueID: issue.ID, Priority: priorityToInt(issue.Priority),
 		TriggerSummary: pgtype.Text{String: systemTriggerSummary(w), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true},
 		IsLeaderTask: pgtype.Bool{Bool: current.Type == "squad", Valid: current.Type == "squad"}, SquadID: current.SquadID, UsageSquadID: usageSquadID,
 		OriginatorUserID: attr.UserID, AccountableUserID: attr.AccountableUserID, OriginatorSource: source, DelegatedFromTaskID: delegatedFrom,

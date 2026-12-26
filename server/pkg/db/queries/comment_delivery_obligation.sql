@@ -21,14 +21,17 @@ WITH admission_agent AS MATERIALIZED (
     WHERE c.id = @comment_id
       AND c.revision = @source_revision AND c.content = @source_content
       AND c.deleted_at IS NULL
+      AND NOT COALESCE(@agent_id::uuid = ANY(c.suppressed_agent_ids), false)
     FOR SHARE OF c
 )
 INSERT INTO comment_delivery_obligation (
     workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
-    actor_type, actor_id, originator_user_id, authoring_task_id
+    actor_type, actor_id, originator_user_id, authoring_task_id,
+    runtime_requester_user_id, runtime_source_task_id
 )
 SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
-       @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid
+       @actor_type, sqlc.narg(actor_id)::uuid, sqlc.narg(originator_user_id)::uuid, sqlc.narg(authoring_task_id)::uuid,
+       sqlc.narg(runtime_requester_user_id)::uuid, sqlc.narg(runtime_source_task_id)::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
 ON CONFLICT (comment_id, agent_id) DO UPDATE
@@ -61,6 +64,16 @@ SET comment_revision = CASE
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
         THEN EXCLUDED.authoring_task_id ELSE comment_delivery_obligation.authoring_task_id
     END,
+    runtime_requester_user_id = CASE
+        WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
+             AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
+        THEN EXCLUDED.runtime_requester_user_id ELSE comment_delivery_obligation.runtime_requester_user_id
+    END,
+    runtime_source_task_id = CASE
+        WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
+             AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
+        THEN EXCLUDED.runtime_source_task_id ELSE comment_delivery_obligation.runtime_source_task_id
+    END,
     input_updated_at = CASE
         WHEN EXCLUDED.comment_revision > comment_delivery_obligation.comment_revision
              AND EXCLUDED.comment_content IS DISTINCT FROM comment_delivery_obligation.comment_content
@@ -87,6 +100,59 @@ WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @
 DELETE FROM comment_delivery_obligation
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id
   AND agent_id = @agent_id AND comment_revision = @comment_revision;
+
+-- name: SettleRefusedCommentDeliveryObligation :exec
+-- Settles a deterministic terminal refusal for one claimed (comment, revision,
+-- agent) obligation: deletes the claimed obligation and records the refused
+-- agent in comment.suppressed_agent_ids for this exact comment text without
+-- advancing comment.revision or updated_at. Completion reconciliation skips
+-- suppressed agents for this version, while a later content edit resets
+-- suppressed_agent_ids in UpdateComment.
+-- Lock order matches UpdateComment / DeleteComment:
+-- issue -> comment -> comment_delivery_obligation.
+WITH locked_issue AS MATERIALIZED (
+    SELECT issue.id
+    FROM issue
+    JOIN comment ON comment.issue_id = issue.id
+                AND comment.workspace_id = issue.workspace_id
+    WHERE comment.id = @comment_id
+      AND comment.workspace_id = @workspace_id
+    FOR KEY SHARE OF issue
+), issue_fence AS MATERIALIZED (
+    SELECT count(*) AS locked_count FROM locked_issue
+), locked_comment AS MATERIALIZED (
+    SELECT c.id
+    FROM comment c
+    CROSS JOIN issue_fence
+    WHERE c.id = @comment_id
+      AND c.workspace_id = @workspace_id
+      AND issue_fence.locked_count >= 0
+    FOR NO KEY UPDATE OF c
+), comment_fence AS MATERIALIZED (
+    SELECT count(*) AS comment_count FROM locked_comment
+), deleted_obligation AS (
+    DELETE FROM comment_delivery_obligation o
+    USING comment_fence
+    WHERE o.workspace_id = @workspace_id
+      AND o.comment_id = @comment_id
+      AND o.agent_id = @agent_id
+      AND o.comment_revision = @comment_revision
+      AND o.lease_until = @lease_until
+      AND comment_fence.comment_count >= 0
+    RETURNING o.comment_id
+)
+UPDATE comment
+SET suppressed_agent_ids = CASE
+    WHEN COALESCE(@agent_id::uuid = ANY(comment.suppressed_agent_ids), false)
+    THEN comment.suppressed_agent_ids
+    ELSE array_append(COALESCE(comment.suppressed_agent_ids, ARRAY[]::uuid[]), @agent_id::uuid)
+END
+WHERE comment.id = @comment_id
+  AND comment.workspace_id = @workspace_id
+  AND EXISTS (SELECT 1 FROM deleted_obligation)
+  AND comment.deleted_at IS NULL
+  AND comment.revision >= @comment_revision
+  AND comment.content = @comment_content;
 
 -- name: ClaimCommentDeliveryObligations :many
 -- Retry backoff is independent of active ownership. Completed attempts release
@@ -238,7 +304,7 @@ WHERE id = @agent_id AND workspace_id = @workspace_id AND kind = 'user'
 FOR KEY SHARE;
 
 -- name: LockCommentDeliveryOwners :one
-SELECT lock_task_owner_rows(@agent_id::uuid, @issue_id::uuid, @runtime_id::uuid)::boolean AS locked;
+SELECT lock_task_owner_rows(@agent_id::uuid, @issue_id::uuid, sqlc.narg(runtime_id)::uuid)::boolean AS locked;
 
 -- name: LockCommentDeliverySource :one
 SELECT * FROM comment
