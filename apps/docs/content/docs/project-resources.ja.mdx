@@ -46,6 +46,20 @@ GitHub のブランチ URL（`https://github.com/owner/repo/tree/branch`）を�
 
 大規模なモノレポでは、オプションで Git の cone モードのスパースチェックアウト（`sparse_paths`）を設定し、指定したリポジトリ相対ディレクトリ（とルートファイル）のみを worktree に展開できます。ワークスペースの既定値は `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` で解除）、プロジェクト単位の上書きは `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` で解除）、チェックアウト単位の上書きは `multica repo checkout <url> --sparse-paths <dir1,dir2>` または `--no-sparse` で指定します。優先順位は `--no-sparse` > CLI `--sparse-paths` > プロジェクトの `github_repo.sparse_paths` > ワークスペースの `repos[].sparse_paths` > フルチェックアウトです。`--no-sparse` は新規チェックアウト（タスク内の初回チェックアウトや、未コミットの変更を破棄する `--fresh` 指定時など）にのみ適用され、保持された既存のチェックアウトは現在のスパース設定を維持します。エージェントは変更を破棄せずに必要に応じて `git -C <path> sparse-checkout add <dir>` でディレクトリを追加展開するか、`git -C <path> sparse-checkout disable` でリポジトリ全体を展開できます。
 
+### インストール済みの依存関係を共有する
+
+リポジトリの追加時または起点ブランチの編集時に、Git の無視対象ディレクトリをカンマ区切りで入力します。書き込み可能なファイルを共有するのは信頼できるタスクに限ってください。パスごとにリソース設定が優先され、その他はリポジトリ設定に従います。両方の欄を空にするか `--clear-shared-paths` で解除します。
+
+```bash
+multica project resource update <project-id> <resource-id> --ref main --shared-paths node_modules,web/deps --shared-ttl 72h
+```
+
+初回のチェックアウトではインストールしません。通常どおりインストールし、作業ツリーを残してください。次回以降は一致する内容を一度コピーし、同じワークスペースでリンクを再利用できます。キャッシュはリポジトリ、解決されたブランチ（既定を含む）、ルートのロックファイル、パス別です。保持された作業ツリーは変更されません。
+
+初回コピーの上限は既定で 2 GiB、50,000 項目です。リソース JSON の `worktree_shared.copy_budget.max_entries` または `max_bytes` で調整できます。存在しない、危険な、または上限を超えるコピー元はスキップされます。
+
+期限切れで使用中のリンクがない管理対象コピーだけを削除します。リソースの保持期間が優先され、`0` で無期限になります。
+
 ## ローカルディレクトリの追加
 
 ローカルディレクトリを追加する UI は Desktop でのみ提供されます。ブラウザからはコンピュータ上のフォルダを選択できないためです。

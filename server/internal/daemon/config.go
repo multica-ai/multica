@@ -84,6 +84,7 @@ const (
 	DefaultGCCodexSessionTTL                    = 14 * 24 * time.Hour     // 14 days — reclaim per-issue Codex session stores untouched this long
 	DefaultGCHermesMemoryTTL                    = 90 * 24 * time.Hour     // 90 days — reclaim per-agent Hermes memory stores untouched this long (long: reclaiming these is visible amnesia, and they are a few markdown files)
 	DefaultGCHermesSessionTTL                   = 14 * 24 * time.Hour     // 14 days — reclaim per-conversation Hermes session stores untouched this long (matches Codex: these hold transcripts, and losing an idle one restarts the thread rather than the agent's notes)
+	DefaultGCSharedTTL                          = 48 * time.Hour          // grace for managed dependency partitions
 	DefaultGCRepoTTL                            = 30 * 24 * time.Hour     // 30 days — evict a bare repo cache no task has checked out this long
 	DefaultGCRepoMaintenancePruneAge            = 7 * 24 * time.Hour      // 7 days — reflog expiry and `git gc --prune` horizon for bare repo maintenance
 	DefaultRepoCachePartialClone                = true                    // enable `--filter=blob:none` partial bare clones with automatic fallback when unsupported
@@ -169,6 +170,7 @@ type Config struct {
 	GCDiskLowWatermark             int64                 // free space on the volume holding WorkspacesRoot below which a GC cycle runs immediately, build cache first and then the workspace quota tightened by the shortfall (default: 30 GiB, capped at 15% of the volume but never below GCDiskCriticalWatermark; 0 disables)
 	GCDiskCriticalWatermark        int64                 // free space below which the daemon stops claiming new tasks until space is back, so a full disk does not fail the tasks already running (default: 5 GiB, capped at 10% of the volume unless GCDiskCriticalWatermarkSet; 0 disables)
 	GCDiskCriticalWatermarkSet     bool                  // GCDiskCriticalWatermark was set by the user, so it applies as is whatever the volume's size
+	GCSharedTTL                    time.Duration         // zero disables shared directory reclamation
 	GCRepoTTL                      time.Duration         // evict a cached bare repo under .repos once no task has created a worktree from it for this long, it has no worktrees left, and it is no longer attached to any watched workspace (default: 30d, set 0 to disable)
 	GCRepoMaintenanceEnabled       bool                  // run reflog expiry and git gc after stale agent refs are removed (default: true; disable independently as an operational kill switch)
 	GCRepoMaintenancePruneAge      time.Duration         // reflog expiry and `git gc --prune` horizon for bare repo maintenance (default: 7d)
@@ -687,6 +689,13 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gcSharedTTL, err := durationFromEnv("MULTICA_GC_SHARED_TTL", DefaultGCSharedTTL)
+	if err != nil {
+		return Config{}, err
+	}
+	if gcSharedTTL < 0 {
+		return Config{}, fmt.Errorf("MULTICA_GC_SHARED_TTL must be non-negative")
+	}
 	gcRepoTTL, err := durationFromEnv("MULTICA_GC_REPO_TTL", DefaultGCRepoTTL)
 	if err != nil {
 		return Config{}, err
@@ -761,6 +770,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCDiskLowWatermark:              gcDiskLowWatermark,
 		GCDiskCriticalWatermark:         gcDiskCriticalWatermark,
 		GCDiskCriticalWatermarkSet:      strings.TrimSpace(os.Getenv("MULTICA_GC_DISK_CRITICAL_WATERMARK")) != "",
+		GCSharedTTL:                     gcSharedTTL,
 		GCRepoTTL:                       gcRepoTTL,
 		GCRepoMaintenanceEnabled:        gcRepoMaintenanceEnabled,
 		GCRepoMaintenancePruneAge:       gcRepoMaintenancePruneAge,

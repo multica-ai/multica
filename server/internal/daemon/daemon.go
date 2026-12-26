@@ -476,7 +476,8 @@ type workspaceState struct {
 	allowedRepoURLs          map[string]struct{}
 	workspaceRepoSparsePaths map[string][]string // repo URL -> workspace default sparse paths
 	taskRepoURLs             map[string]struct{}
-	taskRepoRefs             map[string]map[string]string   // taskID -> repo URL -> checkout ref
+	taskRepoRefs             map[string]map[string]string // taskID -> repo URL -> checkout ref
+	taskRepoShared           map[string]map[string]*util.WorktreeShared
 	taskRepoSparsePaths      map[string]map[string][]string // taskID -> repo URL -> sparse paths
 	settings                 json.RawMessage                // workspace settings (JSONB)
 	repoRefreshMu            contextLock
@@ -3982,6 +3983,15 @@ func (d *Daemon) registerTaskRepos(workspaceID, taskID string, repos []RepoData)
 			}
 			if _, exists := ws.taskRepoRefs[taskID][url]; !exists {
 				ws.taskRepoRefs[taskID][url] = strings.TrimSpace(repo.Ref)
+				if shared, err := repo.WorktreeShared.Normalize(); err == nil && shared != nil {
+					if ws.taskRepoShared == nil {
+						ws.taskRepoShared = make(map[string]map[string]*util.WorktreeShared)
+					}
+					if ws.taskRepoShared[taskID] == nil {
+						ws.taskRepoShared[taskID] = make(map[string]*util.WorktreeShared)
+					}
+					ws.taskRepoShared[taskID][url] = shared
+				}
 			}
 			if len(repo.SparsePaths) > 0 {
 				if norm, err := repocache.NormalizeSparsePaths(repo.SparsePaths); err == nil && len(norm) > 0 {
@@ -4043,6 +4053,20 @@ func (d *Daemon) taskRepoDefaultRef(workspaceID, taskID, repoURL string) string 
 	return strings.TrimSpace(refs[repoURLForIdentity(refs, repoIdentity(repoURL))])
 }
 
+func (d *Daemon) taskRepoSharing(workspaceID, taskID, repoURL string) *util.WorktreeShared {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	ws := d.workspaces[workspaceID]
+	if ws == nil {
+		return nil
+	}
+	refs := ws.taskRepoRefs[taskID]
+	if _, ok := refs[repoURL]; !ok {
+		repoURL = repoURLForIdentity(refs, repoIdentity(repoURL))
+	}
+	return ws.taskRepoShared[taskID][repoURL]
+}
+
 func (d *Daemon) taskRepoDefaultSparsePaths(workspaceID, taskID, repoURL string) []string {
 	repoURL = strings.TrimSpace(repoURL)
 	if repoURL == "" {
@@ -4089,6 +4113,7 @@ func (d *Daemon) clearTaskRepoRefs(workspaceID, taskID string) {
 	if ws, ok := d.workspaces[workspaceID]; ok {
 		if ws.taskRepoRefs != nil {
 			delete(ws.taskRepoRefs, taskID)
+			delete(ws.taskRepoShared, taskID)
 		}
 		if ws.taskRepoSparsePaths != nil {
 			delete(ws.taskRepoSparsePaths, taskID)

@@ -26,6 +26,7 @@ interface ProjectDraft {
   folderId?: string | null;
   selectedRepos?: string[];
   repoRefs?: Record<string, string>;
+  repoSharing?: Record<string, { paths: string; ttl: string }>;
   sourceMode?: "repos" | "local";
   selectedLocalPath?: string | null;
   selectedLocalLabel?: string | null;

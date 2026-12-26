@@ -46,6 +46,20 @@ Se `multica repo checkout` mostrar `the repository was busy with another checkou
 
 Em monorepos grandes, é possível configurar opcionalmente o sparse checkout do Git em modo cone (`sparse_paths`) para que os worktrees materializem apenas os diretórios relativos indicados (mais os arquivos da raiz). Defina padrões do workspace com `multica repo add <url> --sparse-paths <dir1,dir2>` (`--clear-sparse-paths` para limpar), substituições de projeto com `multica project resource add/update --sparse-paths <dir1,dir2>` (`update --clear-sparse-paths` para limpar) ou substituições por checkout com `multica repo checkout <url> --sparse-paths <dir1,dir2>` ou `--no-sparse`. A precedência é `--no-sparse` > CLI `--sparse-paths` > `github_repo.sparse_paths` do projeto > `repos[].sparse_paths` do workspace > checkout completo. `--no-sparse` só se aplica a um checkout novo (por exemplo, o primeiro checkout em uma tarefa, ou com `--fresh`, que descarta alterações não commitadas); checkouts preservados mantêm sua configuração sparse atual. Um agente pode expandir um checkout existente sob demanda sem descartar trabalho usando `git -C <path> sparse-checkout add <dir>` ou `git -C <path> sparse-checkout disable` (para expandir tudo).
 
+### Compartilhar dependências instaladas
+
+Ao adicionar o repositório ou editar a branch inicial, informe os diretórios ignorados pelo Git separados por vírgulas. Compartilhe arquivos graváveis apenas entre tarefas confiáveis. O recurso tem prioridade por caminho. Os demais seguem o repositório. Limpe ambos os campos ou use `--clear-shared-paths` para remover a substituição.
+
+```bash
+multica project resource update <project-id> <resource-id> --ref main --shared-paths node_modules,web/deps --shared-ttl 72h
+```
+
+O primeiro checkout não instala nada. Instale as dependências normalmente e mantenha a árvore de trabalho. Os próximos checkouts podem copiar uma instalação compatível uma vez e reutilizá-la por links no mesmo workspace. O cache é separado por repositório, branch resolvida (inclusive a padrão), arquivos de bloqueio da raiz e caminho. Checkouts preservados não mudam.
+
+A cópia inicial tem limites padrão de 2 GiB e 50.000 entradas. Ajuste `worktree_shared.copy_budget.max_entries` ou `max_bytes` no JSON do recurso. Fontes ausentes, inseguras ou acima do limite são ignoradas.
+
+Somente cópias gerenciadas expiradas sem links ativos são removidas. O prazo do recurso tem prioridade. Use `0` para manter o cache.
+
 ## Adicionar um diretório local
 
 A interface para adicionar um diretório local existe apenas no Desktop, porque navegadores não podem selecionar pastas no seu computador.

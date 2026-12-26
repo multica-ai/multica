@@ -451,6 +451,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | GC shared Go build cache cap (`~/.multica/cache/go-build`) | — | `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` (`0` leaves runs on your own `GOCACHE`) |
 | GC low-disk cleanup watermark | — | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` (capped at 15% of volume, never below `MULTICA_GC_DISK_CRITICAL_WATERMARK`; `0` disables) |
 | GC critical-disk claim pause watermark | — | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` (default capped at 10% of volume; explicit values apply as set; `0` disables) |
+| GC shared dependency TTL | — | `MULTICA_GC_SHARED_TTL` | `48h` (set `0` to disable) |
 | GC repo cache TTL (`.repos`) | — | `MULTICA_GC_REPO_TTL` | `720h` (30d; set `0` to disable) |
 | GC repo maintenance | — | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` (set `false`/`0` to disable heavy Git maintenance only) |
 | GC repo maintenance prune age | — | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` |
@@ -726,6 +727,8 @@ files and retry from a different directory inside the task's working directory.
 A new checkout pinned with `--ref` to a full commit ID can skip fetching if
 the commit is already cached. Run `git fetch origin` from the checkout before
 relying on the latest remote branches.
+
+Use `multica project resource add` or `update` with `--shared-paths node_modules,web/deps --shared-ttl 72h` to share writable, Git-ignored directories between trusted checkouts of the same repository, resolved ref and root lockfiles. Use `update --clear-shared-paths` to fall back to repository settings. The daemon never installs packages. See [project resources](apps/docs/content/docs/project-resources.mdx) for seeding and copy limits.
 
 Cone-mode sparse checkout materializes only the listed repository-relative directories plus root files. Resolution precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo` `sparse_paths` (`multica project resource add/update --sparse-paths`, `update --clear-sparse-paths`) > workspace repo `sparse_paths` > full checkout. `--no-sparse` only applies to a fresh checkout (such as a repository's first checkout in a task, or with `--fresh`, which discards uncommitted changes); kept checkouts preserve their existing sparse state. Expand an existing checkout on demand without discarding work using `git -C <path> sparse-checkout add <dir>` or `git -C <path> sparse-checkout disable` (to expand it fully).
 

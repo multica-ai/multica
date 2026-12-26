@@ -588,7 +588,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `activity <id>` | 프로젝트 태스크의 최근 변경 사항을 최신순으로 조회 | `--limit`, `--before`(JSON 출력의 `next_cursor`), `--output`(`table` 또는 `json`) |
 | | `status <id> <status>` | 프로젝트 상태 변경 | |
 | | `archive/restore <id>` | 프로젝트 보관/복원. 보관된 프로젝트는 `list`에 표시되지 않고 새 태스크를 받지 않으며, 그 프로젝트에 태스크를 만드는 자동화는 일시 중지됨 | `list --archived`는 보관된 프로젝트만 표시 |
-| | `resource list/add/update/remove` | 프로젝트 추가 리소스 관리 | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths`(`github_repo`), `--clear-sparse-paths`(`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode`(로컬 디렉터리의 `in_place` / `worktree`) |
+| | `resource list/add/update/remove` | 프로젝트 추가 리소스 관리 | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths`, `--shared-paths`, `--shared-ttl`(`github_repo`), `--clear-sparse-paths`, `--clear-shared-paths`(`update`, `github_repo`), `--local-path`, `--daemon-id`, `--execution-mode`(로컬 디렉터리의 `in_place` / `worktree`) |
 | | `member list/add/remove` | 비공개 프로젝트의 멤버 조회, 추가, 제거. 추가와 제거는 목록에 있는 `owner`/`admin`과 프로젝트의 접근 관리자만 가능하며, 에이전트는 접근 권한을 바꿀 수 없음 | `add <project-id> <member>...`, `remove <project-id> <member>`; 멤버는 이름, 이메일 또는 사용자 ID |
 | | `workflow get/set <project-id>` | 프로젝트에 적용된 워크플로 확인 또는 전환 | `set <project-id> <workflow\|default>`: `--map old=new`(반복 가능), `--dry-run`으로 상태 이전 계획 출력. 전환해도 태스크가 재할당되거나 실행이 시작되지 않음. 관리자와 프로젝트 리드만 가능 |
 | `workflow` | `list/get/create/update/delete` | 워크플로 관리. `get` 등은 ID, ID 접두사, 정확한 이름 또는 `default` 허용. 워크플로가 선언하는 상태는 워크스페이스 카탈로그 항목이며 `issue-status`로 편집 | `create` / `update`: `--name`, `--description`, `--steps-file`(단계 JSON 배열, 전체 교체). `update`: `--map old=new`(반복 가능), `--dry-run`. 편집·삭제는 워크플로 소유자와 워크스페이스 관리자만 가능하며, 프로젝트가 사용 중인 워크플로는 삭제 불가 |

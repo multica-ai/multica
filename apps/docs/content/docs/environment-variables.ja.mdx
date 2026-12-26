@@ -353,6 +353,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | ワークスペースルートがあるボリュームの空き容量がこの値を下回ると、次回を待たずにすぐクリーンアップします。まず共有の Go ビルドキャッシュを整理し、不足分は `MULTICA_GC_MAX_BYTES` の優先順で回収します（その上限が `0` の場合は省略）。ボリューム容量の 15% が上限ですが、`MULTICA_GC_DISK_CRITICAL_WATERMARK` を下回ることはありません。`0` で無効 |
 | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 空き容量がこの値を下回ると、回復するまでデーモンは新しいタスクを受け取りません。実行中のタスクは継続し、`multica daemon status` に理由が表示されます。既定値はボリューム容量の 10% が上限です。自分で設定した値はそのまま適用されます。`0` で無効 |
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
+| `MULTICA_GC_SHARED_TTL` | `48h` | 期限切れで使用中のリンクがない管理対象コピーだけを削除します。リソースの保持期間が優先され、`0` で無期限になります。 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新規ベアリポジトリキャッシュで `--filter=blob:none` の部分クローンを使うか（リモート非対応時はフルクローンへ自動フォールバック） |

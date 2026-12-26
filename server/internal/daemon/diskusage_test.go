@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 )
 
 const managedCodexArtifactPaths = "codex-home/.sandbox-bin,codex-home/.tmp/marketplaces,codex-home/.tmp/plugins,codex-home/cache/remote_plugin_catalog"
@@ -777,6 +778,7 @@ func TestScanDiskUsage_ReportsRepoCacheSeparately(t *testing.T) {
 	// .repos/<workspace>/<repo>/... — the repo dir is the unit the GC evicts.
 	writeFile(t, filepath.Join(root, ".repos", wsID, "widgets.git", "objects/pack/x"), 4000)
 	writeFile(t, filepath.Join(root, ".repos", wsID, "gadgets.git", "objects/pack/y"), 2000)
+	writeFile(t, filepath.Join(root, ".repos", wsID, "widgets.git"+repocache.SharedSuffix, "data/pkg"), 500)
 
 	report, err := ScanDiskUsage(root, nil)
 	if err != nil {

@@ -257,6 +257,8 @@ Um cache só é removido quando as três condições se cumprem: nenhum espaço 
 
 Repositórios também podem declarar diretórios de dependências ignorados pelo Git em `.multica/worktree.toml` (`cow`, `shared` e `copy_budget` opcional) ou `.worktreeinclude` para que novos worktrees reaproveitem caches pesados sem reinstalar do zero. Entradas `cow` clonam via copy-on-write (`clonefile` no APFS do macOS, `FICLONE` em Btrfs/XFS no Linux) com fallback para cópia limitada por orçamento (`2 GiB` / `50.000` entradas por padrão); entradas `shared` criam links simbólicos (ou junções de diretório no Windows) desvinculados com segurança antes da remoção do worktree. No modo `worktree` de um diretório local, essa etapa para após 60 segundos e a execução começa sem os caminhos restantes. Apenas caminhos relativos ao repositório, ignorados pelo Git e não rastreados são materializados.
 
+A branch padrão pode reutilizar o diretório `.shared` existente no lugar. O daemon nunca exclui esse diretório. As cópias gerenciadas são isoladas por ref resolvida e arquivos de bloqueio.
+
 ### Processos iniciados por uma execução [#run-processes]
 
 Quando uma execução termina, o daemon encerra todos os processos que ela iniciou, inclusive os separados com `&`, `nohup` ou `setsid` e os comandos que uma ferramenta iniciou em um grupo de processos próprio. Eles recebem `SIGTERM` e dois segundos para sair antes do `SIGKILL`; uma execução cancelada ou que atingiu o tempo limite pula esses dois segundos. O resultado da execução não muda. Um processo que ainda estiver rodando após dez segundos é registrado no log e encerrado de novo na próxima inicialização do daemon. No Windows, o Job Object em que cada execução inicia já encerra todos os seus processos.

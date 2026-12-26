@@ -257,6 +257,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 저장소에 `.multica/worktree.toml`(`cow`, `shared`, 선택적 `copy_budget`) 또는 `.worktreeinclude`를 두면 `.gitignore`에 포함된 의존성 디렉터리를 새 worktree에서 재사용해 매번 다시 설치하지 않을 수 있습니다. `cow` 항목은 복사-온-라이트(macOS APFS `clonefile`, Linux Btrfs/XFS `FICLONE`)로 복제하며, 미지원 환경에서는 한도 제한 복사(기본 `2 GiB` / `50,000` 항목)로 폴백합니다. `shared` 항목은 심볼릭 링크(Windows에서는 디렉터리 정션)로 연결되며 worktree 정리 전에 안전하게 링크가 해제됩니다. 로컬 디렉터리의 `worktree` 모드에서는 이 단계가 60초 후 중단되며, 처리하지 못한 경로 없이 실행이 시작됩니다. 저장소 상대 경로이면서 `.gitignore` 대상인 미추적 경로만 허용됩니다.
 
+기본 브랜치는 기존 `.shared` 디렉터리를 그대로 재사용할 수 있습니다. 데몬은 이 디렉터리를 삭제하지 않습니다. 관리 대상 복사본은 확인된 ref와 잠금 파일별로 분리됩니다.
+
 ### 실행이 시작한 프로세스 [#run-processes]
 
 실행이 끝나면 데몬은 그 실행이 시작한 모든 프로세스를 중지합니다. `&`, `nohup`, `setsid`로 분리한 프로세스와 도구가 별도 프로세스 그룹에서 시작한 명령도 포함됩니다. 이 프로세스들은 먼저 `SIGTERM`을 받고 2초 안에 종료하지 않으면 `SIGKILL`을 받습니다. 취소되었거나 시간이 초과된 실행은 이 2초를 기다리지 않습니다. 실행 결과는 바뀌지 않습니다. 10초 뒤에도 실행 중인 프로세스는 로그에 기록되고 다음에 데몬이 시작될 때 다시 중지됩니다. Windows에서는 각 실행이 시작되는 Job Object가 원래 모든 프로세스를 종료합니다.

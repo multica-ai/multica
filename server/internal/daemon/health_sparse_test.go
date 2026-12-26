@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 func TestRepoCheckoutHandlerSparsePrecedenceAndValidation(t *testing.T) {
@@ -63,7 +65,7 @@ func TestRepoCheckoutHandlerSparsePrecedenceAndValidation(t *testing.T) {
 
 	// 2. Task-level (project github_repo) sparse paths override workspace default.
 	d.registerTaskRepos(workspaceID, taskID, []RepoData{
-		{URL: repoURL, SparsePaths: []string{"services/project-service", "packages/shared"}},
+		{URL: repoURL, SparsePaths: []string{"services/project-service", "packages/shared"}, WorktreeShared: &util.WorktreeShared{Paths: []string{"web/deps/"}, TTL: "0"}},
 	})
 	d.waitBackgroundSyncs()
 
@@ -73,6 +75,13 @@ func TestRepoCheckoutHandlerSparsePrecedenceAndValidation(t *testing.T) {
 	}
 	if got := cache.lastCreateParams().SparsePaths; !slices.Equal(got, []string{"services/project-service", "packages/shared"}) {
 		t.Fatalf("project default SparsePaths = %v", got)
+	}
+
+	if got := cache.lastCreateParams().WorktreeShared; got == nil || got.TTL != "0" || !slices.Equal(got.Paths, []string{"web/deps"}) {
+		t.Fatalf("missing project sharing policy: %+v", got)
+	}
+	if d.taskRepoSharing(workspaceID, "another-task", repoURL) != nil {
+		t.Fatal("cross-task policy leak")
 	}
 
 	// 3. Explicit CLI --sparse-paths overrides project & workspace defaults.
@@ -110,6 +119,9 @@ func TestRepoCheckoutHandlerSparsePrecedenceAndValidation(t *testing.T) {
 
 	// 7. Clearing task refs also clears task-scoped sparse paths (falling back to workspace default).
 	d.clearTaskRepoRefs(workspaceID, taskID)
+	if d.taskRepoSharing(workspaceID, taskID, repoURL) != nil {
+		t.Fatal("stale policy after cleanup")
+	}
 	rec = callCheckout(repoCheckoutRequest{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("post-clear status = %d: %s", rec.Code, rec.Body.String())

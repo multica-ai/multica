@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 const testRepoURL = "https://example.com/acme/widgets.git"
@@ -367,5 +370,65 @@ func TestRepoBarePathIsLiveCoversBothURLSets(t *testing.T) {
 	other := d.repoCache.BarePath("22222222-2222-2222-2222-222222222222", workspaceRepo)
 	if d.repoBarePathIsLive(other) {
 		t.Error("a repo under an unwatched workspace must not count as live")
+	}
+}
+
+// The independent store may outlive the bare repository, especially for
+// isolated clones that do not appear in git worktree list.
+func TestGCSharedAfterBareEviction(t *testing.T) {
+	d := newGCTestDaemon(t, http.NewServeMux())
+	root := d.cfg.WorkspacesRoot
+	d.cfg.GCSharedTTL = time.Nanosecond
+	src := t.TempDir()
+	runGitForGC(t, src, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(src, ".gitignore"), []byte("deps\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, src, "add", ".")
+	runGitForGC(t, src, "commit", "-m", "initial")
+	c := repocache.New(filepath.Join(root, reposDirName), d.logger)
+	d.repoCache = c
+	if err := c.Sync("ws", []repocache.RepoInfo{{URL: src}}); err != nil {
+		t.Fatal(err)
+	}
+	checkout := func(id string) string {
+		res, err := c.CreateWorktree(repocache.WorktreeParams{
+			WorkspaceID: "ws", RepoURL: src, TaskID: id, AgentName: "test", WorkDir: t.TempDir(),
+			IsolatedGitMetadata: true, WorktreeShared: &util.WorktreeShared{Paths: []string{"deps"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Path
+	}
+	donor := checkout("cold")
+	writeFile(t, filepath.Join(donor, "deps", "pkg"), 16)
+	live := checkout("warm")
+	target, err := filepath.EvalSymlinks(filepath.Join(live, "deps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := c.Lookup("ws", src)
+	if err := os.RemoveAll(bare); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(bare+".shared", "unmanaged"), 10)
+	d.pruneRepoWorktrees(root, &gcStats{})
+	if _, err := os.Stat(filepath.Join(target, "pkg")); err != nil {
+		t.Fatal("active isolated link lost")
+	}
+	if err := os.RemoveAll(live); err != nil {
+		t.Fatal(err)
+	}
+	d.pruneRepoWorktreesWithContext(t.Context(), root, &gcStats{}, &gcRunContext{dryRun: true})
+	if _, err := os.Stat(target); err != nil {
+		t.Fatal("dry run deleted data")
+	}
+	d.pruneRepoWorktrees(root, &gcStats{})
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("expired managed partition not reclaimed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bare+".shared", "unmanaged")); err != nil {
+		t.Fatal("legacy data removed")
 	}
 }
