@@ -220,6 +220,14 @@
     "auto_open_in_desktop": {
       "title": "Автоматически открывать ссылки в приложении",
       "hint": "Автоматически передаёт открытые извне ссылки на задачи, чаты, проекты и документы в приложение Multica. Сохраняется в этом браузере."
+    },
+    "open_file": {
+      "title": "Open files with",
+      "hint": "Used when opening a file from a run Diff. Saved on this device.",
+      "desktop_only": "Available in the desktop app only.",
+      "finder": "Finder",
+      "explorer": "File Explorer",
+      "file_manager": "File manager"
     }
   },
   "appearance": {
