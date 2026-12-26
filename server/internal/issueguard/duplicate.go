@@ -81,7 +81,7 @@ func LockAndFindRecentAutopilotDuplicate(
 	q *db.Queries,
 	workspaceID pgtype.UUID,
 	autopilotID pgtype.UUID,
-	projectID pgtype.UUID,
+	projectID, parentIssueID pgtype.UUID,
 	title string,
 	window time.Duration,
 ) (db.Issue, bool, error) {
@@ -89,7 +89,7 @@ func LockAndFindRecentAutopilotDuplicate(
 	if normalizedTitle == "" || !autopilotID.Valid || window <= 0 {
 		return db.Issue{}, false, nil
 	}
-	if err := q.LockIssueDuplicateKey(ctx, recentAutopilotLockKey(workspaceID, autopilotID, projectID, normalizedTitle)); err != nil {
+	if err := q.LockIssueDuplicateKey(ctx, recentAutopilotLockKey(workspaceID, autopilotID, projectID, parentIssueID, normalizedTitle)); err != nil {
 		return db.Issue{}, false, err
 	}
 	inactiveKeys, err := inactiveStatusKeys(ctx, q, workspaceID)
@@ -101,6 +101,7 @@ func LockAndFindRecentAutopilotDuplicate(
 		WorkspaceID:        workspaceID,
 		TerminalStatusKeys: inactiveKeys,
 		OriginID:           autopilotID,
+		ParentIssueID:      parentIssueID,
 		ProjectID:          projectID,
 		NormalizedTitle:    normalizedTitle,
 		CreatedAfter:       pgtype.Timestamptz{Time: time.Now().UTC().Add(-window), Valid: true},
@@ -124,12 +125,16 @@ func lockKey(workspaceID, projectID, parentIssueID pgtype.UUID, normalizedTitle 
 	}, "|")
 }
 
-func recentAutopilotLockKey(workspaceID, autopilotID, projectID pgtype.UUID, normalizedTitle string) string {
-	return strings.Join([]string{
+func recentAutopilotLockKey(workspaceID, autopilotID, projectID, parentIssueID pgtype.UUID, normalizedTitle string) string {
+	key := strings.Join([]string{
 		"autopilot-recent-duplicate",
 		util.UUIDToString(workspaceID),
 		util.UUIDToString(autopilotID),
 		util.UUIDToString(projectID),
 		normalizedTitle,
 	}, "|")
+	if parentIssueID.Valid {
+		key += "|" + util.UUIDToString(parentIssueID)
+	}
+	return key
 }

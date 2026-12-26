@@ -465,6 +465,8 @@ import {
   IssueTableFacetsResponseSchema,
   IssueTableGroupsResponseSchema,
   IssueTableRowsResponseSchema,
+  AutopilotSchema,
+  GetAutopilotResponseSchema,
   ListAutopilotsResponseSchema,
   EMPTY_LIST_AUTOPILOTS_RESPONSE,
   AutopilotRunSchema,
@@ -825,7 +827,7 @@ export interface DashboardRequestParams {
   onHistoryLimit?: (limitDays: number | null) => void;
 }
 
-function parseSearchIndexResponse<T>(raw: unknown, schema: ZodType, endpoint: string): T {
+function parseRequiredResponse<T>(raw: unknown, schema: ZodType, endpoint: string): T {
   const parsed = parseWithFallback<T | null>(raw, schema, null, { endpoint });
   if (parsed === null) throw new Error(`Malformed response from ${endpoint}`);
   return parsed;
@@ -2374,7 +2376,7 @@ export class ApiClient {
       headers: { "X-Workspace-Slug": params.workspaceSlug },
       signal: params.signal,
     });
-    return parseSearchIndexResponse<SearchIndexManifest>(raw, SearchIndexManifestSchema, "GET /api/search-index/manifest");
+    return parseRequiredResponse<SearchIndexManifest>(raw, SearchIndexManifestSchema, "GET /api/search-index/manifest");
   }
 
   async getSearchIndexSnapshot(params: {
@@ -2389,7 +2391,7 @@ export class ApiClient {
       headers: { "X-Workspace-Slug": params.workspaceSlug },
       signal: params.signal,
     });
-    return parseSearchIndexResponse<SearchIndexSnapshotPage>(raw, SearchIndexSnapshotPageSchema, "GET /api/search-index/snapshot");
+    return parseRequiredResponse<SearchIndexSnapshotPage>(raw, SearchIndexSnapshotPageSchema, "GET /api/search-index/snapshot");
   }
 
   async getSearchIndexChanges(params: {
@@ -2404,7 +2406,7 @@ export class ApiClient {
       body: JSON.stringify({ cursor: params.cursor, limit: params.limit }),
       signal: params.signal,
     });
-    return parseSearchIndexResponse<SearchIndexChanges>(raw, SearchIndexChangesSchema, "POST /api/search-index/changes");
+    return parseRequiredResponse<SearchIndexChanges>(raw, SearchIndexChangesSchema, "POST /api/search-index/changes");
   }
 
   /**
@@ -6874,21 +6876,24 @@ export class ApiClient {
   }
 
   async getAutopilot(id: string): Promise<GetAutopilotResponse> {
-    return this.fetch(`/api/autopilots/${id}`);
+    const raw = await this.fetch<unknown>(`/api/autopilots/${id}`);
+    return parseRequiredResponse<GetAutopilotResponse>(raw, GetAutopilotResponseSchema, "GET /api/autopilots/:id");
   }
 
   async createAutopilot(data: CreateAutopilotRequest): Promise<Autopilot> {
-    return this.fetch("/api/autopilots", {
+    const raw = await this.fetch<unknown>("/api/autopilots", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseRequiredResponse<Autopilot>(raw, AutopilotSchema, "POST /api/autopilots");
   }
 
   async updateAutopilot(id: string, data: UpdateAutopilotRequest): Promise<Autopilot> {
-    return this.fetch(`/api/autopilots/${id}`, {
+    const raw = await this.fetch<unknown>(`/api/autopilots/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
+    return parseRequiredResponse<Autopilot>(raw, AutopilotSchema, "PATCH /api/autopilots/:id");
   }
 
   async deleteAutopilot(id: string): Promise<void> {

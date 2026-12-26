@@ -78,6 +78,8 @@ import { useScheduleSubmitGate } from "./schedule-editor/validate";
 import { WebhookEventFilterSummary } from "./webhook-event-filter-section";
 import { EditWebhookTriggerDialog } from "./edit-webhook-trigger-dialog";
 import { WebhookUrlField } from "./webhook-url-field";
+import { PanelDisclosure } from "../../layout/panel-nav";
+import { AutopilotParent } from "./autopilot-parent";
 import { useT } from "../../i18n";
 import { formatSchedulePartialFailureToast } from "./autopilot-dialog-toast";
 
@@ -87,6 +89,7 @@ export interface AutopilotInitial {
   title: string;
   description: string;
   project_id: string | null;
+  parent_issue_id?: string | null;
   assignee_type: AutopilotAssigneeType;
   assignee_id: string;
   execution_mode: AutopilotExecutionMode;
@@ -128,6 +131,7 @@ const OUTPUT_MODE_ICONS: Record<AutopilotExecutionMode, typeof FilePlus2> = {
 
 export function AutopilotDialog(props: AutopilotDialogProps) {
   const { t } = useT("autopilots");
+  const { t: issues } = useT("issues");
   const { open, onOpenChange } = props;
   const shell = useAppShell();
   const v1Enabled = Boolean(shell?.v1Enabled);
@@ -156,6 +160,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const runbookRef = useRef<ContentEditorRef>(null);
   const [description, setDescription] = useState(initial.description ?? "");
   const [projectId, setProjectId] = useState<string | null>(initial.project_id ?? null);
+  const [parentId, setParentId] = useState(initial.parent_issue_id ?? null);
   const [assigneeType, setAssigneeType] = useState<AutopilotAssigneeType>(
     initial.assignee_type ?? "agent",
   );
@@ -336,6 +341,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           title: title.trim(),
           description: runbook.trim() || undefined,
           project_id: projectId,
+          ...(executionMode === "create_issue" && parentId ? { parent_issue_id: parentId } : {}),
           assignee_type: assigneeType,
           assignee_id: assigneeId,
           execution_mode: executionMode,
@@ -389,6 +395,8 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
         if (title !== opened.title) changes.title = title.trim();
         if (runbook !== opened.description) changes.description = runbook.trim() || null;
         if (projectId !== opened.project_id) changes.project_id = projectId;
+        const nextParent = executionMode === "create_issue" ? parentId : null;
+        if (nextParent !== (opened.parent_issue_id ?? null)) changes.parent_issue_id = nextParent;
         if (assigneeType !== opened.assignee_type || assigneeId !== opened.assignee_id) {
           changes.assignee_type = assigneeType;
           changes.assignee_id = assigneeId;
@@ -641,18 +649,26 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                 or a bare workdir. Hiding it here left run_only autopilots with
                 no way to bind one, and the save below used to send null for
                 run_only, silently clearing a binding made via the CLI. */}
-            <ProjectSection
-              projectId={projectId}
-              selectedProject={selectedProject}
-              onChange={setProjectId}
-            />
-
-            {executionMode === "create_issue" && (
-              <SubscribersSection
-                selectedUserIds={subscriberUserIds}
-                onChange={setSubscriberUserIds}
+            <div>
+              <ProjectSection
+                projectId={projectId}
+                selectedProject={selectedProject}
+                onChange={setProjectId}
               />
-            )}
+              <PanelDisclosure open={executionMode === "create_issue"}>
+                <div className="space-y-5 pt-5">
+                  <div>
+                    <SectionLabel>{issues(($) => $.detail.section_parent_issue)}</SectionLabel>
+                    <p className="mb-2 text-micro text-muted-foreground">{t(($) => $.dialog.parent_hint)}</p>
+                    <AutopilotParent id={parentId} onChange={setParentId} />
+                  </div>
+                  <SubscribersSection
+                    selectedUserIds={subscriberUserIds}
+                    onChange={setSubscriberUserIds}
+                  />
+                </div>
+              </PanelDisclosure>
+            </div>
 
             {isCreate && (
               <TriggerKindSection kind={triggerKind} onChange={setTriggerKind} />

@@ -323,6 +323,8 @@
     "section_assignee": "担当者",
     "select_agent": "エージェントを選択",
     "select_assignee": "エージェントまたはスクワッドを選択",
+    "parent_hint": "プロジェクトを指定しない場合は、親タスクのプロジェクトを引き継ぎます。",
+    "parent_unavailable": "親タスクを利用できません",
     "section_project": "プロジェクト",
     "project_hint": "実行環境も決まります — このプロジェクトのリポジトリまたはローカルディレクトリ",
     "no_project": "プロジェクトなし",

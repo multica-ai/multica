@@ -106,6 +106,8 @@ import {
   ObjectSectionEmpty,
 } from "../../layout/object-page";
 import { CollectionPageState } from "../../layout/collection-page";
+import { PanelDisclosure } from "../../layout/panel-nav";
+import { AutopilotParent } from "./autopilot-parent";
 import { useT } from "../../i18n";
 
 const LAYOUT_ID = "multica_autopilot_detail_layout";
@@ -885,6 +887,7 @@ function AutopilotProperties({ autopilot, canWrite }: { autopilot: Autopilot; ca
   const wsPaths = useWorkspacePaths();
   const { getActorName } = useActorName();
   const updateAutopilot = useUpdateAutopilot();
+  const { t: issues } = useT("issues");
   const projectId = autopilot.project_id ?? null;
   const { data: project, isLoading: projectLoading } = useQuery({
     ...projectDetailOptions(wsId, projectId ?? ""),
@@ -968,7 +971,12 @@ function AutopilotProperties({ autopilot, canWrite }: { autopilot: Autopilot; ca
               <DropdownMenuRadioGroup
                 value={mode}
                 onValueChange={(next) => {
-                  if (next !== mode) update({ execution_mode: next as AutopilotExecutionMode });
+                  if (next !== mode) {
+                    update({
+                      execution_mode: next as AutopilotExecutionMode,
+                      ...(next !== "create_issue" && autopilot.parent_issue_id ? { parent_issue_id: null } : {}),
+                    });
+                  }
                 }}
               >
                 {OUTPUT_MODES.map((key) => {
@@ -1018,11 +1026,18 @@ function AutopilotProperties({ autopilot, canWrite }: { autopilot: Autopilot; ca
           </AppLink>
         )}
       </ObjectProperty>
-      {autopilot.execution_mode === "create_issue" && (
+      <PanelDisclosure open={mode === "create_issue"}>
+        <ObjectProperty label={issues(($) => $.detail.section_parent_issue)}>
+          <AutopilotParent
+            compact
+            id={autopilot.parent_issue_id ?? null}
+            onChange={canWrite ? (parent_issue_id) => update({ parent_issue_id }) : undefined}
+          />
+        </ObjectProperty>
         <ObjectProperty label={t(($) => $.detail.field_subscribers)}>
           <SubscribersProperty autopilot={autopilot} canWrite={canWrite} />
         </ObjectProperty>
-      )}
+      </PanelDisclosure>
       <ObjectProperty label={t(($) => $.detail.field_created_by)}>
         {/* Creator may be a member or an agent: the HTTP create path stamps
             member today, but backend logic also writes created_by_type=agent.
@@ -1379,6 +1394,7 @@ export function AutopilotDetailPage({ autopilotId }: { autopilotId: string }) {
             title: autopilot.title,
             description: autopilot.description ?? "",
             project_id: autopilot.project_id ?? null,
+            parent_issue_id: autopilot.parent_issue_id ?? null,
             assignee_type: autopilot.assignee_type,
             assignee_id: autopilot.assignee_id,
             execution_mode: autopilot.execution_mode as AutopilotExecutionMode,

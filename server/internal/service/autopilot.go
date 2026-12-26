@@ -941,12 +941,27 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 			*run = current
 			return errWebhookRunAlreadyDispatched
 		}
-	} else if duplicate, found, err := issueguard.LockAndFindRecentAutopilotDuplicate(
-		ctx, qtx, ap.WorkspaceID, ap.ID, projectID, title, autopilotRecentDuplicateWindow,
-	); err != nil {
-		return fmt.Errorf("recent duplicate guard: %w", err)
-	} else if found {
-		return &errDispatchSkipped{reason: "recent duplicate autopilot issue: " + util.UUIDToString(duplicate.ID), code: dispatch.ReasonAlreadyActive}
+	}
+
+	if currentAutopilot.ParentIssueID != ap.ParentIssueID {
+		return &errDispatchSkipped{reason: "autopilot parent changed before dispatch", code: dispatch.ReasonTargetUnavailable}
+	}
+	if ap.ParentIssueID.Valid {
+		projectID, err = lockParentForDispatch(ctx, qtx, ap, run, actorUserID, leader)
+		if err != nil {
+			return err
+		}
+	}
+	if !run.WebhookDeliveryID.Valid {
+		duplicate, found, err := issueguard.LockAndFindRecentAutopilotDuplicate(
+			ctx, qtx, ap.WorkspaceID, ap.ID, projectID, ap.ParentIssueID, title, autopilotRecentDuplicateWindow,
+		)
+		if err != nil {
+			return fmt.Errorf("recent duplicate guard: %w", err)
+		}
+		if found {
+			return &errDispatchSkipped{reason: "recent duplicate autopilot issue: " + util.UUIDToString(duplicate.ID), code: dispatch.ReasonAlreadyActive}
+		}
 	}
 
 	issueNumber, err := qtx.IncrementIssueCounter(ctx, ap.WorkspaceID)
@@ -975,7 +990,7 @@ func (s *AutopilotService) dispatchCreateIssue(ctx context.Context, ap db.Autopi
 		// the same agent the issue listener will end up enqueueing.
 		CreatorType:   "agent",
 		CreatorID:     leader.ID,
-		ParentIssueID: pgtype.UUID{},
+		ParentIssueID: ap.ParentIssueID,
 		Position:      newPosition,
 		StartDate:     pgtype.Date{},
 		DueDate:       pgtype.Date{},

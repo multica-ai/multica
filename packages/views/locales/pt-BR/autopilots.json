@@ -324,6 +324,8 @@
     "section_assignee": "Responsável",
     "select_agent": "Selecionar agente",
     "select_assignee": "Selecionar agente ou squad",
+    "parent_hint": "As tarefas herdam o projeto da tarefa principal se você não escolher outro.",
+    "parent_unavailable": "Tarefa principal indisponível",
     "section_project": "Projeto",
     "project_hint": "Também define onde as execuções acontecem — o repositório ou a pasta local do projeto",
     "no_project": "Sem projeto",
