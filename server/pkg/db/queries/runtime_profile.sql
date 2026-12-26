@@ -28,12 +28,42 @@ WHERE id = $1 AND workspace_id = $2;
 
 -- name: LockRuntimeProfileForRegistration :one
 -- Serializes daemon registration with profile deletion. Registration holds a
--- KEY SHARE lock until its runtime row is committed; profile deletion takes an
--- UPDATE lock, then locks the profile's runtime rows. Whichever starts first
--- wins, so deletion cannot miss a runtime inserted from a stale profile read.
+-- NO KEY UPDATE lock until its runtime row is committed; profile deletion
+-- takes an UPDATE lock, then locks the profile's runtime rows. Whichever
+-- starts first wins, so deletion cannot miss a runtime inserted from a stale
+-- profile read.
+--
+-- the lock is also the serialization point for the profile's
+-- active-bridge binding. A KEY SHARE lock would not do here: it is mutually
+-- compatible with itself, so two concurrent DaemonRegister transactions for
+-- one profile could both hold the lock, both see no online instance, and
+-- both register online — double-claiming the profile's runs. NO KEY UPDATE
+-- conflicts with itself (and with the delete path), so exactly one
+-- registration transaction proceeds at a time and every fence read below it
+-- (the online-instance check, the binding persist, the supersede) observes
+-- the outcome of the winner instead of a pre-race snapshot.
 SELECT * FROM runtime_profile
 WHERE id = $1 AND workspace_id = $2
-FOR KEY SHARE;
+FOR NO KEY UPDATE;
+
+-- name: LockRuntimeProfilesForRegistration :many
+-- lock every profile a registration transaction will
+-- touch — from runtimes and failed_profiles — up front, in deterministic id
+-- order. The registration lock is FOR NO KEY UPDATE (self-conflicting), so a
+-- multi-profile registration that locked profiles one-by-one in request order
+-- could deadlock against a concurrent registration locking the same profiles
+-- in the opposite order: each transaction holds one profile lock and blocks
+-- on the other's, and one registration dies as the deadlock victim
+-- (SQLSTATE 40P01). ORDER BY id makes the lock order global — every
+-- registration acquires ascending profile ids — so wait graphs stay acyclic.
+-- Locks taken here make the later per-profile re-locks inside
+-- upsertRuntimeWithProfile (LockRuntimeProfileForRegistration) same-
+-- transaction no-ops; the rows fetched here carry no fence state — callers
+-- re-fetch per profile under their own lock.
+SELECT * FROM runtime_profile
+WHERE id = ANY(@ids::uuid[]) AND workspace_id = @workspace_id
+ORDER BY id
+FOR NO KEY UPDATE;
 
 -- name: LockRuntimeProfileForDelete :one
 -- See LockRuntimeProfileForRegistration. The stronger lock prevents a daemon
@@ -76,6 +106,52 @@ SELECT EXISTS (
   SELECT 1 FROM agent_runtime
   WHERE workspace_id = @workspace_id AND profile_id = @profile_id AND daemon_id = @daemon_id
 ) AS present;
+
+-- name: ProfileOnlineCloudInstanceDaemonID :one
+-- a cloud-family profile has at most one active
+-- bridge. Reports the daemon_id of an ONLINE cloud instance of the profile
+-- other than the registering one, so a second daemon_id registering the same
+-- profile can be rejected (409-class) instead of silently displacing the
+-- registered bridge. Only an online instance fences: a crashed bridge whose
+-- row the stale sweeper has since marked offline must not permanently block a
+-- replacement from registering. Caller holds the profile's registration
+-- lock (NO KEY UPDATE), so the read and the following upsert
+-- are serialized.
+SELECT daemon_id FROM agent_runtime
+WHERE workspace_id = @workspace_id AND profile_id = @profile_id
+  AND runtime_mode = 'cloud' AND status = 'online' AND daemon_id <> @daemon_id
+LIMIT 1;
+
+-- name: SetRuntimeProfileActiveDaemon :exec
+-- persist the profile's registered active bridge daemon. Runs
+-- inside the registration transaction while the profile row is held
+-- FOR NO KEY UPDATE (LockRuntimeProfileForRegistration), so the write
+-- serializes against every other fence reader: a concurrent registration
+-- either waits and then supersedes this binding, or this registration wins
+-- and the loser's fence check sees the binding first. Registration is the
+-- only writer; there is no cleanup on deregistration — the next
+-- registration supersedes the binding, and the heartbeat/claim gates refuse
+-- a superseded bridge until then.
+UPDATE runtime_profile
+SET active_daemon_id = @daemon_id, updated_at = now()
+WHERE id = @id AND workspace_id = @workspace_id;
+
+-- name: MarkProfileInstancesOfflineForDaemon :many
+-- during a takeover, force the daemon being displaced's ONLINE
+-- instances of this profile offline. Runs inside the registration
+-- transaction while the profile row is held FOR NO KEY UPDATE, immediately
+-- before the binding is persisted, so a superseded bridge cannot survive the
+-- takeover as a live row: between the displaced daemon's last heartbeat and
+-- the new registration, no online row of the old daemon remains. The fence
+-- check that runs just before this (ProfileOnlineCloudInstanceDaemonID)
+-- already proved the registering daemon owns the profile, so matching rows
+-- belong to the daemon being displaced. Cross-table query: lives here beside
+-- the binding write that motivates it.
+UPDATE agent_runtime
+SET status = 'offline', updated_at = now()
+WHERE workspace_id = @workspace_id AND profile_id = @profile_id
+  AND daemon_id = @superseded_daemon_id AND status = 'online'
+RETURNING id;
 
 -- name: ListRuntimeProfileMachines :many
 -- A bounded result lets older clients infer an unambiguous machine.

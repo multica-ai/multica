@@ -199,5 +199,11 @@ func RuntimeProtocolFamily(runtimeType string) (string, bool) {
 	if desc, ok := BuiltinRuntimeByID(runtimeType); ok {
 		return desc.ProtocolFamily, true
 	}
+	// Cloud-only families are valid protocol_family values (profile-addressable,
+	// DB CHECK constraint) even though no local backend exists behind them:
+	// the server-side bridge owns execution.
+	if IsCloudRuntimeFamily(runtimeType) {
+		return runtimeType, true
+	}
 	return runtimeType, IsSupportedType(runtimeType)
 }

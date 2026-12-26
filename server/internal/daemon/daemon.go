@@ -3438,6 +3438,13 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 	}
 	for _, profile := range resp.RuntimeProfiles {
 		runtimeType := agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
+		if agent.IsCloudRuntimeFamily(profile.ProtocolFamily) {
+			// cloud-only families are claimed by a server-side
+			// bridge, never launched from a daemon host. Skip silently — not
+			// even a failed_profiles record — so the bridge's own registration
+			// remains the only instance for the profile.
+			continue
+		}
 		if profile.CommandName == "" || profile.ProtocolFamily == "" {
 			registration.Failed = append(registration.Failed, profile.DisplayName)
 			d.logger.Warn("skip custom runtime profile: missing command_name or protocol_family",

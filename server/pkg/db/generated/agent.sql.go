@@ -2013,6 +2013,22 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
+            -- a superseded
+            -- substrate instance — its profile's active_daemon_id names a
+            -- different registered bridge — may not resume claiming, even if
+            -- a stale heartbeat flipped its row back online. The binding is
+            -- persisted under the registration lock, so a claim racing a
+            -- takeover reads either the old or the new binding; a claim
+            -- ordered before the takeover commits is transient and is
+            -- refused by the next poll once the takeover lands.
+            AND NOT EXISTS (
+                SELECT 1
+                FROM runtime_profile sp
+                WHERE sp.id = r.profile_id
+                  AND sp.workspace_id = r.workspace_id
+                  AND sp.active_daemon_id IS NOT NULL
+                  AND sp.active_daemon_id IS DISTINCT FROM r.daemon_id
+            )
       )
       -- An earlier run's daemon is still checking that run's leftover
       -- processes: leave later automatic work queued, holding no capacity,
@@ -10557,6 +10573,17 @@ WHERE id = (
                 )
             )
             AND r.status = 'online'
+            -- same superseded-
+            -- instance fence as ClaimAgentTask — a superseded bridge must not
+            -- resume a dispatched task either.
+            AND NOT EXISTS (
+                SELECT 1
+                FROM runtime_profile sp
+                WHERE sp.id = r.profile_id
+                  AND sp.workspace_id = r.workspace_id
+                  AND sp.active_daemon_id IS NOT NULL
+                  AND sp.active_daemon_id IS DISTINCT FROM r.daemon_id
+            )
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT 1
@@ -10692,6 +10719,17 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
+            -- same superseded-
+            -- instance fence as ClaimAgentTask — a superseded bridge must not
+            -- resume a dispatched task either.
+            AND NOT EXISTS (
+                SELECT 1
+                FROM runtime_profile sp
+                WHERE sp.id = r.profile_id
+                  AND sp.workspace_id = r.workspace_id
+                  AND sp.active_daemon_id IS NOT NULL
+                  AND sp.active_daemon_id IS DISTINCT FROM r.daemon_id
+            )
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT $6::int

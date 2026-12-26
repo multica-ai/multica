@@ -26,7 +26,7 @@ INSERT INTO runtime_profile (
     runtime_type,
     daemon_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id
+RETURNING id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id
 `
 
 type CreateRuntimeProfileParams struct {
@@ -76,6 +76,7 @@ func (q *Queries) CreateRuntimeProfile(ctx context.Context, arg CreateRuntimePro
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.ActiveDaemonID,
 	)
 	return i, err
 }
@@ -152,7 +153,7 @@ func (q *Queries) DeleteRuntimeProfile(ctx context.Context, arg DeleteRuntimePro
 }
 
 const getRuntimeProfile = `-- name: GetRuntimeProfile :one
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
+SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id FROM runtime_profile
 WHERE id = $1
 `
 
@@ -174,12 +175,13 @@ func (q *Queries) GetRuntimeProfile(ctx context.Context, id pgtype.UUID) (Runtim
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.ActiveDaemonID,
 	)
 	return i, err
 }
 
 const getRuntimeProfileForWorkspace = `-- name: GetRuntimeProfileForWorkspace :one
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
+SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id FROM runtime_profile
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -206,6 +208,7 @@ func (q *Queries) GetRuntimeProfileForWorkspace(ctx context.Context, arg GetRunt
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.ActiveDaemonID,
 	)
 	return i, err
 }
@@ -386,7 +389,7 @@ func (q *Queries) ListAgentRuntimeIDsByProfile(ctx context.Context, arg ListAgen
 }
 
 const listEnabledRuntimeProfilesForDaemon = `-- name: ListEnabledRuntimeProfilesForDaemon :many
-SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id FROM runtime_profile p
+SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id, p.active_daemon_id FROM runtime_profile p
 WHERE p.workspace_id = $1 AND p.enabled = true
   AND (p.daemon_id = $2 OR (p.daemon_id IS NULL AND EXISTS (
     SELECT 1 FROM agent_runtime ar
@@ -426,6 +429,7 @@ func (q *Queries) ListEnabledRuntimeProfilesForDaemon(ctx context.Context, arg L
 			&i.UpdatedAt,
 			&i.RuntimeType,
 			&i.DaemonID,
+			&i.ActiveDaemonID,
 		); err != nil {
 			return nil, err
 		}
@@ -438,7 +442,7 @@ func (q *Queries) ListEnabledRuntimeProfilesForDaemon(ctx context.Context, arg L
 }
 
 const listEnabledRuntimeProfilesForOwner = `-- name: ListEnabledRuntimeProfilesForOwner :many
-SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id FROM runtime_profile p
+SELECT p.id, p.workspace_id, p.display_name, p.protocol_family, p.command_name, p.description, p.fixed_args, p.visibility, p.created_by, p.enabled, p.created_at, p.updated_at, p.runtime_type, p.daemon_id, p.active_daemon_id FROM runtime_profile p
 WHERE p.workspace_id = $1 AND p.enabled = true
   AND (p.created_by = $2 OR EXISTS (
     SELECT 1 FROM agent_runtime ar
@@ -480,6 +484,7 @@ func (q *Queries) ListEnabledRuntimeProfilesForOwner(ctx context.Context, arg Li
 			&i.UpdatedAt,
 			&i.RuntimeType,
 			&i.DaemonID,
+			&i.ActiveDaemonID,
 		); err != nil {
 			return nil, err
 		}
@@ -528,7 +533,7 @@ func (q *Queries) ListRuntimeProfileMachines(ctx context.Context, arg ListRuntim
 }
 
 const listRuntimeProfiles = `-- name: ListRuntimeProfiles :many
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
+SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id FROM runtime_profile
 WHERE workspace_id = $1
 ORDER BY created_at ASC
 `
@@ -557,6 +562,7 @@ func (q *Queries) ListRuntimeProfiles(ctx context.Context, workspaceID pgtype.UU
 			&i.UpdatedAt,
 			&i.RuntimeType,
 			&i.DaemonID,
+			&i.ActiveDaemonID,
 		); err != nil {
 			return nil, err
 		}
@@ -569,7 +575,7 @@ func (q *Queries) ListRuntimeProfiles(ctx context.Context, workspaceID pgtype.UU
 }
 
 const lockRuntimeProfileForDelete = `-- name: LockRuntimeProfileForDelete :one
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
+SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id FROM runtime_profile
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -599,14 +605,15 @@ func (q *Queries) LockRuntimeProfileForDelete(ctx context.Context, arg LockRunti
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.ActiveDaemonID,
 	)
 	return i, err
 }
 
 const lockRuntimeProfileForRegistration = `-- name: LockRuntimeProfileForRegistration :one
-SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id FROM runtime_profile
+SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id FROM runtime_profile
 WHERE id = $1 AND workspace_id = $2
-FOR KEY SHARE
+FOR NO KEY UPDATE
 `
 
 type LockRuntimeProfileForRegistrationParams struct {
@@ -615,9 +622,20 @@ type LockRuntimeProfileForRegistrationParams struct {
 }
 
 // Serializes daemon registration with profile deletion. Registration holds a
-// KEY SHARE lock until its runtime row is committed; profile deletion takes an
-// UPDATE lock, then locks the profile's runtime rows. Whichever starts first
-// wins, so deletion cannot miss a runtime inserted from a stale profile read.
+// NO KEY UPDATE lock until its runtime row is committed; profile deletion
+// takes an UPDATE lock, then locks the profile's runtime rows. Whichever
+// starts first wins, so deletion cannot miss a runtime inserted from a stale
+// profile read.
+//
+// the lock is also the serialization point for the profile's
+// active-bridge binding. A KEY SHARE lock would not do here: it is mutually
+// compatible with itself, so two concurrent DaemonRegister transactions for
+// one profile could both hold the lock, both see no online instance, and
+// both register online — double-claiming the profile's runs. NO KEY UPDATE
+// conflicts with itself (and with the delete path), so exactly one
+// registration transaction proceeds at a time and every fence read below it
+// (the online-instance check, the binding persist, the supersede) observes
+// the outcome of the winner instead of a pre-race snapshot.
 func (q *Queries) LockRuntimeProfileForRegistration(ctx context.Context, arg LockRuntimeProfileForRegistrationParams) (RuntimeProfile, error) {
 	row := q.db.QueryRow(ctx, lockRuntimeProfileForRegistration, arg.ID, arg.WorkspaceID)
 	var i RuntimeProfile
@@ -636,8 +654,143 @@ func (q *Queries) LockRuntimeProfileForRegistration(ctx context.Context, arg Loc
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.ActiveDaemonID,
 	)
 	return i, err
+}
+
+const lockRuntimeProfilesForRegistration = `-- name: LockRuntimeProfilesForRegistration :many
+SELECT id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id FROM runtime_profile
+WHERE id = ANY($1::uuid[]) AND workspace_id = $2
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+type LockRuntimeProfilesForRegistrationParams struct {
+	Ids         []pgtype.UUID `json:"ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+}
+
+// lock every profile a registration transaction will
+// touch — from runtimes and failed_profiles — up front, in deterministic id
+// order. The registration lock is FOR NO KEY UPDATE (self-conflicting), so a
+// multi-profile registration that locked profiles one-by-one in request order
+// could deadlock against a concurrent registration locking the same profiles
+// in the opposite order: each transaction holds one profile lock and blocks
+// on the other's, and one registration dies as the deadlock victim
+// (SQLSTATE 40P01). ORDER BY id makes the lock order global — every
+// registration acquires ascending profile ids — so wait graphs stay acyclic.
+// Locks taken here make the later per-profile re-locks inside
+// upsertRuntimeWithProfile (LockRuntimeProfileForRegistration) same-
+// transaction no-ops; the rows fetched here carry no fence state — callers
+// re-fetch per profile under their own lock.
+func (q *Queries) LockRuntimeProfilesForRegistration(ctx context.Context, arg LockRuntimeProfilesForRegistrationParams) ([]RuntimeProfile, error) {
+	rows, err := q.db.Query(ctx, lockRuntimeProfilesForRegistration, arg.Ids, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeProfile{}
+	for rows.Next() {
+		var i RuntimeProfile
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.DisplayName,
+			&i.ProtocolFamily,
+			&i.CommandName,
+			&i.Description,
+			&i.FixedArgs,
+			&i.Visibility,
+			&i.CreatedBy,
+			&i.Enabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RuntimeType,
+			&i.DaemonID,
+			&i.ActiveDaemonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markProfileInstancesOfflineForDaemon = `-- name: MarkProfileInstancesOfflineForDaemon :many
+UPDATE agent_runtime
+SET status = 'offline', updated_at = now()
+WHERE workspace_id = $1 AND profile_id = $2
+  AND daemon_id = $3 AND status = 'online'
+RETURNING id
+`
+
+type MarkProfileInstancesOfflineForDaemonParams struct {
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	ProfileID          pgtype.UUID `json:"profile_id"`
+	SupersededDaemonID pgtype.Text `json:"superseded_daemon_id"`
+}
+
+// during a takeover, force the daemon being displaced's ONLINE
+// instances of this profile offline. Runs inside the registration
+// transaction while the profile row is held FOR NO KEY UPDATE, immediately
+// before the binding is persisted, so a superseded bridge cannot survive the
+// takeover as a live row: between the displaced daemon's last heartbeat and
+// the new registration, no online row of the old daemon remains. The fence
+// check that runs just before this (ProfileOnlineCloudInstanceDaemonID)
+// already proved the registering daemon owns the profile, so matching rows
+// belong to the daemon being displaced. Cross-table query: lives here beside
+// the binding write that motivates it.
+func (q *Queries) MarkProfileInstancesOfflineForDaemon(ctx context.Context, arg MarkProfileInstancesOfflineForDaemonParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, markProfileInstancesOfflineForDaemon, arg.WorkspaceID, arg.ProfileID, arg.SupersededDaemonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const profileOnlineCloudInstanceDaemonID = `-- name: ProfileOnlineCloudInstanceDaemonID :one
+SELECT daemon_id FROM agent_runtime
+WHERE workspace_id = $1 AND profile_id = $2
+  AND runtime_mode = 'cloud' AND status = 'online' AND daemon_id <> $3
+LIMIT 1
+`
+
+type ProfileOnlineCloudInstanceDaemonIDParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProfileID   pgtype.UUID `json:"profile_id"`
+	DaemonID    pgtype.Text `json:"daemon_id"`
+}
+
+// a cloud-family profile has at most one active
+// bridge. Reports the daemon_id of an ONLINE cloud instance of the profile
+// other than the registering one, so a second daemon_id registering the same
+// profile can be rejected (409-class) instead of silently displacing the
+// registered bridge. Only an online instance fences: a crashed bridge whose
+// row the stale sweeper has since marked offline must not permanently block a
+// replacement from registering. Caller holds the profile's registration
+// lock (NO KEY UPDATE), so the read and the following upsert
+// are serialized.
+func (q *Queries) ProfileOnlineCloudInstanceDaemonID(ctx context.Context, arg ProfileOnlineCloudInstanceDaemonIDParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, profileOnlineCloudInstanceDaemonID, arg.WorkspaceID, arg.ProfileID, arg.DaemonID)
+	var daemon_id pgtype.Text
+	err := row.Scan(&daemon_id)
+	return daemon_id, err
 }
 
 const runtimeProfileHasDaemonInstance = `-- name: RuntimeProfileHasDaemonInstance :one
@@ -660,6 +813,32 @@ func (q *Queries) RuntimeProfileHasDaemonInstance(ctx context.Context, arg Runti
 	return present, err
 }
 
+const setRuntimeProfileActiveDaemon = `-- name: SetRuntimeProfileActiveDaemon :exec
+UPDATE runtime_profile
+SET active_daemon_id = $1, updated_at = now()
+WHERE id = $2 AND workspace_id = $3
+`
+
+type SetRuntimeProfileActiveDaemonParams struct {
+	DaemonID    pgtype.Text `json:"daemon_id"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// persist the profile's registered active bridge daemon. Runs
+// inside the registration transaction while the profile row is held
+// FOR NO KEY UPDATE (LockRuntimeProfileForRegistration), so the write
+// serializes against every other fence reader: a concurrent registration
+// either waits and then supersedes this binding, or this registration wins
+// and the loser's fence check sees the binding first. Registration is the
+// only writer; there is no cleanup on deregistration — the next
+// registration supersedes the binding, and the heartbeat/claim gates refuse
+// a superseded bridge until then.
+func (q *Queries) SetRuntimeProfileActiveDaemon(ctx context.Context, arg SetRuntimeProfileActiveDaemonParams) error {
+	_, err := q.db.Exec(ctx, setRuntimeProfileActiveDaemon, arg.DaemonID, arg.ID, arg.WorkspaceID)
+	return err
+}
+
 const updateRuntimeProfile = `-- name: UpdateRuntimeProfile :one
 UPDATE runtime_profile
 SET display_name = COALESCE($1, display_name),
@@ -671,7 +850,7 @@ SET display_name = COALESCE($1, display_name),
     daemon_id    = COALESCE($7, daemon_id),
     updated_at   = now()
 WHERE id = $8 AND workspace_id = $9
-RETURNING id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id
+RETURNING id, workspace_id, display_name, protocol_family, command_name, description, fixed_args, visibility, created_by, enabled, created_at, updated_at, runtime_type, daemon_id, active_daemon_id
 `
 
 type UpdateRuntimeProfileParams struct {
@@ -718,6 +897,7 @@ func (q *Queries) UpdateRuntimeProfile(ctx context.Context, arg UpdateRuntimePro
 		&i.UpdatedAt,
 		&i.RuntimeType,
 		&i.DaemonID,
+		&i.ActiveDaemonID,
 	)
 	return i, err
 }
