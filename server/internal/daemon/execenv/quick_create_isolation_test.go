@@ -40,7 +40,8 @@ func TestQuickCreateBriefIsolatesExecutionContext(t *testing.T) {
 	for _, provider := range []string{"claude", "codex", "antigravity", "traecli"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
-			brief, segments := buildMetaSkillSegments(provider, ctx)
+			workDir := t.TempDir()
+			brief, segments := buildMetaSkillSegments(workDir, provider, ctx)
 
 			for _, banned := range []string{
 				"## Background Task Safety",
@@ -52,6 +53,8 @@ func TestQuickCreateBriefIsolatesExecutionContext(t *testing.T) {
 				"## Project Context",
 				"multica repo checkout",
 				"## Skills",
+				"Decode the skill root",
+				workDir,
 				"pr-review",
 				"multica-platform",
 			} {

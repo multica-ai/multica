@@ -195,8 +195,8 @@ func formatProjectResource(r ProjectResourceForEnv) string {
 // For Grok:        writes {workDir}/AGENTS.md  (Grok Build CLI reads AGENTS.md natively from the workdir)
 // For Qwen:        writes {workDir}/QWEN.md (Qwen Code's native context file; it also reads AGENTS.md, but QWEN.md avoids cross-runtime ambiguity)
 func InjectRuntimeConfig(workDir, provider string, ctx TaskContextForEnv) (string, error) {
+	content, segments := buildMetaSkillSegments(workDir, provider, ctx)
 	if runtimeBriefInRuleFiles(provider) {
-		content, segments := buildMetaSkillSegments(provider, ctx)
 		// Drop the previous run's parts and any brief block an older daemon
 		// appended to AGENTS.md before writing the current parts.
 		if err := CleanupRuntimeConfig(workDir, provider); err != nil {
@@ -204,7 +204,6 @@ func InjectRuntimeConfig(workDir, provider string, ctx TaskContextForEnv) (strin
 		}
 		return content, writeAntigravityRuleFiles(workDir, segments)
 	}
-	content := buildMetaSkillContent(provider, ctx)
 	path := runtimeConfigPath(workDir, provider)
 	if path == "" {
 		// Unknown provider — skip config injection, prompt-only mode.

@@ -15,9 +15,8 @@ import (
 
 // renderBrief writes the runtime brief for a claimed task the way prepare
 // does and returns the file bytes.
-func renderBrief(t *testing.T, task Task) string {
+func renderBrief(t *testing.T, dir string, task Task) string {
 	t.Helper()
-	dir := t.TempDir()
 	ctx := execenv.TaskContextForEnv{
 		IssueID: task.IssueID, TriggerCommentID: task.TriggerCommentID,
 		AgentID: "agent-1", AgentName: "Eve",
@@ -31,6 +30,19 @@ func renderBrief(t *testing.T, task Task) string {
 		t.Fatalf("read brief: %v", err)
 	}
 	return string(data)
+}
+
+func assertEphemeralBriefUnchanged(t *testing.T, without, with Task) {
+	t.Helper()
+	// Claude embeds the absolute skill root. Reuse the path but require a fresh brief.
+	dir := t.TempDir()
+	want := renderBrief(t, dir, without)
+	if err := os.Remove(filepath.Join(dir, "CLAUDE.md")); err != nil {
+		t.Fatalf("remove baseline brief: %v", err)
+	}
+	if got := renderBrief(t, dir, with); got != want {
+		t.Fatalf("ephemeral skill changed the cached brief:\nwithout: %q\nwith:    %q", want, got)
+	}
 }
 
 const ephemeralTrigger = "[$deploy-check](slash://skill/skill-eph) please verify"
@@ -50,9 +62,7 @@ func TestEphemeralSkillKeepsBriefByteIdenticalInlinePath(t *testing.T) {
 	with := issueSkillTask(ephemeralTrigger)
 	with.Agent = &AgentData{Skills: []SkillData{resident, eph}}
 
-	if got, want := renderBrief(t, with), renderBrief(t, without); got != want {
-		t.Fatalf("ephemeral skill changed the cached brief:\nwithout: %q\nwith:    %q", want, got)
-	}
+	assertEphemeralBriefUnchanged(t, without, with)
 	assertPerTurnNamesEphemeral(t, with)
 }
 
@@ -99,9 +109,7 @@ func TestEphemeralSkillKeepsBriefByteIdenticalRefPath(t *testing.T) {
 	if !with.Agent.Skills[1].Ephemeral || with.Agent.Skills[0].Ephemeral {
 		t.Fatalf("ephemeral flag not carried from refs: %+v", with.Agent.Skills)
 	}
-	if got, want := renderBrief(t, with), renderBrief(t, without); got != want {
-		t.Fatalf("ephemeral skill changed the cached brief:\nwithout: %q\nwith:    %q", want, got)
-	}
+	assertEphemeralBriefUnchanged(t, without, with)
 	assertPerTurnNamesEphemeral(t, with)
 
 	// A later task where the same skill is resident reuses the cached bundle
@@ -112,7 +120,7 @@ func TestEphemeralSkillKeepsBriefByteIdenticalRefPath(t *testing.T) {
 	if later.Agent.Skills[1].Ephemeral {
 		t.Fatal("ephemeral flag leaked into the shared bundle cache")
 	}
-	if brief := renderBrief(t, later); !strings.Contains(brief, "- **skill-eph**") {
+	if brief := renderBrief(t, t.TempDir(), later); !strings.Contains(brief, "- **skill-eph**") {
 		t.Fatalf("resident skill missing from brief: %q", brief)
 	}
 }

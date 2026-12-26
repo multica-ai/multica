@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -2639,6 +2640,136 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func decodeClaudeSkillRoot(t *testing.T, body string) (root, skills string) {
+	t.Helper()
+	_, skills, _ = strings.Cut(body, "## Skills\n\n")
+	skills, _, _ = strings.Cut(skills, "\n## ")
+	_, after, found := strings.Cut(skills, "Decode the skill root JSON string `")
+	encoded, _, closed := strings.Cut(after, "`")
+	if !found || !closed || strings.Count(body, encoded) != 1 || strings.ContainsAny(encoded, "$<\r\n") {
+		t.Fatalf("expected one safely encoded skill root under Skills, got %q", skills)
+	}
+	if err := json.Unmarshal([]byte(encoded), &root); err != nil {
+		t.Fatalf("invalid skill root JSON %q: %v", encoded, err)
+	}
+	if !strings.Contains(skills, "literal filesystem path") || !strings.Contains(skills, "Do not paste the JSON into a shell") {
+		t.Errorf("missing path handling instructions in %q", skills)
+	}
+	return root, skills
+}
+
+func TestInjectRuntimeConfigClaudeSkillRoot(t *testing.T) {
+	for _, mode := range []string{"managed", "local collision"} {
+		t.Run(mode, func(t *testing.T) {
+			const script = "scripts/review.py"
+			task := TaskContextForEnv{IssueID: "issue", AgentSkills: []SkillContextForEnv{
+				{
+					ID: "review", Name: "PR Review", Content: "Review changes.",
+					Files: []SkillFileContextForEnv{{Path: script, Content: "print(42)"}},
+				},
+				{ID: "hidden", Name: "Manual", Content: "---\ndisable-model-invocation: true\n---\nManual only."},
+				{ID: "other", Name: "Lint", Content: "Check formatting."},
+			}}
+			params := PrepareParams{
+				WorkspacesRoot: t.TempDir(), WorkspaceID: "workspace", TaskID: "task",
+				Provider: "claude", Task: task,
+			}
+			if mode == "local collision" {
+				params.LocalWorkDir = filepath.Join(t.TempDir(), "local project$1")
+				if err := os.MkdirAll(filepath.Join(params.LocalWorkDir, ".claude", "skills", "pr-review"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env, err := Prepare(params, testLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := env.SkillDirectories["review"]
+			if mode == "local collision" && filepath.Base(dir) == "pr-review" {
+				t.Fatal("expected a collision with the local skill")
+			}
+			task = ApplyPreparedSkillNames(task, env.PreparedSkillNames)
+			brief, err := InjectRuntimeConfig(env.WorkDir, "claude", task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(env.WorkDir, "CLAUDE.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for source, body := range map[string]string{"brief": brief, "CLAUDE.md": string(data)} {
+				root, skills := decodeClaudeSkillRoot(t, body)
+				if root != filepath.Dir(dir) {
+					t.Errorf("%s root = %q, want %q", source, root, filepath.Dir(dir))
+				}
+				content, err := os.ReadFile(filepath.Join(root, filepath.Base(dir), script))
+				if err != nil || string(content) != "print(42)" {
+					t.Errorf("%s resolved script = %q, %v", source, content, err)
+				}
+				if !strings.Contains(skills, "<root>/<listed skill name>/<skill-relative path>") {
+					t.Errorf("%s does not explain how to resolve skill resources", source)
+				}
+				if !strings.Contains(skills, "- **"+filepath.Base(dir)+"**\n- **lint**\n") ||
+					strings.Contains(body, "**manual**") || strings.Contains(body, script) {
+					t.Errorf("%s should list only visible allocated names, got %q", source, skills)
+				}
+			}
+		})
+	}
+}
+
+func TestInjectRuntimeConfigSkillRootIsolation(t *testing.T) {
+	visible := SkillContextForEnv{Name: "Review"}
+	hidden := SkillContextForEnv{Name: "Manual", Content: "---\ndisable-model-invocation: true\n---\n"}
+	for _, tc := range []struct {
+		provider string
+		skill    SkillContextForEnv
+	}{
+		{"claude", hidden}, {"claude", SkillContextForEnv{Name: "Deploy", Ephemeral: true}},
+		{"codebuddy", visible}, {"codex", visible}, {"traecli", visible},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			task := TaskContextForEnv{IssueID: "issue", AgentSkills: []SkillContextForEnv{tc.skill}}
+			brief, err := InjectRuntimeConfig(t.TempDir(), tc.provider, task)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := buildMetaSkillContent(tc.provider, task); brief != want {
+				t.Error(firstBriefDiff(want, brief))
+			}
+		})
+	}
+}
+
+func TestClaudeSkillRootQuoting(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("Windows does not allow these characters in directory names")
+	}
+	dir := filepath.Join(t.TempDir(), "project \"\x60\x60\x60$(example)\a\n## Extra\n"+runtimeMarkerEnd)
+	want := filepath.Join(dir, ".claude", "skills")
+	if err := os.MkdirAll(filepath.Join(want, "review", "references"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(want, "review", "references", "guide.md"), []byte("guide"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	task := TaskContextForEnv{AgentSkills: []SkillContextForEnv{{Name: "Review"}}}
+	brief, err := InjectRuntimeConfig(dir, "claude", task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(brief, "\n## Extra") || strings.Contains(brief, runtimeMarkerEnd) || strings.Contains(brief, "$(example)") {
+		t.Fatal("skill root introduced a heading, runtime marker or shell substitution")
+	}
+	root, _ := decodeClaudeSkillRoot(t, brief)
+	if root != want {
+		t.Fatalf("decoded skill root = %q, want %q", root, want)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "review", "references", "guide.md")); err != nil || string(data) != "guide" {
+		t.Errorf("resolved reference = %q, %v", data, err)
 	}
 }
 
