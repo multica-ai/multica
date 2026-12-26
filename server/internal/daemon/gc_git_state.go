@@ -582,8 +582,10 @@ func allCommitsPatchMerged(ctx context.Context, repoDir, baseRef, targetRef stri
 // to baseRef changes nothing (merge-tree's result tree equals baseRef's tree).
 // This covers multi-commit squash merges whose individual patches match none
 // of the squash commit, and partial clones where `git cherry` is unavailable.
-// GIT_NO_LAZY_FETCH keeps the probe local on partial clones; a missing object
-// or conflict fails closed (returns false).
+// merge-tree writes its synthetic tree to a temporary object directory with the
+// real store as an alternate, so read-only inspection (including --dry-run)
+// leaves the shared bare cache untouched. GIT_NO_LAZY_FETCH keeps partial
+// clones local; a missing object or conflict fails closed (returns false).
 func commitsAlreadyMergedInBase(ctx context.Context, repoDir, baseRef, targetRef string) bool {
 	baseTree, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", baseRef+"^{tree}")
 	if err != nil {
@@ -593,7 +595,29 @@ func commitsAlreadyMergedInBase(ctx context.Context, repoDir, baseRef, targetRef
 	if baseTree == "" {
 		return false
 	}
-	out, err := runGitGCReadOnlyNoFetchCommandContext(ctx, repoDir, "merge-tree", "--write-tree", baseRef, targetRef)
+	commonDirRaw, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return false
+	}
+	commonDir := strings.TrimSpace(commonDirRaw)
+	if commonDir == "" {
+		return false
+	}
+	objectsDir := filepath.Join(absGitPath(repoDir, commonDir), "objects")
+	if info, err := os.Stat(objectsDir); err != nil || !info.IsDir() {
+		return false
+	}
+	tmpDir, err := os.MkdirTemp("", "multica-gc-merge-tree-*")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(tmpDir)
+	tempObjectsDir := filepath.Join(tmpDir, "objects")
+	if err := os.Mkdir(tempObjectsDir, 0o700); err != nil {
+		return false
+	}
+	out, err := runGitGCReadOnlyMergeTreeCommandContext(ctx, repoDir, objectsDir, tempObjectsDir,
+		"merge-tree", "--write-tree", baseRef, targetRef)
 	if err != nil {
 		return false
 	}

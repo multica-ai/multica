@@ -2,9 +2,16 @@ package daemon
 
 import (
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 )
 
 // A branch whose several commits were squash-merged into the default branch
@@ -89,4 +96,112 @@ func TestInspectCheckoutGitState_MultiCommitSquashMerge(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The merge-tree probe is part of GC's read-only inspection (including
+// --dry-run). It must not write the synthetic combined tree into a shared bare
+// cache's object store; use a temporary object directory with the real store as
+// an alternate and leave both loose objects and packs untouched.
+func TestInspectCheckoutGitState_PartialCloneDoesNotWriteSharedObjects(t *testing.T) {
+	t.Parallel()
+
+	srcDir := t.TempDir()
+	runGitForGC(t, srcDir, "init", "-b", "main")
+	runGitForGC(t, srcDir, "config", "uploadpack.allowFilter", "true")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "init")
+	remoteURL := "file://" + srcDir
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	cache := repocache.New(filepath.Join(d.cfg.WorkspacesRoot, reposDirName), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cache.SetPartialClone(true)
+	if err := cache.Sync("ws1", []repocache.RepoInfo{{URL: remoteURL}}); err != nil {
+		t.Fatalf("cache.Sync: %v", err)
+	}
+	barePath := cache.Lookup("ws1", remoteURL)
+
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "t-partial-write", &execenv.GCMeta{
+		Kind:        execenv.GCKindIssue,
+		IssueID:     "iss-partial-write",
+		WorkspaceID: "ws1",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+		CompletedAt: time.Now().Add(-48 * time.Hour),
+	})
+	workDir := filepath.Join(taskDir, "workdir")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cache.CreateWorktree(repocache.WorktreeParams{
+		WorkspaceID: "ws1",
+		RepoURL:     remoteURL,
+		WorkDir:     workDir,
+		AgentName:   "lambda",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+
+	// Divergent local and upstream changes force merge-tree to synthesize and
+	// write a new combined tree.
+	if err := os.WriteFile(filepath.Join(res.Path, "local.txt"), []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, res.Path, "add", "local.txt")
+	runGitForGC(t, res.Path, "-c", "commit.gpgsign=false", "commit", "-m", "local change")
+	if err := os.WriteFile(filepath.Join(srcDir, "upstream.txt"), []byte("upstream\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "upstream.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "upstream change")
+	if err := cache.Fetch(barePath); err != nil {
+		t.Fatalf("cache.Fetch: %v", err)
+	}
+	if err := os.RemoveAll(srcDir); err != nil {
+		t.Fatal(err)
+	}
+
+	objectsDir := filepath.Join(barePath, "objects")
+	looseBefore := countLooseObjects(t, objectsDir)
+	beforePacks, _ := os.ReadDir(filepath.Join(objectsDir, "pack"))
+
+	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnpushed {
+		t.Fatalf("inspectCheckoutGitState = %s, want unpushed", got)
+	}
+	if got := countLooseObjects(t, objectsDir); got != looseBefore {
+		t.Fatalf("shared bare cache loose objects changed from %d to %d during read-only inspection", looseBefore, got)
+	}
+	afterPacks, _ := os.ReadDir(filepath.Join(objectsDir, "pack"))
+	if len(afterPacks) != len(beforePacks) {
+		t.Fatalf("pack count changed from %d to %d during read-only inspection", len(beforePacks), len(afterPacks))
+	}
+}
+
+func countLooseObjects(t *testing.T, objectsDir string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(objectsDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path == objectsDir {
+				return nil
+			}
+			if name == "pack" || name == "info" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		n++
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk loose objects: %v", err)
+	}
+	return n
 }

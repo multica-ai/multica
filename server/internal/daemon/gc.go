@@ -2514,15 +2514,23 @@ func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ..
 	}, args...)
 }
 
-// runGitGCReadOnlyNoFetchCommandContext is the read-only GC variant that also
-// forbids partial-clone lazy fetches, so inspecting a checkout cannot mutate a
-// shared promisor cache or hit the network during --dry-run.
-func runGitGCReadOnlyNoFetchCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
+// runGitGCReadOnlyMergeTreeCommandContext runs merge-tree without touching the
+// checkout's shared object store: new objects go to tempObjectsDir while the
+// original objects directory is read-only through alternates. It also forbids
+// partial-clone lazy fetches, so a dry-run never mutates the promisor cache or
+// hits the network.
+func runGitGCReadOnlyMergeTreeCommandContext(ctx context.Context, repoDir, objectsDir, tempObjectsDir string, args ...string) (string, error) {
+	alternate := objectsDir
+	if strings.ContainsAny(alternate, `:"\`) {
+		alternate = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(alternate) + `"`
+	}
 	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
 		"GIT_OPTIONAL_LOCKS=0",
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
 		"GIT_NO_LAZY_FETCH=1",
+		"GIT_OBJECT_DIRECTORY=" + tempObjectsDir,
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + alternate,
 	}, args...)
 }
 
