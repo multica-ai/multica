@@ -772,7 +772,7 @@ func init() {
 	issueCreateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (saved atomically on supported servers)")
 	issueCreateCmd.Flags().String("assignee", "", "Assignee name (member, agent, or squad; fuzzy match)")
 	issueCreateCmd.Flags().String("assignee-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
-	issueCreateCmd.Flags().String("run-preset", "", "Run preset for this issue's runs (ID or name). The assigned agent must allow it; see `multica agent preset`.")
+	issueCreateCmd.Flags().String("run-preset", "", "Run preset for this issue's runs (ID or name). The assigned agent must allow it; see multica agent preset.")
 	issueCreateCmd.Flags().Bool("assignee-picker", false, "Assign to the agent or squad selected in Quick Create (requires quick-create task context; mutually exclusive with --assignee and --assignee-id)")
 	issueCreateCmd.Flags().String("parent", "", "Parent issue ID")
 	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
@@ -809,7 +809,7 @@ func init() {
 	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see issue create --stage")
 	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer issue reorder for relative moves")
 	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
-	issueUpdateCmd.Flags().String("run-preset", "", "Run preset for this issue's runs (ID or name; \"\" to clear). The assignee after the update must allow it; see `multica agent preset`.")
+	issueUpdateCmd.Flags().String("run-preset", "", "Run preset for this issue's runs (ID or name; \"\" to clear). The assignee after the update must allow it; see multica agent preset.")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
 	issueUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
