@@ -35,6 +35,8 @@ Roles do not open private projects either. An `owner` or `admin` sees a private 
 
 `owner` and `admin` open **Settings → Members**, click **Invite member**, enter an email, pick a role, and send. Invitations can grant `admin`, `member`, or [guest](#guests) access; an `owner` must join the workspace first and then be promoted by an existing `owner`.
 
+Invitation emails use the invitee's saved account language: English, Simplified Chinese, or Traditional Chinese. A new invitee, an account without a saved language, or another language receives English. The inviter's language does not change the email language.
+
 ![Member management: the invite form and the roster with roles](/images/docs/members-roster.webp)
 
 The invitee accepts by logging in with that email — no prior signup is needed. Invitations are valid for 7 days; resend after they expire. On self-hosted instances that restrict signup, a live pending invitation allows that email to create an account without a separate allowlist entry — see [Auth setup](/auth-setup#invitations-and-signup-restrictions).

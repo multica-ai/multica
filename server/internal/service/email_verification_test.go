@@ -43,7 +43,7 @@ func TestSendVerificationCodePreservesSelfHostLogFallback(t *testing.T) {
 
 			var sendErr error
 			out := captureStdout(t, func() {
-				sendErr = svc.SendVerificationCode("user@example.com", code)
+				sendErr = svc.SendVerificationCode("user@example.com", code, "")
 			})
 			if sendErr != nil {
 				t.Fatalf("SendVerificationCode(APP_ENV=%q) = %v, want nil", appEnv, sendErr)
@@ -70,7 +70,7 @@ func TestSendVerificationCodeNeverLogsCodeWhenSMTPConfigured(t *testing.T) {
 
 	var sendErr error
 	out := captureStdout(t, func() {
-		sendErr = svc.SendVerificationCode("user@example.com", secretCode)
+		sendErr = svc.SendVerificationCode("user@example.com", secretCode, "")
 	})
 	if sendErr == nil {
 		t.Fatal("expected dial error against closed SMTP port")
