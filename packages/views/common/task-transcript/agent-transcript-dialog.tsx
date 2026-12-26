@@ -1929,7 +1929,7 @@ export function AgentTranscriptDialog({
           {activeFileEntry && (
             <div
               data-testid="transcript-file-changes-cell"
-              className="min-w-0 px-3 py-2 sm:px-4 sm:py-2.5 lg:px-5"
+              className="min-w-0 px-3 py-2 sm:px-4 sm:py-3 lg:px-5"
             >
               <dt className="text-micro font-medium text-muted-foreground">
                 {t(($) => $.transcript.stat_files)}
