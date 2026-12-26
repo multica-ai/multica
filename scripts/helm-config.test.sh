@@ -150,6 +150,16 @@ collab_s3="$(helm template multica "$CHART_DIR" --set collab.enabled=true \
   --set backend.config.s3Bucket=bucket --set backend.config.cloudfrontDomain=cdn.example.com \
   --show-only templates/collab.yaml)"
 require_rendered_value "$collab_s3" 'value: "cdn.example.com"'
+# GCS reports no CDN domain, even with LOCAL_UPLOAD_BASE_URL set.
+collab_gcs="$(helm template multica "$CHART_DIR" --set collab.enabled=true \
+  --set backend.config.storageProvider=gcs --set backend.config.gcsBucket=bucket \
+  --show-only templates/collab.yaml)"
+require_rendered_value "$collab_gcs" 'value: ""'
+reject_rendered_value "$collab_gcs" 'value: "api.multica.dev.lan"'
+gcs_config="$(helm template multica "$CHART_DIR" --set backend.config.storageProvider=gcs \
+  --set backend.config.gcsBucket=bucket --show-only templates/configmap.yaml)"
+require_rendered_value "$gcs_config" 'STORAGE_PROVIDER: "gcs"'
+require_rendered_value "$gcs_config" 'GCS_BUCKET: "bucket"'
 
 collab_backend="$(helm template multica "$CHART_DIR" --set collab.enabled=true --show-only templates/backend.yaml)"
 require_rendered_value "$collab_backend" 'value: "http://multica-collab:8095"'
