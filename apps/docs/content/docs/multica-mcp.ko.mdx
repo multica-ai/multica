@@ -106,6 +106,8 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 
 쓰기 도구(`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 
+다른 태스크가 끝날 때까지 기다리게 하려면 해당 태스크의 UUID를 `blocked_by`에 전달하거나, 같은 상위 태스크의 하위 태스크에 `stage`를 설정하세요. 뒤 단계는 앞선 모든 단계를 기다립니다. `update_issue`에서 `blocked_by`는 선행 작업을 추가하고, `remove_blocked_by`는 제거하며, `stage: null`은 단계를 지웁니다.
+
 `create_issue`와 `update_issue`에서 `start_date`와 `due_date`는 `YYYY-MM-DD` 형식으로 지정합니다. `update_issue`에서 `null`이나 `""`를 보내면 해당 날짜가 지워지고, 필드를 생략하면 기존 값이 유지됩니다. `description_edits`와 다른 필드를 함께 보내면 설명을 먼저 수정합니다. 두 번째 쓰기가 실패하면 태스크를 다시 읽은 뒤 재시도하세요.
 
 모든 호출은 워크스페이스 멤버 권한, 비공개 프로젝트·문서 ACL 및 머신 자격 증명 보호 규칙을 적용합니다. 읽기 전용 권한에서는 쓰기 도구가 숨겨지고 서버에서 거부됩니다.

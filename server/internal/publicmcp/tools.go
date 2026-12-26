@@ -262,6 +262,8 @@ func init() {
 						"priority":        strProp("Priority: urgent, high, medium, low, or none."),
 						"project_id":      strProp("Optional project UUID."),
 						"parent_issue_id": strProp("Optional parent issue UUID."),
+						"stage":           intProp("Optional stage (1 or higher) under the parent issue. Later stages wait for all earlier ones."),
+						"blocked_by":      strArrayProp("Optional UUIDs of issues that must finish before this one starts."),
 						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
 						"assignee_id":     strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads."),
 						"start_date":      strProp("Optional start date in YYYY-MM-DD format."),
@@ -276,7 +278,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolUpdateIssue,
-				"description": "Update an existing issue's fields (status, assignee, title, priority, project, start date, due date, description) or apply targeted find-and-replace description_edits.",
+				"description": "Update an existing issue's fields (status, assignee, title, priority, project, stage, blockers, start date, due date, description) or apply targeted find-and-replace description_edits.",
 				"annotations": writeAnnotations(true),
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -288,6 +290,9 @@ func init() {
 						"priority":                  strProp("New priority (urgent, high, medium, low, none)."),
 						"project_id":                strProp("Project UUID (pass empty string to clear)."),
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),
+						"stage":                     map[string]any{"type": []string{"integer", "null"}, "description": "Stage (1 or higher) under the parent issue; later stages wait for all earlier ones (pass null to clear)."},
+						"blocked_by":                strArrayProp("UUIDs of issues to add as blockers; existing blockers are kept."),
+						"remove_blocked_by":         strArrayProp("UUIDs of blockers to remove. Waits that come from stages follow stage and parent_issue_id instead."),
 						"assignee_type":             strProp("Assignee kind: member, agent, or squad (pass empty string to unassign)."),
 						"assignee_id":               strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads. Pass empty string to unassign."),
 						"due_date":                  map[string]any{"type": []string{"string", "null"}, "description": "Due date in YYYY-MM-DD format (pass empty string or null to clear)."},

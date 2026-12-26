@@ -892,6 +892,7 @@ func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws wor
 	copyStringArg(args, payload, "assignee_id")
 	copyStringArg(args, payload, "start_date")
 	copyStringArg(args, payload, "due_date")
+	copyRawArgs(args, payload, "stage", "blocked_by")
 
 	var created map[string]any
 	if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues", ws.ID, payload, nil, &created); err != nil {
@@ -942,7 +943,7 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 		"due_date":        true,
 		"start_date":      true,
 	}
-	for _, field := range []string{"title", "status", "priority", "project_id", "parent_issue_id", "assignee_type", "assignee_id", "due_date", "start_date", "description"} {
+	for _, field := range []string{"title", "status", "priority", "project_id", "parent_issue_id", "stage", "assignee_type", "assignee_id", "due_date", "start_date", "description"} {
 		if val, exists := args[field]; exists {
 			if nullableFields[field] {
 				if s, ok := val.(string); ok && strings.TrimSpace(s) == "" {
@@ -953,6 +954,7 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 			payload[field] = val
 		}
 	}
+	copyRawArgs(args, payload, "blocked_by", "remove_blocked_by")
 	// If the caller explicitly clears either assignee_id or assignee_type without
 	// setting the other side, clear both so backend pair validation unassigns cleanly.
 	assigneeTypeVal, hasAssigneeType := payload["assignee_type"]
@@ -1183,6 +1185,17 @@ func copyStringArg(args, dst map[string]any, key string) {
 	if v, ok := args[key]; ok && v != nil {
 		if s, ok := v.(string); ok && s != "" {
 			dst[key] = s
+		}
+	}
+}
+
+// copyRawArgs forwards the arguments that were sent, unconverted, so the API
+// rejects a malformed value. Dropping a malformed blocker instead would let the
+// issue start without waiting.
+func copyRawArgs(args, dst map[string]any, keys ...string) {
+	for _, key := range keys {
+		if v := args[key]; v != nil {
+			dst[key] = v
 		}
 	}
 }

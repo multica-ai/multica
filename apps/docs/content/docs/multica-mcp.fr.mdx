@@ -106,6 +106,8 @@ Tant que `list_docs` renvoie `next_offset`, passez cette valeur dans `offset` à
 
 Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 
+Pour qu’une tâche en attende d’autres, indiquez leurs UUID dans `blocked_by`, ou définissez `stage` sur les sous-tâches d’un même parent : chaque étape attend toutes les précédentes. Dans `update_issue`, `blocked_by` ajoute des bloqueurs, `remove_blocked_by` en retire et `stage: null` efface l’étape.
+
 `create_issue` et `update_issue` acceptent `start_date` et `due_date` au format `YYYY-MM-DD`. Dans `update_issue`, envoyez `null` ou `""` pour effacer une date, ou omettez le champ pour la conserver. Si vous envoyez `description_edits` avec d’autres champs, les modifications de la description sont appliquées en premier. Si la seconde écriture échoue, relisez la tâche avant de réessayer.
 
 Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.

@@ -106,6 +106,8 @@ multica mcp --workspace <workspace-slug>
 
 写入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
 
+要让任务等待其他任务完成，可在 `blocked_by` 中传入这些任务的 UUID，或为同一父任务下的子任务设置 `stage`：后面的阶段会等待前面所有阶段完成。在 `update_issue` 中，`blocked_by` 添加阻塞任务，`remove_blocked_by` 移除阻塞任务，`stage: null` 清除阶段。
+
 `create_issue` 和 `update_issue` 可用 `YYYY-MM-DD` 格式设置 `start_date` 和 `due_date`。调用 `update_issue` 时，传 `null` 或 `""` 可清空对应日期，省略字段则保留原值。一起提交 `description_edits` 和其他字段时，会先应用描述修改。如果第二次写入失败，先重新读取任务再重试。
 
 所有调用都会严格执行工作区成员权限、私有项目/文档 ACL 以及机器凭据护栏；只读授权会自动隐藏写入工具，并在服务端直接拒绝写入调用。

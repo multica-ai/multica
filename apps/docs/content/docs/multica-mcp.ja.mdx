@@ -106,6 +106,8 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 
 書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
 
+他のタスクの完了を待たせるには、そのタスクの UUID を `blocked_by` に渡すか、同じ親を持つサブタスクに `stage` を設定します。後のステージは、それより前のすべてのステージを待ちます。`update_issue` では、`blocked_by` でブロッカーを追加し、`remove_blocked_by` で解除し、`stage: null` でステージを消去します。
+
 `create_issue` と `update_issue` では、`start_date` と `due_date` を `YYYY-MM-DD` 形式で指定できます。`update_issue` で日付を消すには `null` または `""` を渡します。省略すると元の値が残ります。ほかのフィールドと一緒に `description_edits` を送ると、説明の編集が先に適用されます。2 回目の書き込みに失敗した場合は、タスクを読み直してから再試行してください。
 
 すべての呼び出しでワークスペース権限、非公開プロジェクト・ドキュメントの ACL、マシン認証ガードが適用されます。読み取り専用権限では書き込みツールは一覧から除外され、呼び出しも拒否されます。
