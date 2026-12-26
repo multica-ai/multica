@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, MemberWithUser, Squad } from "@multica/core/types";
@@ -488,5 +488,37 @@ describe("CreateSquadModal", () => {
     // not "Creating...").
     const button = getSubmitButton();
     expect(button.disabled).toBe(false);
+  });
+
+  it("drops picked additional members from the picker list and restores them when their chip is removed", () => {
+    renderModal();
+    const list = () => within(document.getElementById("squad-member-listbox")!);
+    expect(list().getByText("MineAgentTwo")).toBeInTheDocument();
+    expect(list().getByText("Workspace Pal")).toBeInTheDocument();
+
+    fireEvent.click(list().getByText("MineAgentTwo"));
+    fireEvent.click(list().getByText("Workspace Pal"));
+    expect(list().queryByText("MineAgentTwo")).toBeNull();
+    expect(list().queryByText("Workspace Pal")).toBeNull();
+    expect(list().getByText("MineAgentOne")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove MineAgentTwo" }));
+    expect(list().getByText("MineAgentTwo")).toBeInTheDocument();
+    expect(list().queryByText("Workspace Pal")).toBeNull();
+  });
+
+  it("shows every picked chip while the picker is open so hidden picks can still be removed", () => {
+    renderModal();
+    const list = within(document.getElementById("squad-member-listbox")!);
+    for (const label of ["MineAgentOne", "MineAgentTwo", "OtherAgentOne", "Workspace Pal"]) {
+      fireEvent.click(list.getByText(label));
+    }
+    const removeButtons = () => screen.queryAllByRole("button", { name: /^Remove / });
+    expect(removeButtons()).toHaveLength(3);
+    expect(screen.getByText("+1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(removeButtons()).toHaveLength(4);
+    expect(screen.queryByText("+1")).toBeNull();
   });
 });

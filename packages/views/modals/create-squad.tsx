@@ -448,10 +448,13 @@ function AdditionalMembersPicker({
   );
 
   const q = filter.trim().toLowerCase();
+  // Show every chip while open so picks beyond the limit remain removable.
   const agentMatches = (a: Agent) =>
-    !q || a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q);
+    !isSelected("agent", a.id) &&
+    (!q || a.name.toLowerCase().includes(q) || matchesPinyin(a.name, q));
   const memberMatches = (m: MemberWithUser) =>
-    !q || m.name.toLowerCase().includes(q) || matchesPinyin(m.name, q);
+    !isSelected("member", m.user_id) &&
+    (!q || m.name.toLowerCase().includes(q) || matchesPinyin(m.name, q));
 
   const filteredMine = myAgents.filter(agentMatches);
   const filteredOthers = otherAgents.filter(agentMatches);
@@ -502,14 +505,14 @@ function AdditionalMembersPicker({
                 </>
               ) : (
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                  {value.slice(0, CHIP_DISPLAY_LIMIT).map((m) => (
+                  {(open ? value : value.slice(0, CHIP_DISPLAY_LIMIT)).map((m) => (
                     <MemberChip
                       key={`${m.type}:${m.id}`}
                       m={m}
                       onRemove={() => remove(m)}
                     />
                   ))}
-                  {value.length > CHIP_DISPLAY_LIMIT && (
+                  {!open && value.length > CHIP_DISPLAY_LIMIT && (
                     <span className="rounded-md bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground tabular-nums">
                       {t(($) => $.create_squad.members_more_count, {
                         count: value.length - CHIP_DISPLAY_LIMIT,
