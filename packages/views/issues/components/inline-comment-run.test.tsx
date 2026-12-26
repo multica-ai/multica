@@ -42,11 +42,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", steers?: CommentRun["steers"]) {
+function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" | "header" = "inline", steers?: CommentRun["steers"], onSteer?: (task: AgentTask, name: string) => void) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = (current: AgentTask, reply = hasReply) => <TooltipProvider>
     <QueryClientProvider client={client}>
-      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply, steers }} presentation={presentation} />
+      <InlineCommentRun run={{ task: current, commentId: "comment", hasReply: reply, steers }} presentation={presentation} onSteer={onSteer} />
     </QueryClientProvider>
   </TooltipProvider>;
   const rendered = renderWithI18n(view(initialTask));
@@ -54,6 +54,21 @@ function setup(initialTask: AgentTask, hasReply = false, presentation: "inline" 
 }
 
 describe("InlineCommentRun", () => {
+  it("offers steering only while the standalone turn can receive a message", () => {
+    const steer = vi.fn();
+    const live = task({ can_supplement: true, supplement_capability: "task-supplement-v1" });
+    const { rerender } = setup(live, false, "inline", undefined, steer);
+    const button = () => screen.queryByRole("button", { name: "Add to current run" });
+    fireEvent.click(button()!);
+    expect(steer).toHaveBeenCalledWith(live, "Reviewer");
+    rerender({ ...live, trigger_comment_id: "thread" });
+    expect(button()).toBeNull();
+    rerender({ ...live, can_supplement: false });
+    expect(button()).toBeNull();
+    rerender({ ...live, status: "completed" });
+    expect(button()).toBeNull();
+  });
+
   it("shows a clipped tool name and its summary when the activity step is focused", async () => {
     const tool = "mcp__company-knowledge-base__search_documents_with_filters";
     vi.mocked(api.listTaskMessages).mockResolvedValue([
