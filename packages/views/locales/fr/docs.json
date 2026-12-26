@@ -63,6 +63,8 @@
     "new_in_section": "Nouveau dans {{section}}"
   },
   "editor": {
+    "read": "Lire",
+    "edit": "Modifier",
     "placeholder": "Écrivez, ou tapez / pour les commandes...",
     "title_label": "Titre",
     "saving": "Enregistrement...",

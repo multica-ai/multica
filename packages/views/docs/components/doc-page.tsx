@@ -8,7 +8,9 @@ import {
   AppWindow,
   ExternalLink,
   Globe,
+  BookOpen,
   History,
+  Pencil,
   Link as LinkIcon,
   Lock,
   MessageSquare,
@@ -80,6 +82,7 @@ import { findDocSession, liveEditingOff, peekDocLive, prefetchDocLive } from "./
 import { useLiveDocTitle } from "./use-live-doc-title";
 import { DocOutline, MIN_OUTLINE_HEADINGS, useDocOutline } from "./doc-outline";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
+import { DocReadCommentAction } from "./doc-read-comment-action";
 import {
   DOC_COMMENT_MAX_QUOTE,
   captureDocAnchor,
@@ -189,6 +192,7 @@ function DocTitleInput({
   placeholder,
   ariaLabel,
   autoFocus,
+  readOnly,
   onChange,
   onBlur,
 }: {
@@ -196,6 +200,7 @@ function DocTitleInput({
   placeholder: string;
   ariaLabel: string;
   autoFocus?: boolean;
+  readOnly?: boolean;
   onChange: (value: string) => void;
   onBlur?: () => void;
 }) {
@@ -210,6 +215,8 @@ function DocTitleInput({
     >
       <textarea
         aria-label={ariaLabel}
+        readOnly={readOnly}
+        spellCheck={readOnly ? false : undefined}
         rows={1}
         value={value}
         autoFocus={autoFocus}
@@ -360,6 +367,7 @@ function DocEditor({
   const collab = useDocCollab(doc.id, doc.content);
   const live = collab.mode === "live" ? collab : null;
   const solo = collab.mode === "solo";
+  const [reading, setReading] = useState(false);
   const { draft, status, tooLong, dirty, change, retry, saveOnLeave, reload, setAside } =
     useDocDraft(doc, solo);
   const liveTitle = useLiveDocTitle(doc, !!live);
@@ -506,26 +514,28 @@ function DocEditor({
     setCommentsOpen(true);
     highlights.reveal(id);
   };
+  const startComment = useCallback((anchor: DocAnchor) => {
+    // Say so before the comment is typed, not when it fails to post.
+    if (docAnchorTooLong(anchor)) {
+      toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
+      return false;
+    }
+    setNewAnchor(anchor);
+    setActiveThread(null);
+    setCommentsOpen(true);
+    setComposerFocusRequest((n) => n + 1);
+    return true;
+  }, [t]);
   const commentAction = useMemo(
     () => ({
       label: t(($) => $.comments.add),
       onSelect: () => {
         const root = bodyRef.current?.querySelector<HTMLElement>(".ProseMirror");
         const anchor = root ? captureDocAnchor(root, window.getSelection()) : null;
-        if (!anchor) return false;
-        // Say so before the comment is typed, not when it fails to post.
-        if (docAnchorTooLong(anchor)) {
-          toast.error(t(($) => $.comments.errors.quote_limit, { count: DOC_COMMENT_MAX_QUOTE }));
-          return false;
-        }
-        setNewAnchor(anchor);
-        setActiveThread(null);
-        setCommentsOpen(true);
-        setComposerFocusRequest((n) => n + 1);
-        return true;
+        return anchor ? startComment(anchor) : false;
       },
     }),
-    [t],
+    [t, startComment],
   );
   // Mod+Shift+M starts a comment anywhere on the doc: attaches the current text
   // selection when present, or clears any stale quote and focuses the
@@ -683,6 +693,14 @@ function DocEditor({
             </span>
             )}
             {isPrivate && <DocVisibilityPopover docId={doc.id} />}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setReading((value) => !value)}
+            >
+              {reading ? <Pencil /> : <BookOpen />}
+              {reading ? t(($) => $.editor.edit) : t(($) => $.editor.read)}
+            </Button>
             <TooltipHint
               label={t(($) => $.comments.title)}
               shortcut={<ShortcutKeycaps shortcut={DOC_COMMENT_SHORTCUT} className="ml-1.5" />}
@@ -868,6 +886,7 @@ function DocEditor({
               <DocTitleInput
                 ariaLabel={t(($) => $.editor.title_label)}
                 value={titleValue}
+                readOnly={reading}
                 // A doc just created from the tree is blank: start in its title.
                 autoFocus={!doc.title && !doc.content}
                 placeholder={t(($) => $.untitled)}
@@ -935,6 +954,7 @@ function DocEditor({
                           key={live.generation}
                           collaboration={live.collaboration}
                           onReady={() => setEditorReadyFor(live.generation)}
+                          documentReadingMode={reading}
                           selectionAction={commentAction}
                           docIssueCreate={docIssueCreate}
                           placeholder={t(($) => $.editor.placeholder)}
@@ -951,6 +971,7 @@ function DocEditor({
                 ) : (
                 <ContentEditor
                   ref={soloEditor}
+                  documentReadingMode={reading}
                   selectionAction={commentAction}
                   docIssueCreate={docIssueCreate}
                   value={draft.content}
@@ -966,6 +987,9 @@ function DocEditor({
                 />
                 )}
               </motion.div>
+              {reading && (
+                <DocReadCommentAction bodyRef={bodyRef} onComment={startComment} />
+              )}
             </div>
           </div>
           {/* The discussions panel takes the right side; the outline yields. */}
