@@ -52,7 +52,7 @@ function nextWithLocale(req: NextRequest, locale = resolveLocale(req)): NextResp
 }
 
 // The marketing site has one URL per language: English at the root, the
-// others under /zh, /ko and /ja (lib/landing-locale-path). Returns null for
+// others use the prefixes in lib/landing-locale-path. Returns null for
 // paths that are not marketing pages.
 function routeLandingLocale(
   req: NextRequest,
@@ -77,7 +77,7 @@ function routeLandingLocale(
   // root URL stays English — the same page crawlers index — and the page
   // offers the browser's language rather than switching to it.
   const cookie = req.cookies.get(LOCALE_COOKIE)?.value ?? null;
-  const chosen = isSupportedLocale(cookie) ? landingPathLocale(cookie) : "en";
+  const chosen = isSupportedLocale(cookie) ? landingPathLocale(cookie, pathname) : "en";
   if (chosen !== "en") {
     const url = req.nextUrl.clone();
     url.pathname = localizeHref(chosen, pathname);
