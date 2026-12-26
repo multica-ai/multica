@@ -151,6 +151,53 @@ export interface InboxItem {
    * news since then, not since `created_at`. Absent on servers that do not record it.
    */
   result_at?: string | null;
+   * Whether a failed/cancelled quick-create carrying a source context can
+   * still be retried in place. `false` once retried, attached, or cleaned up;
+   * omitted on older servers or unrelated rows.
+   */
+  source_context_retry_available?: boolean | null;
+}
+
+const QUICK_CREATE_FILE_CARD_RE = /!file\[((?:\\.|[^\]\\\r\n])*)\]\(([^)\r\n]+)\)/g;
+const QUICK_CREATE_IMAGE_RE = /!\[((?:\\.|[^\]\\\r\n])*)\]\(([^)\r\n]+)\)/g;
+
+function unescapeMarkdownPreviewLabel(value: string): string {
+  return value.replace(/\\([\\[\]()])/g, "$1").trim();
+}
+
+function previewFilenameFromUrl(rawUrl: string): string {
+  const token = rawUrl.trim().split(/\s+/, 1)[0] ?? "";
+  const pathOnly = token.split(/[?#]/, 1)[0] ?? "";
+  const segment = pathOnly.slice(pathOnly.lastIndexOf("/") + 1);
+  if (!segment) return "";
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // Keep the raw segment if percent-decoding fails on malformed input.
+  }
+  const normalized = decoded.trim();
+  if (!normalized || normalized.toLowerCase() === "download") return "";
+  return normalized;
+}
+
+/**
+ * Replaces serialized attachment/image markdown (`!file[name](url)` and
+ * `![alt](url)`) with readable single-line filename labels for notification
+ * row/hover previews without modifying stored `details.original_prompt`.
+ */
+export function formatQuickCreatePromptPreview(prompt: string | null | undefined): string {
+  const raw = prompt ?? "";
+  if (!raw || (!raw.includes("!file[") && !raw.includes("!["))) {
+    return raw;
+  }
+  const formatAttachment = (label: string, url: string): string => {
+    const name = unescapeMarkdownPreviewLabel(label) || previewFilenameFromUrl(url);
+    return name ? `📎 ${name}` : "";
+  };
+  return raw
+    .replace(QUICK_CREATE_FILE_CARD_RE, (_, label: string, url: string) => formatAttachment(label, url))
+    .replace(QUICK_CREATE_IMAGE_RE, (_, alt: string, url: string) => formatAttachment(alt, url));
 }
 
 /**

@@ -181,6 +181,58 @@ describe("inbox display helpers", () => {
 });
 
 describe("quick-create failure display", () => {
+  it("formats attachment file cards and images cleanly in quick-create row/hover titles", () => {
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_cancelled",
+          issue_id: null,
+          details: {
+            original_prompt:
+              "Check cancelled attachment refill\n\n!file[release-notes.txt](https://files.example.test/api/attachments/019876ea-9a91-7f21-a5c8-5d95e79f4e11/download)",
+          },
+        }),
+      ),
+    ).toBe("Check cancelled attachment refill 📎 release-notes.txt");
+
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_failed",
+          issue_id: null,
+          details: {
+            original_prompt:
+              "!file[report \\[v2\\].pdf](/api/attachments/019876ea-9a91-7f21-a5c8-5d95e79f4e11/download)",
+          },
+        }),
+      ),
+    ).toBe("📎 report [v2].pdf");
+
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_unconfirmed",
+          issue_id: null,
+          details: {
+            original_prompt: "Check screenshot ![error-shot.png](https://cdn.example.test/error-shot.png?sig=1)",
+          },
+        }),
+      ),
+    ).toBe("Check screenshot 📎 error-shot.png");
+
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_failed",
+          issue_id: null,
+          details: {
+            original_prompt: "Add the export button ![](/api/attachments/att-1/download)",
+          },
+        }),
+      ),
+    ).toBe("Add the export button");
+  });
+
   it("caps a long prompt used as a title", () => {
     const prompt = "字".repeat(QUICK_CREATE_TITLE_MAX + 40);
     const title = getInboxDisplayTitle(

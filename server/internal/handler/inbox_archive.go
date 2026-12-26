@@ -278,6 +278,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 		cursor := base64.RawURLEncoding.EncodeToString(encoded)
 		resp.NextCursor = &cursor
 	}
+	h.hydrateSourceContextRetryAvailability(r.Context(), filters.WorkspaceID, resp.Items)
 	writeJSON(w, http.StatusOK, resp)
 }
 

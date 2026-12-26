@@ -5,7 +5,12 @@
  * the title a user sees in the mobile inbox MUST match what they see on
  * web for the same item. When the web version changes, sync this file.
  */
-import { isQuickCreateOutcome, type InboxItem, type TimelineEntry } from "@multica/core/types";
+import {
+  formatQuickCreatePromptPreview,
+  isQuickCreateOutcome,
+  type InboxItem,
+  type TimelineEntry,
+} from "@multica/core/types";
 import { groupInboxItemsByIssue } from "@multica/core/inbox/group";
 import { i18n } from "@/lib/i18n/singleton";
 
@@ -106,14 +111,14 @@ export function getInboxDisplayTitle(item: InboxItem): string {
     if (issueTitle) return issueTitle;
     const cleanedTitle = stripQuickCreatePrefix(item.title, details.identifier);
     if (cleanedTitle) return cleanedTitle;
-    const prompt = singleLine(details.original_prompt);
+    const prompt = singleLine(formatQuickCreatePromptPreview(details.original_prompt));
     if (prompt) return prompt;
   }
   // Non-success quick-create outcomes surface the user's original input
   // as the row title. Shares isQuickCreateOutcome with web via @multica/core.
   if (isQuickCreateOutcome(item.type)) {
     // Capped like the web title (QUICK_CREATE_TITLE_MAX).
-    const prompt = truncateTitle(singleLine(details.original_prompt));
+    const prompt = truncateTitle(singleLine(formatQuickCreatePromptPreview(details.original_prompt)));
     if (prompt) return prompt;
   }
   // Prefer the issue's current title: `title` is the snapshot written with the
