@@ -3126,6 +3126,14 @@ WHERE EXISTS (
     WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = @issue_id
       AND t.agent_id = @agent_id
       AND (sqlc.narg('new_runtime_id')::uuid IS NULL OR lock_task_owner_rows(t.agent_id, t.issue_id, sqlc.narg('new_runtime_id')::uuid))
+      AND (
+          sqlc.narg('required_runtime_id')::uuid IS NULL
+          OR (
+              t.runtime_id = sqlc.narg('required_runtime_id')::uuid
+              AND t.runtime_config_source IS NOT NULL
+              AND t.runtime_config_source <> 'shared'
+          )
+      )
       -- An unclaimed generic turn can become a leader turn. Never overwrite
       -- a worker obligation or a different squad's leader context.
       AND (

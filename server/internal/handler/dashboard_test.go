@@ -1991,14 +1991,14 @@ func TestDashboardOriginatorFilter(t *testing.T) {
 
 	mkTask := func(caller string, tokens int64) {
 		taskID := dbfx.Task(t, agentID, testutil.Cols{
-			"issue_id":           issueID,
-			"runtime_id":         runtimeID,
-			"status":             "completed",
-			"originator_user_id":   caller,
-			"accountable_user_id":  caller,
-			"started_at":           testutil.Raw("now() - interval '5 minutes'"),
-			"completed_at":       testutil.Raw("now()"),
-			"created_at":         testutil.Raw("now()"),
+			"issue_id":            issueID,
+			"runtime_id":          runtimeID,
+			"status":              "completed",
+			"originator_user_id":  caller,
+			"accountable_user_id": caller,
+			"started_at":          testutil.Raw("now() - interval '5 minutes'"),
+			"completed_at":        testutil.Raw("now()"),
+			"created_at":          testutil.Raw("now()"),
 		})
 		dbfx.Exec(t, `
 			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)

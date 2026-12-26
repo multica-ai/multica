@@ -620,3 +620,331 @@ func TestSmartRuntimeCommentDeliveryFinalRefusalAndStrategySwitch(t *testing.T) 
 		}
 	})
 }
+
+func completeTaskAsUser(t *testing.T, userID, taskID, output string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := withURLParam(newRequestAsUser(userID, http.MethodPost, "/api/daemon/tasks/"+taskID+"/complete", map[string]any{"output": output}), "taskId", taskID)
+	testHandler.CompleteTask(w, req)
+	return w
+}
+
+func TestSmartRuntimeExplicitSourceDoesNotFoldIntoOtherMemberQueuedTask(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	other := dbfx.User(t, "Member B QA01 Direct", "smart-qa01-direct@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	runtimeA := dbfx.Runtime(t, "qa01 direct runtime A", testutil.Cols{"provider": "codex"})
+	runtimeB := dbfx.Runtime(t, "qa01 direct runtime B", testutil.Cols{"provider": "codex", "owner_id": other})
+	agentID := seedSmartAgentWithWorkspaceAccess(t, "qa01 direct agent")
+	issueID := dbfx.Issue(t, "qa01 direct issue", testutil.Cols{"status": "in_progress"})
+	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+
+	root := dbfx.Comment(t, issueID, "Initial request on A")
+	sourceTaskA := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeA,
+		"issue_id":              issueID,
+		"trigger_comment_id":    root,
+		"status":                "completed",
+		"dispatched_at":         testutil.Raw("now() - interval '10 minutes'"),
+		"started_at":            testutil.Raw("now() - interval '10 minutes'"),
+		"completed_at":          testutil.Raw("now() - interval '9 minutes'"),
+		"runtime_config_source": "recommended_match",
+	})
+
+	var commentB CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAsUser(other, http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+		"content":                 "[@Target](mention://agent/" + agentID + ") Use member B runtime",
+		"parent_id":               root,
+		"runtime_originator_mode": "requester",
+	}), "id", issueID)).Want(http.StatusCreated).JSON(&commentB)
+	if len(commentB.TriggerOutcomes) != 1 || commentB.TriggerOutcomes[0].Status != DispatchQueued {
+		t.Fatalf("expected member B comment queued, got %+v", commentB.TriggerOutcomes)
+	}
+
+	var commentA CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+		"content":                 "[@Target](mention://agent/" + agentID + ") Continue on member A task",
+		"parent_id":               root,
+		"runtime_source_task_ids": map[string]string{agentID: sourceTaskA},
+	}), "id", issueID)).Want(http.StatusCreated).JSON(&commentA)
+	if len(commentA.TriggerOutcomes) != 1 || commentA.TriggerOutcomes[0].Status != DispatchDeferred {
+		t.Fatalf("expected member A explicit source to defer instead of coalescing into B, got %+v", commentA.TriggerOutcomes)
+	}
+	var storedSource string
+	dbfx.QueryRow(t, `SELECT COALESCE(runtime_source_task_id::text, '') FROM comment_delivery_obligation WHERE comment_id=$1 AND agent_id=$2`, commentA.ID, agentID).Scan(&storedSource)
+	if storedSource != sourceTaskA {
+		t.Fatalf("obligation runtime_source_task_id=%q, want %q", storedSource, sourceTaskA)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND runtime_id=$2 AND (trigger_comment_id=$3 OR $3=ANY(coalesced_comment_ids))`, issueID, runtimeB, commentA.ID); n != 0 {
+		t.Fatalf("member A comment folded into member B runtime (%d tasks)", n)
+	}
+
+	claimedB, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeB))
+	if err != nil || claimedB == nil {
+		t.Fatalf("claim member B task: task=%v err=%v", claimedB, err)
+	}
+	if uuidToString(claimedB.TriggerCommentID) != commentB.ID {
+		t.Fatalf("member B claimed trigger_comment_id=%s, want %s", uuidToString(claimedB.TriggerCommentID), commentB.ID)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND (trigger_comment_id=$2 OR $2=ANY(coalesced_comment_ids))`, uuidToString(claimedB.ID), commentA.ID); n != 0 {
+		t.Fatal("member B claimed task unexpectedly carried member A comment")
+	}
+	dbfx.Exec(t, `
+		UPDATE agent_task_queue
+		SET status='running',
+		    started_at=now(),
+		    delivered_comment_ids=ARRAY[trigger_comment_id],
+		    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('delivered_comment_revisions', jsonb_build_object($2::text, $3::bigint))
+		WHERE id=$1
+	`, uuidToString(claimedB.ID), commentB.ID, commentB.Revision)
+	if w := completeTaskAsUser(t, other, uuidToString(claimedB.ID), "done"); w.Code != http.StatusOK {
+		t.Fatalf("complete member B task: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='completed'`, uuidToString(claimedB.ID)); n != 1 {
+		t.Fatal("member B task did not transition to completed")
+	}
+
+	if extraB, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeB)); err != nil || extraB != nil {
+		t.Fatalf("member B must not claim member A continuation: task=%v err=%v", extraB, err)
+	}
+	var followUpRuntime, stickySource string
+	dbfx.QueryRow(t, `
+		SELECT runtime_id::text, COALESCE(context->>'sticky_runtime_source_task_id', '')
+		FROM agent_task_queue
+		WHERE issue_id=$1 AND agent_id=$2 AND trigger_comment_id=$3 AND status='queued'
+	`, issueID, agentID, commentA.ID).Scan(&followUpRuntime, &stickySource)
+	if followUpRuntime != runtimeA || stickySource != sourceTaskA {
+		t.Fatalf("member A follow-up runtime=%q (want %q) sticky_source=%q (want %q)", followUpRuntime, runtimeA, stickySource, sourceTaskA)
+	}
+	claimedA, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeA))
+	if err != nil || claimedA == nil {
+		t.Fatalf("claim member A continuation: task=%v err=%v", claimedA, err)
+	}
+	if uuidToString(claimedA.TriggerCommentID) != commentA.ID || uuidToString(claimedA.RuntimeID) != runtimeA {
+		t.Fatalf("unexpected member A claim: trigger=%s runtime=%s", uuidToString(claimedA.TriggerCommentID), uuidToString(claimedA.RuntimeID))
+	}
+}
+
+func TestSmartRuntimeDeferredExplicitSourceDrainDoesNotFoldIntoOtherMemberQueuedTask(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	other := dbfx.User(t, "Member B QA01 Drain", "smart-qa01-drain@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	runtimeA := dbfx.Runtime(t, "qa01 drain runtime A", testutil.Cols{"provider": "codex"})
+	runtimeB := dbfx.Runtime(t, "qa01 drain runtime B", testutil.Cols{"provider": "codex", "owner_id": other})
+	agentID := seedSmartAgentWithWorkspaceAccess(t, "qa01 drain agent")
+	issueID := dbfx.Issue(t, "qa01 drain issue", testutil.Cols{"status": "in_progress"})
+	dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+	seedDupRacePR(t, issueID, 9995982)
+
+	root := dbfx.Comment(t, issueID, "Initial request on A")
+	sourceTaskA := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeA,
+		"issue_id":              issueID,
+		"trigger_comment_id":    root,
+		"status":                "completed",
+		"dispatched_at":         testutil.Raw("now() - interval '10 minutes'"),
+		"started_at":            testutil.Raw("now() - interval '10 minutes'"),
+		"completed_at":          testutil.Raw("now() - interval '9 minutes'"),
+		"runtime_config_source": "recommended_match",
+		"context":               map[string]any{"head_sha": dupRaceHeadA},
+	})
+	blocker := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id":            runtimeA,
+		"issue_id":              issueID,
+		"trigger_comment_id":    root,
+		"status":                "queued",
+		"runtime_config_source": "recommended_match",
+		"context":               map[string]any{"head_sha": dupRaceHeadA},
+	})
+
+	var commentA CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+		"content":                 "[@Target](mention://agent/" + agentID + ") Deferred continuation on A",
+		"parent_id":               root,
+		"runtime_source_task_ids": map[string]string{agentID: sourceTaskA},
+	}), "id", issueID)).Want(http.StatusCreated).JSON(&commentA)
+	if len(commentA.TriggerOutcomes) != 1 || commentA.TriggerOutcomes[0].Status != DispatchDeferred {
+		t.Fatalf("expected deferred outcome on old PR head, got %+v", commentA.TriggerOutcomes)
+	}
+
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', dispatched_at=now(), completed_at=now(), delivered_comment_ids=ARRAY[trigger_comment_id] WHERE id=$1`, blocker)
+
+	var commentB CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAsUser(other, http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+		"content":                 "[@Target](mention://agent/" + agentID + ") Current-head run on B",
+		"parent_id":               root,
+		"runtime_originator_mode": "requester",
+	}), "id", issueID)).Want(http.StatusCreated).JSON(&commentB)
+	if len(commentB.TriggerOutcomes) != 1 || commentB.TriggerOutcomes[0].Status != DispatchQueued {
+		t.Fatalf("expected member B comment queued, got %+v", commentB.TriggerOutcomes)
+	}
+
+	dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1 AND agent_id=$2`, commentA.ID, agentID)
+	if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+		t.Fatalf("drain while member B queued: %v", err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND runtime_id=$2 AND (trigger_comment_id=$3 OR $3=ANY(coalesced_comment_ids))`, issueID, runtimeB, commentA.ID); n != 0 {
+		t.Fatalf("drain folded member A comment into member B runtime (%d tasks)", n)
+	}
+	var retainedSource string
+	dbfx.QueryRow(t, `SELECT COALESCE(runtime_source_task_id::text, '') FROM comment_delivery_obligation WHERE comment_id=$1 AND agent_id=$2`, commentA.ID, agentID).Scan(&retainedSource)
+	if retainedSource != sourceTaskA {
+		t.Fatalf("obligation lost runtime_source_task_id after defer: got %q want %q", retainedSource, sourceTaskA)
+	}
+
+	claimedB, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeB))
+	if err != nil || claimedB == nil {
+		t.Fatalf("claim member B task: task=%v err=%v", claimedB, err)
+	}
+	if uuidToString(claimedB.TriggerCommentID) != commentB.ID {
+		t.Fatalf("member B claimed trigger_comment_id=%s, want %s", uuidToString(claimedB.TriggerCommentID), commentB.ID)
+	}
+	dbfx.Exec(t, `
+		UPDATE agent_task_queue
+		SET status='running',
+		    started_at=now(),
+		    delivered_comment_ids=ARRAY[trigger_comment_id],
+		    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('delivered_comment_revisions', jsonb_build_object($2::text, $3::bigint))
+		WHERE id=$1
+	`, uuidToString(claimedB.ID), commentB.ID, commentB.Revision)
+	if w := completeTaskAsUser(t, other, uuidToString(claimedB.ID), "done"); w.Code != http.StatusOK {
+		t.Fatalf("complete member B task: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='completed'`, uuidToString(claimedB.ID)); n != 1 {
+		t.Fatal("member B task did not transition to completed")
+	}
+
+	dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1 AND agent_id=$2`, commentA.ID, agentID)
+	if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+		t.Fatalf("drain after member B completed: %v", err)
+	}
+	if extraB, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeB)); err != nil || extraB != nil {
+		t.Fatalf("member B must not claim drained member A task: task=%v err=%v", extraB, err)
+	}
+	var followUpRuntime, stickySource string
+	dbfx.QueryRow(t, `
+		SELECT runtime_id::text, COALESCE(context->>'sticky_runtime_source_task_id', '')
+		FROM agent_task_queue
+		WHERE issue_id=$1 AND agent_id=$2 AND trigger_comment_id=$3 AND status='queued'
+	`, issueID, agentID, commentA.ID).Scan(&followUpRuntime, &stickySource)
+	if followUpRuntime != runtimeA || stickySource != sourceTaskA {
+		t.Fatalf("drained follow-up runtime=%q (want %q) sticky_source=%q (want %q)", followUpRuntime, runtimeA, stickySource, sourceTaskA)
+	}
+	claimedA, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeA))
+	if err != nil || claimedA == nil {
+		t.Fatalf("claim drained member A task: task=%v err=%v", claimedA, err)
+	}
+	if uuidToString(claimedA.TriggerCommentID) != commentA.ID || uuidToString(claimedA.RuntimeID) != runtimeA {
+		t.Fatalf("unexpected member A drained claim: trigger=%s runtime=%s", uuidToString(claimedA.TriggerCommentID), uuidToString(claimedA.RuntimeID))
+	}
+}
+
+func TestSmartRuntimeStaleSourcePickRejectedWhenOtherMemberQueued(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	other := dbfx.User(t, "Member B QA02", "smart-qa02@example.test")
+	dbfx.Member(t, testWorkspaceID, other, "member")
+	runtimeA := dbfx.Runtime(t, "qa02 runtime A", testutil.Cols{"provider": "codex"})
+	runtimeB := dbfx.Runtime(t, "qa02 runtime B", testutil.Cols{"provider": "codex", "owner_id": other})
+	agentID := seedSmartAgentWithWorkspaceAccess(t, "qa02 agent")
+
+	t.Run("stale pick rejected without folding into member B queued task", func(t *testing.T) {
+		issueID := dbfx.Issue(t, "qa02 stale pick issue", testutil.Cols{"status": "in_progress"})
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
+		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+
+		root := dbfx.Comment(t, issueID, "Initial thread comment")
+		staleTask := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id":            runtimeA,
+			"issue_id":              issueID,
+			"trigger_comment_id":    root,
+			"status":                "cancelled",
+			"runtime_config_source": "recommended_match",
+		})
+
+		var commentB CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAsUser(other, http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+			"content":                 "[@Target](mention://agent/" + agentID + ") Member B queued task",
+			"parent_id":               root,
+			"runtime_originator_mode": "requester",
+		}), "id", issueID)).Want(http.StatusCreated).JSON(&commentB)
+		if len(commentB.TriggerOutcomes) != 1 || commentB.TriggerOutcomes[0].Status != DispatchQueued {
+			t.Fatalf("expected member B comment queued, got %+v", commentB.TriggerOutcomes)
+		}
+
+		var staleReply CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+			"content":                 "[@Target](mention://agent/" + agentID + ") Use cancelled never-dispatched task",
+			"parent_id":               root,
+			"runtime_source_task_ids": map[string]string{agentID: staleTask},
+		}), "id", issueID)).Want(http.StatusCreated).JSON(&staleReply)
+		if len(staleReply.TriggerOutcomes) != 1 || staleReply.TriggerOutcomes[0].Status != DispatchBlocked || staleReply.TriggerOutcomes[0].ReasonCode != ReasonStaleRuntimePick {
+			t.Fatalf("expected blocked/%s, got %+v", ReasonStaleRuntimePick, staleReply.TriggerOutcomes)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id=$1`, staleReply.ID); n != 0 {
+			t.Fatalf("stale pick retained %d obligations, want 0", n)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND (trigger_comment_id=$2 OR $2=ANY(coalesced_comment_ids))`, issueID, staleReply.ID); n != 0 {
+			t.Fatalf("stale pick folded into %d tasks", n)
+		}
+		claimedB, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeB))
+		if err != nil || claimedB == nil {
+			t.Fatalf("claim member B task: task=%v err=%v", claimedB, err)
+		}
+		if uuidToString(claimedB.TriggerCommentID) != commentB.ID {
+			t.Fatalf("member B claimed trigger_comment_id=%s, want %s", uuidToString(claimedB.TriggerCommentID), commentB.ID)
+		}
+	})
+
+	t.Run("compatible queued task on same runtime still coalesces", func(t *testing.T) {
+		issueID := dbfx.Issue(t, "qa02 compatible coalesce issue", testutil.Cols{"status": "in_progress"})
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
+		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+
+		root := dbfx.Comment(t, issueID, "Initial request on A")
+		sourceTaskA := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id":            runtimeA,
+			"issue_id":              issueID,
+			"trigger_comment_id":    root,
+			"status":                "completed",
+			"dispatched_at":         testutil.Raw("now() - interval '10 minutes'"),
+			"started_at":            testutil.Raw("now() - interval '10 minutes'"),
+			"completed_at":          testutil.Raw("now() - interval '9 minutes'"),
+			"runtime_config_source": "recommended_match",
+		})
+		dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id":            runtimeA,
+			"issue_id":              issueID,
+			"trigger_comment_id":    root,
+			"status":                "queued",
+			"runtime_config_source": "recommended_match",
+		})
+
+		var reply CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+			"content":                 "[@Target](mention://agent/" + agentID + ") Coalesce onto matching runtime A",
+			"parent_id":               root,
+			"runtime_source_task_ids": map[string]string{agentID: sourceTaskA},
+		}), "id", issueID)).Want(http.StatusCreated).JSON(&reply)
+		if len(reply.TriggerOutcomes) != 1 || reply.TriggerOutcomes[0].Status != DispatchCoalesced {
+			t.Fatalf("expected compatible queued task on runtime A to coalesce, got %+v", reply.TriggerOutcomes)
+		}
+		claimedA, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeA))
+		if err != nil || claimedA == nil {
+			t.Fatalf("claim coalesced member A task: task=%v err=%v", claimedA, err)
+		}
+		if uuidToString(claimedA.TriggerCommentID) != reply.ID || uuidToString(claimedA.RuntimeID) != runtimeA {
+			t.Fatalf("unexpected coalesced claim: trigger=%s runtime=%s", uuidToString(claimedA.TriggerCommentID), uuidToString(claimedA.RuntimeID))
+		}
+	})
+}

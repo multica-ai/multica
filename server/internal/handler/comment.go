@@ -3179,6 +3179,9 @@ const (
 	commentMergeTargetUnavailable
 	// commentMergeRuntimeOffline: resolved runtime is offline without fallback.
 	commentMergeRuntimeOffline
+	// commentMergeStaleRuntimePick: explicitly selected continuation source task
+	// is missing, never dispatched, or no longer eligible.
+	commentMergeStaleRuntimePick
 	// commentMergeError: an unknown attribution/DB error. Fail closed (keep the
 	// task, no duplicate enqueue), but the merge did not complete → outcome
 	// internal_error, not success.
@@ -3203,6 +3206,8 @@ func commentMergeTerminalOutcome(result commentMergeResult) (status DispatchStat
 		return DispatchBlocked, ReasonTargetUnavailable, true
 	case commentMergeRuntimeOffline:
 		return DispatchBlocked, ReasonRuntimeOffline, true
+	case commentMergeStaleRuntimePick:
+		return DispatchBlocked, ReasonStaleRuntimePick, true
 	case commentMergeError:
 		return DispatchBlocked, ReasonInternalError, true
 	default: // commentMergeNoPendingTask
@@ -3228,6 +3233,8 @@ func commentMergeFailureResult(err error) commentMergeResult {
 		return commentMergeTargetUnavailable
 	case ReasonRuntimeOffline:
 		return commentMergeRuntimeOffline
+	case ReasonStaleRuntimePick:
+		return commentMergeStaleRuntimePick
 	default:
 		return commentMergeError
 	}
@@ -3307,10 +3314,34 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 			requester = obligation.RuntimeRequesterUserID
 		}
 		if !requester.Valid {
+			sourceTaskID := trigger.RuntimeSourceTaskID
+			if !sourceTaskID.Valid {
+				sourceTaskID = obligation.RuntimeSourceTaskID
+			}
+			var requiredRuntimeID pgtype.UUID
+			if sourceTaskID.Valid {
+				src, srcErr := service.StickyRuntimeForExplicitSource(ctx, h.Queries, issue.ID, trigger.Agent.ID, sourceTaskID)
+				if srcErr != nil {
+					return commentMergeFailureResult(srcErr)
+				}
+				requiredRuntimeID = src.RuntimeID
+				params.RequiredRuntimeID = requiredRuntimeID
+			}
 			// Continuing an authorized task keeps its machine, catalog snapshot,
-			// and execution attribution. An explicit personal selection may move it.
+			// and execution attribution. An explicit personal selection may move it,
+			// while an explicit source-task continuation only folds into a non-shared
+			// task already targeting that same machine.
 			params.KeepExecutionSnapshot = true
-			err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, pgtype.UUID{}, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+			err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, requiredRuntimeID, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
+				if sourceTaskID.Valid {
+					fresh, srcErr := service.StickyRuntimeForExplicitSource(ctx, q, issue.ID, trigger.Agent.ID, sourceTaskID)
+					if srcErr != nil {
+						return srcErr
+					}
+					if fresh.RuntimeID != requiredRuntimeID {
+						return service.ErrCommentDeliveryChanged
+					}
+				}
 				params.HeadSha = currentHead
 				var writeErr error
 				row, writeErr = q.MergeCommentIntoPendingTask(ctx, params)

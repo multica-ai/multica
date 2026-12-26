@@ -744,11 +744,15 @@ func (s *TaskService) runtimeOriginatorForTask(ctx context.Context, task db.Agen
 // a typed error — the caller surfaces "re-select the run" instead of silently
 // continuing on the latest run, which is exactly the drift the explicit pick
 // exists to prevent.
-func (s *TaskService) stickyRuntimeForExplicitSource(ctx context.Context, issueID, agentID, sourceTaskID pgtype.UUID) (db.GetStickyContinuationSourceTaskRow, error) {
-	if s == nil || s.Queries == nil {
+// StickyRuntimeForExplicitSource resolves the continuation against the run
+// the member explicitly picked in the popover using the caller's query handle.
+// A missing or ineligible row returns ErrStickySourceUnavailable so callers
+// fail closed instead of drifting onto another run.
+func StickyRuntimeForExplicitSource(ctx context.Context, q *db.Queries, issueID, agentID, sourceTaskID pgtype.UUID) (db.GetStickyContinuationSourceTaskRow, error) {
+	if q == nil {
 		return db.GetStickyContinuationSourceTaskRow{}, ErrStickySourceUnavailable
 	}
-	src, err := s.Queries.GetStickyContinuationSourceTask(ctx, db.GetStickyContinuationSourceTaskParams{
+	src, err := q.GetStickyContinuationSourceTask(ctx, db.GetStickyContinuationSourceTaskParams{
 		SourceTaskID: sourceTaskID,
 		IssueID:      issueID,
 		AgentID:      agentID,
@@ -760,6 +764,13 @@ func (s *TaskService) stickyRuntimeForExplicitSource(ctx context.Context, issueI
 		return db.GetStickyContinuationSourceTaskRow{}, fmt.Errorf("load sticky continuation source: %w", err)
 	}
 	return src, nil
+}
+
+func (s *TaskService) stickyRuntimeForExplicitSource(ctx context.Context, issueID, agentID, sourceTaskID pgtype.UUID) (db.GetStickyContinuationSourceTaskRow, error) {
+	if s == nil {
+		return db.GetStickyContinuationSourceTaskRow{}, ErrStickySourceUnavailable
+	}
+	return StickyRuntimeForExplicitSource(ctx, s.Queries, issueID, agentID, sourceTaskID)
 }
 
 // EnqueueCommentTaskWithStickySource continues the run the member explicitly
