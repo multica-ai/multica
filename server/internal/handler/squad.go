@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -1316,8 +1319,13 @@ func (h *Handler) RecordSquadLeaderEvaluation(w http.ResponseWriter, r *http.Req
 		"reason":   req.Reason,
 	})
 
+	activityID := dbid.NewV7()
+	keyed := r.Header.Get("Idempotency-Key") == "leader-evaluation-"+taskID
+	if keyed {
+		activityID = pgtype.UUID{Bytes: uuid.NewSHA1(uuid.NameSpaceURL, []byte("multica/squad-evaluation/"+uuidToString(task.ID))), Valid: true}
+	}
 	activity, err := h.Queries.CreateActivity(r.Context(), db.CreateActivityParams{
-		ID:          dbid.NewV7(),
+		ID:          activityID,
 		WorkspaceID: issue.WorkspaceID,
 		IssueID:     issue.ID,
 		ActorType:   pgtype.Text{String: "agent", Valid: true},
@@ -1329,6 +1337,24 @@ func (h *Handler) RecordSquadLeaderEvaluation(w http.ResponseWriter, r *http.Req
 		Action:  "squad_leader_evaluated",
 		Details: details,
 	})
+	var duplicate *pgconn.PgError
+	if keyed && errors.As(err, &duplicate) && duplicate.Code == "23505" {
+		existing, readErr := h.Queries.GetActivity(r.Context(), db.GetActivityParams{
+			ID: activityID, WorkspaceID: issue.WorkspaceID,
+		})
+		if readErr != nil {
+			writeError(w, 500, "could not read evaluation receipt")
+			return
+		}
+		var old, requested map[string]string
+		if existing.WorkspaceID != issue.WorkspaceID || existing.IssueID != issue.ID || existing.ActorID != task.AgentID || existing.Action != "squad_leader_evaluated" ||
+			json.Unmarshal(existing.Details, &old) != nil || json.Unmarshal(details, &requested) != nil || !maps.Equal(old, requested) {
+			writeError(w, 409, "evaluation already recorded with different content")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"id": uuidToString(existing.ID), "action": existing.Action})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to record evaluation")
 		return

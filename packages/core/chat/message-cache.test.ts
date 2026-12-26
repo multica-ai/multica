@@ -1,7 +1,7 @@
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { chatKeys } from "./queries";
-import { upsertChatMessageToCaches } from "./message-cache";
+import { recordChatSteerReceipt, upsertChatMessageToCaches } from "./message-cache";
 import type { ChatMessage, ChatMessagesPage } from "../types";
 
 const sessionId = "session-1";
@@ -137,4 +137,12 @@ describe("upsertChatMessageToCaches", () => {
     expect(flatIds(qc)).toEqual(["msg-1"]);
     expect(pageIds(qc)).toEqual([["msg-1"]]);
   });
+});
+
+it("keeps the later history receipt when an earlier steer acknowledgement arrives", () => {
+  const delivered = message({ steer_status: "applied" });
+  const qc = qcWith([delivered], [page([]), page([delivered])]);
+  recordChatSteerReceipt(qc, sessionId, "task-1", undefined, "accepted");
+  expect(qc.getQueryData(flatKey)).toEqual([delivered]);
+  expect(qc.getQueryData(pageKey)).toMatchObject({ pages: [page([]), page([delivered])] });
 });

@@ -1995,7 +1995,21 @@ export function useCancelIssueRun(issueId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (taskId: string) => api.cancelTask(issueId, taskId),
-    onSuccess: () => client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) }),
+    onSuccess: (task) => {
+      const stopState = task.agents_api_stop;
+      if (stopState === "stopping" || stopState === "unconfirmed") {
+        client.setQueriesData<AgentTask[]>({ queryKey: issueKeys.tasksAll() }, (rows) =>
+          rows?.map((row) =>
+            row.id === task.id && row.status === "running" &&
+            (!row.agents_api_stop || stopState === "unconfirmed")
+              ? { ...row, agents_api_stop: stopState }
+              : row,
+          ),
+        );
+        return;
+      }
+      return client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+    },
   });
 }
 
@@ -2014,7 +2028,8 @@ export function useRetryTaskSupplement(issueId: string) {
 export function useRetryIssueRun(issueId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (taskId: string) => api.rerunIssue(issueId, taskId),
+    mutationFn: (source: string | { taskId: string; fresh: true }) =>
+      typeof source === "string" ? api.rerunIssue(issueId, source) : api.rerunIssue(issueId, source.taskId, true),
     onSuccess: () => client.invalidateQueries({ queryKey: issueKeys.tasks(issueId) }),
   });
 }

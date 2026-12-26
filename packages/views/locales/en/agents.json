@@ -162,6 +162,7 @@
     "section_profile": "Profile",
     "section_execution": "Execution",
     "qoder_execution_note": "Model, tools and skills are set on the agent in Qoder Cloud Agents.",
+    "agents_api_execution_note": "Configure the model and remote tools on the bound agent in ContextDB Agents API. Bind workspace skills in Multica for self-hosted workers.",
     "section_access": "Access",
     "section_properties": "Properties",
     "prop_runtime": "Runtime",
@@ -410,7 +411,7 @@
       "no_match": "Nothing matches “{{query}}”",
       "hosted_by": "By {{vendor}}",
       "coming_soon": "Coming soon",
-      "qoder_status": {
+      "managed_status": {
         "not_configured": "Not connected",
         "starting": "Starting",
         "ready": "Connected",

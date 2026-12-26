@@ -118,10 +118,32 @@ export function formatUsd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
+export function hasTokenOrMoneyUsage(row: Priceable): boolean {
+  return row.input_tokens + row.output_tokens + row.cache_read_tokens + row.cache_write_tokens > 0 || (row.cost_usd_ticks ?? 0) > 0;
+}
+
+export function includesTokenOrCostMetrics(row: Priceable): boolean {
+  return row.credits_micros == null || hasTokenOrMoneyUsage(row);
+}
+
+export function sumCreditsMicros(rows: readonly Pick<RuntimeUsage, "credits_micros">[]): number | null {
+  let micros: number | null = null;
+  for (const row of rows) {
+    if (row.credits_micros != null) {
+      micros = (micros ?? 0) + row.credits_micros;
+    }
+  }
+  return micros;
+}
+
+export function formatCreditMicros(micros: number | null | undefined, locale?: string): string {
+  return micros == null ? "—" : (micros / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 6 });
+}
+
 export function formatCredits(n: number): string {
   if (n >= 1000) return formatTokens(n);
   if (n >= 100) return n.toFixed(0);
-  return String(Number(n.toFixed(2)));
+  return String(Number(n.toFixed(n > 0 && n < 0.01 ? 6 : 2)));
 }
 
 /**
@@ -600,7 +622,9 @@ const MODEL_PRICING: Record<
 // `cursor/auto` row wins for a Cursor row while an unqualified `auto` (no
 // provider) stays unmapped instead of silently borrowing Cursor's price.
 function resolvePricing(model: string, provider?: string) {
-  if (!model) return undefined;
+  // Agents API token rows belong to custom endpoints or personal accounts.
+  // A model name alone does not establish their provider or USD rate.
+  if (!model || normalizeProvider(provider) === "agents_api") return undefined;
 
   const candidates = pricingCandidates(model, provider);
   for (const candidate of candidates) {
@@ -1516,6 +1540,7 @@ export function formatShortDate(iso: string): string {
 // to which axis they're rendering — they just see {key, tokens, cost}.
 
 export interface CostByKey {
+  creditMicros?: number;
   key: string;
   tokens: number;
   cost: number;
@@ -1537,6 +1562,9 @@ export function aggregateCostByAgent(rows: RuntimeUsageByAgent[]): CostByKey[] {
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
     entry.cost += estimateCost(r);
+    if (r.credits_micros != null) {
+      entry.creditMicros = (entry.creditMicros ?? 0) + r.credits_micros;
+    }
     entry.taskCount += r.task_count;
     map.set(r.agent_id, entry);
   }
@@ -1553,6 +1581,9 @@ export function aggregateCostByModel(rows: RuntimeUsage[]): CostByKey[] {
     entry.tokens +=
       r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_write_tokens;
     entry.cost += estimateCost(r);
+    if (r.credits_micros != null) {
+      entry.creditMicros = (entry.creditMicros ?? 0) + r.credits_micros;
+    }
     map.set(key, entry);
   }
   return Array.from(map.values()).toSorted((a, b) => b.cost - a.cost);

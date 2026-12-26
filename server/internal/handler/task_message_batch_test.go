@@ -503,6 +503,7 @@ func TestReportTaskMessagesIdempotencyIsTaskScoped(t *testing.T) {
 		testutil.Call(t, testHandler.ReportTaskMessages, batchMessagesRequest(t, taskID, []any{message})).Want(http.StatusOK)
 	}
 	// Replaying the key with a changed payload must not overwrite the first report.
+	message["seq"] = 2
 	message["content"] = "changed"
 	message["call_id"] = "call_changed"
 	message["created_at"] = eventTime.Add(time.Second)

@@ -15,11 +15,13 @@ import { useTaskMessageSubscription } from "../realtime/task-message-subscriptio
 import type { AgentTask } from "../types/agent";
 import type { TaskMessagePayload } from "../types/events";
 import type {
+  ChatMessage,
   ChatMessagesPage,
   ChatPendingTask,
   ChatQuickActionsFailureState,
   ChatQuickActionsPendingState,
   ChatSession,
+  ChatSteerStatus,
 } from "../types/chat";
 
 /**
@@ -146,12 +148,27 @@ export function chatPinnedAgentsOptions(wsId: string) {
   });
 }
 
+type HistoryQuery = { state: { data?: ChatMessage[] | InfiniteData<ChatMessagesPage> } };
+
+function hasSteerReceipt({ state: { data } }: HistoryQuery, ...statuses: ChatSteerStatus[]) {
+  const matches = (message: ChatMessage) =>
+    message.role === "user" && message.steer_status !== undefined && statuses.includes(message.steer_status);
+  return Array.isArray(data) ? data.some(matches) : data?.pages.some((page) => page.messages.some(matches));
+}
+
+const steerReceiptRefresh = {
+  refetchInterval: (query: HistoryQuery): number | false => hasSteerReceipt(query, "waiting", "submitted", "accepted") ? 3000 : false,
+  // Reconcile an uncertain delivery on reopen, focus or reconnect without replaying the POST.
+  staleTime: (query: HistoryQuery) => hasSteerReceipt(query, "unknown") ? 0 : Infinity,
+  refetchOnWindowFocus: true,
+};
+
 export function chatMessagesOptions(sessionId: string) {
   return queryOptions({
     queryKey: chatKeys.messages(sessionId),
     queryFn: () => api.listChatMessages(sessionId),
     enabled: !!sessionId,
-    staleTime: Infinity,
+    ...steerReceiptRefresh,
   });
 }
 
@@ -164,7 +181,7 @@ export function chatMessagesPageOptions(sessionId: string, limit = 50) {
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? lastPage.next_cursor ?? undefined : undefined,
     enabled: !!sessionId,
-    staleTime: Infinity,
+    ...steerReceiptRefresh,
   });
 }
 
@@ -177,7 +194,17 @@ export function chatMessagesPageOptions(sessionId: string, limit = 50) {
 export function pendingChatTaskOptions(sessionId: string) {
   return queryOptions({
     queryKey: chatKeys.pendingTask(sessionId),
-    queryFn: () => api.getPendingChatTask(sessionId),
+    queryFn: async () => {
+      const head = await api.getPendingChatTask(sessionId);
+      return head.task_id && head.steer_turn_id === undefined
+        ? { ...head, steer_turn_id: null }
+        : head;
+    },
+    refetchInterval: ({ state }) => {
+      const head = state.data;
+      if (head?.status !== "running" || typeof head.steer_turn_id !== "string") return false;
+      return !head.steer_turn_id || head.queued_tasks?.length ? 2000 : false;
+    },
     enabled: !!sessionId,
     staleTime: Infinity,
   });
@@ -512,11 +539,8 @@ export function unionTaskMessagesBySeq(
   base: readonly TaskMessagePayload[] | undefined,
   authoritative: readonly TaskMessagePayload[],
 ): TaskMessagePayload[] {
-  if (!base || base.length === 0) {
-    return [...authoritative].sort((a, b) => a.seq - b.seq);
-  }
-
-  const bySeq = new Map(base.map((m) => [m.seq, m]));
+  const existing = base ?? [];
+  const bySeq = new Map(existing.map((m) => [m.seq, m]));
   let changed = false;
   for (const msg of authoritative) {
     if (bySeq.get(msg.seq) !== msg) {
@@ -524,7 +548,7 @@ export function unionTaskMessagesBySeq(
       changed = true;
     }
   }
-  if (!changed) return base as TaskMessagePayload[];
+  if (!changed) return existing as TaskMessagePayload[];
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 }
 

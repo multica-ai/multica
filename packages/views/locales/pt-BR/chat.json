@@ -81,7 +81,12 @@
     "move_up": "Mover para cima",
     "move_down": "Mover para baixo",
     "save_edit": "Salvar",
-    "cancel_edit": "Cancelar"
+    "cancel_edit": "Cancelar",
+    "attachment": "Anexo",
+    "native_steer": "Orientar execução",
+    "waiting_to_steer": "Aguardando envio da orientação...",
+    "steer_unconfirmed": "Não foi possível confirmar a orientação. Atualize esta conversa antes de reenviar.",
+    "steer_still_queued": "O turno está indisponível. Sua mensagem continua na fila."
   },
   "message_list": {
     "jump_to_latest": "Ir para a mais recente",
@@ -164,6 +169,14 @@
       "step_search_code": "Pesquisar código \"{{query}}\"",
       "step_run_command": "Executar {{command}}",
       "step_edit_target": "Editar {{target}}"
+    },
+    "steer_receipt": {
+      "waiting": "Aguardando o início do turno original.",
+      "submitted": "Enviada. Aguardando confirmação do ContextDB Agents API.",
+      "accepted": "Aceita. Aguardando o agente usar esta mensagem.",
+      "applied": "Aplicada à execução atual.",
+      "rejected": "A orientação foi recusada. A mensagem original está salva. Confira a resposta atual antes de enviar outra mensagem.",
+      "unknown": "A entrega ainda não foi confirmada. Atualize esta conversa antes de reenviar."
     },
     "hide_details": "Ocultar detalhes",
     "raw_error_heading": "Erro bruto",
@@ -331,7 +344,8 @@
       "waiting_local_directory_reason": "Aguardando {{reason}}",
       "starting_up": "Iniciando",
       "thinking": "Pensando",
-      "typing": "Digitando"
+      "typing": "Digitando",
+      "waiting_remote_turn": "Aguardando o início da execução no ContextDB Agents API"
     },
     "tools": {
       "running_command": "Executando um comando",

@@ -1730,40 +1730,33 @@ describe("ChatInput attachment wiring", () => {
     expect(mockApiUploadFile.mock.calls[0]?.[0]).toBe(file);
   });
 
-  it("passes attachment_ids to onSend for uploads still referenced in the content", async () => {
-    const onSend = vi.fn();
-    mockApiUploadFile.mockImplementation(async () =>
-      makeUpload({ id: "att-42", link: "https://cdn.example/att-42.png", filename: "x.png" }),
-    );
-    renderInput({ onSend });
+  it.each([
+    { isRunning: false, caption: "" },
+    { isRunning: false, caption: "See the chart" },
+    { isRunning: true, caption: "" },
+    { isRunning: true, caption: "See the chart" },
+  ])("sends a dropped image with running=$isRunning and caption $caption", async ({ isRunning, caption }) => {
+    const attachment = makeUpload({
+      id: "att-42", link: "/api/attachments/att-42/download", filename: "drop.png",
+    });
+    mockApiUploadFile.mockResolvedValue(attachment);
+    const onSend = vi.fn<ChatInputOnSend>(async () => true);
+    const onStop = vi.fn();
+    renderInput({ onSend, onStop, isRunning, allowSubmitWhileRunning: true });
+    if (caption) fireEvent.change(screen.getByTestId("editor"), { target: { value: caption } });
 
-    // Simulate the drop → editor.uploadFile → onUploadFile happy path. The
-    // mock editor appends the markdown link into its value and calls
-    // onUpdate so the input flips out of the empty state.
-    const file = new File(["x"], "drop.png", { type: "image/png" });
     await act(async () => {
-      dropHandlers.onDrop?.([file]);
-      await Promise.resolve();
-      await Promise.resolve();
+      dropHandlers.onDrop?.([new File(["x"], "drop.png", { type: "image/png" })]);
     });
+    const send = await screen.findByRole("button", { name: isRunning ? "Queue message" : "Send" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
 
-    // Wait for the submit button to become enabled (onUpdate has fired and
-    // React has re-rendered). SubmitButton has no aria-label, so we pick
-    // the last action button on the bar (ChatAddMenu "+" is on the left,
-    // SubmitButton is last).
-    let sendButton: HTMLElement;
-    await waitFor(() => {
-      const buttons = screen.getAllByRole("button");
-      sendButton = buttons[buttons.length - 1]!;
-      expect(sendButton).not.toBeDisabled();
-    });
-    fireEvent.click(sendButton!);
-
-    expect(onSend).toHaveBeenCalledTimes(1);
-    const [, ids] = onSend.mock.calls[0]!;
-    expect(ids).toEqual(["att-42"]);
-    // The placeholder was staged in the LOADED draft slot at pick time and
-    // settled into the uploaded entry the send just bound.
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith(
+      caption + "![](/api/attachments/att-42/download)", ["att-42"], expect.any(Function), [attachment],
+      { queue: isRunning, preserveOrder: true },
+    ));
+    expect(onStop).not.toHaveBeenCalled();
     expect(useChatStore.getState().addInputDraftUpload).toHaveBeenCalledWith(
       "__draft_new__",
       expect.objectContaining({ status: "uploading", filename: "drop.png" }),

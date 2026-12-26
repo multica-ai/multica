@@ -21,6 +21,11 @@ describe("pickStageKeys", () => {
     ).toBe("deferred");
   });
 
+  it("shows remote waiting even if earlier timeline rows are cached", () => {
+    const status = effectiveTaskStatus("waiting_remote_turn", [{ task_id: "a", issue_id: "", seq: 1, type: "text" }]);
+    expect(pickStageKeys(status, [], "online")).toEqual({ stageKey: "waiting_remote_turn" });
+  });
+
   it("returns queued when status is queued and agent is online", () => {
     expect(pickStageKeys("queued", [], "online")).toEqual({ stageKey: "queued" });
   });
@@ -64,6 +69,56 @@ describe("pickStageKeys", () => {
 
   it("returns thinking for running with no messages", () => {
     expect(pickStageKeys("running", [], "online")).toEqual({ stageKey: "thinking" });
+  });
+
+  it("shows the original Agents API tool name instead of a generic category", () => {
+    const messages = [
+      {
+        task_id: "task-1",
+        issue_id: "",
+        seq: 1,
+        type: "tool_use" as const,
+        tool: "list_mcp_resources",
+        created_at: "2026-07-01T00:00:00Z",
+      },
+    ];
+
+    expect(pickStageKeys("running", messages, "online")).toEqual({
+      stageKey: "thinking",
+      toolName: "list_mcp_resources",
+    });
+  });
+
+  it("preserves the original capitalization from the event", () => {
+    const messages = [
+      {
+        task_id: "task-1",
+        issue_id: "",
+        seq: 1,
+        type: "tool_use" as const,
+        tool: "Read",
+        created_at: "2026-07-01T00:00:00Z",
+      },
+    ];
+
+    expect(pickStageKeys("running", messages, "online").toolName).toBe("Read");
+  });
+
+  it("falls back to thinking when a tool event has no tool name", () => {
+    const messages = [
+      {
+        task_id: "task-1",
+        issue_id: "",
+        seq: 1,
+        type: "tool_use" as const,
+        tool: " ",
+        created_at: "2026-07-01T00:00:00Z",
+      },
+    ];
+
+    expect(pickStageKeys("running", messages, "online")).toEqual({
+      stageKey: "thinking",
+    });
   });
 });
 

@@ -322,6 +322,12 @@ multica agent skills remove <agent-id> --skill-ids <skill-id>
 
 `multica agent list` leaves out each agent's instructions and the descriptions of its skills. Use `multica agent get <agent-id>` to read them.
 
+During a task, the worker can download a bound skill by UUID and expected bundle hash. The command prints the path to `SKILL.md`.
+
+```bash
+multica skill download <uuid> --hash <sha256:...>
+```
+
 To detach several skills, pass comma-separated IDs to `remove`. It stops at the first error and keeps earlier removals. Check `multica agent skills list <agent-id>` before retrying.
 
 `set` replaces the agent's whole skill list with the IDs you pass, removing any skill not listed. A skill that stays in the list keeps its current enabled or disabled state; newly added skills start enabled.

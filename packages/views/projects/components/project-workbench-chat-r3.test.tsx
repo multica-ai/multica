@@ -157,7 +157,9 @@ vi.mock("../../chat/components/chat-wakeups", () => ({
   useChatWakeups: () => [],
 }));
 vi.mock("../../chat/components/use-chat-task-actions", () => ({
-  useChatTaskActions: () => ({
+  useChatTaskActions: (_sessionId: string, pendingTask: unknown) => ({
+    displayPendingTask: pendingTask,
+    nativeSteer: false,
     cancelChatTask: vi.fn(),
     handleSendQueuedTaskNow: vi.fn(),
     handleRemoveQueuedTask: vi.fn(),
@@ -523,12 +525,15 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
 
   it("MUL-11728: surfaces revoked invoke permission up front with banner and blocks sends in Space", async () => {
     const qc = makeQueryClient();
-    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), {
+    const pending: ChatPendingTask = {
       task_id: "11111111-1111-4111-8111-111111111111",
       status: "running",
+      created_at: new Date().toISOString(),
       supports_queue: true,
       queued_tasks: [],
-    });
+    };
+    mocks.getPendingChatTask.mockResolvedValue(pending);
+    qc.setQueryData(chatKeys.pendingTask(SESSION_ID), pending);
     renderWorkbenchChat(qc, { ...PROJECT_BASE, lead_agent_id: "agent-revoked" });
 
     expect(

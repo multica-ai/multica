@@ -1,14 +1,16 @@
 //go:build !windows
 
-package qoderruntime
+package managedbridge
 
 import (
 	"fmt"
-	"golang.org/x/sys/unix"
 	"os"
+
+	"golang.org/x/sys/unix"
 )
 
-func lockState(path string) (*os.File, error) {
+// LockState takes an exclusive nonblocking lock until the returned file is closed.
+func LockState(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -20,7 +22,7 @@ func lockState(path string) (*os.File, error) {
 	return f, nil
 }
 
-func syncStateDir(path string) error {
+func SyncStateDir(path string) error {
 	d, err := os.Open(path)
 	if err != nil {
 		return err

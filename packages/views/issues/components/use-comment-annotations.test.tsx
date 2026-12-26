@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCommentDraftStore } from "@multica/core/issues/stores";
 import type { TimelineEntry } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -112,7 +112,22 @@ beforeEach(() => {
   Range.prototype.getClientRects = vi.fn(() => [] as unknown as DOMRectList);
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("selection to reply", () => {
+  it("adds a selection when crypto.randomUUID is unavailable", async () => {
+    const realCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => realCrypto.getRandomValues(bytes),
+    });
+    const { container } = renderWithI18n(<Fixture />);
+    selectText(container);
+    fireEvent.click(await screen.findByRole("button", { name: "Add to reply" }));
+    expect(await screen.findByRole("textbox", { name: "Comment" })).toBeInTheDocument();
+  });
+
   it("keeps owned portal controls open and lets their first Escape close only the nested control", async () => {
     const { container } = renderWithI18n(<Fixture />);
     selectText(container);

@@ -4589,6 +4589,15 @@ WITH latest_visible AS (
         FROM chat_message AS prior
         WHERE prior.chat_session_id = claimed_input.chat_session_id
           AND prior.id != claimed_input.id
+          -- A reserved supplement belongs after this prompt, even when the
+          -- user steered before dispatch. It is not a previous turn boundary.
+          AND NOT EXISTS (
+            SELECT 1 FROM agent_task_queue AS steer
+            WHERE steer.chat_session_id = prior.chat_session_id
+              AND steer.result->>'kind' = 'chat_steer'
+              AND steer.result->>'target_task_id' = claimed_input.task_id::text
+              AND steer.result->>'message_id' = prior.id::text
+          )
           AND NOT (
             prior.role = 'user'
             AND COALESCE(prior.task_id = ANY (ARRAY(

@@ -70,8 +70,8 @@ func (h *Handler) requireDaemonWorkspaceAccess(w http.ResponseWriter, r *http.Re
 			writeError(w, http.StatusNotFound, "not found")
 			return false
 		}
-		if strings.HasPrefix(middleware.DaemonIDFromContext(r.Context()), "qoder-managed-") {
-			allowed, err := h.qoderCredentialAllowed(r, workspaceID, middleware.DaemonIDFromContext(r.Context()))
+		if isManagedCloudDaemonID(middleware.DaemonIDFromContext(r.Context())) {
+			allowed, err := h.managedCloudCredentialAllowed(r, workspaceID, middleware.DaemonIDFromContext(r.Context()))
 			if err != nil {
 				writeError(w, http.StatusServiceUnavailable, "runtime authorization unavailable")
 				return false
@@ -130,7 +130,7 @@ func (h *Handler) daemonHiddenProjects(w http.ResponseWriter, r *http.Request, w
 //     per task for Remote MCP, so "same workspace" is far too wide. A daemon_id
 //     can be re-registered by another member once its runtimes are deleted,
 //     so the token must also be bound to the runtime's current owner;
-//     unbound tokens are accepted only for Qoder-managed daemons, whose
+//     unbound tokens are accepted only for server-managed daemons, whose
 //     tokens are governed by their cloud_agent_connection instead.
 //   - User credential (PAT / JWT): the caller must be the runtime's
 //     owner. A NULL owner fails closed; ownerless rows are only reachable by
@@ -146,7 +146,7 @@ func daemonRuntimeBindingAllowed(r *http.Request, daemonID pgtype.Text, ownerID 
 			strings.TrimSpace(daemonID.String) == "" || daemonID.String != tokenDaemonID {
 			return false
 		}
-		if isQoderManagedDaemonID(tokenDaemonID) {
+		if isManagedCloudDaemonID(tokenDaemonID) {
 			return true
 		}
 		tokenOwnerID := middleware.DaemonTokenOwnerIDFromContext(ctx)
@@ -156,10 +156,10 @@ func daemonRuntimeBindingAllowed(r *http.Request, daemonID pgtype.Text, ownerID 
 	return userID != "" && ownerID.Valid && uuidToString(ownerID) == userID
 }
 
-// isQoderManagedDaemonID reports the reserved daemon_id namespace of the
-// server-run Qoder bridge.
-func isQoderManagedDaemonID(daemonID string) bool {
-	return strings.HasPrefix(daemonID, "qoder-managed-")
+// isManagedCloudDaemonID reports the reserved daemon_id namespace of the
+// server-run cloud bridges.
+func isManagedCloudDaemonID(daemonID string) bool {
+	return managedDaemonProvider(daemonID) != ""
 }
 
 // requireDaemonRuntimeAuthorized combines workspace access with the runtime
@@ -391,8 +391,8 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 		}
 		// Same revocation rule as requireDaemonWorkspaceAccess; an
 		// unavailable check skips the item rather than allowing it.
-		if daemonID := middleware.DaemonIDFromContext(r.Context()); strings.HasPrefix(daemonID, "qoder-managed-") {
-			allowed, err := h.qoderCredentialAllowed(r, workspaceID, daemonID)
+		if daemonID := middleware.DaemonIDFromContext(r.Context()); isManagedCloudDaemonID(daemonID) {
+			allowed, err := h.managedCloudCredentialAllowed(r, workspaceID, daemonID)
 			return err == nil && allowed
 		}
 		return true
@@ -734,15 +734,15 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "daemon identity mismatch")
 		return
 	}
-	// Qoder-managed daemon tokens are exempt from the owner binding below,
+	// Server-managed daemon tokens are exempt from the owner binding below,
 	// so the exemption is granted only after the token is proven to belong to
 	// a live cloud_agent_connection — unconditionally, not just when the body
-	// declares a qoder_cloud runtime (MUL-8154 review round 4). Pre-upgrade
+	// declares a managed runtime (MUL-8154 review round 4). Pre-upgrade
 	// tokens under this prefix were issued for ordinary runtimes and carry no
-	// such binding. The bridge only ever registers one built-in qoder_cloud
+	// such binding. The bridge only ever registers its own built-in
 	// runtime, so anything else under this namespace is refused too.
-	if tokenDaemonID := middleware.DaemonIDFromContext(r.Context()); tokenDaemonID != "" && isQoderManagedDaemonID(tokenDaemonID) {
-		allowed, err := h.qoderCredentialAllowed(r, req.WorkspaceID, req.DaemonID)
+	if tokenDaemonID := middleware.DaemonIDFromContext(r.Context()); tokenDaemonID != "" && isManagedCloudDaemonID(tokenDaemonID) {
+		allowed, err := h.managedCloudCredentialAllowed(r, req.WorkspaceID, req.DaemonID)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "runtime authorization unavailable")
 			return
@@ -752,27 +752,32 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(req.FailedProfiles) > 0 {
-			writeError(w, http.StatusForbidden, "managed runtime registration must be a single qoder_cloud runtime")
+			writeError(w, http.StatusForbidden, "managed runtime registration must be a single runtime matching the credential provider")
 			return
 		}
 		for _, rt := range req.Runtimes {
-			if normalizeProvider(rt.Type) != "qoder_cloud" || strings.TrimSpace(rt.ProfileID) != "" {
-				writeError(w, http.StatusForbidden, "managed runtime registration must be a single qoder_cloud runtime")
+			if normalizeProvider(rt.Type) != managedDaemonProvider(tokenDaemonID) || strings.TrimSpace(rt.ProfileID) != "" {
+				writeError(w, http.StatusForbidden, "managed runtime registration must be a single runtime matching the credential provider")
 				return
 			}
 		}
 	}
 	for _, rt := range req.Runtimes {
-		if normalizeProvider(rt.Type) != "qoder_cloud" {
+		if !isManagedCloudProvider(normalizeProvider(rt.Type)) {
 			continue
 		}
 		if middleware.DaemonIDFromContext(r.Context()) != "" {
-			allowed, err := h.qoderCredentialAllowed(r, req.WorkspaceID, req.DaemonID)
-			if err != nil || !allowed {
+			allowed, err := h.managedCloudCredentialAllowed(r, req.WorkspaceID, req.DaemonID)
+			if err != nil || !allowed || normalizeProvider(rt.Type) != managedDaemonProvider(req.DaemonID) {
 				writeError(w, http.StatusForbidden, "managed runtime credential required")
 				return
 			}
 		} else {
+			// Only credentials issued by this workspace connection may register the cloud runtime.
+			if normalizeProvider(rt.Type) == "agents_api" {
+				writeError(w, http.StatusForbidden, "managed runtime credential required")
+				return
+			}
 			member, ok := h.requireWorkspaceMember(w, r, req.WorkspaceID, "workspace not found")
 			if !ok {
 				return
@@ -786,11 +791,11 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 
 	// Verify workspace access and resolve owner.
 	//   - User credential (PAT/JWT): membership check; the member is the owner.
-	//   - Non-Qoder daemon token: the owner the token is bound to (MUL-8154).
+	//   - Non-managed daemon token: the owner the token is bound to (MUL-8154).
 	//     The same pre-check and SQL fence apply, so a token issued for one
 	//     owner cannot rewrite a runtime another member re-registered under
 	//     this daemon_id. Unbound tokens (pre-588) are refused.
-	//   - Qoder-managed daemon token: ownerID stays zero (COALESCE keeps the
+	//   - Server-managed daemon token: ownerID stays zero (COALESCE keeps the
 	//     existing owner); the credential was checked against its
 	//     cloud_agent_connection above.
 	// mergeOwnerID is set only for user credentials: daemon tokens never
@@ -801,7 +806,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "workspace not found")
 			return
 		}
-		if !isQoderManagedDaemonID(req.DaemonID) {
+		if !isManagedCloudDaemonID(req.DaemonID) {
 			tokenOwner := middleware.DaemonTokenOwnerIDFromContext(r.Context())
 			if tokenOwner == "" {
 				writeError(w, http.StatusForbidden, "daemon credential is not bound to a runtime owner")
@@ -822,10 +827,10 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		ownerID = member.UserID
 		mergeOwnerID = member.UserID
 
-		// The Qoder-managed namespace is reserved for the server's bridge
+		// The Server-managed namespace is reserved for the server's bridge
 		// and its daemon token, which is not owner-bound; a member must not
 		// be able to own a runtime that token would reach (MUL-8154).
-		if isQoderManagedDaemonID(req.DaemonID) {
+		if isManagedCloudDaemonID(req.DaemonID) {
 			writeError(w, http.StatusForbidden, "reserved daemon_id")
 			return
 		}
@@ -1471,7 +1476,7 @@ func (h *Handler) GetDaemonWorkspaceRepos(w http.ResponseWriter, r *http.Request
 // workspace, which a guest is not shown (MUL-9420), so the person the
 // credential acts for (a PAT or JWT user, or the owner a daemon token is bound
 // to) must hold a non-guest role now. The membership cache cannot answer this:
-// it holds no role. Qoder-managed and pre-owner daemon tokens act for no
+// it holds no role. Server-managed and pre-owner daemon tokens act for no
 // person and keep their access.
 func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspaceID string) bool {
 	userID := requestUserID(r)
@@ -2013,7 +2018,7 @@ const daemonWSMembershipRecheckInterval = time.Minute
 // daemonConnectionPrincipalIsMember reports whether the human a daemon
 // connection acts for is still a non-guest member of workspaceID: the user
 // behind a user credential, or the owner an mdt_ token is bound to. A
-// Qoder-managed connection has no such human; its credential is governed by
+// Server-managed connection has no such human; its credential is governed by
 // its cloud_agent_connection instead.
 func (h *Handler) daemonConnectionPrincipalIsMember(ctx context.Context, identity daemonws.ClientIdentity, workspaceID string) (bool, error) {
 	principal := identity.UserID
@@ -6040,6 +6045,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !transitioned {
+		if service.TaskAgentsAPIStop(*task).Pending() {
+			writeError(w, http.StatusConflict, "ContextDB Agents API stop confirmation is pending")
+			return
+		}
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
@@ -6536,10 +6545,8 @@ type TaskUsagePayload struct {
 	// every provider except Grok today) — stored as NULL so the reader knows
 	// to fall back to rate-table estimation rather than reading a real $0.
 	CostUSDTicks int64 `json:"cost_usd_ticks"`
-	// CreditsMicros is the provider's own charge in millionths of its credit
-	// unit, for providers that bill in credits instead of exposing tokens
-	// (Qoder Cloud Agents). A pointer because 0 credits is a real answer that
-	// must stay distinct from "this provider does not report credits".
+	// CreditsMicros is the provider's charge in millionths of a credit.
+	// An explicit zero is metered usage; nil means no credits were reported.
 	CreditsMicros *int64 `json:"credits_micros,omitempty"`
 	QuotaRefused  bool   `json:"quota_refused,omitempty"`
 }
@@ -6596,6 +6603,28 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 	var runtimeProvider string
 	runtimeProviderLoaded := false
 	updated := false
+	q := h.Queries
+	var tx pgx.Tx
+	// A delayed receipt may confirm only one bucket. Keep already confirmed
+	// models and atomically upsert just the rows in this snapshot.
+	if req.Snapshot && len(req.Usage) > 0 && req.Usage[0].Provider == "agents_api" {
+		seen := map[string]bool{}
+		for _, u := range req.Usage {
+			if u.Provider != "agents_api" || seen[u.Model] || u.InputTokens < 0 || u.OutputTokens < 0 || u.CacheReadTokens < 0 || u.CacheWriteTokens < 0 {
+				writeError(w, http.StatusBadRequest, "invalid provider usage row")
+				return
+			}
+			seen[u.Model] = true
+		}
+		var err error
+		tx, err = h.TxStarter.Begin(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "begin usage snapshot")
+			return
+		}
+		defer tx.Rollback(r.Context())
+		q = q.WithTx(tx)
+	}
 	for _, u := range req.Usage {
 		provider := normalizeProvider(u.Provider)
 		if provider == "" {
@@ -6617,7 +6646,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			if req.Snapshot {
 				continue
 			}
-			inserted, err := h.Queries.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
+			inserted, err := q.InsertTaskQuotaRefusalUsage(r.Context(), db.InsertTaskQuotaRefusalUsageParams{
 				TaskID: task.ID, Provider: provider, Model: u.Model,
 			})
 			if err != nil {
@@ -6627,7 +6656,7 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		stored, err := h.Queries.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
+		stored, err := q.UpsertTaskUsage(r.Context(), db.UpsertTaskUsageParams{
 			TaskID:           task.ID,
 			Provider:         provider,
 			Model:            u.Model,
@@ -6640,6 +6669,10 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		})
 		if err != nil {
 			slog.Warn("upsert task usage failed", "task_id", taskID, "model", u.Model, "error", err)
+			if tx != nil {
+				writeError(w, http.StatusInternalServerError, "write usage snapshot")
+				return
+			}
 			continue
 		}
 		if stored == 0 {
@@ -6677,6 +6710,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if tx != nil {
+		if err := tx.Commit(r.Context()); err != nil {
+			writeError(w, http.StatusInternalServerError, "commit usage snapshot")
+			return
+		}
+	}
 	if updated {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
@@ -6743,7 +6782,11 @@ func (h *Handler) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"status": task.Status})
+	response := map[string]string{"status": task.Status}
+	if task.AgentsApiStop != "" {
+		response["agents_api_stop"] = task.AgentsApiStop
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *Handler) FailTask(w http.ResponseWriter, r *http.Request) {
@@ -6793,6 +6836,10 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		return
 	}
 	if !transitioned {
+		if service.TaskAgentsAPIStop(*task).Pending() {
+			writeError(w, http.StatusConflict, "ContextDB Agents API stop confirmation is pending")
+			return
+		}
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
@@ -7063,6 +7110,7 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 // transcript (#5219); idempotent when nothing was deferred.
 // TaskCancelAckRequest is the body of the daemon's cancel acknowledgement.
 type TaskCancelAckRequest struct {
+	protocol.AgentsAPIStopReport
 	// Absent on older daemons: negotiated cleanup cannot be assumed complete.
 	ProcessCleanupConfirmed *bool `json:"process_cleanup_confirmed,omitempty"`
 	// ProcessCleanupCheck: the daemon keeps checking an unconfirmed cleanup;
@@ -7097,7 +7145,34 @@ func (h *Handler) AckTaskCancelled(w http.ResponseWriter, r *http.Request) {
 	// Body is optional: older daemons send `{}`, and a decode failure must not
 	// break the cancellation contract this endpoint exists for.
 	var req TaskCancelAckRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	decodeErr := json.NewDecoder(r.Body).Decode(&req)
+	if req.AgentsAPIStop != "" {
+		if decodeErr != nil || req.SessionID != util.SanitizeTextForPostgres(req.SessionID) {
+			writeError(w, http.StatusBadRequest, "invalid ContextDB Agents API stop report")
+			return
+		}
+		cancelled, err := h.TaskService.ReportAgentsAPIStop(r.Context(), task.ID, req.AgentsAPIStopReport)
+		if errors.Is(err, service.ErrAgentsAPIStopMismatch) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		if err != nil {
+			slog.Error("cancel ack: record Agents API stop failed", "task_id", taskID, "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to record ContextDB Agents API stop")
+			return
+		}
+		if cancelled != nil && cancelled.IssueID.Valid {
+			issue, issueErr := h.Queries.GetIssue(r.Context(), cancelled.IssueID)
+			if issueErr == nil {
+				h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, cancelled.CancelledByType.String, uuidToString(cancelled.CancelledByID), "task_cancelled", map[string]string{
+					"task_id":  uuidToString(cancelled.ID),
+					"agent_id": uuidToString(cancelled.AgentID),
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
 	// Same persistence hazard as /fail and /complete: these strings go straight
 	// into TEXT columns, and this endpoint fails LOUD on write errors, so an
 	// unsanitized NUL here turns a cancelled task's only pointer to its work
@@ -7378,7 +7453,7 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	task, err := h.TaskService.CancelTaskByUser(
+	task, err := h.TaskService.RequestIssueTaskStop(
 		r.Context(),
 		existing.ID,
 		h.taskCancellationActor(r.Context(), actorType, actorID),
@@ -7389,8 +7464,8 @@ func (h *Handler) CancelTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.Info("task cancelled by user", "task_id", taskID, "issue_id", uuidToString(task.IssueID))
-	if task.IssueID.Valid {
+	slog.Info("user requested task stop", "task_id", taskID, "issue_id", uuidToString(task.IssueID), "status", task.Status)
+	if task.IssueID.Valid && task.Status == "cancelled" && existing.Status != "cancelled" {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, task.IssueID, actorType, actorID, "task_cancelled", map[string]string{
 			"task_id":  uuidToString(task.ID),
 			"agent_id": uuidToString(task.AgentID),
@@ -7941,7 +8016,7 @@ func (h *Handler) GetIssueUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"total_input_tokens":       row.TotalInputTokens,
 		"total_output_tokens":      row.TotalOutputTokens,
 		"total_cache_read_tokens":  row.TotalCacheReadTokens,
@@ -7959,7 +8034,8 @@ func (h *Handler) GetIssueUsage(w http.ResponseWriter, r *http.Request) {
 		"terminal_task_count":   row.TerminalTaskCount,
 		"metered_task_count":    row.MeteredTaskCount,
 		"unreported_task_count": row.UnreportedTaskCount,
-	})
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 const (

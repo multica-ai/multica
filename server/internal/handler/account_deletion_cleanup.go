@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -384,7 +385,7 @@ func (h *Handler) promoteAccountDeletionSuccessor(ctx context.Context, workspace
 
 // accountDeletionPersonalData removes what only ever belonged to the account:
 // its chats (with their files) and the per-user rows listed in
-// DeletePersonalDataByUser, plus any Qoder connection it made.
+// DeletePersonalDataByUser, plus any managed cloud connection it made.
 func (h *Handler) accountDeletionPersonalData(ctx context.Context, deletionID, userID pgtype.UUID, report *accountDeletionReport) error {
 	sessions, err := h.Queries.ListAccountDeletionChatSessions(ctx, userID)
 	if err != nil {
@@ -401,27 +402,29 @@ func (h *Handler) accountDeletionPersonalData(ctx context.Context, deletionID, u
 		return err
 	}
 
-	// A Qoder connection's journal holds remote sessions that must be
-	// cancelled before the row goes; the connection was stopped when the
-	// deletion committed.
-	connWorkspaces, err := h.Queries.ListCloudAgentConnectionWorkspacesByOwner(ctx, userID)
+	// Each connection was stopped when account deletion committed. Keep its
+	// credentials available until its provider has confirmed remote cleanup.
+	connections, err := h.Queries.ListCloudAgentConnectionsByOwner(ctx, userID)
 	if err != nil {
 		return err
 	}
-	for _, ws := range connWorkspaces {
+	for _, connection := range connections {
 		cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_ = h.cleanupQoderJournal(cleanupCtx, uuidToString(ws))
+		err := h.cleanupManagedCloudJournal(cleanupCtx, connection.Provider, uuidToString(connection.WorkspaceID))
 		cancel()
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("clean up %s connection: %w", connection.Provider, err)
+		}
 	}
 	if _, err := h.Queries.DeleteDrainedCloudAgentConnectionsByOwner(ctx, userID); err != nil {
 		return err
 	}
-	remaining, err := h.Queries.ListCloudAgentConnectionWorkspacesByOwner(ctx, userID)
+	remaining, err := h.Queries.ListCloudAgentConnectionsByOwner(ctx, userID)
 	if err != nil {
 		return err
 	}
 	if len(remaining) > 0 {
-		return fmt.Errorf("remote cleanup pending for %d Qoder connection(s)", len(remaining))
+		return fmt.Errorf("remote cleanup pending for %d managed cloud connection(s)", len(remaining))
 	}
 	return nil
 }

@@ -571,24 +571,29 @@ func (q *Queries) ListAccountDeletionWorkspaces(ctx context.Context, userID pgty
 	return items, nil
 }
 
-const listCloudAgentConnectionWorkspacesByOwner = `-- name: ListCloudAgentConnectionWorkspacesByOwner :many
-SELECT workspace_id FROM cloud_agent_connection
+const listCloudAgentConnectionsByOwner = `-- name: ListCloudAgentConnectionsByOwner :many
+SELECT workspace_id, provider FROM cloud_agent_connection
 WHERE owner_id = $1
 `
 
-func (q *Queries) ListCloudAgentConnectionWorkspacesByOwner(ctx context.Context, ownerID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listCloudAgentConnectionWorkspacesByOwner, ownerID)
+type ListCloudAgentConnectionsByOwnerRow struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Provider    string      `json:"provider"`
+}
+
+func (q *Queries) ListCloudAgentConnectionsByOwner(ctx context.Context, ownerID pgtype.UUID) ([]ListCloudAgentConnectionsByOwnerRow, error) {
+	rows, err := q.db.Query(ctx, listCloudAgentConnectionsByOwner, ownerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListCloudAgentConnectionsByOwnerRow{}
 	for rows.Next() {
-		var workspace_id pgtype.UUID
-		if err := rows.Scan(&workspace_id); err != nil {
+		var i ListCloudAgentConnectionsByOwnerRow
+		if err := rows.Scan(&i.WorkspaceID, &i.Provider); err != nil {
 			return nil, err
 		}
-		items = append(items, workspace_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

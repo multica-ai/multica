@@ -1,4 +1,12 @@
 {
+  "tool_approval": {
+    "waiting": "En attente d’approbation",
+    "allow": "Autoriser cette fois",
+    "deny": "Refuser cette fois",
+    "submitted": "Décision reçue",
+    "load_failed": "Impossible de charger les demandes d’approbation.",
+    "decision_failed": "La décision n’a pas pu être confirmée. Vérifiez la demande avant de réessayer."
+  },
   "daemon_setup": {
     "loading": "Chargement des paramètres de connexion...",
     "error": "Impossible de charger les paramètres de connexion. Vérifiez votre connexion ; une nouvelle tentative sera effectuée automatiquement.",

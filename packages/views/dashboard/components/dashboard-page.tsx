@@ -43,13 +43,15 @@ import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-sto
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PageHeader } from "../../layout/page-header";
-import { KpiCard } from "../../runtimes/components/shared";
+import { CreditKpiValue, KpiCard } from "../../runtimes/components/shared";
 import { useNavigation } from "../../navigation";
 import { useRestoredScrollRef } from "../../platform/scroll-restoration";
 import {
   addDaysIso,
   aggregateByWeek,
   formatTokens,
+  sumCreditsMicros,
+  includesTokenOrCostMetrics,
   todayIso,
 } from "../../runtimes/utils";
 import { useT } from "../../i18n";
@@ -570,6 +572,9 @@ export function DashboardPage() {
     () => aggregateWeeklyErrors(failureDailyRows, viewTZ, weekCount, earliestDay),
     [failureDailyRows, viewTZ, weekCount, earliestDay],
   );
+  const creditMicros = useMemo(() => sumCreditsMicros(dailyUsageInWindow), [dailyUsageInWindow]);
+  const showCredits = creditMicros != null;
+  const creditOnly = showCredits && !dailyUsageInWindow.some(includesTokenOrCostMetrics);
   const agentTokenRows = useMemo(
     () => aggregateAgentTokens(byAgentUsage),
     [byAgentUsage],
@@ -739,8 +744,9 @@ export function DashboardPage() {
               <>
                 {/* KPI row — same 3-divide-x card grid the runtime usage
                     section uses, expanded to four tiles. */}
-                <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+                <div className={`grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 ${showCredits ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
                   <KpiCard
+                    unavailable={creditOnly}
                     label={t(($) => $.kpi.cost_label, { days })}
                     value={<CurrencyNumberFlow value={totals.cost} locales={locales} />}
                     hint={
@@ -755,6 +761,7 @@ export function DashboardPage() {
                     }
                   />
                   <KpiCard
+                    unavailable={creditOnly}
                     label={t(($) => $.kpi.tokens_label, { days })}
                     value={
                       <CompactNumberFlow
@@ -805,9 +812,17 @@ export function DashboardPage() {
                       failed: runTimeTotals.failedCount,
                     })}
                   />
+                  {showCredits && (
+                    <KpiCard
+                      label={t(($) => $.credit.total_label, { days })}
+                      value={<CreditKpiValue micros={creditMicros} locale={locales} />}
+                    />
+                  )}
                 </div>
 
                 <UsageTrendCard
+                  defaultMetric={creditOnly ? "credits" : "tokens"}
+                  creditRows={showCredits ? dailyUsageInWindow : undefined}
                   allowedDims={allowedDims}
                   dailyCost={dailyCost}
                   dailyTokens={dailyTokens}
@@ -821,6 +836,8 @@ export function DashboardPage() {
                 />
 
                 <Leaderboard
+                  showCredits={showCredits}
+                  defaultMetric={creditOnly ? "credits" : "tokens"}
                   rows={visibleAgentRows}
                   agents={agents}
                   deletedAgentCount={deletedAgentCount}

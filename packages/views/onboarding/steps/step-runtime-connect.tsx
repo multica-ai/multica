@@ -19,7 +19,10 @@ import {
   StepFooter,
 } from "../components/step-shell";
 import { useRuntimePicker } from "../components/use-runtime-picker";
-import { MikaRuntimeChoice } from "../../runtimes/components/mika-runtime-choice";
+import {
+  canStartMikaWithSelection,
+  MikaRuntimeChoice,
+} from "../../runtimes/components/mika-runtime-choice";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 
@@ -51,7 +54,12 @@ export function StepRuntimeConnect({
    *  the workspace being set up rather than whichever one the app is currently
    *  showing. */
   wsSlug?: string;
-  onNext: (runtime: AgentRuntime | null, model?: string) => void | Promise<void>;
+  onNext: (
+    runtime: AgentRuntime | null,
+    model?: string,
+    agentId?: string,
+    environmentId?: string,
+  ) => void | Promise<void>;
   /** Runtime picker labels rows by owner; injected for the same reason. */
   currentUserId?: string | null;
   /** Platform-level rescan hook. Desktop wires this to restart the
@@ -116,7 +124,12 @@ function FancyView({
   selected: AgentRuntime | null;
   selectedId: string | null;
   setSelectedId: (id: string) => void;
-  onNext: (runtime: AgentRuntime | null, model?: string) => void | Promise<void>;
+  onNext: (
+    runtime: AgentRuntime | null,
+    model?: string,
+    agentId?: string,
+    environmentId?: string,
+  ) => void | Promise<void>;
   onRefresh?: () => void | Promise<void>;
   runtimesPending?: boolean;
   /** Runtime picker labels rows by owner; injected so this step does not read
@@ -171,6 +184,8 @@ function FancyView({
   const [submitting, setSubmitting] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [model, setModel] = useState("");
+  const [environmentId, setEnvironmentId] = useState("");
+  const [agentId, setAgentId] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
   // Refresh triggers a re-scan: restart the daemon (if the platform
@@ -205,12 +220,21 @@ function FancyView({
     }
   };
   // Starting with Mika only makes sense when a runtime is selected.
-  const canContinue = phase === "found" && selected !== null;
+  const canContinue =
+    phase === "found" &&
+    canStartMikaWithSelection(
+      { runtimeId: selectedId ?? "", model, agentId, environmentId },
+      runtimes,
+    );
   const handleContinue = async () => {
     if (!canContinue || submitting) return;
     setSubmitting(true);
     try {
-      await onNext(selected, model);
+      if (selected?.provider === "agents_api") {
+        await onNext(selected, undefined, agentId, environmentId);
+      } else {
+        await onNext(selected, model);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -251,6 +275,10 @@ function FancyView({
             refreshing={refreshing}
             model={model}
             onModelChange={setModel}
+            environmentId={environmentId}
+            onEnvironmentChange={setEnvironmentId}
+            agentId={agentId}
+            onAgentIdChange={setAgentId}
             currentUserId={currentUserId ?? null}
           />
         )}
@@ -338,6 +366,10 @@ function FoundView({
   refreshing,
   model,
   onModelChange,
+  agentId,
+  onAgentIdChange,
+  environmentId,
+  onEnvironmentChange,
   currentUserId,
 }: {
   runtimes: AgentRuntime[];
@@ -349,6 +381,10 @@ function FoundView({
   refreshing: boolean;
   model: string;
   onModelChange: (value: string) => void;
+  environmentId: string;
+  onEnvironmentChange: (id: string) => void;
+  agentId: string;
+  onAgentIdChange: (value: string) => void;
   currentUserId: string | null;
 }) {
   const { t } = useT("onboarding");
@@ -395,10 +431,14 @@ function FoundView({
           workspaceSlug={wsSlug}
           runtimes={runtimes}
           currentUserId={currentUserId}
-          value={{ runtimeId: selectedId ?? "", model }}
+          value={{ runtimeId: selectedId ?? "", model, agentId, environmentId }}
           onChange={(next) => {
+            onEnvironmentChange(next.environmentId ?? "");
             if (next.runtimeId !== selectedId) onSelect(next.runtimeId);
             if (next.model !== model) onModelChange(next.model);
+            if ((next.agentId ?? "") !== agentId) {
+              onAgentIdChange(next.agentId ?? "");
+            }
           }}
         />
       </div>

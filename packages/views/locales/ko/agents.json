@@ -153,6 +153,7 @@
     "section_profile": "프로필",
     "section_execution": "실행 설정",
     "qoder_execution_note": "모델, 도구, 스킬은 Qoder Cloud Agents의 에이전트에서 설정합니다.",
+    "agents_api_execution_note": "모델과 원격 도구는 ContextDB Agents API에 연결된 에이전트에서 설정하세요. 자체 호스팅 Worker에서 사용할 워크스페이스 스킬은 Multica에서 연결하세요.",
     "section_access": "접근 권한",
     "section_properties": "속성",
     "prop_runtime": "런타임",
@@ -1026,7 +1027,7 @@
       "no_match": "“{{query}}”와 일치하는 항목이 없습니다",
       "hosted_by": "제공: {{vendor}}",
       "coming_soon": "출시 예정",
-      "qoder_status": {
+      "managed_status": {
         "not_configured": "연결 안 됨",
         "starting": "시작 중",
         "ready": "연결됨",

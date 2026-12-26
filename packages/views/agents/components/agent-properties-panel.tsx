@@ -1,5 +1,6 @@
 "use client";
 
+import { agentsApiAgentId } from "@multica/core/runtimes/agents-api";
 import { useCallback, type ReactNode } from "react";
 import { ChevronRight, Globe, Lock, Settings2, Users } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -78,14 +79,14 @@ export function AgentPropertiesPanel({
     [agent.id, onUpdate],
   );
   const {
-    qoderRuntime,
+    managedRuntime,
     canDiscoverRuntimeModels,
     runtimeOptions,
     changeModel,
     changeRuntime,
   } = useExecutionControls({ agent, runtime, runtimes, currentUserId, update });
 
-  const appsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !qoderRuntime;
+  const appsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !managedRuntime;
   const { byAgent: activityMap } = useWorkspaceActivityMap(wsId);
   const week = summarizeActivityWindow(activityMap.get(agent.id), 7);
 
@@ -130,7 +131,7 @@ export function AgentPropertiesPanel({
             runtimes={runtimeOptions}
             members={members}
             currentUserId={currentUserId}
-            canEdit={canEdit && !qoderRuntime}
+            canEdit={canEdit && !managedRuntime}
             onChange={changeRuntime}
           />
         </ObjectProperty>
@@ -148,13 +149,12 @@ export function AgentPropertiesPanel({
           </Value>
         </ObjectProperty>
 
-        {/* A Qoder agent's model lives on its agent in Qoder Cloud Agents; the
-            bound agent id is what identifies it here. */}
-        {qoderRuntime ? (
-          <ObjectProperty label={tr(($) => $.qoder.agent)}>
+        {/* The remote agent controls the model. Show its binding here. */}
+        {managedRuntime ? (
+          <ObjectProperty label={tr(($) => $.managed_connection.agent)}>
             <Value>
               <span className="truncate font-mono">
-                {qoderAgentId(agent.runtime_config) || "—"}
+                {(runtime?.provider === "agents_api" ? agentsApiAgentId(agent.runtime_config) : qoderAgentId(agent.runtime_config)) || "—"}
               </span>
             </Value>
           </ObjectProperty>

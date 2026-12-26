@@ -153,6 +153,7 @@
     "section_profile": "资料",
     "section_execution": "执行配置",
     "qoder_execution_note": "模型、工具和 skill 在 Qoder Cloud Agents 中的智能体上设置。",
+    "agents_api_execution_note": "请在绑定的 ContextDB Agents API 智能体上配置模型和远端工具。在 Multica 中为自托管 Worker 绑定工作区 skill。",
     "section_access": "访问权限",
     "section_properties": "属性",
     "prop_runtime": "运行时",
@@ -391,7 +392,7 @@
       "no_match": "没有与\"{{query}}\"匹配的结果",
       "hosted_by": "由 {{vendor}} 提供",
       "coming_soon": "即将推出",
-      "qoder_status": {
+      "managed_status": {
         "not_configured": "未连接",
         "starting": "启动中",
         "ready": "已连接",

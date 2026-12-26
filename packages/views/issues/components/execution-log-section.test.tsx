@@ -48,6 +48,7 @@ import { issueKeys } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { ApiClient, setApiInstance } from "@multica/core/api";
+import type { ComponentProps } from "react";
 
 function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -66,6 +67,15 @@ function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
     trigger_summary: "Started from comment",
     ...overrides,
   };
+}
+
+function renderActiveTaskRow(props: ComponentProps<typeof ActiveTaskRow>) {
+  const queryClient = new QueryClient();
+  const row = (props: ComponentProps<typeof ActiveTaskRow>) => (
+    <QueryClientProvider client={queryClient}><ActiveTaskRow {...props} /></QueryClientProvider>
+  );
+  const result = renderWithI18n(row(props));
+  return { ...result, rerender: (props: ComponentProps<typeof ActiveTaskRow>) => result.rerender(row(props)) };
 }
 
 beforeEach(() => {
@@ -281,6 +291,7 @@ describe("subtree execution log", () => {
     setApiInstance(client);
     const retry = vi.spyOn(client, "rerunIssue").mockResolvedValue({} as never);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry run" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Resume if possible" })); });
     expect(retry).toHaveBeenCalledWith("child-issue", "child");
   });
 
@@ -293,6 +304,45 @@ describe("subtree execution log", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Confirm stop" })); });
     expect(stop).toHaveBeenCalledWith("grandchild-issue", "deep-run");
+  });
+
+  it("shows the persisted stop state and disables a duplicate stop after refresh", () => {
+    const stopping = { ...makeTask(), agents_api_stop: "stopping" as const };
+    const unconfirmed = { ...makeTask(), agents_api_stop: "unconfirmed" as const };
+    const confirmed = { ...makeTask({ status: "cancelled" }), agents_api_stop: "confirmed" as const };
+    const queryClient = new QueryClient();
+    const render = () => renderWithI18n(
+      <QueryClientProvider client={queryClient}>
+        <ExecutionLogSection issueId="issue-1" />
+      </QueryClientProvider>,
+      { locale: "zh-Hans" },
+    );
+    for (const [task, label] of [[stopping, "停止中"], [unconfirmed, "暂未确认停止"], [confirmed, "已停止"]] as const) {
+      queryClient.setQueryData(issueKeys.tasks("issue-1"), [task]);
+      const { unmount } = render();
+      expect(screen.getByText(label)).toBeInTheDocument();
+      if (task.status === "running") {
+        expect(screen.getByRole("button", { name: "取消运行" })).toBeDisabled();
+      }
+      unmount();
+    }
+    queryClient.clear();
+  });
+
+  it("shows stopping from the cancellation response while the run is still active", async () => {
+    vi.useRealTimers();
+    const task = makeTask();
+    const api = new ApiClient("https://api.example.test");
+    setApiInstance(api);
+    const stop = vi.spyOn(api, "cancelTask").mockResolvedValue({ ...task, agents_api_stop: "stopping" });
+    renderParent([task], []);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm stop" }));
+    await screen.findByText("Stopping");
+    const button = screen.getByRole("button", { name: "Cancel run" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   it("stops an expanded queued descendant through its owning issue", async () => {
@@ -342,15 +392,10 @@ describe("subtree execution log", () => {
 
 describe("ActiveTaskRow", () => {
   it("renders running status as elapsed time only", () => {
-    renderWithI18n(
-      <ActiveTaskRow
-        task={makeTask({
-          trigger_comment_id: "comment-3",
-          coalesced_comment_ids: ["comment-1", "comment-2"],
-        })}
-        issueId="issue-1"
-      />,
-    );
+    renderActiveTaskRow({
+      task: makeTask({ trigger_comment_id: "comment-3", coalesced_comment_ids: ["comment-1", "comment-2"] }),
+      issueId: "issue-1",
+    });
 
     expect(screen.getByText("5m 04s")).toBeInTheDocument();
     expect(screen.queryByText(/events?/i)).not.toBeInTheDocument();
@@ -362,10 +407,11 @@ describe("ActiveTaskRow", () => {
 
   it("makes the trigger a jump button only when given a jump handler", () => {
     const onJump = vi.fn();
-    const { rerender } = renderWithI18n(<ActiveTaskRow task={makeTask({})} issueId="issue-1" />);
+    const props = { task: makeTask(), issueId: "issue-1" };
+    const { rerender } = renderActiveTaskRow(props);
     expect(screen.queryByRole("button", { name: /Go to run/ })).not.toBeInTheDocument();
 
-    rerender(<ActiveTaskRow task={makeTask({})} issueId="issue-1" onJump={onJump} />);
+    rerender({ ...props, onJump });
     const jump = screen.getByRole("button", { name: /Go to run/ });
     expect(jump).toHaveTextContent("Started from comment");
     fireEvent.click(jump);
@@ -590,12 +636,7 @@ describe("per-run token usage", () => {
   // running task carries usage in production. Asserting a token figure here
   // would only prove that a hand-written fixture renders.
   it("shows a running row's timer, and no token figure even if usage exists", () => {
-    renderWithI18n(
-      <ActiveTaskRow
-        task={makeTask({ usage: [usageSlice()] })}
-        issueId="issue-1"
-      />,
-    );
+    renderActiveTaskRow({ task: makeTask({ usage: [usageSlice()] }), issueId: "issue-1" });
 
     expect(screen.getByText("5m 04s")).toBeInTheDocument();
     expect(screen.queryByText("892K")).not.toBeInTheDocument();

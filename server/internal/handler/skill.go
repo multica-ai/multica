@@ -521,54 +521,14 @@ func resolveSkillInclude(w http.ResponseWriter, r *http.Request) (bool, bool) {
 }
 
 func (h *Handler) GetSkill(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	includeContent, ok := resolveSkillInclude(w, r)
-	if !ok {
-		return
-	}
-	skill, ok := h.loadSkillForUser(w, r, id)
-	if !ok {
-		return
-	}
-
-	if !includeContent {
-		h.writeSkillMetadata(w, r, skill)
-		return
-	}
-
-	files, err := h.Queries.ListSkillFiles(r.Context(), skill.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list skill files")
-		return
-	}
-
-	fileResps := make([]SkillFileResponse, len(files))
-	for i, f := range files {
-		fileResps[i] = skillFileToResponse(f)
-	}
-
-	writeJSON(w, http.StatusOK, SkillWithFilesResponse{
-		SkillResponse: skillToResponse(skill),
-		Files:         fileResps,
-	})
+	h.readSkill(w, r, false)
 }
 
-// writeSkillMetadata answers GET /api/skills/{id}?include=metadata. The skill
-// row is already loaded (loadSkillForUser needs it for the tenant check), so
-// the SKILL.md size and hash cost nothing extra; only the file bodies are
-// worth a separate metadata query.
-func (h *Handler) writeSkillMetadata(w http.ResponseWriter, r *http.Request, skill db.Skill) {
-	files, err := h.Queries.ListSkillFileMetadata(r.Context(), skill.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list skill files")
+func writeSkillMetadata(w http.ResponseWriter, skill db.Skill, fileResps []SkillFileMetadataResponse, filesOnly bool) {
+	if filesOnly {
+		writeJSON(w, http.StatusOK, fileResps)
 		return
 	}
-
-	fileResps := make([]SkillFileMetadataResponse, len(files))
-	for i, f := range files {
-		fileResps[i] = skillFileMetadataToResponse(f)
-	}
-
 	writeJSON(w, http.StatusOK, SkillWithFileMetadataResponse{
 		SkillSummaryResponse: skillSummaryToResponse(
 			skill.ID, skill.WorkspaceID, skill.Name, skill.Description,
@@ -2803,17 +2763,30 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 // --- Skill File endpoints ---
 
 func (h *Handler) ListSkillFiles(w http.ResponseWriter, r *http.Request) {
+	h.readSkill(w, r, true)
+}
+
+func (h *Handler) readSkill(w http.ResponseWriter, r *http.Request, filesOnly bool) {
 	id := chi.URLParam(r, "id")
 	includeContent, ok := resolveSkillInclude(w, r)
 	if !ok {
 		return
 	}
-	skill, ok := h.loadSkillForUser(w, r, id)
+	taskRead, ok := h.requiresBoundTaskSkill(w, r)
+	if !ok {
+		return
+	}
+	var skill db.Skill
+	if taskRead {
+		skill, ok = h.loadBoundTaskSkill(w, r, id)
+	} else {
+		skill, ok = h.loadSkillForUser(w, r, id)
+	}
 	if !ok {
 		return
 	}
 
-	if !includeContent {
+	if !includeContent && !taskRead {
 		metadata, err := h.Queries.ListSkillFileMetadata(r.Context(), skill.ID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to list skill files")
@@ -2823,7 +2796,7 @@ func (h *Handler) ListSkillFiles(w http.ResponseWriter, r *http.Request) {
 		for i, f := range metadata {
 			resp[i] = skillFileMetadataToResponse(f)
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeSkillMetadata(w, skill, resp, filesOnly)
 		return
 	}
 
@@ -2833,11 +2806,30 @@ func (h *Handler) ListSkillFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if taskRead && !checkTaskSkillHash(w, r, skill, files) {
+		return
+	}
+	if !includeContent {
+		metadata := make([]SkillFileMetadataResponse, len(files))
+		for i, f := range files {
+			metadata[i] = SkillFileMetadataResponse{
+				ID: uuidToString(f.ID), SkillID: uuidToString(f.SkillID), Path: f.Path,
+				Size: int64(len(f.Content)), ContentHash: contentHash(f.Content),
+				CreatedAt: timestampToString(f.CreatedAt), UpdatedAt: timestampToString(f.UpdatedAt),
+			}
+		}
+		writeSkillMetadata(w, skill, metadata, filesOnly)
+		return
+	}
 	resp := make([]SkillFileResponse, len(files))
 	for i, f := range files {
 		resp[i] = skillFileToResponse(f)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	if filesOnly {
+		writeJSON(w, http.StatusOK, resp)
+	} else {
+		writeJSON(w, http.StatusOK, SkillWithFilesResponse{SkillResponse: skillToResponse(skill), Files: resp})
+	}
 }
 
 func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
@@ -3161,7 +3153,7 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs, viewer) {
 		return
 	}
-	if len(skillUUIDs) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{skills: len(skillUUIDs)}) {
+	if len(skillUUIDs) > 0 && h.rejectManagedCloudOverrides(w, r, agent, managedCloudOverrides{skills: len(skillUUIDs)}) {
 		return
 	}
 
@@ -3228,7 +3220,7 @@ func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs, viewer) {
 		return
 	}
-	if len(skillUUIDs) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{skills: len(skillUUIDs)}) {
+	if len(skillUUIDs) > 0 && h.rejectManagedCloudOverrides(w, r, agent, managedCloudOverrides{skills: len(skillUUIDs)}) {
 		return
 	}
 

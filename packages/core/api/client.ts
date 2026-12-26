@@ -47,7 +47,8 @@ import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue
 import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, IssueWaitingSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
 import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
-import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
+import { qoderConnectionBody, parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
+import { agentsApiConnectionBody, parseAgentsApiCatalog, parseAgentsApiConnection, type AgentsApiInput } from "../runtimes/agents-api-schema";
 import { configStore } from "../config";
 import type {
   Issue,
@@ -516,6 +517,7 @@ import {
   EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
   TaskMessageListSchema,
+  TaskToolApprovalsSchema,
   TaskContextReceiptResponseSchema,
   TaskUsageResponseSchema,
   TaskTranscriptPurgeSchema,
@@ -3111,6 +3113,9 @@ export class ApiClient {
       language: "en" | "zh" | "ko" | "ja";
       /** Empty means "whatever the runtime defaults to". */
       model?: string;
+      environment_id?: string;
+      /** Remote Agent binding required by the Agents API runtime. */
+      agent_id?: string;
       /** Label for the onboarding conversation, used only if this call is the
        *  one that creates it. The session's identity is the member and Mika,
        *  never this string — it is localized. */
@@ -3287,13 +3292,41 @@ export class ApiClient {
   }
   // Saving keeps a paused connection paused; use resumeQoderConnection to run again.
   async saveQoderConnection(wsId: string, input: QoderInput) {
-    return parseQoderConnection(await this.fetch(`/api/workspaces/${wsId}/qoder`, { method: "PUT", body: JSON.stringify({ name: input.name, base_url: input.baseUrl, environment_id: input.environmentId, qoder_token: input.qoderToken, github_tokens: input.githubTokens, max_concurrency: input.maxConcurrency, run_timeout_minutes: input.runTimeoutMinutes }) }));
+    return parseQoderConnection(await this.fetch(`/api/workspaces/${wsId}/qoder`, { method: "PUT", body: JSON.stringify(qoderConnectionBody(input)) }));
   }
   async resumeQoderConnection(wsId: string, input: QoderInput) {
-    return parseQoderConnection(await this.fetch(`/api/workspaces/${wsId}/qoder/resume`, { method: "POST", body: JSON.stringify({ name: input.name, base_url: input.baseUrl, environment_id: input.environmentId, qoder_token: input.qoderToken, github_tokens: input.githubTokens, max_concurrency: input.maxConcurrency, run_timeout_minutes: input.runTimeoutMinutes }) }));
+    return parseQoderConnection(await this.fetch(`/api/workspaces/${wsId}/qoder/resume`, { method: "POST", body: JSON.stringify(qoderConnectionBody(input)) }));
   }
   async checkQoderConnection(wsId: string, input: QoderInput): Promise<void> {
-    await this.fetch(`/api/workspaces/${wsId}/qoder/check`, { method: "POST", body: JSON.stringify({ name: input.name, base_url: input.baseUrl, environment_id: input.environmentId, qoder_token: input.qoderToken, github_tokens: input.githubTokens, max_concurrency: input.maxConcurrency, run_timeout_minutes: input.runTimeoutMinutes }) });
+    await this.fetch(`/api/workspaces/${wsId}/qoder/check`, { method: "POST", body: JSON.stringify(qoderConnectionBody(input)) });
+  }
+
+  async listAgentsApiEnvironments(wsId: string) {
+    return parseAgentsApiCatalog(await this.fetch(`/api/workspaces/${wsId}/agents-api/environments`));
+  }
+  async listAgentsApiAgents(wsId: string) {
+    return parseAgentsApiCatalog(await this.fetch(`/api/workspaces/${wsId}/agents-api/agents`));
+  }
+  async stopAgentsApiConnection(wsId: string) {
+    return parseAgentsApiConnection(await this.fetch(`/api/workspaces/${wsId}/agents-api/stop`, { method: "POST" }));
+  }
+  // Refuses with 409 `runtime_delete_plan_changed` and the current
+  // `active_agents` when the confirmed list no longer matches.
+  async disconnectAgentsApiConnection(wsId: string, expectedActiveAgentIds: string[]) {
+    return parseAgentsApiConnection(await this.fetch(`/api/workspaces/${wsId}/agents-api`, { method: "DELETE", body: JSON.stringify({ expected_active_agent_ids: expectedActiveAgentIds }) }));
+  }
+  async getAgentsApiConnection(wsId: string) {
+    return parseAgentsApiConnection(await this.fetch(`/api/workspaces/${wsId}/agents-api`));
+  }
+  // Saving keeps a paused connection paused; use resumeAgentsApiConnection to run again.
+  async saveAgentsApiConnection(wsId: string, input: AgentsApiInput) {
+    return parseAgentsApiConnection(await this.fetch(`/api/workspaces/${wsId}/agents-api`, { method: "PUT", body: JSON.stringify(agentsApiConnectionBody(input)) }));
+  }
+  async resumeAgentsApiConnection(wsId: string, input: AgentsApiInput) {
+    return parseAgentsApiConnection(await this.fetch(`/api/workspaces/${wsId}/agents-api/resume`, { method: "POST", body: JSON.stringify(agentsApiConnectionBody(input)) }));
+  }
+  async checkAgentsApiConnection(wsId: string, input: AgentsApiInput): Promise<void> {
+    await this.fetch(`/api/workspaces/${wsId}/agents-api/check`, { method: "POST", body: JSON.stringify(agentsApiConnectionBody(input)) });
   }
 
   async listRuntimes(
@@ -4335,6 +4368,22 @@ export class ApiClient {
     });
   }
 
+  async getTaskToolApprovals(taskId: string) {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/tool-approvals`);
+    const parsed = parseWithFallback<{ pending: string[]; can_decide: boolean } | null>(
+      raw, TaskToolApprovalsSchema, null, { endpoint: "GET /api/tasks/:id/tool-approvals" },
+    );
+    if (!parsed) throw new Error("Invalid tool approval response");
+    return parsed;
+  }
+
+  async decideTaskToolApproval(taskId: string, callId: string, decision: "allow" | "deny"): Promise<void> {
+    await this.fetch(`/api/tasks/${taskId}/tool-approvals`, {
+      method: "POST",
+      body: JSON.stringify({ call_id: callId, decision }),
+    });
+  }
+
   /** Clears a finished run's log. Workspace owners and admins only. */
   async purgeTaskTranscript(taskId: string): Promise<TaskTranscriptPurge> {
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/messages`, { method: "DELETE" });
@@ -4391,7 +4440,14 @@ export class ApiClient {
     return task;
   }
 
-  async rerunIssue(issueId: string, taskId?: string): Promise<AgentTask> {
+  async rerunIssue(issueId: string, taskId?: string, fresh = false): Promise<AgentTask> {
+    if (fresh) {
+      if (!taskId) throw new Error("A fresh retry requires a source task");
+      return this.fetch(`/api/tasks/${encodeURIComponent(taskId)}/rerun`, {
+        method: "POST",
+        body: JSON.stringify({ fresh: true }),
+      });
+    }
     return this.fetch(`/api/issues/${issueId}/rerun`, {
       method: "POST",
       body: JSON.stringify(taskId ? { task_id: taskId } : {}),
@@ -5686,10 +5742,15 @@ export class ApiClient {
   async prioritizeQueuedChatTask(
     sessionId: string,
     taskId: string,
+    expectedActiveTaskId?: string,
+    expectedTurnId?: string,
   ): Promise<PrioritizeQueuedChatTaskResponse> {
     const raw = await this.fetch<unknown>(
       `/api/chat/sessions/${sessionId}/queued-tasks/${taskId}/prioritize`,
-      { method: "POST" },
+      {
+        method: "POST",
+        body: expectedActiveTaskId ? JSON.stringify({ expected_active_task_id: expectedActiveTaskId, expected_turn_id: expectedTurnId }) : undefined,
+      },
     );
     return parseWithFallback(
       raw,

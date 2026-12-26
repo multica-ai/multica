@@ -27,7 +27,7 @@ func TestQoderConnectionSecrets(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID)
 	})
 	body := map[string]any{"name": "Managed QCA", "base_url": "https://api.qoder.com/api/v1/cloud", "environment_id": "env_test", "qoder_token": "qca-test-secret", "github_tokens": map[string]string{"https://github.com/owner/repo": "github-test-secret"}}
-	var view qoderSettingsView
+	var view managedCloudSettingsView
 	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(200).JSON(&view)
 	if !view.Configured || !view.HasToken || len(view.Repositories) != 1 {
 		t.Fatalf("unexpected view: %+v", view)
@@ -40,11 +40,15 @@ func TestQoderConnectionSecrets(t *testing.T) {
 			t.Fatal("plaintext credential exposed")
 		}
 	}
+	fields := savedManagedCloudFields(t, qoderProviderID)
+	if string(fields["qoder_token"]) != `"qca-test-secret"` || fields["token"] != nil {
+		t.Fatal("Qoder credentials do not use its existing persisted format")
+	}
 	body["qoder_token"] = ""
 	body["github_tokens"] = map[string]string{"https://github.com/owner/repo": ""}
 	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(200)
-	cfg, _, _, _, err := testHandler.readQoderSettings(context.Background(), testWorkspaceID)
-	if err != nil || cfg.QoderToken != "qca-test-secret" || cfg.GitHubTokens["https://github.com/owner/repo"] != "github-test-secret" {
+	cfg, _, _, _, err := testHandler.readManagedCloudSettings(context.Background(), "qoder_cloud", testWorkspaceID)
+	if err != nil || cfg.Token != "qca-test-secret" || cfg.GitHubTokens["https://github.com/owner/repo"] != "github-test-secret" {
 		t.Fatal("blank field did not retain credentials")
 	}
 	if !strings.HasPrefix(cfg.MulticaToken, "mdt_") {
@@ -58,7 +62,7 @@ func TestQoderConnectionSecrets(t *testing.T) {
 	}
 	body["github_tokens"] = map[string]string{}
 	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(200)
-	cfg, _, _, _, err = testHandler.readQoderSettings(context.Background(), testWorkspaceID)
+	cfg, _, _, _, err = testHandler.readManagedCloudSettings(context.Background(), "qoder_cloud", testWorkspaceID)
 	if err != nil || len(cfg.GitHubTokens) != 0 {
 		t.Fatal("removed repository retained credential")
 	}
@@ -74,7 +78,7 @@ func TestQoderConnectionSecrets(t *testing.T) {
 	runtimeID := dbfx.Runtime(t, "active QCA", testutil.Cols{"provider": "qoder_cloud", "runtime_mode": "cloud"})
 	var revision int64
 	dbfx.QueryRow(t, `SELECT revision FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID).Scan(&revision)
-	if err := testHandler.qoderReady(context.Background(), testWorkspaceID, revision, runtimeID); err != nil {
+	if err := testHandler.managedCloudReady(context.Background(), "qoder_cloud", testWorkspaceID, revision, runtimeID); err != nil {
 		t.Fatal(err)
 	}
 	var visibility string
@@ -121,9 +125,9 @@ func TestQoderConnectionLimits(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID)
 	})
 	body := map[string]any{"name": "Managed QCA", "base_url": "https://api.qoder.com/api/v1/cloud", "environment_id": "env_test", "qoder_token": "qca-test-secret"}
-	var view qoderSettingsView
+	var view managedCloudSettingsView
 	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(200).JSON(&view)
-	if view.MaxConcurrency != defaultQoderConcurrency || view.RunTimeoutMinutes != defaultQoderRunTimeout {
+	if view.MaxConcurrency != defaultManagedCloudConcurrency || view.RunTimeoutMinutes != defaultManagedCloudRunTimeout {
 		t.Fatalf("defaults not applied: %+v", view)
 	}
 	for _, invalid := range []map[string]any{{"max_concurrency": 11}, {"max_concurrency": -1}, {"run_timeout_minutes": 4}, {"run_timeout_minutes": 241}} {
@@ -175,7 +179,7 @@ func TestQoderSaveKeepsPausedConnectionPaused(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID)
 	})
 	body := map[string]any{"name": "QCA", "base_url": qoderAPIURL, "environment_id": "env_test", "qoder_token": "fixture-token"}
-	var view qoderSettingsView
+	var view managedCloudSettingsView
 	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", body, "")).Want(200).JSON(&view)
 	if !view.Enabled {
 		t.Fatal("first connect must enable execution")
@@ -206,7 +210,7 @@ func TestQoderManagedRegistrationAndRevocation(t *testing.T) {
 	})
 	input := map[string]any{"name": "QCA", "base_url": qoderAPIURL, "environment_id": "env_test", "qoder_token": "fixture-token"}
 	testutil.Call(t, testHandler.SaveQoderConnection, vcsHandlerRequest("PUT", "/qoder", input, "")).Want(200)
-	cfg, _, _, _, err := testHandler.readQoderSettings(context.Background(), testWorkspaceID)
+	cfg, _, _, _, err := testHandler.readManagedCloudSettings(context.Background(), "qoder_cloud", testWorkspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +219,7 @@ func TestQoderManagedRegistrationAndRevocation(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+cfg.MulticaToken)
 	testutil.Call(t, testHandler.DaemonRegister, req).Want(200)
 	testutil.Call(t, testHandler.StopQoderConnection, vcsHandlerRequest("POST", "/qoder/stop", nil, "")).Want(200)
-	allowed, err := testHandler.qoderCredentialAllowed(req, testWorkspaceID, daemonID)
+	allowed, err := testHandler.managedCloudCredentialAllowed(req, testWorkspaceID, daemonID)
 	if err != nil || allowed {
 		t.Fatalf("stopped credential accepted: %v %v", allowed, err)
 	}
@@ -236,7 +240,7 @@ func TestQoderRetirementCancelsRemoteAndClearsPrompt(t *testing.T) {
 	runtimeID := dbfx.Runtime(t, "retired QCA", testutil.Cols{"provider": "qoder_cloud", "runtime_mode": "cloud"})
 	agentID := dbfx.Agent(t, "retired agent", runtimeID)
 	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "running"})
-	cfg, _ := json.Marshal(qoderSettings{BaseURL: remote.URL, QoderToken: "fixture-secret"})
+	cfg, _ := qoderProvider.encodeSettings(managedCloudSettings{BaseURL: remote.URL, Token: "fixture-secret"})
 	encrypted, err := testHandler.sealVCSSecret(string(cfg))
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +257,7 @@ func TestQoderRetirementCancelsRemoteAndClearsPrompt(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(ctx, `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID)
 	})
-	if err = testHandler.cleanupQoderJournal(ctx, testWorkspaceID); err != nil {
+	if err = testHandler.cleanupManagedCloudJournal(ctx, "qoder_cloud", testWorkspaceID); err != nil {
 		t.Fatal(err)
 	}
 	var remaining, status string
@@ -276,7 +280,7 @@ func TestQoderStepLeaseReleasesDatabaseConnection(t *testing.T) {
 	var revision int64
 	dbfx.QueryRow(t, `SELECT revision FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, testWorkspaceID).Scan(&revision)
 	baseline := testPool.Stat().AcquiredConns()
-	release, err := testHandler.acquireQoderStep(ctx, testWorkspaceID, revision)
+	release, err := testHandler.acquireManagedCloudStep(ctx, "qoder_cloud", testWorkspaceID, revision)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,26 +329,34 @@ func TestQoderQuickCreateLimits(t *testing.T) {
 	}
 	ctx := context.Background()
 	qoderID := parseUUID(dbfx.Runtime(t, "Qoder quick-create limits runtime", testutil.Cols{"provider": "qoder_cloud", "runtime_mode": "cloud", "metadata": `{}`}))
-	if status, payload := testHandler.checkQuickCreateQoderLimits(ctx, "issue", qoderID, true); status != http.StatusUnprocessableEntity || payload["code"] != "agent_unavailable" || !strings.Contains(payload["reason"].(string), "attachments") {
+	if status, payload := testHandler.checkQuickCreateBridgeAttachments(ctx, "issue", qoderID, true); status != http.StatusUnprocessableEntity || payload["code"] != "agent_unavailable" || !strings.Contains(payload["reason"].(string), "attachments") {
 		t.Fatalf("Qoder quick-create attachments should be rejected, got %d: %v", status, payload)
 	}
-	if status, payload := testHandler.checkQuickCreateQoderLimits(ctx, "issue", qoderID, false); status != 0 {
+	if status, payload := testHandler.checkQuickCreateBridgeAttachments(ctx, "issue", qoderID, false); status != 0 {
 		t.Fatalf("plain Qoder quick-create should be accepted, got %d: %v", status, payload)
 	}
-	if status, payload := testHandler.checkQuickCreateQoderLimits(ctx, "issue", parseUUID(testRuntimeID), true); status != 0 {
+	if status, payload := testHandler.checkQuickCreateBridgeAttachments(ctx, "issue", parseUUID(testRuntimeID), true); status != 0 {
 		t.Fatalf("daemon runtime should be accepted, got %d: %v", status, payload)
 	}
 }
 
-func TestQoderQuickCreateSkipsCLIVersionGate(t *testing.T) {
+func TestManagedQuickCreateSkipsCLIVersionGate(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	runtimeID := dbfx.Runtime(t, "Qoder quick-create runtime", testutil.Cols{"provider": "qoder_cloud", "runtime_mode": "cloud", "metadata": `{}`})
-	for _, minimum := range []string{agentpkg.MinQuickCreateCLIVersion, agentpkg.MinQuickCreateFieldsCLIVersion} {
-		if status, payload := testHandler.checkQuickCreateDaemonVersionAtLeast(context.Background(), "issue", parseUUID(runtimeID), minimum); status != 0 {
-			t.Fatalf("Qoder quick-create should not require a CLI version, got %d: %v", status, payload)
-		}
+	for _, provider := range []string{"qoder_cloud", "agents_api"} {
+		t.Run(provider, func(t *testing.T) {
+			runtimeID := parseUUID(dbfx.Runtime(t, "Managed quick-create runtime", testutil.Cols{"provider": provider, "runtime_mode": "cloud", "metadata": `{}`}))
+			for _, minimum := range []string{agentpkg.MinQuickCreateCLIVersion, agentpkg.MinQuickCreateFieldsCLIVersion} {
+				if status, payload := testHandler.checkQuickCreateDaemonVersionAtLeast(context.Background(), "issue", runtimeID, minimum); status != 0 {
+					t.Fatalf("managed quick-create requires a CLI version: %d %v", status, payload)
+				}
+			}
+			status, payload := testHandler.checkQuickCreateBridgeAttachments(context.Background(), "issue", runtimeID, true)
+			if status != http.StatusUnprocessableEntity || !strings.Contains(payload["reason"].(string), managedCloudDisplayName(provider)) {
+				t.Fatalf("expected provider-specific attachment error: %d %v", status, payload)
+			}
+		})
 	}
 }
 

@@ -218,7 +218,7 @@ export function AgentDetailInspector({
   });
 
   const {
-    qoderRuntime,
+    managedRuntime,
     canDiscoverRuntimeModels,
     runtimeOptions,
     changeModel,
@@ -386,7 +386,11 @@ export function AgentDetailInspector({
           <SettingsSection
             title={t(($) => $.inspector.section_execution)}
             description={
-              qoderRuntime ? t(($) => $.inspector.qoder_execution_note) : undefined
+              runtime?.provider === "agents_api"
+                ? t(($) => $.inspector.agents_api_execution_note)
+                : runtime?.provider === "qoder_cloud"
+                  ? t(($) => $.inspector.qoder_execution_note)
+                  : undefined
             }
           >
             <SettingsCard>
@@ -401,11 +405,11 @@ export function AgentDetailInspector({
                   runtimes={runtimeOptions}
                   members={members}
                   currentUserId={currentUserId}
-                  canEdit={canEdit && !qoderRuntime}
+                  canEdit={canEdit && !managedRuntime}
                   onChange={changeRuntime}
                 />
               </SettingsRow>
-              {qoderRuntime ? null : (
+              {managedRuntime ? null : (
                 <>
                   <SettingsRow
                     label={t(($) => $.inspector.prop_model)}

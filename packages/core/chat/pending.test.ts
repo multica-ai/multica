@@ -309,6 +309,8 @@ describe("pending chat queue", () => {
     };
 
     expect(hideQueuedChatMessages(messages, pending)).toEqual([messages[0]]);
+    const promotedMessage = { ...messages[1]!, steer_status: "rejected" as const };
+    expect(hideQueuedChatMessages([promotedMessage], pending)).toEqual([promotedMessage]);
     const waiting = removePendingChatTask(pending, "active");
     expect(hideQueuedChatMessages(messages, waiting)).toEqual(messages);
     expect(

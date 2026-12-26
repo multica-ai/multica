@@ -64,7 +64,7 @@ func (h *Handler) processQoderSessionCleanup(ctx context.Context, item db.ClaimQ
 	workspaceID := uuidToString(item.WorkspaceID)
 	cfg, ok := configs[workspaceID]
 	if !ok {
-		settings, _, _, _, err := h.readQoderSettings(ctx, workspaceID)
+		settings, _, _, _, err := h.readManagedCloudSettings(ctx, qoderProviderID, workspaceID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			h.deferQoderCleanup(ctx, item, qoderCleanupAuthRetryDelay, "connection_missing")
 			return
@@ -73,7 +73,7 @@ func (h *Handler) processQoderSessionCleanup(ctx context.Context, item db.ClaimQ
 			h.retryQoderCleanup(ctx, item, "configuration_unavailable")
 			return
 		}
-		cfg = qoderCleanupConfig{baseURL: settings.BaseURL, token: settings.QoderToken}
+		cfg = qoderCleanupConfig{baseURL: settings.BaseURL, token: settings.Token}
 		if cfg.baseURL == "" {
 			cfg.baseURL = qoderAPIURL
 		}

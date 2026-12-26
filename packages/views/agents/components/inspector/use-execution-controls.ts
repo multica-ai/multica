@@ -1,5 +1,6 @@
 "use client";
 
+import { isManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Agent, AgentRuntime } from "@multica/core/types";
@@ -30,17 +31,17 @@ export function useExecutionControls({
   // between Qoder and any other runtime would need a different configuration
   // the server either rejects or the bridge refuses, so neither direction is
   // offered.
-  const qoderRuntime = runtime?.provider === "qoder_cloud";
+  const managedRuntime = isManagedCloudProvider(runtime?.provider);
   const isOnline = runtime?.status === "online";
   const canReadRuntime =
     runtime != null && isRuntimeUsableForUser(runtime, currentUserId);
-  const canDiscoverRuntimeModels = isOnline && canReadRuntime && !qoderRuntime;
+  const canDiscoverRuntimeModels = isOnline && canReadRuntime && !managedRuntime;
   const runtimeOptions = useMemo(
     () =>
-      qoderRuntime
+      managedRuntime
         ? runtimes
-        : runtimes.filter((r) => r.provider !== "qoder_cloud"),
-    [qoderRuntime, runtimes],
+        : runtimes.filter((r) => !isManagedCloudProvider(r.provider)),
+    [managedRuntime, runtimes],
   );
 
   // Same query the Thinking / Speed fields already use, so switching model
@@ -88,7 +89,7 @@ export function useExecutionControls({
   );
 
   return {
-    qoderRuntime,
+    managedRuntime,
     canDiscoverRuntimeModels,
     runtimeOptions,
     changeModel,

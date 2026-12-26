@@ -124,6 +124,8 @@ Queued messages appear inline at the end of the conversation and run in order. E
 
 Steering applies to direct Chat sessions on updated web, desktop, and mobile clients. On mobile, queued messages appear at the end of the conversation; remove or edit them on web or desktop. Older clients and Slack and Lark channel conversations keep their existing queue behavior.
 
+For ContextDB Agents API, if delivery is uncertain, reopen the chat to check the receipt before sending another message.
+
 ## Follow up later [#follow-up-later]
 
 Ask the agent to report back when something happens, for example, "Tell me when this issue is ready for review" or "Remind me in two hours." It can create a wakeup that starts another run in this conversation when an issue reaches a status, sub-issues finish, a GitHub PR merges or closes, its checks finish, a run ends, or a member comments on an issue. It can also return at a set time or check periodically.

@@ -48,6 +48,7 @@ const (
 	EventTaskFailed         = "task:failed" // running → failed
 	EventTaskMessage        = "task:message"
 	EventTaskCancelled      = "task:cancelled" // * → cancelled
+	EventTaskStopChanged    = "task:stop_changed"
 
 	// Inbox events
 	EventInboxNew           = "inbox:new"

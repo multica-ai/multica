@@ -19,6 +19,7 @@ export type ChatStageKey =
   | "reconnecting"
   | "retrying"
   | "queued"
+  | "waiting_remote_turn"
   | "waiting_local_directory"
   | "starting_up"
   | "thinking"
@@ -67,7 +68,7 @@ export function pickStageKeys(
   availability: AgentAvailability | undefined,
 ): {
   stageKey: ChatStageKey;
-  toolKey?: ChatToolKey;
+  toolName?: string;
   static?: boolean;
   needsWaitReason?: boolean;
 } {
@@ -96,6 +97,7 @@ export function pickStageKeys(
       needsWaitReason: true,
     };
   }
+  if (status === "waiting_remote_turn") return { stageKey: "waiting_remote_turn" };
   if (status === "queued") return { stageKey: "queued" };
   if (status === "dispatched") return { stageKey: "starting_up" };
 
@@ -113,8 +115,8 @@ export function pickStageKeys(
   if (latest.type === "thinking") return { stageKey: "thinking" };
   if (latest.type === "text") return { stageKey: "typing" };
   if (latest.type === "tool_use") {
-    const toolKey = classifyToolKey(latest.tool);
-    return { stageKey: "thinking", toolKey };
+    const toolName = latest.tool?.trim();
+    return toolName ? { stageKey: "thinking", toolName } : { stageKey: "thinking" };
   }
   return { stageKey: "thinking" };
 }
@@ -125,7 +127,7 @@ export function effectiveTaskStatus(
 ): string | undefined {
   // A retry keeps the task's earlier stream history. Deferred is the newer,
   // server-authoritative state and must win over that stale running evidence.
-  if (status === "deferred") return status;
+  if (status === "deferred" || status === "waiting_remote_turn") return status;
   return taskMessages.length > 0 ? "running" : status;
 }
 
@@ -139,10 +141,12 @@ export function useResolveChatStage(): (
   const { t } = useT("chat");
   return (status, taskMessages, availability, waitReason, overrides) => {
     const decision = pickStageKeys(status, taskMessages, availability);
-    if (decision.toolKey) {
-      return {
-        label: t(($) => $.status_pill.tools[decision.toolKey!]),
-      };
+    if (decision.toolName) {
+      const key = classifyToolKey(decision.toolName);
+      const label = key === "fallback"
+        ? decision.toolName
+        : `${t(($) => $.status_pill.tools[key])} · ${decision.toolName}`;
+      return { label };
     }
     const reason = waitReason?.trim();
     if (decision.needsWaitReason && reason) {

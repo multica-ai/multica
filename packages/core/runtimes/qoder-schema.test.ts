@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { parseQoderConnection, parseQoderCatalog } from "./qoder-schema";
+import { parseQoderConnection, parseQoderCatalog, LIMIT_BOUNDS } from "./qoder-schema";
 describe("QCA response boundary", () => {
+  it("keeps the Qoder concurrency cap unchanged", () => {
+    expect(LIMIT_BOUNDS.maxConcurrency).toBe(10);
+  });
   it("disables configuration for malformed responses", () => {
     for (const input of [
       null,
@@ -65,8 +68,8 @@ describe("QCA response boundary", () => {
       queuedRuns: 0,
     });
   });
-});
 
+});
 
 it("validates catalogs and strips provider secrets", () => {
   expect(parseQoderCatalog({ items: [{ id: "env_a", name: "Web", config: { token: "secret" } }] })).toEqual([{ id: "env_a", name: "Web" }]);

@@ -699,13 +699,15 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
 
   const {
     cancelChatTask,
+    nativeSteer,
+    displayPendingTask,
     handleEditQueuedTask: rawEditQueuedTask,
     handleUpdateQueuedTask: rawUpdateQueuedTask,
     handleReorderQueuedTasks: rawReorderQueuedTasks,
     handleRemoveQueuedTask: rawRemoveQueuedTask,
     handleClearQueuedTasks: rawClearQueuedTasks,
     handleSendQueuedTaskNow: rawSendQueuedTaskNow,
-  } = useChatTaskActions(sessionId, enqueueLocalRestore);
+  } = useChatTaskActions(sessionId, pendingTask ?? undefined, agent?.runtime_id, enqueueLocalRestore);
 
   const runLockedQueueAction = useCallback(async (action: () => Promise<void>) => {
     if (queueActionLockRef.current) return;
@@ -1504,7 +1506,8 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     inputNoAgent,
     uploadEnabled,
     // Pending task & wakeups
-    pendingTask,
+    nativeSteer,
+    pendingTask: displayPendingTask,
     pendingTaskLoading,
     pendingTaskId,
     isRunning: Boolean(pendingTaskId),

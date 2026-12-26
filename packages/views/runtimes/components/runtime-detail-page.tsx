@@ -64,6 +64,7 @@ import {
   machineHasCliInfo,
   machineUpdateRuntime,
 } from "./machine-cli-section";
+import { AGENTS_API_RUNTIME_LOCATOR, AgentsApiDetailPage } from "./agents-api-detail-page";
 import { isQoderLocator, QoderDetailPage } from "./qoder-detail-page";
 import {
   HealthIcon,
@@ -240,6 +241,14 @@ export function RuntimeDetailPage({
     })
       ? soleRuntime
       : null;
+
+  if (
+    machineLocator === AGENTS_API_RUNTIME_LOCATOR ||
+    machineLocator.startsWith("cloud:agents-api-managed-") ||
+    runtimes.some((runtime) => runtime.id === machineLocator && runtime.provider === "agents_api")
+  ) {
+    return <AgentsApiDetailPage />;
+  }
 
   if (
     isQoderLocator(machineLocator, runtimes) ||

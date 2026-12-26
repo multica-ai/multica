@@ -44,6 +44,9 @@ vi.mock("./tabs/agent-mcp-tab", () => ({
 vi.mock("./tabs/qoder-agent-tab", () => ({
   QoderAgentTab: () => <div>qoder-agent-tab</div>,
 }));
+vi.mock("./tabs/agents-api-agent-tab", () => ({
+  AgentsApiAgentTab: () => <div>agents-api-agent-tab</div>,
+}));
 vi.mock("./tabs/runtime-config-tab", () => ({
   RuntimeConfigTab: () => <div>runtime-config-tab</div>,
 }));
@@ -284,6 +287,17 @@ describe("AgentAdvancedSettings section lists", () => {
   it("drops what the Qoder bridge rejects and names the Qoder Cloud Agents section", () => {
     renderDialog([makeRuntime("qoder_cloud")]);
     expect(sectionNames()).toEqual(["General", "Access", "Qoder Cloud Agents"]);
+  });
+
+  it("names the Agents API section after its provider", () => {
+    renderDialog([makeRuntime("agents_api")], { section: "runtime_config" });
+    expect(screen.getByRole("tab", { name: "ContextDB Agents API" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.getByRole("heading", { name: "ContextDB Agents API" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps channel management out of Qoder advanced settings", async () => {

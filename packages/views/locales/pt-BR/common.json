@@ -146,6 +146,14 @@
     "open_in_new_tab": "Abrir em nova aba",
     "open_in_desktop": "Abrir no desktop"
   },
+  "tool_approval": {
+    "waiting": "Aguardando aprovação",
+    "allow": "Permitir uma vez",
+    "deny": "Recusar uma vez",
+    "submitted": "Decisão recebida",
+    "load_failed": "Não foi possível carregar as aprovações de ferramentas.",
+    "decision_failed": "Não foi possível confirmar a decisão. Confira a solicitação atual antes de tentar novamente."
+  },
   "date_input": {
     "placeholder": "Tente fri, in 2 weeks, dec 25...",
     "invalid": "Informe uma data como fri, in 2 weeks ou dec 25."

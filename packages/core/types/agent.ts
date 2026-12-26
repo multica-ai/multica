@@ -353,6 +353,7 @@ export interface AgentTask {
     | "completed"
     | "failed"
     | "cancelled";
+  agents_api_stop?: "stopping" | "unconfirmed" | "confirmed";
   priority: number;
   dispatched_at: string | null;
   started_at: string | null;
@@ -517,7 +518,8 @@ export interface AgentTask {
  *
  * `credits_micros` is the charge of a provider that bills in its own credits
  * instead of exposing tokens (Qoder Cloud Agents), in millionths of a credit.
- * It has no USD rate and is shown beside the cost, never folded into it.
+ * Agents API reports confirmed platform credits separately from custom
+ * model tokens. Credits are never folded into the USD cost.
  */
 export interface TaskUsage {
   provider?: string;
@@ -867,6 +869,9 @@ export type AgentPermissionScope = "private" | "workspace" | "members";
  */
 export interface StoredAgentDraft {
   default_avatar_url?: string;
+  remote_agent_id?: string;
+  environment_id?: string;
+  /** The remote agent selected for a Qoder Cloud runtime. */
   qoder_agent_id?: string;
   name: string;
   description: string;
@@ -1198,6 +1203,10 @@ export interface RuntimeUsage {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd_ticks?: number;
+  /**
+   * Provider credits in millionths. Omitted when no credit reading was recorded.
+   */
+  credits_micros?: number;
   uncosted_input_tokens?: number;
   uncosted_output_tokens?: number;
   uncosted_cache_read_tokens?: number;
@@ -1260,6 +1269,10 @@ export interface RuntimeUsageByAgent {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd_ticks?: number;
+  /**
+   * Provider credits in millionths. Omitted when no credit reading was recorded.
+   */
+  credits_micros?: number;
   uncosted_input_tokens?: number;
   uncosted_output_tokens?: number;
   uncosted_cache_read_tokens?: number;
@@ -1282,6 +1295,8 @@ export interface DashboardUsageDaily {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd_ticks?: number;
+  /** Provider-reported credits (millionths); absent means not reported. */
+  credits_micros?: number;
   uncosted_input_tokens?: number;
   uncosted_output_tokens?: number;
   uncosted_cache_read_tokens?: number;
@@ -1301,6 +1316,8 @@ export interface DashboardUsageByAgent {
   cache_read_tokens: number;
   cache_write_tokens: number;
   cost_usd_ticks?: number;
+  /** Provider-reported credits (millionths); absent means not reported. */
+  credits_micros?: number;
   uncosted_input_tokens?: number;
   uncosted_output_tokens?: number;
   uncosted_cache_read_tokens?: number;

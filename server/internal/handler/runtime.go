@@ -106,11 +106,15 @@ type RuntimeUsageResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
+	CostUSDTicks int64 `json:"cost_usd_ticks"`
+	// CreditsMicros is the provider's own credit charge (millionths) summed
+	// over the bucket. Absent means no run in the bucket reported credits;
+	// a reported zero survives as 0. Never derived from tokens.
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
+	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
 }
 
 // GetRuntimeUsage returns daily token usage for a runtime, aggregated from
@@ -128,7 +132,7 @@ func (h *Handler) GetRuntimeUsage(w http.ResponseWriter, r *http.Request) {
 	viewTZ := h.resolveViewingTZ(r)
 	since := parseSinceParamInTZ(r, 90, viewTZ)
 
-	resp, err := h.listRuntimeUsage(r.Context(), rt.ID, viewTZ, since)
+	resp, err := h.listRuntimeUsage(r.Context(), rt, viewTZ, since)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage")
 		return
@@ -137,9 +141,9 @@ func (h *Handler) GetRuntimeUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// listRuntimeUsage reads the daily-bucketed trend from task_usage_hourly,
-// applying the viewer's tz to project bucket_hour into local days.
-func (h *Handler) listRuntimeUsage(ctx context.Context, runtimeID pgtype.UUID, tz string, since pgtype.Timestamptz) ([]RuntimeUsageResponse, error) {
+// Credits can arrive before the hourly token rollup. Include those buckets immediately.
+func (h *Handler) listRuntimeUsage(ctx context.Context, runtime db.AgentRuntime, tz string, since pgtype.Timestamptz) ([]RuntimeUsageResponse, error) {
+	runtimeID := runtime.ID
 	resolvedRuntimeID := uuidToString(runtimeID)
 	rows, err := h.Queries.ListRuntimeUsage(ctx, db.ListRuntimeUsageParams{
 		RuntimeID: runtimeID,
@@ -165,6 +169,28 @@ func (h *Handler) listRuntimeUsage(ctx context.Context, runtimeID pgtype.UUID, t
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
 			UncostedCacheWriteTokens: row.UncostedCacheWriteTokens,
+		}
+	}
+
+	creditRows, err := h.Queries.ListRuntimeUsageCredits(ctx, db.ListRuntimeUsageCreditsParams{
+		RuntimeID: runtimeID,
+		Since:     since,
+		Tz:        tz,
+	})
+	if err != nil {
+		return nil, err
+	}
+	positions := make(map[dailyCreditsKey]int, len(resp))
+	for i, row := range resp {
+		positions[dailyCreditsKey{row.Date, row.Provider, row.Model}] = i
+	}
+	for _, row := range creditRows {
+		date := row.Date.Time.Format("2006-01-02")
+		key := dailyCreditsKey{date, row.Provider, row.Model}
+		if i, ok := positions[key]; ok {
+			resp[i].CreditsMicros = &row.CreditsMicros
+		} else {
+			resp = append(resp, RuntimeUsageResponse{RuntimeID: resolvedRuntimeID, Date: date, Provider: row.Provider, Model: row.Model, CreditsMicros: &row.CreditsMicros})
 		}
 	}
 	return resp, nil
@@ -219,12 +245,16 @@ type RuntimeUsageByAgentResponse struct {
 	// counts are the tokens from rows the provider did NOT price. The client
 	// reports authoritative + estimate(uncosted), so a window mixing both
 	// kinds of row stays whole. See migration 213.
-	CostUSDTicks             int64 `json:"cost_usd_ticks"`
-	UncostedInputTokens      int64 `json:"uncosted_input_tokens"`
-	UncostedOutputTokens     int64 `json:"uncosted_output_tokens"`
-	UncostedCacheReadTokens  int64 `json:"uncosted_cache_read_tokens"`
-	UncostedCacheWriteTokens int64 `json:"uncosted_cache_write_tokens"`
-	TaskCount                int32 `json:"task_count"`
+	CostUSDTicks int64 `json:"cost_usd_ticks"`
+	// CreditsMicros is the provider's own credit charge (millionths) summed
+	// over the bucket. Absent means no run behind the bucket reported credits;
+	// a reported zero survives as 0. Never derived from tokens.
+	CreditsMicros            *int64 `json:"credits_micros,omitempty"`
+	UncostedInputTokens      int64  `json:"uncosted_input_tokens"`
+	UncostedOutputTokens     int64  `json:"uncosted_output_tokens"`
+	UncostedCacheReadTokens  int64  `json:"uncosted_cache_read_tokens"`
+	UncostedCacheWriteTokens int64  `json:"uncosted_cache_write_tokens"`
+	TaskCount                int32  `json:"task_count"`
 }
 
 // GetRuntimeUsageByAgent returns per-agent token aggregates for a runtime
@@ -253,6 +283,14 @@ func (h *Handler) GetRuntimeUsageByAgent(w http.ResponseWriter, r *http.Request)
 
 	resp := make([]RuntimeUsageByAgentResponse, len(rows))
 	for i, row := range rows {
+		// Only surface a credit figure when at least one run behind the
+		// bucket reported one; an all-unreported bucket stays nil so the
+		// client can render "—" rather than a fabricated zero.
+		var credits *int64
+		if row.CreditsReported > 0 {
+			v := row.CreditsMicros
+			credits = &v
+		}
 		resp[i] = RuntimeUsageByAgentResponse{
 			AgentID:                  uuidToString(row.AgentID),
 			Provider:                 row.Provider,
@@ -262,6 +300,7 @@ func (h *Handler) GetRuntimeUsageByAgent(w http.ResponseWriter, r *http.Request)
 			CacheReadTokens:          row.CacheReadTokens,
 			CacheWriteTokens:         row.CacheWriteTokens,
 			CostUSDTicks:             row.CostUsdTicks,
+			CreditsMicros:            credits,
 			UncostedInputTokens:      row.UncostedInputTokens,
 			UncostedOutputTokens:     row.UncostedOutputTokens,
 			UncostedCacheReadTokens:  row.UncostedCacheReadTokens,
@@ -593,7 +632,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			} else if errors.Is(err, errRuntimeOwnerChanged) {
 				writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 			} else if errors.Is(err, errRuntimeManagedByConnection) {
-				writeJSON(w, http.StatusConflict, map[string]any{"error": "the Qoder runtime is always shared with the workspace", "code": "runtime_managed_by_connection"})
+				writeJSON(w, http.StatusConflict, map[string]any{"error": "a connection-managed runtime is always shared with the workspace", "code": "runtime_managed_by_connection"})
 			} else if errors.Is(err, errInvalidRuntimeShare) {
 				writeError(w, http.StatusBadRequest, err.Error())
 			} else {
@@ -810,7 +849,7 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 	if !actsAsMember || !lockedRuntime.OwnerID.Valid || lockedRuntime.OwnerID != member.UserID {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeOwnerChanged
 	}
-	managed, err := h.qoderManagesRuntime(ctx, lockedRuntime)
+	managed, err := h.connectionManagesRuntime(ctx, lockedRuntime)
 	if err != nil {
 		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, err
 	}
@@ -1270,7 +1309,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		}
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), lockedRuntime, "the Qoder runtime is always shared with the workspace") {
+	if h.refuseConnectionManagedRuntime(w, r.Context(), lockedRuntime, "a connection-managed runtime is always shared with the workspace") {
 		return
 	}
 	if sameRuntimeAccess(lockedRuntime, next) {
@@ -1460,7 +1499,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), rt, "disconnect Qoder to remove its runtime") {
+	if h.refuseConnectionManagedRuntime(w, r.Context(), rt, "disconnect the provider to remove its runtime") {
 		return
 	}
 	userID := uuidToString(member.UserID)
@@ -1743,7 +1782,7 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
-	if h.refuseQoderManagedRuntime(w, r.Context(), rt, "disconnect Qoder to remove its runtime") {
+	if h.refuseConnectionManagedRuntime(w, r.Context(), rt, "disconnect the provider to remove its runtime") {
 		return
 	}
 	userID := uuidToString(member.UserID)

@@ -428,6 +428,14 @@ Editar um perfil afeta apenas execuções assumidas depois da alteração.
 - **Desativar uma máquina.** Pare o daemon na máquina desativada. Quando a instância estiver offline, sem agentes de usuário ativos nem execuções inacabadas, um proprietário ou administrador do workspace poderá executar `multica runtime delete <runtime-id>` para remover essa instância imediatamente; `--cascade` não está disponível para ela. O perfil e as demais instâncias continuam disponíveis. As conversas inacabadas do Agent Builder nessa instância são preservadas, e quem as criou escolhe outro runtime antes de continuar. Se o daemon voltar, poderá registrar a instância novamente. Uma instância offline fica elegível para limpeza automática após 7 dias, assim que não tiver agentes ativos nem execuções inacabadas. Se um perfil legado ainda mantiver uma cópia na máquina do criador, essa cópia não pode ser removida assim: edite o perfil e selecione a máquina que deve mantê-lo.
 - **Desativar o perfil.** Excluir um perfil remove seus runtimes em todas as máquinas registradas. Primeiro mova agentes ativos para runtimes fora do perfil ou arquive agentes que possam ser desativados. Se você não puder gerenciar um agente que está bloqueando a exclusão, peça ao proprietário dele que o mova ou arquive. Excluir o perfil também apaga as conversas inacabadas do Agent Builder em suas instâncias. Peça a quem as iniciou que mude primeiro para um runtime fora desse perfil.
 
+## Runtime em nuvem do ContextDB Agents API
+
+Um proprietário ou administrador abre **Runtimes → Adicionar → Serviços em nuvem → ContextDB Agents API**. Para o gateway público, use `https://context-database.aliyuncs.com/` e uma chave de API do ContextDB. Para uma instalação própria, use a URL HTTPS pública que termina em `/api/v1/cloud` e o token de acesso pessoal. O Multica auto-hospedado precisa de uma chave `MULTICA_VCS_SECRET_KEY` estável para criptografar as credenciais.
+
+Após conectar, adicione um agente e selecione o agente remoto e o ambiente. Configure modelos e ferramentas no ContextDB. O Multica envia as referências do repositório sem cloná-lo. Prepare o código no diretório de trabalho do worker auto-hospedado. Por padrão, a sessão não recebe o token da tarefa do Multica.
+
+Atribua uma tarefa ou inicie um chat para aprovar chamadas de ferramentas, orientar a resposta atual ou parar a execução. O uso mostra os créditos confirmados separadamente dos tokens de modelos personalizados. Pausar mantém a configuração. Desconectar remove a credencial e desvincula os agentes, preservando o histórico.
+
 ## Runtime remoto Qoder Cloud Agents
 
 O Qoder Cloud Agents executa tarefas atribuídas por meio de sessões remotas. O servidor do Multica supervisiona uma ponte (bridge) que usa o protocolo de tarefas existente do daemon; nenhum daemon local operado pelo usuário é necessário para este runtime.

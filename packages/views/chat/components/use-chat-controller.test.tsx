@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import type { Agent, ChatPendingTask, ChatSession, Project } from "@multica/core/types";
+import { QueryClient } from "@tanstack/react-query";
+import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { toast } from "sonner";
+import type { Agent, ChatMessage, ChatPendingTask, ChatSession, Project } from "@multica/core/types";
 
 interface QueuedRestore {
   id: string;
@@ -55,6 +58,7 @@ const h = vi.hoisted(() => {
   };
   const queryClient = {
     getQueryData: vi.fn(),
+    ensureQueryData: vi.fn(),
     setQueryData: vi.fn(),
     invalidateQueries: vi.fn(),
     cancelQueries: vi.fn(),
@@ -62,6 +66,7 @@ const h = vi.hoisted(() => {
   return {
     store,
     queryClient,
+    listRuntimes: vi.fn(),
     archivedMutate: vi.fn(),
     markReadMutate: vi.fn(),
     // Stable across renders so tests can assert on it; lazy-creates the session
@@ -84,6 +89,10 @@ const h = vi.hoisted(() => {
       | null,
   };
 });
+
+vi.mock("@multica/core/chat/queries", async (original) => ({
+  ...await original<typeof import("@multica/core/chat/queries")>(),
+}));
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => h.currentWorkspaceId }));
 vi.mock("@multica/core/platform", () => ({
@@ -118,6 +127,7 @@ vi.mock("@multica/core/api", () => ({
     }
   },
   api: {
+    listRuntimes: h.listRuntimes,
     sendChatMessage: vi.fn(),
     cancelTaskById: vi.fn(),
     clearQueuedChatTasks: vi.fn(),
@@ -128,6 +138,7 @@ vi.mock("@multica/core/api", () => ({
   // Names the 403 that a revoked invoke permission raises (MUL-4525); plain
   // failures have no reason code.
   dispatchReasonCode: () => undefined,
+  errorCode: (err: { body?: { code?: string } }) => err.body?.code,
 }));
 vi.mock("@multica/core/agents", () => ({
   isAgentRuntimeBound: (agent: { runtime_id: string; runtime_bound?: boolean }) =>
@@ -176,7 +187,7 @@ vi.mock("@multica/core/logger", () => {
   };
 });
 vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "x" }) }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), message: vi.fn(), warning: vi.fn() } }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-query")>();
@@ -745,6 +756,8 @@ describe("useChatController.archiveSession", () => {
 
 describe("useChatController queued task actions", () => {
   beforeEach(() => {
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(api.sendChatMessage).mockReset();
     vi.mocked(api.cancelTaskById).mockReset();
     vi.mocked(api.clearQueuedChatTasks).mockReset();
     vi.mocked(api.prioritizeQueuedChatTask).mockReset();
@@ -752,6 +765,8 @@ describe("useChatController queued task actions", () => {
     h.store.enqueuePendingSendRestore.mockClear();
     h.store.pendingSendRestores = {};
     h.queryClient.getQueryData.mockReset();
+    h.queryClient.ensureQueryData.mockReset();
+    h.listRuntimes.mockReset();
     h.queryClient.setQueryData.mockReset();
     h.queryClient.invalidateQueries.mockReset();
     h.queryClient.cancelQueries.mockReset();
@@ -1003,7 +1018,37 @@ describe("useChatController queued task actions", () => {
     );
   });
 
-  it("prioritizes send-now before stopping the active task", async () => {
+  it("reserves an early click on the server immediately, pinned to the displayed head", async () => {
+    const result = setup("sA", [sA], [agentA], { ...pending, status: "queued", steer_turn_id: "" });
+    expect(result.current.pendingTask?.status).toBe("waiting_remote_turn");
+    vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "selected", steer_status: "submitted" });
+    await act(() => result.current.handleSendQueuedTaskNow("selected"));
+    expect(api.prioritizeQueuedChatTask).toHaveBeenCalledExactlyOnceWith("sA", "selected", pending.task_id);
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
+  });
+
+  it("pins a native click to the displayed turn", async () => {
+    const result = setup("sA", [sA], [agentA], { ...pending, steer_turn_id: "turn_current" });
+    vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "queued", steer_status: "submitted" });
+    await act(() => result.current.handleSendQueuedTaskNow("queued"));
+    expect(api.prioritizeQueuedChatTask).toHaveBeenCalledWith("sA", "queued", pending.task_id, "turn_current");
+  });
+
+  it.each([
+    { steer_turn_id: "", active_task_id: "visible-head" },
+    { steer_turn_id: "turn_current", active_task_id: "visible-head" },
+    { steer_turn_id: null, active_task_id: "different-head" },
+  ])("refuses an unsafe legacy cancellation without runtime metadata %j", async ({ steer_turn_id, active_task_id }) => {
+    vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "selected", active_task_id });
+    const result = setup("sA", [sA], [{ ...agentA, runtime_id: "" }], { ...pending, steer_turn_id });
+    await act(() => result.current.handleSendQueuedTaskNow("selected"));
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
+    expect(h.queryClient.setQueryData).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it.each([agentA.runtime_id, ""])("prioritizes before cancel on the legacy path with runtime ID %j", async (runtime_id) => {
+    h.queryClient.ensureQueryData.mockResolvedValue([{ id: agentA.runtime_id, provider: "codex" }]);
     vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({
       task_id: "task-queued",
       active_task_id: "task-active",
@@ -1011,7 +1056,7 @@ describe("useChatController queued task actions", () => {
     vi.mocked(api.cancelTaskById).mockResolvedValue({
       id: "task-active",
     } as Awaited<ReturnType<typeof api.cancelTaskById>>);
-    const result = setup("sA", [sA], [agentA], {
+    const result = setup("sA", [sA], [{ ...agentA, runtime_id }], {
       task_id: "task-active",
       status: "running",
       queued_tasks: [
@@ -1023,37 +1068,139 @@ describe("useChatController queued task actions", () => {
       await result.current.handleSendQueuedTaskNow("task-queued");
     });
 
-    expect(api.prioritizeQueuedChatTask).toHaveBeenCalledWith("sA", "task-queued");
+    expect(api.prioritizeQueuedChatTask).toHaveBeenCalledWith("sA", "task-queued", "task-active");
+    expect(h.queryClient.ensureQueryData).toHaveBeenCalledTimes(runtime_id ? 1 : 0);
     expect(api.cancelTaskById).toHaveBeenCalledWith("task-active", { workspace: { workspaceId: "ws-1" } });
     expect(
       vi.mocked(api.prioritizeQueuedChatTask).mock.invocationCallOrder[0],
     ).toBeLessThan(vi.mocked(api.cancelTaskById).mock.invocationCallOrder[0]!);
   });
 
-  it("restores the pending snapshot when send-now loses a queued race", async () => {
-    const pending: ChatPendingTask = {
-      task_id: "task-active",
-      status: "running",
-      queued_tasks: [
-        { task_id: "task-first", status: "queued", created_at: "2026-07-01T00:00:01Z" },
-        { task_id: "task-stale", status: "queued", created_at: "2026-07-01T00:00:02Z" },
-      ],
-    };
-    h.queryClient.getQueryData.mockReturnValue(pending);
-    vi.mocked(api.prioritizeQueuedChatTask).mockRejectedValue(
-      new Error("task is no longer queued"),
-    );
-    const result = setup("sA", [sA], [agentA], pending);
+  const pending: ChatPendingTask = {
+    task_id: "visible-head",
+    status: "running",
+    queued_tasks: [
+      { task_id: "first", status: "queued", created_at: "1", content: "Leave this queued" },
+      { task_id: "selected", status: "queued", created_at: "2", message_id: "original", content: "Keep my text" },
+    ],
+  };
 
-    await act(async () => {
-      await result.current.handleSendQueuedTaskNow("task-stale");
-    });
+  it.each(["submitted", "accepted", "applied", "rejected", "unknown"] as const)(
+    "keeps the original user message and active run for a native %s receipt",
+    async (steer_status) => {
+      const qc = new QueryClient();
+      const flat = chatKeys.messages("sA");
+      const paged = chatKeys.messagesPage("sA");
+      const key = chatKeys.pendingTask("sA");
+      const original: ChatMessage = {
+        id: "original", chat_session_id: "sA", task_id: "original-task", role: "user",
+        content: "Keep my text", created_at: "2",
+        attachments: [{
+          id: "att-1", workspace_id: "ws-1", issue_id: null, comment_id: null,
+          chat_session_id: "sA", chat_message_id: "original", uploader_type: "member", uploader_id: "user-1",
+          filename: "notes.txt", content_type: "text/plain", size_bytes: 24, created_at: "2",
+          url: "/uploads/notes.txt", download_url: "/uploads/notes.txt", markdown_url: "/uploads/notes.txt",
+        }],
+      };
+      qc.setQueryData(flat, [original]);
+      qc.setQueryData(paged, { pages: [{ messages: [original], limit: 50, has_more: false }], pageParams: [null] });
+      qc.setQueryData(key, { ...pending, task_id: "newer-cached-head" });
+      h.queryClient.getQueryData.mockImplementation(qc.getQueryData.bind(qc));
+      h.queryClient.setQueryData.mockImplementation(qc.setQueryData.bind(qc));
+      vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({
+        task_id: "selected", active_task_id: "must-never-cancel", steer_status,
+      });
+      const result = setup("sA", [sA], [agentA], pending);
+      await act(() => result.current.handleSendQueuedTaskNow("selected"));
 
-    expect(h.queryClient.setQueryData).toHaveBeenLastCalledWith(
-      expect.anything(),
-      pending,
-    );
+      expect(api.prioritizeQueuedChatTask).toHaveBeenCalledExactlyOnceWith("sA", "selected", "visible-head");
+      expect(api.cancelTaskById).not.toHaveBeenCalled();
+      expect(api.sendChatMessage).not.toHaveBeenCalled();
+      expect(h.queryClient.ensureQueryData).not.toHaveBeenCalled();
+      expect(h.removeFromCaches).not.toHaveBeenCalled();
+      expect(h.store.enqueuePendingSendRestore).not.toHaveBeenCalled();
+      expect(qc.getQueryData(flat)).toEqual([{ ...original, steer_status }]);
+      expect(qc.getQueryData(paged)).toMatchObject({ pages: [{ messages: [{ ...original, steer_status }] }] });
+      expect(qc.getQueryData(key)).toEqual({ ...pending, task_id: "newer-cached-head", queued_tasks: [pending.queued_tasks![0]] });
+      for (const queryKey of [key, flat, paged]) {
+        expect(h.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey });
+      }
+    },
+  );
+
+  it.each([null, { ...pending, supports_queue: true }])(
+    "sends ordinary input through the message endpoint until the user explicitly steers", async (head) => {
+      const result = setup("sA", [sA], [agentA], head);
+      const commitInput = vi.fn();
+      vi.mocked(api.sendChatMessage).mockResolvedValue({
+        message_id: "original", task_id: "selected", created_at: "2", queued: !!head,
+      });
+      await act(() => result.current.handleSend("Keep my text", ["attachment"], commitInput));
+
+      expect(api.sendChatMessage).toHaveBeenCalledWith("sA", "Keep my text", ["attachment"], { workspace: { workspaceId: "ws-1" }, queue: undefined });
+      expect(commitInput).toHaveBeenCalledTimes(1);
+      expect(api.prioritizeQueuedChatTask).not.toHaveBeenCalled();
+      expect(api.cancelTaskById).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["cached native", "cold native", "missing runtime", "lookup failed"])(
+    "protects the active run on a legacy response with %s", async (scenario) => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      h.queryClient.ensureQueryData.mockImplementation(qc.ensureQueryData.bind(qc));
+      const runtimes = [{ id: agentA.runtime_id, provider: "agents_api" }];
+      if (scenario === "cached native") qc.setQueryData([...runtimeListOptions("ws-1").queryKey], runtimes);
+      if (scenario === "lookup failed") h.listRuntimes.mockRejectedValue(new Error("offline"));
+      else h.listRuntimes.mockResolvedValue(scenario === "missing runtime" ? [] : runtimes);
+      vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "selected", active_task_id: "visible-head" });
+
+      const result = setup("sA", [sA], [agentA], pending);
+      await act(() => result.current.handleSendQueuedTaskNow("selected"));
+
+      expect(h.listRuntimes).toHaveBeenCalledTimes(scenario === "cached native" ? 0 : 1);
+      expect(api.cancelTaskById).not.toHaveBeenCalled();
+      expect(h.queryClient.setQueryData).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalled();
+    },
+  );
+
+  it("still stops the visible running task when the user explicitly presses Stop", async () => {
+    const taskId = "11111111-1111-4111-8111-111111111111";
+    vi.mocked(api.cancelTaskById).mockResolvedValue({ id: taskId } as Awaited<ReturnType<typeof api.cancelTaskById>>);
+    const result = setup("sA", [sA], [agentA], { ...pending, task_id: taskId });
+    act(() => result.current.handleStop());
+
+    await waitFor(() => expect(api.cancelTaskById).toHaveBeenCalledExactlyOnceWith(taskId, { workspace: { workspaceId: "ws-1" } }));
+    expect(api.prioritizeQueuedChatTask).not.toHaveBeenCalled();
   });
+
+  it("never acts on a prioritize response for another queued message", async () => {
+    vi.mocked(api.prioritizeQueuedChatTask).mockResolvedValue({ task_id: "other", active_task_id: "visible-head" });
+    const result = setup("sA", [sA], [agentA], pending);
+    await act(() => result.current.handleSendQueuedTaskNow("selected"));
+    expect(api.cancelTaskById).not.toHaveBeenCalled();
+    expect(h.queryClient.setQueryData).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it.each([new Error("response lost"), new ApiError("stale target", 409, "Conflict")])(
+    "preserves the queue and reconciles history after %s", async (error) => {
+      vi.mocked(api.prioritizeQueuedChatTask).mockRejectedValue(error);
+      const result = setup("sA", [sA], [agentA], pending);
+      await act(() => result.current.handleSendQueuedTaskNow("selected"));
+
+      expect(api.prioritizeQueuedChatTask).toHaveBeenCalledExactlyOnceWith("sA", "selected", "visible-head");
+      expect(h.queryClient.setQueryData).not.toHaveBeenCalled();
+      expect(api.cancelTaskById).not.toHaveBeenCalled();
+      expect(api.sendChatMessage).not.toHaveBeenCalled();
+      expect(h.removeFromCaches).not.toHaveBeenCalled();
+      expect(h.store.enqueuePendingSendRestore).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalled();
+      for (const queryKey of [chatKeys.pendingTask("sA"), chatKeys.messages("sA"), chatKeys.messagesPage("sA")]) {
+        expect(h.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey });
+      }
+    },
+  );
 
   it("persists adjacent queue reorder and rolls back on conflict", async () => {
     const pending: ChatPendingTask = {

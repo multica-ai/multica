@@ -62,9 +62,9 @@ func seedQoderCleanupConnection(t *testing.T, baseURL string) {
 		"token_hash":   fmt.Sprintf("qoder-cleanup-%d", time.Now().UnixNano()),
 		"expires_at":   time.Now().Add(time.Hour),
 	})
-	raw, err := json.Marshal(qoderSettings{
+	raw, err := qoderProvider.encodeSettings(managedCloudSettings{
 		Name: "cleanup test", BaseURL: baseURL, EnvironmentID: "env_test",
-		QoderToken: "qca-test-token", MulticaToken: "mdt_test-token",
+		Token: "qca-test-token", MulticaToken: "mdt_test-token",
 	})
 	if err != nil {
 		t.Fatalf("marshal settings: %v", err)

@@ -8,8 +8,8 @@ import { UI_SPRING_GENTLE } from "@multica/ui/lib/motion";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { ActorAvatar } from "../../common/actor-avatar";
-import { formatTokens } from "../../runtimes/utils";
-import { useT } from "../../i18n";
+import { formatCreditMicros, formatTokens } from "../../runtimes/utils";
+import { useLocale, useT } from "../../i18n";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import {
   DELETED_AGENTS_ROW_ID,
@@ -28,13 +28,14 @@ import { TruncatedTooltip } from "@multica/ui/components/common/truncated-toolti
 // Which metric ranks the leaderboard. Drives row order, progress bar
 // width, and which column header is emphasised — keeping the three in
 // lockstep so the user always sees what the ranking actually measures.
-type LeaderboardSort = "tokens" | "cost" | "time" | "tasks";
+type LeaderboardSort = "credits" | "tokens" | "cost" | "time" | "tasks";
 export type LeaderboardGroupBy = "agent" | "squad";
 
 const SORT_METRIC: Record<
   LeaderboardSort,
-  (r: { tokens: number; cost: number; seconds: number; taskCount: number }) => number
+  (r: { creditMicros?: number; tokens: number; cost: number; seconds: number; taskCount: number }) => number
 > = {
+  credits: (r) => r.creditMicros ?? -1,
   tokens: (r) => r.tokens,
   cost: (r) => r.cost,
   time: (r) => r.seconds,
@@ -62,6 +63,8 @@ type LeaderboardSquad = {
 
 export function Leaderboard({
   rows,
+  showCredits = false,
+  defaultMetric = "tokens",
   agents,
   deletedAgentCount,
   lessThanMinuteLabel,
@@ -72,6 +75,8 @@ export function Leaderboard({
   selectedSquad = null,
 }: {
   rows: AgentDashboardRow[];
+  showCredits?: boolean;
+  defaultMetric?: "tokens" | "credits";
   agents: { id: string; name: string }[];
   deletedAgentCount: number;
   lessThanMinuteLabel: string;
@@ -86,7 +91,12 @@ export function Leaderboard({
   const { t } = useT("usage");
   const { t: tSquads } = useT("squads");
   const reduceMotion = useReducedMotion();
-  const [sortBy, setSortBy] = useState<LeaderboardSort>("tokens");
+  const [selectedSort, setSortBy] = useState<LeaderboardSort | null>(null);
+  const sortBy = selectedSort === "credits" && !showCredits ? "tokens" : selectedSort ?? defaultMetric;
+  const locale = useLocale();
+  const gridStyle = showCredits
+    ? { ...LEADERBOARD_GRID_STYLE, gridTemplateColumns: LEADERBOARD_GRID_STYLE.gridTemplateColumns + " minmax(6rem, auto)" }
+    : LEADERBOARD_GRID_STYLE;
   const [showAll, setShowAll] = useState(false);
   const [expandedSquads, setExpandedSquads] = useState<Record<string, boolean>>({});
 
@@ -97,11 +107,12 @@ export function Leaderboard({
   const sortOptions = useMemo(
     () => [
       { value: "tokens" as const, label: t(($) => $.leaderboard.header_tokens) },
+      ...(showCredits ? [{ value: "credits" as const, label: t(($) => $.credit.label) }] : []),
       { value: "cost" as const, label: t(($) => $.leaderboard.header_cost) },
       { value: "time" as const, label: t(($) => $.leaderboard.header_time) },
       { value: "tasks" as const, label: t(($) => $.leaderboard.header_tasks) },
     ],
-    [t],
+    [showCredits, t],
   );
 
   const groupOptions = useMemo(
@@ -185,8 +196,8 @@ export function Leaderboard({
     const agent = agents.find((a) => a.id === row.agentId);
     const value = SORT_METRIC[sortBy](row);
     const denom = opts?.parentMaxValue ?? maxValue;
-    const pct = denom > 0 ? Math.min(100, (value / denom) * 100) : 0;
-    const usageUnavailable = !row.hasUsageTotals;
+    const pct = denom > 0 ? Math.max(0, Math.min(100, (value / denom) * 100)) : 0;
+    const usageUnavailable = !row.hasUsageTotals || (showCredits && row.tokens === 0 && row.cost === 0);
     const usageIncomplete = row.unreportedTaskCount > 0;
     const usageTotalsPending = row.hasReportedUsage && !row.hasUsageTotals;
     const tokenText = usageUnavailable
@@ -207,7 +218,7 @@ export function Leaderboard({
         layout={reduceMotion ? false : "position"}
         transition={reduceMotion ? { duration: 0 } : { layout: UI_SPRING_GENTLE }}
         className={`${LEADERBOARD_GRID} px-4 ${opts?.indented ? "bg-muted/25 py-1.5" : "py-2"}`}
-        style={LEADERBOARD_GRID_STYLE}
+        style={gridStyle}
       >
         <div
           className={`flex min-w-0 items-center gap-2 ${opts?.indented ? "pl-7" : ""}`}
@@ -298,6 +309,7 @@ export function Leaderboard({
         >
           {isDeletedBucket ? "—" : row.taskCount}
         </div>
+        {showCredits && <span className={colClass("credits")}>{formatCreditMicros(row.creditMicros, locale)}</span>}
       </motion.li>
     );
   };
@@ -382,7 +394,7 @@ export function Leaderboard({
           <div>
             <div
               className={`${LEADERBOARD_GRID} border-b px-4 py-2 text-caption font-medium text-muted-foreground`}
-              style={LEADERBOARD_GRID_STYLE}
+              style={gridStyle}
             >
               <span>
                 {effectiveGroupBy === "squad"
@@ -402,6 +414,7 @@ export function Leaderboard({
               <span className={colClass("tasks")}>
                 {t(($) => $.leaderboard.header_tasks)}
               </span>
+              {showCredits && <span className={colClass("credits")}>{t(($) => $.credit.label)}</span>}
             </div>
             <ul aria-label={t(($) => $.leaderboard.title)} className="divide-y">
               {effectiveGroupBy === "agent"
@@ -417,8 +430,8 @@ export function Leaderboard({
                       ? t(($) => $.leaderboard.deleted_squads)
                       : squad?.name ?? row.squadId;
                     const value = SORT_METRIC[sortBy](row);
-                    const pct = maxValue > 0 ? (value / maxValue) * 100 : 0;
-                    const usageUnavailable = !row.hasUsageTotals;
+                    const pct = maxValue > 0 ? (Math.max(0, value) / maxValue) * 100 : 0;
+                    const usageUnavailable = !row.hasUsageTotals || (showCredits && row.tokens === 0 && row.cost === 0);
                     const usageIncomplete = row.unreportedTaskCount > 0;
                     const usageTotalsPending =
                       row.hasReportedUsage && !row.hasUsageTotals;
@@ -456,7 +469,7 @@ export function Leaderboard({
                       >
                         <div
                           className={`${LEADERBOARD_GRID} px-4 py-2 transition-colors duration-150 ease-ui-out motion-reduce:transition-none ${expanded ? "bg-muted/40" : ""}`}
-                          style={LEADERBOARD_GRID_STYLE}
+                          style={gridStyle}
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             {canExpand ? (
@@ -536,6 +549,7 @@ export function Leaderboard({
                           >
                             {row.taskCount}
                           </div>
+                          {showCredits && <span className={colClass("credits")}>{formatCreditMicros(row.creditMicros, locale)}</span>}
                         </div>
                         {canExpand ? (
                           <PanelDisclosure open={expanded}>

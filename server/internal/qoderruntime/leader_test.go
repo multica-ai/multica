@@ -3,6 +3,7 @@ package qoderruntime
 import (
 	"context"
 	"errors"
+	"github.com/multica-ai/multica/server/internal/managedbridge"
 	"io"
 	"net/http"
 	"strings"
@@ -511,7 +512,7 @@ func TestBlankLeaderOutcomePreservesDelegation(t *testing.T) {
 		"OUTCOME:\n\nAction required: check the logs.\nno_action",
 		"**OUTCOME:**\r\n \t\r\nFailed build: please investigate.",
 	} {
-		outcome, reason, comment := parseLeaderOutput(output)
+		outcome, reason, comment := managedbridge.ParseLeaderOutput(output)
 		if outcome != "action" || reason != "" || comment != output {
 			t.Errorf("parseLeaderOutput(%q) = (%q, %q, %q), want action with the entire comment", output, outcome, reason, comment)
 		}

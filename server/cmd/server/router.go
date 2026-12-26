@@ -608,7 +608,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
 		h.GithubStarRelayStore = handler.NewRedisGithubStarRelayStore(rdb)
 		h.LivenessStore = handler.NewRedisLivenessStore(rdb)
-		h.QoderRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.WebhookRateLimit{Limit: 6, Window: time.Minute})
+		h.ManagedCloudRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.WebhookRateLimit{Limit: 6, Window: time.Minute})
 		h.WebhookDispatchScheduler = handler.NewRedisWebhookDispatchScheduler(rdb, handler.DefaultWebhookDispatchSchedule())
 		h.WebhookIPRateLimiter = handler.NewRedisWebhookIPRateLimiter(rdb, handler.DefaultWebhookIPRateLimit())
 		h.WebhookAbsoluteIPRateLimiter = handler.NewRedisWebhookAbsoluteIPRateLimiter(rdb, handler.DefaultWebhookAbsoluteIPRateLimit())
@@ -2169,7 +2169,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// disconnect are admin-gated in the group below.
 					r.Get("/vcs/connections", h.ListVCSConnections)
 					r.Get("/qoder", h.GetQoderConnection)
+					r.Get("/agents-api", h.GetAgentsAPIConnection)
 					r.Get("/qoder/agents", h.ListQoderAgents)
+					r.Get("/agents-api/agents", h.ListAgentsAPIAgents)
+					r.Get("/agents-api/environments", h.ListAgentsAPIEnvironments)
 					// Custom runtime profiles — listing/reading is member-visible
 					// (the Runtime page renders for everyone; create/edit/delete
 					// are admin-gated below).
@@ -2274,11 +2277,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// VCS connect / disconnect / webhook regeneration (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
 					r.Put("/qoder", h.SaveQoderConnection)
+					r.Put("/agents-api", h.SaveAgentsAPIConnection)
 					r.Post("/qoder/check", h.CheckQoderConnection)
+					r.Post("/agents-api/check", h.CheckAgentsAPIConnection)
 					r.Post("/qoder/environments", h.ListQoderEnvironments)
+
 					r.Post("/qoder/stop", h.StopQoderConnection)
+					r.Post("/agents-api/stop", h.StopAgentsAPIConnection)
 					r.Post("/qoder/resume", h.ResumeQoderConnection)
+					r.Post("/agents-api/resume", h.ResumeAgentsAPIConnection)
 					r.Delete("/qoder", h.DisconnectQoderConnection)
+					r.Delete("/agents-api", h.DisconnectAgentsAPIConnection)
 					r.Post("/vcs/connections/{connectionId}/rotate-webhook", h.RotateVCSConnectionWebhook)
 					r.Delete("/vcs/connections/{connectionId}", h.DeleteVCSConnection)
 				})
@@ -2635,6 +2644,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Task messages (user-facing, not daemon auth)
 			r.Get("/api/tasks/{taskId}/messages", h.ListTaskMessagesByUser)
+			r.With(handler.RequireHumanActor).Get("/api/tasks/{taskId}/tool-approvals", h.TaskToolApprovals)
+			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/tool-approvals", h.TaskToolApprovals)
 			r.With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/messages", h.PurgeTaskTranscript)
 			r.Get("/api/tasks/{taskId}/context-receipt", h.GetTaskContextReceipt)
 			r.Get("/api/tasks/{taskId}/usage", h.GetTaskUsageByUser)
@@ -2968,6 +2979,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/import", h.ImportSkill)
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetSkill)
+					r.Get("/download", h.DownloadTaskSkill)
 					r.Put("/", h.UpdateSkill)
 					r.Delete("/", h.DeleteSkill)
 					r.Post("/refresh", h.RefreshSkill)

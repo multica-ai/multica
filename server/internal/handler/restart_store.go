@@ -27,7 +27,7 @@ const (
 var errRestartConflict = errors.New("restart target or operation changed, refresh the machine")
 
 func restartMachineKey(workspace, owner, daemon string) string {
-	if workspace == "" || owner == "" || daemon == "" || isQoderManagedDaemonID(daemon) {
+	if workspace == "" || owner == "" || daemon == "" || managedDaemonProvider(daemon) != "" {
 		return ""
 	}
 	return fmt.Sprintf("mul:restart:{%x}", sha256.Sum256([]byte(workspace+":"+owner+":"+daemon)))

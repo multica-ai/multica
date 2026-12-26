@@ -212,7 +212,7 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	merged, audit := mergeAgentEnv(existing, req.CustomEnv)
-	if len(merged) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{customEnv: len(merged)}) {
+	if len(merged) > 0 && h.rejectManagedCloudOverrides(w, r, agent, managedCloudOverrides{customEnv: len(merged)}) {
 		return
 	}
 

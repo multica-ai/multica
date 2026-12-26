@@ -124,6 +124,8 @@ Les messages en file apparaissent directement à la fin de la conversation et su
 
 Cette fonction concerne les conversations Chat directes sur les clients web, de bureau et mobile à jour. Sur mobile, les messages en file apparaissent à la fin de la conversation ; supprimez-les ou modifiez-les depuis le web ou le bureau. Les anciens clients et les conversations Slack et Lark conservent leur file habituelle.
 
+Si la remise d’un message à ContextDB Agents API reste incertaine, rouvrez la discussion pour vérifier l’accusé de réception avant de renvoyer le message.
+
 ## Recevoir un suivi plus tard [#follow-up-later]
 
 Demandez à l'agent de revenir avec un résultat, par exemple « Préviens-moi quand cette tâche est prête à être revue » ou « Rappelle-le-moi dans deux heures ». Il peut créer un réveil qui lance une nouvelle exécution dans cette conversation lorsqu'une tâche atteint un statut, que des sous-tâches se terminent, qu'une PR GitHub est fusionnée ou fermée, que ses vérifications se terminent, qu'une exécution se termine ou qu'un membre commente une tâche. Il peut aussi revenir à une heure précise ou vérifier périodiquement.

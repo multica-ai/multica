@@ -428,6 +428,14 @@ Editing a profile only affects runs claimed afterwards.
 - **Retire one machine.** Stop the daemon on the retired machine. Once the instance is offline and has no active user agents or unfinished runs, a workspace owner or admin can run `multica runtime delete <runtime-id>` to remove that instance immediately; `--cascade` is not available for it. The profile and its other instances stay available. Unfinished Agent Builder conversations on that instance are kept, and their creators choose another runtime before continuing. A returning daemon can register again. An offline instance is eligible for automatic cleanup after 7 days, once it has no active agents or unfinished runs. If a legacy profile still keeps a copy on its creator’s machine, that copy cannot be retired this way: edit the profile and select the machine that should keep it.
 - **Retire the profile.** Deleting a profile removes its runtimes on every registered machine and deletes unfinished Agent Builder conversations on those runtimes. First move active agents to runtimes outside the profile, or archive agents that can be retired. If you cannot manage a blocking agent, ask its owner to move or archive it. Ask the creators of unfinished conversations to switch to a runtime outside the profile before you delete it.
 
+## ContextDB Agents API cloud runtime
+
+An owner or admin can open **Runtimes → Add → Cloud services → ContextDB Agents API**. For the public gateway, use `https://context-database.aliyuncs.com/` and a ContextDB API key. For a native deployment, enter its public HTTPS URL ending in `/api/v1/cloud` and its personal access token. Self-hosted Multica servers need a stable `MULTICA_VCS_SECRET_KEY` to encrypt credentials.
+
+Connect the workspace, then add an agent and choose the remote agent and environment. Configure models and tools in ContextDB. A self-hosted worker needs the repository checked out in its working directory. Multica sends repository references but does not clone the repository. Passing the Multica task token to the session is off by default.
+
+Assign an issue or start a chat. You can approve tool calls, steer an active reply, or stop it. Usage shows confirmed credits separately from custom model tokens. Pausing the connection keeps its settings. Disconnecting removes the credential and unbinds agents while retaining their history.
+
 ## Qoder Cloud Agents remote runtime
 
 Qoder Cloud Agents runs assigned issues through remote sessions. The Multica server supervises a bridge that uses the existing daemon task protocol; no user-operated local daemon is needed for this runtime.

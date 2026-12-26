@@ -413,6 +413,7 @@ type AgentTaskResponse struct {
 	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
 	ReassignedToAgentID      string                 `json:"reassigned_to_agent_id,omitempty"`
 	CancelledBy              *TaskCancellationActor `json:"cancelled_by,omitempty"`
+	AgentsAPIStop            protocol.AgentsAPIStop `json:"agents_api_stop,omitempty"`
 
 	ID                   string                 `json:"id"`
 	AgentID              string                 `json:"agent_id"`
@@ -901,7 +902,7 @@ type CoalescedCommentData struct {
 // "the provider said nothing".
 //
 // CreditsMicros is the provider's charge in millionths of its own credit unit,
-// nil for token-metered providers. It is never converted to USD.
+// nil for token-metered models. Credit receipts are never converted to USD.
 type TaskUsageData struct {
 	Provider         string `json:"provider,omitempty"`
 	Model            string `json:"model"`
@@ -987,6 +988,8 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	if t.Result != nil {
 		json.Unmarshal(t.Result, &result)
 	}
+	resultFields, _ := result.(map[string]any)
+	stopState, _ := resultFields["agents_api_stop"].(string)
 	failureReason := ""
 	if t.FailureReason.Valid {
 		failureReason = t.FailureReason.String
@@ -1027,7 +1030,8 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 			}
 			return ""
 		}(),
-		CancelledBy: taskCancellationActorToResponse(t),
+		CancelledBy:   taskCancellationActorToResponse(t),
+		AgentsAPIStop: protocol.AgentsAPIStop(stopState),
 
 		ID:                     uuidToString(t.ID),
 		AgentID:                uuidToString(t.AgentID),
@@ -1720,14 +1724,14 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, maskedCustomArgsError)
 		return
 	}
-	if runtime.Provider == "qoder_cloud" {
+	if isManagedCloudProvider(runtime.Provider) {
 		raw, _ := json.Marshal(req.RuntimeConfig)
-		if err := validateQoderAgentConfig(raw); err != nil {
+		if err := validateManagedCloudAgentConfig(runtime.Provider, raw); err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
-		overrides := qoderOverrides{skills: len(req.SkillIDs), customEnv: len(req.CustomEnv), customArgs: len(req.CustomArgs), mcpConfig: req.McpConfig, model: req.Model, thinkingLevel: req.ThinkingLevel, serviceTier: req.ServiceTier}
-		if err := overrides.validate(); err != nil {
+		overrides := managedCloudOverrides{skills: len(req.SkillIDs), customEnv: len(req.CustomEnv), customArgs: len(req.CustomArgs), mcpConfig: req.McpConfig, model: req.Model, thinkingLevel: req.ThinkingLevel, serviceTier: req.ServiceTier}
+		if err := overrides.validate(runtime.Provider); err != nil {
 			writeError(w, 400, err.Error())
 			return
 		}
@@ -2328,8 +2332,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		// PATCHes the same payload back round-trips "***" into the database
 		// and silently destroys the real secret (issue #3260).
 		preserveMaskedGatewayToken(req.RuntimeConfig, existing.RuntimeConfig)
-		rc, _ := json.Marshal(req.RuntimeConfig)
-		params.RuntimeConfig = rc
 	}
 	if req.CustomArgs != nil {
 		// A caller that was shown masked args and echoes them back keeps the
@@ -2406,7 +2408,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		targetProvider = runtime.Provider
 	}
 	// Validate the settings the agent will have after this update, not only the
-	// fields in the request: a Qoder agent must never be left with settings the
+	// fields in the request: a managed agent must never be left with settings its
 	// bridge refuses at run time.
 	runtimeChange := req.RuntimeConfig != nil || req.RuntimeID != nil
 	if runtimeChange || req.CustomArgs != nil || req.McpConfig != nil || req.Model != nil || req.ThinkingLevel != nil || req.ServiceTier != nil {
@@ -2436,18 +2438,18 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if provider == "qoder_cloud" {
+		if isManagedCloudProvider(provider) {
 			if runtimeChange {
 				raw := existing.RuntimeConfig
 				if req.RuntimeConfig != nil {
 					raw, _ = json.Marshal(req.RuntimeConfig)
 				}
-				if err := validateQoderAgentConfig(raw); err != nil {
+				if err := validateManagedCloudAgentConfig(provider, raw); err != nil {
 					writeError(w, 400, err.Error())
 					return
 				}
 			}
-			overrides, err := h.storedQoderOverrides(existing)
+			overrides, err := h.storedManagedCloudOverrides(existing)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to read agent settings")
 				return
@@ -2475,11 +2477,14 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			if req.ServiceTier != nil {
 				overrides.serviceTier = *req.ServiceTier
 			}
-			if err := overrides.validate(); err != nil {
+			if err := overrides.validate(provider); err != nil {
 				writeError(w, 400, err.Error())
 				return
 			}
 		}
+	}
+	if req.RuntimeConfig != nil {
+		params.RuntimeConfig, _ = json.Marshal(req.RuntimeConfig)
 	}
 	// Invocation permission (MUL-3963). OWNER-ONLY write: access is the one
 	// agent property a workspace admin may NOT change (only the owner decides

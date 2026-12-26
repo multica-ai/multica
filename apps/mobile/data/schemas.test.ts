@@ -31,6 +31,12 @@ describe("project creator compatibility", () => {
 });
 
 describe("TaskMessageListSchema", () => {
+  it("retains thinking from saved Agents API previews", () => {
+    expect(TaskMessageListSchema.parse([
+      { type: "agent.thinking", content: "Considering the result" },
+    ])).toMatchObject([{ type: "thinking", content: "Considering the result" }]);
+  });
+
   it("keeps an incomplete row renderable with safe defaults", () => {
     const parsed = TaskMessageListSchema.parse([
       {

@@ -171,6 +171,7 @@ export interface CommentTriggerOutcome {
   target_id: string;
   status: CommentTriggerStatus | string;
   reason_code: string;
+  task_id?: string;
 }
 
 export type CommentTriggerSource =

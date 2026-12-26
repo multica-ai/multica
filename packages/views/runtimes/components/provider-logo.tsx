@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Monitor } from "@multica/ui/icons";
+import contextdbLogo from "./contextdb-logo.svg";
 import codeartsLogo from "./codearts-logo.svg";
 import qwenLogo from "./qwen-logo.svg";
 import reasonixLogo from "./reasonix-logo.svg";
@@ -429,6 +430,14 @@ export function ProviderLogo({
   className?: string;
 }) {
   switch (provider) {
+    case "agents_api":
+      return (
+        <img
+          src={staticAssetSrc(contextdbLogo)}
+          alt=""
+          className={`${className} rounded-sm dark:bg-white`}
+        />
+      );
     case "claude":
       return <ClaudeLogo className={className} />;
     case "codebuddy":

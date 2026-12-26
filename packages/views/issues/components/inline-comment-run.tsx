@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useTraceIssueLabels } from "../../common/task-transcript/use-trace-issue-labels";
+import { TaskToolApprovals } from "../../common/task-transcript/task-tool-approvals";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useTaskMessages } from "@multica/core/chat/queries";
 import { useCancelIssueRun, useRetryIssueRun } from "@multica/core/issues/mutations";
@@ -23,7 +24,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/
 import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
-import { buildTimeline } from "../../common/task-transcript/build-timeline";
+import { buildTimeline, type TimelineItem } from "../../common/task-transcript/build-timeline";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
@@ -34,6 +35,7 @@ import { ReadonlyContent } from "../../editor";
 import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
+import { useRetryChoice } from "./retry-run-button";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
@@ -46,6 +48,11 @@ import { useRunAnimationVisibility, useRunDisclosureMotion } from "./use-run-com
 function thinkingPreview(content: string | undefined, formatText: (text: string) => string): string {
   // Redact the complete content before clipping so a split credential cannot leak.
   return traceEventSummary({ type: "thinking", content: redactSecrets(formatText(content ?? "")) });
+}
+
+function errorPreview(item: TimelineItem, label: string, formatText: (text: string) => string): string {
+  const reason = traceEventSummary({ ...item, content: redactSecrets(formatText(item.content ?? "")) });
+  return reason ? `${label} #${item.seq} · ${reason}` : `${label} #${item.seq}`;
 }
 
 export function useInlineCommentRunState() {
@@ -104,15 +111,19 @@ function ReplyRunPendingCall({ task }: { task: AgentTask }) {
     return () => clearInterval(timer);
   }, [waiting]);
   const startedAt = pending?.startedAt ? Date.parse(pending.startedAt) : Number.NaN;
-  if (!pending || !Number.isFinite(startedAt) || now - startedAt < REPLY_PENDING_CALL_NOTICE_MS) return null;
+  const approvals = <TaskToolApprovals taskId={task.id} messages={data ?? []} />;
+  if (!pending || !Number.isFinite(startedAt) || now - startedAt < REPLY_PENDING_CALL_NOTICE_MS) return approvals;
   const step = redactSecrets(traceToolArgSummary(pending.call?.input, { formatText }) || pending.tool);
   const text = t(($) => $.inline_run.reply_pending_call, { step });
-  return <div className="flex min-h-7 min-w-0 items-center gap-2 py-1 text-label text-muted-foreground" data-reply-pending-call={task.id}>
-    <Spinner aria-hidden className="size-3.5 text-info [animation-duration:900ms] motion-reduce:animate-none" />
-    <span role="status" className="min-w-0 flex-1 truncate" title={text}>{text}</span>
-    <span className="shrink-0 whitespace-nowrap tabular-nums">{formatDuration(pending.startedAt!, now)}</span>
-    <RunStopControl task={task} />
-  </div>;
+  return <>
+    {approvals}
+    <div className="flex min-h-7 min-w-0 items-center gap-2 py-1 text-label text-muted-foreground" data-reply-pending-call={task.id}>
+      <Spinner aria-hidden className="size-3.5 text-info [animation-duration:900ms] motion-reduce:animate-none" />
+      <span role="status" className="min-w-0 flex-1 truncate" title={text}>{text}</span>
+      <span className="shrink-0 whitespace-nowrap tabular-nums">{formatDuration(pending.startedAt!, now)}</span>
+      <RunStopControl task={task} />
+    </div>
+  </>;
 }
 
 /** The call a live run is blocked on: the latest one still without a result. */
@@ -125,12 +136,15 @@ function RunStopControl({ task }: { task: AgentTask }) {
   const { t } = useT("issues");
   const [confirmStop, setConfirmStop] = useState(false);
   const cancel = useCancelIssueRun(task.issue_id);
-  const stopping = cancel.isPending || cancel.isSuccess;
+  const stopState = task.agents_api_stop;
+  const statusLabel = useStatusLabel(task.status, stopState);
+  const stopping = cancel.isPending || cancel.isSuccess || stopState === "stopping";
   return <>
     <IconButton size="icon-sm" variant="ghost" className="text-muted-foreground"
-      label={stopping ? t(($) => $.inline_run.stopping) : t(($) => $.inline_run.stop)} disabled={stopping}
+      label={stopState ? statusLabel : stopping ? t(($) => $.inline_run.stopping) : t(($) => $.inline_run.stop)}
+      disabled={stopping || stopState === "unconfirmed"}
       onClick={() => setConfirmStop(true)}>
-      {stopping ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="size-3.5" />}
+      {stopping && stopState !== "unconfirmed" ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Square className="size-3.5" />}
     </IconButton>
     <TerminateTaskConfirmDialog open={confirmStop} onOpenChange={setConfirmStop}
       showRunningNote={task.status !== "queued"}
@@ -222,12 +236,12 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const locale = useLocale();
   const timeAgo = useTimeAgo();
   const name = getActorName("agent", task.agent_id);
-  const status = useStatusLabel(task.status);
+  const status = useStatusLabel(task.status, task.agents_api_stop);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
   // One label says how the run ended (MUL-7692). The raw error stays
   // reachable: on hover, or in view when someone has to fix a setting.
-  const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
+  const statusText = (ended && !task.agents_api_stop ? runOutcomeLabel(task, tAgents) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
   const needsAction = failureNeedsAction(task);
   // Without a reply, how the run ended is the block's content, not metadata.
@@ -240,6 +254,10 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const [visibleCount, setVisibleCount] = useState(12);
   const animationVisibility = useRunAnimationVisibility<HTMLDivElement>();
   const retry = useRetryIssueRun(task.issue_id);
+  const choice = useRetryChoice((fresh) => retry.mutate(fresh ? { taskId: task.id, fresh } : task.id, {
+    onError: (error) => toast.error(dispatchReasonCode(error) === "invocation_not_allowed"
+      ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed)),
+  }), task.error);
   const regionId = useId();
   // Keep one disclosure button mounted across queued, live, and historical states.
   // Historical, collapsed runs still don't fetch transcripts.
@@ -271,11 +289,12 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
     ? redactSecrets(traceToolArgSummary(current.call?.input, { formatText }) || current.tool)
     : current?.kind === "text" ? redactSecrets(formatText(current.item.content ?? ""))
     : current?.kind === "thinking" ? thinkingPreview(current.item.content, formatText) || t(($) => $.inline_run.thinking)
-    : current?.kind === "error" ? t(($) => $.inline_run.error)
+    : current?.kind === "error" ? errorPreview(current.item, t(($) => $.inline_run.error), formatText)
     : t(($) => $.inline_run.waiting_response);
   const wsId = useWorkspaceId();
   const queuedSummary = useQueuedWaitSummary(wsId, task, name);
-  const summary = task.status === "queued" ? queuedSummary
+  const summary = task.agents_api_stop && active ? status
+    : task.status === "queued" ? queuedSummary
     : task.status === "dispatched" ? t(($) => $.inline_run.starting)
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
     : activitySummary;
@@ -415,15 +434,15 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
         {task.status === "queued" && <SwitchQueuedAgentPicker task={task} issueId={task.issue_id} variant="button" compactOnNarrow={showIdentity} />}
         {hasTranscript && fullLogButton}
         {stopButton}
+        {choice.dialog}
         {(!hasReply || replacesFailureNotice) && ended && <Button
           size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
-          onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
-            dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
-          ) })}>
+          onClick={choice.show}>
           <RotateCcw /><span className={cn(showIdentity && "@max-[32rem]/run:sr-only")}>{t(($) => $.execution_log.retry_task_tooltip)}</span>
         </Button>}
       </div>
       <div className={cn(showIdentity && "pl-8")}>
+        {task.status === "running" && <TaskToolApprovals taskId={task.id} messages={data ?? []} />}
         {replyTo}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
@@ -558,7 +577,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
     : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
     : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
-    : t(($) => $.inline_run.error);
+    : errorPreview(row.item, t(($) => $.inline_run.error), formatText);
   const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;
   return <details className="min-w-0 text-caption" onToggle={onToggle}>
     <TruncatedTooltip content={tooltip}>

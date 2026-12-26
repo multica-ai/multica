@@ -7,7 +7,7 @@ import { InlineChatQueue } from "./chat-inline-queue";
 
 const TEST_RESOURCES = { en: { chat: enChat } };
 
-function renderQueue(headStatus = "running", sendNowDisabled = false) {
+function renderQueue(headStatus = "running", sendNowDisabled = false, firstContent = "First follow-up", nativeSteer = false) {
   const callbacks = {
     onSendNow: vi.fn<(taskId: string) => Promise<void>>().mockResolvedValue(),
     onEdit: vi.fn<(taskId: string) => Promise<void>>().mockResolvedValue(),
@@ -19,12 +19,13 @@ function renderQueue(headStatus = "running", sendNowDisabled = false) {
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <InlineChatQueue
           headStatus={headStatus}
+          nativeSteer={nativeSteer}
           sendNowDisabled={sendNowDisabled}
           tasks={[
             {
               task_id: "task-2",
               status: "queued",
-              content: "First follow-up",
+              content: firstContent,
               created_at: "2026-07-01T00:01:00Z",
             },
             {
@@ -54,6 +55,28 @@ describe("InlineChatQueue", () => {
     expect(screen.getAllByRole("button", { name: "Remove queued message" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
     expect(container.querySelectorAll('[data-slot="chat-queue-bubble"]')).toHaveLength(2);
+  });
+
+  it.each([
+    ["!file[report\\[1\\].pdf](/uploads/report.pdf)", "report[1].pdf"],
+    ["![scan.png](/uploads/scan.png)\n!file[notes.txt](/uploads/notes.txt)", "scan.png notes.txt"],
+    ["![](/uploads/scan.png)", enChat.queue.attachment],
+    ["See !file[notes.txt](/uploads/notes.txt)", "See notes.txt"],
+  ])("previews queued attachment content %s", async (content, preview) => {
+    renderQueue("running", false, content);
+    await waitFor(() => expect(screen.getByText(preview)).toBeVisible());
+    expect(screen.getAllByRole("button", { name: enChat.queue.steer })[0]).toBeEnabled();
+  });
+
+  it("accepts one click while the native turn is starting and displays the wait", async () => {
+    const { onSendNow } = renderQueue("waiting_remote_turn", false, undefined, true);
+    let finish!: () => void;
+    onSendNow.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getAllByRole("button", { name: enChat.queue.native_steer })[0]!);
+    expect(screen.getByRole("button", { name: enChat.queue.waiting_to_steer })).toBeDisabled();
+    expect(onSendNow).toHaveBeenCalledExactlyOnceWith("task-2");
+    finish();
+    await waitFor(() => expect(screen.queryByText(enChat.queue.waiting_to_steer)).not.toBeInTheDocument());
   });
 
   it("runs steer, edit, remove, and clear actions against the selected queue state", async () => {

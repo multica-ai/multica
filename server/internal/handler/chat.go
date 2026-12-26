@@ -1351,6 +1351,10 @@ func (h *Handler) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 	messages = visibleChatMessages(messages)
 
 	resp := h.buildChatMessageResponses(r.Context(), workspaceID, messages)
+	if err := h.chatSteerStatuses(r.Context(), session, resp); err != nil {
+		writeError(w, 500, "could not load chat steer receipts")
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1407,6 +1411,10 @@ func (h *Handler) ListChatMessagesPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := h.buildChatMessageResponses(r.Context(), workspaceID, messages)
+	if err := h.chatSteerStatuses(r.Context(), session, resp); err != nil {
+		writeError(w, 500, "could not load chat steer receipts")
+		return
+	}
 	writeJSON(w, http.StatusOK, ChatMessagesPageResponse{
 		Messages:   resp,
 		Limit:      limit,
@@ -1433,6 +1441,7 @@ type PendingChatTaskResponse struct {
 	// as today's bare "Waiting for local directory".
 	WaitReason    string                   `json:"wait_reason,omitempty"`
 	SupportsQueue bool                     `json:"supports_queue"`
+	SteerTurnID   *string                  `json:"steer_turn_id,omitempty"`
 	CanSupplement bool                     `json:"can_supplement"`
 	QueuedTasks   []QueuedChatTaskResponse `json:"queued_tasks,omitempty"`
 }
@@ -1466,6 +1475,7 @@ type QueuedChatTaskResponse struct {
 type PrioritizeQueuedChatTaskResponse struct {
 	TaskID       string `json:"task_id"`
 	ActiveTaskID string `json:"active_task_id,omitempty"`
+	SteerStatus  string `json:"steer_status,omitempty"`
 }
 
 type ReorderQueuedChatTasksRequest struct {
@@ -1868,7 +1878,13 @@ func (h *Handler) GetPendingChatTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	turn, err := h.pendingChatSteerTurn(r.Context(), session, head.ID, head.Status)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read chat runtime")
+		return
+	}
 	writeJSON(w, http.StatusOK, PendingChatTaskResponse{
+		SteerTurnID:   turn,
 		TaskID:        uuidToString(head.ID),
 		Status:        head.Status,
 		CreatedAt:     timestampToString(head.CreatedAt),
@@ -1945,9 +1961,8 @@ func (h *Handler) queuedChatResponses(ctx context.Context, session db.ChatSessio
 	return queued
 }
 
-// PrioritizeQueuedChatTask moves one queued follow-up ahead of its FIFO peers.
-// The client then cancels the current task through the existing cancellation
-// endpoint, preserving that path's transcript and draft-restore semantics.
+// PrioritizeQueuedChatTask steers the active Agents API turn in place. Other
+// runtimes prioritize the follow-up and return the task eligible for replacement.
 func (h *Handler) PrioritizeQueuedChatTask(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -1975,9 +1990,21 @@ func (h *Handler) PrioritizeQueuedChatTask(w http.ResponseWriter, r *http.Reques
 	// ClaimTask takes this same row lock before selecting work. Holding it here
 	// makes "prioritize + report the active task" one server-authoritative
 	// decision instead of two client requests racing the daemon.
-	if _, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID); err != nil {
+	agent, err := qtx.GetAgentForClaimUpdate(r.Context(), session.AgentID)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to lock chat agent")
 		return
+	}
+	if agent.RuntimeID.Valid {
+		runtime, err := qtx.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{ID: agent.RuntimeID, WorkspaceID: session.WorkspaceID})
+		if err != nil {
+			writeError(w, http.StatusConflict, "chat runtime is unavailable")
+			return
+		}
+		if runtime.Provider == "agents_api" {
+			h.steerQueuedChat(w, r, tx, session, agent, taskID, userID)
+			return
+		}
 	}
 	prioritized, err := qtx.PrioritizeQueuedChatTask(
 		r.Context(),
@@ -2680,6 +2707,7 @@ type ChatMessageResponse struct {
 	TaskID        *string `json:"task_id"`
 	InputTaskID   *string `json:"input_task_id,omitempty"`
 	CreatedAt     string  `json:"created_at"`
+	SteerStatus   string  `json:"steer_status,omitempty"`
 	// FailureReason flags an assistant row synthesized by FailTask's chat
 	// fallback. Front-end uses it to switch to the destructive bubble.
 	FailureReason *string `json:"failure_reason"`

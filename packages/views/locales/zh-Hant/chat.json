@@ -57,11 +57,16 @@
   },
   "queue": {
     "title_other": "{{count}} 條排隊訊息",
+    "attachment": "附件",
     "clear": "全部清空",
     "steer": "立即傳送（停止目前回覆）",
     "steer_unavailable": "目前回覆開始後可立即傳送",
     "steer_no_permission": "你已沒有執行該 AI 代理的權限",
     "steer_unavailable_toast": "暫時無法立即傳送，正在重新整理佇列。",
+    "native_steer": "引導",
+    "waiting_to_steer": "等待引導…",
+    "steer_unconfirmed": "無法確認引導結果。請重新整理對話後再決定是否重送。",
+    "steer_still_queued": "目前輪次暫時無法引導，訊息已保留在佇列中。",
     "edit": "編輯排隊訊息",
     "remove": "移除排隊訊息",
     "more": "更多佇列操作",
@@ -81,6 +86,14 @@
     "cancel_edit": "取消"
   },
   "message_list": {
+    "steer_receipt": {
+      "waiting": "正在等候原任務開始執行。",
+      "submitted": "已提交，正在等候 ContextDB Agents API 確認。",
+      "accepted": "已接收，正在等候 AI 代理使用這則訊息。",
+      "applied": "這則訊息已用於目前的執行。",
+      "rejected": "引導未獲接受，原訊息已保留。請查看目前的回覆，再決定是否傳送後續訊息。",
+      "unknown": "無法確認是否送達。請重新整理對話後再決定是否重送。"
+    },
     "jump_to_latest": "跳到最新",
     "new_reply": "新回覆",
     "show_details": "檢視詳情",
@@ -321,6 +334,7 @@
       "queued": "排隊中",
       "waiting_local_directory": "等待本地目錄釋放",
       "waiting_local_directory_reason": "等待 {{reason}}",
+      "waiting_remote_turn": "等待 ContextDB Agents API 開始執行",
       "starting_up": "啟動中",
       "thinking": "思考中",
       "typing": "輸入中"

@@ -13,6 +13,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("uses the task endpoint for explicit fresh retries and preserves ordinary issue retries", async () => {
+  const request = vi.fn().mockImplementation(() => Response.json({ id: "new" }));
+  vi.stubGlobal("fetch", request);
+  const client = new ApiClient("https://api.example.test");
+  await client.rerunIssue("issue", "source", true);
+  await client.rerunIssue("issue", "source");
+  expect(request.mock.calls.map(([url, init]) => [url, init.method, JSON.parse(init.body)])).toEqual([
+    ["https://api.example.test/api/tasks/source/rerun", "POST", { fresh: true }],
+    ["https://api.example.test/api/issues/issue/rerun", "POST", { task_id: "source" }],
+  ]);
+});
+
 it("only opts out of MCP client options when requested", async () => {
   const fetchMock = vi.fn(async (_url: string) =>
     Response.json({ logs: [], clients: [], has_more: false }),
@@ -2443,6 +2455,23 @@ describe("ApiClient", () => {
     });
   });
 
+  it.each(["visible-head", undefined])("posts prioritize with optional visible head %s", async (head) => {
+    const receipt = { task_id: "queued-1", steer_status: "accepted" };
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(receipt));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.prioritizeQueuedChatTask("session-1", "queued-1", head)).resolves.toEqual(receipt);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://api.example.test/api/chat/sessions/session-1/queued-tasks/queued-1/prioritize",
+      expect.objectContaining({
+        method: "POST",
+        body: head ? JSON.stringify({ expected_active_task_id: head }) : undefined,
+      }),
+    );
+  });
+
   it("clears a chat queue with one session-scoped request", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -4021,6 +4050,31 @@ describe("workspace guest lists", () => {
     const init = fetchMock.mock.calls[0]?.[1] as { headers: Record<string, string> };
     expect(init.headers["X-Client-Capabilities"]).toBe(WORKSPACE_GUESTS_CAPABILITY);
   });
+});
+
+it("keeps managed provider endpoints and credential payloads independent", async () => {
+  const send = vi.fn().mockImplementation(async () => Response.json({ available: true, items: [] }));
+  vi.stubGlobal("fetch", send);
+  const client = new ApiClient("https://api.example.test");
+  const common = { name: "runtime", environmentId: "env", baseUrl: "https://provider.test",
+    maxConcurrency: 3, runTimeoutMinutes: 60 };
+  const signal = new AbortController().signal;
+  await client.listQoderEnvironments("ws", "qca-test", common.baseUrl, signal);
+  await client.listAgentsApiEnvironments("ws");
+  await client.saveQoderConnection("ws", { ...common, qoderToken: "qca-test", githubTokens: { repo: "test" } });
+  await client.saveAgentsApiConnection("ws", { ...common, token: "api-test", passTokenViaEnvironment: true });
+  const requests = send.mock.calls.map(([url, init]) => ({
+    path: new URL(url).pathname, method: init.method ?? "GET", body: init.body ? JSON.parse(init.body) : undefined,
+  }));
+  expect(requests.slice(0, 2)).toEqual([
+    { path: "/api/workspaces/ws/qoder/environments", method: "POST", body: { base_url: common.baseUrl, qoder_token: "qca-test" } },
+    { path: "/api/workspaces/ws/agents-api/environments", method: "GET", body: undefined },
+  ]);
+  const fields = { name: common.name, base_url: common.baseUrl, max_concurrency: 3, run_timeout_minutes: 60 };
+  expect(requests.slice(2)).toEqual([
+    { path: "/api/workspaces/ws/qoder", method: "PUT", body: { ...fields, environment_id: "env", qoder_token: "qca-test", github_tokens: { repo: "test" } } },
+    { path: "/api/workspaces/ws/agents-api", method: "PUT", body: { ...fields, token: "api-test", pass_token_via_environment: true } },
+  ]);
 });
 
 describe("agent list", () => {

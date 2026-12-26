@@ -177,7 +177,8 @@
     "rename_required": "El nombre es obligatorio",
     "description_placeholder": "¿Qué hace este agente?",
     "cancel": "Cancelar",
-    "qoder_execution_note": "El modelo, las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents."
+    "qoder_execution_note": "El modelo, las herramientas y las skills se configuran en el agente desde Qoder Cloud Agents.",
+    "agents_api_execution_note": "Configura el modelo y las herramientas remotas del agente vinculado en ContextDB Agents API. Para los workers autoalojados, vincula las skills del espacio de trabajo en Multica."
   },
   "overview": {
     "attention_queued_one": "{{count}} ejecución está en cola mientras el runtime no está disponible.",
@@ -385,7 +386,7 @@
       "no_match": "Nada coincide con \"{{query}}\"",
       "hosted_by": "Por {{vendor}}",
       "coming_soon": "Próximamente",
-      "qoder_status": {
+      "managed_status": {
         "not_configured": "Sin conectar",
         "starting": "Iniciando",
         "ready": "Conectado",

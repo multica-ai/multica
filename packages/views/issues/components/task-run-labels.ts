@@ -87,8 +87,11 @@ export function plainTriggerSummary(raw: string, imageLabel: string): string {
     .trim();
 }
 
-export function useStatusLabel(status: AgentTask["status"]): string {
+export function useStatusLabel(status: AgentTask["status"], stop?: AgentTask["agents_api_stop"]): string {
   const { t } = useT("issues");
+  if (stop === "stopping") return t(($) => $.execution_log.status_stopping);
+  if (stop === "unconfirmed") return t(($) => $.execution_log.status_stop_unconfirmed);
+  if (stop === "confirmed") return t(($) => $.execution_log.status_stopped);
   switch (status) {
     case "queued": return t(($) => $.execution_log.status_queued);
     case "dispatched": return t(($) => $.execution_log.status_dispatched);

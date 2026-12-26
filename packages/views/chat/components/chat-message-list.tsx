@@ -110,6 +110,7 @@ import {
   useWakeupsBySourceTask,
   wakeupReportState,
 } from "./chat-wakeups";
+import { TaskToolApprovals } from "../../common/task-transcript/task-tool-approvals";
 import { ChatThinkingStream } from "./chat-thinking-stream";
 import { ChatQuoteContext, QuotedMessageLine, QuoteReplyButton } from "./chat-quote";
 import { CollapsibleSlot } from "./collapsible-slot";
@@ -1218,6 +1219,7 @@ function UserMessageBubble({
   const isLong =
     remainingContent.length > USER_FOLD_CHAR_THRESHOLD ||
     remainingContent.split("\n").length > USER_FOLD_LINE_THRESHOLD;
+  const status = message.steer_status;
   const isSteered = isSteeredMessageId(message.id) || isSteeredMessageId(sentRowId(message.id));
   const timeLabel = formatMessageTime(message.created_at, locale);
 
@@ -1282,7 +1284,12 @@ function UserMessageBubble({
 
   return (
     <div className="group/user-msg flex flex-col items-end gap-1">
-      {isSteered && (
+      {status && (
+        <p role="status" className="text-caption text-muted-foreground">
+          {t(($) => $.message_list.steer_receipt[status])}
+        </p>
+      )}
+      {isSteered && !status && (
         <div
           data-slot="steer-intent-marker"
           data-steer-state={isSteerPending ? "pending" : "delivered"}
@@ -1602,6 +1609,7 @@ function AssistantMessage({
           sourceId={sourceId}
         />
       )}
+      {isPending && taskId && <TaskToolApprovals taskId={taskId} messages={taskMessages ?? []} />}
       {isNoResponse ? (
         <NoResponseNotice />
       ) : message && timeline.length === 0 ? (

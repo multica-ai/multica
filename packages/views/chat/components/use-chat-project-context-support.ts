@@ -8,8 +8,8 @@ import {
 } from "@multica/core/runtimes";
 
 /**
- * Whether the active agent's daemon is new enough to inject a chat session's
- * project description into the run brief. `null` means "cannot tell" (no
+ * Whether the active agent's runtime includes the chat session's project
+ * description in the run brief. `null` means "cannot tell" (no
  * agent, no bound runtime, or the runtime row not in cache yet) and must NOT
  * warn: this is a soft gate, and a spurious warning is worse than a
  * description an old daemon drops.
@@ -25,5 +25,6 @@ export function useChatProjectContextSupport(
   if (!agent?.runtime_id) return null;
   const runtime = runtimes.find((r) => r.id === agent.runtime_id);
   if (!runtime) return null;
+  if (runtime.provider === "agents_api") return true;
   return chatProjectContextSupported(readRuntimeCliVersion(runtime.metadata));
 }

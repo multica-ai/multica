@@ -1236,6 +1236,7 @@ WHERE rt.workspace_id = sqlc.arg('workspace_id')
 -- terminal task outlives a deleted runtime) so the daemon route can enforce
 -- runtime ownership without a second round trip (MUL-8154).
 SELECT atq.status, a.workspace_id, atq.runtime_id,
+       COALESCE(atq.result->>'agents_api_stop', '')::text AS agents_api_stop,
        rt.workspace_id AS runtime_workspace_id,
        rt.daemon_id AS runtime_daemon_id,
        rt.owner_id AS runtime_owner_id
@@ -1735,6 +1736,7 @@ SET status = 'completed', completed_at = now(), result = $2,
     retired_session_id = COALESCE(sqlc.narg('retired_session_id'), retired_session_id),
     prepare_lease_expires_at = NULL
 WHERE id = $1 AND status = 'running'
+  AND COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING *;
 
 -- name: GetLastTaskSession :one
@@ -1916,6 +1918,7 @@ SET status = 'failed',
     retired_session_id = COALESCE(sqlc.narg('retired_session_id'), retired_session_id),
     prepare_lease_expires_at = NULL
 WHERE id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING *;
 
 -- name: UpdateAgentTaskSession :exec
@@ -1932,6 +1935,7 @@ RETURNING *;
 -- the mid-flight pin is for; the `session_id IS NULL` guard is what keeps this
 -- from being an overwrite, and completed/failed rows stay untouchable so a
 -- straggler goroutine can never contradict a terminal report.
+-- An Agents API stop can still establish its session pin, but cannot replace it.
 UPDATE agent_task_queue
 SET session_id = COALESCE(sqlc.narg('session_id'), session_id),
     work_dir  = COALESCE(sqlc.narg('work_dir'), work_dir)
@@ -1939,6 +1943,11 @@ WHERE id = $1
   AND (
     status IN ('dispatched', 'running')
     OR (status = 'cancelled' AND session_id IS NULL)
+  )
+  AND (
+    COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
+    OR session_id IS NULL
+    OR session_id = COALESCE(sqlc.narg('session_id')::text, session_id)
   );
 
 -- name: RecoverOrphanedTasksForRuntime :many
@@ -1956,6 +1965,7 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING *;
 
 -- name: FailStaleTasks :many
@@ -2006,7 +2016,8 @@ UPDATE agent_task_queue
 SET status = 'failed', completed_at = now(), error = 'task timed out',
     failure_reason = 'timeout',
     prepare_lease_expires_at = NULL
-WHERE (
+WHERE COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
+  AND ((
     status = 'dispatched'
     AND dispatched_at < now() - make_interval(secs => @dispatch_timeout_secs::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
@@ -2028,7 +2039,7 @@ WHERE (
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
     ), false)
-  )
+  ))
 RETURNING *;
 
 -- name: ExpireStaleQueuedTasks :many
@@ -2223,6 +2234,7 @@ SET status = 'cancelled',
     END
 WHERE task.id = $1
   AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+  AND COALESCE(task.result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING task.*;
 
 -- name: SetAgentTaskBranchName :exec
@@ -3612,7 +3624,7 @@ WHERE NOT sqlc.arg(active_only)::boolean
 ORDER BY atq.created_at DESC, atq.id;
 
 -- name: ListIssueTimelineTasks :many
--- The timeline only displays result.comment. Leave provider output and
+-- The timeline only needs the inline comment and remote stop state. Leave provider output and
 -- handoff notes in the database until the caller opens full run history.
 -- UNION deduplicates IDs, so even a corrupt parent cycle terminates.
 -- Constrain every recursive step to the authorized root's workspace.
@@ -3626,9 +3638,10 @@ WITH RECURSIVE subtree(id) AS (
 )
 SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        atq.dispatched_at, atq.started_at, atq.completed_at,
-       CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
-            THEN jsonb_build_object('comment', atq.result->'comment')
-       END::jsonb AS result,
+       jsonb_strip_nulls(jsonb_build_object(
+           'comment', CASE WHEN jsonb_typeof(atq.result->'comment') = 'string' THEN atq.result->'comment' END,
+           'agents_api_stop', atq.result->'agents_api_stop'
+       ))::jsonb AS result,
        atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,

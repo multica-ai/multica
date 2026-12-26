@@ -1,5 +1,7 @@
 "use client";
 
+import type { DashboardUsageDaily } from "@multica/core/types";
+import { CreditChart } from "../../runtimes/components/charts/credit-chart";
 import { useState } from "react";
 import { BarChart3 } from "@multica/ui/icons";
 import {
@@ -26,7 +28,7 @@ import {
 import { Segmented, type Dim } from "./dashboard-shared";
 import { DimSegmented } from "./dim-segmented";
 
-type UsageMetric = "tokens" | "cost" | "time" | "tasks";
+type UsageMetric = "credits" | "tokens" | "cost" | "time" | "tasks";
 
 /**
  * Spend over time: one x-axis, four metrics behind a toggle so the reader can
@@ -39,6 +41,8 @@ type UsageMetric = "tokens" | "cost" | "time" | "tasks";
  */
 export function UsageTrendCard({
   allowedDims,
+  creditRows,
+  defaultMetric = "tokens",
   dailyCost,
   dailyTokens,
   dailyTime,
@@ -50,6 +54,8 @@ export function UsageTrendCard({
   lessThanMinuteLabel,
 }: {
   allowedDims: readonly Dim[];
+  defaultMetric?: "tokens" | "credits";
+  creditRows?: DashboardUsageDaily[];
   dailyCost: ReturnType<typeof aggregateDailyCost>;
   dailyTokens: ReturnType<typeof aggregateDailyTokens>;
   dailyTime: ReturnType<typeof aggregateDailyTime>;
@@ -61,7 +67,8 @@ export function UsageTrendCard({
   lessThanMinuteLabel: string;
 }) {
   const { t } = useT("usage");
-  const [metric, setMetric] = useState<UsageMetric>("tokens");
+  const [chosenMetric, setMetric] = useState<UsageMetric | null>(null);
+  const metric = chosenMetric === "credits" && !creditRows ? "tokens" : chosenMetric ?? defaultMetric;
   const [dim, setDim] = useState<Dim>("daily");
   // Derived, never reset: when the range narrows to 1d the card simply draws
   // the one dimension that range allows, and a later widening restores the
@@ -94,7 +101,7 @@ export function UsageTrendCard({
           ? totalSeconds === 0
           : totalTasks === 0;
 
-  const title = weekly
+  const title = metric === "credits" ? t(($) => weekly ? $.credit.trend_title_weekly : $.credit.trend_title_daily) : weekly
     ? metric === "cost"
       ? t(($) => $.weekly.title_cost)
       : metric === "tokens"
@@ -121,6 +128,7 @@ export function UsageTrendCard({
             onChange={setMetric}
             options={[
               { label: t(($) => $.daily.metric_tokens), value: "tokens" as const },
+              ...(creditRows ? [{ label: t(($) => $.credit.label), value: "credits" as const }] : []),
               { label: t(($) => $.daily.metric_cost), value: "cost" as const },
               { label: t(($) => $.daily.metric_time), value: "time" as const },
               { label: t(($) => $.daily.metric_tasks), value: "tasks" as const },
@@ -130,7 +138,9 @@ export function UsageTrendCard({
         </div>
       </div>
       <div className="min-h-[240px]">
-        {isEmpty ? (
+        {metric === "credits" && creditRows ? (
+          <CreditChart rows={creditRows} weekly={weekly} />
+        ) : isEmpty ? (
           <div className="flex aspect-[3/1] flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 p-6 text-center">
             <BarChart3 className="h-5 w-5 text-faint-foreground" />
             <p className="text-caption text-muted-foreground">

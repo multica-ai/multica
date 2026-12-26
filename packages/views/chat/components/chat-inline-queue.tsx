@@ -13,9 +13,18 @@ import { useT } from "../../i18n";
 import { QuotedMessageLine } from "./chat-quote";
 import { sentRowId } from "./chat-view-memory";
 
+// The composer serializes uploads as !file[name](url) or ![name](url).
+function queuePreview(content: string | undefined, attachmentLabel: string) {
+  return content?.replace(
+    /!(?:file)?\[((?:\\.|[^\]\\\n])*)\]\([^\n)]+\)/g,
+    (_, label: string) => label.replace(/\\([[\]\\()])/g, "$1").trim() || attachmentLabel,
+  ).trim();
+}
+
 export interface InlineChatQueueProps {
   tasks: ChatQueuedTask[];
   wakeups?: ChatWakeup[];
+  nativeSteer?: boolean;
   headStatus: string | undefined;
   editingTaskId?: string | null;
   restoring?: boolean;
@@ -44,6 +53,7 @@ export function InlineChatQueue({
   tasks,
   wakeups,
   headStatus,
+  nativeSteer = false,
   editingTaskId = null,
   restoring = false,
   sendNowDisabled = false,
@@ -127,14 +137,14 @@ export function InlineChatQueue({
   const dispatchableHead =
     headStatus === "dispatched" ||
     headStatus === "running" ||
+    headStatus === "waiting_remote_turn" ||
     headStatus === "waiting_local_directory";
   const canSendNow = !sendNowDisabled && dispatchableHead;
-  const sendNowLabel = t(($) =>
-    canSendNow
-      ? $.queue.steer
-      : sendNowDisabled
-        ? $.queue.steer_no_permission
-        : $.queue.steer_unavailable,
+  const steerLabel = t(($) => nativeSteer ? $.queue.native_steer : $.queue.steer);
+  const sendNowLabel = canSendNow ? steerLabel : t(($) =>
+    sendNowDisabled
+      ? $.queue.steer_no_permission
+      : $.queue.steer_unavailable,
   );
 
   const queuedLabel = (task: ChatQueuedTask) => {
@@ -144,7 +154,7 @@ export function InlineChatQueue({
         ? t(($) => $.wakeup.queue_label, { title })
         : t(($) => $.wakeup.queue_fallback);
     }
-    return task.content?.trim() || t(($) => $.queue.fallback);
+    return queuePreview(task.content, t(($) => $.queue.attachment)) || t(($) => $.queue.fallback);
   };
 
   const run = async (key: string, action: () => Promise<void> | void) => {
@@ -188,6 +198,8 @@ export function InlineChatQueue({
           const isLegacyEditing = editingTaskId === task.task_id;
           const isEditing = isInlineEditing || isLegacyEditing;
           const sendNowKey = `send-now:${task.task_id}`;
+          const waiting = busyAction === sendNowKey && headStatus === "waiting_remote_turn";
+          const buttonLabel = waiting ? t(($) => $.queue.waiting_to_steer) : sendNowLabel;
           const moveUpKey = `move-up:${task.task_id}`;
           const moveDownKey = `move-down:${task.task_id}`;
           const editKey = `edit:${task.task_id}`;
@@ -353,11 +365,11 @@ export function InlineChatQueue({
                         </TooltipHint>
                       </>
                     )}
-                    <TooltipHint label={sendNowLabel} side="top">
+                    <TooltipHint label={buttonLabel} side="top">
                       <button
                         type="button"
                         disabled={actionsDisabled || !canSendNow}
-                        aria-label={sendNowLabel}
+                        aria-label={buttonLabel}
                         onClick={() => void run(sendNowKey, () => onSendNow(task.task_id))}
                         className="inline-flex h-5 items-center gap-1 rounded-xs px-1.5 text-micro text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                       >
@@ -366,7 +378,7 @@ export function InlineChatQueue({
                         ) : (
                           <CornerDownRight className="size-3" aria-hidden="true" />
                         )}
-                        <span>{t(($) => $.queue.send_now_short)}</span>
+                        <span>{waiting || nativeSteer ? buttonLabel : t(($) => $.queue.send_now_short)}</span>
                       </button>
                     </TooltipHint>
                     {!task.wakeup_id && (

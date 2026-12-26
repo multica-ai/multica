@@ -881,6 +881,7 @@ type CommentIdempotencyReceipt struct {
 	CommentID          pgtype.UUID        `json:"comment_id"`
 	RequestFingerprint []byte             `json:"request_fingerprint"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	TriggerOutcomes    []byte             `json:"trigger_outcomes"`
 }
 
 type CommentReaction struct {

@@ -117,6 +117,10 @@ var skillFilesDeleteCmd = &cobra.Command{
 func init() {
 	skillCmd.AddCommand(skillListCmd)
 	skillCmd.AddCommand(skillGetCmd)
+	skillCmd.AddCommand(skillDownloadCmd)
+	skillDownloadCmd.Flags().String("hash", "", "Expected workspace skill bundle hash (sha256:...)")
+	skillGetCmd.Flags().String("hash", "", "Expected bundle hash for task-scoped reads")
+	skillFilesListCmd.Flags().String("hash", "", "Expected bundle hash for task-scoped reads")
 	skillCmd.AddCommand(skillCreateCmd)
 	skillCmd.AddCommand(skillUpdateCmd)
 	skillCmd.AddCommand(skillDeleteCmd)
@@ -257,10 +261,16 @@ func skillFileSizeCell(m map[string]any) string {
 // every byte of content to render them was pure cost — and, past a few hundred
 // KB, the reason neither command completed.
 func skillIncludeQuery(cmd *cobra.Command) string {
-	if withContent, _ := cmd.Flags().GetBool("with-content"); withContent {
-		return "?include=content"
+	query := url.Values{}
+	if hash, _ := cmd.Flags().GetString("hash"); hash != "" {
+		query.Set("hash", hash)
 	}
-	return "?include=metadata"
+	if withContent, _ := cmd.Flags().GetBool("with-content"); withContent {
+		query.Set("include", "content")
+	} else {
+		query.Set("include", "metadata")
+	}
+	return "?" + query.Encode()
 }
 
 // resolveSkillContentFlag intentionally stays separate from resolveTextFlag.

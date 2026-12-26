@@ -180,6 +180,7 @@
     "section_profile": "Профиль",
     "section_execution": "Выполнение",
     "qoder_execution_note": "Модель, инструменты и навыки настраиваются у агента в Qoder Cloud Agents.",
+    "agents_api_execution_note": "Настройте модель и удалённые инструменты привязанного агента в ContextDB Agents API. Для воркеров на собственной инфраструктуре привяжите навыки рабочего пространства в Multica.",
     "section_access": "Доступ",
     "section_properties": "Свойства",
     "prop_runtime": "Среда выполнения",
@@ -442,7 +443,7 @@
       "no_match": "Ничего не найдено по запросу «{{query}}»",
       "hosted_by": "От {{vendor}}",
       "coming_soon": "Скоро",
-      "qoder_status": {
+      "managed_status": {
         "not_configured": "Не подключено",
         "starting": "Запускается",
         "ready": "Подключено",

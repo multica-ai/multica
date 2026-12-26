@@ -477,6 +477,7 @@ SET status = 'cancelled',
     END
 WHERE task.id = $1
   AND task.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+  AND COALESCE(task.result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at
 `
 
@@ -2465,6 +2466,7 @@ SET status = 'completed', completed_at = now(), result = $2,
     retired_session_id = COALESCE($8, retired_session_id),
     prepare_lease_expires_at = NULL
 WHERE id = $1 AND status = 'running'
+  AND COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -4352,6 +4354,7 @@ SET status = 'failed',
     retired_session_id = COALESCE($9, retired_session_id),
     prepare_lease_expires_at = NULL
 WHERE id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -4613,7 +4616,8 @@ UPDATE agent_task_queue
 SET status = 'failed', completed_at = now(), error = 'task timed out',
     failure_reason = 'timeout',
     prepare_lease_expires_at = NULL
-WHERE (
+WHERE COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
+  AND ((
     status = 'dispatched'
     AND dispatched_at < now() - make_interval(secs => $1::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
@@ -4635,7 +4639,7 @@ WHERE (
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
     ), false)
-  )
+  ))
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -5415,6 +5419,7 @@ func (q *Queries) GetAgentTaskInWorkspace(ctx context.Context, arg GetAgentTaskI
 
 const getAgentTaskStatus = `-- name: GetAgentTaskStatus :one
 SELECT atq.status, a.workspace_id, atq.runtime_id,
+       COALESCE(atq.result->>'agents_api_stop', '')::text AS agents_api_stop,
        rt.workspace_id AS runtime_workspace_id,
        rt.daemon_id AS runtime_daemon_id,
        rt.owner_id AS runtime_owner_id
@@ -5428,6 +5433,7 @@ type GetAgentTaskStatusRow struct {
 	Status             string      `json:"status"`
 	WorkspaceID        pgtype.UUID `json:"workspace_id"`
 	RuntimeID          pgtype.UUID `json:"runtime_id"`
+	AgentsApiStop      string      `json:"agents_api_stop"`
 	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
 	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
 	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
@@ -5446,6 +5452,7 @@ func (q *Queries) GetAgentTaskStatus(ctx context.Context, id pgtype.UUID) (GetAg
 		&i.Status,
 		&i.WorkspaceID,
 		&i.RuntimeID,
+		&i.AgentsApiStop,
 		&i.RuntimeWorkspaceID,
 		&i.RuntimeDaemonID,
 		&i.RuntimeOwnerID,
@@ -7293,9 +7300,10 @@ WITH RECURSIVE subtree(id) AS (
 )
 SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
        atq.dispatched_at, atq.started_at, atq.completed_at,
-       CASE WHEN jsonb_typeof(atq.result->'comment') = 'string'
-            THEN jsonb_build_object('comment', atq.result->'comment')
-       END::jsonb AS result,
+       jsonb_strip_nulls(jsonb_build_object(
+           'comment', CASE WHEN jsonb_typeof(atq.result->'comment') = 'string' THEN atq.result->'comment' END,
+           'agents_api_stop', atq.result->'agents_api_stop'
+       ))::jsonb AS result,
        atq.error, atq.created_at, atq.context, atq.runtime_id, atq.work_dir,
        atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
        atq.attempt, atq.max_attempts, atq.parent_task_id, atq.failure_reason,
@@ -7377,7 +7385,7 @@ type ListIssueTimelineTasksRow struct {
 	IssuePrefix          string             `json:"issue_prefix"`
 }
 
-// The timeline only displays result.comment. Leave provider output and
+// The timeline only needs the inline comment and remote stop state. Leave provider output and
 // handoff notes in the database until the caller opens full run history.
 // UNION deduplicates IDs, so even a corrupt parent cycle terminates.
 // Constrain every recursive step to the authorized root's workspace.
@@ -10829,6 +10837,7 @@ SET status = 'failed',
     wait_reason = NULL,
     prepare_lease_expires_at = NULL
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -12079,6 +12088,11 @@ WHERE id = $1
     status IN ('dispatched', 'running')
     OR (status = 'cancelled' AND session_id IS NULL)
   )
+  AND (
+    COALESCE(result->>'agents_api_stop', '') NOT IN ('stopping', 'unconfirmed')
+    OR session_id IS NULL
+    OR session_id = COALESCE($2::text, session_id)
+  )
 `
 
 type UpdateAgentTaskSessionParams struct {
@@ -12100,6 +12114,7 @@ type UpdateAgentTaskSessionParams struct {
 // the mid-flight pin is for; the `session_id IS NULL` guard is what keeps this
 // from being an overwrite, and completed/failed rows stay untouchable so a
 // straggler goroutine can never contradict a terminal report.
+// An Agents API stop can still establish its session pin, but cannot replace it.
 func (q *Queries) UpdateAgentTaskSession(ctx context.Context, arg UpdateAgentTaskSessionParams) error {
 	_, err := q.db.Exec(ctx, updateAgentTaskSession, arg.ID, arg.SessionID, arg.WorkDir)
 	return err

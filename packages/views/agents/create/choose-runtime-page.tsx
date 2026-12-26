@@ -1,5 +1,6 @@
 "use client";
 
+import { CONTEXTDB_AGENTS_API_NAME } from "@multica/core/runtimes";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Search } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,6 +9,8 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
+import type { ManagedCloudProvider } from "@multica/core/runtimes/managed-cloud";
+import { agentsApiOptions } from "@multica/core/runtimes/agents-api";
 import { qoderOptions } from "@multica/core/runtimes/qoder";
 import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
 import { memberListOptions } from "@multica/core/workspace/queries";
@@ -20,12 +23,13 @@ import { useBackOrReplace, useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { ConnectRemoteDialog } from "../../runtimes/components/connect-remote-dialog";
 import { RemoteRuntimeDialog } from "../../runtimes/components/remote-runtime-dialog";
+import { AGENTS_API_RUNTIME_LOCATOR } from "../../runtimes/components/agents-api-detail-page";
 import { QODER_RUNTIME_LOCATOR } from "../../runtimes/components/qoder-detail-page";
 import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { CreateFlowFooter } from "./create-agent-footer";
 import { AgentCreateShell } from "./create-shell";
 import { buildRuntimeChoiceGroups, type HarnessOption } from "./runtime-choice";
-import { RuntimeChoiceList, qoderChoiceState } from "./runtime-choice-list";
+import { RuntimeChoiceList, managedChoiceState } from "./runtime-choice-list";
 import {
   CREATE_PROJECT_RETURN_ORIGIN,
   createPathWithParams,
@@ -33,7 +37,7 @@ import {
 } from "./squad-param";
 import { UnfinishedDraftsBanner } from "./unfinished-drafts";
 
-type Selection = { kind: "runtime"; runtimeId: string } | { kind: "qoder" } | null;
+type Selection = { kind: "runtime"; runtimeId: string } | { kind: "qoder" } | { kind: "agents-api" } | null;
 
 /** How often a starting Qoder runtime is re-fetched while this screen shows it. */
 const QODER_REGISTER_POLL_MS = 3_000;
@@ -78,6 +82,7 @@ export function ChooseRuntimePage({
   );
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: qoderConnection, isLoading: qoderLoading } = useQuery(qoderOptions(wsId));
+  const { data: agentsAPI, isLoading: agentsAPILoading } = useQuery(agentsApiOptions(wsId));
   const { data: sessions = [], isLoading: draftsLoading } = useQuery(agentBuilderSessionListOptions(wsId));
 
   const groups = useMemo(() => {
@@ -99,14 +104,19 @@ export function ChooseRuntimePage({
   const qoder = qoderConnection ?? null;
   const qoderRuntime = groups.qoderRuntime;
   const qoderState = qoder
-    ? qoderChoiceState(qoder, qoderRuntime?.status === "online")
+    ? managedChoiceState(qoder, qoderRuntime?.status === "online")
+    : null;
+
+  const agentsAPIRuntime = groups.cloud.find((item) => item.runtime.provider === "agents_api")?.runtime;
+  const agentsAPIState = agentsAPI
+    ? managedChoiceState(agentsAPI, agentsAPIRuntime?.status === "online")
     : null;
 
   const [selection, setSelection] = useState<Selection>(null);
   const [query, setQuery] = useState("");
   const [showConnectRemote, setShowConnectRemote] = useState(false);
-  const [qoderDialogOpen, setQoderDialogOpen] = useState(false);
-  const [selectQoderWhenReady, setSelectQoderWhenReady] = useState(false);
+  const [connectProvider, setConnectProvider] = useState<ManagedCloudProvider | null>(null);
+  const [selectWhenReady, setSelectWhenReady] = useState<ManagedCloudProvider | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const options = useMemo(() => {
@@ -131,10 +141,11 @@ export function ChooseRuntimePage({
     seeded.current = true;
     if (!runtimeParam) return;
     if (qoderRuntime?.id === runtimeParam) setSelection({ kind: "qoder" });
+    else if (agentsAPIRuntime?.id === runtimeParam) setSelection({ kind: "agents-api" });
     else if (options.has(runtimeParam)) {
       setSelection({ kind: "runtime", runtimeId: runtimeParam });
     }
-  }, [runtimeParam, runtimesLoading, identityLoading, options, qoderRuntime]);
+  }, [runtimeParam, runtimesLoading, identityLoading, options, qoderRuntime, agentsAPIRuntime]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -151,22 +162,23 @@ export function ChooseRuntimePage({
   // A fresh connection registers its runtime asynchronously; keep the list
   // current while Qoder starts, and select it once it can take tasks.
   useEffect(() => {
-    if (qoderState !== "starting") return;
+    if (qoderState !== "starting" && agentsAPIState !== "starting") return;
     const timer = setInterval(() => {
       void qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) });
     }, QODER_REGISTER_POLL_MS);
     return () => clearInterval(timer);
-  }, [qoderState, qc, wsId]);
+  }, [qoderState, agentsAPIState, qc, wsId]);
 
   useEffect(() => {
-    if (!selectQoderWhenReady) return;
-    if (qoderState === "ready") {
-      setSelectQoderWhenReady(false);
-      setSelection({ kind: "qoder" });
-    } else if (qoderState === "error" || qoderState === "stopped") {
-      setSelectQoderWhenReady(false);
+    if (!selectWhenReady) return;
+    const state = selectWhenReady === "agents_api" ? agentsAPIState : qoderState;
+    if (state === "ready") {
+      setSelection(selectWhenReady === "agents_api" ? { kind: "agents-api" } : { kind: "qoder" });
+      setSelectWhenReady(null);
+    } else if (state === "error" || state === "stopped") {
+      setSelectWhenReady(null);
     }
-  }, [selectQoderWhenReady, qoderState]);
+  }, [selectWhenReady, qoderState, agentsAPIState]);
 
   const selected =
     selection?.kind === "runtime" ? options.get(selection.runtimeId) ?? null : null;
@@ -175,6 +187,8 @@ export function ChooseRuntimePage({
       ? qoderState === "ready"
         ? qoderRuntime?.id ?? null
         : null
+      : selection?.kind === "agents-api"
+        ? agentsAPIState === "ready" ? agentsAPIRuntime?.id ?? null : null
       : selected && selected.option.runtime.status === "online"
         ? selected.option.runtime.id
         : null;
@@ -210,6 +224,8 @@ export function ChooseRuntimePage({
   const summary =
     selection?.kind === "qoder"
       ? "Qoder Cloud Agents"
+      : selection?.kind === "agents-api"
+        ? CONTEXTDB_AGENTS_API_NAME
       : selected
         ? `${selected.option.label} · ${selected.where}`
         : null;
@@ -262,7 +278,7 @@ export function ChooseRuntimePage({
           ) : null}
 
           <div className="mt-5">
-            {runtimesLoading || draftsLoading || qoderLoading || identityLoading ? (
+            {runtimesLoading || draftsLoading || qoderLoading || agentsAPILoading || identityLoading ? (
               <div aria-busy="true" className="space-y-3">
                 <Skeleton className="h-5 w-24" />
                 <Skeleton className="h-20 w-full rounded-lg" />
@@ -275,7 +291,7 @@ export function ChooseRuntimePage({
                 localStarting={bootstrapping}
                 remotes={groups.remotes}
                 hiddenRemoteCount={groups.hiddenRemoteCount}
-                cloud={groups.cloud}
+                cloud={groups.cloud.filter((option) => !agentsAPI || option.runtime.provider !== "agents_api")}
                 qoder={qoder}
                 qoderState={qoderState}
                 qoderSelected={selection?.kind === "qoder"}
@@ -294,7 +310,13 @@ export function ChooseRuntimePage({
                 onSelectQoder={() =>
                   setSelection((current) => (current?.kind === "qoder" ? null : { kind: "qoder" }))
                 }
-                onConnectQoder={() => setQoderDialogOpen(true)}
+                onConnectQoder={() => setConnectProvider("qoder_cloud")}
+                agentsAPI={agentsAPI && agentsAPIState ? {
+                  connection: agentsAPI, state: agentsAPIState, selected: selection?.kind === "agents-api",
+                  onSelect: () => setSelection((current) => current?.kind === "agents-api" ? null : { kind: "agents-api" }),
+                  onConnect: () => setConnectProvider("agents_api"),
+                  onManage: () => navigation.push(paths.runtimeDetail(AGENTS_API_RUNTIME_LOCATOR)),
+                } : undefined}
                 onManageQoder={() =>
                   navigation.push(paths.runtimeDetail(QODER_RUNTIME_LOCATOR))
                 }
@@ -326,10 +348,11 @@ export function ChooseRuntimePage({
       {showConnectRemote ? (
         <ConnectRemoteDialog onClose={() => setShowConnectRemote(false)} />
       ) : null}
-      {qoderDialogOpen ? (
+      {connectProvider ? (
         <RemoteRuntimeDialog
-          onConnected={() => setSelectQoderWhenReady(true)}
-          onClose={() => setQoderDialogOpen(false)}
+          provider={connectProvider}
+          onConnected={() => setSelectWhenReady(connectProvider)}
+          onClose={() => setConnectProvider(null)}
         />
       ) : null}
     </AgentCreateShell>

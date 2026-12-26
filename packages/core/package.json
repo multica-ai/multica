@@ -231,6 +231,8 @@
     "./skills/mutations": "./skills/mutations.ts",
     "./skills/stores": "./skills/stores/index.ts",
     "./autopilots/stores": "./autopilots/stores/index.ts",
+    "./runtimes/agents-api": "./runtimes/agents-api.ts",
+    "./runtimes/managed-cloud": "./runtimes/managed-cloud.ts",
     "./runtimes/qoder": "./runtimes/qoder.ts",
     "./undo": "./undo/index.ts",
     "./docs": "./docs/index.ts",

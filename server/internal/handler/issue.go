@@ -33,7 +33,6 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
-	"github.com/multica-ai/multica/server/internal/qoderruntime"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
@@ -3304,7 +3303,7 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, payload)
 		return
 	}
-	if status, payload := h.checkQuickCreateQoderLimits(r.Context(), obsmetrics.RuntimeLookupSourceIssue, agent.RuntimeID, len(req.AttachmentIDs) > 0); status != 0 {
+	if status, payload := h.checkQuickCreateBridgeAttachments(r.Context(), obsmetrics.RuntimeLookupSourceIssue, agent.RuntimeID, len(req.AttachmentIDs) > 0); status != 0 {
 		writeJSON(w, status, payload)
 		return
 	}
@@ -3429,19 +3428,19 @@ func (h *Handler) checkQuickCreateDaemonVersion(ctx context.Context, source stri
 	return h.checkQuickCreateDaemonVersionAtLeast(ctx, source, runtimeID, agentpkg.MinQuickCreateCLIVersion)
 }
 
-// checkQuickCreateQoderLimits keeps attachment-backed quick-create blocked:
+// checkQuickCreateBridgeAttachments keeps attachment-backed quick-create blocked:
 // the bridge can run squad leaders, but cannot draft from these attachments.
-func (h *Handler) checkQuickCreateQoderLimits(ctx context.Context, source string, runtimeID pgtype.UUID, attachments bool) (int, map[string]any) {
+func (h *Handler) checkQuickCreateBridgeAttachments(ctx context.Context, source string, runtimeID pgtype.UUID, attachments bool) (int, map[string]any) {
 	if !attachments {
 		return 0, nil
 	}
 	rt, err := h.getAgentRuntime(ctx, source, runtimeID)
-	if err != nil || rt.Provider != qoderruntime.Provider {
+	if err != nil || !isManagedCloudProvider(rt.Provider) {
 		return 0, nil
 	}
 	return http.StatusUnprocessableEntity, map[string]any{
 		"code":   "agent_unavailable",
-		"reason": "Qoder Cloud Agents cannot read attachments; remove them or pick another agent",
+		"reason": managedCloudDisplayName(rt.Provider) + " cannot draft an issue from attachments; remove them or pick another agent",
 	}
 }
 
@@ -3455,8 +3454,8 @@ func (h *Handler) checkQuickCreateDaemonVersionAtLeast(ctx context.Context, sour
 			"reason": "agent's runtime is no longer registered",
 		}
 	}
-	// The Qoder bridge creates the issue itself instead of running the CLI.
-	if rt.Provider == qoderruntime.Provider {
+	// Managed bridges create the issue themselves instead of running the CLI.
+	if isManagedCloudProvider(rt.Provider) {
 		return 0, nil
 	}
 	current := readRuntimeCLIVersion(rt.Metadata)

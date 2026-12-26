@@ -222,6 +222,7 @@ export type {
   ChatLastMessage,
   ChatPinnedAgent,
   ChatMessage,
+  ChatSteerStatus,
   ChatQuickAction,
   ChatQuickActionsPendingState,
   ChatQuickActionsFailureState,

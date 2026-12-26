@@ -1530,8 +1530,8 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	timings, err := h.deleteWorkspaceDataTimed(r.Context(), requester.WorkspaceID, requestUserID(r))
 	var stepErr workspaceDeleteStepError
 	switch {
-	case errors.Is(err, errWorkspaceDeleteQoderPending):
-		writeError(w, http.StatusConflict, "Qoder cleanup is pending; retry workspace deletion shortly")
+	case errors.Is(err, errWorkspaceDeleteCloudPending):
+		writeError(w, http.StatusConflict, "Cloud runtime cleanup is pending. Retry workspace deletion shortly.")
 		return
 	case errors.As(err, &stepErr):
 		failWorkspaceDelete(w, r, workspaceID, stepErr.step, stepErr.err)
@@ -1547,9 +1547,9 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// errWorkspaceDeleteQoderPending means remote Qoder work is still being
+// errWorkspaceDeleteCloudPending means remote cloud work is still being
 // stopped; the workspace is untouched and the delete can be retried shortly.
-var errWorkspaceDeleteQoderPending = errors.New("Qoder cleanup is pending")
+var errWorkspaceDeleteCloudPending = errors.New("cloud runtime cleanup is pending")
 
 // workspaceDeleteStepError names the step of a workspace deletion that
 // failed. The teardown transaction rolled back; bulk purge pages already
@@ -1587,8 +1587,8 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 	workspaceID := uuidToString(wsID)
 	// Stop remote work before deleting the only durable session journal.
 	// A pending step/cancellation leaves the workspace intact for a safe retry.
-	if err := h.prepareQoderWorkspaceDeletion(ctx, uuidToString(wsID)); err != nil {
-		return timings, errWorkspaceDeleteQoderPending
+	if err := h.prepareManagedCloudWorkspaceDeletion(ctx, workspaceID); err != nil {
+		return timings, errWorkspaceDeleteCloudPending
 	}
 
 	// Invalidate membership cache for all workspace members before deletion.
@@ -1723,20 +1723,20 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			run:  func() error { return deleteWorkspaceTasks(ctx, qtx, wsID) },
 		},
 		{
-			name: "delete Qoder Cloud Agents connection",
+			name: "delete managed cloud connections",
 			run: func() error {
 				// The outbox rows cannot be drained after the credentials below
 				// are gone. Workspace teardown still cancels active runs in
-				// prepareQoderWorkspaceDeletion; remaining sessions are left to
+				// prepareManagedCloudWorkspaceDeletion; remaining sessions are left to
 				// Qoder's retention, so drop the now-undrainable rows with the
 				// connection.
 				if _, err := tx.Exec(ctx, `DELETE FROM qoder_session_cleanup WHERE workspace_id=$1`, wsID); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `DELETE FROM daemon_token WHERE id IN (SELECT token_id FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1)`, wsID); err != nil {
+				if _, err := tx.Exec(ctx, `DELETE FROM daemon_token WHERE id IN (SELECT token_id FROM cloud_agent_connection WHERE provider IN ('qoder_cloud','agents_api') AND workspace_id=$1)`, wsID); err != nil {
 					return err
 				}
-				_, err := tx.Exec(ctx, `DELETE FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1`, wsID)
+				_, err := tx.Exec(ctx, `DELETE FROM cloud_agent_connection WHERE provider IN ('qoder_cloud','agents_api') AND workspace_id=$1`, wsID)
 				return err
 			},
 		},

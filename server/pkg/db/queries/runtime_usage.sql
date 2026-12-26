@@ -29,6 +29,20 @@ WHERE runtime_id = $1
 GROUP BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text), LOWER(provider), model
 ORDER BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text) DESC, LOWER(provider), model;
 
+-- name: ListRuntimeUsageCredits :many
+SELECT
+    DATE(tu.created_at AT TIME ZONE sqlc.arg('tz')::text) AS date,
+    LOWER(tu.provider) AS provider,
+    tu.model,
+    SUM(tu.credits_micros)::bigint AS credits_micros
+FROM task_usage tu
+JOIN agent_task_queue atq ON atq.id = tu.task_id
+WHERE atq.runtime_id = $1
+  AND tu.created_at >= sqlc.arg('since')::timestamptz
+  AND tu.credits_micros IS NOT NULL
+GROUP BY DATE(tu.created_at AT TIME ZONE sqlc.arg('tz')::text), LOWER(tu.provider), tu.model
+ORDER BY DATE(tu.created_at AT TIME ZONE sqlc.arg('tz')::text) DESC, LOWER(tu.provider), tu.model;
+
 -- name: GetRuntimeTaskHourlyActivity :many
 -- Hour-of-day distribution for queue starts. Bucketed in the viewer's
 -- tz so "this runtime is busy in the afternoon" actually means
@@ -61,6 +75,8 @@ SELECT
     SUM(tu.cache_read_tokens)::bigint AS cache_read_tokens,
     SUM(tu.cache_write_tokens)::bigint AS cache_write_tokens,
     COALESCE(SUM(tu.cost_usd_ticks), 0)::bigint AS cost_usd_ticks,
+    COALESCE(SUM(tu.credits_micros), 0)::bigint AS credits_micros,
+    COUNT(tu.credits_micros)::bigint AS credits_reported,
     COALESCE(SUM(tu.input_tokens)       FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_input_tokens,
     COALESCE(SUM(tu.output_tokens)      FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_output_tokens,
     COALESCE(SUM(tu.cache_read_tokens)  FILTER (WHERE tu.cost_usd_ticks IS NULL), 0)::bigint AS uncosted_cache_read_tokens,

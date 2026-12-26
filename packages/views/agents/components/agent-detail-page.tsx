@@ -137,7 +137,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     error: agentsError,
     refetch: refetchAgents,
   } = useQuery(agentListOptions(wsId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
+  const runtimeList = useQuery(runtimeListOptions(wsId));
+  const { data: runtimes = [] } = runtimeList;
   const { data: members = [] } = useQuery(memberListOptions(wsId));
 
   // Single workspace-level presence pass; this page just reads its slot.
@@ -440,6 +441,8 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
 
   const isArchived = !!agent.archived_at;
   const runtimeBound = isAgentRuntimeBound(agent);
+  // A bound agent may arrive before the catalog that identifies its provider.
+  const showRuntimeControls = !runtimeBound || runtimeList.data !== undefined;
   const runtime = runtimeBound
     ? runtimes.find((r) => r.id === agent.runtime_id) ?? null
     : null;
@@ -666,19 +669,30 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
         }
         actions={actions}
         panel={
-          <AgentPropertiesPanel
-            agent={agent}
-            runtime={runtime}
-            runtimes={runtimes}
-            presence={presence}
-            owner={owner}
-            members={members}
-            currentUserId={currentUserId}
-            canEdit={canEdit.allowed}
-            onUpdate={handleUpdate}
-            onEditAccess={() => openAdvanced("access")}
-            onOpenSettings={() => openAdvanced("general")}
-          />
+          showRuntimeControls ? (
+            <AgentPropertiesPanel
+              agent={agent}
+              runtime={runtime}
+              runtimes={runtimes}
+              presence={presence}
+              owner={owner}
+              members={members}
+              currentUserId={currentUserId}
+              canEdit={canEdit.allowed}
+              onUpdate={handleUpdate}
+              onEditAccess={() => openAdvanced("access")}
+              onOpenSettings={() => openAdvanced("general")}
+            />
+          ) : runtimeList.isError ? (
+            <div role="alert" className="space-y-2 text-caption">
+              <p>{runtimeList.error.message}</p>
+              <Button size="xs" variant="outline" onClick={() => void runtimeList.refetch()}>
+                {t(($) => $.detail.try_again)}
+              </Button>
+            </div>
+          ) : (
+            <Skeleton className="h-32 w-full" />
+          )
         }
       >
         <div className={OBJECT_PAGE_BODY}>
@@ -716,9 +730,9 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             />
 
             {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
-            {!detailQuery.isLoading && runtime?.provider !== "qoder_cloud" && (
+            {!detailQuery.isLoading && showRuntimeControls && runtime?.provider !== "qoder_cloud" && (
               <>
-                {composioAppsEnabled && (
+                {composioAppsEnabled && runtime?.provider !== "agents_api" && (
                   <AgentAppsSection
                     agent={agent}
                     canEdit={canEdit.allowed}
@@ -736,25 +750,27 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
         </div>
       </ObjectPage>
 
-      <AgentAdvancedSettings
-        agent={agent}
-        runtime={runtime}
-        runtimes={runtimes}
-        members={members}
-        onUpdate={handleUpdate}
-        currentUserId={currentUserId}
-        canEdit={canEdit.allowed}
-        section={advancedSection}
-        onSectionChange={openAdvanced}
-        lifecycle={
-          canManageLifecycle
-            ? {
-                onArchive: () => setConfirmArchive(true),
-                onRestore: () => void handleRestore(agent.id),
-              }
-            : undefined
-        }
-      />
+      {showRuntimeControls && (
+        <AgentAdvancedSettings
+          agent={agent}
+          runtime={runtime}
+          runtimes={runtimes}
+          members={members}
+          onUpdate={handleUpdate}
+          currentUserId={currentUserId}
+          canEdit={canEdit.allowed}
+          section={advancedSection}
+          onSectionChange={openAdvanced}
+          lifecycle={
+            canManageLifecycle
+              ? {
+                  onArchive: () => setConfirmArchive(true),
+                  onRestore: () => void handleRestore(agent.id),
+                }
+              : undefined
+          }
+        />
+      )}
 
       <AgentWorkDialog agent={agent} open={workOpen} onOpenChange={openWork} />
 

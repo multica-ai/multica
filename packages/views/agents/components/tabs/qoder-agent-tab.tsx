@@ -103,7 +103,7 @@ export function QoderAgentTab({
         </p>
       </fieldset>
       <Button type="submit" disabled={!dirty || !value || disabled}>
-        {saving ? t(($) => $.qoder.working) : t(($) => $.qoder.save_agent)}
+        {saving ? t(($) => $.managed_connection.working) : t(($) => $.managed_connection.save_agent)}
       </Button>
     </form>
   );

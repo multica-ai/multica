@@ -177,7 +177,8 @@
     "rename_title": "Renomear agente",
     "rename_required": "O nome é obrigatório",
     "description_placeholder": "O que este agente faz?",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "agents_api_execution_note": "Configure o modelo e as ferramentas remotas no agente vinculado no ContextDB Agents API. Vincule as skills do espaço de trabalho no Multica para usar workers autogerenciados."
   },
   "overview": {
     "attention_queued_one": "{{count}} execução está na fila enquanto o runtime está indisponível.",
@@ -410,20 +411,20 @@
       "no_match": "Nada corresponde a \"{{query}}\"",
       "hosted_by": "Por {{vendor}}",
       "coming_soon": "Em breve",
-      "qoder_status": {
-        "not_configured": "Não conectado",
-        "starting": "Iniciando",
-        "ready": "Conectado",
-        "error": "Erro",
-        "stopped": "Pausado"
-      },
       "connect": "Conectar",
       "settings": "Configurações",
       "member_connect": "Peça a um administrador para conectar",
       "member_fix": "Peça a um administrador para corrigir",
       "footer_selected": "Selecionado:",
       "cancel": "Cancelar",
-      "next": "Avançar"
+      "next": "Avançar",
+      "managed_status": {
+        "not_configured": "Não conectado",
+        "starting": "Iniciando",
+        "ready": "Conectado",
+        "error": "Erro",
+        "stopped": "Pausado"
+      }
     }
   },
   "create_dialog": {

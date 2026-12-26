@@ -327,6 +327,7 @@ export function ChatConversationBody({
       tasks: conversation.displayQueuedTasks,
       wakeups,
       headStatus: pendingTask?.status,
+      nativeSteer: conversation.nativeSteer,
       editingTaskId: conversation.editingQueuedTaskId,
       restoring: conversation.isRestoringQueuedEdit,
       sendNowDisabled: conversation.isAgentAccessRevoked,
@@ -340,6 +341,7 @@ export function ChatConversationBody({
     }),
     [
       conversation.displayQueuedTasks,
+      conversation.nativeSteer,
       conversation.editingQueuedTaskId,
       conversation.handleClearQueuedTasks,
       conversation.handleEditQueuedTask,

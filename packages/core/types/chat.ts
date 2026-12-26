@@ -144,6 +144,9 @@ export interface HasPendingChatTasksResponse {
   has_pending: boolean;
 }
 
+/** submitted confirms persistence in Agents API while the native receipt is pending. */
+export type ChatSteerStatus = "waiting" | "submitted" | "accepted" | "applied" | "rejected" | "unknown";
+
 /**
  * The earlier message of the same chat a user message replies to, as a preview.
  * The server resolves the full original for the agent from `id` alone.
@@ -160,6 +163,8 @@ export interface ChatQuotedMessage {
 }
 
 export interface ChatMessage {
+  /** Delivery of this user message to the already running turn. */
+  steer_status?: ChatSteerStatus;
   id: string;
   chat_session_id: string;
   role: "user" | "assistant";
@@ -349,7 +354,8 @@ export interface ChatQueuedTask {
 
 export interface PrioritizeQueuedChatTaskResponse {
   task_id: string;
-  /** Server-authoritative task to stop after the selected task is prioritized. */
+  steer_status?: ChatSteerStatus;
+  /** Only a legacy prioritize response without a steer receipt requests a stop. */
   active_task_id?: string;
 }
 
@@ -358,6 +364,9 @@ export interface ReorderQueuedChatTasksResponse {
 }
 
 export interface ChatPendingTask {
+  /** Empty while waiting for an Agents API turn. A fetched head without
+   * this capability uses null; optimistic head updates may omit it. */
+  steer_turn_id?: string | null;
   task_id?: string;
   status?: string;
   created_at?: string;

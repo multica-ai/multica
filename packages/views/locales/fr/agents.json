@@ -162,6 +162,7 @@
     "section_profile": "Profil",
     "section_execution": "Exécution",
     "qoder_execution_note": "Le modèle, les outils et les skills se configurent sur l’agent dans Qoder Cloud Agents.",
+    "agents_api_execution_note": "Configurez le modèle et les outils distants sur l’agent associé dans ContextDB Agents API. Associez les compétences de l’espace de travail dans Multica pour les workers autohébergés.",
     "section_access": "Accès",
     "section_properties": "Propriétés",
     "prop_runtime": "Runtime",
@@ -410,7 +411,7 @@
       "no_match": "Aucun résultat pour « {{query}} »",
       "hosted_by": "Par {{vendor}}",
       "coming_soon": "Bientôt disponible",
-      "qoder_status": {
+      "managed_status": {
         "not_configured": "Non connecté",
         "starting": "Démarrage",
         "ready": "Connecté",

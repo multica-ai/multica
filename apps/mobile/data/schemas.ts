@@ -38,7 +38,7 @@ import type {
   User,
   Workspace,
 } from "@multica/core/types";
-import { IssueSchema } from "@multica/core/api/schemas";
+import { IssueSchema, TaskMessageTypeSchema } from "@multica/core/api/schemas";
 
 /** Upload response. Only fields mobile actually consumes — `url` to put
  *  into the markdown link, `filename` for the `[📎 name](url)` form, `id`
@@ -344,12 +344,7 @@ export const TaskMessagePayloadSchema: z.ZodType<TaskMessagePayload> = z.object(
   issue_id: z.string().default("").catch(""),
   chat_session_id: z.string().optional().catch(undefined),
   seq: z.number().default(0).catch(0),
-  // Enum drift defense: unknown server-side types fall back to "text" so
-  // the row still renders (as a plain markdown chunk) instead of crashing
-  // the timeline.
-  type: z
-    .enum(["text", "thinking", "tool_use", "tool_result", "error"])
-    .catch("text"),
+  type: TaskMessageTypeSchema,
   tool: z.string().optional().catch(undefined),
   content: z.string().optional().catch(undefined),
   input: z.record(z.string(), z.unknown()).optional().catch(undefined),

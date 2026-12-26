@@ -57,6 +57,10 @@ import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { RuntimeListVisibility } from "./runtime-list-visibility";
 import {
   computeCostInWindow,
+  formatCreditMicros,
+  sumCreditsMicros,
+  hasTokenOrMoneyUsage,
+  sliceWindow,
   pctChange,
 } from "../utils";
 import { runtimeRowLabel } from "./runtime-machines";
@@ -307,6 +311,7 @@ export function CostCell({
   enabled: boolean;
 }) {
   const { t, i18n } = useT("runtimes");
+  const { t: tUsage } = useT("usage");
   const tz = useViewingTimezone();
   const locales = i18n.resolvedLanguage ?? i18n.language;
   const { data: usage = [] } = useQuery({
@@ -321,6 +326,10 @@ export function CostCell({
   const delta = pctChange(cost7d, costPrev7d);
 
   if (usage.length === 0) return <CollectionEmptyValue />;
+  const { filtered } = sliceWindow(usage, 7, tz);
+  const creditMicros = sumCreditsMicros(filtered);
+  const showCurrency = filtered.some(hasTokenOrMoneyUsage) || !usage.some((row) => row.credits_micros != null);
+  if (!showCurrency && creditMicros == null) return <CollectionEmptyValue />;
   const fmt = cost7d >= 100 ? `$${cost7d.toFixed(0)}` : `$${cost7d.toFixed(2)}`;
   const deltaTone =
     delta == null
@@ -337,16 +346,21 @@ export function CostCell({
         ? t(($) => $.list.cost_delta_flat)
         : `${delta > 0 ? "↑" : "↓"}${Math.abs(delta)}%`;
   return (
-    <span className="flex items-baseline gap-1.5">
-      <CurrencyNumberFlow
+    <span className="flex flex-wrap items-baseline justify-end gap-1.5">
+      {showCurrency && <CurrencyNumberFlow
         value={cost7d}
         locales={locales}
         aria-label={fmt}
         className="text-caption font-medium text-foreground"
-      />
-      {deltaLabel && (
+      />}
+      {showCurrency && deltaLabel && (
         <span className={`text-micro tabular-nums ${deltaTone}`}>
           {deltaLabel}
+        </span>
+      )}
+      {creditMicros != null && (
+        <span className="text-caption tabular-nums">
+          {formatCreditMicros(creditMicros, locales)} {tUsage(($) => $.credit.label)}
         </span>
       )}
     </span>
@@ -676,7 +690,7 @@ export function RuntimeList({
     },
     {
       key: "cost",
-      header: t(($) => $.list.col_cost),
+      header: t(($) => $.list.col_usage),
       width: 96,
       align: "end",
       cell: (row) =>

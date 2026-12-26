@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
-	"strings"
 
-	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/internal/managedbridge"
 )
 
 // squadLeader holds what a squad-leader run needs to deliver its turn. The
@@ -31,46 +29,7 @@ type squadLeader struct {
 	token string
 }
 
-const leaderBridgeNote = `
-Squad leader on Qoder Cloud Agents: this session has no Multica CLI. Never run ` + "`multica`" + ` commands; the bridge performs the delegation comment and the evaluation record from the Squad Operating Protocol for you. Do not change code or open pull requests. End your turn with a final message in exactly this form:
-
-OUTCOME: action | no_action | failed
-REASON: <one short line>
-<the comment body to post on the issue, using the exact mention markdown from the Squad Roster; leave it empty for no_action>
-`
-
-// A split OUTCOME must occupy the first nonblank line by itself. Otherwise delegation
-// text such as "Failed build" would be consumed as a status.
-const leaderOutcomeValue = `(action|no_action|failed)`
-
-var leaderOutcomeLine = regexp.MustCompile(`(?im)^[ \t]*\**OUTCOME\**[ \t]*:[ \t]*\**[ \t]*` +
-	`(?:` + leaderOutcomeValue + `\b.*|(?:\r?\n[ \t]*)+\**` + leaderOutcomeValue + `\**[ \t]*\r?)$`)
-var leaderReasonLine = regexp.MustCompile(`(?im)^[ \t]*\**REASON\**[ \t]*:[ \t]*\**[ \t]*(.*)$`)
-
-// parseLeaderOutput reads the contract in leaderBridgeNote. Output without an
-// OUTCOME line is treated as an action whose whole text is the comment, so a
-// leader that ignored the format still delegates.
-func parseLeaderOutput(output string) (outcome, reason, comment string) {
-	loc := leaderOutcomeLine.FindStringSubmatchIndex(output)
-	if loc == nil {
-		return "action", "", strings.TrimSpace(output)
-	}
-	start, end := loc[2], loc[3]
-	if start < 0 { // The second capture holds a split outcome.
-		start, end = loc[4], loc[5]
-	}
-	outcome = strings.ToLower(output[start:end])
-	rest := output[loc[1]:]
-	if m := leaderReasonLine.FindStringSubmatchIndex(rest); m != nil && strings.TrimSpace(rest[:m[0]]) == "" {
-		reason = strings.TrimSpace(strings.Trim(rest[m[2]:m[3]], "*"))
-		rest = rest[m[1]:]
-	}
-	comment = strings.TrimSpace(rest)
-	if outcome == "no_action" {
-		comment = ""
-	}
-	return outcome, reason, comment
-}
+const leaderBridgeNote = "\nSquad leader on Qoder Cloud Agents: do not run Multica CLI commands during this task. " + managedbridge.LeaderInstructions
 
 // deliverLeader posts the delegation comment and records its actual dispatch
 // result before completing. Only a definite rate-limit refusal permits retry.
@@ -91,7 +50,7 @@ func (b *Bridge) deliverLeader(ctx context.Context, r *run) error {
 	}
 	taskAPI := *b.multica
 	taskAPI.token = l.token
-	outcome, reason, comment := parseLeaderOutput(r.Output)
+	outcome, reason, comment := managedbridge.ParseLeaderOutput(r.Output)
 	if outcome == "action" && comment == "" && r.Failure == "" {
 		r.Failure = "the squad leader reported action without a delegation comment"
 	}
@@ -112,12 +71,7 @@ func (b *Bridge) deliverLeader(ctx context.Context, r *run) error {
 			return err
 		}
 		var posted struct {
-			TriggerOutcomes []struct {
-				TargetType string `json:"target_type"`
-				TargetID   string `json:"target_id"`
-				Status     string `json:"status"`
-				ReasonCode string `json:"reason_code"`
-			} `json:"trigger_outcomes"`
+			TriggerOutcomes []managedbridge.TriggerOutcome `json:"trigger_outcomes"`
 		}
 		if err := taskAPI.call(ctx, http.MethodPost, "/api/issues/"+url.PathEscape(l.IssueID)+"/comments", body, &posted); err != nil {
 			if rateLimited(err) {
@@ -134,25 +88,7 @@ func (b *Bridge) deliverLeader(ctx context.Context, r *run) error {
 			}
 		} else {
 			l.Commented = true
-			// Use labels already visible in the delegation, without looking up
-			// names the task may not have permission to read.
-			labels := make(map[string]string)
-			for _, mention := range util.MentionRe.FindAllStringSubmatch(comment, -1) {
-				labels[mention[2]+":"+strings.ToLower(mention[3])] = strings.TrimSpace(mention[1])
-			}
-			var blocked []string
-			for _, target := range posted.TriggerOutcomes {
-				if target.Status == "blocked" {
-					label := target.TargetID
-					if name := labels[target.TargetType+":"+strings.ToLower(target.TargetID)]; name != "" {
-						label = fmt.Sprintf("%s [%s]", name, target.TargetID)
-					}
-					blocked = append(blocked, fmt.Sprintf("%s (%s)", label, target.ReasonCode))
-				}
-			}
-			if len(blocked) > 0 {
-				r.Failure = "squad delegation blocked for " + strings.Join(blocked, ", ") + "; other targets may already be running, so do not repeat the delegation"
-			}
+			r.Failure = managedbridge.BlockedDelegationReason(comment, posted.TriggerOutcomes)
 		}
 		if err := b.persist(); err != nil {
 			return err

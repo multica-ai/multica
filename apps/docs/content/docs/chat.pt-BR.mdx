@@ -124,6 +124,8 @@ Mensagens na fila aparecem inline ao final da conversa e são executadas em orde
 
 O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e mobile atualizados. No mobile, mensagens na fila aparecem no final da conversa; remova ou edite na web ou no desktop. Clientes mais antigos e conversas de canais do Slack e Lark mantêm o comportamento de fila anterior.
 
+Se a entrega ao ContextDB Agents API for incerta, reabra o chat e confira a confirmação de recebimento antes de reenviar a mensagem.
+
 ## Acompanhar depois [#follow-up-later]
 
 Peça ao agente para retornar quando algo acontecer, por exemplo: "Avise quando esta tarefa estiver pronta para revisão" ou "Lembre-me em duas horas". Ele pode criar um despertar que inicia outra execução nesta conversa quando uma tarefa atingir um status, subtarefas terminarem, um PR do GitHub for mesclado ou fechado, os checks dele terminarem, uma execução terminar ou um membro comentar em uma tarefa. Ele também pode retornar em um horário definido ou verificar periodicamente.
