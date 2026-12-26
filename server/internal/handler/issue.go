@@ -3040,6 +3040,21 @@ func (h *Handler) ListChildrenByParents(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if r.URL.Query().Get("stage_order") == "true" {
+		hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+		if !ok {
+			return
+		}
+		ids, err := h.Queries.ListStageOrder(r.Context(), db.ListStageOrderParams{
+			WorkspaceID: wsUUID, ParentIds: parentIDs, HiddenProjectIds: hidden.Param(),
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read stage order")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"stage_order": ids})
+		return
+	}
 	children, err := h.Queries.ListChildrenByParents(r.Context(), db.ListChildrenByParentsParams{
 		WorkspaceID: wsUUID,
 		ParentIds:   parentIDs,

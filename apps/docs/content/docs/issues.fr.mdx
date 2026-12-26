@@ -159,6 +159,10 @@ Les sous-tâches peuvent recevoir une **Étape** pour avancer par lots — 1, 2,
 
 Lorsque vous créez ou modifiez une sous-tâche, ouvrez **Étape** et choisissez une valeur de 1 à 10 ou saisissez un entier de 1 à 2147483647 et appuyez sur Entrée. La liste s’allonge selon les étapes utilisées et omet les grands intervalles. Les actions groupées se limitent aux choix de la liste.
 
+Faites glisser la poignée d’une sous-tâche pour la déplacer dans une étape numérotée. Au clavier, placez le focus sur la poignée, appuyez sur Espace, utilisez les flèches, puis Espace pour valider ou Échap pour annuler. Cet ordre partagé persiste après un changement de statut. Par défaut, le tableau l’applique aux sous-tâches du même groupe chargées dans la même colonne. Un tri choisi est prioritaire. Les conditions de démarrage et les positions dans les colonnes restent inchangées.
+
+Les sous-tâches suivent initialement leur numéro. Changer de parent ou d’étape efface la position. Les nouvelles sous-tâches vont à la fin. Celles qui reviennent reprennent la place de leur numéro. Le numéro puis l’identifiant départagent les égalités. Les sous-tâches sans étape restent triées par numéro. Utilisez `multica issue reorder MUL-9 --within-stage --before MUL-4` ou `--after MUL-4`, puis vérifiez avec `multica issue children MUL-1`.
+
 ## Vues et affichage [#changer-de-vue]
 
 La page Tâches propose cinq dispositions — Liste, Tableau, Grille, Gantt et Couloirs — filtrables par statut, assigné, projet et autres propriétés. Elles affichent toutes les mêmes tâches.

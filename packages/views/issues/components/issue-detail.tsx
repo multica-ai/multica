@@ -114,6 +114,7 @@ import {
 } from "../actions/issue-undo";
 import { LabelChip } from "../../labels/label-chip";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
+import { StageSiblingList } from "./stage-sibling-list";
 import { SubIssuesAgentWorkingChip } from "./sub-issues-agent-working-chip";
 import { IssueProjectPicker } from "../../projects/components/issue-project-picker";
 import { IssuePropertyPills } from "./issue-property-pills";
@@ -5420,6 +5421,16 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 {/* List */}
                 <IssueSidebarCollapsible open={!subIssuesCollapsed}>
                   {(() => {
+                    const renderRow = (child: Issue) => (
+                      <SubIssueRow
+                        key={child.id}
+                        child={child}
+                        childProgress={subIssueProgress?.get(child.id)}
+                        rowProps={subIssueRowProps}
+                        customProperties={subIssueCustomProps}
+                        guest={guest}
+                      />
+                    );
                     const groups = groupSubIssuesByStage(childIssues);
                     const staged = childIssues.some((c) => c.stage != null);
                     // Keep real interactive rows through at least one viewport.
@@ -5444,16 +5455,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                                   : t(($) => $.stage.value, { n: groupStage })}
                               </div>
                             )}
-                            {items.slice(0, firstScreen).map((child) => (
-                              <SubIssueRow
-                                key={child.id}
-                                child={child}
-                                childProgress={subIssueProgress?.get(child.id)}
-                                rowProps={subIssueRowProps}
-                                customProperties={subIssueCustomProps}
-                                guest={guest}
-                              />
-                            ))}
+                            {!guest && groupStage != null && items.length > 1 && items.length <= firstScreen ? (
+                              <StageSiblingList parentId={issue.id} items={items}>{renderRow}</StageSiblingList>
+                            ) : items.slice(0, firstScreen).map(renderRow)}
                             {items.length > firstScreen && (
                               // Each 36px row has a divider except the last in the list.
                               <div

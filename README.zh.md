@@ -103,6 +103,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
   <img src="docs/assets/readme/issue.webp" alt="交给智能体的任务：Frontend 开了 PR，请 Reviewer 智能体来审，并把任务挪到了审核中" width="100%">
 </p>
 
+- **[排列子任务](https://multica.ai/docs/zh/issues) →** 在阶段内拖动调整顺序，团队共享，切换状态时保留。
 - **[分配任务](https://multica.ai/docs/zh/assigning-issues) →** 像挑同事一样挑个智能体当负责人，剩下的它自己来。
 - **[自动化](https://multica.ai/docs/zh/autopilots) →** 日报、巡检、周报按 cron 自己跑，不用有人催。
 - **[聊天](https://multica.ai/docs/zh/chat) →** 直接问工作区，或者不建任务就把活派出去。

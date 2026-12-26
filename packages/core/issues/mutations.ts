@@ -8,7 +8,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { api, ApiError } from "../api";
-import { issueKeys, issueTasksOptions } from "./queries";
+import { issueKeys, issueTasksOptions, refreshStageOrder } from "./queries";
 import {
   agentTaskSnapshotKeys,
   workspaceWorkingAgentsKeys,
@@ -365,6 +365,7 @@ function useIssueCreateMutation<TVariables>(
       // Invalidate parent's children query so sub-issues list updates immediately
       if (newIssue.parent_issue_id) {
         qc.invalidateQueries({ queryKey: issueKeys.children(wsId, newIssue.parent_issue_id) });
+        if (newIssue.stage != null) qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
         qc.invalidateQueries({ queryKey: issueKeys.childProgress(wsId) });
       }
       if (isAgentOrSquadAssignee(newIssue.assignee_type)) {
@@ -394,6 +395,40 @@ export function useCreateCommentSubIssue() {
     anchorCommentId: string;
     data: CreateCommentSubIssueManualRequest;
   }) => api.createCommentSubIssue(anchorCommentId, data));
+}
+
+export function useMoveStageSibling(parentId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = issueKeys.children(wsId, parentId);
+  return useMutation({
+    mutationFn: ({ id, anchor }: {
+      id: string;
+      anchor: { before_id: string } | { after_id: string };
+      order: string[];
+    }) => api.moveStageSibling(id, anchor),
+    onMutate: async ({ id, order }) => {
+      // The socket echo can cancel the settling refetch. Keep the dropped
+      // order in the parent cache until the authoritative result arrives.
+      await qc.cancelQueries({ queryKey });
+      const previous = qc.getQueryData<Issue[]>(queryKey);
+      const stage = previous?.find((item) => item.id === id)?.stage;
+      if (!previous || stage == null) return;
+      const siblings = new Map(previous.filter((item) => item.stage === stage).map((item) => [item.id, item]));
+      if (siblings.size !== order.length || order.some((key) => !siblings.has(key))) return;
+      let index = 0;
+      const optimistic = qc.setQueryData<Issue[]>(queryKey, previous.map((item) =>
+        item.stage === stage ? siblings.get(order[index++]!)! : item,
+      ));
+      return { previous, optimistic };
+    },
+    onError: (_error, _variables, snapshot) => {
+      if (snapshot && qc.getQueryData(queryKey) === snapshot.optimistic) {
+        qc.setQueryData(queryKey, snapshot.previous);
+      }
+    },
+    onSettled: () => refreshStageOrder(qc, wsId, parentId),
+  });
 }
 
 export function useUpdateIssue() {

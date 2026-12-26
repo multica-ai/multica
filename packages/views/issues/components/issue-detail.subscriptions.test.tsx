@@ -66,6 +66,19 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     const inlineChildren = () => within(document.querySelector<HTMLElement>('[class~="group/sub-issues"]')!);
     const findInlineChild = (title: string) => waitFor(() => inlineChildren().getByText(title));
 
+    it("exposes reorder handles only for siblings in a shared numbered stage", async () => {
+      mockApiObj.listChildIssues.mockResolvedValue({
+        issues: [1, 1, 2, null].map((stage, i) =>
+          subIssue({ id: `id-${i}`, title: `Step ${i}`, identifier: `TES-${i}`, stage })),
+      });
+      renderIssueDetail();
+      await findInlineChild("Step 0");
+      const handles = inlineChildren().getAllByRole("button", { name: /Reorder TES-/ });
+      expect(handles).toHaveLength(2);
+      expect(handles[0]).toHaveAccessibleName("Reorder TES-0 within this stage");
+      expect(handles[1]).toHaveAccessibleName("Reorder TES-1 within this stage");
+    });
+
     it("lists sub-issues in the main column only, with the system wakeup beside its heading", async () => {
       mockApiObj.listChildIssues.mockResolvedValue({
         issues: [subIssue({ id: "child-open", identifier: "TES-11", title: "Open destination", status: "todo" })],

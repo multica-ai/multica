@@ -673,6 +673,34 @@ export function issueDuplicatesOptions(wsId: string, id: string) {
   });
 }
 
+export async function refreshStageOrder(qc: QueryClient, wsId: string, parentId: string) {
+  // A move has no issue revision. Discard even an initial read already in
+  // flight so it cannot mark a pre-move order fresh after the event.
+  const keys = [
+    issueKeys.children(wsId, parentId),
+    issueKeys.childrenByParentsAll(wsId),
+    issueKeys.treeAll(wsId),
+  ];
+  await Promise.all(keys.map(async (queryKey) => {
+    await qc.cancelQueries({ queryKey });
+    await qc.invalidateQueries({ queryKey });
+  }));
+}
+
+export function stageOrderOptions(wsId: string, parentIds: string[]) {
+  return queryOptions({
+    queryKey: [...issueKeys.childrenByParentsAll(wsId), "stage-order", parentIds],
+    enabled: parentIds.length > 0,
+    queryFn: async ({ signal }) => {
+      const ids: string[] = [];
+      for (let i = 0; i < parentIds.length; i += CHILDREN_BY_PARENTS_CHUNK_SIZE) {
+        ids.push(...await api.listStageOrder(parentIds.slice(i, i + CHILDREN_BY_PARENTS_CHUNK_SIZE), signal));
+      }
+      return ids;
+    },
+  });
+}
+
 export function childIssuesOptions(wsId: string, id: string) {
   return queryOptions({
     queryKey: issueKeys.children(wsId, id),
@@ -717,6 +745,7 @@ async function fetchAndHydrateChildrenByParents(
   qc: QueryClient,
   wsId: string,
   parentIds: readonly string[],
+  signal: AbortSignal,
 ) {
   // Chunk to respect the server cap (parallel, since chunks are independent).
   const chunks: string[][] = [];
@@ -724,6 +753,7 @@ async function fetchAndHydrateChildrenByParents(
     chunks.push([...parentIds.slice(i, i + CHILDREN_BY_PARENTS_CHUNK_SIZE)]);
   }
   const responses = await Promise.all(chunks.map((c) => api.listChildrenByParents(c)));
+  signal.throwIfAborted();
   const grouped = new Map<string, Issue[]>();
   for (const response of responses) {
     for (const issue of response.issues) {
@@ -757,7 +787,7 @@ export function childrenByParentsOptions(
 ) {
   return queryOptions({
     queryKey: issueKeys.childrenByParents(wsId, parentIds),
-    queryFn: () => fetchAndHydrateChildrenByParents(qc, wsId, parentIds),
+    queryFn: ({ signal }) => fetchAndHydrateChildrenByParents(qc, wsId, parentIds, signal),
     enabled: parentIds.length > 0,
   });
 }

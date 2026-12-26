@@ -21,7 +21,7 @@ import {
   removeReactionFromList,
 } from "./ws-updaters";
 import { flushCoalescedRefresh } from "../realtime/coalesced-refresh";
-import { issueKeys } from "./queries";
+import { issueKeys, stageOrderOptions } from "./queries";
 import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
 import { labelKeys } from "../labels/queries";
 import { EMPTY_INBOX_FILTERS } from "../inbox/filters";
@@ -1643,6 +1643,14 @@ describe("sidebar issue lists", () => {
       await flushCoalescedRefresh(qc, WS_ID);
       expect(invalidated(otherTree)).toBe(true);
       expect(invalidated(parentTree)).toBe(true);
+    });
+
+    it("refreshes board order when a new child joins an already loaded stage", async () => {
+      const key = stageOrderOptions(WS_ID, [PARENT_ISSUE_ID]).queryKey;
+      qc.setQueryData(key, ["a", "b"]);
+      onIssueCreated(qc, WS_ID, { ...otherIssue, stage: 1, parent_issue_id: PARENT_ISSUE_ID });
+      await flushCoalescedRefresh(qc, WS_ID);
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     });
 
     it("refreshes the tree of a new sub-issue's parent only", async () => {

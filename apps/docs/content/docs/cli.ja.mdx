@@ -562,7 +562,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `delete <id>...` | 1 件以上のタスクを完全に削除 | `--yes` で確認を省略。タスク番号または完全な UUID を指定; `--dry-run` |
 | | `assign <id>` | 割り当てまたは割り当て解除 | `--to`（メンバー、エージェント、スクワッドを名前であいまいマッチ）、`--to-id`、`--unassign`、`--no-start` |
 | | `status <id> <status>` | ステータスを変更 | `--no-start`、`--duplicate-of` |
-| | `reorder <id>` | カラム内で移動 | |
+| | `reorder <id>` | カラム内またはステージ内で移動 | `--top`, `--bottom`, `--before <id>`, `--after <id>` · `--within-stage` + `--before <id>` / `--after <id>` (同じ親タスクとステージ) |
 | | `search <query>` | タスクを検索 | `--limit`、`--include-closed`、`--project` |
 | | `children <id>` | サブタスクをステージごとに一覧 | |
 | | `pull-requests <id>` | 関連付けられた PR を一覧 | |

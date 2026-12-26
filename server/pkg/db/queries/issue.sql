@@ -725,15 +725,13 @@ WHERE i.workspace_id = $1
   );
 
 -- name: ListChildIssues :many
--- Order by number ASC so sub-issues display in stable creation order
--- (oldest first), matching how a parent's plan reads top-to-bottom. The
--- position column is computed per-(workspace, status) by NextTopPosition,
--- not relative to siblings, so ordering by it interleaves children
--- unpredictably across batches and statuses; number is a per-workspace
--- monotonic counter and is sibling-stable.
-SELECT * FROM issue
-WHERE parent_issue_id = $1
-ORDER BY number ASC;
+-- A stage permutes its own issue-number slots. Untouched children keep
+-- their creation order even in a mixed list. A rejoining child can share
+-- a former slot until the next move, so break ties by number and ID.
+SELECT i.* FROM issue i
+LEFT JOIN issue_stage_order o ON o.issue_id = i.id
+WHERE i.parent_issue_id = $1
+ORDER BY COALESCE(o.slot, i.number), i.number, i.id;
 
 -- name: GetSubIssueLayout :one
 -- What the issue page needs to reserve its sub-issue list's height: the direct
@@ -753,12 +751,14 @@ WHERE workspace_id = sqlc.arg('workspace_id')
 -- (one request per visible parent lane). Result is grouped client-side by
 -- parent_issue_id; the workspace filter is also enforced so callers can't
 -- enumerate children of parents in workspaces they don't belong to.
--- Within each parent, order by number ASC for the same sibling-stable
--- creation order as ListChildIssues.
+-- Keep the parent index available for an incremental sort of wide batches.
+-- The secondary keys match ListChildIssues, including ties on re-entry.
 SELECT * FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')
   AND parent_issue_id = ANY(sqlc.arg('parent_ids')::uuid[])
-ORDER BY parent_issue_id, number ASC;
+ORDER BY parent_issue_id,
+         COALESCE((SELECT slot FROM issue_stage_order WHERE issue_id = issue.id), number),
+         number, id;
 
 -- name: GetIssueByOrigin :one
 -- Finds the issue stamped with a specific (origin_type, origin_id) pair.
@@ -889,15 +889,16 @@ ORDER BY depth DESC;
 
 -- name: ListIssueTreeLevel :many
 -- One level of the issue tree walk: the visible children of the given parents
--- within the workspace, in ListChildIssues sibling order (number ASC). The
+-- within the workspace, in ListChildIssues sibling order. The
 -- caller passes its remaining node budget + 1 as row_limit, so a wide level
 -- reads at most one row past the cap and the walk never descends further.
 SELECT id, workspace_id, number, title, status, priority,
        assignee_type, assignee_id, parent_issue_id, project_id, stage
-FROM issue
+FROM issue i
+LEFT JOIN issue_stage_order o ON o.issue_id = i.id
 WHERE workspace_id = sqlc.arg(workspace_id)::uuid
   AND parent_issue_id = ANY(sqlc.arg(parent_ids)::uuid[])
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
        OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-ORDER BY number ASC
+ORDER BY COALESCE(o.slot, i.number), i.number, i.id
 LIMIT sqlc.arg(row_limit)::int;

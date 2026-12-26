@@ -60,6 +60,15 @@ afterEach(async () => {
 });
 
 describe("issue surface view store registry", () => {
+  it("distinguishes the untouched board from an explicit or saved default sort", () => {
+    const board = getIssueSurfaceViewStore("workspace:stage-order");
+    expect(board.getState().sortExplicit).toBe(false);
+    board.getState().setSortDirection("desc");
+    expect(board.getState().sortExplicit).toBe(true);
+    seedIssueSurfaceViewState("view:saved", { sortBy: "updated_at", sortDirection: "desc" });
+    expect(getIssueSurfaceViewStore("view:saved").getState().sortExplicit).toBe(true);
+  });
+
   it("migrates legacy defaults without rewriting explicit preferences", async () => {
     localStorage.setItem(
       `${ISSUE_SURFACE_VIEW_STORAGE_KEY}:acme`,

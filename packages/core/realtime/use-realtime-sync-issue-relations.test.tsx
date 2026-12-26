@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import type { WSClient } from "../api/ws-client";
-import { issueKeys } from "../issues/queries";
+import { issueKeys, stageOrderOptions } from "../issues/queries";
 import { projectKeys } from "../projects/queries";
 import type { Issue, IssueBlocker, ListIssuesCache } from "../types";
 import { COALESCED_REFRESH_WINDOW_MS } from "./coalesced-refresh";
@@ -142,6 +142,19 @@ describe("useRealtimeSync — issue relations refresh (MUL-11678)", () => {
   }
 
   const detail = (id: string) => qc.getQueryData<Issue>(issueKeys.detail(WS, id));
+
+  it("refetches a shared stage order without waiting for an issue revision", async () => {
+    const children = issueKeys.children(WS, "parent");
+    const order = stageOrderOptions(WS, ["parent"]).queryKey;
+    mount(children, [issue("a"), issue("b")], [issue("b"), issue("a")]);
+    mount(order, ["a", "b"], ["b", "a"]);
+    const unrelated = mount(issueKeys.children(WS, "other"), [issue("c")]);
+    emit("issue:stage_order_changed", { issue_id: "parent" });
+    await advance();
+    expect(qc.getQueryData<Issue[]>(children)?.map(({ id }) => id)).toEqual(["b", "a"]);
+    expect(qc.getQueryData(order)).toEqual(["b", "a"]);
+    expect(unrelated).not.toHaveBeenCalled();
+  });
 
   it("refetches only the issues that list a changed issue, not every mounted issue query", async () => {
     const blocker = issue("blocker");

@@ -562,7 +562,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `delete <id>...` | 하나 이상의 태스크를 영구 삭제 | `--yes`로 확인 생략. 태스크 번호 또는 전체 UUID 사용; `--dry-run` |
 | | `assign <id>` | 할당 또는 할당 해제 | `--to`(이름으로 멤버, 에이전트, 스쿼드 fuzzy match), `--to-id`, `--unassign`, `--no-start` |
 | | `status <id> <status>` | 상태 변경 | `--no-start`, `--duplicate-of` |
-| | `reorder <id>` | 열 안에서 이동 | |
+| | `reorder <id>` | 열 또는 단계 안에서 이동 | `--top`, `--bottom`, `--before <id>`, `--after <id>` · `--within-stage` + `--before <id>` / `--after <id>` (같은 상위 태스크와 단계) |
 | | `search <query>` | 태스크 검색 | `--limit`, `--include-closed`, `--project` |
 | | `children <id>` | 단계별로 묶은 하위 태스크 목록 | |
 | | `pull-requests <id>` | 연결된 PR 목록 | |

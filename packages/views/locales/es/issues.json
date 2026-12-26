@@ -192,6 +192,7 @@
     "none": "Sin prioridad"
   },
   "stage": {
+    "reorder": "Reordenar {{identifier}} en esta etapa",
     "none": "Sin etapa",
     "placeholder": "Número de etapa...",
     "invalid": "Introduce un número entero entre 1 y {{max}}.",

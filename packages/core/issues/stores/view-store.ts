@@ -371,6 +371,8 @@ export interface IssueViewState {
   // unread dot). Saved into views; resolved per viewer.
   unreadFilter: boolean;
   sortBy: SortField;
+  /** A chosen global sort also wins when it matches the initial value. */
+  sortExplicit: boolean;
   sortDirection: SortDirection;
   /** Last explicit direction per field, so switching fields is reversible. */
   sortDirections: Partial<Record<SortField, SortDirection>>;
@@ -500,6 +502,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   agentIdleFilter: false,
   unreadFilter: false,
   sortBy: "updated_at",
+  sortExplicit: false,
   sortDirection: "desc",
   sortDirections: { updated_at: "desc" },
   cardProperties: { ...DEFAULT_CARD_PROPERTIES },
@@ -753,6 +756,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
       );
       return {
         ...next,
+        sortExplicit: true,
         sortDirections: {
           ...state.sortDirections,
           [next.sortBy]: next.sortDirection,
@@ -762,6 +766,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   setSortDirection: (dir) =>
     set((state) => ({
       sortDirection: dir,
+      sortExplicit: true,
       sortDirections: { ...state.sortDirections, [state.sortBy]: dir },
     })),
   toggleCardProperty: (key) =>
@@ -876,6 +881,7 @@ export const viewStorePersistOptions = (name: string) => ({
     unreadFilter: state.unreadFilter,
     dateFilter: state.dateFilter,
     sortBy: state.sortBy,
+    sortExplicit: state.sortExplicit,
     sortDirection: state.sortDirection,
     sortDirections: state.sortDirections,
     cardProperties: state.cardProperties,

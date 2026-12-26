@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,6 +46,58 @@ func TestDeleteWorkspace_ClearsWorkspaceTablesBeforeTheWorkspaceRow(t *testing.T
 	if feedbackWorkspace != nil {
 		t.Fatalf("feedback workspace_id = %s, want NULL: teardown keeps feedback and detaches it", *feedbackWorkspace)
 	}
+}
+
+func TestWorkspaceDeletionRemovesOnlyOwnedStageOrder(t *testing.T) {
+	type stage struct {
+		workspace, parent, first, second string
+	}
+	seed := func() stage {
+		t.Helper()
+		ws := dbfx.Workspace(t, "Stage order", "order-"+uuid.NewString())
+		fx := testutil.New(testPool, ws, testUserID)
+		fx.Member(t, ws, testUserID, "owner")
+		parent := fx.Issue(t, "Parent")
+		first := fx.Issue(t, "First", testutil.Cols{"parent_issue_id": parent, "stage": 1, "number": 10})
+		second := fx.Issue(t, "Second", testutil.Cols{"parent_issue_id": parent, "stage": 1, "number": 20})
+		req := newRequest(http.MethodPost, "/api/issues/"+second+"/stage-order", map[string]string{"before_id": first})
+		req.Header.Set("X-Workspace-ID", ws)
+		testutil.Call(t, testHandler.MoveStageSibling, withURLParam(req, "id", second)).Want(http.StatusNoContent)
+		return stage{ws, parent, first, second}
+	}
+	checkOrder := func(s stage) {
+		t.Helper()
+		if n := dbfx.Count(t, `SELECT count(*) FROM issue_stage_order
+			WHERE (issue_id = $1 AND slot = 20) OR (issue_id = $2 AND slot = 10)`, s.first, s.second); n != 2 {
+			t.Fatalf("workspace %s: got %d matching stage slots, want 2", s.workspace, n)
+		}
+		req := newRequest(http.MethodGet, "/api/issues/children?stage_order=true&parent_ids="+s.parent, nil)
+		req.Header.Set("X-Workspace-ID", s.workspace)
+		var result struct {
+			IDs []string `json:"stage_order"`
+		}
+		testutil.Call(t, testHandler.ListChildrenByParents, req).Want(http.StatusOK).JSON(&result)
+		if want := []string{s.second, s.first}; !slices.Equal(result.IDs, want) {
+			t.Fatalf("workspace %s: stage order %v, want %v", s.workspace, result.IDs, want)
+		}
+	}
+
+	target, neighbor := seed(), seed()
+	checkOrder(target)
+	checkOrder(neighbor)
+	req := newRequest(http.MethodDelete, "/api/workspaces/"+target.workspace, nil)
+	req.Header.Set("X-Workspace-ID", target.workspace)
+	testutil.Call(t, testHandler.DeleteWorkspace, withURLParam(req, "id", target.workspace)).Want(http.StatusNoContent)
+
+	if dbfx.Count(t, "SELECT count(*) FROM workspace WHERE id = $1", target.workspace) != 0 ||
+		dbfx.Count(t, "SELECT count(*) FROM issue WHERE workspace_id = $1", target.workspace) != 0 {
+		t.Fatal("workspace or its issues survived deletion")
+	}
+	// Joining back to issue would hide orphaned slots once the children are gone.
+	if n := dbfx.Count(t, "SELECT count(*) FROM issue_stage_order WHERE issue_id IN ($1, $2)", target.first, target.second); n != 0 {
+		t.Fatalf("%d stage slots survived workspace deletion", n)
+	}
+	checkOrder(neighbor)
 }
 
 // TestDeleteWorkspaceByIDClearsWorkspaceTables proves the cleanup statement

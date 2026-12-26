@@ -25,6 +25,8 @@ import type {
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { propertyIdFromViewKey } from "@multica/core/issues/stores/view-store";
 import { propertyListOptions, useSetIssueProperty, useUnsetIssueProperty } from "@multica/core/properties";
+import { stageOrderOptions } from "@multica/core/issues/queries";
+import { orderedStageParents, applyStageOrder } from "../utils/stage-order";
 import { useWorkspaceId } from "@multica/core/hooks";
 import type { IssueGrouping, StaticSortField } from "@multica/core/issues/stores/view-store";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -542,10 +544,19 @@ function BoardViewImpl({
   // Shared drag/settle primitive (see use-drag-settle) — derives columns
   // synchronously from TQ between drags; during a drag/settle they stay
   // frozen by the locks.
-  const derivedColumns = useMemo(
-    () => buildColumns(groupedIssues, groups, grouping, groupingOptionIds),
-    [groupedIssues, groups, grouping, groupingOptionIds],
+  const defaultOrder = useViewStore((s) =>
+    !s.sortExplicit && s.sortBy === "updated_at" && s.sortDirection === "desc",
   );
+  const parentIds = useMemo(
+    () => defaultOrder ? orderedStageParents(groupedIssues) : [],
+    [defaultOrder, groupedIssues],
+  );
+  const { data: stageOrder } = useQuery(stageOrderOptions(boardWsId, parentIds));
+  const derivedColumns = useMemo(() => {
+    const cols = buildColumns(groupedIssues, groups, grouping, groupingOptionIds);
+    if (defaultOrder && stageOrder?.length) applyStageOrder(cols, groupedIssues, stageOrder);
+    return cols;
+  }, [groupedIssues, groups, grouping, groupingOptionIds, defaultOrder, stageOrder]);
   const {
     columns,
     setColumns,
