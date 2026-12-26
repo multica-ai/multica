@@ -92,6 +92,26 @@ while IFS= read -r line; do
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"ACP session not found"}}\n' "$id"
         continue
       fi
+      if [ -f "$flags/stderr-transient" ]; then
+        printf '⚠️ API call failed (attempt 1/3): HTTP 429\nError: transient warning\n' >&2
+      fi
+      if [ -f "$flags/stderr-terminal" ]; then
+        printf '❌ API call failed after 3 retries: HTTP 429\nError: rate limit exceeded\n' >&2
+      fi
+      if [ -f "$flags/pretool-giveup" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"API call failed after 3 retries: HTTP 429"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","kind":"read","title":"read: a.txt","status":"pending","rawInput":{"path":"a.txt"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"post-tool summary"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":100,"outputTokens":10}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/tool-only-empty-text" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-2","kind":"read","title":"read: b.txt","status":"pending","rawInput":{"path":"b.txt"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":120,"outputTokens":12}}}\n' "$id"
+        continue
+      fi
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s token=%s task=%s static=%s/%s"}}}}\n' "$turn" "$tok" "$tid" "$static_tok" "$static_task"
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":%d,"outputTokens":%d,"cacheReadTokens":20,"cacheWriteTokens":5},"_meta":{"modelId":"composer-2.5"}}}\n' "$id" $((100 + 20 * (turn - 1))) $((10 + turn))
       ;;
@@ -677,4 +697,101 @@ func TestCursorWarmEligible(t *testing.T) {
 			t.Errorf("%s: cursorWarmEligible = true, want false (the claim stays on the one-shot path)", tc.name)
 		}
 	}
+}
+
+func TestCursorWarmProviderErrorPromotionAndTurnReset(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("terminal stderr provider error promotes to failed and does not park", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		turnFile := filepath.Join(dir, "turns.txt")
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "stderr-terminal"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorWarmScript(spawnLog, turnFile)))
+		pool := newCursorWarmTestPool(t)
+
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runCursorWarmTurn(t, b, dir, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
+		}
+		if !strings.Contains(res.Error, "cursor provider error:") || !strings.Contains(res.Error, "rate limit exceeded") {
+			t.Fatalf("Error = %q, want cursor provider error with rate limit detail", res.Error)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("pre-tool synthetic retry exhaustion fails via full transcript", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		turnFile := filepath.Join(dir, "turns.txt")
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "pretool-giveup"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorWarmScript(spawnLog, turnFile)))
+		pool := newCursorWarmTestPool(t)
+
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runCursorWarmTurn(t, b, dir, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
+		}
+		if !strings.Contains(res.Error, "API call failed after 3 retries") {
+			t.Fatalf("Error = %q, want retry exhaustion text", res.Error)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+
+	t.Run("transient turn-1 stderr warning does not poison turn-2 tool-only turn", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		turnFile := filepath.Join(dir, "turns.txt")
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "stderr-transient"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		writeTestExecutable(t, fakeCursor, []byte(fakeCursorWarmScript(spawnLog, turnFile)))
+		pool := newCursorWarmTestPool(t)
+
+		b1 := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		r1 := runCursorWarmTurn(t, b1, dir, "task-1", "", "brief-v1", "")
+		if r1.Status != "completed" || pool.Len() != 1 {
+			t.Fatalf("Turn 1 = %+v, pool.Len=%d, want completed and parked", r1, pool.Len())
+		}
+
+		_ = os.Remove(filepath.Join(flags, "stderr-transient"))
+		if err := os.WriteFile(filepath.Join(flags, "tool-only-empty-text"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b2 := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-2", "mat_t2")
+		r2 := runCursorWarmTurn(t, b2, dir, "task-2", r1.SessionID, "brief-v1", "")
+		if r2.Status != "completed" {
+			t.Fatalf("Turn 2 = %+v, want completed (Turn 1 stderr must not leak)", r2)
+		}
+		if n := countFileLines(t, spawnLog); n != 1 {
+			t.Fatalf("spawns = %d, want 1", n)
+		}
+	})
 }
