@@ -592,14 +592,14 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 	if got := taskStatus(t, taskID); got != "cancelled" {
 		t.Fatalf("task not cancelled: status = %q", got)
 	}
-	var inboxType string
+	var cancelledInboxCount int
 	dbfx.QueryRow(t, `
-		SELECT type FROM inbox_item
+		SELECT COUNT(*) FROM inbox_item
 		WHERE recipient_type = 'member' AND recipient_id = $1 AND details->>'task_id' = $2
-		ORDER BY created_at DESC LIMIT 1
-	`, testUserID, taskID).Scan(&inboxType)
-	if inboxType != "quick_create_cancelled" {
-		t.Fatalf("inbox item type = %q, want quick_create_cancelled", inboxType)
+		  AND type = 'quick_create_cancelled'
+	`, testUserID, taskID).Scan(&cancelledInboxCount)
+	if cancelledInboxCount != 0 {
+		t.Fatalf("issue task cancel emitted %d quick_create_cancelled inbox items, want 0", cancelledInboxCount)
 	}
 }
 
