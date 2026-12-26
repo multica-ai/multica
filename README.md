@@ -124,7 +124,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 </p>
 
 - **[Execution log](https://multica.ai/docs/tasks) →** Replay every tool call, command, and error, timestamped.
-- **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Choose **Add to current run** on a comment or **Steer** in Chat to send guidance while the agent works. Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, OpenCode, Pi, and Antigravity today.
+- **[Steer a running agent](https://multica.ai/docs/providers#steer-a-running-run) →** Choose **Add to current run** on a comment or **Steer** in Chat to send guidance while the agent works. Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, OpenCode, Pi, and Antigravity today. Oh-My-Pi supports steering only through issue comments when you use the built-in CLI.
 - **Usage analytics →** See what each run cost, per agent and per issue.
 - **[Review gates](https://multica.ai/docs/issues) →** Work lands in review, not in main. You decide what ships.
 - **[Inbox](https://multica.ai/docs/inbox) →** Get pinged when an agent needs a call, not for every step.
