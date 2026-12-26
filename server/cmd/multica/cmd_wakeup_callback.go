@@ -46,7 +46,7 @@ func addCallbackFlags(c *cobra.Command) {
 	f := c.Flags()
 	f.Bool("until-exit", false, "Condition: the command after -- ends. The daemon runs it past this turn and wakes you with its exit code (or signal, or deadline), a log tail and the log path")
 	f.String("timeout", "", "With --until-exit: stop the command after this long, e.g. 45m (default 1h, at most 168h)")
-	f.Bool("until-callback", false, "Condition: a hook reports back with the single-use token written to --callback-token-file (see `multica wakeup callback --help`)")
+	f.Bool("until-callback", false, "Condition: a hook reports back with the single-use token written to --callback-token-file (see multica wakeup callback --help)")
 	f.String("callback-token-file", "", "With --until-callback: write the token to this new file (mode 0600); it is never printed")
 	f.String("callback-label", "", "With --until-callback: what the hook reports on, shown with the wakeup (up to 200 characters)")
 }
