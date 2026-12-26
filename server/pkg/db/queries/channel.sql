@@ -961,6 +961,29 @@ RETURNING *;
 -- name: GetChannelTaskDelivery :one
 SELECT * FROM channel_task_delivery WHERE task_id = $1;
 
+-- name: GetFeishuTaskSourceDelivery :one
+-- A delivery records only the last trigger. A group batch with multiple
+-- messages may have multiple authors. Retries share the original input batch.
+SELECT d.*
+FROM channel_task_delivery d
+JOIN agent_task_queue t ON t.id = d.task_id
+JOIN chat_session s ON s.id = t.chat_session_id AND s.agent_id = t.agent_id
+JOIN channel_installation i ON i.id = d.installation_id AND i.workspace_id = s.workspace_id
+    AND i.agent_id = s.agent_id AND i.channel_type = d.channel_type AND i.status = 'active'
+JOIN channel_chat_session_binding b ON b.id = d.binding_id AND b.chat_session_id = s.id
+    AND b.installation_id = d.installation_id AND b.channel_type = d.channel_type
+    AND b.route_revision = d.route_revision AND b.context_revision = t.channel_context_revision
+    AND b.channel_chat_id = d.channel_chat_id AND b.chat_type = d.chat_type
+WHERE d.task_id = @task_id AND d.channel_type = 'feishu'
+  AND s.workspace_id = @workspace_id AND s.status = 'active' AND b.retired_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM chat_message m
+      WHERE m.task_id = t.chat_input_task_id AND m.role = 'user'
+      HAVING COUNT(*) > 0 AND (d.chat_type = 'p2p' OR COUNT(*) = 1)
+          AND BOOL_AND(m.channel_ingested AND m.wakeup_id IS NULL AND m.chat_session_id = s.id
+                       AND m.channel_context_revision IS NOT DISTINCT FROM t.channel_context_revision)
+  );
+
 -- name: CopyChannelTaskDelivery :exec
 INSERT INTO channel_task_delivery (
     task_id, binding_id, installation_id, channel_type, channel_chat_id, chat_type,

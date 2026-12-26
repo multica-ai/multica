@@ -67,6 +67,8 @@ Tanto em mensagens diretas quanto em chats em grupo, o prompt de cada execução
 
 Quando várias mensagens são combinadas em uma única execução, `message_id` identifica a última mensagem desse lote e `sender_open_id` identifica o remetente dessa mensagem. Uma execução recuperada de um tópico mais antigo pode incluir `thread_id` sem `message_id`.
 
+Para consultar a mensagem do Feishu que iniciou uma execução, chame `GET /api/tasks/{taskId}/feishu-source` com o cabeçalho `X-Workspace-ID`. Você precisa ser membro autenticado do espaço de trabalho, ter criado a sessão de chat original e ter permissão para ler a execução. A resposta inclui `chat_id`, `chat_type`, `message_id`, `sender_open_id`, `task_id`, `chat_session_id`, `installation_id`, `route_revision` e, quando disponível, `thread_id`. A API retorna `404` se a rota não estiver mais ativa ou se não for possível confirmar o remetente, como ao combinar várias mensagens de grupo ou reativar o agente automaticamente.
+
 ### Criar uma tarefa
 
 Envie:

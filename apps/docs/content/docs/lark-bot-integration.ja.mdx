@@ -67,6 +67,8 @@ DM でもグループチャットでも、各実行のプロンプトには、�
 
 複数のメッセージが 1 回の実行にまとめられる場合、`message_id` はそのバッチの最後のメッセージを、`sender_open_id` はそのメッセージの送信者を示します。トピック内の過去の実行を復旧した場合、`message_id` がなくても `thread_id` が含まれることがあります。
 
+実行のきっかけとなった Feishu メッセージを確認するには、`X-Workspace-ID` ヘッダーを付けて `GET /api/tasks/{taskId}/feishu-source` を呼び出します。元のチャットセッションを作成し、実行の閲覧権限を持つ認証済みのワークスペースメンバーのみ利用できます。応答には `chat_id`、`chat_type`、`message_id`、`sender_open_id`、`task_id`、`chat_session_id`、`installation_id`、`route_revision` と、取得できる場合は `thread_id` が含まれます。ルートが無効な場合や、複数のグループメッセージの統合や自動起動で送信者を特定できない場合は `404` が返ります。
+
 ### タスクを作成する
 
 次のように送信します。
