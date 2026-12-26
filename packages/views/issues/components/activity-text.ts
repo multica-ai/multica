@@ -125,11 +125,13 @@ export function formatActivity(
     case "start_date_changed": {
       if (!details.to) return t(($) => $.activity.start_date_removed);
       const formatted = formatDateOnly(details.to, { month: "short", day: "numeric" }, locale);
+      if (details.source === "auto") return t(($) => $.activity.start_date_auto, { date: formatted });
       return t(($) => $.activity.start_date_set, { date: formatted });
     }
     case "due_date_changed": {
       if (!details.to) return t(($) => $.activity.due_date_removed);
       const formatted = formatDateOnly(details.to, { month: "short", day: "numeric" }, locale);
+      if (details.source === "auto") return t(($) => $.activity.due_date_auto, { date: formatted });
       return t(($) => $.activity.due_date_set, { date: formatted });
     }
     case "title_changed":

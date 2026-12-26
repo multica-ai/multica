@@ -289,6 +289,10 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		// Someone changed the status since the decision; their write wins.
 		return
 	}
+	var dates service.IssueTransitionDates
+	if err == nil {
+		err = dates.Apply(ctx, qtx, &updated, issue.Status, nil)
+	}
 	var cancelledWakeups []db.AgentTaskQueue
 	if err == nil {
 		// A no-op unless the target closes the issue.
@@ -301,6 +305,7 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		slog.Warn("pr auto-complete: status write failed", "err", err, "issue_id", uuidToString(issueID))
 		return
 	}
+	dates.Publish(h.Bus)
 	h.broadcastCancelledWakeups(ctx, updated.WorkspaceID, cancelledWakeups)
 	// A merged PR is the most common way a sub-issue reaches done; the parent
 	// hears about it on the same path as a manual status change.

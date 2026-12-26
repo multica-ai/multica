@@ -709,6 +709,8 @@
     "changed_assignee": "cambió al asignado",
     "status_changed": "cambió el estado de {{from}} a {{to}}",
     "priority_changed": "cambió la prioridad de {{from}} a {{to}}",
+    "start_date_auto": "estableció automáticamente la fecha de inicio en {{date}}",
+    "due_date_auto": "estableció automáticamente el vencimiento en {{date}}",
     "start_date_set": "estableció la fecha de inicio en {{date}}",
     "start_date_removed": "eliminó la fecha de inicio",
     "due_date_set": "estableció la fecha de entrega en {{date}}",

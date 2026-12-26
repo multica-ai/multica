@@ -770,6 +770,8 @@
     "changed_assignee": "изменил(а) исполнителя",
     "status_changed": "изменил(а) статус с {{from}} на {{to}}",
     "priority_changed": "изменил(а) приоритет с {{from}} на {{to}}",
+    "start_date_auto": "автоматически указал дату начала {{date}}",
+    "due_date_auto": "автоматически указал срок {{date}}",
     "start_date_set": "установил(а) дату начала {{date}}",
     "start_date_removed": "убрал(а) дату начала",
     "due_date_set": "установил(а) срок выполнения {{date}}",

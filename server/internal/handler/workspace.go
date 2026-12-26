@@ -473,13 +473,16 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateWorkspaceRequest struct {
-	Name        *string `json:"name"`
-	Description *string `json:"description"`
-	Context     *string `json:"context"`
-	Settings    any     `json:"settings"`
-	Repos       any     `json:"repos"`
-	IssuePrefix *string `json:"issue_prefix"`
-	AvatarURL   *string `json:"avatar_url"`
+	// A separate patch keeps an old settings snapshot from opting in or
+	// restoring the rule after another manager has turned it off.
+	IssueTransitionDateTimezone *string `json:"issue_transition_date_timezone"`
+	Name                        *string `json:"name"`
+	Description                 *string `json:"description"`
+	Context                     *string `json:"context"`
+	Settings                    any     `json:"settings"`
+	Repos                       any     `json:"repos"`
+	IssuePrefix                 *string `json:"issue_prefix"`
+	AvatarURL                   *string `json:"avatar_url"`
 }
 
 type workspaceRepoRef struct {
@@ -552,6 +555,13 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
 	}
+	if zone := req.IssueTransitionDateTimezone; zone != nil {
+		if *zone == "Local" || (*zone != "" && service.ValidateTimezone(*zone) != nil) {
+			writeError(w, http.StatusBadRequest, "issue_transition_date_timezone must be an IANA timezone or empty to disable")
+			return
+		}
+		params.IssueTransitionDateTimezone = pgtype.Text{String: *zone, Valid: true}
+	}
 	// The default quiet hours before this update; nil when they are unknown.
 	var quietBefore *service.CheckinQuietHours
 	if req.Name != nil {
@@ -590,6 +600,9 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				_ = json.Unmarshal(existing.Settings, &stored)
 			}
 			reconcilePRMergeSettings(stored, incoming)
+		} else {
+			writeError(w, http.StatusBadRequest, "settings must be an object")
+			return
 		}
 		s, _ := json.Marshal(req.Settings)
 		params.Settings = s

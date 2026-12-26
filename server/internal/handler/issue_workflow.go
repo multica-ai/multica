@@ -670,7 +670,7 @@ func writeMappingRequired(w http.ResponseWriter, plan workflowMappingPlan, msg s
 // An issue it moves into a done or closed status ends its wakeups, as any
 // status write does; the returned runs are for the caller's post-commit
 // broadcast.
-func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string) ([]db.Issue, []db.AgentTaskQueue, error) {
+func remapIssues(ctx context.Context, qtx *db.Queries, dates *service.IssueTransitionDates, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string) ([]db.Issue, []db.AgentTaskQueue, error) {
 	var changed []db.Issue
 	var cancelled []db.AgentTaskQueue
 	for _, req := range plan.Required {
@@ -683,8 +683,11 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, issue := range rows {
-			stopped, err := service.StopClosedIssueWakeups(ctx, qtx, issue)
+		for i := range rows {
+			if err := dates.Apply(ctx, qtx, &rows[i], req.StatusKey, nil); err != nil {
+				return nil, nil, err
+			}
+			stopped, err := service.StopClosedIssueWakeups(ctx, qtx, rows[i])
 			if err != nil {
 				return nil, nil, err
 			}
@@ -844,7 +847,8 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
 	}
-	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
+	var dates service.IssueTransitionDates
+	changed, cancelledWakeups, err := remapIssues(ctx, qtx, &dates, wsUUID, projectIDs, plan, req.StatusMapping)
 	if err != nil {
 		slog.Warn("UpdateIssueWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
@@ -854,8 +858,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
 	}
-	// Remapping is an administrative move: snapshots only, so it neither
-	// notifies subscribers per issue nor looks like a handoff.
+	// Publish any date entries and the snapshots without turning an
+	// administrative remap into a handoff or a status notification.
+	dates.Publish(h.Bus)
 	h.publishIssueSnapshots(ctx, changed, "member", uuidToString(member.UserID))
 	h.broadcastCancelledWakeups(ctx, wsUUID, cancelledWakeups)
 	if len(createdStatuses) > 0 {
@@ -1102,7 +1107,8 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
 	}
-	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
+	var dates service.IssueTransitionDates
+	changed, cancelledWakeups, err := remapIssues(ctx, qtx, &dates, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
 	if err != nil {
 		slog.Warn("SetProjectWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
@@ -1112,6 +1118,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
 	}
+	dates.Publish(h.Bus)
 	h.publishIssueSnapshots(ctx, changed, "member", uuidToString(member.UserID))
 	h.broadcastCancelledWakeups(ctx, wsUUID, cancelledWakeups)
 	resp := h.publishProjectWorkflowUpdate(r, workspaceID, member, updated)

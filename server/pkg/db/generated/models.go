@@ -1282,6 +1282,8 @@ type Issue struct {
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
+	StartDateConsidered bool               `json:"start_date_considered"`
+	DueDateConsidered   bool               `json:"due_date_considered"`
 }
 
 type IssueBlocker struct {

@@ -15,6 +15,7 @@ type qoderIssueChange struct {
 	issue    db.Issue
 	previous string
 	activity wakeupActivity
+	dates    IssueTransitionDates
 }
 
 // syncQoderIssue runs inside the task transition transaction. Only a status
@@ -59,6 +60,10 @@ func syncQoderIssue(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, 
 	if err != nil {
 		return nil, err
 	}
+	var dates IssueTransitionDates
+	if err := dates.Apply(ctx, q, &updated, issue.Status, nil); err != nil {
+		return nil, err
+	}
 	if !completing {
 		if err := q.SetQoderIssueRevision(ctx, db.SetQoderIssueRevisionParams{TaskID: task.ID, Revision: updated.Revision}); err != nil {
 			return nil, err
@@ -72,7 +77,7 @@ func syncQoderIssue(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, 
 	if err != nil {
 		return nil, err
 	}
-	return &qoderIssueChange{issue: updated, previous: issue.Status, activity: wakeupActivity{row: activity, actorType: "agent", actorID: util.UUIDToString(task.AgentID), details: details}}, nil
+	return &qoderIssueChange{dates: dates, issue: updated, previous: issue.Status, activity: wakeupActivity{row: activity, actorType: "agent", actorID: util.UUIDToString(task.AgentID), details: details}}, nil
 }
 
 func (s *TaskService) publishQoderIssueChange(ctx context.Context, change *qoderIssueChange) {
@@ -80,5 +85,6 @@ func (s *TaskService) publishQoderIssueChange(ctx context.Context, change *qoder
 		return
 	}
 	s.broadcastIssueUpdated(ctx, change.issue, change.previous)
+	change.dates.Publish(s.Bus)
 	(&IssueWakeupService{Tasks: s}).publishWakeupActivities(change.activity)
 }

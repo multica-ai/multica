@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -287,12 +288,13 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	}
 
 	var cancelled []db.AgentTaskQueue
+	var dates service.IssueTransitionDates
 	if params != nil {
 		out.prev, err = lockIssueForFieldUpdate(ctx, q, workspaceID, params, rawFields, workflowAssignee)
 		if err != nil {
 			return out, err
 		}
-		out.issue, cancelled, err = updateIssueStoppingWakeups(ctx, q, *params)
+		out.issue, cancelled, err = updateIssueStoppingWakeups(ctx, q, *params, out.prev.Status, rawFields, &dates)
 		if err != nil {
 			return out, err
 		}
@@ -315,6 +317,7 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
+	dates.Publish(h.Bus)
 	h.broadcastCancelledWakeups(ctx, workspaceID, cancelled)
 	return out, nil
 }

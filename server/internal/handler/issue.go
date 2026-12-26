@@ -328,6 +328,7 @@ func (h *Handler) syncQueuedIssueTaskPriority(ctx context.Context, issue db.Issu
 // the written issue and the row it replaced.
 func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, db.Issue, error) {
 	var issue, current db.Issue
+	var dates service.IssueTransitionDates
 	var cancelledWakeups []db.AgentTaskQueue
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
 		if params.DuplicateOfIssueID.Valid {
@@ -340,12 +341,13 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
+		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params, current.Status, rawFields, &dates)
 		return innerErr
 	})
 	if err != nil {
 		return issue, current, err
 	}
+	dates.Publish(h.Bus)
 	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
 	return issue, current, nil
 }
@@ -369,7 +371,7 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 // into a done/closed status, ends its wakeups with the same queries. Callers
 // run it inside the status write's transaction and broadcast the returned runs
 // after commit.
-func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
+func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams, previous string, fields map[string]json.RawMessage, dates *service.IssueTransitionDates) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) && params.ParentIssueID.Valid {
 		// UpdateIssue writes nothing when the new parent was deleted after the
@@ -380,6 +382,9 @@ func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.Up
 	}
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
+	}
+	if err := dates.Apply(ctx, q, &issue, previous, fields); err != nil {
+		return db.Issue{}, nil, fmt.Errorf("apply transition date: %w", err)
 	}
 	cancelled, err := service.StopClosedIssueWakeups(ctx, q, issue)
 	if err != nil {
@@ -4387,7 +4392,8 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
-	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
+	var dates service.IssueTransitionDates
+	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params, current.Status, rawFields, &dates)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4472,8 +4478,19 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
 	}
+	dates.Publish(h.Bus)
 	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
 	return issue, current, attachmentsChanged, nil
+}
+
+// A date changed without a patch field only when the status transaction
+// already recorded its activity. Keep the change flags for other listeners.
+func markAutomaticDate(payload map[string]any, fields map[string]json.RawMessage) {
+	for _, field := range []string{"start_date", "due_date"} {
+		if _, explicit := fields[field]; !explicit && payload[field+"_changed"] == true {
+			payload["auto_date"] = field
+		}
+	}
 }
 
 func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
@@ -4971,6 +4988,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if handoff != nil {
 		updatedPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
 	}
+	markAutomaticDate(updatedPayload, rawFields)
 	h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, updatedPayload)
 	if attachmentsChanged {
 		// The full owner snapshot must be admitted before an auxiliary event at
@@ -5981,6 +5999,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if handoff != nil {
 				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
 			}
+			markAutomaticDate(batchPayload, rawUpdates)
 			h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
 
 			// Reassignment does not cancel existing tasks (#4963 / MUL-4113) —

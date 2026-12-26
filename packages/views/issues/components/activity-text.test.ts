@@ -133,3 +133,12 @@ describe("human & issue-structure activities (MUL-10886)", () => {
       .toBe('activity.task_reassigned{"from":"Reviewer","to":"Leader"}');
   });
 });
+
+describe("transition dates", () => {
+  it.each(["start_date", "due_date"])("distinguishes automatic %s changes from manual ones", (field) => {
+    const entry = { actor_type: "system" as const, actor_id: "", action: field + "_changed", details: { to: "2026-03-08" } };
+    expect(formatActivity(entry, t, "en")).toContain(`activity.${field}_set`);
+    expect(formatActivity({ ...entry, details: { ...entry.details, source: "auto" } }, t, "en"))
+      .toBe(`activity.${field}_auto{"date":"Mar 8"}`);
+  });
+});

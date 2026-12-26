@@ -72,7 +72,14 @@ UPDATE workspace SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
-    settings = COALESCE(sqlc.narg('settings'), settings),
+    -- Only the explicit switch can change the date policy. A client saving
+    -- another preference may send a stale copy of the whole settings object.
+    settings = CASE
+        WHEN sqlc.narg('settings')::jsonb IS NULL AND sqlc.narg('issue_transition_date_timezone')::text IS NULL THEN settings
+        ELSE (COALESCE(sqlc.narg('settings')::jsonb, settings) - 'issue_transition_date_timezone')
+            || jsonb_strip_nulls(jsonb_build_object('issue_transition_date_timezone',
+                NULLIF(COALESCE(sqlc.narg('issue_transition_date_timezone')::text, settings->>'issue_transition_date_timezone'), '')))
+    END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
     avatar_url = COALESCE(sqlc.narg('avatar_url'), avatar_url),

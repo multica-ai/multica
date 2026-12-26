@@ -120,19 +120,26 @@ func (s *IssueWakeupService) publishWakeupActivities(activities ...wakeupActivit
 		if !a.row.ID.Valid {
 			continue
 		}
-		s.Tasks.Bus.Publish(events.Event{
-			Type: protocol.EventActivityCreated, WorkspaceID: util.UUIDToString(a.row.WorkspaceID),
-			ActorType: a.actorType, ActorID: a.actorID,
-			Payload: map[string]any{
-				"issue_id": util.UUIDToString(a.row.IssueID),
-				"entry": map[string]any{
-					"type": "activity", "id": util.UUIDToString(a.row.ID),
-					"actor_type": a.actorType, "actor_id": a.actorID, "action": a.row.Action,
-					"details": a.details, "created_at": a.row.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
-				},
-			},
-		})
+		publishIssueActivity(s.Tasks.Bus, a.row, a.actorType, a.actorID, a.details)
 	}
+}
+
+func publishIssueActivity(bus *events.Bus, row db.ActivityLog, actorType, actorID string, details json.RawMessage) {
+	if bus == nil {
+		return
+	}
+	bus.Publish(events.Event{
+		Type: protocol.EventActivityCreated, WorkspaceID: util.UUIDToString(row.WorkspaceID),
+		ActorType: actorType, ActorID: actorID,
+		Payload: map[string]any{
+			"issue_id": util.UUIDToString(row.IssueID),
+			"entry": map[string]any{
+				"type": "activity", "id": util.UUIDToString(row.ID),
+				"actor_type": actorType, "actor_id": actorID, "action": row.Action,
+				"details": details, "created_at": row.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
+			},
+		},
+	})
 }
 
 // publishWakeupChanged tells clients to read an issue's rules again after a
