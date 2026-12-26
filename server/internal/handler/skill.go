@@ -1172,22 +1172,26 @@ func (s *importedSkill) skippedBinaryNote() string {
 		if i > 0 {
 			part = ", " + path
 		}
-		// Reserve one rune for the closing period. Stop before a filename that
-		// would not fit whole, so a multi-byte name is never split.
-		if utf8.RuneCountInString(note)+utf8.RuneCountInString(part)+1 > maxNoteRunes {
+		// "..." replaces the closing period once a later filename is dropped,
+		// so a name is kept only when it and that marker both fit. Names are
+		// never split, including multi-byte ones.
+		marker := 1
+		if i+1 < len(s.skippedFiles) {
+			marker = 3
+		}
+		if utf8.RuneCountInString(note)+utf8.RuneCountInString(part)+marker > maxNoteRunes {
 			omitted = true
 			break
 		}
 		note += part
 	}
-	if omitted {
+	if omitted || utf8.RuneCountInString(note) > maxNoteRunes-1 {
+		if utf8.RuneCountInString(note) > maxNoteRunes-3 {
+			note = trimToRuneBoundary(note, maxNoteRunes-3)
+		}
 		return note + "..."
 	}
-	note += "."
-	if utf8.RuneCountInString(note) > maxNoteRunes {
-		return trimToRuneBoundary(prefix, maxNoteRunes-3) + "..."
-	}
-	return note
+	return note + "."
 }
 
 // trimToRuneBoundary returns the longest prefix of s that is at most n runes

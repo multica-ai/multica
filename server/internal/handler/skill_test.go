@@ -1697,7 +1697,9 @@ func TestFetchFromSkillsSh_SkipsOversizedPNGWithNullDownloadURL(t *testing.T) {
 
 func TestSkippedBinaryNote_TruncatesOnFilenameBoundary(t *testing.T) {
 	s := &importedSkill{}
-	for i := 0; i < 12; i++ {
+	// Twelve short names fit under the cap and must stay a complete sentence.
+	// A longer list has to drop later names whole and end in an ellipsis.
+	for i := 0; i < 30; i++ {
 		s.noteSkippedBinary(fmt.Sprintf("files/%02d-%s.png", i, strings.Repeat("🌷", 8)), int64(maxImportFileSize+1))
 	}
 	note := s.skippedBinaryNote()
@@ -1713,7 +1715,7 @@ func TestSkippedBinaryNote_TruncatesOnFilenameBoundary(t *testing.T) {
 	if !strings.HasSuffix(note, "...") {
 		t.Fatalf("note = %q, want an ellipsis after the last whole filename", note)
 	}
-	if !strings.Contains(note, "files/00-") || strings.Contains(note, "files/11-") {
+	if !strings.Contains(note, "files/00-") || strings.Contains(note, "files/29-") {
 		t.Fatalf("note = %q, want an early filename kept and a later one omitted whole", note)
 	}
 	// A cut inside a filename would leave a partial tulip or a dangling separator.
