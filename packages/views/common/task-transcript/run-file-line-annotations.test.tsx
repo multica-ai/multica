@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { forwardRef, useImperativeHandle, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -123,8 +124,9 @@ function savedNote(overrides: Partial<ReplyAnnotation> = {}, digest = "digest-1"
 
 function renderPanel({
   withTarget = true,
+  narrow = false,
   sourceChanged = () => false,
-}: { withTarget?: boolean; sourceChanged?: (annotation: ReplyAnnotation) => boolean } = {}) {
+}: { withTarget?: boolean; narrow?: boolean; sourceChanged?: (annotation: ReplyAnnotation) => boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
   return renderWithI18n(
     <QueryClientProvider client={client}>
@@ -132,7 +134,7 @@ function renderPanel({
         {(value: RunAnnotationsValue | null) => (
           <>
             <RunFileDiffView taskId={target.taskId} agentName="Fixture Worker" onBack={() => {}} />
-            {value ? <RunAnnotationBar value={value} narrow={false} sourceChanged={sourceChanged} onGoToReply={() => {}} /> : null}
+            {value ? <RunAnnotationBar value={value} narrow={narrow} sourceChanged={sourceChanged} onGoToReply={() => {}} /> : null}
           </>
         )}
       </RunAnnotationsScope>
@@ -367,5 +369,58 @@ describe("annotating a run's changed lines", () => {
     await openFile();
     await screen.findByTestId("run-file-diff-body-purged");
     expect(screen.queryByRole("button", { name: /^Annotate/ })).not.toBeInTheDocument();
+  });
+
+  it("wraps the narrow annotation bar without a spacer element", async () => {
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel({ narrow: true });
+    const bar = await screen.findByTestId("run-annotation-bar");
+    expect(bar.className).toContain("flex-wrap");
+    expect(bar.querySelector("span.flex-1")).toBeNull();
+    expect(within(bar).getByRole("button", { name: "1 annotation" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Go to reply" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Send all" })).toBeInTheDocument();
+  });
+
+  it("returns focus to the annotated line when dismissing the single-annotation list with Escape", async () => {
+    const user = userEvent.setup();
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote());
+    renderPanel();
+    await openFile();
+    await screen.findByRole("button", { name: "Annotate new line 1" });
+
+    const countBtn = screen.getByRole("button", { name: "1 annotation" });
+    await user.click(countBtn);
+    expect(await screen.findByRole("dialog", { name: "1 annotation" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "1 annotation" })).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Annotate new line 1" })));
+  });
+
+  it("returns focus to the focused item's line or keeps trigger focus when multiple annotations exist", async () => {
+    const user = userEvent.setup();
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote({ quote: "old" , diff: { ...savedNote().diff!, start: { side: "before", line: 1 }, end: { side: "before", line: 1 }, before: [1, 1], after: undefined } }));
+    useCommentDraftStore.getState().addAnnotation(draftKey, savedNote({ quote: "new", diff: { ...savedNote().diff!, start: { side: "after", line: 1 }, end: { side: "after", line: 1 }, after: [1, 1] } }));
+    renderPanel();
+    await openFile();
+    await screen.findByRole("button", { name: "Annotate new line 1" });
+
+    // With focus on item #2, Escape focuses item #2's line.
+    const countBtn = screen.getByRole("button", { name: "2 annotations" });
+    await user.click(countBtn);
+    const editSecond = await screen.findByRole("button", { name: "Edit annotation 2" });
+    editSecond.focus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "2 annotations" })).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Annotate new line 1" })));
+
+    // Without focus on any item, Escape keeps Base UI's default trigger focus.
+    await user.click(countBtn);
+    expect(await screen.findByRole("dialog", { name: "2 annotations" })).toBeInTheDocument();
+    countBtn.focus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "2 annotations" })).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(countBtn));
   });
 });

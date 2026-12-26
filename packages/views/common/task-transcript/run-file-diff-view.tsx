@@ -253,6 +253,13 @@ function RunFiles({
     if (fileId) setExpanded((current) => (current.has(fileId) ? current : new Set(current).add(fileId)));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens once
   }, [editRequest]);
+  const focusRequest = annotations?.focusRequest;
+  useEffect(() => {
+    if (!focusRequest || !annotations) return;
+    const fileId = annotations.annotations.find((a) => a.id === focusRequest.id)?.diff?.fileId;
+    if (fileId) setExpanded((current) => (current.has(fileId) ? current : new Set(current).add(fileId)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one request opens once
+  }, [focusRequest]);
   const collectionStatus = collection
     ? fileChangesStatus(collection)
     : "unavailable";

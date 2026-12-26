@@ -136,6 +136,15 @@ export function useFileLineAnnotations({
     const entry = placedRef.current.find((candidate) => candidate.annotation.id === editRequest.id);
     if (entry) setComposer({ annotation: entry.annotation, existing: true, lines: entry.lines });
   }, [editRequest]);
+  const annotationFocusRequest = value?.focusRequest;
+  const handledFocusSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!annotationFocusRequest || handledFocusSeqRef.current === annotationFocusRequest.seq) return;
+    const entry = placed.find((candidate) => candidate.annotation.id === annotationFocusRequest.id);
+    if (!entry) return;
+    handledFocusSeqRef.current = annotationFocusRequest.seq;
+    returnFocus(entry.lines);
+  }, [annotationFocusRequest, placed]);
   // Let the recipient preview see the note being written, as the reply box does.
   const setPendingNote = value?.setPendingNote;
   const pendingNote = composer && !composer.existing ? composer.annotation : null;
