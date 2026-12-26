@@ -7811,10 +7811,15 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // intentional no-op: non-terminal rows, retry-pending rows, autopilot work,
 // recovery tasks themselves, unavailable source agents, and self-delegation
 // must never start a recovery loop.
+//
+// A run with no other agent's run behind it — a member's own wakeup, or a run
+// a person started — is its own source. It has no coordinator to hand back
+// to, so it recovers only when it is a member turn on a direct-handoff squad's
+// issue, and then to that squad's leader.
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
-	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
+	if failed.Status != "failed" || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
 		return nil, nil
 	}
@@ -7825,14 +7830,11 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 	if hasRetry {
 		return nil, nil
 	}
-	source, err := q.GetAgentTask(ctx, failed.DelegatedFromTaskID)
+	source, err := delegatedFailureRecoverySource(ctx, q, failed)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("load source task: %w", err)
+		return nil, err
 	}
-	if source.AutopilotRunID.Valid || !source.IssueID.Valid || source.AgentID == failed.AgentID {
+	if source.AutopilotRunID.Valid || !source.IssueID.Valid {
 		return nil, nil
 	}
 	issue, err := q.GetIssue(ctx, source.IssueID)
@@ -7846,6 +7848,8 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 	leaderSquad := squadDirectHandoffLeader(ctx, q, issue, failed, source)
 	if leaderSquad != nil {
 		coordinatorID = leaderSquad.LeaderID
+	} else if source.ID == failed.ID {
+		return nil, nil
 	}
 	agent, err := q.GetAgent(ctx, coordinatorID)
 	if err != nil {
@@ -7858,6 +7862,28 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 		return nil, nil
 	}
 	return &delegatedFailureRecoveryTarget{failed: failed, source: source, issue: issue, agent: agent, leaderSquad: leaderSquad}, nil
+}
+
+// delegatedFailureRecoverySource returns the run that handed the failed work
+// over, or the failed run itself when no other agent's run did: it has no
+// delegation edge, the edge points at a run that no longer exists, or the
+// edge points at the same agent's earlier run (a wakeup it registered for
+// itself). ListPendingDelegatedFailureRecoveries resolves the same source.
+func delegatedFailureRecoverySource(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (db.AgentTaskQueue, error) {
+	if !failed.DelegatedFromTaskID.Valid {
+		return failed, nil
+	}
+	source, err := q.GetAgentTask(ctx, failed.DelegatedFromTaskID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return failed, nil
+		}
+		return db.AgentTaskQueue{}, fmt.Errorf("load source task: %w", err)
+	}
+	if source.AgentID == failed.AgentID {
+		return failed, nil
+	}
+	return source, nil
 }
 
 // canDispatchDelegatedFailureRecovery matches the lifecycle predicate in
