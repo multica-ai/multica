@@ -189,10 +189,18 @@ func protectedResourceMetadataURL(resource *url.URL) string {
 
 func authorizationMetadataURLs(issuer *url.URL) []string {
 	path := strings.TrimSuffix(issuer.EscapedPath(), "/")
-	result := make([]string, 0, 2)
+	result := make([]string, 0, 3)
 	for _, wellKnown := range []string{"oauth-authorization-server", "openid-configuration"} {
 		candidate := *issuer
 		candidate.Path = "/.well-known/" + wellKnown + path
+		candidate.RawPath = ""
+		candidate.RawQuery = ""
+		candidate.Fragment = ""
+		result = append(result, candidate.String())
+	}
+	if path != "" {
+		candidate := *issuer
+		candidate.Path = path + "/.well-known/openid-configuration"
 		candidate.RawPath = ""
 		candidate.RawQuery = ""
 		candidate.Fragment = ""

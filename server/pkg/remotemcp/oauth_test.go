@@ -19,10 +19,63 @@ func TestProtectedResourceMetadataURLPreservesResourcePath(t *testing.T) {
 }
 
 func TestAuthorizationMetadataURLsPreserveIssuerPath(t *testing.T) {
-	issuer, _ := url.Parse("https://login.example.com/tenant")
-	got := authorizationMetadataURLs(issuer)
-	if len(got) != 2 || got[0] != "https://login.example.com/.well-known/oauth-authorization-server/tenant" || got[1] != "https://login.example.com/.well-known/openid-configuration/tenant" {
-		t.Fatalf("authorizationMetadataURLs = %#v", got)
+	cases := []struct {
+		name   string
+		issuer string
+		want   []string
+	}{
+		{
+			name:   "single path segment",
+			issuer: "https://login.example.com/tenant",
+			want: []string{
+				"https://login.example.com/.well-known/oauth-authorization-server/tenant",
+				"https://login.example.com/.well-known/openid-configuration/tenant",
+				"https://login.example.com/tenant/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "nested path with trailing slash query and fragment",
+			issuer: "https://auth.example.com/realms/myrealm/?ignored=1#frag",
+			want: []string{
+				"https://auth.example.com/.well-known/oauth-authorization-server/realms/myrealm",
+				"https://auth.example.com/.well-known/openid-configuration/realms/myrealm",
+				"https://auth.example.com/realms/myrealm/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "root issuer without trailing slash",
+			issuer: "https://login.example.com",
+			want: []string{
+				"https://login.example.com/.well-known/oauth-authorization-server",
+				"https://login.example.com/.well-known/openid-configuration",
+			},
+		},
+		{
+			name:   "root issuer with trailing slash",
+			issuer: "https://login.example.com/",
+			want: []string{
+				"https://login.example.com/.well-known/oauth-authorization-server",
+				"https://login.example.com/.well-known/openid-configuration",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issuer, err := url.Parse(tc.issuer)
+			if err != nil {
+				t.Fatalf("parse issuer: %v", err)
+			}
+			got := authorizationMetadataURLs(issuer)
+			if len(got) != len(tc.want) {
+				t.Fatalf("authorizationMetadataURLs(%q) = %#v, want %#v", tc.issuer, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("authorizationMetadataURLs(%q)[%d] = %q, want %q", tc.issuer, i, got[i], tc.want[i])
+				}
+			}
+		})
 	}
 }
 
