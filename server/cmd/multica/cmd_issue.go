@@ -1498,6 +1498,14 @@ func runIssueGet(cmd *cobra.Command, args []string) error {
 	if err := client.GetJSON(ctx, path, &issue); err != nil {
 		return fmt.Errorf("get issue: %w", err)
 	}
+	if issue["id"] == nil && strVal(issue, "status") == "deleted" {
+		if output == "table" {
+			cli.PrintTable(os.Stdout, []string{"KEY", "STATUS", "DELETED AT"},
+				[][]string{{strVal(issue, "identifier"), "deleted", strVal(issue, "deleted_at")}})
+			return nil
+		}
+		return cli.PrintJSON(os.Stdout, issue)
+	}
 	issueID := strVal(issue, "id")
 	if issueID == "" {
 		issueID = issueRef.ID

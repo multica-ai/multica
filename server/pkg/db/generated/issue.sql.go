@@ -437,7 +437,19 @@ func (q *Queries) CreateIssueWithOrigin(ctx context.Context, arg CreateIssueWith
 
 const deleteIssue = `-- name: DeleteIssue :exec
 WITH target AS (
-    SELECT issue.id FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+    SELECT issue.id, issue.number FROM issue WHERE issue.id = $1 AND issue.workspace_id = $2
+),
+recorded_tombstone AS (
+    -- A hard delete destroys the only proof that this number was ever issued,
+    -- which made a deleted identifier indistinguishable from a never-issued
+    -- one (#9070). Record the number in the same transaction so the detail
+    -- endpoint can answer a deleted identifier with a tombstone. Numbers are
+    -- never reused (the per-workspace counter only increments), so
+    -- (workspace_id, number) cannot collide; ON CONFLICT keeps a retried
+    -- delete of the same issue idempotent.
+    INSERT INTO deleted_issue (workspace_id, number)
+    SELECT $2, number FROM target
+    ON CONFLICT DO NOTHING
 ),
 cleared_blockers AS (
  DELETE FROM issue_blocker WHERE workspace_id=$2 AND (issue_id IN (SELECT target.id FROM target) OR blocker_issue_id IN (SELECT target.id FROM target))
@@ -518,6 +530,10 @@ type DeleteIssueParams struct {
 // when a caller passes a foreign issue_id with its own workspace_id (the issue
 // itself is correctly untouched, but the links are already gone) — the exact
 // cross-tenant leak the #1661 guard above exists to prevent.
+//
+// The tombstone INSERT (recorded_tombstone) reads the same workspace-checked
+// target, so it can only ever record the deleted issue's own workspace and
+// number — inheriting the #1661 guard rather than re-deriving it.
 // The deletes below run while the caller holds the workspace's issue-blocker
 // graph lock, so each one must be an index lookup on issue_id (MUL-11359). The
 // child events are cleared in two CTEs: an OR of the two subqueries cannot use
@@ -888,6 +904,34 @@ func (q *Queries) FindRecentAutopilotDuplicateIssue(ctx context.Context, arg Fin
 		&i.DescriptionRevision,
 		&i.StatusChangedAt,
 	)
+	return i, err
+}
+
+const getDeletedIssueNumber = `-- name: GetDeletedIssueNumber :one
+SELECT number, deleted_at FROM deleted_issue
+WHERE workspace_id = $1 AND number = $2
+`
+
+type GetDeletedIssueNumberParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Number      int32       `json:"number"`
+}
+
+type GetDeletedIssueNumberRow struct {
+	Number    int32              `json:"number"`
+	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
+}
+
+// The tombstone lookup behind the identifier form of GET /api/issues/{id}:
+// when the live GetIssueByNumber misses, the detail endpoint falls through
+// here so a deleted identifier answers with its number and deletion time
+// while a never-issued number (no row here either) stays not-found. Callers
+// must resolve the workspace and match its own prefix first, exactly like
+// resolveIssueByIdentifier does for live rows.
+func (q *Queries) GetDeletedIssueNumber(ctx context.Context, arg GetDeletedIssueNumberParams) (GetDeletedIssueNumberRow, error) {
+	row := q.db.QueryRow(ctx, getDeletedIssueNumber, arg.WorkspaceID, arg.Number)
+	var i GetDeletedIssueNumberRow
+	err := row.Scan(&i.Number, &i.DeletedAt)
 	return i, err
 }
 

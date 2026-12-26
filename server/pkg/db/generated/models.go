@@ -956,6 +956,12 @@ type DataEncryptionKey struct {
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+type DeletedIssue struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Number      int32              `json:"number"`
+	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
+}
+
 type DingtalkBotIdentity struct {
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
 	InstallationID   pgtype.UUID        `json:"installation_id"`

@@ -29,7 +29,8 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 	pool := openTestPoolWithSearchPath(t, schema)
 
 	statements := []string{
-		`CREATE TABLE issue (id UUID PRIMARY KEY, workspace_id UUID NOT NULL)`,
+		`CREATE TABLE issue (id UUID PRIMARY KEY, workspace_id UUID NOT NULL, number INT NOT NULL)`,
+		`CREATE TABLE deleted_issue (workspace_id UUID NOT NULL, number INT NOT NULL, deleted_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (workspace_id, number))`,
 		`CREATE TABLE comment (id UUID PRIMARY KEY, issue_id UUID NOT NULL)`,
 		`CREATE INDEX idx_comment_issue ON comment (issue_id)`,
 		`CREATE TABLE attachment (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), issue_id UUID, comment_id UUID, url TEXT NOT NULL)`,
@@ -61,7 +62,7 @@ func TestIssueDeleteLookupIndexesMigrationAndPlans(t *testing.T) {
 	// and 5 child events as the parent. Comment attachments carry the issue id,
 	// except every 20th, as legacy rows do.
 	statements = append(statements,
-		`INSERT INTO issue SELECT md5('issue-' || i)::uuid, md5('ws-' || i % 20)::uuid FROM generate_series(1, 2000) i`,
+		`INSERT INTO issue SELECT md5('issue-' || i)::uuid, md5('ws-' || i % 20)::uuid, i FROM generate_series(1, 2000) i`,
 		`INSERT INTO comment SELECT md5('comment-' || i || '-' || c)::uuid, md5('issue-' || i)::uuid
 		 FROM generate_series(1, 2000) i, generate_series(1, 5) c`,
 		`INSERT INTO attachment (issue_id, url)

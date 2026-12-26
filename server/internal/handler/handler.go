@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -1210,14 +1211,14 @@ func (h *Handler) isWorkspaceEntity(ctx context.Context, userType, userID, works
 }
 
 func (h *Handler) loadIssueForUser(w http.ResponseWriter, r *http.Request, issueID string) (db.Issue, bool) {
-	return h.loadIssueForUserWithDescription(w, r, issueID, true)
+	return h.loadIssueForUserWithDescription(w, r, issueID, true, false)
 }
 
 // loadIssueForUserWithDescription is loadIssueForUser for callers that
 // project description out: includeDescription=false reads the row through a
 // query that selects NULL for the (up to 64k-char) description column, so the
 // large value is never read from storage.
-func (h *Handler) loadIssueForUserWithDescription(w http.ResponseWriter, r *http.Request, issueID string, includeDescription bool) (db.Issue, bool) {
+func (h *Handler) loadIssueForUserWithDescription(w http.ResponseWriter, r *http.Request, issueID string, includeDescription, includeDeleted bool) (db.Issue, bool) {
 	if _, ok := requireUserID(w, r); !ok {
 		return db.Issue{}, false
 	}
@@ -1240,6 +1241,29 @@ func (h *Handler) loadIssueForUserWithDescription(w http.ResponseWriter, r *http
 			return db.Issue{}, false
 		}
 		return issue, true
+	}
+
+	// Only the detail endpoint distinguishes a deleted key from an unknown one.
+	// ErrNoRows comes from the live lookup after workspace and prefix checks.
+	if includeDeleted && errors.Is(err, pgx.ErrNoRows) && r.Context().Err() == nil {
+		if parts := splitIdentifier(issueID); parts != nil {
+			wsID, parseErr := util.ParseUUID(workspaceID)
+			if parseErr == nil {
+				deleted, lookupErr := h.Queries.GetDeletedIssueNumber(r.Context(), db.GetDeletedIssueNumberParams{
+					WorkspaceID: wsID, Number: parts.number,
+				})
+				if writeQueryCancellation(w, r, lookupErr) {
+					return db.Issue{}, false
+				}
+				if lookupErr == nil {
+					writeJSON(w, http.StatusOK, DeletedIssueTombstoneResponse{
+						Identifier: fmt.Sprintf("%s-%d", strings.ToUpper(parts.prefix), deleted.Number),
+						Number:     deleted.Number, Status: "deleted", DeletedAt: deleted.DeletedAt.Time.UTC(),
+					})
+					return db.Issue{}, false
+				}
+			}
+		}
 	}
 
 	issueUUID, err := util.ParseUUID(issueID)

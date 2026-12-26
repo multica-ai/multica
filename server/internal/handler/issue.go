@@ -2777,6 +2777,19 @@ ORDER BY
 	writeJSON(w, http.StatusOK, GroupedIssuesResponse{Groups: groups, CreatedByUserID: r.URL.Query().Get("created_by_user_id")})
 }
 
+// DeletedIssueTombstoneResponse answers the identifier form of
+// GET /api/issues/{id} for a hard-deleted issue (#9070). The shape is
+// deliberately minimal — the caller needs to know the number was once issued
+// and when it went away — and the contract is machine-readable: a never-issued
+// number keeps returning 404, so callers never parse free-text error strings
+// to tell the two apart.
+type DeletedIssueTombstoneResponse struct {
+	Identifier string    `json:"identifier"`
+	Number     int32     `json:"number"`
+	Status     string    `json:"status"`
+	DeletedAt  time.Time `json:"deleted_at"`
+}
+
 func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	// The steps below share one read of the caller's hidden projects, the
 	// workspace row and the issue's blockers (MUL-11329).
@@ -2788,7 +2801,7 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	// row, so an explicit fields whitelist that does not never reads the column.
 	// attachments needs it to tell which files the description references.
 	selectDescription := len(fields) == 0 || slices.Contains(fields, "description") || slices.Contains(fields, "attachments")
-	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
+	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription, true)
 	if !ok {
 		return
 	}
