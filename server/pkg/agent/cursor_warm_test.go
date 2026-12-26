@@ -44,6 +44,14 @@ while IFS= read -r line; do
       *'"method":"session/prompt"'*) printf 'session/prompt\n' >> "$CURSOR_REQUESTS_FILE";;
     esac
   fi
+  if [ -n "$CURSOR_PROMPTS_FILE" ]; then
+    case "$line" in
+      *'"method":"session/prompt"'*)
+        # json.Marshal orders map keys alphabetically: text before type.
+        printf '%s\n' "$line" | sed -n 's/.*"prompt":\[{"text":"\([^"]*\)","type":"text".*/\1/p' >> "$CURSOR_PROMPTS_FILE"
+        ;;
+    esac
+  fi
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
@@ -291,7 +299,7 @@ func TestCursorWarmFailedTurnNotParked(t *testing.T) {
 	}
 }
 
-func TestCursorWarmPromptTimeSessionNotFoundRejectsResume(t *testing.T) {
+func TestCursorWarmPromptTimeSessionNotFoundRetiresPointer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
 	}
@@ -325,14 +333,23 @@ func TestCursorWarmPromptTimeSessionNotFoundRejectsResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	r2 := runTurn("task-2", "mat_t2", "ses-warm-1")
+	// The prompt was already sent, so no transport switch can save the turn
+	// — the daemon's fresh-session retry (tools == 0) is the only route
+	// left, and it fires only on ResumeRejected with no session id. Keeping
+	// the dead pointer here is what made the failure permanent. The agent
+	// layer must not retry either: the prompt was delivered once and the
+	// rerun decision belongs to the daemon's tools gate.
 	if !r2.ResumeRejected || r2.SessionID != "" {
-		t.Fatalf("Turn 2 result = %+v, want ResumeRejected with a cleared session id", r2)
+		t.Fatalf("Turn 2 result = %+v, want ResumeRejected with an empty id so the daemon retries fresh", r2)
 	}
 	if r2.Status != "failed" || !strings.Contains(strings.ToLower(r2.Error), "session not found") {
 		t.Fatalf("Turn 2 result = %+v, want failed with the resume rejection", r2)
 	}
 	if pool.Len() != 0 {
 		t.Fatalf("pool.Len() after the rejection = %d, want 0 (the process closed)", pool.Len())
+	}
+	if n := countFileLines(t, spawnLog); n != 1 {
+		t.Fatalf("prompt-time rejection spawned %d processes, want 1 (no agent-layer replay of a delivered prompt)", n)
 	}
 }
 
@@ -394,35 +411,195 @@ func TestCursorWarmPoolHitAcrossPerTaskEnvPaths(t *testing.T) {
 	}
 }
 
-func TestCursorWarmSessionLoadRejectedFallsBackCold(t *testing.T) {
+// TestCursorWarmResumeUnrecoverableFallsBackToFreshSession drives the resume
+// routing over Cursor's real refusal frame (invalid_params, the id inside
+// escaped quotes in a JSON data object):
+//
+//   - an id with no transport record falls through to the print resume after
+//     the ACP refusal — the id may live in a print store the ACP load cannot
+//     see (verified against the real CLI: such restores are real), and the
+//     continuity check makes the CLI's silent rebuild disclosable by the
+//     agent;
+//   - an id recorded as ACP-owned is rebuilt for real, with the caller's
+//     continuity notice, because its ACP refusal is final.
+func TestCursorWarmResumeUnrecoverableFallsBackToFreshSession(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake binary requires a POSIX shell")
 	}
 
-	dir := t.TempDir()
-	spawnLog := filepath.Join(dir, "spawns.log")
-	turnFile := filepath.Join(dir, "turns.txt")
-	flags := filepath.Join(dir, "flags")
-	if err := os.MkdirAll(flags, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(flags, "load-fail"), []byte("1"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	coldFixture := `
+if [ "$1" != acp ]; then
+  args_line=$(printf '%s\n' "$@")
+  printf -- '--CALL--\n' >> "$COLD_ARGS"
+  printf '%s\n' "$args_line" >> "$COLD_ARGS"
+  cat >> "$COLD_PROMPTS"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"ses-warm-1"}'
+  printf '%s\n' '{"type":"result","subtype":"success","result":"restored history","session_id":"ses-warm-1"}'
+  exit 0
+fi
+`
 
-	fakeCursor := filepath.Join(dir, "cursor-agent")
-	writeTestExecutable(t, fakeCursor, []byte(fakeCursorWarmScript(spawnLog, turnFile)))
+	t.Run("unknown id resumes via print after the refusal", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		turnFile := filepath.Join(dir, "turns.txt")
+		coldArgs := filepath.Join(dir, "cold-args")
+		coldPrompts := filepath.Join(dir, "cold-prompts")
+		requests := filepath.Join(dir, "requests")
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "load-fail"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 
-	pool := newCursorWarmTestPool(t)
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		script := fakeCursorWarmScript(spawnLog, turnFile)
+		script = strings.Replace(script,
+			`"code":-32002,"message":"ACP session not found"`,
+			`"code":-32602,"message":"Invalid params","data":{"message":"Session \\"ses-warm-1\\" not found"}`, 1)
+		script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\n"+coldFixture, 1)
+		writeTestExecutable(t, fakeCursor, []byte(script))
 
-	b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{"CURSOR_FLAGS_DIR": flags}, "task-1", "mat_t1")
-	res := runCursorWarmTurn(t, b, dir, "task-1", "ses-gone", "brief-v1", "")
-	if res.Status != "failed" || !res.ResumeRejected || !strings.Contains(strings.ToLower(res.Error), "session not found") {
-		t.Fatalf("rejected-resume result = %+v, want failed + ResumeRejected", res)
-	}
-	if pool.Len() != 0 {
-		t.Fatalf("pool.Len() after a rejected resume = %d, want 0", pool.Len())
-	}
+		pool := newCursorWarmTestPool(t)
+		b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_FLAGS_DIR": flags, "CURSOR_REQUESTS_FILE": requests,
+			"COLD_ARGS": coldArgs, "COLD_PROMPTS": coldPrompts,
+		}, "task-1", "mat_t1")
+
+		sess, err := b.Execute(context.Background(), "hello", ExecOptions{
+			Cwd:               dir,
+			ResumeSessionID:   "ses-warm-1",
+			WarmPoolBriefHash: "brief-v1",
+			Timeout:           15 * time.Second,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		res := <-sess.Result
+
+		if res.Status != "completed" || res.SessionID != "ses-warm-1" {
+			t.Fatalf("result = %+v, want the print resume completing on the recorded id", res)
+		}
+		rpcs, err := os.ReadFile(requests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(rpcs), "session/load"); got != 1 {
+			t.Fatalf("session/load ran %d times, want 1 (one ACP attempt, then the print route)", got)
+		}
+		if strings.Contains(string(rpcs), "session/prompt") {
+			t.Fatal("the turn must move to print after the refusal, never prompt the refused ACP session")
+		}
+		args, err := os.ReadFile(coldArgs)
+		if err != nil {
+			t.Fatalf("no print resume attempt: %v", err)
+		}
+		if !strings.Contains(string(args), "--resume\nses-warm-1\n") {
+			t.Fatalf("print resume must carry the recorded id: %s", args)
+		}
+		delivered, _ := os.ReadFile(coldPrompts)
+		// The print prompt travels as raw stdin text: the check's newlines
+		// stay real newlines.
+		if got := strings.TrimSpace(string(delivered)); got != cursorResumeContinuityCheck+"\n\nhello" {
+			t.Fatalf("print resume prompt = %q, want the continuity check in front of the original prompt", got)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0 (the refused process closed; print sessions do not park)", pool.Len())
+		}
+	})
+
+	t.Run("an ACP-owned id is rebuilt with the caller's notice", func(t *testing.T) {
+		dir := t.TempDir()
+		spawnLog := filepath.Join(dir, "spawns.log")
+		turnFile := filepath.Join(dir, "turns.txt")
+		prompts := filepath.Join(dir, "prompts")
+		requests := filepath.Join(dir, "requests")
+		flags := filepath.Join(dir, "flags")
+		if err := os.MkdirAll(flags, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		fakeCursor := filepath.Join(dir, "cursor-agent")
+		script := fakeCursorWarmScript(spawnLog, turnFile)
+		script = strings.Replace(script,
+			`"code":-32002,"message":"ACP session not found"`,
+			`"code":-32602,"message":"Invalid params","data":{"message":"Session \\"ses-warm-1\\" not found"}`, 1)
+		writeTestExecutable(t, fakeCursor, []byte(script))
+
+		pool := newCursorWarmTestPool(t)
+		runTurn := func(taskID, token, resumeID string) Result {
+			b := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+				"CURSOR_FLAGS_DIR": flags, "CURSOR_REQUESTS_FILE": requests, "CURSOR_PROMPTS_FILE": prompts,
+			}, taskID, token)
+			return runCursorWarmTurn(t, b, dir, taskID, resumeID, "brief-v1", "")
+		}
+
+		// Warm-up turn records the id as ACP-owned (session/new succeeded).
+		r1 := runTurn("task-1", "mat_t1", "")
+		if r1.Status != "completed" {
+			t.Fatalf("warm-up turn = %+v", r1)
+		}
+		if got := readCursorSessionTransport(dir, "ses-warm-1"); got != cursorTransportACP {
+			t.Fatalf("transport record = %q, want %q after an ACP session/new", got, cursorTransportACP)
+		}
+
+		// The recorded id is now refused: the ACP verdict is final for an
+		// ACP-owned id, so the chain rebuilds instead of attempting a print
+		// resume that would silently start an empty session. Evict the
+		// parked process first (simulating it dying between turns): a live
+		// parked process would take the turn directly without a load.
+		pool.Evict("cursor", "ses-warm-1")
+		if err := os.WriteFile(filepath.Join(flags, "load-fail"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b2 := newCursorWarmBackend(t, fakeCursor, pool, map[string]string{
+			"CURSOR_FLAGS_DIR": flags, "CURSOR_REQUESTS_FILE": requests, "CURSOR_PROMPTS_FILE": prompts,
+		}, "task-2", "mat_t2")
+		sess, err := b2.Execute(context.Background(), "hello", ExecOptions{
+			Cwd:                    dir,
+			ResumeSessionID:        "ses-warm-1",
+			WarmPoolBriefHash:      "brief-v1",
+			Timeout:                15 * time.Second,
+			ResumeContinuityNotice: "[continuity notice]",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range sess.Messages {
+		}
+		res := <-sess.Result
+
+		if res.Status != "completed" || res.SessionID != "ses-warm-1" {
+			t.Fatalf("result = %+v, want the rebuild completing on the fresh session", res)
+		}
+		delivered, err := os.ReadFile(prompts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Two prompts in the file: the warm-up turn's bare "hello" and the
+		// rebuild's — the latter carries the caller's notice with its
+		// newlines JSON-escaped. The refused attempt never prompted.
+		lines := strings.Split(strings.TrimSpace(string(delivered)), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("prompts delivered = %q, want the warm-up turn and the rebuild", delivered)
+		}
+		if lines[0] != "hello" {
+			t.Fatalf("warm-up prompt = %q, want the bare prompt", lines[0])
+		}
+		if !strings.HasPrefix(lines[1], "[continuity notice]") || !strings.HasSuffix(lines[1], "hello") {
+			t.Fatalf("rebuilt prompt = %q, want the caller's continuity notice in front of the original prompt", lines[1])
+		}
+		if n := countFileLines(t, spawnLog); n != 3 {
+			t.Fatalf("spawned %d processes, want 3 (the warm-up, the refused attempt, and the rebuild's fresh process)", n)
+		}
+		if pool.Len() != 1 {
+			t.Fatalf("pool.Len() = %d, want 1 (the rebuilt session parks for later turns)", pool.Len())
+		}
+	})
 }
 
 func TestCursorWarmSetModelRunsOncePerProcess(t *testing.T) {

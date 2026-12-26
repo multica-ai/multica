@@ -35,16 +35,38 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// A daemon with the warm pool enabled keeps the ACP process alive across
 	// turns (cursor_warm.go); without the pool — or for per-task claims the
 	// ACP launch cannot carry (skills, steering, custom args) — every turn
-	// spawns and reaps its own stream-json process below.
+	// goes through the print transport below.
 	if b.cfg.WarmPool != nil && cursorWarmEligible(opts) {
 		return b.executeWarmCursor(ctx, lookedUp, prompt, opts)
 	}
+	// The cold path carries every resume of supplement/skill/custom-args
+	// claims, and the CLI silently rebuilds an unknown id on --resume
+	// (verified against the real CLI: the resumed chat came back with no
+	// history and no notice). The continuity check is the disclosure
+	// backstop: the agent states the loss when it finds no history, and
+	// stays quiet when the resume brought it back.
+	if opts.ResumeSessionID != "" {
+		return b.resumeCursorViaPrint(ctx, lookedUp, prompt, opts, time.Now(), "print-only claim (supplement, skills, custom args)")
+	}
+	return b.executePrintCursor(ctx, lookedUp, prompt, opts)
+}
 
+// executePrintCursor runs one turn as its own `cursor-agent -p
+// --output-format stream-json` process — the print transport, the one-shot
+// counterpart of the warm ACP path. Every session id the stream reports is
+// recorded as print-owned (cursor_sessions.go): the id lives in this
+// transport's session store, whether the run just created it or the CLI
+// echoed it back on a resume.
+func (b *cursorBackend) executePrintCursor(ctx context.Context, execPath, prompt string, opts ExecOptions) (*Session, error) {
+	execName := b.cfg.ExecutablePath
+	if execName == "" {
+		execName = "cursor-agent"
+	}
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
 	args := buildCursorArgs(opts, b.cfg.Logger)
-	cmd, _, _ := b.cfg.commandAt(execName).execVia(runCtx, chooseCursorInvocation, lookedUp, args, b.cfg.Logger)
+	cmd, _, _ := b.cfg.commandAt(execName).execVia(runCtx, chooseCursorInvocation, execPath, args, b.cfg.Logger)
 	hideAgentWindow(cmd)
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(args))
 	cmd.WaitDelay = 500 * time.Millisecond
@@ -184,6 +206,13 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 
 			if sid := evt.readSessionID(); sid != "" {
 				sessionID = sid
+				// The print transport owns whichever session id it reports —
+				// a fresh one it just created, or the recorded id it echoed
+				// back on a resume (the CLI keeps the id either way, even
+				// when it silently rebuilt). Recording here is what makes
+				// the next resume route to print instead of a guaranteed
+				// ACP refusal.
+				recordCursorSessionTransport(opts.Cwd, sid, cursorTransportPrint)
 				supplements.activate(sid)
 			}
 
