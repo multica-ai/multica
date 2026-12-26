@@ -51,3 +51,27 @@ export function parseWithFallback<T>(
   );
   return fallback;
 }
+
+/**
+ * Validate a JSON value parsed from an API response against a zod schema,
+ * logging a warning and throwing if validation fails. Use for fail-closed
+ * endpoints where degrading to an empty fallback would hide real state (e.g.,
+ * preflight checks guarding destructive actions).
+ */
+export function parseStrict<T>(
+  data: unknown,
+  schema: ZodType<T>,
+  opts: ParseOptions,
+): T {
+  const result = schema.safeParse(data);
+  if (result.success) return result.data;
+  schemaLogger.warn(
+    `API response failed strict schema validation: ${opts.endpoint}`,
+    {
+      endpoint: opts.endpoint,
+      issues: result.error.issues,
+      received: data,
+    },
+  );
+  throw new Error(`Invalid API response from ${opts.endpoint}`);
+}

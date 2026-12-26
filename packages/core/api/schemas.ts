@@ -32,7 +32,10 @@ import type {
   ChatPendingTask,
   ChatQueuedTask,
   ChatSession,
+  ChatSessionsBatchResponse,
   ChatWakeup,
+  PendingChatTaskItem,
+  PendingChatTasksResponse,
   PrioritizeQueuedChatTaskResponse,
   ReorderQueuedChatTasksResponse,
   SendChatMessageResponse,
@@ -3085,6 +3088,7 @@ export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   status: z.enum(["active", "archived"]).catch("active"),
   has_unread: z.boolean().default(false),
   unread_count: z.number().optional(),
+  archived_unread_count: z.number().optional(),
   last_message: ChatLastMessageSchema.nullable().optional().catch(undefined),
   pinned: z.boolean().optional(),
   is_project_main: z.boolean().optional().catch(undefined),
@@ -3110,6 +3114,19 @@ export const ChatSessionListSchema = z
   .transform((sessions) => sessions.filter((session) => session.id !== ""))
   .default([]);
 export const EMPTY_CHAT_SESSION_LIST: ChatSession[] = [];
+
+export const ChatSessionsBatchResponseSchema: z.ZodType<ChatSessionsBatchResponse> = z
+  .object({
+    count: z.number().default(0),
+    ids: z.array(z.string()).default([]),
+    protected_count: z.number().optional(),
+    cancelled_wakeup_count: z.number().optional(),
+  })
+  .loose();
+export const EMPTY_CHAT_SESSIONS_BATCH_RESPONSE: ChatSessionsBatchResponse = {
+  count: 0,
+  ids: [],
+};
 
 // Deferred-cancellation draft restores
 // (`GET /api/chat/sessions/{id}/draft-restores`, #5219) feed the composer
@@ -3236,6 +3253,27 @@ export const ChatWakeupListSchema = z.array(z.unknown()).transform((rows) =>
   }),
 );
 export const EMPTY_CHAT_WAKEUP_LIST: ChatWakeup[] = [];
+
+// Fail-closed schemas for bulk-archive safety guards: a malformed payload or
+// row must reject instead of silently turning into an empty list that skips
+// active-run protection or permanent-wakeup confirmation.
+export const StrictChatWakeupListSchema: z.ZodType<ChatWakeup[]> =
+  z.array(ChatWakeupSchema);
+
+export const PendingChatTaskItemSchema: z.ZodType<PendingChatTaskItem> = z
+  .object({
+    task_id: z.string().min(1),
+    status: z.string().min(1),
+    chat_session_id: z.string().min(1),
+  })
+  .loose();
+
+export const PendingChatTasksResponseSchema: z.ZodType<PendingChatTasksResponse> =
+  z
+    .object({
+      tasks: z.array(PendingChatTaskItemSchema),
+    })
+    .loose();
 
 export const SendChatMessageResponseSchema: z.ZodType<SendChatMessageResponse> = z.object({
   queue_after_task_id: z.string().optional().catch(undefined),

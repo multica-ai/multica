@@ -107,8 +107,11 @@ export interface ChatSession {
    *  Convenience for `unread_count > 0`. */
   has_unread: boolean;
   /** Number of unread assistant messages (after the read cursor). List-only;
-   *  optional so older clients / non-list payloads stay valid. */
+   *  always 0 for archived sessions so badges never count archived chats. */
   unread_count?: number;
+  /** Preserved unread assistant message count on archived sessions, used only
+   *  by the Archived tab's "Unread only" filter without lighting live badges. */
+  archived_unread_count?: number;
   /** Latest message in the session, or null when empty. List-only. */
   last_message?: ChatLastMessage | null;
   /** True when the user has pinned this chat to the top of the list.
@@ -454,4 +457,11 @@ export interface ChatWakeup {
   source_task_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ChatSessionsBatchResponse {
+  count: number;
+  ids: string[];
+  protected_count?: number;
+  cancelled_wakeup_count?: number;
 }

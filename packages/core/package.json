@@ -95,6 +95,8 @@
     "./notification-preferences/patch": "./notification-preferences/patch.ts",
     "./notification-preferences/auto-archive-presets": "./notification-preferences/auto-archive-presets.ts",
     "./chat": "./chat/index.ts",
+    "./chat/filters": "./chat/filters.ts",
+    "./chat/filter-store": "./chat/filter-store.ts",
     "./chat/queries": "./chat/queries.ts",
     "./chat/mutations": "./chat/mutations.ts",
     "./chat/pending": "./chat/pending.ts",

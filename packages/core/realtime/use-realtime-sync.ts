@@ -196,6 +196,8 @@ import type {
   ChatMessagesPage,
   ChatSession,
   ChatSessionCreatedPayload,
+  ChatSessionsBatchReadPayload,
+  ChatSessionsBatchUpdatedPayload,
   InvitationCreatedPayload,
   Issue,
   IssuePullRequestsResponse,
@@ -459,6 +461,18 @@ type ChatSessionUpdatedPayload = {
  * true unread state comes back from the server refetch (last_read_at is
  * untouched), so we leave the row's unread fields as-is for `active`.
  */
+function archivedChatSessionPatch(s: ChatSession) {
+  const archivedUnread =
+    s.status === "archived"
+      ? (s.archived_unread_count ?? 0)
+      : (s.unread_count ?? (s.has_unread ? 1 : 0));
+  return {
+    unread_count: 0,
+    has_unread: false,
+    ...(archivedUnread > 0 ? { archived_unread_count: archivedUnread } : {}),
+  };
+}
+
 export function applyChatSessionUpdatedToCache(
   qc: QueryClient,
   wsId: string,
@@ -476,14 +490,58 @@ export function applyChatSessionUpdatedToCache(
             status: payload.status ?? s.status,
             updated_at: payload.updated_at || s.updated_at,
             ...(payload.status === "archived"
-              ? { unread_count: 0, has_unread: false }
-              : {}),
+              ? archivedChatSessionPatch(s)
+              : payload.status === "active"
+                ? { archived_unread_count: 0 }
+                : {}),
           }
         : s,
     );
     return payload.pinned === undefined && payload.status === undefined
       ? next
       : sortChatSessions(next);
+  });
+}
+
+export function applyChatSessionsBatchReadToCache(
+  qc: QueryClient,
+  wsId: string,
+  payload: ChatSessionsBatchReadPayload,
+): void {
+  const ids = new Set(payload.chat_session_ids);
+  if (ids.size === 0) return;
+  qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+    old?.map((s) =>
+      ids.has(s.id) ? { ...s, unread_count: 0, has_unread: false } : s,
+    ),
+  );
+}
+
+export function applyChatSessionsBatchUpdatedToCache(
+  qc: QueryClient,
+  wsId: string,
+  payload: ChatSessionsBatchUpdatedPayload,
+): void {
+  const ids = new Set(payload.chat_session_ids);
+  if (ids.size === 0) return;
+  qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) => {
+    if (!old) return old;
+    return sortChatSessions(
+      old.map((s) =>
+        ids.has(s.id)
+          ? {
+              ...s,
+              status: payload.status,
+              updated_at: payload.updated_at || s.updated_at,
+              ...(payload.status === "archived"
+                ? archivedChatSessionPatch(s)
+                : payload.status === "active"
+                  ? { archived_unread_count: 0 }
+                  : {}),
+            }
+          : s,
+      ),
+    );
   });
 }
 
@@ -1419,8 +1477,8 @@ export function useRealtimeSync(
       "subscriber:added", "subscriber:removed",
       "daemon:heartbeat",
       // Chat events are handled explicitly below; do not double-invalidate.
-      "chat:message", "chat:done", "chat:reply_notification", "chat:project_activity", "chat:quick_actions", "chat:cancel_finalized", "chat:wakeup_changed", "chat:session_read",
-      "chat:session_created", "chat:session_deleted", "chat:session_updated",
+      "chat:message", "chat:done", "chat:reply_notification", "chat:project_activity", "chat:quick_actions", "chat:cancel_finalized", "chat:wakeup_changed", "chat:session_read", "chat:sessions_batch_read",
+      "chat:session_created", "chat:session_deleted", "chat:session_updated", "chat:sessions_batch_updated",
       // task:message stays out of the prefix path because it fires per
       // streamed message during a long run — invalidating the snapshot on
       // every message would flood the network. Specific chat handlers below
@@ -2740,6 +2798,14 @@ export function useRealtimeSync(
       invalidateSessionLists();
     });
 
+    const unsubChatSessionsBatchRead = ws.on("chat:sessions_batch_read", (p) => {
+      const payload = p as ChatSessionsBatchReadPayload;
+      chatWsLogger.info("chat:sessions_batch_read (global)", payload);
+      const id = getCurrentWsId();
+      if (id) applyChatSessionsBatchReadToCache(qc, id, payload);
+      invalidateSessionLists();
+    });
+
     const unsubChatSessionCreated = ws.on("chat:session_created", (p) => {
       const payload = p as ChatSessionCreatedPayload;
       chatWsLogger.info("chat:session_created (global)", payload);
@@ -2761,6 +2827,18 @@ export function useRealtimeSync(
       const id = getCurrentWsId();
       if (!id) return;
       applyChatSessionUpdatedToCache(qc, id, payload);
+    });
+
+    const unsubChatSessionsBatchUpdated = ws.on("chat:sessions_batch_updated", (p) => {
+      const payload = p as ChatSessionsBatchUpdatedPayload;
+      chatWsLogger.info("chat:sessions_batch_updated (global)", payload);
+      const id = getCurrentWsId();
+      if (!id) return;
+      applyChatSessionsBatchUpdatedToCache(qc, id, payload);
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(id) });
+      if (payload.status === "archived") {
+        qc.invalidateQueries({ queryKey: chatKeys.myWakeups(id) });
+      }
     });
 
     // chat:session_deleted fires after a hard delete. The originating tab has
@@ -2845,9 +2923,11 @@ export function useRealtimeSync(
       unsubTaskCompleted();
       unsubTaskFailed();
       unsubChatSessionRead();
+      unsubChatSessionsBatchRead();
       unsubChatSessionCreated();
       unsubChatSessionDeleted();
       unsubChatSessionUpdated();
+      unsubChatSessionsBatchUpdated();
       if (taskMessageFlushTimer) clearTimeout(taskMessageFlushTimer);
       if (aggregateRefreshTimer) clearTimeout(aggregateRefreshTimer);
       timers.forEach(clearTimeout);
