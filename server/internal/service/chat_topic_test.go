@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -717,6 +718,57 @@ func TestChatTopicTurnPointer(t *testing.T) {
 	}
 	if got := write(TurnContextTokens{FirstCall: 62_000, LastCall: 64_000}, false); sizes(got) != [2]int32{62_000, 64_000} {
 		t.Fatalf("first turn after a restart sizes = %v", sizes(got))
+	}
+}
+
+// A chat keeps one resume pointer per agent. A topic turn resumes its topic's
+// session instead, so it neither writes that record nor clears it, and an
+// overflow in a topic restarts only that topic.
+func TestChatTopicTurnLeavesChatWideStateAlone(t *testing.T) {
+	f := newChatTopicFixture(t)
+	ctx := context.Background()
+	topic := f.create(t, "Release")
+	topicTask, _ := f.turn(t, topic.ID, "running")
+	generalTask, _ := f.turn(t, pgtype.UUID{}, "running")
+	inTx := func(run func(qtx *db.Queries) error) {
+		t.Helper()
+		if err := f.tasks.runInTx(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agentState := func() (db.ChatSessionAgentState, error) {
+		return f.q.GetChatSessionAgentState(ctx, db.GetChatSessionAgentStateParams{ChatSessionID: f.session.ID, AgentID: topicTask.AgentID})
+	}
+
+	inTx(func(qtx *db.Queries) error {
+		return updateChatTurnResumePointer(ctx, qtx, topicTask, "topic-session", "/work", topicTask.RuntimeID, TurnContextTokens{}, false)
+	})
+	if got, err := agentState(); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a topic turn wrote the agent's chat state: %+v, %v", got, err)
+	}
+	inTx(func(qtx *db.Queries) error {
+		return updateChatTurnResumePointer(ctx, qtx, generalTask, "general-session", "/work", generalTask.RuntimeID, TurnContextTokens{}, false)
+	})
+	if got, err := agentState(); err != nil || got.SessionID.String != "general-session" {
+		t.Fatalf("general turn's chat state = %+v, %v", got, err)
+	}
+	inTx(func(qtx *db.Queries) error {
+		return clearChatTurnResumePointerIfMatches(ctx, qtx, topicTask, "general-session")
+	})
+	if got, err := agentState(); err != nil || got.SessionID.String != "general-session" {
+		t.Fatalf("a topic turn cleared the agent's chat state: %+v, %v", got, err)
+	}
+
+	inTx(func(qtx *db.Queries) error { return stampChatTurnRollover(ctx, qtx, topicTask) })
+	if got, _ := f.q.GetChatTopic(ctx, topic.ID); !got.RestartedAt.Valid || got.SessionID.Valid {
+		t.Fatalf("overflowed topic = %+v", got)
+	}
+	if got, _ := f.q.GetChatSession(ctx, f.session.ID); got.SessionRolloverAt.Valid {
+		t.Fatalf("a topic overflow stamped the chat: %+v", got.SessionRolloverAt)
+	}
+	inTx(func(qtx *db.Queries) error { return stampChatTurnRollover(ctx, qtx, generalTask) })
+	if got, _ := f.q.GetChatSession(ctx, f.session.ID); !got.SessionRolloverAt.Valid {
+		t.Fatal("a general overflow did not stamp the chat")
 	}
 }
 

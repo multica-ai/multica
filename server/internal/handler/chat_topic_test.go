@@ -202,6 +202,24 @@ func TestChatTopicChannelSessionsAreRefused(t *testing.T) {
 	}
 }
 
+// A project's main chat is one conversation across its lead agents, so it has
+// no topics; the refusal says so.
+func TestChatTopicProjectSessionsAreRefused(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	withFeatureFlag(t, testHandler, featureflags.ChatTopics, true)
+	agentID := createHandlerTestAgent(t, "ChatTopicProjectAgent", []byte("[]"))
+	projectID := dbfx.Project(t, "Chat topic project")
+	sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{"project_id": projectID, "is_project_main": true})
+
+	req := chatTopicPersonReq(t, http.MethodPost, "/api/chat/sessions/"+sessionID+"/topics", map[string]any{"title": "x"}, "sessionId", sessionID)
+	resp := testutil.Call(t, testHandler.CreateChatSessionTopic, req).Want(http.StatusBadRequest)
+	if !strings.Contains(resp.Body.String(), "project chats") {
+		t.Fatalf("refusal = %s", resp.Body.String())
+	}
+}
+
 // The agent routes work on the calling turn's own chat: its topics resolve by
 // reference, a ref from another chat is not found, and an omitted ref means
 // the turn's own topic.
