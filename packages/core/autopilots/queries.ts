@@ -15,8 +15,10 @@ export const autopilotKeys = {
     [...autopilotKeys.all(wsId), "deliveries", id] as const,
   delivery: (wsId: string, autopilotId: string, deliveryId: string) =>
     [...autopilotKeys.all(wsId), "deliveries", autopilotId, deliveryId] as const,
-  cronPreview: (wsId: string, expr: string, tz: string) =>
-    [...autopilotKeys.all(wsId), "cron-preview", expr, tz] as const,
+  cronPreview: (wsId: string, expr: string, tz: string, calendar = "", excludeHolidays = false, excludeSwapWorkdays = false) =>
+    [...autopilotKeys.all(wsId), "cron-preview", expr, tz, calendar, excludeHolidays, excludeSwapWorkdays] as const,
+  holidayCalendar: (wsId: string) =>
+    [...autopilotKeys.all(wsId), "holiday-calendar"] as const,
 };
 
 export function autopilotQuotaUsageOptions(wsId: string) {
@@ -103,19 +105,40 @@ export function autopilotDeliveryOptions(
 
 // cronPreviewOptions backs the schedule editor's next-run preview. The server
 // owns cron/timezone evaluation, so the editor never approximates it locally.
+// calendar is the holiday day filter; pass "workday"/"holiday" for the
+// filtered, badge-annotated preview and omit it for the legacy one.
 export function cronPreviewOptions(
   wsId: string,
   expr: string,
   tz: string,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; calendar?: string; exclude_holidays?: boolean; exclude_swap_workdays?: boolean },
 ) {
+  const calendar = options?.calendar ?? "";
   return queryOptions({
-    queryKey: autopilotKeys.cronPreview(wsId, expr, tz),
-    queryFn: () => api.cronPreview({ expr, tz }),
+    queryKey: autopilotKeys.cronPreview(wsId, expr, tz, calendar, options?.exclude_holidays, options?.exclude_swap_workdays),
+    queryFn: () => api.cronPreview({ expr, tz, calendar: calendar || undefined, exclude_holidays: options?.exclude_holidays, exclude_swap_workdays: options?.exclude_swap_workdays }),
     enabled: options?.enabled ?? true,
     staleTime: 30_000,
     // A 400 (invalid expression/timezone) is a stable answer for this input,
     // not a transient failure — retrying would only delay the inline error.
     retry: false,
+  });
+}
+
+// holidayCalendarStatusOptions backs the schedule editor and wakeup dialog's
+// calendar day patterns (workday / holiday). One workspace-level query shared
+// across options; callers keep it disabled until a calendar option is active.
+export function holidayCalendarStatusOptions(
+  wsId: string,
+  options?: { enabled?: boolean },
+) {
+  return queryOptions({
+    queryKey: autopilotKeys.holidayCalendar(wsId),
+    queryFn: () => api.getHolidayCalendarStatus(),
+    enabled: (options?.enabled ?? true) && wsId.length > 0,
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 }

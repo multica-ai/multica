@@ -31,6 +31,9 @@ const previewFailure = {
   // refresh it" effect fires. Two schedules sharing a next-run instant is the
   // norm, not a coincidence — anything firing at tomorrow 09:00 does.
   expired: false,
+  // Only opt in for regression tests that mount an existing calendar rule while
+  // the user preference is off; all other tests must keep the query disabled.
+  allowHolidayQuery: false,
 };
 // Every expression the editor actually asked the server about, in order. The
 // expired-preview refresh is an *extra* fetch on top of the first one, so its
@@ -109,6 +112,17 @@ vi.mock("@multica/core/autopilots/queries", () => ({
       return {
         next_runs: ["2126-07-14T01:00:00Z", "2126-07-14T03:00:00Z", "2126-07-14T05:00:00Z"],
       };
+    },
+    enabled: options?.enabled ?? true,
+    retry: false,
+  }),
+  holidayCalendarStatusOptions: (wsId: string, options?: { enabled?: boolean }) => ({
+    queryKey: ["autopilots", wsId, "holiday-calendar"],
+    queryFn: async () => {
+      if (previewFailure.allowHolidayQuery) {
+        return { status: "ok", coverage_end: "2027-12-31" };
+      }
+      throw new Error("the holiday calendar query must stay disabled in this suite");
     },
     enabled: options?.enabled ?? true,
     retry: false,
@@ -654,6 +668,15 @@ describe("ScheduleEditor", () => {
     expect(screen.getByText("Months without day 31 are skipped.")).toBeInTheDocument();
   });
 
+  it("offers no calendar day pattern when the holiday calendar preference is off", async () => {
+    const user = userEvent.setup();
+    renderEditor(cron("0 9 * * *"));
+    await user.click(screen.getByLabelText("Day pattern"));
+    expect(await screen.findByRole("option", { name: "Every day" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Workdays/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Holidays/ })).not.toBeInTheDocument();
+  });
+
   it("gives the day of month back after a trip through another day kind", async () => {
     const user = userEvent.setup();
     renderEditor(cron("0 9 25 * *"));
@@ -1104,4 +1127,69 @@ describe("ScheduleEditor", () => {
     });
 
   });
+});
+
+it("keeps existing exclusion schedules readable and editable when the preference is off", () => {
+  renderEditor({ ...parseCron("0 9 * * 0", "UTC"), exclude_swap_workdays: true });
+  expect(screen.getByRole("checkbox", { name: /^Exclude adjusted workdays/ })).toBeChecked();
+  expect(screen.getByLabelText("Day pattern")).toBeEnabled();
+});
+
+it("protects exclusion schedules combined with a custom cron expression", () => {
+  renderEditor({ ...parseCron("0 9 * * 0", "UTC"), raw: "0 9 1 * *", exclude_swap_workdays: true });
+  expect(screen.getByLabelText("Day pattern")).toBeDisabled();
+  expect(screen.getByRole("textbox", { name: "Cron" })).toBeDisabled();
+  expect(screen.getByText("Custom cron expressions cannot be edited together with date exclusions.")).toBeInTheDocument();
+});
+
+it("keeps the exclusions fieldset mounted after unchecking all exclusions when preference is off", async () => {
+  const user = userEvent.setup();
+  renderEditor({
+    ...parseCron("0 9 * * 1,3,5", "UTC"),
+    exclude_holidays: true,
+    exclude_swap_workdays: true,
+  });
+
+  const holidaysBox = screen.getByRole("checkbox", { name: /^Exclude holidays/ });
+  const swapsBox = screen.getByRole("checkbox", { name: /^Exclude adjusted workdays/ });
+  expect(holidaysBox).toBeChecked();
+  expect(swapsBox).toBeChecked();
+
+  await user.click(holidaysBox);
+  await user.click(swapsBox);
+
+  expect(screen.getByRole("checkbox", { name: /^Exclude holidays/ })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /^Exclude adjusted workdays/ })).not.toBeChecked();
+
+  await user.click(screen.getByRole("checkbox", { name: /^Exclude holidays/ }));
+  expect(screen.getByRole("checkbox", { name: /^Exclude holidays/ })).toBeChecked();
+});
+
+it("keeps workday selectable after switching to weekly when preference is off", async () => {
+  const user = userEvent.setup();
+  previewFailure.allowHolidayQuery = true;
+  try {
+    renderEditor({
+      ...parseCron("0 9 * * 1-5", "Asia/Shanghai"),
+      days: { kind: "workday" },
+    });
+
+    await user.click(screen.getByLabelText("Day pattern"));
+    await user.click(await screen.findByRole("option", { name: "Days of week" }));
+
+    await user.click(screen.getByLabelText("Day pattern"));
+    const workdayOption = await screen.findByRole("option", {
+      name: /Workdays \(incl\. adjusted\)/,
+    });
+    expect(workdayOption).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /Holidays \(incl\. adjusted\)/ }),
+    ).toBeNull();
+    await user.click(workdayOption);
+    expect(screen.getByLabelText("Day pattern")).toHaveTextContent(
+      "Workdays (incl. adjusted)",
+    );
+  } finally {
+    previewFailure.allowHolidayQuery = false;
+  }
 });

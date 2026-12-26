@@ -31,7 +31,7 @@ const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
 const mockSetUser = vi.hoisted(() => vi.fn());
 const userRef = vi.hoisted(() => ({
-  current: null as { id: string; timezone?: string | null } | null,
+  current: null as { id: string; timezone?: string | null; chinese_holiday_calendar?: boolean | null } | null,
 }));
 
 vi.mock("@multica/core/i18n/react", async () => {
@@ -544,5 +544,49 @@ describe("PreferencesTab — Desktop auto-open (web only)", () => {
         name: "Automatically open links in Desktop",
       }),
     ).toBeNull();
+  });
+});
+
+describe("PreferencesTab — Chinese holiday calendar", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    userRef.current = { id: "user-1", chinese_holiday_calendar: null };
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("defaults off when unset, toggles on, and updates the auth store", async () => {
+    const updatedUser = { id: "user-1", chinese_holiday_calendar: true };
+    mockUpdateMe.mockResolvedValueOnce(updatedUser);
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", { name: "Chinese holiday calendar" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle);
+
+    await waitFor(() => {
+      expect(mockUpdateMe).toHaveBeenCalledWith({ chinese_holiday_calendar: true });
+      expect(mockSetUser).toHaveBeenCalledWith(updatedUser);
+    });
+  });
+
+  it("surfaces a toast when updating the preference fails", async () => {
+    userRef.current = { id: "user-1", chinese_holiday_calendar: true };
+    mockUpdateMe.mockRejectedValueOnce(new Error("save failed"));
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", { name: "Chinese holiday calendar" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await user.click(toggle);
+
+    await waitFor(() => {
+      expect(mockUpdateMe).toHaveBeenCalledWith({ chinese_holiday_calendar: false });
+      expect(mockToastError).toHaveBeenCalledWith("save failed");
+    });
+    expect(mockSetUser).not.toHaveBeenCalled();
   });
 });

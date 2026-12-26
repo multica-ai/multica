@@ -218,6 +218,11 @@
     "auto_open_in_desktop": {
       "title": "Ouvrir automatiquement les liens dans l’application",
       "hint": "Transfère automatiquement les liens de tickets, discussions, projets et documents ouverts hors du navigateur vers l’application de bureau. Enregistré dans ce navigateur."
+    },
+    "chinese_holiday_calendar": {
+      "title": "Calendrier des jours fériés chinois",
+      "hint": "Afficher les options de jours ouvrés, fériés et de rattrapage légaux chinois dans les planifications d’autopilot et les réveils d’issues. Les planifications existantes continuent de s’exécuter lorsqu’il est désactivé.",
+      "sync_failed": "Impossible d’enregistrer la préférence de calendrier des jours fériés chinois."
     }
   },
   "appearance": {

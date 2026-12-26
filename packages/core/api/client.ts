@@ -238,6 +238,7 @@ import type {
   UpdateAutopilotTriggerRequest,
   ListAutopilotsResponse,
   CronPreviewResponse,
+  HolidayCalendarStatus,
   GetAutopilotResponse,
   AutopilotCollaboratorsResponse,
   ListAutopilotRunsResponse,
@@ -472,6 +473,10 @@ import {
   FALLBACK_AUTOPILOT_RUN,
   CronPreviewResponseSchema,
   UNREADABLE_CRON_PREVIEW_RESPONSE,
+  AutopilotTriggerSchema,
+  UNREADABLE_AUTOPILOT_TRIGGER,
+  HolidayCalendarStatusSchema,
+  UNREADABLE_HOLIDAY_CALENDAR_STATUS,
   ListIssuesResponseSchema,
   CreateIssueResponseSchema,
   IssueSchema,
@@ -6962,34 +6967,60 @@ export class ApiClient {
 
   async createAutopilotTrigger(autopilotId: string, data: CreateAutopilotTriggerRequest): Promise<AutopilotTrigger> {
     assertWebhookPayloadConditionsWriteSupported(data);
-    return this.fetch(`/api/autopilots/${autopilotId}/triggers`, {
+    const raw = await this.fetch<unknown>(`/api/autopilots/${autopilotId}/triggers`, {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseWithFallback(raw, AutopilotTriggerSchema, UNREADABLE_AUTOPILOT_TRIGGER, { endpoint: "POST /api/autopilots/:id/triggers" });
   }
 
   async updateAutopilotTrigger(autopilotId: string, triggerId: string, data: UpdateAutopilotTriggerRequest): Promise<AutopilotTrigger> {
     assertWebhookPayloadConditionsWriteSupported(data);
-    return this.fetch(`/api/autopilots/${autopilotId}/triggers/${triggerId}`, {
+    const raw = await this.fetch<unknown>(`/api/autopilots/${autopilotId}/triggers/${triggerId}`, {
       method: "PATCH",
       body: JSON.stringify(data),
     });
+    return parseWithFallback(raw, AutopilotTriggerSchema, UNREADABLE_AUTOPILOT_TRIGGER, { endpoint: "PATCH /api/autopilots/:id/triggers" });
   }
 
   async deleteAutopilotTrigger(autopilotId: string, triggerId: string): Promise<void> {
     await this.fetch(`/api/autopilots/${autopilotId}/triggers/${triggerId}`, { method: "DELETE" });
   }
 
-  async cronPreview(params: { expr: string; tz: string }): Promise<CronPreviewResponse> {
+  async cronPreview(params: {
+    expr: string;
+    tz: string;
+    // Holiday-calendar day filter ("workday" / "holiday"). Omit for the
+    // legacy unfiltered preview.
+    calendar?: string;
+    exclude_holidays?: boolean;
+    exclude_swap_workdays?: boolean;
+  }): Promise<CronPreviewResponse> {
     const search = new URLSearchParams();
     search.set("expr", params.expr);
     search.set("tz", params.tz);
+    if (params.calendar) search.set("calendar", params.calendar);
+    if (params.exclude_holidays !== undefined) search.set("exclude_holidays", String(params.exclude_holidays));
+    if (params.exclude_swap_workdays !== undefined) search.set("exclude_swap_workdays", String(params.exclude_swap_workdays));
     const raw = await this.fetch<unknown>(`/api/autopilots/cron-preview?${search}`);
     return parseWithFallback(
       raw,
       CronPreviewResponseSchema,
       UNREADABLE_CRON_PREVIEW_RESPONSE,
       { endpoint: "GET /api/autopilots/cron-preview" },
+    );
+  }
+
+  // Holiday-calendar coverage status backing the schedule editor and wakeup
+  // dialog's workday/holiday options. A 404 or unreadable response degrades to
+  // the honest "unavailable" state.
+  async getHolidayCalendarStatus(): Promise<HolidayCalendarStatus> {
+    const raw = await this.fetch<unknown>("/api/autopilots/holiday-calendar");
+    return parseWithFallback(
+      raw,
+      HolidayCalendarStatusSchema,
+      UNREADABLE_HOLIDAY_CALENDAR_STATUS,
+      { endpoint: "GET /api/autopilots/holiday-calendar" },
     );
   }
 

@@ -1633,8 +1633,8 @@
       "at_tomorrow": "Demain 09:00",
       "at_custom": "Choisir une heure",
       "hourly": "Toutes les heures",
-      "daily": "Chaque jour 09:00",
-      "weekdays": "Jours ouvrés 09:00",
+      "daily": "Chaque jour",
+      "weekdays": "Jours ouvrés",
       "until": "Jusqu’au",
       "anyone": "N’importe qui",
       "members": "Membres",
@@ -1702,7 +1702,11 @@
       "unchecked": "Décochée",
       "assignee_comment_hint": "{{name}} est le responsable et s’exécute déjà quand un membre commente. Cette règle rejoint cette exécution au lieu d’en lancer une autre ; ajoutez-la seulement pour lui donner une instruction de plus.",
       "events_selected_one": "{{count}} événement",
-      "events_selected_other": "{{count}} événements"
+      "events_selected_other": "{{count}} événements",
+      "recurrence": "Repeat",
+      "recurrence_time": "Wake time {{time}}",
+      "recurrence_time_hour": "Hour (0–23)",
+      "recurrence_time_minute": "Minute (0–59)"
     },
     "system": {
       "badge": "Système",
@@ -1843,7 +1847,12 @@
       "every_seconds": "Toutes les {{seconds}} secondes"
     },
     "custom_time_placeholder": "Essayez monday 9am, fri 3pm, in 2 hours...",
-    "pick_date_time": "Choisir dans le calendrier"
+    "pick_date_time": "Choisir dans le calendrier",
+    "hourly_plain": "chaque heure",
+    "every_hours_plain": "toutes les {{hours}} heures",
+    "every_seconds_plain": "toutes les {{seconds}} secondes",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "l’heure prévue"
   },
   "duplicates": {
     "banner_prefix": "Doublon de",

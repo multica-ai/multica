@@ -451,7 +451,9 @@
       "time_every_hours_window": "每 {{interval}} 小時",
       "time_every_minute": "每分鐘",
       "time_every_minutes": "每 {{interval}} 分鐘",
-      "window": "{{from}}–{{to}}"
+      "window": "{{from}}–{{to}}",
+      "days_workday": "工作日（含调休）",
+      "days_holiday": "节假日（含调休）"
     },
     "countdown": {
       "days_hours": "{{days}} 天 {{hours}} 小時 {{minutes}} 分",
@@ -479,8 +481,51 @@
         "thu": "週四",
         "fri": "週五",
         "sat": "週六"
-      }
-    }
+      },
+      "day_pattern_workday": "工作日（含调休）——遵循法定节假日与调休安排",
+      "day_pattern_holiday": "节假日（含调休）——仅在放假安排中的休息日执行",
+      "holiday_data_status": "节假日数据覆盖状态"
+    },
+    "days_workday": "工作日（含调休）",
+    "days_holiday": "节假日（含调休）",
+    "workday_hint": "遇法定假日不执行；周末调休上班时照常执行。",
+    "holiday_hint": "仅在法定假日及连休休息日执行；调休上班的周末不执行。",
+    "cron_holiday_badge": "⊕ 节假日日历",
+    "preview": {
+      "holiday_skip_note": "预览期间跳过 {{count}} 个法定休息日。",
+      "holiday_stale_note": "{{date}} 起暂不执行；安排发布后自动恢复预览。",
+      "pending_badge": "待定",
+      "pending_note": "{{date}} 起暂按周一至周五估算；安排发布后自动校准。",
+      "adjusted_badge": "调休",
+      "holiday_unavailable": "节假日数据暂不可用，无法预览；恢复后自动校准。",
+      "holiday_badge": "假日",
+      "workday_skip_note": "预览期间跳过 {{count}} 个调休上班日。"
+    },
+    "exclusions": {
+      "timezone_hint": "星期与日历日期按此时区判定；日历地区：中国。",
+      "holidays": "排除节假日",
+      "holidays_hint": "放假安排中的休息日，包含调休连休日；不含普通周⁠末。",
+      "no_confirmed_runs": "暂无可确认的运行时间，未知日历日期暂不执行。",
+      "loading": "正在加载日历与运行预览...",
+      "swaps_hint": "因节假日安排调整为上班的日期。",
+      "cron_hint": "Cron 不包含日期排除条件。请先取消两个排除选项，再编辑 Cron。",
+      "badge": "日期排除",
+      "unsupported": "自訂 Cron 運算式無法與排除日期同時編輯。",
+      "empty_week": "请至少选择一天。",
+      "skipped": "窗口起点至末条运行：跳过 {{holidays}} 个放假休息日、{{swaps}} 个调休上班日（按日期去重）。",
+      "swaps": "排除调休上班日",
+      "hint": "仅从所选星期中排除，不补到其他日期执行。",
+      "retry": "重试",
+      "unavailable": "未知日期暂不执行，覆盖内照常；日历恢复后继续后续调度。",
+      "label": "排除日期（可选）"
+    },
+    "holiday_data_ok": "中国节假日数据已更新至 {{date}}。",
+    "holiday_data_expiring": "节假日数据将于 {{date}} 到期，届时请关注下一年度安排发布。",
+    "holiday_data_stale_title": "{{year}} 年节假日安排尚未发布。",
+    "holiday_data_stale_detail_workday": "{{date}} 起暂按周一至周五执行（不含调休与法定假日）。安排发布后自动更新，无需修改配置。",
+    "holiday_data_stale_detail_holiday": "{{date}} 起暂不执行。安排发布后自动恢复，无需修改配置。",
+    "holiday_data_unavailable_workday": "暂时无法获取节假日数据，预览可能不准确。",
+    "holiday_data_unavailable_holiday": "暂时无法获取节假日数据，期间暂不执行；恢复后自动校准。"
   },
   "agent_picker": {
     "filter_placeholder": "篩選 AI 代理或小隊...",

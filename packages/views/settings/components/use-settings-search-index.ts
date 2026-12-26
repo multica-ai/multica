@@ -216,6 +216,12 @@ export function useSettingsSearchIndex(
             },
           ]
         : []),
+      {
+        tab: "preferences",
+        anchor: "chinese-holiday-calendar",
+        title: tr(($) => $.preferences.chinese_holiday_calendar.title),
+        description: tr(($) => $.preferences.chinese_holiday_calendar.hint),
+      },
       { tab: "appearance", anchor: "mode", title: tr(($) => $.appearance.mode.title) },
       {
         tab: "appearance",

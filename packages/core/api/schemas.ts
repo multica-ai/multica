@@ -66,7 +66,9 @@ import type {
   WorkspaceSeatPurchasePreview,
   PurchaseWorkspaceSeatsResponse,
   CreateWorkspaceSubscriptionPortalResponse,
+  AutopilotTrigger,
   CronPreviewResponse,
+  HolidayCalendarStatus,
   DingTalkInstallation,
   ListDingTalkInstallationsResponse,
   ListDingTalkGroupsResponse,
@@ -3742,12 +3744,83 @@ export const FALLBACK_AUTOPILOT_RUN: AutopilotRun = {
 // `.default([])` here — a missing or reshaped field must fail validation so it
 // degrades to the `next_runs: null` fallback ("preview unreadable") instead of
 // masquerading as a valid empty list ("this expression never fires").
+// The calendar section is additive: present only when the request carried a
+// non-none calendar or weekly exclusions. It is parsed leniently into the
+// typed shape — a malformed section degrades to undefined rather than failing
+// the whole preview.
+const CronPreviewCalendarItemSchema = z
+  .object({
+    at: z.string(),
+    badge: z.enum(["swap", "holiday", "tentative"]).nullable().catch(null),
+  })
+  .loose();
+
+const CronPreviewCalendarSchema = z
+  .object({
+    kind: z.string().catch(""),
+    status: z.string().catch(""),
+    region: z.string().catch(""),
+    coverage_start: z.string().catch(""),
+    coverage_end: z.string().catch(""),
+    days_remaining: z.number().int().nullable().catch(null),
+    items: z.array(CronPreviewCalendarItemSchema).catch([]),
+    skipped: z.record(z.string(), z.number().int()).catch({}),
+  })
+  .loose()
+  .nullish()
+  .catch(undefined)
+  .transform((value) => (value == null ? undefined : value));
+
 export const CronPreviewResponseSchema = z.object({
   next_runs: z.array(z.string()),
+  calendar: CronPreviewCalendarSchema.optional(),
 }).loose();
 
 export const UNREADABLE_CRON_PREVIEW_RESPONSE: CronPreviewResponse = {
   next_runs: null,
+};
+
+// Holiday-calendar coverage status consumed by the schedule editor and wakeup
+// dialog. Four states: ok / expiring / stale / unavailable. An unavailable
+// status never carries a coverage_end boundary.
+export const HolidayCalendarStatusSchema = z
+  .object({
+    status: z.enum(["ok", "expiring", "stale", "unavailable"]).catch("unavailable"),
+    coverage_end: z.string().nullable().catch(null),
+  })
+  .transform((v) => (v.status === "unavailable" ? { ...v, coverage_end: null } : v));
+
+export const UNREADABLE_HOLIDAY_CALENDAR_STATUS: HolidayCalendarStatus = {
+  status: "unavailable",
+  coverage_end: null,
+};
+
+// Missing flags are legacy false; malformed flags fail closed so an editor
+// cannot silently discard a rule it could not read.
+export const AutopilotTriggerSchema = z.object({
+  id: z.string(),
+  autopilot_id: z.string(),
+  kind: z.string(),
+  enabled: z.boolean(),
+  cron_expression: z.string().nullable().default(null),
+  timezone: z.string().nullable().default(null),
+  calendar: z.enum(["none", "workday", "holiday"]).nullish().catch("none"),
+  exclude_holidays: z.boolean().default(false).catch(true),
+  exclude_swap_workdays: z.boolean().default(false).catch(true),
+  next_run_at: z.string().nullable().default(null),
+  webhook_token: z.string().nullable().default(null),
+  label: z.string().nullable().default(null),
+  last_fired_at: z.string().nullable().default(null),
+  created_at: z.string(),
+  updated_at: z.string(),
+}).loose();
+
+export const UNREADABLE_AUTOPILOT_TRIGGER: AutopilotTrigger = {
+  id: "", autopilot_id: "", kind: "schedule", enabled: false,
+  cron_expression: null, timezone: null, calendar: "none",
+  exclude_holidays: true, exclude_swap_workdays: true,
+  next_run_at: null, webhook_token: null, label: null,
+  last_fired_at: null, created_at: "", updated_at: "",
 };
 
 export const EMPTY_WEBHOOK_DELIVERY: WebhookDelivery = {
@@ -3807,6 +3880,7 @@ export const UserSchema = z.object({
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),
   star_prompt_starred_at: z.string().nullable().optional().catch(undefined),
+  chinese_holiday_calendar: z.boolean().nullable().optional().catch(null),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -3821,6 +3895,7 @@ export const EMPTY_USER: User = {
   language: null,
   profile_description: "",
   timezone: null,
+  chinese_holiday_calendar: null,
   created_at: "",
   updated_at: "",
 };
@@ -5962,6 +6037,9 @@ export const IssueWakeupSchema = z.object({
   instruction: z.string(), kind: z.enum(["event", "at", "every", "cron"]), mode: z.enum(["once", "continuous"]),
   event_types: z.array(z.string()), filter_agent_id: z.string().nullable(), filter_task_id: z.string().nullable(),
   interval_seconds: z.number().nullable(), cron_expression: z.string().nullable(), timezone: z.string(),
+  // Statutory-holiday day filter mirroring autopilot_trigger.calendar. Older
+  // servers omit it (reads as null/"none"); invalid values degrade the same.
+  calendar: z.enum(["none", "workday", "holiday"]).nullish().catch(null),
   next_fire_at: z.string().nullable(), enabled: z.boolean(), disabled_at: z.string().nullable(),
   last_task_id: z.string().nullable(), last_error: z.string().nullable(),
   filter_actor_type: z.enum(["member", "agent"]).nullable().optional(),
@@ -6006,7 +6084,7 @@ export const IssueWakeupSummaryRowSchema = IssueWakeupSchema.pick({
   id: true, issue_id: true, agent_id: true, agent_name: true, kind: true, mode: true,
   event_types: true, filter_task_id: true, filter_agent_name: true, interval_seconds: true,
   filter_actor_type: true, filter_actor_id: true, filter_actor_name: true,
-  cron_expression: true, timezone: true, next_fire_at: true, expires_at: true, condition: true,
+  cron_expression: true, calendar: true, timezone: true, next_fire_at: true, expires_at: true, condition: true,
   created_by_agent: true, created_at: true,
 }).extend({ active_count: z.number().int().positive(), event_count: z.number().int().nonnegative() });
 

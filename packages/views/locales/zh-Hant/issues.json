@@ -1625,7 +1625,11 @@
       "checked": "已勾選",
       "unchecked": "未勾選",
       "assignee_comment_hint": "{{name}} 是負責人，成員發評論時本來就會被觸發。這條規則會併入那次執行，不會多跑一次；只有想追加指令時才需要它。",
-      "events_selected_other": "{{count}} 個事件"
+      "events_selected_other": "{{count}} 個事件",
+      "recurrence": "重复频率",
+      "recurrence_time": "触发时间 {{time}}",
+      "recurrence_time_hour": "小时（0–23）",
+      "recurrence_time_minute": "分钟（0–59）"
     },
     "system": {
       "badge": "系統",
@@ -1762,7 +1766,12 @@
       "every_seconds": "每 {{seconds}} 秒"
     },
     "custom_time_placeholder": "試試 monday 9am、下週三下午3點、2小時後...",
-    "pick_date_time": "從日曆選擇"
+    "pick_date_time": "從日曆選擇",
+    "hourly_plain": "每小时",
+    "every_hours_plain": "每 {{hours}} 小时",
+    "every_seconds_plain": "每 {{seconds}} 秒",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "指定时间"
   },
   "duplicates": {
     "banner_prefix": "重複於",

@@ -73,7 +73,7 @@ import { AutopilotAccessManager } from "./autopilot-access-manager";
 import { ScheduleEditor } from "./schedule-editor/schedule-editor";
 import { getDefaultScheduleConfig, type ScheduleConfig } from "./schedule-editor/model";
 import { browserTimezone } from "../../common/timezone-select";
-import { parseCron, toCron } from "./schedule-editor/cron-mapping";
+import { parseCalendarSchedule, scheduleCalendar, scheduleExclusions, toCron } from "./schedule-editor/cron-mapping";
 import { useScheduleSubmitGate } from "./schedule-editor/validate";
 import { WebhookEventFilterSummary } from "./webhook-event-filter-section";
 import { EditWebhookTriggerDialog } from "./edit-webhook-trigger-dialog";
@@ -184,7 +184,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       return tpl ? { ...fallback, ...tpl } : fallback;
     }
     if (existingSchedule?.cron_expression) {
-      return parseCron(existingSchedule.cron_expression, existingSchedule.timezone ?? "UTC");
+      return parseCalendarSchedule(existingSchedule.cron_expression, existingSchedule.timezone ?? "UTC", existingSchedule.calendar, scheduleExclusions(existingSchedule));
     }
     return getDefaultScheduleConfig(browserTimezone());
   })();
@@ -224,9 +224,13 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
     ? 0
     : props.triggers.filter((trig) => trig.kind === "webhook").length;
 
+  const initialExclusionsRef = useRef(JSON.stringify(scheduleExclusions(initialCfg)));
+  const initialCalendarRef = useRef(scheduleCalendar(initialCfg));
   const initialCronRef = useRef(toCron(initialCfg));
   const initialTimezoneRef = useRef(initialCfg.timezone);
   const scheduleDirty =
+    JSON.stringify(scheduleExclusions(schedule)) !== initialExclusionsRef.current ||
+    scheduleCalendar(schedule) !== initialCalendarRef.current ||
     toCron(schedule) !== initialCronRef.current ||
     schedule.timezone !== initialTimezoneRef.current;
 
@@ -309,6 +313,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const titleEditorRef = useRef<TitleEditorRef>(null);
   const assigneeTriggerRef = useRef<HTMLButtonElement>(null);
   const assigneeErrorId = useId();
+  const scheduleSectionRef = useRef<HTMLDivElement>(null);
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -318,6 +323,10 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       setShowErrors(true);
       if (missingField === "title") titleEditorRef.current?.focus();
       else assigneeTriggerRef.current?.focus();
+      return;
+    }
+    if (scheduleWillBeWritten && schedule.raw === null && schedule.days.kind === "weekly" && schedule.days.daysOfWeek.length === 0) {
+      scheduleSectionRef.current?.querySelector<HTMLButtonElement>('[data-schedule-weekdays] button')?.focus();
       return;
     }
     // Snapshot before schedule validation awaits. Flushing consumes the
@@ -359,6 +368,8 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
               autopilotId: autopilot.id,
               kind: "schedule",
               cron_expression: toCron(schedule),
+              calendar: scheduleCalendar(schedule),
+              ...scheduleExclusions(schedule),
               timezone: schedule.timezone,
             });
           }
@@ -417,6 +428,8 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                 autopilotId: props.autopilotId,
                 triggerId: snapshottedTriggerId,
                 cron_expression: toCron(schedule),
+                calendar: scheduleCalendar(schedule),
+                ...scheduleExclusions(schedule),
                 timezone: schedule.timezone,
               });
             } else {
@@ -424,6 +437,8 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                 autopilotId: props.autopilotId,
                 kind: "schedule",
                 cron_expression: toCron(schedule),
+                calendar: scheduleCalendar(schedule),
+                ...scheduleExclusions(schedule),
                 timezone: schedule.timezone,
               });
             }
@@ -433,8 +448,8 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
               err instanceof Error && err.message ? err.message : null;
           }
         }
-        onOpenChange(false);
         if (triggerOk) {
+          onOpenChange(false);
           toast.success(t(($) => $.dialog.toast_updated));
         } else {
           toast.error(formatSchedulePartialFailureToast(t, "update", triggerErrMessage));
@@ -659,7 +674,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
             )}
 
             {triggerKind === "schedule" ? (
-              <div>
+              <div ref={scheduleSectionRef}>
                 <SectionLabel>{t(($) => $.dialog.section_schedule)}</SectionLabel>
                 {schedulePillDisabled ? (
                   <ScheduleMultipleNotice count={scheduleTriggerCount} />

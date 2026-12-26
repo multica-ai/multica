@@ -1,3 +1,5 @@
+import type { AutopilotCalendarKind } from "./autopilot";
+
 export interface IssueWakeup {
   id: string;
   issue_id: string;
@@ -14,6 +16,9 @@ export interface IssueWakeup {
   filter_actor_name?: string | null;
   interval_seconds: number | null;
   cron_expression: string | null;
+  /** Statutory-holiday day filter on a cron rule; mirrors
+   *  `autopilot_trigger.calendar`. Absent (old server) reads as "none". */
+  calendar?: AutopilotCalendarKind | null;
   timezone: string;
   next_fire_at: string | null;
   enabled: boolean;
@@ -98,6 +103,9 @@ export interface IssueWakeupInput {
   at?: string;
   interval_seconds?: number;
   cron_expression?: string;
+  /** Statutory-holiday day filter; only legal with `kind: "cron"` ("none" is
+   *  the default and may be omitted). */
+  calendar?: AutopilotCalendarKind;
   timezone?: string;
   expires_at?: string;
   expires_in_seconds?: number;
@@ -185,6 +193,7 @@ export type WakeupPreview = Pick<
   | "filter_actor_name"
   | "interval_seconds"
   | "cron_expression"
+  | "calendar"
   | "timezone"
   | "next_fire_at"
   | "expires_at"

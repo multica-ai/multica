@@ -1612,7 +1612,11 @@
       "pr_conflicts": "Tiene conflictos de fusión",
       "other_blocked": "pasa a Bloqueado",
       "events_selected_one": "{{count}} evento",
-      "events_selected_other": "{{count}} eventos"
+      "events_selected_other": "{{count}} eventos",
+      "recurrence": "Repeat",
+      "recurrence_time": "Wake time {{time}}",
+      "recurrence_time_hour": "Hour (0–23)",
+      "recurrence_time_minute": "Minute (0–59)"
     },
     "system": {
       "badge": "Sistema",
@@ -1753,7 +1757,12 @@
       "every_seconds": "Cada {{seconds}} segundos"
     },
     "custom_time_placeholder": "Prueba monday 9am, fri 3pm, in 2 hours...",
-    "pick_date_time": "Elegir en el calendario"
+    "pick_date_time": "Elegir en el calendario",
+    "hourly_plain": "every hour",
+    "every_hours_plain": "every {{hours}} hours",
+    "every_seconds_plain": "every {{seconds}} seconds",
+    "at_time_plain": "{{time}}",
+    "scheduled_time_plain": "the scheduled time"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",

@@ -670,6 +670,8 @@ export interface UpdateMeRequest {
   git_name?: string;
   /** Optional Git co-author email; "" clears to null; undefined leaves untouched. */
   git_email?: string;
+  /** Account preference controlling Chinese holiday calendar options in schedules and wakeups. */
+  chinese_holiday_calendar?: boolean;
 }
 
 export interface CreateMemberRequest {

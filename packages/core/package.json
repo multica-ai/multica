@@ -27,6 +27,7 @@
     "./config": "./config/index.ts",
     "./account-deletion": "./account-deletion/index.ts",
     "./auth": "./auth/index.ts",
+    "./auth/empty-store": "./auth/empty-store.ts",
     "./two-factor": "./two-factor/index.ts",
     "./workspace": "./workspace/index.ts",
     "./workspace/queries": "./workspace/queries.ts",
