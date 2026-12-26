@@ -7571,3 +7571,42 @@ func TestRunIssueCommentAddRefusesOverLimitContentLocally(t *testing.T) {
 		t.Fatalf("err = %v, want a local refusal pointing to --attachment", err)
 	}
 }
+
+func TestRunIssueCommentListRootStatsTable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/issues/MUL-1/comments":
+			fmt.Fprint(w, `[
+				{"id":"c1","content":"First","created_at":"2026-01-01T09:00:00Z","reply_count":3,"last_activity_at":"2026-01-02T12:34:56Z"},
+				{"id":"c2","content":"Second","created_at":"2026-01-01T10:00:00Z","reply_count":0,"last_activity_at":"2026-01-01T10:00:00Z"}
+			]`)
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+
+	for _, roots := range []bool{false, true} {
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "table")
+		_ = cmd.Flags().Set("roots-only", fmt.Sprint(roots))
+		out, err := captureStdout(t, func() error { return runIssueCommentList(cmd, []string{"MUL-1"}) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !roots {
+			if strings.Contains(out, "REPLIES") || strings.Contains(out, "LAST ACTIVITY") {
+				t.Errorf("unexpected thread stats in regular list:\n%s", out)
+			}
+			continue
+		}
+		table := strings.Join(strings.Fields(out), " ")
+		for _, want := range []string{"REPLIES LAST ACTIVITY", "3 2026-01-02T12:34", "0 2026-01-01T10:00"} {
+			if !strings.Contains(table, want) {
+				t.Fatalf("missing %q in roots table:\n%s", want, out)
+			}
+		}
+	}
+}

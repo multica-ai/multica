@@ -3209,6 +3209,9 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 
 	actors := loadActorDisplayLookup(ctx, client)
 	headers := []string{"ID", "PARENT", "AUTHOR", "TYPE", "CONTENT", "CREATED"}
+	if rootsOnly {
+		headers = append(headers, "REPLIES", "LAST ACTIVITY")
+	}
 	rows := make([][]string, 0, len(comments))
 	for _, c := range comments {
 		content := strVal(c, "content")
@@ -3225,14 +3228,19 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 		if parentID == "" {
 			parentID = "—"
 		}
-		rows = append(rows, []string{
+		row := []string{
 			strVal(c, "id"),
 			parentID,
 			actors.actor(strVal(c, "author_type"), strVal(c, "author_id")),
 			strVal(c, "type"),
 			content,
 			created,
-		})
+		}
+		if rootsOnly {
+			lastActivity := strVal(c, "last_activity_at")
+			row = append(row, strVal(c, "reply_count"), lastActivity[:min(len(lastActivity), 16)])
+		}
+		rows = append(rows, row)
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
 	return nil
