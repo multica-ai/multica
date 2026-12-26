@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -260,5 +263,25 @@ func TestSlackBYO_CrossWorkspaceInstallAndRevokeRejectedViaRouter(t *testing.T) 
 	}
 	if status != "active" {
 		t.Fatalf("original installation status = %q, want active", status)
+	}
+}
+
+func TestSlackInstallationThreadFollowUps(t *testing.T) {
+	for _, tc := range []struct {
+		config string
+		want   bool
+	}{
+		{`{}`, false},
+		{`{"thread_follow_ups":false}`, false},
+		{`{"thread_follow_ups":true,"bot_token_encrypted":"secret","app_token_encrypted":"secret"}`, true},
+	} {
+		var body RegisterSlackBYORequest
+		if err := json.Unmarshal([]byte(tc.config), &body); err != nil || body.ThreadFollowUps != tc.want {
+			t.Fatalf("decode: %+v, %v", body, err)
+		}
+		wire, err := json.Marshal(slackInstallationToResponse(db.ChannelInstallation{Config: []byte(tc.config)}))
+		if err != nil || strings.Contains(string(wire), "secret") || !strings.Contains(string(wire), `"thread_follow_ups":`+strconv.FormatBool(tc.want)) {
+			t.Fatalf("unexpected public installation: %s, %v", wire, err)
+		}
 	}
 }

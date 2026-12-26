@@ -140,9 +140,15 @@ Ouvrez le bot depuis **Apps** dans la barre latérale de Slack et écrivez-lui d
 
 ### Canaux et conversations de groupe
 
-Exécutez d'abord `/invite @your-bot` pour ajouter le bot au canal, puis envoyez `@your-bot your request`. Chaque fil forme sa propre session ; pour les relances, continuez à @mentionner le bot dans le fil d'origine.
+Exécutez d'abord `/invite @your-bot` pour ajouter le bot au canal, puis envoyez `@your-bot your request`. Chaque fil a sa propre discussion. Par défaut, mentionnez le bot à chaque message. L’agent lit le contexte récent du fil dans la limite de ses autorisations.
 
-Le bot ne répond qu'aux messages de canal qui le @mentionnent explicitement. Lorsqu'il s'exécute, il lit le contexte récent du fil dans les limites des portées que ses permissions autorisent.
+Pour activer les réponses sans mention pour un bot, le propriétaire de l’agent ou un propriétaire ou administrateur de l’espace de travail peut ajouter `"thread_follow_ups": true` à `bot_token` et `app_token` dans la requête authentifiée envoyée à `POST /api/workspaces/{id}/slack/install/byo?agent_id={agent_id}`. Omettez ce champ ou indiquez `false` lors du prochain enregistrement pour désactiver cette option.
+
+Après l’enregistrement, mentionnez le bot dans une demande. Une fois celle-ci enregistrée dans la discussion, les membres déjà associés à ce bot et autorisés à appeler l’agent peuvent répondre dans le même fil du même canal. Les autres fils, les messages à la racine du canal et les commandes par message exigent toujours une mention. Les messages directs restent inchangés.
+
+La réponse doit être plus récente que le dernier message accepté et arriver dans les deux minutes suivant son horodatage Slack. Le fil peut être plus ancien. Après `/new` ou `/clear` sans texte, mentionnez à nouveau le bot.
+
+Le manifeste inclut déjà `message.channels` avec `channels:history` pour les canaux publics et `message.groups` avec `groups:history` pour les canaux privés. Avec seulement `app_mention`, Slack ne transmet pas les réponses sans mention.
 
 ### Envoyer des fichiers
 

@@ -30,10 +30,12 @@ const originSlackChat = "slack_chat"
 // dependency may be nil to disable only that capability while preserving normal
 // Slack message ingestion.
 func NewSlackResolverSet(q *db.Queries, tx engine.TxStarter, replier engine.OutboundReplier, typing *TypingIndicatorManager, media engine.MediaResolver) engine.ResolverSet {
+	installations := &installationResolver{q: q}
 	set := engine.ResolverSet{
-		Installation: &installationResolver{q: q},
-		Identity:     &identityResolver{q: q},
-		Dedup:        &deduper{q: q},
+		Installation:  installations,
+		GroupFollowUp: installations.groupFollowUp,
+		Identity:      &identityResolver{q: q},
+		Dedup:         &deduper{q: q},
 		Session: &sessionBinder{session: engine.NewChatSession(q, tx, TypeSlack, engine.SessionTitles{
 			Group:    "Slack channel",
 			Direct:   "Slack direct message",
@@ -166,6 +168,11 @@ func (r *installationResolver) ResolveInstallation(ctx context.Context, msg chan
 	if !installationServesTeam(inst.Config, raw.TeamID) {
 		return engine.ResolvedInstallation{}, engine.ErrInstallationNotFound
 	}
+	// A socket draining after a bot replacement must not establish a
+	// group conversation using mentions of its previous bot.
+	if msg.Source.ChatType == channel.ChatTypeGroup && raw.BotUserID != "" && raw.BotUserID != DecodePublicConfig(inst.Config).BotUserID {
+		return engine.ResolvedInstallation{}, engine.ErrInstallationNotFound
+	}
 	return engine.ResolvedInstallation{
 		ID:              inst.ID,
 		WorkspaceID:     inst.WorkspaceID,
@@ -201,6 +208,11 @@ func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.Resolv
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return engine.ResolvedIdentity{}, err
 		}
+		// An implicit reply cannot opt a sender into another bot or prompt
+		// them to link their account. An explicit mention still can.
+		if isThreadFollowUp(msg) {
+			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
+		}
 		// Not linked to THIS installation. Before prompting, reuse a link the same
 		// Slack user already made to another installation of the same team in this
 		// workspace (MUL-3911): one link per Slack workspace, not per app.
@@ -212,6 +224,10 @@ func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.Resolv
 			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
 		}
 		binding, reused = cand, true
+	}
+	if isThreadFollowUp(msg) && (binding.WorkspaceID != inst.WorkspaceID || binding.ChannelType != string(TypeSlack) ||
+		!binding.BoundAt.Valid || !slackTime(msg.MessageID).After(binding.BoundAt.Time)) {
+		return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
 	}
 	// Binding existence no longer proves membership (no FK); re-check. For a
 	// reused link this also gates materialization: we never persist a binding for
@@ -358,7 +374,7 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 	if commandText == "" {
 		commandText = p.Message.Text
 	}
-	return r.session.AppendUserMessage(ctx, engine.AppendInput{
+	in := engine.AppendInput{
 		SessionID:           p.SessionID,
 		Sender:              p.Sender,
 		InstallationID:      p.InstallationID,
@@ -369,7 +385,18 @@ func (r *sessionBinder) AppendMessage(ctx context.Context, p engine.AppendParams
 		ClaimToken:          p.ClaimToken,
 		MediaPendingSeconds: p.MediaPendingSeconds,
 		ForceFresh:          p.Message.ForceFresh,
-	})
+	}
+	if isThreadFollowUp(p.Message) {
+		in.ValidateRoute = func(ctx context.Context, tx pgx.Tx, session db.ChatSession, binding db.ChannelChatSessionBinding, generation db.ChannelChatContextGeneration) error {
+			return validateThreadFollowUp(ctx, db.New(tx), p, session, binding, generation)
+		}
+	}
+	result, err := r.session.AppendUserMessage(ctx, in)
+	if isThreadFollowUp(p.Message) && errors.Is(err, pgx.ErrNoRows) {
+		// The Chat or its generation disappeared after the lookup.
+		return engine.AppendResult{}, engine.ErrRouteChanged
+	}
+	return result, err
 }
 
 func (r *sessionBinder) BindMedia(ctx context.Context, p engine.BindMediaParams) (engine.BindMediaResult, error) {

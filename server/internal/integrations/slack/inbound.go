@@ -21,6 +21,7 @@ import (
 // does not — read back only inside the Slack resolvers (team_id routes the
 // installation; the core never reads Raw).
 type slackRawEvent struct {
+	BotUserID   string         `json:"bot_user_id,omitempty"`
 	TeamID      string         `json:"team_id"`
 	APIAppID    string         `json:"api_app_id,omitempty"`
 	EventType   string         `json:"event_type"`
@@ -86,13 +87,8 @@ func compileMentionRe(botUserID string) *regexp.Regexp {
 // messages (loop guard), and edits/deletes/joins and similar subtyped system
 // messages (only brand-new user messages are ingested).
 //
-// Group addressing policy (v1, deliberate): a group message is addressed to the
-// bot only when it carries an explicit <@bot> mention. Mention-free follow-ups
-// inside a thread the bot is already engaged in are NOT auto-addressed here:
-// "reply to a bot message" is session state, so it belongs in the session-aware
-// shared service / resolver layer rather than in per-connection adapter memory.
-// Until that lands, channel/thread continuation requires re-mentioning the bot.
-// P2P (DM) ingests every message, unchanged.
+// Only an explicit mention addresses a group message here. The resolver
+// can separately admit replies to a persisted thread after installation lookup.
 func inboundFromMessage(e slackevents.EventsAPIEvent, m *slackevents.MessageEvent, botUserID string, mentionRe *regexp.Regexp) (channel.InboundMessage, bool) {
 	if m.BotID != "" || m.SubType == "bot_message" {
 		return channel.InboundMessage{}, false
@@ -105,7 +101,14 @@ func inboundFromMessage(e slackevents.EventsAPIEvent, m *slackevents.MessageEven
 	}
 
 	chatType := slackChatType(m.Channel, m.ChannelType)
+	if chatType == channel.ChatTypeGroup && (m.WorkflowID != "" || m.PreviousMessage != nil || m.DeletedTimeStamp != "" ||
+		(m.Message != nil && (m.Message.Hidden || m.Message.Edited != nil || m.Message.BotProfile != nil || m.Message.BotID != ""))) {
+		return channel.InboundMessage{}, false
+	}
 	addressed := chatType == channel.ChatTypeP2P || mentionsBot(m.Text, mentionRe)
+	if !addressed && ((m.UserTeam != "" && m.UserTeam != e.TeamID) || (m.SourceTeam != "" && m.SourceTeam != e.TeamID)) {
+		return channel.InboundMessage{}, false
+	}
 	// File attachments live on the normalized Msg (slackevents copies the
 	// top-level message payload there for brand-new messages).
 	var files []slackRawFile
@@ -114,6 +117,8 @@ func inboundFromMessage(e slackevents.EventsAPIEvent, m *slackevents.MessageEven
 	}
 	return buildInbound(e, buildInboundParams{
 		eventType: "message",
+		botUserID: botUserID,
+		slackType: m.ChannelType,
 		subType:   m.SubType,
 		channelID: m.Channel,
 		userID:    m.User,
@@ -132,11 +137,12 @@ func inboundFromMessage(e slackevents.EventsAPIEvent, m *slackevents.MessageEven
 // the engine's (installation, message_id=ts) dedup collapses the pair — no
 // special-casing needed here.
 func inboundFromAppMention(e slackevents.EventsAPIEvent, m *slackevents.AppMentionEvent, botUserID string, mentionRe *regexp.Regexp) (channel.InboundMessage, bool) {
-	if m.BotID != "" || m.User == "" || (botUserID != "" && m.User == botUserID) {
+	if m.Edited != nil || m.BotID != "" || m.User == "" || (botUserID != "" && m.User == botUserID) {
 		return channel.InboundMessage{}, false
 	}
 	return buildInbound(e, buildInboundParams{
 		eventType: "app_mention",
+		botUserID: botUserID,
 		channelID: m.Channel,
 		userID:    m.User,
 		text:      m.Text,
@@ -149,6 +155,8 @@ func inboundFromAppMention(e slackevents.EventsAPIEvent, m *slackevents.AppMenti
 }
 
 type buildInboundParams struct {
+	botUserID string
+	slackType string
 	eventType string
 	subType   string
 	channelID string
@@ -163,11 +171,12 @@ type buildInboundParams struct {
 
 func buildInbound(e slackevents.EventsAPIEvent, p buildInboundParams, mentionRe *regexp.Regexp) channel.InboundMessage {
 	raw, _ := json.Marshal(slackRawEvent{
+		BotUserID:   p.botUserID,
 		TeamID:      e.TeamID,
 		APIAppID:    e.APIAppID,
 		EventType:   p.eventType,
 		SubType:     p.subType,
-		ChannelType: string(p.chatType),
+		ChannelType: p.slackType,
 		Files:       p.files,
 	})
 	var reply *channel.ReplyCtx

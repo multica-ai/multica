@@ -140,9 +140,15 @@ Multica 会验证两个 token 是否来自同一个 app。连接成功后，页�
 
 ### 频道和群聊
 
-先运行 `/invite @your-bot` 把 Bot 加入频道，再发送 `@your-bot 你的要求`。每个 thread 会形成独立会话；追问时继续在原 thread 中 @ Bot。
+先运行 `/invite @your-bot` 把 Bot 加入频道，再发送 `@your-bot 你的要求`。每个线程对应一个独立的 Chat。默认每次都要 @ Bot。智能体可以在已有权限范围内读取线程最近的上下文。
 
-Bot 只会响应明确 @ 它的频道消息。执行时，它会在权限允许的范围内读取该 thread 的近期上下文。
+要为某个 Bot 开启免重复提及，智能体所有者、工作区所有者或管理员可以在注册请求中随 `bot_token` 和 `app_token` 一起提交 `"thread_follow_ups": true`。请使用已认证的接口 `POST /api/workspaces/{id}/slack/install/byo?agent_id={agent_id}`。重新注册时省略该字段或设为 `false` 即可关闭。
+
+注册后先 @ Bot 发送请求。该消息存入 Chat 后，已绑定这个 Bot 且有权调用智能体的成员在同一频道的同一线程中直接回复即可继续对话。其他线程、频道顶层消息和消息形式的命令仍需 @ Bot。私聊不变。
+
+回复必须晚于最近一次已接收的对话消息，并在 Slack 发送时间的两分钟内到达。线程本身没有这个时限。发送不带正文的 `/new` 或 `/clear` 后，需要重新 @ Bot。
+
+默认清单已包含公开频道的 `message.channels` 和 `channels:history`，以及私有频道的 `message.groups` 和 `groups:history`。只订阅 `app_mention` 时，Slack 不会推送未提及 Bot 的回复。
 
 ### 发送文件
 

@@ -191,7 +191,7 @@ func (c *slackChannel) dispatchEventsAPI(ctx context.Context, e slackevents.Even
 	default:
 		return nil
 	}
-	if !ok {
+	if !ok || (msg.Source.ChatType == channel.ChatTypeGroup && c.appID != "" && e.APIAppID != c.appID) {
 		return nil
 	}
 	return c.handler(ctx, msg)

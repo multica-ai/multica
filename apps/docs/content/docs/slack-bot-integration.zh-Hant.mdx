@@ -140,9 +140,15 @@ Multica 會驗證兩個 token 是否來自同一個 app。連線成功後，頁�
 
 ### 頻道和群聊
 
-先執行 `/invite @your-bot` 把 Bot 加入頻道，再傳送 `@your-bot 你的要求`。每個 thread 會形成獨立會話；追問時繼續在原 thread 中 @ Bot。
+先執行 `/invite @your-bot` 把 Bot 加入頻道，再傳送 `@your-bot 你的要求`。每個討論串對應獨立的 Chat。預設每次都要 @ Bot。AI 代理可以在現有權限範圍內讀取討論串近期的內容。
 
-Bot 只會響應明確 @ 它的頻道訊息。執行時，它會在權限允許的範圍內讀取該 thread 的近期上下文。
+若要為某個 Bot 啟用此功能，AI 代理擁有者、工作區擁有者或管理員可以在註冊請求中隨 `bot_token` 和 `app_token` 一起傳送 `"thread_follow_ups": true`。請使用已驗證的端點 `POST /api/workspaces/{id}/slack/install/byo?agent_id={agent_id}`。重新註冊時省略該欄位或設為 `false` 即可關閉。
+
+註冊後先 @ Bot 傳送要求。訊息存入 Chat 後，已綁定此 Bot 且有權呼叫 AI 代理的成員可以在同一頻道的同一討論串直接回覆。其他討論串、頻道頂層訊息和訊息形式的命令仍需 @ Bot。私訊不變。
+
+回覆必須晚於最近一次已接收的對話訊息，並在 Slack 傳送時間的兩分鐘內送達。討論串本身沒有這個時限。傳送不帶內文的 `/new` 或 `/clear` 後，需要重新 @ Bot。
+
+預設資訊清單已包含公開頻道的 `message.channels` 和 `channels:history`，以及私人頻道的 `message.groups` 和 `groups:history`。若僅訂閱 `app_mention`，Slack 不會傳送未提及 Bot 的回覆。
 
 ### 傳送檔案
 

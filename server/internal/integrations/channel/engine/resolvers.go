@@ -472,6 +472,10 @@ type ResolverSet struct {
 	Replier      OutboundReplier
 	Typing       TypingNotifier
 	OriginType   string
+
+	// GroupFollowUp may pin an unaddressed reply to an existing session.
+	// A nil resolver or an invalid ID keeps the mention-only policy.
+	GroupFollowUp func(context.Context, ResolvedInstallation, channel.InboundMessage) (pgtype.UUID, error)
 }
 
 // IssueCreator is the narrow subset of service.IssueService the Router needs
