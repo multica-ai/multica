@@ -91,6 +91,16 @@ describe("groupCommentRuns", () => {
     expect(completed.timeline.find((entry) => entry.id === answer.id)?.parent_id).toBe(later.id);
   });
 
+  it("moves a run triggered by a redirected hidden signal to a later steer in its thread", () => {
+    const root = comment("root");
+    const steer = comment("steer", { parent_id: root.id, created_at: "2026-09-07T00:01:00Z",
+      supplement_task_id: "run", supplement_status: "delivered" });
+    const run = task("run", { trigger_comment_id: "signal", delivered_comment_ids: ["signal"] });
+    const redirects = new Map<string, string | null>([["signal", root.id]]);
+    expect(buildCommentRunView([run], [root, steer], undefined, redirects).runs.get(root.id)?.[0]?.anchorCommentId)
+      .toBe(steer.id);
+  });
+
   it("keeps historical cross-thread batches on their trigger even with same-thread supplements", () => {
     const first = comment("first");
     const second = comment("second");
