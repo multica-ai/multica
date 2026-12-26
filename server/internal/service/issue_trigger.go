@@ -62,11 +62,16 @@ type IssueTriggerInput struct {
 	// when its handler is the agent whose run made the move, so the
 	// self-assignment suppression does not apply.
 	EnteredHandoffStep bool
+	// FirstExecutorID is an optional squad-member agent hint for direct-handoff
+	// squads. When valid and eligible, the first run dispatches directly to
+	// that member instead of the squad leader while keeping squad ownership.
+	FirstExecutorID pgtype.UUID
 }
 
 // IssueRunTrigger is the resolved decision shared by preview and the write
 // paths. AgentID is the agent that will actually run — the assignee for an
-// agent issue, the squad leader for a squad issue.
+// agent issue, the squad leader for a squad issue, or a validated first
+// executor member on a direct-handoff squad.
 //
 // DeclineReason is set only when the write could have started a run (a create,
 // an assignment, or a promotion out of backlog) and does not. The write paths
@@ -76,6 +81,8 @@ type IssueRunTrigger struct {
 	IssueID         pgtype.UUID
 	AgentID         pgtype.UUID
 	AssigneeType    string
+	SquadID         pgtype.UUID
+	FirstExecutor   bool
 	Source          RunEnqueueSource
 	WorkflowHandoff bool
 	DeclineReason   dispatch.ReasonCode
@@ -233,6 +240,28 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 		if !canAccess(leader) {
 			return declineRun(dispatch.ReasonInvocationNotAllowed)
 		}
+		if !in.EnteredHandoffStep && !in.IsCreate && s.hasUnstartedSquadAssignmentRun(ctx, issue.ID, squad.ID) {
+			return declineRun(dispatch.ReasonCoalesced)
+		}
+		if !in.EnteredHandoffStep && in.FirstExecutorID.Valid {
+			if member, ok := ResolveSquadFirstExecutor(ctx, s.Queries, s.runtimeLookup(s.Queries), issue, squad, in.FirstExecutorID, canAccess); ok {
+				if source == RunSourceStatus && probe.IsSelfLoop != nil && probe.IsSelfLoop(member.ID) {
+					return declineRun(dispatch.ReasonAlreadyActive)
+				}
+				if source == RunSourceAssign && !in.IsCreate && probe.SuppressActiveSelfAssignment != nil &&
+					probe.SuppressActiveSelfAssignment(member.ID) {
+					return declineRun(dispatch.ReasonAlreadyActive)
+				}
+				return IssueRunTrigger{
+					IssueID:       issue.ID,
+					AgentID:       member.ID,
+					AssigneeType:  "squad",
+					SquadID:       squad.ID,
+					FirstExecutor: true,
+					Source:        source,
+				}, true
+			}
+		}
 		verdict, err := AgentReadiness(ctx, s.runtimeLookup(s.Queries), leader)
 		if err != nil {
 			return declineRun(dispatch.ReasonInternalError)
@@ -250,6 +279,7 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 			IssueID:         issue.ID,
 			AgentID:         squad.LeaderID,
 			AssigneeType:    "squad",
+			SquadID:         squad.ID,
 			Source:          source,
 			WorkflowHandoff: in.EnteredHandoffStep,
 		}, true
@@ -286,6 +316,21 @@ func (s *IssueService) hasUnstartedRun(ctx context.Context, issueID, agentID pgt
 	unstarted, err := s.Queries.HasUnstartedTaskForIssueAndAgent(ctx, db.HasUnstartedTaskForIssueAndAgentParams{
 		IssueID: issueID,
 		AgentID: agentID,
+		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issueID)),
+	})
+	if err != nil {
+		return true
+	}
+	return unstarted
+}
+
+// hasUnstartedSquadAssignmentRun reports whether squadID already holds an
+// unstarted initial-assignment run (leader or direct first-executor) on
+// issueID for the current reviewed head. Errors fail closed to "unstarted".
+func (s *IssueService) hasUnstartedSquadAssignmentRun(ctx context.Context, issueID, squadID pgtype.UUID) bool {
+	unstarted, err := s.Queries.HasUnstartedSquadAssignmentTask(ctx, db.HasUnstartedSquadAssignmentTaskParams{
+		IssueID: issueID,
+		SquadID: squadID,
 		HeadSha: headShaText(s.TaskService.ResolveIssueReviewSHA(ctx, issueID)),
 	})
 	if err != nil {

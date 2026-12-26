@@ -27,7 +27,7 @@ WHERE issue_id = @issue_id
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   AND (
     (sqlc.arg('assignee_type')::text = 'agent' AND agent_id = @assignee_id)
-    OR (sqlc.arg('assignee_type')::text = 'squad' AND squad_id = @assignee_id)
+    OR (sqlc.arg('assignee_type')::text = 'squad' AND (squad_id = @assignee_id OR context->>'squad_first_executor_squad_id' = sqlc.arg('assignee_id')::uuid::text))
   )
 ORDER BY created_at DESC, id DESC;
 
@@ -55,6 +55,30 @@ WHERE issue_id = @issue_id
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
   AND squad_id IS NULL
+  AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
+RETURNING *;
+
+-- name: CancelUnclaimedSquadAssignmentTasks :many
+-- The issue left this squad before its initial assignment run (leader or
+-- direct first-executor) was claimed. Comment handoffs, wakeups, workflow
+-- stage handoffs, and claimed/running work are untouched.
+UPDATE agent_task_queue
+SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
+    cancelled_by_type = sqlc.arg('cancelled_by_type'),
+    cancelled_by_id = sqlc.narg('cancelled_by_id'),
+    cancelled_by_name = sqlc.narg('cancelled_by_name')
+WHERE issue_id = @issue_id
+  AND (
+    squad_id = @squad_id
+    OR context->>'squad_first_executor_squad_id' = sqlc.arg('squad_id')::uuid::text
+  )
+  AND status IN ('queued', 'deferred')
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND COALESCE(context->>'workflow_handoff_revision', '') = ''
+  AND COALESCE(trigger_evidence_kind, '') <> 'delegated_failure'
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING *;
 

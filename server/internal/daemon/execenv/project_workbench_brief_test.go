@@ -31,9 +31,16 @@ func TestWriteWorkflowChatIncludesProjectLeadContractOnlyForProjectMainChat(t *t
 		"multica project checkin-silent",
 		`multica chat search "<keywords>"`,
 		`multica chat history --around <message_id>`,
+		"--first-executor",
+		`handoff_mode: "direct"`,
+		"multica squad list --output json",
+		"multica squad member list <squad-id> --output json",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("project main chat brief missing %q:\n%s", want, got)
 		}
+	}
+	if strings.Contains(regular.String(), "--first-executor") {
+		t.Fatal("regular chat brief should not include Project Lead squad first-executor guidance")
 	}
 }

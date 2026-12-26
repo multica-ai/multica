@@ -223,7 +223,19 @@ assignee_id = <squad-id>
 
 Current behavior:
 
-- assignment routes work to `squad.leader_id`;
+- assignment routes work to `squad.leader_id` by default;
+- for a `direct`-handoff squad, `POST /api/issues` and `PUT /api/issues/{id}`
+  (and CLI `issue create` / `issue update` / `issue assign`) accept an optional
+  `first_executor_id` (`--first-executor <name>` / `--first-executor-id <uuid>`).
+  When the squad is active in `direct` mode and the hinted agent is a non-leader
+  agent member of the squad that the caller may invoke, can access the issue's
+  project, and has an online ready runtime, the initial run dispatches directly
+  to that member while keeping squad ownership (`assignee_type = "squad"`),
+  member briefing, squad rules, `usage_squad_id`, `squad_handoff` dispatch
+  activity, independent direct handoffs, and automatic leader takeover if that
+  member fails. Any missing, ineligible, private/unauthorized, offline, or
+  non-direct hint silently falls back to `squad.leader_id` (while an
+  unauthorized squad assignment itself is still rejected with 403);
 - it does not enqueue every squad member;
 - assignment while in a parked status (`backlog` when parking is enabled, or a
   custom parked status) or a terminal status (`done` / `closed` category) does
