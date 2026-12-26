@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { CalendarClock, CalendarDays, Check, ChevronDown, ChevronRight, FolderOpen, GitBranch, Lock, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, Search, Workflow, X as XIcon, User, UserMinus } from "@multica/ui/icons";
 
 /**
@@ -25,13 +25,14 @@ import { isImeComposing } from "@multica/core/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useCreateProject } from "@multica/core/projects/mutations";
 import { useProjectDraftStore } from "@multica/core/projects";
+import { useAuthStore } from "@multica/core/auth";
+import { getCurrentWsId } from "@multica/core/platform";
 import {
   PROJECT_STATUS_CONFIG,
   PROJECT_STATUS_ORDER,
   PROJECT_PRIORITY_ORDER,
 } from "@multica/core/projects/config";
 import { splitGithubUrlRef } from "@multica/core/github";
-import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
@@ -167,6 +168,9 @@ function RepoUrlText({
   );
 }
 
+// The mounted create-project dialog, if any. See `dialogToken` below.
+let activeProjectDialog: object | null = null;
+
 export function CreateProjectModal({
   open = true,
   onClose,
@@ -200,8 +204,35 @@ export function CreateProjectModal({
   // on every title input event (IME composition updates included), which made
   // typing lag on slower machines (MUL-10485).
   const [draft] = useState(() => useProjectDraftStore.getState().draft);
-  const setDraft = useProjectDraftStore((s) => s.setDraft);
+  const storeSetDraft = useProjectDraftStore((s) => s.setDraft);
   const clearDraft = useProjectDraftStore((s) => s.clearDraft);
+
+  // The project draft is a singleton store that outlives this dialog. A dialog
+  // only writes it while it is still the newest one, in the workspace and
+  // session it was opened in: a slow create from an earlier dialog must not
+  // clear, close or navigate away from a reopened one, and an editor flushing
+  // on unmount after a workspace switch must not write into the other
+  // workspace's draft.
+  const [dialogToken] = useState(() => ({}));
+  const [openScope] = useState(() => ({
+    wsId: getCurrentWsId(),
+    userId: useAuthStore.getState().user?.id,
+  }));
+  useLayoutEffect(() => {
+    activeProjectDialog = dialogToken;
+    return () => {
+      if (activeProjectDialog === dialogToken) activeProjectDialog = null;
+    };
+  }, [dialogToken]);
+  const inScope = useCallback(() =>
+    getCurrentWsId() === openScope.wsId &&
+    useAuthStore.getState().user?.id === openScope.userId, [openScope]);
+  // Every draft write goes through here. On desktop the dialog can stay
+  // mounted across a workspace switch; the form then belongs to the workspace
+  // it was opened in and must not touch the new one's draft.
+  const setDraft = useCallback((patch: Parameters<typeof storeSetDraft>[0]) => {
+    if (inScope()) storeSetDraft(patch);
+  }, [inScope, storeSetDraft]);
 
   // The title editor owns its text. The form keeps the latest value in a ref
   // and re-renders only when the title flips between empty and non-empty.
@@ -512,6 +543,12 @@ export function CreateProjectModal({
     // Checked here as well as on the button: TitleEditor's onSubmit calls this
     // directly, so a disabled button alone leaves the keyboard path open.
     if (!titleRef.current.trim() || submitting) return;
+    // A form opened in another workspace or session must not be sent from
+    // this one; drop it instead.
+    if (!inScope()) {
+      onClose();
+      return;
+    }
     if (workbenchEnabled && (leadAgentMissing || leadAgentPopoverOpen)) return;
     if (sourceMode === "repos" && hasRejectedRepoRef) return;
     // `sourceMode` decides which side's stash gets persisted — the other
@@ -549,6 +586,11 @@ export function CreateProjectModal({
     }
     setSubmitting(true);
     try {
+      // Drain pre-submit typing before taking the snapshot. A later store
+      // replacement belongs to the next draft, including edits in a reopened modal.
+      const pending = descEditorRef.current?.flushPendingUpdate?.();
+      if (pending != null) setDraft({ description: pending });
+      const submitted = useProjectDraftStore.getState().draft;
       const project = await createProject.mutateAsync({
         title: titleRef.current.trim(),
         description: descEditorRef.current?.getMarkdown()?.trim() || undefined,
@@ -569,10 +611,18 @@ export function CreateProjectModal({
       });
       if (folderId && folders.canFile) folders.moveProject(project.id, folderId);
       if (workbenchEnabled && selectedLeadOption) recordRecentLeadAgentId(wsId, selectedLeadOption.agent.id);
-      clearDraft();
-      onClose();
+      const mounted = activeProjectDialog === dialogToken;
+      // A newer dialog (or another workspace) now owns the draft: leave it and
+      // the user's current screen alone.
+      const superseded = !inScope() || (activeProjectDialog !== null && !mounted);
+      if (!superseded) {
+        const late = descEditorRef.current?.flushPendingUpdate?.();
+        if (late != null) setDraft({ description: late });
+        if (useProjectDraftStore.getState().draft === submitted) clearDraft();
+      }
+      if (mounted) onClose();
       toast.success(t(($) => $.create_project.toast_created));
-      router.push(wsPaths.projectDetail(project.id));
+      if (!superseded) router.push(wsPaths.projectDetail(project.id));
     } catch (err) {
       toast.error(
         paidFeatureError(
@@ -1638,6 +1688,7 @@ export function CreateProjectModal({
             placeholder={t(($) => $.create_project.description_placeholder)}
             onUpdate={(md) => setDraft({ description: md })}
             debounceMs={500}
+            flushPendingOnUnmount
           />
           <p className="mt-1 text-caption text-muted-foreground">
             {t(($) => $.create_project.description_hint)}
