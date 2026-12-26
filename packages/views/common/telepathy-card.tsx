@@ -57,7 +57,7 @@ function deliveryLabel(t: IssuesT, delivery: TelepathyDelivery | undefined): str
 }
 
 const inputClassName =
-  "w-full min-w-0 rounded-input border border-input bg-background px-2.5 text-title-sm outline-none transition-colors placeholder:text-muted-foreground hover:border-ring/70 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 md:text-body dark:bg-input/30";
+  "w-full min-w-0 rounded-input border border-input bg-background px-2.5 text-title-sm outline-none transition-colors placeholder:text-muted-foreground hover:border-ring/70 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-body dark:bg-input/30";
 
 export function TelepathyCard({
   telepathy,
@@ -164,7 +164,7 @@ export function TelepathyCard({
         <span className={cn("truncate", !avatar && "ml-1")}>{t(($) => $.telepathy.from, { name: agentName })}</span>
       </div>
 
-      <div className="px-3 pt-2 pb-2.5 text-body">{children}</div>
+      <div className="px-3 pt-2 pb-3 text-body">{children}</div>
 
       <div
         data-testid="telepathy-state"
@@ -245,7 +245,7 @@ export function TelepathyCard({
                 focusInput();
               }}
               className={cn(
-                "inline-flex h-11 shrink-0 items-center gap-1 rounded-button-sm px-2 text-label font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:h-8",
+                "inline-flex h-11 shrink-0 items-center gap-1 rounded-button-sm px-2 text-label font-medium outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 md:h-8",
                 sensitive
                   ? cn(telepathyTone.band, "text-foreground")
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -287,7 +287,7 @@ export function TelepathyCard({
               aria-label={placeholder}
               inputMode="text"
               enterKeyHint="send"
-              className={cn(inputClassName, "field-sizing-content max-h-40 min-h-11 resize-none py-2.5 md:min-h-8 md:py-1.5")}
+              className={cn(inputClassName, "field-sizing-content max-h-40 min-h-11 resize-none py-3 md:min-h-8 md:py-1.5")}
             />
           )}
           <Button
