@@ -68,10 +68,21 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // reason: content_filter" (GH #11978).
 var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
+// ACPRefusalMessage follows the agent name in the error every ACP backend
+// reports for stopReason=refusal, which is how ACP runtimes report a response
+// their provider's content filter blocked (GH #13909). Installed daemons
+// already send this text labelled agent_error.unknown, so changing the wording
+// would stop NormalizeDaemonReason from correcting them.
+const ACPRefusalMessage = "stopped: the provider refused the request"
+
+// acpRefusalRe is anchored so the sentence quoted inside another error does not
+// match.
+var acpRefusalRe = regexp.MustCompile(`^[a-z]+ ` + regexp.QuoteMeta(ACPRefusalMessage))
+
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
-	return providerContentFilterRe.MatchString(lower)
+	return providerContentFilterRe.MatchString(lower) || acpRefusalRe.MatchString(lower)
 }
 
 // quotaRejection403Witnesses name an exhausted quota or balance outright. Some

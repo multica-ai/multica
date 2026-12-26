@@ -1,6 +1,10 @@
 package agent
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
+)
 
 // failACPRunOnStopReason fails a run that would otherwise report "completed"
 // when the ACP session/prompt response says the turn did not finish its work.
@@ -39,7 +43,7 @@ func acpStopReasonFailure(agentName, stopReason string) string {
 	case "max_turn_requests":
 		return agentName + " stopped: the turn reached its maximum number of model requests"
 	case "refusal":
-		return agentName + " stopped: the provider refused the request"
+		return agentName + " " + taskfailure.ACPRefusalMessage
 	default:
 		return acpTruncateError(agentName + " ended the turn with stopReason=" + reason)
 	}

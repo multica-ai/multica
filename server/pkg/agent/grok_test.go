@@ -500,8 +500,12 @@ func TestGrokPromptStopReasons(t *testing.T) {
 			if tc.wantStatus == "failed" {
 				// A turn budget or a refusal is not evidence of a broken or
 				// oversized history.
-				if reason := taskfailure.Classify(result.Error); reason != taskfailure.ReasonAgentUnknown {
-					t.Errorf("failure reason=%q, want generic agent failure", reason)
+				want := taskfailure.ReasonAgentUnknown
+				if tc.reason == "refusal" {
+					want = taskfailure.ReasonAgentProviderContentFilter
+				}
+				if reason := taskfailure.Classify(result.Error); reason != want {
+					t.Errorf("failure reason=%q, want %q", reason, want)
 				}
 			}
 			if result.Output != "pong" {
