@@ -1155,6 +1155,250 @@ func (q *Queries) ListCommentAncestorPath(ctx context.Context, arg ListCommentAn
 	return items, nil
 }
 
+const listCommentAncestorsForIssue = `-- name: ListCommentAncestorsForIssue :many
+WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+    SELECT c.id, c.parent_id, 1::int AS depth
+    FROM comment c
+    WHERE c.id = ANY($3::uuid[])
+      AND c.issue_id IS NOT DISTINCT FROM $1
+      AND c.workspace_id IS NOT DISTINCT FROM $2
+    UNION
+    SELECT p.id, p.parent_id, a.depth + 1
+    FROM ancestors a
+    CROSS JOIN LATERAL (
+        SELECT p.id, p.parent_id
+        FROM comment p
+        WHERE p.id = a.parent_id
+          AND p.issue_id IS NOT DISTINCT FROM $1
+          AND p.workspace_id IS NOT DISTINCT FROM $2
+        LIMIT 1
+    ) p
+    WHERE a.parent_id IS NOT NULL
+      AND a.depth < $4::int
+      AND NOT (a.parent_id = ANY($5::uuid[]))
+),
+deduped AS MATERIALIZED (
+    SELECT id, MIN(depth) AS min_depth
+    FROM ancestors
+    GROUP BY id
+    ORDER BY min_depth ASC, id ASC
+    LIMIT $6
+)
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions
+FROM deduped d
+CROSS JOIN LATERAL (
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions
+    FROM comment c
+    WHERE c.id = d.id
+      AND c.issue_id IS NOT DISTINCT FROM $1
+      AND c.workspace_id IS NOT DISTINCT FROM $2
+    LIMIT 1
+) c
+ORDER BY d.min_depth ASC, c.created_at ASC, c.id ASC
+`
+
+type ListCommentAncestorsForIssueParams struct {
+	IssueID       pgtype.UUID   `json:"issue_id"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	SeedParentIds []pgtype.UUID `json:"seed_parent_ids"`
+	MaxDepth      int32         `json:"max_depth"`
+	KnownIds      []pgtype.UUID `json:"known_ids"`
+	RowLimit      int32         `json:"row_limit"`
+}
+
+// Batched, depth- and row-bounded upward walk for ListComments parent closure.
+// Uses UNION so converging reply branches deduplicate shared ancestors during
+// the recursive walk rather than multiplying paths across every depth, and uses
+// parameterized LATERAL LIMIT 1 lookups with IS NOT DISTINCT FROM tenant checks
+// so cached generic plans always perform point lookups on comment_pkey
+// (Index Cond: id = ...) rather than full-index Hash/Merge joins or scans on
+// idx_comment_issue / idx_comment_workspace, while enforcing both tenant
+// columns at every recursion level and on the final row fetch.
+func (q *Queries) ListCommentAncestorsForIssue(ctx context.Context, arg ListCommentAncestorsForIssueParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listCommentAncestorsForIssue,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.SeedParentIds,
+		arg.MaxDepth,
+		arg.KnownIds,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Content,
+			&i.Type,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+			&i.WorkspaceID,
+			&i.ResolvedAt,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.SourceTaskID,
+			&i.QuickActionID,
+			&i.ViaPluginID,
+			&i.Revision,
+			&i.RecoverySettledAt,
+			&i.DeletedAt,
+			&i.SuppressedAgentIds,
+			&i.PinnedAt,
+			&i.PinnedByType,
+			&i.PinnedByID,
+			&i.ActorSource,
+			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCommentDescendantsForRoots = `-- name: ListCommentDescendantsForRoots :many
+WITH RECURSIVE descendants(id, depth) AS (
+    SELECT c.id, 1::int AS depth
+    FROM unnest($3::uuid[]) AS r(root_id)
+    CROSS JOIN LATERAL (
+        SELECT c.id
+        FROM comment c
+        WHERE c.parent_id = r.root_id
+          AND c.issue_id = $1
+          AND c.workspace_id = $2
+          AND (c.created_at, c.id) <= ($4::timestamptz, $5::uuid)
+        OFFSET 0
+    ) c
+    UNION
+    SELECT ch.id, d.depth + 1
+    FROM descendants d
+    CROSS JOIN LATERAL (
+        SELECT ch.id
+        FROM comment ch
+        WHERE ch.parent_id = d.id
+          AND ch.issue_id = $1
+          AND ch.workspace_id = $2
+          AND (ch.created_at, ch.id) <= ($4::timestamptz, $5::uuid)
+        OFFSET 0
+    ) ch
+    WHERE d.depth <= $6::int
+),
+limited AS MATERIALIZED (
+    SELECT id, depth
+    FROM descendants
+    LIMIT $7
+)
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions, l.depth
+FROM limited l
+CROSS JOIN LATERAL (
+    SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions
+    FROM comment c
+    WHERE c.id = l.id
+      AND c.issue_id IS NOT DISTINCT FROM $1
+      AND c.workspace_id IS NOT DISTINCT FROM $2
+    LIMIT 1
+) c
+ORDER BY l.depth ASC, c.created_at ASC, c.id ASC
+`
+
+type ListCommentDescendantsForRootsParams struct {
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	RootIds     []pgtype.UUID      `json:"root_ids"`
+	ThroughAt   pgtype.Timestamptz `json:"through_at"`
+	ThroughID   pgtype.UUID        `json:"through_id"`
+	MaxDepth    int32              `json:"max_depth"`
+	RowLimit    int32              `json:"row_limit"`
+}
+
+type ListCommentDescendantsForRootsRow struct {
+	Comment Comment `json:"comment"`
+	Depth   int32   `json:"depth"`
+}
+
+// Batched, depth- and row-bounded downward walk for cut thread roots up to the
+// window snapshot (@through_at, @through_id). Enforces issue_id and
+// workspace_id at every recursion level via parameterized parent_id index
+// lookups, walks up to @max_depth + 1 so over-deep threads are detected,
+// streams lazily into a materialized LIMIT @row_limit CTE, and fetches full
+// comment rows via parameterized LATERAL LIMIT 1 probes on comment_pkey so
+// generic plans never rescan idx_comment_issue per returned row.
+func (q *Queries) ListCommentDescendantsForRoots(ctx context.Context, arg ListCommentDescendantsForRootsParams) ([]ListCommentDescendantsForRootsRow, error) {
+	rows, err := q.db.Query(ctx, listCommentDescendantsForRoots,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.RootIds,
+		arg.ThroughAt,
+		arg.ThroughID,
+		arg.MaxDepth,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommentDescendantsForRootsRow{}
+	for rows.Next() {
+		var i ListCommentDescendantsForRootsRow
+		if err := rows.Scan(
+			&i.Comment.ID,
+			&i.Comment.IssueID,
+			&i.Comment.AuthorType,
+			&i.Comment.AuthorID,
+			&i.Comment.Content,
+			&i.Comment.Type,
+			&i.Comment.CreatedAt,
+			&i.Comment.UpdatedAt,
+			&i.Comment.ParentID,
+			&i.Comment.WorkspaceID,
+			&i.Comment.ResolvedAt,
+			&i.Comment.ResolvedByType,
+			&i.Comment.ResolvedByID,
+			&i.Comment.SourceTaskID,
+			&i.Comment.QuickActionID,
+			&i.Comment.ViaPluginID,
+			&i.Comment.Revision,
+			&i.Comment.RecoverySettledAt,
+			&i.Comment.DeletedAt,
+			&i.Comment.SuppressedAgentIds,
+			&i.Comment.PinnedAt,
+			&i.Comment.PinnedByType,
+			&i.Comment.PinnedByID,
+			&i.Comment.ActorSource,
+			&i.Comment.ActorSourceLabel,
+			&i.Comment.Question,
+			&i.Comment.QuestionAnswer,
+			&i.Comment.QuestionAnsweredAt,
+			&i.Comment.QuestionAnswerCommentID,
+			&i.Comment.ReplyActions,
+			&i.Depth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCommentOriginsForIssue = `-- name: ListCommentOriginsForIssue :many
 SELECT id, author_type, author_id, created_at FROM comment
 WHERE id = ANY($1::uuid[])
@@ -1446,6 +1690,85 @@ type ListCommentsForIssueParams struct {
 // newest rows when it does fire (MUL-5492).
 func (q *Queries) ListCommentsForIssue(ctx context.Context, arg ListCommentsForIssueParams) ([]Comment, error) {
 	rows, err := q.db.Query(ctx, listCommentsForIssue, arg.IssueID, arg.WorkspaceID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Comment{}
+	for rows.Next() {
+		var i Comment
+		if err := rows.Scan(
+			&i.ID,
+			&i.IssueID,
+			&i.AuthorType,
+			&i.AuthorID,
+			&i.Content,
+			&i.Type,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ParentID,
+			&i.WorkspaceID,
+			&i.ResolvedAt,
+			&i.ResolvedByType,
+			&i.ResolvedByID,
+			&i.SourceTaskID,
+			&i.QuickActionID,
+			&i.ViaPluginID,
+			&i.Revision,
+			&i.RecoverySettledAt,
+			&i.DeletedAt,
+			&i.SuppressedAgentIds,
+			&i.PinnedAt,
+			&i.PinnedByType,
+			&i.PinnedByID,
+			&i.ActorSource,
+			&i.ActorSourceLabel,
+			&i.Question,
+			&i.QuestionAnswer,
+			&i.QuestionAnsweredAt,
+			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCommentsForIssueBefore = `-- name: ListCommentsForIssueBefore :many
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM (
+    SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM comment
+    WHERE issue_id = $1
+      AND workspace_id = $2
+      AND (created_at, id) < ($3::timestamptz, $4::uuid)
+    ORDER BY created_at DESC, id DESC
+    LIMIT $5
+) AS older
+ORDER BY created_at ASC, id ASC
+`
+
+type ListCommentsForIssueBeforeParams struct {
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	BeforeAt    pgtype.Timestamptz `json:"before_at"`
+	BeforeID    pgtype.UUID        `json:"before_id"`
+	RowLimit    int32              `json:"row_limit"`
+}
+
+// The newest @row_limit comments strictly older than (@before_at, @before_id),
+// returned in chronological order. Uses idx_comment_issue_keyset.
+func (q *Queries) ListCommentsForIssueBefore(ctx context.Context, arg ListCommentsForIssueBeforeParams) ([]Comment, error) {
+	rows, err := q.db.Query(ctx, listCommentsForIssueBefore,
+		arg.IssueID,
+		arg.WorkspaceID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

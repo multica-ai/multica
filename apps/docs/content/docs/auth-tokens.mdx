@@ -91,6 +91,9 @@ Every counted response carries these headers:
 | `X-RateLimit-Requests-Limit` | Requests allowed per hour |
 | `X-RateLimit-Requests-Remaining` | Requests you can make right now |
 | `X-RateLimit-Requests-Reset` | When the bucket is full again, in UTC epoch milliseconds |
+| `X-RateLimit-Requests-Cost` | Allowance units consumed by a large personal access token response (present when greater than `1`) |
+
+For personal access tokens, responses up to 64 KiB count as `1` request, and larger responses count as `1` unit per 64 KiB (uncompressed). Repeated large comment-list responses on a single issue also carry a separate per-issue hourly limit; use `--since <RFC3339>` or `--roots-only --summary` instead of re-fetching full histories.
 
 A request past the limit gets HTTP `429` with a `Retry-After` header in seconds and a body like:
 
