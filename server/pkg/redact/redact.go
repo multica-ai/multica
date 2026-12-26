@@ -240,6 +240,22 @@ var patterns = []secretPattern{
 		placeholder: "[REDACTED_SHOPIFY_TOKEN]",
 		literals:    []string{"shpat_", "shpca_", "shppa_", "shpua_", "shprt_", "shpss_"},
 	},
+
+	// Google OAuth 2.0 access tokens: ya29. followed by at least 20 URL-safe
+	// characters (including internal dots such as ya29.c. for service
+	// accounts), starting and ending with a non-dot token character so trailing
+	// sentence punctuation stays untouched. Markdown-escaped underscores (\_)
+	// count as a body character so Text/Prose and Find see the same token;
+	// Find normalizes \_ back to _ in Match.Value for fingerprinting. Its
+	// position, the kept JSON control escape and the placeholder without spaces
+	// follow the npm token rule above.
+	{
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>ya29\.(?:[0-9A-Za-z_-]|\\_)(?:[0-9A-Za-z._-]|\\_){18,}(?:[0-9A-Za-z_-]|\\_))`),
+		replacement: "${1}[REDACTED_GOOGLE_OAUTH_TOKEN]",
+		rule:        RuleGoogleOAuthToken,
+		placeholder: "[REDACTED_GOOGLE_OAUTH_TOKEN]",
+		literals:    []string{"ya29."},
+	},
 }
 
 // Rules Find reports. JWTs, Bearer headers and KEY=value pairs are masked in
@@ -262,6 +278,7 @@ const (
 	RuleXAIKey             = "xai_api_key"
 	RuleDigitalOceanToken  = "digitalocean_token"
 	RuleShopifyToken       = "shopify_token"
+	RuleGoogleOAuthToken   = "google_oauth_token"
 )
 
 // Match is one secret Find located. Start and End are byte offsets of the
@@ -293,6 +310,12 @@ func Find(s string) []Match {
 				continue
 			}
 			val := s[start:end]
+			if p.rule == RuleGoogleOAuthToken {
+				// Accept \_ in the pattern so Markdown-escaped tokens match on
+				// the raw pass; fingerprint the unescaped form so FindBounded and
+				// FindBoundedMarkdownEscaped agree.
+				val = strings.ReplaceAll(val, `\_`, "_")
+			}
 			if p.rule == RuleConnectionPassword && isRedactedPlaceholder(val) {
 				continue
 			}
@@ -562,6 +585,8 @@ func Mask(m Match) string {
 		// The key body may hold underscores, which maskPrefix would read as
 		// more prefix and show.
 		prefix = "xai-"
+	case m.Rule == RuleGoogleOAuthToken:
+		prefix = "ya29."
 	default:
 		prefix = maskPrefix.FindString(v)
 	}
@@ -591,7 +616,7 @@ var credentialAssignment = regexp.MustCompile(
 // Marker is a case-sensitive regular expression matching exactly the markers
 // Text writes in place of a secret. Code that renders redacted text again uses
 // it to leave those markers whole; add a new label here, not there.
-const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\]`
+const Marker = `\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\]`
 
 var exactMarker = regexp.MustCompile(`^(?:` + Marker + `)$`)
 

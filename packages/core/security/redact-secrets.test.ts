@@ -444,4 +444,58 @@ describe("redactSecrets", () => {
       }
     });
   });
+
+  describe("Google OAuth access tokens", () => {
+    const tokens = [
+      "ya29.a0AfH6SMBx0123456789abcdef_XYZ-1234",
+      "ya29.c.b0AXv0zT0123456789abcdef_9876",
+      "ya29.a0AfH6SMBx0123456789abcdef-",
+      "ya29.a0AfH6SMBx0123456789abcdef_",
+    ];
+
+    it("masks bare tokens and common wrappers", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_GOOGLE_OAUTH_TOKEN] leaked"],
+          [`{"GOOGLE_OAUTH_ACCESS_TOKEN":"${tok}"}`, '{"GOOGLE_OAUTH_ACCESS_TOKEN":"[REDACTED_GOOGLE_OAUTH_TOKEN]"}'],
+          [`GOOGLE_OAUTH_ACCESS_TOKEN=${tok}`, "GOOGLE_OAUTH_ACCESS_TOKEN=[REDACTED_GOOGLE_OAUTH_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_GOOGLE_OAUTH_TOKEN]\t[REDACTED_GOOGLE_OAUTH_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks early and late Markdown-escaped underscores", () => {
+      const early = "ya29.a" + String.raw`\_` + "AfH6SMBx0123456789abcdefXY";
+      const late = "ya29.a0AfH6SMBx0123456789abcdef" + String.raw`\_` + "XYZ-1";
+      for (const tok of [early, late]) {
+        expect(redactSecrets(`token ${tok} leaked`)).toBe("token [REDACTED_GOOGLE_OAUTH_TOKEN] leaked");
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves short or malformed ya29. strings alone", () => {
+      const tok = "ya29.a0AfH6SMBx0123456789abcdef";
+      for (const s of [
+        "ya29.0123456789abcdef123",
+        "ya29..0123456789abcdef123456789",
+        "YA29.a0AfH6SMBx0123456789abcdef",
+        "X" + tok,
+        "_" + tok,
+        "ya29.example",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
 });
