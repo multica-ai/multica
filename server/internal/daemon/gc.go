@@ -1386,21 +1386,12 @@ func (d *Daemon) gcDecisionAutopilotRunResult(taskDir string, result GCCheckResu
 	// Terminal states per the autopilot_run CHECK constraint:
 	//   completed, failed, skipped — the run finished its own work.
 	//   issue_created            — the run produced an issue task that owns
-	//                              its own workdir; this run's workdir is
-	//                              dead weight from here on.
-	// Non-terminal: pending, running. Skip until they reach a terminal state
-	// rather than trying to bound them by mtime — long autopilots are real.
+	//                              its own workdir.
+	// Non-terminal: running. Skip until they reach a terminal state rather
+	// than trying to bound them by mtime — long autopilots are real.
 	//
-	// An autopilot run's workdir is never reused: unlike issue/chat tasks there
-	// is no PriorWorkDir path that hands a later run the same directory, so every
-	// run gets a fresh one. Whatever the run produced already lives server-side
-	// (and an issue_created run handed its work to an issue task that owns its own
-	// envRoot). So the moment the run reaches a terminal state the directory is
-	// dead weight and we reclaim it immediately, without waiting out GCTTL — the
-	// same reasoning gcDecisionQuickCreate applies to quick-create dirs. The
-	// active-env-root short-circuit in shouldCleanTaskDir still protects a run
-	// that is mid-flight, so this can't pull the rug from under live work.
-	if isAutopilotRunTerminal(result.Status) {
+	// A successor can reuse this directory until the completed run ages out.
+	if isAutopilotRunTerminal(result.Status) && !result.CompletedAt.IsZero() && time.Since(result.CompletedAt) > d.cfg.GCTTL {
 		if rc != nil {
 			rc.terminalTaskDirs[taskDir] = true
 		}

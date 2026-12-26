@@ -43,7 +43,8 @@ func TestGC_RemovalLogsLifecycleReason(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"issues": []IssueGCCheckResult{{ID: "issue", Found: true, Status: tc.status, UpdatedAt: time.Now().Add(-48 * time.Hour)}}})
 				} else if strings.Contains(r.URL.Path, "/workspaces/") {
 					result := func(id string) []GCCheckResult {
-						return []GCCheckResult{{ID: id, Found: true, Status: tc.status, UpdatedAt: time.Now().Add(-48 * time.Hour)}}
+						past := time.Now().Add(-48 * time.Hour)
+						return []GCCheckResult{{ID: id, Found: true, Status: tc.status, UpdatedAt: past, CompletedAt: past}}
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"chat_sessions": result("chat"), "autopilot_runs": result("run"), "tasks": result("task")})
 				} else {

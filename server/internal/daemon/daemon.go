@@ -8379,7 +8379,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] != "workdir" {
 		return "", false
 	}
-	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "") {
+	if task.AgentID == "" || (task.IssueID == "" && task.ChatSessionID == "" && task.DocID == "" && task.AutopilotID == "") {
 		return "", false
 	}
 	// Managed-env provenance is written only for non-local resumable envs, so
@@ -8403,6 +8403,7 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		IssueID       string `json:"issue_id"`
 		ChatSessionID string `json:"chat_session_id"`
 		DocID         string `json:"doc_id"`
+		AutopilotID   string `json:"autopilot_id"`
 	}
 	if json.Unmarshal(data, &marker) != nil {
 		return "", false
@@ -8422,7 +8423,13 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 		}
 		return workdir, true
 	}
-	if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
+	if task.ChatSessionID != "" {
+		if prov.ChatSessionID != task.ChatSessionID || marker.ChatSessionID != task.ChatSessionID {
+			return "", false
+		}
+		return workdir, true
+	}
+	if prov.AutopilotID != task.AutopilotID || marker.AutopilotID != task.AutopilotID {
 		return "", false
 	}
 	return workdir, true
