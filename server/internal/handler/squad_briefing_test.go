@@ -66,6 +66,28 @@ func TestSquadOperatingProtocolScopesParentStatusOwnership(t *testing.T) {
 	if !strings.Contains(guest, "## Squad Operating Protocol") {
 		t.Error("guest-leader protocol lost its section header")
 	}
+
+	// Both owning and guest squad leaders must preserve scope/suggestion/
+	// authorization/privacy boundaries when delegating issues to members.
+	for _, variant := range []struct {
+		name string
+		text string
+	}{
+		{"owner", strings.Join(strings.Fields(owner), " ")},
+		{"guest", compactGuest},
+	} {
+		for _, want := range []string{
+			"Preserve scope, suggestion, and authorization boundaries.",
+			"user-confirmed requirements/authorizations and optional suggestions",
+			"never upgrade a suggestion into mandatory or user-approved scope",
+			"never grant unapproved actions (such as merge, deploy, or skipping required skills/reviews)",
+			"never copy private chat excerpts, private attachments, or private-chat lookup pointers",
+		} {
+			if !strings.Contains(variant.text, want) {
+				t.Errorf("%s protocol missing %q", variant.name, want)
+			}
+		}
+	}
 }
 
 // seedSquadForBriefing creates a squad with the seeded test agent as
