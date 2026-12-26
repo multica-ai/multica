@@ -70,6 +70,9 @@ const collectionSchema = z
     // Capture-time integrity digest over the file list and per-file anchors.
     digest: z.string().optional(),
     digest_version: z.number().int().nonnegative().optional(),
+    // The restricted view: the agent restricts tool details and this viewer
+    // is not allowed them, so the server sent counts and totals only.
+    details_hidden: z.boolean().optional(),
   })
   .refine(
     (c) =>
@@ -100,6 +103,7 @@ const collectionSchema = z
     ...(c.digest_version !== undefined
       ? { digestVersion: c.digest_version }
       : {}),
+    ...(c.details_hidden === true ? { detailsHidden: true as const } : {}),
   }));
 const bodySchema = z
   .intersection(

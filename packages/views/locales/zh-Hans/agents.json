@@ -897,7 +897,7 @@
     "more_actions": "更多",
     "purge_log": "清除运行日志",
     "purge_confirm_title": "清除这次运行的日志？",
-    "purge_confirm_body": "所有步骤、工具输入与输出，以及智能体的最终输出都会被删除，任何人都无法再查看。运行的状态、耗时和用量会保留。此操作无法撤销。",
+    "purge_confirm_body": "所有步骤、工具输入与输出、这次运行改动的文件，以及智能体的最终输出都会被删除，任何人都无法再查看。运行的状态、耗时和用量会保留。此操作无法撤销。",
     "purge_confirm_action": "清除日志",
     "purge_cancel": "取消",
     "purge_done": "运行日志已清除",
@@ -1025,7 +1025,8 @@
     "net_record_purged": "本机记录已清理",
     "net_record_purged_hint": "这条运行在本机的改动记录已被清理，内容无法再查看。",
     "net_digest_mismatch": "内容校验未通过",
-    "net_digest_mismatch_hint": "保存的内容与这次运行采集时不再一致，无法显示 diff。",    "net_reconnecting": "运行时已恢复在线，正在重新加载改动内容...",
+    "net_digest_mismatch_hint": "保存的内容与这次运行采集时不再一致，无法显示 diff。",
+    "net_reconnecting": "运行时已恢复在线，正在重新加载改动内容...",
     "net_group_runtime_offline": "运行时离线",
     "net_scope": "仅覆盖已登记的工作目录",
     "net_more": "加载更多文件",
@@ -1036,7 +1037,11 @@
     "net_large": "此文件较大，加载 Diff 后继续查看。",
     "net_redacted": "敏感内容已脱敏。",
     "net_count_other": "{{count}} 个已知文件",
-    "stat_files": "文件变更"
+    "stat_files": "文件变更",
+    "timeline_zoom_in": "放大",
+    "timeline_zoom_out": "缩小",
+    "files_hidden_title": "文件变更已隐藏",
+    "files_hidden_body": "只有 {{agent}} 的所有者以及工作区所有者和管理员可以查看这次运行改了哪些文件、怎么改的。"
   },
   "task_failure": {
     "cancelled_by_system": "已由系统取消",

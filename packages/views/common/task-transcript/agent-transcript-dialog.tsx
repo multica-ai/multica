@@ -456,7 +456,8 @@ export function AgentTranscriptDialog({
   );
   const firstChangesPage = fileChangesQuery.data?.pages[0];
   let fileEntry: FileEntryState = { variant: "hidden" };
-  if (fileChangesQuery.isPending) {
+  if (fileChangesQuery.isPending || purge) {
+    // Clearing the log deleted the run's file changes with it.
     fileEntry = { variant: "hidden" };
   } else if (fileChangesQuery.isError) {
     fileEntry = {
@@ -466,7 +467,15 @@ export function AgentTranscriptDialog({
     };
   } else if (firstChangesPage !== undefined) {
     const status = fileChangesStatus(firstChangesPage);
-    if (status === "unavailable") {
+    if (firstChangesPage.reason === "log_cleared") {
+      fileEntry = { variant: "hidden" };
+    } else if (
+      firstChangesPage.detailsHidden &&
+      status !== "unavailable" &&
+      firstChangesPage.filesTotal > 0
+    ) {
+      fileEntry = { variant: "locked", filesCount: firstChangesPage.filesTotal };
+    } else if (status === "unavailable") {
       fileEntry =
         firstChangesPage.reason === "legacy_no_baseline"
           ? {
@@ -636,8 +645,8 @@ export function AgentTranscriptDialog({
   }, [task.id]);
 
   useEffect(() => {
-    if (!open) setFilesOpen(false);
-  }, [open]);
+    if (!open || purge) setFilesOpen(false);
+  }, [open, purge]);
 
   const { data: fetchedSteers = NO_STEERS } = useQuery({
     ...issueTimelineOptions(task.issue_id),
@@ -1592,6 +1601,7 @@ export function AgentTranscriptDialog({
                           "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border bg-surface px-2 py-0.5 text-caption transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
                           fileEntry.variant === "muted" &&
                             "border-transparent bg-transparent px-1 font-normal text-muted-foreground hover:bg-muted/60",
+                          fileEntry.variant === "locked" && "text-muted-foreground",
                           filesOpen &&
                             "border-brand bg-brand/10 text-foreground hover:bg-brand/15",
                         )}
@@ -1604,7 +1614,9 @@ export function AgentTranscriptDialog({
                           });
                         }}
                       >
-                        {fileEntry.variant === "solid" ? (
+                        {fileEntry.variant === "locked" ? (
+                          <Lock aria-hidden className="h-3 w-3 shrink-0" />
+                        ) : fileEntry.variant === "solid" ? (
                           fileEntry.collecting ? (
                             <Loader2
                               aria-hidden
@@ -1620,7 +1632,13 @@ export function AgentTranscriptDialog({
                         ) : (
                           <FileX aria-hidden className="h-3 w-3 shrink-0" />
                         )}
-                        {fileEntry.variant === "muted" ? (
+                        {fileEntry.variant === "locked" ? (
+                          <span className="min-w-0 truncate">
+                            {t(($) => $.transcript.outcome_files, { count: fileEntry.filesCount })}
+                            {" · "}
+                            {t(($) => $.transcript.tool_details_hidden_value)}
+                          </span>
+                        ) : fileEntry.variant === "muted" ? (
                           <span className="min-w-0 truncate">{fileEntry.label}</span>
                         ) : fileEntry.collecting || fileEntry.partial ? (
                           <span className="min-w-0 truncate font-medium">
@@ -1656,15 +1674,19 @@ export function AgentTranscriptDialog({
                     }
                   />
                   <TooltipContent>
-                    {fileEntry.variant === "muted"
-                      ? fileEntry.tooltip
-                      : fileEntry.collecting
-                        ? t(($) => $.transcript.net_collecting)
-                        : fileEntry.partial
-                          ? t(($) => $.transcript.net_partial)
-                          : filesOpen
-                            ? t(($) => $.transcript.files_chip_close)
-                            : t(($) => $.transcript.files_chip_open)}
+                    {fileEntry.variant === "locked"
+                      ? t(($) => $.transcript.files_hidden_body, {
+                          agent: agentName || agentInfo?.name || "",
+                        })
+                      : fileEntry.variant === "muted"
+                        ? fileEntry.tooltip
+                        : fileEntry.collecting
+                          ? t(($) => $.transcript.net_collecting)
+                          : fileEntry.partial
+                            ? t(($) => $.transcript.net_partial)
+                            : filesOpen
+                              ? t(($) => $.transcript.files_chip_close)
+                              : t(($) => $.transcript.files_chip_open)}
                   </TooltipContent>
                 </Tooltip>
               </dd>
@@ -1675,6 +1697,7 @@ export function AgentTranscriptDialog({
         {filesOpen ? (
           <RunFileDiffView
             taskId={task.id}
+            agentName={agentName || agentInfo?.name || ""}
             workdir={workdirCopyTarget?.path}
             runtime={runtimeInfo?.id === task.runtime_id ? runtimeInfo : null}
             onBack={handleCloseFiles}
@@ -1993,6 +2016,7 @@ function transcriptProviderLabel(provider: string): string {
 
 type FileEntryState =
   | { variant: "hidden" }
+  | { variant: "locked"; filesCount: number }
   | {
       variant: "solid";
       collecting: boolean;

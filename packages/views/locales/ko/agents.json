@@ -754,7 +754,7 @@
     "more_actions": "더보기",
     "purge_log": "실행 로그 지우기",
     "purge_confirm_title": "이 실행의 로그를 지울까요?",
-    "purge_confirm_body": "모든 단계, 도구 입력과 출력, 에이전트의 최종 출력이 삭제되어 누구도 볼 수 없게 됩니다. 실행 상태, 소요 시간, 사용량은 유지됩니다. 이 작업은 되돌릴 수 없습니다.",
+    "purge_confirm_body": "모든 단계, 도구 입력과 출력, 실행이 변경한 파일, 에이전트의 최종 출력이 삭제되어 누구도 볼 수 없게 됩니다. 실행 상태, 소요 시간, 사용량은 유지됩니다. 이 작업은 되돌릴 수 없습니다.",
     "purge_confirm_action": "로그 지우기",
     "purge_cancel": "취소",
     "purge_done": "실행 로그를 지웠습니다",
@@ -882,7 +882,8 @@
     "net_record_purged": "로컬 기록이 정리되었습니다",
     "net_record_purged_hint": "이 실행의 로컬 변경 기록이 정리되어 내용을 더 이상 볼 수 없습니다.",
     "net_digest_mismatch": "콘텐츠 검증 실패",
-    "net_digest_mismatch_hint": "저장된 내용이 이 실행이 캡처한 내용과 일치하지 않아 변경 사항을 표시할 수 없습니다.",    "net_reconnecting": "런타임이 다시 온라인 상태가 되었습니다. 변경 내용을 다시 불러오는 중...",
+    "net_digest_mismatch_hint": "저장된 내용이 이 실행이 캡처한 내용과 일치하지 않아 변경 사항을 표시할 수 없습니다.",
+    "net_reconnecting": "런타임이 다시 온라인 상태가 되었습니다. 변경 내용을 다시 불러오는 중...",
     "net_group_runtime_offline": "런타임 오프라인",
     "net_scope": "등록된 작업 디렉터리만 포함",
     "net_more": "파일 더 불러오기",
@@ -893,7 +894,11 @@
     "net_large": "큰 파일입니다. Diff를 불러와 계속 확인하세요.",
     "net_redacted": "민감한 내용이 가려졌습니다.",
     "net_count_other": "확인된 파일 {{count}}개",
-    "stat_files": "파일 변경"
+    "stat_files": "파일 변경",
+    "timeline_zoom_in": "확대",
+    "timeline_zoom_out": "축소",
+    "files_hidden_title": "파일 변경 내용이 숨겨져 있습니다",
+    "files_hidden_body": "이 실행이 어떤 파일을 어떻게 변경했는지는 {{agent}}의 소유자와 워크스페이스 소유자 및 관리자만 볼 수 있습니다."
   },
   "task_failure": {
     "cancelled_by_system": "시스템에서 취소함",
