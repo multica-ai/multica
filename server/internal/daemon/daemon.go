@@ -11317,6 +11317,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ClaudeSettingsPath:     env.ClaudeSettingsPath,
 		QwenpawWorkspace:       env.QwenpawWorkspace,
 		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief),
+		// Chat channels forward transcript text before the final answer arrives.
+		SuppressMCPStartupWarnings: task.ChatSessionID != "",
 	}
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:

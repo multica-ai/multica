@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/pkg/redact"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -720,6 +722,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		sid := t.sessionID
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
+		if msg.Subtype == "init" && !t.opts.SuppressMCPStartupWarnings {
+			emitClaudeMCPWarnings(t.msgCh, msg.MCPServers)
+		}
 		if end {
 			t.endTurn(failed)
 		}
@@ -1342,9 +1347,40 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 	return ok && status == "async_launched"
 }
 
+var claudeMCPServerLabel = regexp.MustCompile(`^[a-zA-Z0-9_.: -]{1,128}$`)
+
+func emitClaudeMCPWarnings(ch chan<- Message, raw json.RawMessage) {
+	var servers []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &servers) != nil {
+		return
+	}
+	for _, server := range servers {
+		var detail string
+		switch server.Status {
+		case "needs-auth":
+			detail = " requires authentication. Reconnect it before using its tools."
+		case "failed":
+			detail = " failed to start."
+		default:
+			continue
+		}
+		// Never copy connection details or raw error text into the transcript.
+		label := "An MCP server"
+		server.Name = strings.TrimSpace(server.Name)
+		if claudeMCPServerLabel.MatchString(server.Name) && redact.Text(server.Name) == server.Name {
+			label = "MCP server " + server.Name
+		}
+		trySend(ch, Message{Type: MessageText, Content: "Warning: " + label + detail + "\n\n"})
+	}
+}
+
 // ── Claude SDK JSON types ──
 
 type claudeSDKMessage struct {
+	MCPServers      json.RawMessage `json:"mcp_servers,omitempty"`
 	Type            string          `json:"type"`
 	Message         json.RawMessage `json:"message,omitempty"`
 	Subtype         string          `json:"subtype,omitempty"`

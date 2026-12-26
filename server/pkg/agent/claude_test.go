@@ -1638,3 +1638,57 @@ func TestClaudeExecuteReportsRateLimits(t *testing.T) {
 		t.Fatal("rate_limit_event did not reach OnRateLimits")
 	}
 }
+
+func TestClaudeMCPStartupWarnings(t *testing.T) {
+	t.Parallel()
+	startup := json.RawMessage(`{"type":"system","subtype":"init","session_id":"probe","mcp_servers":[
+		{"name":"claude.ai Google Drive","status":"needs-auth","headers":{"Authorization":"secret"}},
+		{"name":"search","status":"failed","error":"private details"},
+		{"name":"ready","status":"connected"},
+		{"name":"starting","status":"pending"},
+		{"name":"unknown","status":"future"},
+		{"name":"https://user:secret@example.org","status":"failed"}
+	]}`)
+	result := json.RawMessage(`{"type":"result","subtype":"success","result":"OK","is_error":false,"session_id":"probe"}`)
+	backend := claudeUsageFixtureBackend(t, []json.RawMessage{mustMarshal(t, startup)}, result, false)
+	session, err := backend.Execute(t.Context(), "fixture", ExecOptions{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Message
+	for msg := range session.Messages {
+		if msg.Type != MessageStatus {
+			got = append(got, msg)
+		}
+	}
+	want := []Message{
+		{Type: MessageText, Content: "Warning: MCP server claude.ai Google Drive requires authentication. Reconnect it before using its tools.\n\n"},
+		{Type: MessageText, Content: "Warning: MCP server search failed to start.\n\n"},
+		{Type: MessageText, Content: "Warning: An MCP server failed to start.\n\n"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("messages = %#v, want %#v", got, want)
+	}
+	if r := <-session.Result; r.Status != "completed" || r.Output != "OK" || r.Error != "" {
+		t.Fatalf("unexpected result: %+v", r)
+	}
+}
+
+func TestClaudeChatSkipsMCPStartupWarnings(t *testing.T) {
+	t.Parallel()
+	ch := make(chan Message, 4)
+	turn := &claudeTurn{msgCh: ch, opts: ExecOptions{SuppressMCPStartupWarnings: true}}
+	turn.handleMessage(claudeSDKMessage{
+		Type: "system", Subtype: "init", SessionID: "chat",
+		MCPServers: json.RawMessage(`[{"name":"docs","status":"needs-auth"},{"name":"search","status":"failed"}]`),
+	})
+	close(ch)
+	var got []Message
+	for msg := range ch {
+		got = append(got, msg)
+	}
+	want := []Message{{Type: MessageStatus, Status: "running", SessionID: "chat"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("chat init messages = %#v, want %#v", got, want)
+	}
+}
