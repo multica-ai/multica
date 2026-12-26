@@ -41,6 +41,28 @@ multica skill import --file ./review-helper.skill
 
 从 URL 导入时，`HTTPS://` 与 `https://` 等效。仓库名、分支名和文件路径的大小写会保留。
 
+### 按 URL 清单导入
+
+将 1 至 100 个条目保存到 UTF-8 文件 `skills.json`，大小不超过 1 MiB。每项只包含 `source` 和 `url`。请将示例换成可信来源。
+
+```json
+{
+  "skills": [
+    { "source": "github", "url": "https://github.com/acme/tools/tree/main/skills/review" },
+    { "source": "skills_sh", "url": "https://skills.sh/acme/tools/notes" },
+    { "source": "clawhub", "url": "https://clawhub.ai/acme/check" }
+  ]
+}
+```
+
+使用 HTTPS 地址，不含凭据、端口、查询参数或片段。路径每段仅支持英文字母、数字、`.`、`_`、`~` 和 `-`。GitHub 支持仓库、`tree` 目录或指向 `SKILL.md` 的 `blob` 地址。Skills.sh 要求完整的三段路径。ClawHub 也支持在域名后直接写 slug。
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+CLI 先校验整份清单，再按顺序导入。示例会跳过同名 skill，默认策略 `fail` 遇到重名就停止。失败时会停止并保留之前的导入，重试前请先核对结果。
+
 ## 更新已导入的 skill
 
 从 GitHub、ClawHub 或 Skills.sh 导入的 skill 会记住它的来源。要拉取最新版本，在 skill 页面点击**更新**（或在列表行菜单里选"从来源更新"），也可以用 CLI：

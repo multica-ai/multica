@@ -68,8 +68,23 @@ var skillDeleteCmd = &cobra.Command{
 
 var skillImportCmd = &cobra.Command{
 	Use:   "import",
-	Short: "Import a skill from a URL (clawhub.ai, skills.sh, github.com), a local .skill/.zip archive, or a local directory",
-	RunE:  runSkillImport,
+	Short: "Import a skill from a URL, archive or directory, or import URLs from a JSON manifest",
+	Long: `Choose one of --url, --file, --dir or --manifest.
+
+--manifest reads a local JSON file (up to 1 MiB, 1-100 skills).
+Example file for multica skill import --manifest skills.json --on-conflict skip
+  {"skills":[{"source":"github","url":"https://github.com/acme/tools/tree/main/skills/review"}]}
+
+Manifest URLs use HTTPS without credentials, ports, queries or fragments.
+Use ASCII letters, digits and ._~- in path segments.
+  github     github.com/owner/repo, /tree/ref[/path] or /blob/ref/.../SKILL.md
+  skills_sh  skills.sh/owner/repo/skill
+  clawhub    clawhub.ai/[owner/]slug
+
+The CLI validates the entire manifest, then imports in order with one
+--on-conflict policy. Skips continue. Conflicts and failures stop the batch
+and exit non-zero. Earlier writes remain. Check results before retrying.`,
+	RunE: runSkillImport,
 }
 
 var skillRefreshCmd = &cobra.Command{
@@ -163,9 +178,10 @@ func init() {
 	skillDeleteCmd.Flags().Bool("yes", false, "Skip confirmation prompt")
 
 	// skill import
-	skillImportCmd.Flags().String("url", "", "URL to import from (clawhub.ai, skills.sh, or github.com). Mutually exclusive with --file and --dir.")
-	skillImportCmd.Flags().String("file", "", "Path to a local skill archive (.skill or .zip) to import. Mutually exclusive with --url and --dir.")
-	skillImportCmd.Flags().String("dir", "", "Path to a local skill directory containing SKILL.md to pack and import. Mutually exclusive with --url and --file.")
+	skillImportCmd.Flags().String("url", "", "URL to import from (clawhub.ai, skills.sh, or github.com)")
+	skillImportCmd.Flags().String("file", "", "Path to a local skill archive (.skill or .zip) to import")
+	skillImportCmd.Flags().String("dir", "", "Path to a local skill directory containing SKILL.md to pack and import")
+	skillImportCmd.Flags().String("manifest", "", "Path to a local JSON manifest of hosted skills")
 	skillImportCmd.Flags().String("on-conflict", "fail", "Conflict strategy when a skill with the same name exists: fail, overwrite, rename, or skip")
 	skillImportCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -673,7 +689,17 @@ func packSkillDirToZip(dirPath string) ([]byte, string, error) {
 	return buf.Bytes(), baseName + ".skill", nil
 }
 
-func runSkillImport(cmd *cobra.Command, _ []string) error {
+func runSkillImport(cmd *cobra.Command, args []string) error {
+	onConflict, _ := cmd.Flags().GetString("on-conflict")
+	if !validSkillImportConflictStrategy(onConflict) {
+		return fmt.Errorf("--on-conflict must be one of: fail, overwrite, rename, or skip")
+	}
+	if cmd.Flags().Changed("manifest") {
+		if len(args) != 0 || cmd.Flags().Changed("url") || cmd.Flags().Changed("file") || cmd.Flags().Changed("dir") {
+			return errors.New("--manifest is mutually exclusive with --url, --file, --dir and positional arguments")
+		}
+		return runSkillManifest(cmd, onConflict)
+	}
 	importURL, _ := cmd.Flags().GetString("url")
 	importFile, _ := cmd.Flags().GetString("file")
 	importDir, _ := cmd.Flags().GetString("dir")
@@ -689,13 +715,9 @@ func runSkillImport(cmd *cobra.Command, _ []string) error {
 	}
 	switch {
 	case sources == 0:
-		return fmt.Errorf("one of --url, --file, or --dir is required")
+		return fmt.Errorf("one of --url, --file, --dir, or --manifest is required")
 	case sources > 1:
 		return fmt.Errorf("--url, --file, and --dir are mutually exclusive")
-	}
-	onConflict, _ := cmd.Flags().GetString("on-conflict")
-	if !validSkillImportConflictStrategy(onConflict) {
-		return fmt.Errorf("--on-conflict must be one of: fail, overwrite, rename, or skip")
 	}
 
 	var archiveData []byte
@@ -720,11 +742,10 @@ func runSkillImport(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
-	defer cancel()
-
 	var result map[string]any
 	if len(archiveData) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
+		defer cancel()
 		if err := client.ImportSkillFile(ctx, archiveData, archiveName, onConflict, &result); err != nil {
 			if handledErr := handleSkillImportError(cmd, err); handledErr != nil {
 				return handledErr
@@ -734,11 +755,7 @@ func runSkillImport(cmd *cobra.Command, _ []string) error {
 		return printSkillImportResult(cmd, result)
 	}
 
-	body := map[string]any{
-		"url":         importURL,
-		"on_conflict": onConflict,
-	}
-	if err := client.PostJSON(ctx, "/api/skills/import", body, &result); err != nil {
+	if err := postSkillURL(context.Background(), client, importURL, onConflict, &result); err != nil {
 		if handledErr := handleSkillImportError(cmd, err); handledErr != nil {
 			return handledErr
 		}
@@ -746,6 +763,15 @@ func runSkillImport(cmd *cobra.Command, _ []string) error {
 	}
 
 	return printSkillImportResult(cmd, result)
+}
+
+func postSkillURL(parent context.Context, client *cli.APIClient, importURL, onConflict string, out any) error {
+	ctx, cancel := context.WithTimeout(parent, cli.AtLeastAPITimeout(60*time.Second))
+	defer cancel()
+	return client.PostJSON(ctx, "/api/skills/import", map[string]string{
+		"url":         importURL,
+		"on_conflict": onConflict,
+	}, out)
 }
 
 func validSkillImportConflictStrategy(strategy string) bool {

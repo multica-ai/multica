@@ -910,9 +910,9 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"multica skill update <skill-id> --content-file ./SKILL.md --base-revision <revision>",
 				"revision_conflict",
 				"Do not drop `--base-revision` to force the write through",
-				// MUL-11799: --dir is the third import source.
 				"multica skill import --dir <path-to-skill-dir> --output json",
-				"Pass exactly one of `--url`, `--file`, or `--dir`",
+				"multica skill import --manifest skills.json --output json",
+				"Pass exactly one of `--url`, `--file`, `--dir`, or `--manifest`",
 			},
 			notWant: []string{
 				"multica agent skills set <agent-id> --skill-ids <skill-id>",

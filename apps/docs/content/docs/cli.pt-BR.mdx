@@ -336,6 +336,14 @@ multica skill import --url <skill-url> --on-conflict skip
 
 `overwrite` é permitido apenas para o criador da skill e preserva o ID original e os vínculos com agentes.
 
+Use um [manifesto JSON local](/skills) para importar de 1 a 100 skills hospedadas (até 1 MiB). Escolha apenas uma opção entre `--url`, `--file`, `--dir` e `--manifest`. A CLI valida o arquivo inteiro antes da primeira solicitação e processa as entradas na ordem indicada com a mesma política de conflitos.
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+No relatório JSON, cada entrada de `results` tem um `index` que começa em 1. A CLI continua após `created`, `updated` ou `skipped`. Com `conflict` ou `failed`, ela para com código de saída diferente de zero e marca as próximas entradas como `not_attempted`. As alterações anteriores permanecem. Se não receber uma resposta, confira o espaço de trabalho antes de tentar novamente.
+
 Variáveis de ambiente e configurações MCP costumam conter tokens. Valores digitados na linha de comando ficam no histórico do shell e na saída de `ps`, portanto passe-os pelas opções `-file` ou `-stdin`:
 
 ```bash
@@ -628,7 +636,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `member list/invite <email>` | Ver membros e enviar convites | `invite`: `--role` (`member` ou `admin`, padrão `member`) |
 | `repo` | `list/add/remove/checkout` | Gerenciar repositórios do espaço de trabalho. `checkout <url>` só funciona na execução de um agente | `add` / `remove` aceitam `--url` repetido. Para uma URL, `add` também aceita `--description` e `--sparse-paths` ou `--clear-sparse-paths`. `checkout` aceita `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | Gerenciar skills | `get`: `--with-content` (retorna metadados e `revision` por padrão); `update`: `--base-revision` (de `skill get`; rejeita sobrescritas desatualizadas com HTTP 409) |
-| | `import` | Importar uma skill de uma URL, arquivo local ou pasta | `--url` / `--file` / `--dir`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; padrão `fail`) |
+| | `import` | Importar de uma URL, arquivo, pasta ou manifesto JSON | `--url` / `--file` / `--dir` / `--manifest`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; padrão `fail`) |
 | | `search <query>` | Buscar skills | |
 | | `files list/upsert/delete <skill-id>` | Gerenciar os arquivos dentro de uma skill | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` (rejeita sobrescritas desatualizadas com HTTP 409) |
 | | `label list/add/remove <skill-id>` | Gerenciar etiquetas em uma skill | `add` / `remove`: `<label-id>` aceita UUID completo ou prefixo curto |

@@ -336,6 +336,14 @@ multica skill import --url <skill-url> --on-conflict skip
 
 `overwrite`는 스킬 생성자만 사용할 수 있으며 기존 ID와 에이전트 연결을 유지합니다.
 
+[로컬 JSON 매니페스트](/skills)로 호스팅된 스킬 1~100개를 가져올 수 있습니다. 파일 크기는 최대 1 MiB입니다. `--url`, `--file`, `--dir`, `--manifest` 중 하나만 지정하세요. CLI는 파일 전체를 검증한 뒤 같은 충돌 정책으로 순서대로 가져옵니다.
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+JSON 출력의 `results`에서 1부터 시작하는 `index`로 항목을 확인하세요. `created`, `updated`, `skipped`이면 계속 진행합니다. `conflict` 또는 `failed`이면 0이 아닌 종료 코드로 중단하고 이후 항목을 `not_attempted`로 표시합니다. 앞서 적용한 변경은 유지됩니다. 응답을 받지 못했다면 다시 시도하기 전에 워크스페이스를 확인하세요.
+
 환경 변수와 MCP 설정에는 토큰이 들어 있는 경우가 많습니다. 명령줄에 값을 직접 쓰면 셸 기록과 `ps` 출력에 남으므로 `-file` 또는 `-stdin` 형태로 전달하세요.
 
 ```bash
@@ -620,7 +628,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `member list/invite <email>` | 멤버 확인 및 초대 전송 | `invite`: `--role`(member 또는 admin, 기본 member) |
 | `repo` | `list/add/remove/checkout` | 워크스페이스 저장소 관리. `checkout <url>`은 에이전트 실행 중에만 사용 가능 | `add` / `remove` 명령에서 `--url` 반복 가능. URL이 하나면 `add`에서 `--description`과 `--sparse-paths` 또는 `--clear-sparse-paths`도 지원. `checkout` 옵션은 `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 스킬 관리 | `get`: `--with-content`(기본은 메타데이터와 `revision`만 반환); `update`: `--base-revision`(`skill get`의 값; 내용이 변경되었으면 HTTP 409로 덮어쓰기 거부) |
-| | `import` | URL, 로컬 파일 또는 디렉터리에서 스킬 가져오기 | `--url` / `--file` / `--dir`, `--on-conflict`(`fail`, `overwrite`, `rename`, `skip`, 기본 `fail`) |
+| | `import` | URL, 파일, 디렉터리 또는 JSON 매니페스트에서 가져오기 | `--url` / `--file` / `--dir` / `--manifest`, `--on-conflict`(`fail`, `overwrite`, `rename`, `skip`, 기본 `fail`) |
 | | `search <query>` | 스킬 검색 | |
 | | `files list/upsert/delete <skill-id>` | 스킬 내부 파일 관리 | `list`: `--with-content`; `upsert` / `delete`: `--base-revision`(내용이 변경되었으면 HTTP 409로 덮어쓰기 거부) |
 | | `label list/add/remove <skill-id>` | 스킬 라벨 관리 | `add` / `remove`: `<label-id>`에 전체 UUID 또는 짧은 접두사 사용 가능 |

@@ -41,6 +41,28 @@ multica skill import --file ./review-helper.skill
 
 URL 가져오기에서 `HTTPS://`와 `https://`는 동일하게 처리됩니다. 저장소 이름, 브랜치 이름, 파일 경로의 대소문자는 유지됩니다.
 
+### URL 목록에서 가져오기
+
+항목 1~100개를 UTF-8 형식의 `skills.json` 파일(최대 1 MiB)에 저장하세요. 각 항목에는 `source`와 `url`만 넣습니다. 예시를 신뢰할 수 있는 출처로 바꾸세요.
+
+```json
+{
+  "skills": [
+    { "source": "github", "url": "https://github.com/acme/tools/tree/main/skills/review" },
+    { "source": "skills_sh", "url": "https://skills.sh/acme/tools/notes" },
+    { "source": "clawhub", "url": "https://clawhub.ai/acme/check" }
+  ]
+}
+```
+
+인증 정보, 포트, 쿼리, 프래그먼트가 없는 HTTPS 주소를 사용하세요. 경로의 각 부분에는 영문자, 숫자, `.`, `_`, `~`, `-`만 허용됩니다. GitHub는 저장소, `tree` 디렉터리 또는 `SKILL.md`를 가리키는 `blob`을 지원합니다. Skills.sh는 경로 세 부분이 모두 필요합니다. ClawHub는 호스트 뒤에 슬러그만 넣어도 됩니다.
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+CLI는 목록 전체를 검증한 뒤 순서대로 가져옵니다. 이 예시는 이름이 같은 스킬을 건너뜁니다. 기본값 `fail`은 충돌 시 중단합니다. 실패하면 앞서 가져온 항목을 유지한 채 중단하므로 다시 시도하기 전에 결과를 확인하세요.
+
 ## 가져온 스킬 업데이트
 
 GitHub, ClawHub, Skills.sh에서 가져온 스킬은 소스에 대한 참조를 유지합니다. 최신 버전을 받으려면 스킬 페이지의 **업데이트** 버튼(또는 목록 행 메뉴의 "소스에서 업데이트")을 사용하거나 CLI를 사용하세요:
