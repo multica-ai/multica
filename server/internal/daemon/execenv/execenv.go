@@ -402,6 +402,8 @@ type Environment struct {
 	// .agent_context/skills/ fallback was never read (issue #5242). See
 	// hermes_home.go.
 	HermesHome string
+	// HermesRootAuthUnavailable distinguishes a failed link from an absent root store.
+	HermesRootAuthUnavailable bool
 	// HermesSessionStore is the conversation's durable home, or "" when
 	// there is no conversation store and the home stays task-local.
 	HermesSessionStore string
@@ -794,12 +796,13 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 				return nil, fmt.Errorf("execenv: prepare hermes-home: %w", err)
 			}
 			env.HermesHome = sessions.Home
+			env.HermesRootAuthUnavailable = sessions.RootAuthUnavailable
 			if sessions.Mounted {
 				env.HermesSessionStore = params.HermesSessionStore
 				env.HermesSessionHistoryPresent = sessions.HistoryPresent
 			}
 		} else if params.ReuseEnvRoot != "" {
-			if err := os.RemoveAll(hermesHome); err != nil && logger != nil {
+			if err := removeHermesOverlay(hermesHome); err != nil && logger != nil {
 				logger.Warn("execenv: remove stale hermes-home failed", "error", err)
 			}
 		}
@@ -1151,6 +1154,7 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 				return nil
 			}
 			env.HermesHome = sessions.Home
+			env.HermesRootAuthUnavailable = sessions.RootAuthUnavailable
 			env.HermesSessionStore = ""
 			env.HermesSessionHistoryPresent = false
 			if sessions.Mounted {
@@ -1159,9 +1163,10 @@ func Reuse(params ReuseParams, logger *slog.Logger) *Environment {
 			}
 		} else {
 			env.HermesHome = ""
+			env.HermesRootAuthUnavailable = false
 			env.HermesSessionStore = ""
 			env.HermesSessionHistoryPresent = false
-			if err := os.RemoveAll(hermesHome); err != nil {
+			if err := removeHermesOverlay(hermesHome); err != nil {
 				logger.Warn("execenv: remove stale hermes-home failed", "error", err)
 			}
 		}

@@ -11912,7 +11912,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if tools == 0 {
 				reply = result.Output
 			}
-			errMsg = annotateHermesProfileLogin(errMsg, reply, execenv.HermesProfileName(hermesSourceHome))
+			errMsg = annotateHermesProfileLogin(errMsg, reply, execenv.HermesProfileName(hermesSourceHome), env.HermesRootAuthUnavailable)
 		}
 		errMsg = annotateCodexRetiredCompaction(errMsg, provider)
 		if result.QuotaRefusedModel != "" && len(usageEntries) == 0 && tools == 0 && failureReason == taskfailure.ReasonAgentProviderQuotaLimit.String() {
@@ -13664,11 +13664,8 @@ var hermesLoginCommandRe = regexp.MustCompile(`hermes (auth add [a-z0-9][a-z0-9:
 // annotateHermesProfileLogin corrects the login command for a task that runs on
 // a named Hermes profile.
 //
-// Started directly, a named profile borrows the default profile's logins, and
-// Hermes prints its login command with `-p <name>`. Both depend on the home
-// sitting at <root>/profiles/<name>. The per-task overlay sits elsewhere, so
-// Hermes borrows nothing and prints a command that signs in the default profile,
-// which this task never reads (GH #13515).
+// Named overlays can borrow default logins through a live auth link. If that
+// link failed, explain how to restore inheritance before suggesting a new login.
 //
 // Gateway-backed Hermes sends that command as reply text and fails the turn with
 // a bare "admitted_turn_failed", so both texts are searched.
@@ -13676,7 +13673,11 @@ var hermesLoginCommandRe = regexp.MustCompile(`hermes (auth add [a-z0-9][a-z0-9:
 // The profile and provider names are user-controlled and this text is persisted
 // where the resume guards re-scan it, so the hint is dropped if it would change
 // their verdict; see annotateHermesProviderUnconfigured.
-func annotateHermesProfileLogin(errMsg, reply, profile string) string {
+func annotateHermesProfileLogin(errMsg, reply, profile string, rootAuthUnavailable bool) string {
+	if rootAuthUnavailable && (strings.Contains(strings.ToLower(errMsg), "no codex credentials stored") ||
+		strings.Contains(strings.ToLower(reply), "no codex credentials stored")) {
+		return errMsg + "\n\nMultica could not link the default Hermes credential store. To inherit its credentials, allow file symlinks on the daemon host (on Windows, enable Developer Mode) and retry."
+	}
 	if profile == "" {
 		return errMsg
 	}
@@ -13684,8 +13685,8 @@ func annotateHermesProfileLogin(errMsg, reply, profile string) string {
 	if login == nil {
 		return errMsg
 	}
-	annotated := fmt.Sprintf("%s [multica] this task uses the Hermes profile %q, and Multica sessions do not "+
-		"use logins stored only in the default profile. Sign in to this profile instead: `hermes -p %s %s`",
+	annotated := fmt.Sprintf("%s [multica] this task uses the Hermes profile %q. "+
+		"To sign in directly to this profile, run `hermes -p %s %s`",
 		errMsg, profile, profile, login[1])
 	if taskfailure.InvalidRequestReason(annotated) != taskfailure.InvalidRequestReason(errMsg) {
 		return errMsg

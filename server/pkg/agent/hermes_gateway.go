@@ -54,10 +54,20 @@ var errHermesNeedsRepair = errors.New("hermes dependency environment needs repai
 // can spend a couple of minutes committing the managed Python environment.
 const hermesDependencyRepairTimeout = 5 * time.Minute
 
+// A profiles/<name> home already pins Hermes to the conversation. An explicit
+// default would select its parent root instead. Keep overriding sticky profile
+// selection for flat task homes.
+func hermesTaskArgs(home string, args ...string) []string {
+	if filepath.Base(filepath.Dir(home)) == "profiles" {
+		return args
+	}
+	return append([]string{"--profile", "default"}, args...)
+}
+
 func repairHermesDependencyEnvironment(ctx context.Context, cfg Config) error {
 	repairCtx, cancel := context.WithTimeout(ctx, hermesDependencyRepairTimeout)
 	defer cancel()
-	cmd := cfg.commandAt(cfg.ExecutablePath).exec(repairCtx, "--profile", "default", "pm", "repair")
+	cmd := cfg.commandAt(cfg.ExecutablePath).exec(repairCtx, hermesTaskArgs(cfg.Env["HERMES_HOME"], "pm", "repair")...)
 	hideAgentWindow(cmd)
 	cmd.Env = append(buildEnv(cfg.Env), "PYTHONIOENCODING=utf-8")
 	if err := runOwned(cmd, cfg.Logger); err != nil {
@@ -68,7 +78,7 @@ func repairHermesDependencyEnvironment(ctx context.Context, cfg Config) error {
 
 func runHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved func(string) (bool, error)) (func(), error) {
 	runCtx, cancel := context.WithCancel(ctx)
-	cmd := cfg.commandAt(cfg.ExecutablePath).exec(runCtx, "--profile", "default", "gateway", "run", "--quiet", "--external-supervisor")
+	cmd := cfg.commandAt(cfg.ExecutablePath).exec(runCtx, hermesTaskArgs(home, "gateway", "run", "--quiet", "--external-supervisor")...)
 	hideAgentWindow(cmd)
 	cmd.Env = buildEnv(cfg.Env)
 	cmd.Env = append(cmd.Env, "HERMES_DISABLE_LAZY_INSTALLS=1", "PYTHONIOENCODING=utf-8", "HERMES_GATEWAY_DETACHED=1")
@@ -159,7 +169,7 @@ func StopHermesTaskGateway(cfg Config, home string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	stop := func(interrupt bool) ([]byte, error) {
-		args := []string{"--profile", "default", "gateway", "stop"}
+		args := hermesTaskArgs(home, "gateway", "stop")
 		if interrupt {
 			args = append(args, "--yes")
 		}

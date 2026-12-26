@@ -77,9 +77,10 @@ func hermesConversationSegment(task TaskContextForEnv) string {
 // behind — treating "mounted" as "resumable" would forward a session id into an
 // empty database, which is the silent restart this whole change exists to kill.
 type hermesSessionMount struct {
-	Home           string
-	Mounted        bool
-	HistoryPresent bool
+	Home                string
+	Mounted             bool
+	HistoryPresent      bool
+	RootAuthUnavailable bool
 }
 
 // hermesSessionCopy copies one file of a migration. Tests can fail a sidecar
