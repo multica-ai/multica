@@ -3349,7 +3349,7 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 	// here, so an unrelated unattributed run cannot borrow a stranger autopilot
 	// creator's authority by commenting on that autopilot's issue.
 
-	mentions := util.ParseMentions(content)
+	mentions, struck := util.ParseCommentTriggerMentions(content)
 	handoffAuthor := h.directSquadHandoffAuthor(ctx, issue, actorType, actorID, opts.AuthoringTaskID)
 	if opts.handoffPlan != nil {
 		opts.handoffPlan.author = handoffAuthor
@@ -3370,12 +3370,13 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 		}
 		return triggers, targets
 	}
+	// Do not turn a crossed-out request into an implicit dispatch.
 	// A member who @mentions people (a member or @all) and no agent/squad is
 	// talking to humans, so the implicit fallbacks stay quiet. An agent's
 	// member mention or @all only notifies humans: a worker result that pings
 	// a reviewer still has to reach its squad leader, or the
 	// leader→worker→leader loop stalls.
-	if actorType == "member" && (util.HasMentionAll(mentions) || hasMemberMention(mentions)) {
+	if actorType == "member" && (struck || util.HasMentionAll(mentions) || hasMemberMention(mentions)) {
 		return nil, nil
 	}
 
@@ -3472,7 +3473,8 @@ func (h *Handler) agentCommentFallbackTriggers(ctx context.Context, issue db.Iss
 	}
 	handoffAuthor := h.directSquadHandoffAuthor(ctx, issue, actorType, actorID, opts.AuthoringTaskID)
 	memberHandoff := handoffAuthor != nil && !handoffAuthor.isLeader
-	return h.routeAgentCommentFallback(ctx, issue, parentComment, util.ParseMentions(content), actorType, actorID, memberHandoff, opts)
+	mentions, _ := util.ParseCommentTriggerMentions(content)
+	return h.routeAgentCommentFallback(ctx, issue, parentComment, mentions, actorType, actorID, memberHandoff, opts)
 }
 
 // mentionTargetsAllRefused reports whether every explicit mention was refused
@@ -3520,7 +3522,7 @@ func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []Commen
 // explicit mentions now resolve elsewhere (a refused target was restored).
 // The route re-checks that the agent may still be invoked.
 func (h *Handler) replayAcceptedAgentFallback(ctx context.Context, issue db.Issue, content string, parentComment *db.Comment, actorType, actorID string, opts commentTriggerComputeOptions, agentID string) []commentAgentTrigger {
-	if actorType == "member" || !hasAgentOrSquadMention(util.ParseMentions(content)) {
+	if actorType == "member" || !hasLiveAgentMention(content) {
 		return nil
 	}
 	for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, content, parentComment, actorType, actorID, opts) {
@@ -3529,6 +3531,11 @@ func (h *Handler) replayAcceptedAgentFallback(ctx context.Context, issue db.Issu
 		}
 	}
 	return nil
+}
+
+func hasLiveAgentMention(content string) bool {
+	mentions, _ := util.ParseCommentTriggerMentions(content)
+	return hasAgentOrSquadMention(mentions)
 }
 
 func hasAgentOrSquadMention(mentions []util.Mention) bool {
@@ -3720,7 +3727,8 @@ func (h *Handler) routeConversationOwnersForRoot(ctx context.Context, issue db.I
 }
 
 func (h *Handler) routeFirstExplicitRootMentionOwner(ctx context.Context, issue db.Issue, root db.Comment, memberID string, opts commentTriggerComputeOptions) (commentAgentTrigger, bool, bool) {
-	for _, mention := range util.ParseMentions(root.Content) {
+	mentions, _ := util.ParseCommentTriggerMentions(root.Content)
+	for _, mention := range mentions {
 		switch mention.Type {
 		case "agent":
 			agentID, err := util.ParseUUID(mention.ID)

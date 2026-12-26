@@ -449,6 +449,38 @@ func TestHasMentionAll(t *testing.T) {
 	}
 }
 
+func TestCommentTriggerMentions(t *testing.T) {
+	const m = "[@A](mention://agent/abc)"
+	for _, tc := range []struct {
+		name, text string
+		active     int
+		struck     bool
+	}{
+		{"struck", "~~" + m + "~~", 0, true},
+		{"bold", "**~~" + m + "~~**", 0, true},
+		{"squad", "~~[@S](mention://squad/abc)~~", 0, true},
+		{"single", "~" + m + "~", 1, false},
+		{"escaped", "\\~~" + m + "~~", 1, false},
+		{"unclosed", "~~" + m, 1, false},
+		{"code", "`~~" + m + "~~`", 0, false},
+		{"live after", "~~" + m + "~~ " + m, 1, true},
+		{"live before", m + " ~~" + m + "~~", 1, true},
+		{"member", "~~[@M](mention://member/abc)~~", 1, false},
+		{"label only", "[~~@A~~](mention://agent/abc)", 0, true},
+		{"partial label", "[@A~~B~~](mention://agent/abc)", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, struck := ParseCommentTriggerMentions(tc.text)
+			if len(got) != tc.active || struck != tc.struck {
+				t.Fatalf("got %v struck=%t", got, struck)
+			}
+		})
+	}
+	if len(ParseMentions("~~"+m+"~~")) != 1 {
+		t.Fatal("general mention checks must still see the link")
+	}
+}
+
 func TestPlainMentions(t *testing.T) {
 	const id = "11111111-1111-4111-8111-111111111111"
 	got := PlainMentions("Ask [@Nova](mention://agent/" + id + ") or [@all](mention://all/all) about [MUL-1](mention://issue/" + id + ").")
@@ -479,5 +511,18 @@ func TestParseMentionOccurrences_ExactByteSpansWithPrecedingLinksAndBrackets(t *
 		if occs[1].Raw != yRaw || content[occs[1].Start:occs[1].End] != yRaw {
 			t.Errorf("occ[1] span mismatch: raw=%q slice=%q want=%q", occs[1].Raw, content[occs[1].Start:occs[1].End], yRaw)
 		}
+	}
+}
+
+func TestCommentTriggerFilteringPreservesMentionOccurrences(t *testing.T) {
+	const link = "[@A](mention://agent/abc)"
+	const content = "先 ~~" + link + "~~ 再 " + link
+	active, struck := ParseCommentTriggerMentions(content)
+	if !struck || len(active) != 1 || active[0].ID != "abc" {
+		t.Fatalf("active = %+v, struck = %t", active, struck)
+	}
+	occs := ParseMentionOccurrences(content)
+	if len(occs) != 2 || occs[0].Start != len("先 ~~") || occs[1].Start != len(content)-len(link) {
+		t.Fatalf("expected both original byte offsets, got %+v", occs)
 	}
 }
