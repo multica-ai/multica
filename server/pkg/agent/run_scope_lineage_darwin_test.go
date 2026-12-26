@@ -8,10 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // macOS hides the environment of its own binaries, so a detached tree of
@@ -72,6 +75,80 @@ exit 0
 				}
 				waitRunScopeProcessesGone(t, pids, time.Second)
 			}
+		}
+	}
+}
+
+// The kernel reports an exit slightly before the process reads as gone. An
+// entry kept because its process still looked alive would never be dropped,
+// and would claim whatever is given that PID next (GH #13914).
+func TestRunScopeLineageForgetsEveryExitedProcess(t *testing.T) {
+	t.Parallel()
+
+	cmd, _ := startRunScopeFixture(t, context.Background(), `i=0; while [ $i -lt 1500 ]; do /usr/bin/true; i=$((i+1)); done`)
+	scope := lookupRunScope(cmd)
+	if err := waitOwnedProcessTree(cmd); err != nil {
+		t.Fatal(err)
+	}
+	followed := func() (pids []int) {
+		runScopeLineage.mu.Lock()
+		defer runScopeLineage.mu.Unlock()
+		for pid, e := range runScopeLineage.procs {
+			if e.scope == scope {
+				pids = append(pids, pid)
+			}
+		}
+		return pids
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(followed()) > 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pids := followed(); len(pids) > 0 {
+		t.Fatalf("%d processes of an ended run are still followed: %v", len(pids), pids)
+	}
+}
+
+// A `multica env start` job leads a session of its own. When its PID once
+// belonged to a run's process, neither the job nor its children are the run's
+// (GH #13914).
+func TestRunScopeLineageDoesNotAdoptAReusedPID(t *testing.T) {
+	t.Parallel()
+
+	job := exec.Command("/bin/sh", "-c", "sleep 60 & wait")
+	job.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := job.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = syscall.Kill(-job.Process.Pid, syscall.SIGKILL)
+		_ = job.Wait()
+	}()
+	var children []int
+	for deadline := time.Now().Add(5 * time.Second); len(children) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the job did not start its child")
+		}
+		children, _ = listLineagePIDs(procPPIDOnly, job.Process.Pid)
+	}
+	info, err := readLineageInfo(job.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	kq, err := unix.Kqueue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(kq)
+	// The run's process that had the job's PID before it.
+	l := &lineageTracker{kq: kq, procs: map[int]lineageEntry{
+		info.pid: {start: info.start - 1, scope: &runScope{}},
+	}}
+	l.adoptNew()
+	for _, pid := range append(children, info.pid) {
+		if e, ok := l.procs[pid]; ok {
+			t.Errorf("process %d of the job was adopted by the run: %+v", pid, e)
 		}
 	}
 }

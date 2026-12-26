@@ -98,14 +98,14 @@ func trackRunScopeLineage(s *runScope) {
 		return
 	}
 	if _, watched := runScopeLineage.follow(s, info); !watched {
-		runScopeLineage.forget(info.pid)
+		runScopeLineage.forget(ProcessIdentity{PID: info.pid, Start: info.start})
 	}
 	// Anything the leader forked before it was watched.
 	if children, err := listLineagePIDs(procPPIDOnly, s.leader.PID); err == nil {
 		for _, pid := range children {
 			if child, err := readLineageInfo(pid); err == nil && child.ppid == info.pid && child.start >= info.start {
 				if _, watched := runScopeLineage.follow(s, child); !watched {
-					runScopeLineage.forget(child.pid)
+					runScopeLineage.forget(ProcessIdentity{PID: child.pid, Start: child.start})
 				}
 			}
 		}
@@ -150,7 +150,7 @@ func runScopeLineageOf(pid int, start uint64) *runScope {
 
 func (l *lineageTracker) run() {
 	events := make([]unix.Kevent_t, 256)
-	var exited []int
+	var exited []ProcessIdentity
 	for {
 		var timeout *unix.Timespec
 		if l.relist {
@@ -181,7 +181,14 @@ func (l *lineageTracker) run() {
 					list = true
 				}
 				if ev.Fflags&unix.NOTE_EXIT != 0 {
-					exited = append(exited, int(ev.Ident))
+					// Noted by identity now: the listing below may follow a
+					// newer process with the same PID.
+					pid := int(ev.Ident)
+					l.mu.Lock()
+					if e, ok := l.procs[pid]; ok {
+						exited = append(exited, ProcessIdentity{PID: pid, Start: e.start})
+					}
+					l.mu.Unlock()
 				}
 			}
 		}
@@ -208,8 +215,8 @@ func (l *lineageTracker) run() {
 			l.relist = l.adoptNew()
 			l.listed = time.Now()
 		}
-		for _, pid := range exited {
-			l.forget(pid)
+		for _, id := range exited {
+			l.forget(id)
 		}
 		for _, done := range flushed {
 			close(done)
@@ -243,12 +250,19 @@ func (l *lineageTracker) adoptNew() bool {
 		// Another user's process is not readable and not ours.
 		if info, err := readLineageInfo(pid); err == nil {
 			fresh = append(fresh, info)
+			// A followed process that had this PID before is gone, and so is
+			// its group: neither links anything to its scope any more.
+			l.mu.Lock()
+			if e, ok := l.procs[pid]; ok && e.start != info.start {
+				delete(l.procs, pid)
+			}
+			l.mu.Unlock()
 		}
 	}
 	l.known = next
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].start < fresh[j].start })
 	followed := false
-	var gone []int
+	var gone []ProcessIdentity
 	for _, info := range fresh {
 		l.mu.Lock()
 		parent, ok := l.procs[info.ppid]
@@ -264,13 +278,13 @@ func (l *lineageTracker) adoptNew() bool {
 		added, watched := l.follow(parent.scope, info)
 		followed = followed || added
 		if !watched {
-			gone = append(gone, info.pid)
+			gone = append(gone, ProcessIdentity{PID: info.pid, Start: info.start})
 		}
 	}
 	// Only now: a process that exited, still a zombie in this listing, links
 	// the processes listed after it.
-	for _, pid := range gone {
-		l.forget(pid)
+	for _, id := range gone {
+		l.forget(id)
 	}
 	return followed
 }
@@ -296,14 +310,15 @@ func (l *lineageTracker) follow(s *runScope, info cursorUnixProcessInfo) (added,
 	return true, err == nil
 }
 
-// forget drops a process once it is gone. The PID may already name a newer
-// followed process, which stays.
-func (l *lineageTracker) forget(pid int) {
-	info, err := readLineageInfo(pid)
+// forget drops a process the kernel reported as exited. It does not check that
+// the process reads as gone: the report comes slightly before that, and an
+// entry kept then would stay for good and claim whatever is given the PID next.
+// The PID may already name a newer followed process, which stays.
+func (l *lineageTracker) forget(id ProcessIdentity) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.procs[pid]; ok && (err != nil || info.zombie || info.start != e.start) {
-		delete(l.procs, pid)
+	if e, ok := l.procs[id.PID]; ok && e.start == id.Start {
+		delete(l.procs, id.PID)
 	}
 }
 
