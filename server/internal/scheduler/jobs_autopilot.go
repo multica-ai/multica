@@ -459,6 +459,18 @@ func autopilotHandler(
 		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
 			tz = trigger.Timezone.String
 		}
+		// Planning used the scope snapshot. Before starting new work, check
+		// that the reloaded schedule still includes this exact UTC slot.
+		// Retries recover an existing occurrence, even after a schedule edit.
+		if in.Attempt == 1 {
+			next, err := service.NextOccurrenceAfterUTC(trigger.CronExpression.String, tz, in.PlanTime.Add(-time.Nanosecond))
+			if err != nil {
+				return HandlerResult{}, fmt.Errorf("recheck autopilot schedule: %w", err)
+			}
+			if !next.Equal(in.PlanTime) {
+				return HandlerResult{Result: map[string]any{"skipped_reason": "schedule_changed"}}, nil
+			}
+		}
 		if quiet, quietEnd := effQuiet.Boundary(in.PlanTime); quiet {
 			_ = queries.SetTriggerNextRunOnly(ctx, db.SetTriggerNextRunOnlyParams{
 				ID:        trigger.ID,
@@ -476,6 +488,17 @@ func autopilotHandler(
 			return HandlerResult{}, fmt.Errorf("dispatch for plan: %w", err)
 		}
 
+		// Advance the display-only next_run_at to the upcoming slot and
+		// bump last_fired_at in the same write, so the trigger UI stops
+		// showing a "next run" that has already fired (MUL-3749). The
+		// value stays on the app local clock — consistent with the trigger
+		// create/update display path — but is floored at the plan_time
+		// that just fired (see advancedNextRunWithQuietHours), so a lagging
+		// app clock can never recompute the slot we just dispatched. Errors
+		// are not fatal: the canonical record is autopilot_run.created_at
+		// and the next dispatch refreshes the value regardless; on a
+		// cron/timezone parse failure we fall back to the last_fired_at-only
+		// bump so the fire is still recorded.
 		if next, ok := advancedNextRunWithQuietHours(trigger.CronExpression.String, tz, in.PlanTime, time.Now(), effQuiet); ok {
 			// The zero time means the cron has no further occurrence the
 			// library can find; store NULL rather than year 0001.
