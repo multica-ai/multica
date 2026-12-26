@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -819,6 +820,10 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 	}
 	description := input.Description
 	if title == "" && input.AutoTitle {
+		// Screened before the title is built from it, as in CreateIssue.
+		if description != nil && !h.screenContent(w, r, contentscreen.KindIssueDescription, uuidToString(workspaceID), "member", uuidToString(userID), description) {
+			return errSourceContextResponseWritten
+		}
 		title, description = h.resolveAutoIssueTitle(r.Context(), description, &capture.Snapshot, len(attachmentIDs) > 0)
 	}
 	prefix := h.getIssuePrefix(r.Context(), workspaceID)
@@ -990,6 +995,8 @@ func (h *Handler) writeSourceContextError(w http.ResponseWriter, err error, limi
 	switch {
 	case errors.As(err, &tooLong):
 		writeFieldTooLong(w, tooLong)
+		return
+	case writeIfContentScreenFailed(w, err):
 		return
 	case errors.Is(err, service.ErrSourceContextChanged):
 		status, code = http.StatusConflict, "source_context_changed"

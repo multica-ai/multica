@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/channelmedia"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
@@ -3991,6 +3992,11 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Title == "" && req.AutoTitle {
+		// The title is built from the description, so screen that first; the
+		// service screens it again, which changes nothing.
+		if req.Description != nil && !h.screenContent(w, r, contentscreen.KindIssueDescription, uuidToString(wsUUID), creatorType, actualCreatorID, req.Description) {
+			return
+		}
 		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
@@ -4040,7 +4046,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
-	if writeIfFieldTooLong(w, err) {
+	if writeIfFieldTooLong(w, err) || writeIfContentScreenFailed(w, err) {
 		return
 	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
@@ -4508,6 +4514,14 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if req.Title != nil && *req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
+	}
+	// The base is screened with the description: the merge compares it with
+	// the stored text, which was screened when it was written.
+	if req.Description != nil {
+		screenType, screenID := h.resolveActor(r, userID, workspaceID)
+		if !h.screenContent(w, r, contentscreen.KindIssueDescription, workspaceID, screenType, screenID, req.Description, req.DescriptionBase) {
+			return
+		}
 	}
 
 	// Track which fields were explicitly present in JSON (even if null)
@@ -5532,6 +5546,13 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	if !hasFieldUpdate && !hasLabelOps && !hasPropertyOps {
 		writeJSON(w, http.StatusOK, map[string]any{"updated": 0, "results": []batchIssueResult{}})
 		return
+	}
+	if req.Updates.Description != nil {
+		workspaceID := h.resolveWorkspaceID(r)
+		screenType, screenID := h.resolveActor(r, userID, workspaceID)
+		if !h.screenContent(w, r, contentscreen.KindIssueDescription, workspaceID, screenType, screenID, req.Updates.Description) {
+			return
+		}
 	}
 	// The same text goes to every issue, so it is held to the limit itself
 	// rather than to each issue's stored description.

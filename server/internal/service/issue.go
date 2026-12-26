@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/issueguard"
@@ -44,6 +45,9 @@ type IssueService struct {
 	// Metrics as "PostHog only", so leaving it unset is safe.
 	Metrics     *obsmetrics.BusinessMetrics
 	TaskService *TaskService
+	// ContentScreen redacts credentials from descriptions before they are
+	// stored. Nil stores them as written.
+	ContentScreen contentscreen.Screener
 }
 
 func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.Client, ts *TaskService) *IssueService {
@@ -241,6 +245,16 @@ func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts Iss
 	// here so every create entry stores the same text.
 	p.Title = util.SanitizeTextForPostgres(p.Title)
 	p.Description.String = util.SanitizeTextForPostgres(p.Description.String)
+	if p.Description.Valid {
+		if err := contentscreen.Apply(ctx, s.ContentScreen, contentscreen.Request{
+			Kind:        contentscreen.KindIssueDescription,
+			WorkspaceID: util.UUIDToString(p.WorkspaceID),
+			AuthorType:  p.CreatorType,
+			AuthorID:    util.UUIDToString(p.CreatorID),
+		}, &p.Description.String); err != nil {
+			return IssueCreateResult{}, err
+		}
+	}
 	if err := fieldlimit.CheckIssueDescription(p.Description.String, ""); err != nil {
 		return IssueCreateResult{}, err
 	}

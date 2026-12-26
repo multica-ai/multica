@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/collab"
+	"github.com/multica-ai/multica/server/internal/contentscreen"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -485,6 +486,15 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 	// split by a concurrent change; the live session takes the result after.
 	client := h.issueCollab(ctx)
 	if client != nil && req.ExpectedRevision == nil {
+		// The live session applies the edits, so their new text is screened
+		// here; the session's save is screened again as a whole.
+		newTexts := make([]*string, len(req.Edits))
+		for i := range req.Edits {
+			newTexts[i] = &req.Edits[i].NewText
+		}
+		if !h.screenContent(w, r, contentscreen.KindIssueDescription, workspaceID, actorType, actorID, newTexts...) {
+			return
+		}
 		edit := collab.EditRequest{Actor: h.collabActor(ctx, actorType, actorID), Edits: req.Edits}
 		if sourceTask.Valid {
 			edit.TaskID = uuidToString(sourceTask)
@@ -536,6 +546,11 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if writeIfFieldTooLong(w, err) {
+		return
+	}
+	// The whole result is screened, not each edit: edits can join text into a
+	// credential that no single edit carries.
+	if !h.screenContent(w, r, contentscreen.KindIssueDescription, workspaceID, actorType, actorID, &content) {
 		return
 	}
 	if content == current.Description.String {
@@ -677,6 +692,23 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 			sourceTask, task = parsed, uuidToString(parsed)
 		}
 	}
+	// The live text is screened like any other description write, before the
+	// transaction: an external screen is a network call. When the
+	// screen changes it, the session's editor state still holds what was
+	// typed, so that state is not stored: the next load rebuilds it from the
+	// screened description.
+	typed := req.Content
+	if !req.StateOnly {
+		if err := contentscreen.Apply(r.Context(), h.ContentScreen, contentscreen.Request{
+			Kind: contentscreen.KindIssueDescription, WorkspaceID: uuidToString(owner.WorkspaceID),
+			AuthorType: actorType, AuthorID: actorID,
+		}, &req.Content); err != nil {
+			slog.Error("store issue description: content screen failed", "issue_id", uuidToString(issueUUID), "error", err)
+			writeIfContentScreenFailed(w, err)
+			return
+		}
+	}
+	keepState := req.Content == typed
 	ctx := context.WithValue(r.Context(), wakeupActorKey{}, wakeupActor{actorType, actorID, task})
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
@@ -733,11 +765,13 @@ func (h *Handler) StoreCollabIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := qtx.UpsertIssueDescriptionCollabState(ctx, db.UpsertIssueDescriptionCollabStateParams{
-		IssueID: updated.ID, WorkspaceID: updated.WorkspaceID, Ystate: ystate, Revision: updated.DescriptionRevision,
-	}); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to store issue description")
-		return
+	if keepState {
+		if err := qtx.UpsertIssueDescriptionCollabState(ctx, db.UpsertIssueDescriptionCollabStateParams{
+			IssueID: updated.ID, WorkspaceID: updated.WorkspaceID, Ystate: ystate, Revision: updated.DescriptionRevision,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to store issue description")
+			return
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store issue description")
