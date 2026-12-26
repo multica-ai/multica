@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { MemberWithUser, RuntimeDevice } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../../locales/en/common.json";
@@ -259,5 +260,52 @@ describe("RuntimePicker (agent settings)", () => {
     expect(pill).not.toBeNull();
     expect(pill?.className).toContain("-z-10");
     expect(pill?.parentElement?.className).toContain("isolate");
+  });
+
+  it("shows the full machine name when the picker cuts it off", async () => {
+    // Machines that differ only by the suffix a narrow picker cuts off.
+    const machineName = (suffix: string) => `build-server-frankfurt-${suffix}`;
+    const runtimes = ["primary", "standby"].map((suffix) =>
+      makeRuntime({
+        id: `rt-${suffix}`,
+        daemon_id: `daemon-${suffix}`,
+        name: `Codex (${suffix}.local)`,
+        custom_name: machineName(suffix),
+        provider: "codex",
+      }),
+    );
+    // jsdom has no layout, so report a cut-off label for every machine name.
+    const cutOff = (name: string) => {
+      for (const label of screen.getAllByText(name)) {
+        label.style.overflowX = "hidden";
+        Object.defineProperties(label, {
+          scrollWidth: { configurable: true, value: 320 },
+          clientWidth: { configurable: true, value: 160 },
+        });
+      }
+    };
+    const user = userEvent.setup();
+    renderPicker({ value: "rt-standby", runtimes });
+    openPicker();
+
+    const back = screen.getByRole("button", { name: "Back to machines" });
+    cutOff(machineName("standby"));
+    await user.hover(back);
+    expect(
+      await screen.findByText(machineName("standby"), {
+        selector: "[data-slot=tooltip-content]",
+      }),
+    ).toBeTruthy();
+
+    await user.click(back);
+    cutOff(machineName("primary"));
+    await user.hover(
+      screen.getByRole("button", { name: new RegExp(`^${machineName("primary")}`) }),
+    );
+    expect(
+      await screen.findByText(machineName("primary"), {
+        selector: "[data-slot=tooltip-content]",
+      }),
+    ).toBeTruthy();
   });
 });
