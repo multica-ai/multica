@@ -610,7 +610,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `avatar <id>` | 上传头像 | |
 | | `env get/set <agent-id>` | 读写自定义环境变量（智能体所有者或工作区 owner/admin；每次读取都会记录） | `set`：`--custom-env` / `--custom-env-file` / `--custom-env-stdin`，整体替换，值为 `****` 的键保留原值。输出的值显示为 `****`，加 `--show-values` 显示原值 |
 | | `skills list/set/add/remove <agent-id>` | 管理绑定的 skill | `--skill-ids`（`set` 全量替换，`add` 增量添加，`remove` 仅移除指定的 skill） |
-| | `mcp list/add/enable/disable/remove <agent-id>` | 给该 agent 分配工作区 MCP 服务 | server id 从 `workspace mcp list` 获取。库里的条目在这里添加之前不会生效；`disable` 只停止下发，保留分配 |
+| | `mcp list/add/enable/disable/remove <agent-id>` | 给该 agent 分配工作区 MCP 服务 | server id 从 `workspace mcp list` 获取。库里的条目在这里添加之前不会生效；`disable` 只停止下发，保留分配。只有智能体所有者、工作区所有者或管理员本人可以更改分配。智能体不能更改分配，使用任务令牌或 MCP 凭据也无法更改。`list` 不受此限制。 |
 | `autopilot` | `list/get/create/update/delete` | 管理自动化 | `create`：`--title`、`--mode`（均必填）、`--agent` / `--squad` / `--squad-id`（三选一，必填）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（可重复） |
 | | `trigger <id>` | 手动触发一次 | |
 | | `runs <id>` | 查看运行历史 | |
