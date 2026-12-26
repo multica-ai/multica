@@ -55,26 +55,35 @@ ORDER BY created_at ASC, id ASC;
 
 -- name: ListCommentAncestorsForIssue :many
 -- Batched, depth- and row-bounded upward walk for ListComments parent closure.
--- Enforces both issue_id and workspace_id at every recursion step via
--- comment_pkey and stops once reaching comments already loaded in @known_ids,
--- then materializes full comment rows once for the bounded deduplicated set.
+-- Uses UNION so converging reply branches deduplicate shared ancestors during
+-- the recursive walk rather than multiplying paths across every depth, and uses
+-- parameterized LATERAL LIMIT 1 lookups with IS NOT DISTINCT FROM tenant checks
+-- so cached generic plans always perform point lookups on comment_pkey
+-- (Index Cond: id = ...) rather than full-index Hash/Merge joins or scans on
+-- idx_comment_issue / idx_comment_workspace, while enforcing both tenant
+-- columns at every recursion level and on the final row fetch.
 WITH RECURSIVE ancestors(id, parent_id, depth) AS (
     SELECT c.id, c.parent_id, 1::int AS depth
     FROM comment c
     WHERE c.id = ANY(@seed_parent_ids::uuid[])
-      AND c.issue_id = @issue_id
-      AND c.workspace_id = @workspace_id
-    UNION ALL
+      AND c.issue_id IS NOT DISTINCT FROM @issue_id
+      AND c.workspace_id IS NOT DISTINCT FROM @workspace_id
+    UNION
     SELECT p.id, p.parent_id, a.depth + 1
     FROM ancestors a
-    JOIN comment p ON p.id = a.parent_id
+    CROSS JOIN LATERAL (
+        SELECT p.id, p.parent_id
+        FROM comment p
+        WHERE p.id = a.parent_id
+          AND p.issue_id IS NOT DISTINCT FROM @issue_id
+          AND p.workspace_id IS NOT DISTINCT FROM @workspace_id
+        LIMIT 1
+    ) p
     WHERE a.parent_id IS NOT NULL
       AND a.depth < @max_depth::int
-      AND NOT (p.id = ANY(@known_ids::uuid[]))
-      AND p.issue_id = @issue_id
-      AND p.workspace_id = @workspace_id
+      AND NOT (a.parent_id = ANY(@known_ids::uuid[]))
 ),
-deduped AS (
+deduped AS MATERIALIZED (
     SELECT id, MIN(depth) AS min_depth
     FROM ancestors
     GROUP BY id
@@ -83,17 +92,24 @@ deduped AS (
 )
 SELECT c.*
 FROM deduped d
-JOIN comment c ON c.id = d.id
-WHERE c.issue_id = @issue_id
-  AND c.workspace_id = @workspace_id
+CROSS JOIN LATERAL (
+    SELECT c.*
+    FROM comment c
+    WHERE c.id = d.id
+      AND c.issue_id IS NOT DISTINCT FROM @issue_id
+      AND c.workspace_id IS NOT DISTINCT FROM @workspace_id
+    LIMIT 1
+) c
 ORDER BY d.min_depth ASC, c.created_at ASC, c.id ASC;
 
 -- name: ListCommentDescendantsForRoots :many
 -- Batched, depth- and row-bounded downward walk for cut thread roots up to the
 -- window snapshot (@through_at, @through_id). Enforces issue_id and
--- workspace_id at every level via idx_comment_workspace_issue_parent, walks up
--- to @max_depth + 1 so over-deep threads are detected, and streams lazily into
--- LIMIT @row_limit so oversized threads stop without scanning the full subtree.
+-- workspace_id at every recursion level via parameterized parent_id index
+-- lookups, walks up to @max_depth + 1 so over-deep threads are detected,
+-- streams lazily into a materialized LIMIT @row_limit CTE, and fetches full
+-- comment rows via parameterized LATERAL LIMIT 1 probes on comment_pkey so
+-- generic plans never rescan idx_comment_issue per returned row.
 WITH RECURSIVE descendants(id, depth) AS (
     SELECT c.id, 1::int AS depth
     FROM comment c
@@ -101,25 +117,35 @@ WITH RECURSIVE descendants(id, depth) AS (
       AND c.issue_id = @issue_id
       AND c.workspace_id = @workspace_id
       AND (c.created_at, c.id) <= (@through_at::timestamptz, @through_id::uuid)
-    UNION ALL
+    UNION
     SELECT ch.id, d.depth + 1
     FROM descendants d
-    JOIN comment ch ON ch.parent_id = d.id
+    CROSS JOIN LATERAL (
+        SELECT ch.id
+        FROM comment ch
+        WHERE ch.parent_id = d.id
+          AND ch.issue_id = @issue_id
+          AND ch.workspace_id = @workspace_id
+          AND (ch.created_at, ch.id) <= (@through_at::timestamptz, @through_id::uuid)
+        OFFSET 0
+    ) ch
     WHERE d.depth <= @max_depth::int
-      AND ch.issue_id = @issue_id
-      AND ch.workspace_id = @workspace_id
-      AND (ch.created_at, ch.id) <= (@through_at::timestamptz, @through_id::uuid)
 ),
-limited AS (
+limited AS MATERIALIZED (
     SELECT id, depth
     FROM descendants
     LIMIT @row_limit
 )
 SELECT sqlc.embed(c), l.depth
 FROM limited l
-JOIN comment c ON c.id = l.id
-WHERE c.issue_id = @issue_id
-  AND c.workspace_id = @workspace_id
+CROSS JOIN LATERAL (
+    SELECT c.*
+    FROM comment c
+    WHERE c.id = l.id
+      AND c.issue_id IS NOT DISTINCT FROM @issue_id
+      AND c.workspace_id IS NOT DISTINCT FROM @workspace_id
+    LIMIT 1
+) c
 ORDER BY l.depth ASC, c.created_at ASC, c.id ASC;
 
 -- name: ListCommentOriginsForIssue :many

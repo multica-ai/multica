@@ -4462,7 +4462,7 @@ func TestRunIssueCommentList_ThreadSinceTruncationAdvisesTailAndBefore(t *testin
 		}
 	})
 
-	t.Run("non-thread since still advises advancing since", func(t *testing.T) {
+	t.Run("non-thread since advises dropping since and paging back with full + before", func(t *testing.T) {
 		stderr := captureStderr(t)
 		defer stderr.restore()
 
@@ -4475,8 +4475,35 @@ func TestRunIssueCommentList_ThreadSinceTruncationAdvisesTailAndBefore(t *testin
 		}); err != nil {
 			t.Fatalf("runIssueCommentList: %v", err)
 		}
-		if errOut := stderr.read(); !strings.Contains(errOut, "advance --since") {
-			t.Fatalf("stderr = %q, want advance --since guidance for chronological since stream", errOut)
+		errOut := stderr.read()
+		if strings.Contains(errOut, "advance --since") {
+			t.Fatalf("plain --since truncation must not advise advancing --since (strict > drops same-timestamp ties): %q", errOut)
+		}
+		if !strings.Contains(errOut, "drop --since") || !strings.Contains(errOut, "--full") || !strings.Contains(errOut, "--before / --before-id") {
+			t.Fatalf("stderr = %q, want drop --since + --full + --before / --before-id guidance", errOut)
+		}
+	})
+
+	t.Run("roots-only + since advises dropping since and paging back with roots-only + before", func(t *testing.T) {
+		stderr := captureStderr(t)
+		defer stderr.restore()
+
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		_ = cmd.Flags().Set("roots-only", "true")
+		_ = cmd.Flags().Set("since", "2026-01-01T00:00:00Z")
+
+		if _, err := captureStdout(t, func() error {
+			return runIssueCommentList(cmd, []string{"MUL-1"})
+		}); err != nil {
+			t.Fatalf("runIssueCommentList: %v", err)
+		}
+		errOut := stderr.read()
+		if strings.Contains(errOut, "advance --since") {
+			t.Fatalf("roots-only + since truncation must not advise advancing --since: %q", errOut)
+		}
+		if !strings.Contains(errOut, "drop --since") || !strings.Contains(errOut, "--roots-only") || !strings.Contains(errOut, "--before / --before-id") {
+			t.Fatalf("stderr = %q, want drop --since + --roots-only + --before / --before-id guidance", errOut)
 		}
 	})
 }

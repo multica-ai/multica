@@ -927,3 +927,83 @@ func TestListComments_ThreadSinceOverCapContinuesViaTailCursorWithoutLosingOldes
 		}
 	}
 }
+
+// TestListComments_SinceOverCapWithTiedBoundaryRecoversAllViaUnfoldedBeforePaging
+// reproduces the plain --since timestamp-tie boundary: when rows #cap and
+// #(cap+1) share the exact same whole-second created_at, advancing since to the
+// last returned created_at would skip #(cap+1) under strict `>`. Dropping since
+// and paging backward from the newest comments with fold=false (--full) down to
+// the original since timestamp (deduplicating by id) recovers every row.
+func TestListComments_SinceOverCapWithTiedBoundaryRecoversAllViaUnfoldedBeforePaging(t *testing.T) {
+	shrinkListCapsForTest(t)
+	commentDefaultListLimit = 7
+	issueID := createIssueForTimeline(t, "plain since tied boundary continuation")
+	base := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+
+	preSinceID := seedCommentRow(t, issueID, base, "pre-since", nil, nil)
+	since := base.Add(5 * time.Second)
+
+	var wantPostSince []string
+	// First commentHardCap-1 comments at distinct seconds after since.
+	for i := 0; i < commentHardCap-1; i++ {
+		wantPostSince = append(wantPostSince, seedCommentRow(
+			t, issueID, since.Add(time.Duration(i+1)*time.Second), "post-since", nil, nil,
+		))
+	}
+	// Rows #commentHardCap and #(commentHardCap+1) share the exact same whole-second created_at.
+	tiedAt := since.Add(time.Duration(commentHardCap) * time.Second)
+	wantPostSince = append(wantPostSince,
+		seedCommentRow(t, issueID, tiedAt, "tied-1", nil, nil),
+		seedCommentRow(t, issueID, tiedAt, "tied-2", nil, nil),
+	)
+
+	sinceParam := "since=" + since.UTC().Format(time.RFC3339Nano)
+	w, firstPage := listComments(t, issueID, sinceParam)
+	if got := w.Header().Get(HeaderCommentsTruncated); got != "true" {
+		t.Fatalf("since over cap %s = %q, want true", HeaderCommentsTruncated, got)
+	}
+	if len(firstPage) != commentHardCap {
+		t.Fatalf("first since page count = %d, want %d", len(firstPage), commentHardCap)
+	}
+
+	collected := make(map[string]struct{}, len(wantPostSince))
+	for _, c := range firstPage {
+		collected[c.ID] = struct{}{}
+	}
+
+	// Follow the CLI guidance: drop --since, read unfolded (--full => no fold param),
+	// and walk --before / --before-id down to the original since boundary.
+	query := ""
+	for page := 0; page < 10; page++ {
+		wp, rows := listComments(t, issueID, query)
+		reachedBoundary := false
+		for _, r := range rows {
+			ts, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
+			if err != nil {
+				t.Fatalf("parse created_at %q: %v", r.CreatedAt, err)
+			}
+			if !ts.After(since) {
+				reachedBoundary = true
+				continue
+			}
+			collected[r.ID] = struct{}{}
+		}
+		nb, nbid := nextThreadCursor(wp)
+		if nb == "" || reachedBoundary {
+			break
+		}
+		query = cursorQuery(0, nb, nbid)
+	}
+
+	if _, leaked := collected[preSinceID]; leaked {
+		t.Error("pre-since comment leaked past original since boundary")
+	}
+	if len(collected) != len(wantPostSince) {
+		t.Fatalf("recovered %d post-since comments across tied timestamp boundary, want all %d", len(collected), len(wantPostSince))
+	}
+	for _, wantID := range wantPostSince {
+		if _, ok := collected[wantID]; !ok {
+			t.Errorf("missing post-since comment %s", wantID)
+		}
+	}
+}

@@ -3187,7 +3187,11 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 				fmt.Fprintln(os.Stderr, "Note: older replies in this thread were omitted by the 2000-comment cap; re-run with --tail 50, then follow --before / --before-id to page older replies.")
 			}
 		} else if since != "" {
-			fmt.Fprintln(os.Stderr, "Note: more than 2000 comments matched --since; advance --since to the newest returned created_at and deduplicate by id to continue.")
+			if rootsOnly {
+				fmt.Fprintln(os.Stderr, "Note: more than 2000 root comments matched --since; drop --since and page back from the newest root comments with --roots-only and --before / --before-id down to your original timestamp boundary (deduplicate by id) so tied timestamps are not skipped.")
+			} else {
+				fmt.Fprintln(os.Stderr, "Note: more than 2000 comments matched --since; drop --since and page back from the newest comments with --full and --before / --before-id down to your original timestamp boundary (deduplicate by id) so tied timestamps are not skipped.")
+			}
 		} else {
 			fmt.Fprintln(os.Stderr, "Note: older comments were omitted by the response cap; add --tail 50 with --before / --before-id to page older replies.")
 		}
