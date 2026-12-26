@@ -807,6 +807,20 @@ describe("ChatInput focusRequest", () => {
     renderInput();
     expect(editorState.focused).toBe(0);
   });
+
+  it("reports each handled request, including one it mounts with", () => {
+    // The Chat page mounts its composer in the same commit as a switch on a
+    // narrow screen; that request still lands, and is reported so the page can
+    // stop passing it to a later composer.
+    const onFocusRequestApplied = vi.fn();
+    const { rerender } = renderInput({ focusRequest: 3, onFocusRequestApplied });
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenLastCalledWith(3);
+
+    rerender(element({ focusRequest: 0, onFocusRequestApplied }));
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ChatInput conversation starter send", () => {

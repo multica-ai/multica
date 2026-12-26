@@ -10,7 +10,8 @@ import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { getCurrentWsId, setCurrentWorkspace } from "@multica/core/platform";
 import { defaultQueryRetry } from "@multica/core/query-client";
-import type { ChatSession } from "@multica/core/types";
+import type { Agent, ChatSession, MemberWithUser } from "@multica/core/types";
+import { agentListOptions, memberListOptions } from "@multica/core/workspace/queries";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enChat from "../../locales/en/chat.json";
@@ -36,6 +37,16 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
     get: (_, key) => key === "getIssue" || key === "getProject" ? context[key] : () => new Promise(() => {}),
   }),
 }));
+// With an agent present the composer area links to it, which needs a workspace route.
+vi.mock("@multica/core/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/paths")>();
+  return {
+    ...actual,
+    useWorkspaceSlug: () => "acme",
+    useRequiredWorkspaceSlug: () => "acme",
+    useWorkspacePaths: () => actual.paths.workspace("acme"),
+  };
+});
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (sel: (s: { user: { id: string } }) => unknown) =>
     sel({ user: { id: "user-1" } }),
@@ -67,6 +78,8 @@ vi.mock("./use-chat-resize", () => ({
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ pathname: context.pathname, searchParams: new URLSearchParams() }),
+  // The agent's avatar in the composer area links to its profile.
+  useIntentNavigate: () => () => {},
 }));
 vi.mock("./chat-window-messages", () => ({ ChatWindowMessages: () => null }));
 vi.mock("../../common/app-requests", () => ({ ChatAppRequests: () => null }));
@@ -74,14 +87,53 @@ type ChatInputProps = {
   hidden?: boolean;
   contextItems?: { id: string; label: string }[];
   pageContext?: { id: string };
+  focusRequest?: number;
+  onFocusRequestApplied?: (request: number) => void;
+  onDraftLoaded?: (key: string | null) => void;
 };
 const chatInputProps = vi.hoisted(() => ({ last: null as ChatInputProps | null }));
-vi.mock("./chat-input", () => ({
-  ChatInput: (props: ChatInputProps) => {
-    chatInputProps.last = props;
-    return null;
-  },
-}));
+// The composer's draft and focus, as the real one handles them: it holds the
+// open chat's draft unless an upload in flight pins the previous one, and
+// focuses once per non-zero request, into the draft it holds.
+const composer = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  const state = {
+    pinnedTo: null as string | null,
+    focusedIn: [] as string[],
+    pin(key: string | null) {
+      state.pinnedTo = key;
+      listeners.forEach((l) => l());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+  return state;
+});
+vi.mock("./chat-input", async () => {
+  const { useEffect, useSyncExternalStore } = await import("react");
+  const { useChatStore: store } = await import("@multica/core/chat");
+  return {
+    ChatInput: (props: ChatInputProps) => {
+      chatInputProps.last = props;
+      const activeSessionId = store((s) => s.activeSessionId);
+      const pinnedTo = useSyncExternalStore(composer.subscribe, () => composer.pinnedTo);
+      const held = pinnedTo ?? activeSessionId ?? "__new__";
+      const { focusRequest = 0, onFocusRequestApplied, onDraftLoaded } = props;
+      useEffect(() => {
+        if (!focusRequest) return;
+        composer.focusedIn.push(held);
+        onFocusRequestApplied?.(focusRequest);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request, as ChatInput
+      }, [focusRequest]);
+      useEffect(() => {
+        onDraftLoaded?.(held);
+      }, [held, onDraftLoaded]);
+      return null;
+    },
+  };
+});
 vi.mock("./chat-empty-state", () => ({ EmptyState: () => null }));
 vi.mock("./session-history-list", () => ({
   SessionHistoryList: ({
@@ -115,9 +167,29 @@ const session: ChatSession = {
   updated_at: "2026-11-01T00:00:00Z",
 };
 
-function renderWindow(extra?: ReactNode) {
+const other: ChatSession = { ...session, id: "session-2", title: "Weekly report" };
+
+// The chats' agent, which the user may chat with, so the composer is enabled.
+const agent = {
+  id: "agent-1",
+  workspace_id: "ws-1",
+  runtime_id: "rt-1",
+  name: "Lambda",
+  visibility: "workspace",
+  permission_mode: "public_to",
+  invocation_targets: [{ target_type: "workspace", target_id: null }],
+  owner_id: "user-1",
+  skills: [],
+  archived_at: null,
+} as unknown as Agent;
+
+function renderWindow(extra?: ReactNode, sessions: ChatSession[] = [session]) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: defaultQueryRetry, retryDelay: 0 } } });
-  qc.setQueryData(chatSessionsOptions("ws-1").queryKey, [session]);
+  qc.setQueryData(chatSessionsOptions("ws-1").queryKey, sessions);
+  qc.setQueryData(agentListOptions("ws-1").queryKey, [agent]);
+  qc.setQueryData(memberListOptions("ws-1").queryKey, [
+    { user_id: "user-1", role: "owner" } as unknown as MemberWithUser,
+  ]);
   const tree = (children?: ReactNode) => (
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
@@ -141,6 +213,8 @@ const issueIds = () => context.getIssue.mock.calls.map(([id]) => id);
 
 beforeEach(() => {
   resize.isAtMax = false;
+  composer.pinnedTo = null;
+  composer.focusedIn = [];
   act(() => {
     useChatStore.setState({ isOpen: true, isExpanded: false, activeSessionId: session.id });
   });
@@ -360,5 +434,57 @@ describe("ChatWindow minimize and close", () => {
     expect(currentRow).not.toBeNull();
     expect(currentRow?.className).toContain("bg-accent/70");
     expect(currentRow?.querySelector(".bg-brand")).toBeNull();
+  });
+});
+
+describe("ChatWindow focus on open", () => {
+  beforeEach(() => {
+    act(() => {
+      useChatStore.setState({ isOpen: false, composerFocusRequest: null });
+    });
+  });
+
+  it("focuses the open chat when the window opens on its own (the toggle shortcut, the button)", () => {
+    renderWindow(undefined, [session, other]);
+    expect(composer.focusedIn).toEqual([]);
+
+    act(() => useChatStore.getState().setOpen(true));
+
+    expect(composer.focusedIn).toEqual([session.id]);
+  });
+
+  it("leaves focus to the pick when a chip opens the window on another chat", () => {
+    renderWindow(undefined, [session, other]);
+    // An image still uploading in the chat the window was minimized on.
+    act(() => composer.pin(session.id));
+
+    // A bottom-bar chip (or the bar's history) picks the other chat, opening the window.
+    act(() => {
+      const chat = useChatStore.getState();
+      chat.requestComposerFocus(other.id, "window");
+      chat.setActiveSession(other.id);
+      chat.setOpen(true);
+    });
+    // Opening doesn't focus the draft still on screen.
+    expect(composer.focusedIn).toEqual([]);
+    expect(useChatStore.getState().composerFocusRequest?.sessionId).toBe(other.id);
+
+    // The upload settles and the picked chat's draft loads: focus lands there, once.
+    act(() => composer.pin(null));
+    expect(composer.focusedIn).toEqual([other.id]);
+    expect(useChatStore.getState().composerFocusRequest).toBeNull();
+  });
+
+  it("focuses once when a chip opens the window on the chat it was already showing", () => {
+    renderWindow(undefined, [session, other]);
+
+    act(() => {
+      const chat = useChatStore.getState();
+      chat.requestComposerFocus(session.id, "window");
+      chat.setActiveSession(session.id);
+      chat.setOpen(true);
+    });
+
+    expect(composer.focusedIn).toEqual([session.id]);
   });
 });

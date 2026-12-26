@@ -41,6 +41,7 @@ import {
 } from "./use-chat-conversation";
 import { useChatFocusRedirect } from "./use-chat-focus-redirect";
 import { useQuickActionsFailureToast } from "./use-quick-actions-failure-toast";
+import { pendingFocusRequest } from "./use-chat-input-focus";
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_PROMPTS: string[] = [];
@@ -102,6 +103,14 @@ export interface ChatConversationBodyProps {
   statusBannerSlotKey?: string;
   /** Additional focus nonce summed with `conversation.focusInputRequest`. */
   extraFocusRequest?: number;
+  /**
+   * The summed focus nonce the composer last handled, kept by the surface so
+   * a remounted composer doesn't replay it (see `useComposerFocusRequest`).
+   */
+  appliedFocusRequest?: number;
+  onFocusRequestApplied?: (request: number) => void;
+  /** Reports the draft the composer's editor holds (`null` once unmounted). */
+  onComposerDraftLoaded?: (draftKey: string | null) => void;
   /** Mounted inside a hidden overlay (turns off voice input while floating chat is closed). */
   inputHidden?: boolean;
   /** Show the right-edge turn outline minimap on wide containers with ≥3 turns (false for Floating Chat). */
@@ -149,6 +158,9 @@ export function ChatConversationBody({
   beforeQueueSlot,
   statusBannerSlotKey = "chat-status-banner",
   extraFocusRequest = 0,
+  appliedFocusRequest = 0,
+  onFocusRequestApplied,
+  onComposerDraftLoaded,
   inputHidden = false,
   showMinimap = true,
   allowBodyFocusRedirect = false,
@@ -363,7 +375,10 @@ export function ChatConversationBody({
     />
   );
 
-  const focusRequest = conversation.focusInputRequest + extraFocusRequest;
+  const focusRequest = pendingFocusRequest(
+    conversation.focusInputRequest + extraFocusRequest,
+    appliedFocusRequest,
+  );
 
   // Keep the same ChatMessageList instance mounted when a brand-new chat
   // (`null`) receives its newly created server sessionId while optimistic
@@ -525,6 +540,8 @@ export function ChatConversationBody({
             projectContextUnsupported={inputProjectContextUnsupported}
             isProjectUpdating={inputIsProjectUpdating}
             focusRequest={focusRequest}
+            onFocusRequestApplied={onFocusRequestApplied}
+            onDraftLoaded={onComposerDraftLoaded}
             draftKeyOverride={conversation.draftKeyOverride}
             editorKeyOverride={conversation.editorKeyOverride}
             annotations={annotations}

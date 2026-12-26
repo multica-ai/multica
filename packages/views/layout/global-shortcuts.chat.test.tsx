@@ -22,8 +22,15 @@ const h = vi.hoisted(() => ({
     setOpen: vi.fn(),
     setActiveSession: vi.fn(),
     startNewChat: vi.fn(),
+    composerFocusRequest: null as { id: number; sessionId: string; surface: "page" | "window" } | null,
+    dropComposerFocusRequest: vi.fn(),
   },
-  navigation: { pathname: "/acme/issues", push: vi.fn(), back: vi.fn() },
+  navigation: {
+    pathname: "/acme/issues",
+    searchParams: new URLSearchParams(),
+    push: vi.fn(),
+    back: vi.fn(),
+  },
   toggleSidebar: vi.fn(),
   searchToggle: vi.fn(),
   toast: vi.fn(),
@@ -127,7 +134,9 @@ beforeEach(() => {
   h.chat.floatingChatEnabled = true;
   h.chat.isOpen = false;
   h.chat.activeSessionId = null;
+  h.chat.composerFocusRequest = null;
   h.navigation.pathname = "/acme/issues";
+  h.navigation.searchParams = new URLSearchParams();
   h.guest = false;
   h.viewportWidth = 1280;
   h.coarsePointer = false;
@@ -148,6 +157,29 @@ afterEach(() => {
   configureShortcutPlatform(null);
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+describe("composer focus request guard", () => {
+  it.each([false, true])("drops a superseded request in the shell with 1.0 %s", (v1Enabled) => {
+    const shell = () => (
+      <AppShellProvider v1Enabled={v1Enabled}>
+        <GlobalShortcuts />
+      </AppShellProvider>
+    );
+    const { rerender } = render(shell());
+    h.chat.composerFocusRequest = { id: 7, sessionId: "B", surface: "page" };
+
+    // The pick's own navigation lands: the request is still wanted.
+    h.navigation.pathname = "/acme/chat";
+    h.navigation.searchParams = new URLSearchParams("session=B");
+    rerender(shell());
+    expect(h.chat.dropComposerFocusRequest).not.toHaveBeenCalled();
+
+    h.navigation.pathname = "/acme/issues";
+    h.navigation.searchParams = new URLSearchParams();
+    rerender(shell());
+    expect(h.chat.dropComposerFocusRequest).toHaveBeenCalledExactlyOnceWith(7);
+  });
 });
 
 describe("chat toggle shortcut", () => {

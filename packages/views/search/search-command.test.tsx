@@ -861,6 +861,65 @@ describe("SearchCommand", () => {
     });
   });
 
+  describe("opening a chat", () => {
+    // The palette asks the Chat page to focus the picked chat's compose box;
+    // each test reads a fresh chat store.
+    const withChatStore = (run: () => Promise<void> | void) => async () => {
+      const memory = new Map<string, string>();
+      registerChatStore(
+        createChatStore({
+          storage: {
+            getItem: (k) => memory.get(k) ?? null,
+            setItem: (k, v) => void memory.set(k, v),
+            removeItem: (k) => void memory.delete(k),
+          },
+        }),
+      );
+      await run();
+    };
+    const chats = [
+      { id: "chat-1", workspace_id: "ws-test", title: "Release triage", status: "active" },
+    ];
+
+    it(
+      "from a search result asks the Chat page to focus its compose box",
+      withChatStore(async () => {
+        seed(chatSessionsOptions("ws-test"), chats);
+        const user = userEvent.setup();
+        renderSearch();
+        await user.type(input(), "triage");
+
+        const group = await screen.findByRole("group", { name: "Chats" });
+        fireEvent.click(within(group).getAllByRole("option")[0]!);
+
+        expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=chat-1");
+        expect(useChatStore.getState().composerFocusRequest).toMatchObject({
+          sessionId: "chat-1",
+          surface: "page",
+        });
+      }),
+    );
+
+    it(
+      "from Recent asks the Chat page to focus its compose box",
+      withChatStore(() => {
+        seed(chatSessionsOptions("ws-test"), chats);
+        act(() => {
+          useRecentVisitsStore.getState().recordVisit("ws-test", { type: "chat", id: "chat-1" });
+        });
+        renderSearch();
+
+        fireEvent.click(screen.getByText("Release triage"));
+
+        expect(mockPush).toHaveBeenCalledWith("/ws-test/chat?session=chat-1");
+        expect(useChatStore.getState().composerFocusRequest).toMatchObject({
+          sessionId: "chat-1",
+          surface: "page",
+        });
+      }),
+    );
+  });
+
   describe("search results", () => {
     it("ranks an agent typed by name as the best match with its actions", async () => {
       const user = userEvent.setup();

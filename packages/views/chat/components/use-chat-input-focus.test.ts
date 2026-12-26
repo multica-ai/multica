@@ -47,6 +47,26 @@ describe("useChatInputFocus", () => {
     expect(result.current.focusRequest).toBe(2);
   });
 
+  it("leaves focus to a chat pick's own request when the open comes with one", () => {
+    const { result, rerender } = renderHook(
+      ({ isOpen, pick }: { isOpen: boolean; pick: boolean }) =>
+        useChatInputFocus(isOpen, undefined, 0, pick),
+      { initialProps: { isOpen: false, pick: false } },
+    );
+
+    // A chip opens the window together with its chat's focus request.
+    rerender({ isOpen: true, pick: true });
+    expect(result.current.focusRequest).toBe(0);
+    // The request is taken (or dropped) later: that isn't an open.
+    rerender({ isOpen: true, pick: false });
+    expect(result.current.focusRequest).toBe(0);
+
+    // A later plain open still focuses.
+    rerender({ isOpen: false, pick: false });
+    rerender({ isOpen: true, pick: false });
+    expect(result.current.focusRequest).toBe(1);
+  });
+
   it("lets callers bump the nonce for new chats and agent switches", () => {
     const { result } = renderHook(() => useChatInputFocus(true));
 

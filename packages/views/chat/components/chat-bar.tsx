@@ -179,6 +179,7 @@ export function ChatBar() {
   const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
   const startNewChat = useChatStore((s) => s.startNewChat);
   const keepChatInBar = useChatStore((s) => s.keepChatInBar);
+  const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
   const dismissChatFromBar = useChatStore((s) => s.dismissChatFromBar);
   const rootRef = useRef<HTMLDivElement>(null);
   const maxVisible = useMaxChips(rootRef);
@@ -213,6 +214,10 @@ export function ChatBar() {
     // Kept here, not left to the effect, so the chip is there to anchor the
     // window by the time the click is measured.
     keepChatInBar(session.id);
+    // Opening the window focuses its composer already; this also covers a
+    // chip that switches a window open on another chat, once that chat's
+    // draft has loaded.
+    requestComposerFocus(session.id, "window");
     setActiveSession(session.id);
     setOpen(true);
   };
