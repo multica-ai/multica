@@ -449,6 +449,23 @@ describe("text contrast", () => {
     );
     const readingSurfaces = ["--background", "--page-canvas", "--surface", "--surface-raised"];
 
+    it.each(modes)("keeps the seven stable status colors in sync with the %s default palette", (mode) => {
+      const defaults = themePalette(mode, undefined);
+      const stable = readBlock(tokensCss(), `:root.theme-${mode}[data-stable-status-colors]`);
+      const aliases = readBlock(
+        readFileSync(resolve(repoRoot, "packages/ui/styles/theme-variables.css"), "utf8"),
+        "@theme inline",
+      );
+      const statuses = ["backlog", "todo", "in-progress", "in-review", "done", "blocked", "cancelled"];
+      for (const status of statuses) {
+        const token = `--status-${status}`;
+        const alias = aliases.get(`--color-status-${status}`);
+        const fallback = alias?.match(/^var\(--status-[\w-]+, var\((--[\w-]+)\)\)$/)?.[1];
+        if (!fallback) throw new Error(`Missing default color for ${token}`);
+        expect(stable.get(token), token).toBe(resolveToken(defaults, fallback));
+      }
+    });
+
     it.each(cases)("%s keeps both tones legible in %s mode", (_name, mode, theme) => {
       const palette = themePalette(mode, theme.tokens[mode]);
       // A theme with its own frame paints the shell behind the rail and tabs,

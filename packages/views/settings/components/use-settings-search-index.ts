@@ -296,6 +296,12 @@ export function useSettingsSearchIndex(
       },
       {
         tab: "appearance",
+        anchor: "stable-status-colors",
+        title: t(($) => $.appearance.stable_status_colors.title),
+        description: t(($) => $.appearance.stable_status_colors.description),
+      },
+      {
+        tab: "appearance",
         anchor: "high-contrast",
         title: tr(($) => $.appearance.high_contrast.title),
         description: tr(($) => $.appearance.high_contrast.description),

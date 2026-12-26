@@ -1187,12 +1187,13 @@ function CjkFontSelect({
 
 function LayoutSection() {
   const { t } = useT("settings");
-  const { contentWidth, density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { contentWidth, density, reduceMotion, highContrast, stableStatusColors, set } = useAppearanceStore(
     useShallow((s) => ({
       contentWidth: s.contentWidth,
       density: s.density,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
+      stableStatusColors: s.stableStatusColors,
       set: s.set,
     })),
   );
@@ -1238,6 +1239,17 @@ function LayoutSection() {
             checked={reduceMotion}
             onCheckedChange={(checked) => set({ reduceMotion: checked })}
             aria-label={t(($) => $.appearance.reduce_motion.title)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={t(($) => $.appearance.stable_status_colors.title)}
+          description={t(($) => $.appearance.stable_status_colors.description)}
+          anchor="stable-status-colors"
+        >
+          <Switch
+            checked={stableStatusColors}
+            onCheckedChange={(checked) => set({ stableStatusColors: checked })}
+            aria-label={t(($) => $.appearance.stable_status_colors.title)}
           />
         </SettingsRow>
         <SettingsRow

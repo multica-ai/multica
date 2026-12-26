@@ -401,6 +401,10 @@
       "title": "減少動態效果",
       "description": "關閉介面動畫；關閉此項時遵循系統設定。"
     },
+    "stable_status_colors": {
+      "title": "切換主題時保留預設任務狀態顏色",
+      "description": "內建狀態使用預設主題的顏色，自訂狀態保留各自的顏色。"
+    },
     "high_contrast": {
       "title": "提高對比",
       "description": "次要文字更深，邊框更明顯。"
