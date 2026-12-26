@@ -1346,7 +1346,7 @@ jobs:
           ) -join '|'
           go test ./pkg/agent -v -run $run -count=1 -timeout=15m
 
-      - name: Test Windows CLI workdir guard and attachment rewriting
+      - name: Test Windows CLI workdir guard, attachment rewriting and download names
         if: ${{ needs.changes.outputs.backend == 'true' }}
         working-directory: server
         # The CLI's --content-file / --attachment guard decides whether a path is
@@ -1366,7 +1366,7 @@ jobs:
         # where the package's cross-platform cases skip for want of the symlink
         # privilege; the ubuntu backend job covers those shapes instead.
         # The attachment regression covers both bare names and drive-letter file URLs.
-        run: go test ./cmd/multica -v -run '^Test(FileWithinWorkingDirWindows|RewriteAttachmentLinksCaseInsensitiveOnWindows$)' -count=1 -timeout=5m
+        run: go test ./cmd/multica -v -run '^Test(FileWithinWorkingDirWindows|RewriteAttachmentLinksCaseInsensitiveOnWindows$|RunAttachmentDownloadWindowsReservedCharacters$)' -count=1 -timeout=5m
 
       - name: Test Windows path resolution (internal/util)
         working-directory: server
