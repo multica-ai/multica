@@ -229,6 +229,8 @@ import type {
   ShareLink,
   ShareLinkInfo,
   Autopilot,
+  IssueMetadata,
+  IssueMetadataValue,
   AutopilotTrigger,
   AutopilotRun,
   AutopilotQuotaUsage,
@@ -466,6 +468,7 @@ import {
   IssueTableGroupsResponseSchema,
   IssueTableRowsResponseSchema,
   ListAutopilotsResponseSchema,
+  MetadataResponseSchema,
   EMPTY_LIST_AUTOPILOTS_RESPONSE,
   AutopilotRunSchema,
   AutopilotQuotaUsageSchema,
@@ -6893,6 +6896,31 @@ export class ApiClient {
 
   async deleteAutopilot(id: string): Promise<void> {
     await this.fetch(`/api/autopilots/${id}`, { method: "DELETE" });
+  }
+
+  async setAutopilotMetadataKey(id: string, key: string, value: IssueMetadataValue): Promise<IssueMetadata> {
+    return this.writeMetadataKey(`/api/autopilots/${id}`, key, value);
+  }
+
+  async deleteAutopilotMetadataKey(id: string, key: string): Promise<IssueMetadata> {
+    return this.writeMetadataKey(`/api/autopilots/${id}`, key, null);
+  }
+
+  /** Sets one metadata key, or deletes it when `value` is null. */
+  private async writeMetadataKey(
+    resourcePath: string,
+    key: string,
+    value: IssueMetadataValue | null,
+  ): Promise<IssueMetadata> {
+    const raw = await this.fetch<unknown>(
+      `${resourcePath}/metadata/${encodeURIComponent(key)}`,
+      value === null
+        ? { method: "DELETE" }
+        : { method: "PUT", body: JSON.stringify({ value }) },
+    );
+    return parseWithFallback<{ metadata: IssueMetadata }>(raw, MetadataResponseSchema, { metadata: {} }, {
+      endpoint: "PUT|DELETE /metadata/:key",
+    }).metadata;
   }
 
   // Grant a workspace member explicit write access to the autopilot. Both

@@ -635,6 +635,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `skills list/set/add/remove <agent-id>` | Manage attached skills | `--skill-ids` (`set` replaces the full list, `add` appends, `remove` drops only the given skills) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | Assign workspace MCP servers to this agent | Take the server id from `workspace mcp list`. A library entry does nothing until it is added here; `disable` stops sending it without dropping the assignment |
 | `autopilot` | `list/get/create/update/delete` | Manage automations | `create`: `--title`, `--mode` (both required), exactly one of `--agent` / `--squad` / `--squad-id` (required), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repeatable) |
+| | `metadata list/get/set/delete <autopilot-id>` | Manage autopilot key-value metadata | Filter with `autopilot list --metadata key=value` (repeatable) |
 | | `trigger <id>` | Trigger a run manually | |
 | | `runs <id>` | View run history | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Manage schedule and webhook triggers | `trigger-add`: `--kind` (`schedule` or `webhook`), `--cron`, `--timezone` (default UTC), `--label` |

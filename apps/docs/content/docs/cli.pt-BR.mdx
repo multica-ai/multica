@@ -620,6 +620,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `skills list/set/add/remove <agent-id>` | Gerenciar skills anexadas | `--skill-ids` (`set` substitui toda a lista, `add` acrescenta, `remove` retira apenas as skills indicadas) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | Atribuir servidores MCP do espaço de trabalho a este agente | Obtenha o ID do servidor em `workspace mcp list`. Uma entrada na biblioteca não tem efeito até ser adicionada aqui; `disable` deixa de enviá-la sem remover a atribuição |
 | `autopilot` | `list/get/create/update/delete` | Gerenciar automações | `create`: `--title`, `--mode` (ambos obrigatórios), exatamente um de `--agent` / `--squad` / `--squad-id` (obrigatório), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repetível) |
+| | `metadata list/get/set/delete <autopilot-id>` | Gerenciar metadados chave-valor da automação | Filtre com `autopilot list --metadata key=value` (repetível) |
 | | `trigger <id>` | Disparar uma execução manualmente | |
 | | `runs <id>` | Ver histórico de execuções | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Gerenciar gatilhos agendados e de webhook | `trigger-add`: `--kind` (`schedule` ou `webhook`), `--cron`, `--timezone` (padrão UTC), `--label` |

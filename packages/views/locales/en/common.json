@@ -150,6 +150,18 @@
     "placeholder": "Try fri, in 2 weeks, dec 25...",
     "invalid": "Enter a date such as fri, in 2 weeks, or dec 25."
   },
+  "metadata": {
+    "title": "Metadata",
+    "empty": "No metadata",
+    "add": "Add metadata",
+    "key": "Key",
+    "value": "Value",
+    "remove": "Remove {{key}}",
+    "key_hint": "Start with a letter or underscore. Then use letters, numbers, dots, dashes or underscores (64 at most).",
+    "save_failed": "Couldn't save metadata",
+    "no_value": "No value",
+    "no_grouping": "None"
+  },
   "desktop_handoff": {
     "prompt_title": "Open in Desktop?",
     "prompt_body": "Open it once and future links will open automatically.",

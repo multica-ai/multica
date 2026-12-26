@@ -150,6 +150,18 @@
     "placeholder": "Essayez fri, in 2 weeks, dec 25...",
     "invalid": "Indiquez une date comme fri, in 2 weeks ou dec 25."
   },
+  "metadata": {
+    "title": "Métadonnées",
+    "empty": "Aucune métadonnée",
+    "add": "Ajouter une métadonnée",
+    "key": "Clé",
+    "value": "Valeur",
+    "remove": "Retirer {{key}}",
+    "key_hint": "Commencez par une lettre ou un tiret bas, puis utilisez des lettres, chiffres, points, tirets ou tirets bas (64 caractères maximum).",
+    "save_failed": "Impossible d'enregistrer les métadonnées",
+    "no_value": "Sans valeur",
+    "no_grouping": "Aucun"
+  },
   "desktop_handoff": {
     "prompt_title": "Ouvrir dans l’application de bureau ?",
     "prompt_body": "Après une première ouverture, les liens suivants s’ouvriront automatiquement.",

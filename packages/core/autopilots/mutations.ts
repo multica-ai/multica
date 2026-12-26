@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { autopilotKeys, autopilotRunsOptions } from "./queries";
 import { useWorkspaceId } from "../hooks";
+import type { MetadataWrite } from "../metadata";
 import type {
   CreateAutopilotRequest,
   UpdateAutopilotRequest,
@@ -66,6 +67,23 @@ export function useUpdateAutopilot() {
       qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, vars.id) });
       qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) });
     },
+  });
+}
+
+/** Sets one metadata key, or deletes it when `value` is null. */
+export function useWriteAutopilotMetadata(id: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ key, value }: MetadataWrite) =>
+      value === null
+        ? api.deleteAutopilotMetadataKey(id, key)
+        : api.setAutopilotMetadataKey(id, key, value),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: autopilotKeys.detail(wsId, id) }),
+        qc.invalidateQueries({ queryKey: autopilotKeys.list(wsId) }),
+      ]),
   });
 }
 
