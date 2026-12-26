@@ -13,8 +13,10 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 // A task token is bound to one workspace. Even when the runtime owner owns a
@@ -65,7 +67,9 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 		"token_prefix": humanPAT[:12],
 	})
 
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	flags := featureflag.NewStaticProvider()
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+		RouterOptions{FeatureFlags: featureflag.NewService(flags)})
 
 	call := func(token, workspaceHeader, method, path string, body any) *httptest.ResponseRecorder {
 		var reader *bytes.Reader
@@ -162,7 +166,13 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 		t.Fatalf("same-workspace task token PATCH: status %d, want 200: %s", rec.Code, rec.Body)
 	}
 
-	// Even the owner's own task cannot check, request or cancel a restart.
+	// Enable trials so a disabled feature cannot mask a missing human-only check.
+	flags.Set(featureflags.MulticaV1, featureflag.Rule{Default: true})
+	if rec := call(humanPAT, wsA, http.MethodGet, "/api/runtimes/trials", nil); rec.Code != http.StatusOK {
+		t.Fatalf("owner GET trials: status %d, want 200: %s", rec.Code, rec.Body)
+	}
+
+	// Even the owner's own task cannot access trials or control a restart.
 	restart := "/api/runtimes/" + runtimeA + "/restart"
 	if rec := call(humanPAT, wsA, http.MethodGet, restart, nil); rec.Code != http.StatusOK {
 		t.Fatalf("owner GET restart: status %d, want 200: %s", rec.Code, rec.Body)
@@ -174,6 +184,8 @@ func TestTaskTokenCannotAccessRuntimesInOtherWorkspace(t *testing.T) {
 		{http.MethodGet, restart, nil},
 		{http.MethodPost, restart, restartBody},
 		{http.MethodPost, restart + "/" + restartID + "/cancel", nil},
+		{http.MethodGet, "/api/runtimes/trials", nil},
+		{http.MethodPost, "/api/runtimes/" + runtimeA + "/trial", nil},
 	} {
 		if rec := call(tokenA, wsA, route.method, route.path, route.body); rec.Code != http.StatusForbidden {
 			t.Errorf("same-workspace task token %s %s: status %d, want 403: %s", route.method, route.path, rec.Code, rec.Body)

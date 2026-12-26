@@ -32,3 +32,15 @@ export {
   memberNeedsMikaSetup,
   workspaceNeedsMika,
 } from "./mika";
+export {
+  SETUP_STEPS,
+  guidedProjectOptions,
+  hasIntroducedThemselves,
+  passedRuntimeIds,
+  resumeStep,
+  runtimeTrialsOptions,
+  setupKeys,
+  trialProblem,
+  type SetupStep,
+  type TrialProblem,
+} from "./setup";

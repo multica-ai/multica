@@ -56,6 +56,12 @@ type createMikaAgentRequest struct {
 	// (workspace, member, Mika), so sending a different title later reuses the
 	// existing session rather than opening a second one.
 	SessionTitle string `json:"session_title"`
+	// Name is what the member calls their first teammate. Empty means the
+	// product default. It only applies when this call creates her.
+	Name string `json:"name"`
+	// SkipSession leaves out the onboarding conversation. Onboarding that ends
+	// in a guided project talks there instead (MUL-11767).
+	SkipSession bool `json:"skip_session"`
 }
 
 // mikaAgentResponse is the agent plus the caller's onboarding conversation.
@@ -100,7 +106,7 @@ func (h *Handler) CreateMikaAgent(w http.ResponseWriter, r *http.Request) {
 	// get-or-create opens its own, and running it while the workspace
 	// provisioning lock is still held would queue every member's session
 	// behind a lock that has nothing to do with sessions.
-	h.writeMikaAgentResponse(w, r, agent, workspaceID, userID, req.SessionTitle, created)
+	h.writeMikaAgentResponse(w, r, agent, workspaceID, userID, req, created)
 }
 
 // resolveMikaAgent returns the workspace's Mika — the existing one if there is
@@ -199,7 +205,7 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 
 	created, err := qtx.CreateSystemUserAgent(r.Context(), db.CreateSystemUserAgentParams{
 		WorkspaceID:        wsUUID,
-		Name:               service.MikaDefaultName,
+		Name:               teammateName(sanitizeNullBytes(req.Name)),
 		Description:        description,
 		AvatarUrl:          pgtype.Text{String: mikaAgentAvatarURL, Valid: true},
 		RuntimeMode:        runtime.RuntimeMode,
@@ -211,6 +217,10 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		OwnerID:            parseUUID(userID),
 		SystemKey:          pgtype.Text{String: service.MikaSystemKey, Valid: true},
 	})
+	if isAgentNameConflict(err) {
+		writeErrorCode(w, http.StatusConflict, "agent_name_taken", "an agent with this name already exists in this workspace")
+		return db.Agent{}, false, false
+	}
 	if err != nil {
 		slog.Warn("create mika agent failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to create the workspace agent")
@@ -247,7 +257,7 @@ func refuseArchivedMika(w http.ResponseWriter, existing db.Agent) (db.Agent, boo
 	return existing, false, true
 }
 
-func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request, agent db.Agent, workspaceID, userID, sessionTitle string, created bool) {
+func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request, agent db.Agent, workspaceID, userID string, req createMikaAgentRequest, created bool) {
 	resp := h.agentToResponse(agent)
 	if err := h.enrichAgentResponseWithTargets(r.Context(), &resp, agent.ID); err != nil {
 		slog.Warn("mika agent: load invocation targets failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
@@ -268,7 +278,16 @@ func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request,
 		h.publish(protocol.EventAgentCreated, workspaceID, actorType, actorID, map[string]any{"agent": broadcastAgentResponse(resp)})
 	}
 
-	session, err := h.getOrCreateMikaSession(r.Context(), agent, workspaceID, userID, sessionTitle)
+	out := mikaAgentResponse{AgentResponse: resp}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	if req.SkipSession {
+		writeJSON(w, status, out)
+		return
+	}
+	session, err := h.getOrCreateMikaSession(r.Context(), agent, workspaceID, userID, req.SessionTitle)
 	if err != nil {
 		// Reporting success with the session omitted was worse than failing:
 		// the caller cannot tell a partial bootstrap from a complete one, and
@@ -280,13 +299,8 @@ func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	sessionResp := chatSessionToResponse(session)
-	out := mikaAgentResponse{AgentResponse: resp, OnboardingSession: &sessionResp}
-
-	if created {
-		writeJSON(w, http.StatusCreated, out)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
+	out.OnboardingSession = &sessionResp
+	writeJSON(w, status, out)
 }
 
 // getOrCreateMikaSession returns the caller's Mika conversation, creating it

@@ -61,5 +61,21 @@
     "full_description": "Contactez la personne qui vous a invité. Ce lien fonctionnera de nouveau une fois le forfait de l'espace de travail mis à niveau.",
     "retry": "Réessayer",
     "guest_limit_reached": "Cet espace de travail a atteint sa limite d'invités. Demandez à un administrateur de retirer un invité ou de révoquer une invitation d'invité en attente."
+  },
+  "v1": {
+    "title": "{{inviter}} vous invite dans un espace de travail",
+    "as_admin": "Rejoindre en tant qu’administrateur",
+    "as_member": "Rejoindre en tant que membre",
+    "as_guest": "Rejoindre en tant qu’invité",
+    "name": "Comment vos collègues vous appellent",
+    "own_workspace": "Créer mon propre espace",
+    "many_title_one": "Vous avez {{count}} invitation",
+    "many_title_other": "Vous avez {{count}} invitations",
+    "many_description": "Rejoignez-en un maintenant, les autres sont conservées",
+    "unusable_title": "Ce compte ne peut pas ouvrir l’invitation",
+    "unusable_description": "Elle a peut-être été envoyée à une autre adresse, a expiré ou a été retirée",
+    "signed_in_as": "Connecté en tant que",
+    "switch_account": "Utiliser un autre compte",
+    "ask_again": "Si c’est le bon compte, demandez à la personne qui vous a invité de la renvoyer."
   }
 }

@@ -503,6 +503,11 @@ const (
 	// of user-facing APIs and clients while kept in ListChatInputMessages so the
 	// runtime receives the immutable opening context cleanly.
 	ChatMessageKindProjectKickoff = "project_kickoff"
+	// ChatMessageKindProjectOpening is the product-written first reply of the
+	// guided project onboarding creates (MUL-11767). It is what marks a project
+	// chat, and through it the project, as the guided one. Clients render it as
+	// an ordinary reply; older ones degrade it to a plain message.
+	ChatMessageKindProjectOpening = "project_opening"
 	// ChatMessageKindProjectCheckin marks the server-authored input of a
 	// proactive Project check-in (or project chat_turn autopilot) turn. Its
 	// content is withheld on wire so internal prompts are never exposed, while

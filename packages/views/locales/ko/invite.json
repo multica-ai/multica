@@ -61,5 +61,20 @@
     "full_description": "초대한 사람에게 문의하세요. 워크스페이스가 업그레이드되면 이 링크를 다시 사용할 수 있습니다.",
     "retry": "다시 시도",
     "guest_limit_reached": "이 워크스페이스의 게스트 한도에 도달했습니다. 관리자에게 게스트 제거나 대기 중인 게스트 초대 취소를 요청하세요."
+  },
+  "v1": {
+    "title": "{{inviter}}님이 워크스페이스에 초대했습니다",
+    "as_admin": "관리자로 참여",
+    "as_member": "멤버로 참여",
+    "as_guest": "게스트로 참여",
+    "name": "동료가 부를 이름",
+    "own_workspace": "내 워크스페이스 만들기",
+    "many_title_other": "초대 {{count}}개를 받았습니다",
+    "many_description": "먼저 하나에 참여하세요. 나머지는 그대로 남습니다",
+    "unusable_title": "이 계정으로는 초대를 열 수 없습니다",
+    "unusable_description": "다른 이메일로 보냈거나, 만료되었거나, 취소되었을 수 있습니다",
+    "signed_in_as": "현재 로그인",
+    "switch_account": "다른 계정으로 로그인",
+    "ask_again": "계정이 맞다면 초대한 사람에게 다시 보내 달라고 요청하세요."
   }
 }

@@ -416,7 +416,7 @@
     "lead_picker_placeholder": "Lead Agent を選択...",
     "lead_swap_hint": "Lead Agent を切り替え（現在の会話は保持されます）",
     "lead_chooser_title": "あなたの Lead Agent を選択",
-    "lead_chooser_hint": "あなたのチャットにのみ影響します。いつでも切り替えられます。",
+    "lead_chooser_hint": "このプロジェクトを一緒に進めます。チャットはあなたにだけ見え、タスクと概要は全員で共有します",
     "lead_chooser_no_agents": "ここで使えるエージェントがまだありません。作成するか、所有者にアクセスを依頼してください。",
     "lead_chooser_none_in_project": "使えるエージェントの所有者が、このプロジェクトのメンバーではありません。新しく作成するか、所有者をプロジェクトに追加してください。",
     "lead_chooser_placeholder": "Lead Agent を選択して開始",
@@ -442,6 +442,9 @@
     "compact_context_already": "コンテキストはすでに整理されています。",
     "compact_context_busy": "現在の返信が完了してから整理してください。",
     "compact_context_failed": "コンテキストの整理に失敗しました。もう一度お試しください。",
-    "close_panel": "閉じる"
+    "close_panel": "閉じる",
+    "lead_connect_title": "接続すると、このプロジェクトについて Lead Agent と話せます",
+    "lead_connect_description": "このワークスペースには、あなたが使えるエージェントがまだありません。お使いのコンピュータの AI ツールで作成できます。チャットはあなたにだけ見えます",
+    "lead_connect_optional": "接続しなくても概要、タスク、リソースは見られます"
   }
 }

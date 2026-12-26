@@ -416,7 +416,7 @@
     "lead_picker_placeholder": "Lead Agent 선택...",
     "lead_swap_hint": "Lead Agent 전환 (현재 대화 유지)",
     "lead_chooser_title": "내 Lead Agent 선택",
-    "lead_chooser_hint": "내 채팅에만 적용됩니다. 언제든지 바꿀 수 있습니다.",
+    "lead_chooser_hint": "이 프로젝트를 함께 진행합니다. 채팅은 나만 볼 수 있고 태스크와 개요는 모두와 공유됩니다",
     "lead_chooser_no_agents": "아직 여기서 사용할 수 있는 에이전트가 없습니다. 새로 만들거나 소유자에게 접근 권한을 요청하세요.",
     "lead_chooser_none_in_project": "사용할 수 있는 에이전트의 소유자가 이 프로젝트의 멤버가 아닙니다. 새로 만들거나 소유자를 프로젝트에 추가하세요.",
     "lead_chooser_placeholder": "Lead Agent를 선택해 시작하세요",
@@ -442,6 +442,9 @@
     "compact_context_already": "컨텍스트가 이미 최신 상태입니다.",
     "compact_context_busy": "현재 답장이 끝난 뒤 컨텍스트를 정리해 주세요.",
     "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요.",
-    "close_panel": "닫기"
+    "close_panel": "닫기",
+    "lead_connect_title": "연결하면 이 프로젝트에 대해 Lead Agent와 대화할 수 있습니다",
+    "lead_connect_description": "이 워크스페이스에는 아직 사용할 수 있는 에이전트가 없습니다. 내 컴퓨터의 AI 도구로 하나 만드세요. 채팅은 나만 볼 수 있습니다",
+    "lead_connect_optional": "연결하지 않아도 개요, 태스크, 리소스를 볼 수 있습니다"
   }
 }

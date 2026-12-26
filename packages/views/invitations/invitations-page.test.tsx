@@ -15,10 +15,11 @@ const {
   declineInvitation,
   getInvitation,
   markOnboardingComplete,
+  updateMe,
   listMyInvitations,
   listWorkspaces,
 } = vi.hoisted(() => {
-  const auth = { user: null as { onboarded_at: string | null } | null };
+  const auth = { user: null as { onboarded_at: string | null; name?: string; email?: string; feature_flags?: Record<string, boolean> } | null };
   return {
     auth,
     navigate: vi.fn(),
@@ -31,6 +32,7 @@ const {
     declineInvitation: vi.fn(),
     getInvitation: vi.fn(),
     markOnboardingComplete: vi.fn(),
+    updateMe: vi.fn(),
     listMyInvitations: vi.fn(),
     listWorkspaces: vi.fn(),
   };
@@ -72,6 +74,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
     declineInvitation,
     getInvitation,
     markOnboardingComplete,
+    updateMe,
     listMyInvitations,
     listWorkspaces,
   },
@@ -80,11 +83,12 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
+import enOnboarding from "../locales/en/onboarding.json";
 import enInvite from "../locales/en/invite.json";
 import zhInvite from "../locales/zh-Hans/invite.json";
 import { InvitationsPage, type InvitationsPageProps } from "./invitations-page";
 
-const TEST_RESOURCES = { en: { common: enCommon, invite: enInvite }, "zh-Hans": { invite: zhInvite } };
+const TEST_RESOURCES = { en: { common: enCommon, invite: enInvite, onboarding: enOnboarding }, "zh-Hans": { invite: zhInvite } };
 
 function renderPage(props: InvitationsPageProps = {}, locale: "en" | "zh-Hans" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -397,5 +401,114 @@ describe("InvitationsPage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /continue to setup/i }));
     expect(navigate).toHaveBeenCalledWith("/onboarding");
+  });
+});
+
+describe("InvitationsPage in Multica 1.0", () => {
+  const V1 = { feature_flags: { multica_v1: true } };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    auth.user = { onboarded_at: null, name: "lin", email: "lin@example.com", ...V1 };
+    acceptInvitation.mockResolvedValue({});
+    declineInvitation.mockResolvedValue(undefined);
+    markOnboardingComplete.mockResolvedValue(ONBOARDED);
+    updateMe.mockImplementation(async ({ name }: { name: string }) => ({ ...auth.user, name }));
+    listWorkspaces.mockResolvedValue([{ ...mkWs("ws-1", "acme"), ...V1 }]);
+  });
+
+  it("asks for the name in the card, saves it before joining, and opens the project list", async () => {
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", V1)]);
+    renderPage();
+    const name = await screen.findByRole("textbox");
+    expect(name).toHaveValue("lin");
+    fireEvent.change(name, { target: { value: " " } });
+    expect(screen.getByRole("button", { name: /Join/ })).toBeDisabled();
+    fireEvent.change(name, { target: { value: "Lin Xia" } });
+    fireEvent.click(screen.getByRole("button", { name: /Join/ }));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/projects"));
+    expect(updateMe).toHaveBeenCalledWith({ name: "Lin Xia" });
+    expect(updateMe.mock.invocationCallOrder[0]!).toBeLessThan(acceptInvitation.mock.invocationCallOrder[0]!);
+  });
+
+  it("does not join when the name could not be saved", async () => {
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", V1)]);
+    updateMe.mockRejectedValue(new Error("offline"));
+    renderPage();
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Lin" } });
+    fireEvent.click(screen.getByRole("button", { name: /Join/ }));
+    await screen.findByRole("alert");
+    expect(acceptInvitation).not.toHaveBeenCalled();
+  });
+
+  it("does not ask an onboarded person again, and lets them decline", async () => {
+    auth.user = { ...ONBOARDED, name: "Lin", ...V1 };
+    listMyInvitations.mockResolvedValue([mkInvite("inv-1", "ws-1", "Acme", V1)]);
+    renderPage();
+    await screen.findByText("Acme");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(declineInvitation).toHaveBeenCalledWith("inv-1"));
+  });
+
+  it("joins one of several and keeps the rest", async () => {
+    listMyInvitations.mockResolvedValue([
+      mkInvite("inv-1", "ws-1", "Acme", V1),
+      mkInvite("inv-2", "ws-2", "Beta", V1),
+    ]);
+    renderPage();
+    await screen.findByText("You have 2 invitations");
+    fireEvent.click(within(row("Acme")).getByRole("button", { name: "Join" }));
+    await waitFor(() => expect(acceptInvitation).toHaveBeenCalledWith("inv-1"));
+    expect(acceptInvitation).toHaveBeenCalledTimes(1);
+    expect(declineInvitation).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last invitation visible after it leaves the pending list", async () => {
+    listMyInvitations.mockResolvedValueOnce([mkInvite("inv-1", "ws-1", "Acme", V1)]).mockResolvedValue([]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Join/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/projects"));
+    await waitFor(() => expect(listMyInvitations).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Acme")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.queryByText(/open the invitation/)).toBeNull();
+  });
+
+  it("keeps the card as it was while the joined workspace opens", async () => {
+    const both = [mkInvite("inv-1", "ws-1", "Acme", V1), mkInvite("inv-2", "ws-2", "Beta", V1)];
+    listMyInvitations.mockResolvedValueOnce(both).mockResolvedValue([both[1]]);
+    renderPage();
+    fireEvent.click(within(await screen.findByText("Acme").then(() => row("Acme"))).getByRole("button", { name: "Join" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/acme/projects"));
+    await waitFor(() => expect(listMyInvitations).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByText("You have 2 invitations")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    for (const button of screen.getAllByRole("button", { name: "Join" })) expect(button).toBeDisabled();
+  });
+
+  it("offers to switch accounts for a forbidden link without exposing the invitee", async () => {
+    listMyInvitations.mockResolvedValue([]);
+    getInvitation.mockRejectedValue(new ApiError("invited@example.com", 403, "Forbidden"));
+    renderPage({ invitationId: "inv-x" });
+
+    expect(await screen.findByText(/Sign in with the invited account/)).toBeInTheDocument();
+    expect(screen.getByText("lin@example.com")).toBeInTheDocument();
+    expect(screen.queryByText(/invited@example.com/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Use another account/ }));
+    expect(logout).toHaveBeenCalled();
+  });
+
+  it("says who is signed in when the link cannot be used", async () => {
+    listMyInvitations.mockResolvedValue([]);
+    getInvitation.mockRejectedValue(new ApiError("not found", 404, "Not Found"));
+    renderPage({ invitationId: "inv-x" });
+    await screen.findByText("This account can\u2019t open the invitation");
+    expect(screen.getByText("lin@example.com")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Use another account/ }));
+    expect(logout).toHaveBeenCalled();
   });
 });

@@ -61,5 +61,21 @@
     "full_description": "Habla con quien te invitó. Este enlace volverá a funcionar cuando el espacio de trabajo mejore su plan.",
     "retry": "Volver a intentarlo",
     "guest_limit_reached": "Este espacio de trabajo alcanzó su límite de invitados. Pide a un administrador que elimine a un invitado o revoque una invitación de invitado pendiente."
+  },
+  "v1": {
+    "title": "{{inviter}} te invita a un espacio de trabajo",
+    "as_admin": "Unirte como administrador",
+    "as_member": "Unirte como miembro",
+    "as_guest": "Unirte como invitado",
+    "name": "Cómo te llaman tus compañeros",
+    "own_workspace": "Crear mi propio espacio",
+    "many_title_one": "Tienes {{count}} invitación",
+    "many_title_other": "Tienes {{count}} invitaciones",
+    "many_description": "Únete a uno ahora; las demás se conservan",
+    "unusable_title": "Esta cuenta no puede abrir la invitación",
+    "unusable_description": "Puede que se enviara a otro correo, que haya caducado o que se haya retirado",
+    "signed_in_as": "Sesión iniciada como",
+    "switch_account": "Usar otra cuenta",
+    "ask_again": "Si la cuenta es correcta, pide a quien te invitó que la envíe de nuevo."
   }
 }

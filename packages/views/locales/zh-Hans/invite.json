@@ -61,5 +61,20 @@
     "full_description": "请联系邀请你的人。工作区升级后，这个链接会恢复可用。",
     "retry": "重试",
     "guest_limit_reached": "该工作区的访客数量已达上限，请联系管理员移除访客，或撤回待接受的访客邀请。"
+  },
+  "v1": {
+    "title": "{{inviter}}邀请你加入工作区",
+    "as_admin": "以管理员身份加入",
+    "as_member": "以成员身份加入",
+    "as_guest": "以访客身份加入",
+    "name": "同事怎么称呼你",
+    "own_workspace": "新建自己的工作区",
+    "many_title_other": "你收到 {{count}} 个邀请",
+    "many_description": "先加入一个，其余的会保留",
+    "unusable_title": "这个账号打不开邀请",
+    "unusable_description": "邀请可能发给了另一个邮箱，也可能已过期或被撤回",
+    "signed_in_as": "当前登录",
+    "switch_account": "换个账号登录",
+    "ask_again": "账号没错的话，请邀请你的人重新发一次"
   }
 }

@@ -106,6 +106,15 @@ export interface RuntimeDevice {
 
 export type AgentRuntime = RuntimeDevice;
 
+/** The caller's latest check that a runtime's agent really answers. */
+export interface RuntimeTrial {
+  runtime_id: string;
+  task_id: string;
+  status: "running" | "passed" | "failed";
+  /** Why it failed, as a task failure reason; for choosing copy only. */
+  reason?: string;
+}
+
 // Custom runtime profiles (MUL-3284)
 //
 // A RuntimeProfile is a workspace-level *definition* of a custom runtime

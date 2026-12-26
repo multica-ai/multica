@@ -423,7 +423,7 @@
     "lead_picker_placeholder": "Elegir un Lead Agent...",
     "lead_swap_hint": "Cambiar Lead Agent (mantiene la conversación actual)",
     "lead_chooser_title": "Elige tu Lead Agent",
-    "lead_chooser_hint": "Solo afecta a tu propio chat. Puedes cambiarlo cuando quieras.",
+    "lead_chooser_hint": "Te ayuda a avanzar en este proyecto. Solo tú ves el chat; las tareas y el resumen se comparten con todos",
     "lead_chooser_no_agents": "Aún no tienes un agente que puedas usar aquí. Crea uno o pide acceso a su propietario.",
     "lead_chooser_none_in_project": "Los agentes que puedes usar son de personas que no son miembros de este proyecto. Crea el tuyo o pide que añadan al propietario de un agente al proyecto.",
     "lead_chooser_placeholder": "Elige un Lead Agent para empezar",
@@ -451,6 +451,9 @@
     "compact_context_already": "El contexto ya está al día.",
     "compact_context_busy": "Espera a que termine la respuesta actual antes de organizar el contexto.",
     "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo.",
-    "close_panel": "Cerrar"
+    "close_panel": "Cerrar",
+    "lead_connect_title": "Conecta una herramienta para hablar de este proyecto con un Lead Agent",
+    "lead_connect_description": "Este espacio aún no tiene un agente que puedas usar. Crea uno con la herramienta de IA de tu ordenador. Solo tú ves el chat",
+    "lead_connect_optional": "Sin conectar nada puedes ver el resumen, las tareas y los recursos"
   }
 }

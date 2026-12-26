@@ -232,5 +232,129 @@
     "name": "Mika",
     "role": "Chef de cabinet",
     "blurb": "Dites à Mika ce que vous voulez faire. Cela devient une tâche, avec le bon agent dessus."
+  },
+  "setup": {
+    "close": "Fermer",
+    "save_failed": "Rien n’a été enregistré. Réessayez.",
+    "workspace": {
+      "title": "Nouvel espace de travail",
+      "description": "L’endroit où vous, vos collègues et vos agents travaillez ensemble",
+      "name": "Nom de l’espace de travail",
+      "default_name": "Espace de {{name}}"
+    },
+    "you": {
+      "title": "Comment vous appeler ?",
+      "description": "C’est le nom qu’utiliseront vos collègues et vos agents",
+      "name": "Nom",
+      "role": "Que faites-vous ?",
+      "optional": "Facultatif",
+      "roles": {
+        "engineer": "Développement",
+        "product": "Produit",
+        "designer": "Design",
+        "marketing": "Marketing",
+        "writer": "Rédaction",
+        "research": "Recherche",
+        "ops": "Opérations",
+        "founder": "Création d’entreprise",
+        "other": "Autre"
+      }
+    },
+    "tool": {
+      "title": "Connectez votre outil d’IA",
+      "description": "Votre coéquipier travaille avec vos outils et votre abonnement : il faut en connecter un pour continuer",
+      "welcome_back": "Bon retour, {{name}}",
+      "welcome_back_description": "Reprenez en connectant votre outil d’IA. Tout ce que vous avez saisi est conservé",
+      "looking": "Recherche d’outils d’IA…",
+      "installed_on": "Installé sur {{computer}}",
+      "installed": "Installé",
+      "installed_here": "Installé sur cet ordinateur",
+      "not_installed": "Pas encore installé",
+      "testing": "Demande d’une courte réponse pour vérifier qu’il fonctionne",
+      "testing_hint": "L’étape suivante s’ouvre dès qu’il répond",
+      "trial_hint": "Un seul essai sur votre abonnement, pour une réponse d’une ligne",
+      "selected": "Sélectionné",
+      "use": "Utiliser",
+      "install": "Installer",
+      "connect": "Connecter {{tool}}"
+    },
+    "install": {
+      "title": "Installez d’abord un outil d’IA",
+      "plan": "Utilise votre abonnement {{plan}}",
+      "step_install": "Ouvrez un terminal, collez ceci et exécutez-le",
+      "step_sign_in": "Exécutez ensuite ceci et connectez-vous",
+      "waiting": "La suite s’ouvre dès l’installation terminée"
+    },
+    "computer": {
+      "title": "Connectez votre ordinateur",
+      "description": "Votre coéquipier travaille avec les outils d’IA de votre ordinateur : il faut le connecter pour continuer",
+      "desktop": "Continuer dans l’application de bureau",
+      "desktop_detail": "Connectez-vous avec le même compte pour reprendre à cette étape",
+      "download": "Télécharger",
+      "terminal": "Connecter depuis un terminal",
+      "terminal_detail": "Pour les serveurs et machines de développement distantes",
+      "show_steps": "Voir les étapes",
+      "have_desktop": "Vous avez déjà l’application de bureau ?",
+      "open_desktop": "Ouvrez-la",
+      "waiting": "En attente de votre ordinateur"
+    },
+    "phone": {
+      "title": "Il vous faut maintenant un ordinateur",
+      "description": "Votre coéquipier travaille avec les outils d’IA de votre ordinateur. Connectez-vous-y avec le même compte pour reprendre à cette étape. Tout ce que vous avez saisi est conservé.",
+      "copy": "Copier l’adresse à ouvrir sur l’ordinateur",
+      "copied": "Adresse copiée"
+    },
+    "problem": {
+      "title": "Pas encore connecté",
+      "description": "Vous reprendrez ici une fois la connexion établie. Vos réponses sont enregistrées",
+      "sign_in_title": "{{tool}} n’est pas connecté à votre compte",
+      "sign_in_description": "L’outil a été trouvé, mais il a demandé une connexion lors de l’essai",
+      "sign_in_run": "Exécutez ceci dans un terminal, connectez-vous, puis réessayez",
+      "sign_in_run_unknown": "Ouvrez {{tool}} sur cet ordinateur, connectez-vous, puis réessayez",
+      "or_switch": "Ou utilisez-en un autre",
+      "computer_ok": "Cet ordinateur est connecté à Multica",
+      "computer_off": "L’ordinateur n’est pas connecté",
+      "offline": "Il est hors ligne. Vérifiez qu’il est allumé et que Multica y fonctionne, puis réessayez",
+      "start_failed": "L’essai n’a pas pu démarrer. Réessayez",
+      "tool_found": "{{tool}} trouvé",
+      "no_answer": "{{tool}} n’a pas répondu",
+      "quota": "Sa limite d’utilisation est atteinte. Attendez son renouvellement ou utilisez un autre outil",
+      "network": "Il n’arrive pas à joindre son service de modèles. Vérifiez votre réseau ou proxy, puis réessayez",
+      "outdated": "Cette version est trop ancienne. Mettez {{tool}} à jour, puis réessayez",
+      "missing": "Il ne démarre plus. Réinstallez {{tool}}, puis réessayez",
+      "unknown": "Ouvrez {{tool}} vous-même, vérifiez qu’il répond, puis réessayez",
+      "other_ways": "Vous pouvez aussi procéder autrement",
+      "other_tool": "Utiliser un autre outil",
+      "other_computer": "Utiliser un autre ordinateur",
+      "help": "Obtenir de l’aide",
+      "retry": "Réessayer"
+    },
+    "teammate": {
+      "title": "Créez votre premier coéquipier",
+      "description": "Il vous accompagnera jusqu’au bout de votre premier projet",
+      "tool": "Travaille avec",
+      "create": "Créer {{name}}",
+      "name_taken": "{{name}} est déjà pris dans cet espace de travail. Choisissez un autre nom",
+      "own_name": "Assistant de {{name}}",
+      "own_title": "Créez votre Lead Agent",
+      "own_description": "Il travaille avec {{tool}} sur votre ordinateur, et vous seul pouvez l’utiliser",
+      "own_create": "Créer et commencer"
+    },
+    "apps": {
+      "title": "Montrez à {{name}} ce qui vous occupe",
+      "description": "Une fois ces applications connectées, il peut vous faire des suggestions. Il ne fait que lire, et vous demande avant de modifier ou d’envoyer quoi que ce soit",
+      "github": "Trouver ce qui mérite d’être amélioré dans votre code",
+      "calendar": "Savoir quelles réunions vous avez aujourd’hui",
+      "mail": "Trouver les e-mails qui attendent votre réponse",
+      "notes": "Repérer les questions ouvertes dans vos notes",
+      "calendar_name": "Google Agenda",
+      "connected": "Connecté",
+      "connect": "Connecter",
+      "start": "Démarrer le premier projet",
+      "hint": "Vous pouvez commencer sans rien connecter, puis connecter ou déconnecter plus tard dans les paramètres",
+      "unavailable": "Impossible de connecter des applications pour l’instant. Commencez sans elles, puis connectez-les plus tard dans les paramètres.",
+      "start_failed": "Le projet n’a pas pu démarrer. Réessayez",
+      "connect_failed": "La page de connexion de l’application n’a pas pu s’ouvrir. Réessayez"
+    }
   }
 }

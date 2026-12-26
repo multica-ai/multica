@@ -61,5 +61,21 @@
     "full_description": "Contact the person who invited you. This link works again once the workspace upgrades.",
     "retry": "Try again",
     "guest_limit_reached": "This workspace has reached its guest limit. Ask an admin to remove a guest or revoke a pending guest invitation."
+  },
+  "v1": {
+    "title": "{{inviter}} invites you to a workspace",
+    "as_admin": "Join as an admin",
+    "as_member": "Join as a member",
+    "as_guest": "Join as a guest",
+    "name": "What teammates should call you",
+    "own_workspace": "Create my own workspace",
+    "many_title_one": "You have {{count}} invitation",
+    "many_title_other": "You have {{count}} invitations",
+    "many_description": "Join one now; the others will be kept",
+    "unusable_title": "This account can’t open the invitation",
+    "unusable_description": "It may have been sent to another email address, or it may have expired or been withdrawn",
+    "signed_in_as": "Signed in as",
+    "switch_account": "Use another account",
+    "ask_again": "If this is the right account, ask the person who invited you to send it again."
   }
 }

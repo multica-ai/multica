@@ -5730,6 +5730,61 @@ func (q *Queries) GetLatestTaskRolloutMissing(ctx context.Context, arg GetLatest
 	return session_rollout_missing, err
 }
 
+const getRuntimeTrialAgent = `-- name: GetRuntimeTrialAgent :one
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
+WHERE workspace_id = $1 AND owner_id = $2 AND runtime_id = $3
+  AND kind = 'system' AND system_key = 'runtime_trial'
+`
+
+type GetRuntimeTrialAgentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+}
+
+// The hidden carrier of one person's connection checks on one runtime
+// (MUL-11767). agent_system_identity_unique makes the tuple unique.
+func (q *Queries) GetRuntimeTrialAgent(ctx context.Context, arg GetRuntimeTrialAgentParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, getRuntimeTrialAgent, arg.WorkspaceID, arg.OwnerID, arg.RuntimeID)
+	var i Agent
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.AvatarUrl,
+		&i.RuntimeMode,
+		&i.RuntimeConfig,
+		&i.Visibility,
+		&i.Status,
+		&i.MaxConcurrentTasks,
+		&i.OwnerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.RuntimeID,
+		&i.Instructions,
+		&i.ArchivedAt,
+		&i.ArchivedBy,
+		&i.CustomEnv,
+		&i.CustomArgs,
+		&i.McpConfig,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.ComposioToolkitAllowlist,
+		&i.PermissionMode,
+		&i.Kind,
+		&i.SystemKey,
+		&i.DisabledRuntimeSkills,
+		&i.ServiceTier,
+		&i.ConversationStarters,
+		&i.CustomEnvSealed,
+		&i.CustomArgsSealed,
+		&i.McpConfigSealed,
+		&i.ToolDetailsVisibility,
+	)
+	return i, err
+}
+
 const getWorkerFailuresInRecoveryChain = `-- name: GetWorkerFailuresInRecoveryChain :one
 WITH RECURSIVE chain AS (
     SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, 1 AS depth
@@ -8029,6 +8084,72 @@ func (q *Queries) ListQueuedTasksForSessionByAgent(ctx context.Context, arg List
 			&i.TranscriptPurgedBy,
 			&i.FirstDispatchedAt,
 			&i.MessageKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimeTrials = `-- name: ListRuntimeTrials :many
+SELECT a.runtime_id, t.id AS task_id, t.status, t.failure_reason, t.created_at,
+       (t.created_at < now() - make_interval(secs => $3::float8))::boolean AS overdue,
+       -- A turn that ends without text still completes, with a no_response row.
+       EXISTS (
+           SELECT 1 FROM chat_message m
+           WHERE m.task_id = t.id AND m.role = 'assistant'
+             AND m.message_kind = 'message' AND m.content ~ '\S'
+       ) AS replied
+FROM agent a
+JOIN LATERAL (
+    SELECT q.id, q.status, q.failure_reason, q.created_at
+    FROM agent_task_queue q
+    WHERE q.agent_id = a.id
+    ORDER BY q.created_at DESC, q.id DESC
+    LIMIT 1
+) t ON true
+WHERE a.workspace_id = $1 AND a.owner_id = $2
+  AND a.kind = 'system' AND a.system_key = 'runtime_trial'
+`
+
+type ListRuntimeTrialsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	TimeoutSecs float64     `json:"timeout_secs"`
+}
+
+type ListRuntimeTrialsRow struct {
+	RuntimeID     pgtype.UUID        `json:"runtime_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	Status        string             `json:"status"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Overdue       bool               `json:"overdue"`
+	Replied       bool               `json:"replied"`
+}
+
+// The latest connection check this person ran on each runtime of the workspace.
+func (q *Queries) ListRuntimeTrials(ctx context.Context, arg ListRuntimeTrialsParams) ([]ListRuntimeTrialsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeTrials, arg.WorkspaceID, arg.OwnerID, arg.TimeoutSecs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeTrialsRow{}
+	for rows.Next() {
+		var i ListRuntimeTrialsRow
+		if err := rows.Scan(
+			&i.RuntimeID,
+			&i.TaskID,
+			&i.Status,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.Overdue,
+			&i.Replied,
 		); err != nil {
 			return nil, err
 		}

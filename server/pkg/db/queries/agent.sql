@@ -3831,6 +3831,34 @@ WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
 RETURNING *;
 
+-- name: GetRuntimeTrialAgent :one
+-- The hidden carrier of one person's connection checks on one runtime
+-- (MUL-11767). agent_system_identity_unique makes the tuple unique.
+SELECT * FROM agent
+WHERE workspace_id = $1 AND owner_id = $2 AND runtime_id = $3
+  AND kind = 'system' AND system_key = 'runtime_trial';
+
+-- name: ListRuntimeTrials :many
+-- The latest connection check this person ran on each runtime of the workspace.
+SELECT a.runtime_id, t.id AS task_id, t.status, t.failure_reason, t.created_at,
+       (t.created_at < now() - make_interval(secs => sqlc.arg(timeout_secs)::float8))::boolean AS overdue,
+       -- A turn that ends without text still completes, with a no_response row.
+       EXISTS (
+           SELECT 1 FROM chat_message m
+           WHERE m.task_id = t.id AND m.role = 'assistant'
+             AND m.message_kind = 'message' AND m.content ~ '\S'
+       ) AS replied
+FROM agent a
+JOIN LATERAL (
+    SELECT q.id, q.status, q.failure_reason, q.created_at
+    FROM agent_task_queue q
+    WHERE q.agent_id = a.id
+    ORDER BY q.created_at DESC, q.id DESC
+    LIMIT 1
+) t ON true
+WHERE a.workspace_id = $1 AND a.owner_id = $2
+  AND a.kind = 'system' AND a.system_key = 'runtime_trial';
+
 -- name: SyncQueuedIssueTaskPriority :execrows
 -- Issue runs take their priority from the issue when they are enqueued; a
 -- later priority edit moves the runs still waiting with it. The value is read

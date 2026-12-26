@@ -232,5 +232,129 @@
     "name": "Mika",
     "role": "Chief of Staff",
     "blurb": "Tell Mika what you want done. It becomes an issue, with the right agent on it."
+  },
+  "setup": {
+    "close": "Close",
+    "save_failed": "That wasn’t saved. Try again.",
+    "workspace": {
+      "title": "New workspace",
+      "description": "Where you, your teammates and your agents get work done",
+      "name": "Workspace name",
+      "default_name": "{{name}}’s workspace"
+    },
+    "you": {
+      "title": "What should we call you?",
+      "description": "This is the name teammates and agents will use",
+      "name": "Name",
+      "role": "What do you do?",
+      "optional": "Optional",
+      "roles": {
+        "engineer": "Engineering",
+        "product": "Product",
+        "designer": "Design",
+        "marketing": "Marketing",
+        "writer": "Writing",
+        "research": "Research",
+        "ops": "Operations",
+        "founder": "Founder",
+        "other": "Other"
+      }
+    },
+    "tool": {
+      "title": "Connect your AI tool",
+      "description": "Your teammate works with the tools and subscription you already have, so one has to be connected to continue",
+      "welcome_back": "Welcome back, {{name}}",
+      "welcome_back_description": "Connect your AI tool to pick up where you left off. Everything you filled in is still here",
+      "looking": "Looking for AI tools...",
+      "installed_on": "Installed on {{computer}}",
+      "installed": "Installed",
+      "installed_here": "Installed on this computer",
+      "not_installed": "Not installed yet",
+      "testing": "Asking it for a short reply, to be sure it works",
+      "testing_hint": "The next step opens by itself once it answers",
+      "trial_hint": "We’ll run it once on your subscription and ask for a one-line reply",
+      "selected": "Selected",
+      "use": "Use this",
+      "install": "Install",
+      "connect": "Connect {{tool}}"
+    },
+    "install": {
+      "title": "Install an AI tool first",
+      "plan": "Uses your {{plan}} subscription",
+      "step_install": "Open a terminal, paste this and run it",
+      "step_sign_in": "Then run this and sign in when it asks",
+      "waiting": "Continues by itself once installed"
+    },
+    "computer": {
+      "title": "Connect your computer",
+      "description": "Your teammate works with the AI tools on your computer, so it has to be connected to continue",
+      "desktop": "Continue in the desktop app",
+      "desktop_detail": "Sign in with the same account and carry on from this step",
+      "download": "Download",
+      "terminal": "Connect from a terminal",
+      "terminal_detail": "For servers and remote development machines",
+      "show_steps": "See steps",
+      "have_desktop": "Already have the desktop app?",
+      "open_desktop": "Open it",
+      "waiting": "Waiting for your computer"
+    },
+    "phone": {
+      "title": "You’ll need a computer for this",
+      "description": "Your teammate works with the AI tools on your computer. Sign in there with the same account to carry on from this step. Everything you filled in is still here.",
+      "copy": "Copy the address to open on your computer",
+      "copied": "Address copied"
+    },
+    "problem": {
+      "title": "Not connected yet",
+      "description": "You’ll continue from here once it’s connected. Everything you filled in is saved",
+      "sign_in_title": "{{tool}} isn’t signed in",
+      "sign_in_description": "We found it, but it asked for a sign-in when we tried it",
+      "sign_in_run": "Run this in a terminal, sign in, then come back and try again",
+      "sign_in_run_unknown": "Open {{tool}} on that computer, sign in, then come back and try again",
+      "or_switch": "Or use another one",
+      "computer_ok": "This computer is connected to Multica",
+      "computer_off": "The computer is not connected",
+      "offline": "It went offline. Check that it’s awake and Multica is running there, then try again",
+      "start_failed": "The check couldn’t start. Try again",
+      "tool_found": "{{tool}} was found",
+      "no_answer": "{{tool}} didn’t answer",
+      "quota": "Its usage limit has been reached. Wait for it to reset, or use another tool",
+      "network": "It can’t reach its model service. Check your network or proxy, then try again",
+      "outdated": "This version is too old. Update {{tool}}, then try again",
+      "missing": "It could no longer be started. Install {{tool}} again, then try again",
+      "unknown": "Open {{tool}} yourself and check that it answers, then try again",
+      "other_ways": "You can also try another way",
+      "other_tool": "Use another tool",
+      "other_computer": "Use another computer",
+      "help": "Get help",
+      "retry": "Try again"
+    },
+    "teammate": {
+      "title": "Create your first teammate",
+      "description": "It will take you through your first project",
+      "tool": "Works with",
+      "create": "Create {{name}}",
+      "name_taken": "{{name}} is already taken in this workspace. Choose another name",
+      "own_name": "{{name}}’s assistant",
+      "own_title": "Create your Lead Agent",
+      "own_description": "It works with {{tool}} on your computer, and only you can use it",
+      "own_create": "Create and start"
+    },
+    "apps": {
+      "title": "Let {{name}} see what you’re working on",
+      "description": "With these connected it can suggest things for you to do. It only reads, and asks you before changing or sending anything",
+      "github": "Find improvements worth making in your code",
+      "calendar": "Know what meetings you have today",
+      "mail": "Find emails waiting for your reply",
+      "notes": "Spot open questions in your notes",
+      "calendar_name": "Google Calendar",
+      "connected": "Connected",
+      "connect": "Connect",
+      "start": "Start first project",
+      "hint": "You can start with none of these, and connect or disconnect them later in Settings",
+      "unavailable": "Apps can’t be connected right now. You can start without them and connect them later in Settings.",
+      "start_failed": "The project couldn’t be started. Try again",
+      "connect_failed": "The app couldn’t be opened for sign-in. Try again"
+    }
   }
 }

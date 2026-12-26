@@ -11,6 +11,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimFirstResultNotice = `-- name: ClaimFirstResultNotice :execrows
+INSERT INTO notification_preference (workspace_id, user_id, preferences)
+SELECT $1, $2, '{"first_result_shown":"yes"}'::jsonb
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+ON CONFLICT (workspace_id, user_id)
+DO UPDATE SET preferences = notification_preference.preferences || EXCLUDED.preferences, updated_at = now()
+WHERE NOT (notification_preference.preferences ? 'first_result_shown')
+`
+
+type ClaimFirstResultNoticeParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+// Only one foreground client can show this notice for a member and workspace.
+func (q *Queries) ClaimFirstResultNotice(ctx context.Context, arg ClaimFirstResultNoticeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimFirstResultNotice, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getNotificationPreference = `-- name: GetNotificationPreference :one
 SELECT id, workspace_id, user_id, preferences, updated_at FROM notification_preference
 WHERE workspace_id = $1 AND user_id = $2
@@ -126,7 +149,9 @@ INSERT INTO notification_preference (workspace_id, user_id, preferences)
 SELECT $1, $2, $3
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, user_id)
-DO UPDATE SET preferences = $3, updated_at = now()
+DO UPDATE SET preferences = EXCLUDED.preferences || CASE
+    WHEN notification_preference.preferences ? 'first_result_shown' THEN '{"first_result_shown":"yes"}'::jsonb
+    ELSE '{}'::jsonb END, updated_at = now()
 RETURNING id, workspace_id, user_id, preferences, updated_at
 `
 
@@ -137,6 +162,7 @@ type UpsertNotificationPreferenceParams struct {
 }
 
 // Takes the workspace write fence (see LockWorkspaceForDelete).
+// A legacy PUT replaces notification settings, not the first-result receipt.
 func (q *Queries) UpsertNotificationPreference(ctx context.Context, arg UpsertNotificationPreferenceParams) (NotificationPreference, error) {
 	row := q.db.QueryRow(ctx, upsertNotificationPreference, arg.WorkspaceID, arg.UserID, arg.Preferences)
 	var i NotificationPreference

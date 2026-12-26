@@ -118,6 +118,7 @@ import type {
   PluginSurfaceLaunch,
   ResourceLabelsResponse,
   RuntimeModelListRequest,
+  RuntimeTrial,
   SearchIssuesResponse,
   SearchProjectsResponse,
   ShareLink,
@@ -1263,7 +1264,7 @@ export const ChatMessageSchema = z.object({
   failure_reason: z.string().nullable().optional(),
   elapsed_ms: z.number().nullable().optional(),
   message_kind: z
-    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "wakeup", "project_notice", "project_kickoff", "project_checkin"])
+    .enum(["message", "no_response", "onboarding_kickoff", "onboarding_opening", "project_opening", "wakeup", "project_notice", "project_kickoff", "project_checkin"])
     .catch("message")
     .optional(),
   // Optional additive data degrades independently: a malformed suggestion
@@ -2150,6 +2151,14 @@ export const ProjectSchema = z.object({
   checkin_last_outcome: z.string().nullable().optional().catch(null),
   checkin_last_note: z.string().nullable().optional().catch(null),
   checkin_next_at: z.string().nullable().optional().catch(null),
+}).loose();
+
+export const GuidedProjectSchema = z.object({
+  project: ProjectSchema.nullable().default(null),
+}).loose();
+
+export const FirstResultClaimSchema = z.object({
+  show: z.boolean().catch(false),
 }).loose();
 
 export const ArchiveProjectResponseSchema = ProjectSchema.extend({
@@ -3062,6 +3071,7 @@ const ChatLastMessageSchema = z.object({
     "no_response",
     "onboarding_kickoff",
     "onboarding_opening",
+    "project_opening",
     "wakeup",
     "project_notice",
     "project_kickoff",
@@ -3142,6 +3152,7 @@ export const ChatQueuedTaskSchema: z.ZodType<ChatQueuedTask> = z.object({
     "no_response",
     "onboarding_kickoff",
     "onboarding_opening",
+    "project_opening",
     "wakeup",
     "project_notice",
     "project_kickoff",
@@ -3807,6 +3818,8 @@ export const UserSchema = z.object({
   star_prompt_shown_count: z.number().int().nonnegative().optional().catch(undefined),
   star_prompt_last_shown_at: z.string().nullable().optional().catch(undefined),
   star_prompt_starred_at: z.string().nullable().optional().catch(undefined),
+  // Absent or malformed means every switch is off.
+  feature_flags: z.record(z.string(), z.boolean()).optional().catch(undefined),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();
@@ -3824,6 +3837,19 @@ export const EMPTY_USER: User = {
   created_at: "",
   updated_at: "",
 };
+
+// Onboarding (MUL-11767). An unknown trial status reads as failed: the step
+// must never let a runtime through that has not answered.
+export const RuntimeTrialSchema: z.ZodType<RuntimeTrial> = z.object({
+  runtime_id: z.string(),
+  task_id: z.string().default(""),
+  status: z.enum(["running", "passed", "failed"]).catch("failed"),
+  reason: z.string().optional().catch(undefined),
+}).loose();
+
+export const RuntimeTrialListSchema = z.object({
+  trials: z.array(RuntimeTrialSchema).default([]),
+}).loose();
 
 // Account deletion (`/api/me/deletion/*`, MUL-10578). Lenient like the rest:
 // unknown blocker kinds pass through as strings and still block. A preflight

@@ -18,8 +18,12 @@ import {
   type OnboardingStep,
   type QuestionnaireAnswers,
 } from "@multica/core/onboarding";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import { useWorkspaceList } from "@multica/core/workspace";
 import type { AgentRuntime, Workspace } from "@multica/core/types";
+import { useNavigation } from "../navigation";
+import { SetupFlow } from "./setup/setup-flow";
 import { StepWelcome } from "./steps/step-welcome";
 import { StepShell } from "./components/step-shell";
 import { StepAboutYou } from "./steps/step-about-you";
@@ -137,7 +141,43 @@ interface OnboardingFlowProps {
   runtimesPending?: boolean;
 }
 
-export function OnboardingFlow({
+/**
+ * Chooses between this flow and the one Multica 1.0 replaces it with
+ * (MUL-11767). The switch is a workspace's, and here there may be none yet, so
+ * the person's own evaluation decides until a workspace says otherwise.
+ */
+export function OnboardingFlow(props: OnboardingFlowProps) {
+  const enabled = useAuthStore((s) => s.user?.feature_flags?.[MULTICA_V1_FLAG] === true);
+  return enabled ? <V1OnboardingFlow {...props} /> : <ClassicOnboardingFlow {...props} />;
+}
+
+function V1OnboardingFlow(props: OnboardingFlowProps) {
+  const { searchParams } = useNavigation();
+  const isNewWorkspace = props.mode === "new_workspace";
+  const { workspaces, ready } = useWorkspaceList();
+  // Decided once: the workspace this flow makes joins the list while it runs.
+  const [resumed, setResumed] = useState<{ workspace: Workspace | null } | null>(null);
+  if (!ready && !resumed) return null;
+  const found = isNewWorkspace
+    ? workspaces.find((ws) => ws.slug === searchParams.get("workspace"))
+    : workspaces[0];
+  if (!resumed) setResumed({ workspace: found ?? null });
+  const resume = resumed ? resumed.workspace : (found ?? null);
+  if (resume && !isWorkspaceMulticaV1Enabled(resume)) return <ClassicOnboardingFlow {...props} />;
+  return (
+    <SetupFlow
+      mode={props.mode ?? "first_run"}
+      resume={resume}
+      onCancel={props.onCancel}
+      onComplete={(workspace, project) => props.onComplete(workspace, { kind: "project", projectId: project.id })}
+      runtimeInstructions={props.runtimeInstructions}
+      onRuntimeRefresh={props.onRuntimeRefresh}
+      runtimesPending={props.runtimesPending}
+    />
+  );
+}
+
+function ClassicOnboardingFlow({
   onComplete,
   mode = "first_run",
   onCancel,
@@ -481,6 +521,7 @@ export type OnboardingDestination =
   | {
       kind: "chat";
       sessionId: string;
-    };
+    }
+  | { kind: "project"; projectId: string };
 
 export type { OnboardingStep };

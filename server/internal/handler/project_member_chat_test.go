@@ -128,9 +128,14 @@ func TestProjectMemberChat_EachMemberHasTheirOwnLeadChatAndCheckin(t *testing.T)
 	if *theirs.ChatSessionID == mine || strOr(theirs.LeadAgentID) != p.leadTwo || strOr(theirs.ChatSessionOwnerID) != p.other {
 		t.Fatalf("second member's chat = %+v", theirs)
 	}
-	// Joining work under way opens with no second kickoff.
-	if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1`, *theirs.ChatSessionID); n != 0 {
-		t.Fatalf("second member's chat opened with %d runs", n)
+	// Their own lead brings them up to speed, once and only in their chat.
+	var brief string
+	if err := testPool.QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND message_kind=$2`,
+		*theirs.ChatSessionID, protocol.ChatMessageKindProjectKickoff).Scan(&brief); err != nil {
+		t.Fatalf("second member's chat has no brief: %v", err)
+	}
+	if !strings.Contains(brief, "read-only") || !strings.Contains(brief, "Second member") {
+		t.Fatalf("brief = %q", brief)
 	}
 	for i := 0; i < 2; i++ {
 		if got := p.get(t, testUserID); strOr(got.ChatSessionID) != mine || strOr(got.LeadAgentID) != p.lead {
@@ -210,6 +215,58 @@ func TestProjectMemberChat_EachMemberHasTheirOwnLeadChatAndCheckin(t *testing.T)
 	}
 	if !found {
 		t.Error("the project list does not carry the second member's own chat")
+	}
+}
+
+func TestProjectMemberChat_JoiningMemberOpensFirstChat(t *testing.T) {
+	p := newProjectPair(t)
+	p.project = ProjectResponse{ID: dbfx.Project(t, "Unopened project", testutil.Cols{
+		"creator_type": "member", "creator_id": testUserID,
+	})}
+	session := *p.join(t).ChatSessionID
+	var brief string
+	if err := testPool.QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND message_kind=$2`,
+		session, protocol.ChatMessageKindProjectKickoff).Scan(&brief); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Second member", "Assigned to them: nothing.", "The one thing to read first", "read-only"} {
+		if !strings.Contains(brief, want) {
+			t.Fatalf("first chat missing %q: %s", want, brief)
+		}
+	}
+}
+
+func TestProjectMemberChat_BriefFindsTheirIssueBeyondTheSummary(t *testing.T) {
+	p := newProjectPair(t)
+	for i := range 15 {
+		dbfx.Issue(t, fmt.Sprintf("Someone else's %d", i), testutil.Cols{"project_id": p.project.ID, "position": i})
+	}
+	last := dbfx.Issue(t, "The one that is theirs", testutil.Cols{
+		"project_id": p.project.ID, "position": 99, "assignee_type": "member", "assignee_id": p.other,
+	})
+	session := *p.join(t).ChatSessionID
+	var brief string
+	if err := testPool.QueryRow(t.Context(), `SELECT content FROM chat_message WHERE chat_session_id=$1 AND message_kind=$2`,
+		session, protocol.ChatMessageKindProjectKickoff).Scan(&brief); err != nil {
+		t.Fatal(err)
+	}
+	summary, theirs, ok := strings.Cut(brief, "Assigned to them (1 shown")
+	if !ok || strings.Contains(summary, last) || !strings.Contains(theirs, last) {
+		t.Fatalf("brief = %s", brief)
+	}
+
+	project, err := p.h.Queries.GetProjectInWorkspace(t.Context(), db.GetProjectInWorkspaceParams{ID: parseUUID(p.project.ID), WorkspaceID: parseUUID(testWorkspaceID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.h.buildProjectMemberKickoffPrompt(t.Context(), project, nil, nil, "", parseUUID(testUserID)); !strings.Contains(got, "Assigned to them: nothing.") {
+		t.Fatalf("with nothing assigned: %s", got)
+	}
+	broken, cancel := context.WithCancel(t.Context())
+	cancel()
+	got := p.h.buildProjectMemberKickoffPrompt(broken, project, nil, nil, "", parseUUID(p.other))
+	if !strings.Contains(got, "Assigned to them: could not be checked.") || strings.Contains(got, "Assigned to them: nothing.") {
+		t.Fatalf("when the lookup fails: %s", got)
 	}
 }
 
@@ -502,6 +559,7 @@ func TestProjectMemberChat_CannotLeaveItsProject(t *testing.T) {
 func TestProjectMemberChat_ActivityFollowsEachOwner(t *testing.T) {
 	p := newProjectPair(t)
 	mine, theirs := *p.project.ChatSessionID, *p.join(t).ChatSessionID
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE chat_session_id=$1`, theirs) // the brief
 	outsider := createWorkspaceMemberUser(t, "No chat here", fmt.Sprintf("none-%d@example.test", time.Now().UnixNano()))
 	dbfx.Exec(t, `UPDATE chat_session SET last_read_at=now() WHERE id=ANY($1::uuid[])`, []string{mine, theirs})
 	signals := map[string]string{}

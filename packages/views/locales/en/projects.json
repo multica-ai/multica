@@ -423,7 +423,7 @@
     "lead_picker_placeholder": "Choose a Lead Agent...",
     "lead_swap_hint": "Switch Lead Agent (keeps current conversation)",
     "lead_chooser_title": "Choose your Lead Agent",
-    "lead_chooser_hint": "This only affects your own chat. You can switch at any time.",
+    "lead_chooser_hint": "It helps you move this project forward. Only you can see the chat; issues and the overview are shared with everyone",
     "lead_chooser_no_agents": "You don’t have an agent you can use here yet. Create one, or ask an agent’s owner for access.",
     "lead_chooser_none_in_project": "The agents you can use belong to people who aren’t members of this project. Create your own, or have an agent’s owner added to the project.",
     "lead_chooser_placeholder": "Choose a Lead Agent to start",
@@ -451,6 +451,9 @@
     "compact_context_already": "Context is already up to date.",
     "compact_context_busy": "Wait for the current reply to finish before organizing context.",
     "compact_context_failed": "Couldn’t organize context. Try again.",
-    "close_panel": "Close"
+    "close_panel": "Close",
+    "lead_connect_title": "Connect a tool to chat with a Lead Agent about this project",
+    "lead_connect_description": "This workspace has no agent you can use yet. Create one with the AI tool on your computer. Only you can see the chat",
+    "lead_connect_optional": "You can read the overview, issues and resources without connecting"
   }
 }

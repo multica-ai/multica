@@ -350,3 +350,31 @@ SELECT ((@empty_reply::boolean OR EXISTS (
     SELECT 1 FROM chat_message u
     WHERE u.task_id IN (@input_task_id, @task_id) AND u.role = 'user' AND u.message_kind = 'message'
 ))::boolean AS is_silent;
+
+-- name: GetGuidedProject :one
+-- The project onboarding created for this person in this workspace (MUL-11767):
+-- the one whose own chat starts with the product-written opening.
+SELECT p.* FROM chat_session cs
+JOIN project p ON p.id = cs.project_id AND p.workspace_id = cs.workspace_id
+WHERE cs.workspace_id = $1 AND cs.creator_id = $2 AND cs.is_project_main
+  AND EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id AND m.message_kind = 'project_opening'
+  )
+ORDER BY cs.created_at
+LIMIT 1;
+
+-- name: ListGuidedProjectsByLeadAgent :many
+SELECT DISTINCT p.id FROM chat_session cs
+JOIN project p ON p.id = cs.project_id AND p.workspace_id = cs.workspace_id
+WHERE cs.workspace_id = $1 AND cs.agent_id = $2 AND cs.is_project_main
+  AND EXISTS (
+    SELECT 1 FROM chat_message m
+    WHERE m.chat_session_id = cs.id AND m.message_kind = 'project_opening'
+  );
+
+-- name: ChatSessionHasProjectOpening :one
+SELECT EXISTS (
+    SELECT 1 FROM chat_message
+    WHERE chat_session_id = $1 AND message_kind = 'project_opening'
+);

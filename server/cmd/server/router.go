@@ -2752,6 +2752,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Human-only: a machine credential carries its owner's user
 				// id and must not use the owner's way into private projects.
 				r.With(handler.RequireHumanActor).Get("/private", h.ListPrivateProjectsForOwner)
+				// The project onboarding ends in (MUL-11767).
+				r.With(handler.RequireHumanActor).Get("/guided", h.GetGuidedProject)
+				r.With(handler.RequireHumanActor).Post("/guided", h.StartGuidedProject)
+				r.With(handler.RequireHumanActor).Post("/guided/first-result/claim", h.ClaimFirstResultNotice)
 				r.Get("/", h.ListProjects)
 				r.Post("/", h.CreateProject)
 				r.Route("/{id}", func(r chi.Router) {
@@ -3002,6 +3006,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)
+				r.With(handler.RequireHumanActor).Get("/trials", h.ListRuntimeTrials)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
 					r.Get("/usage", h.GetRuntimeUsage)
@@ -3017,6 +3022,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/update/{updateId}", h.GetUpdate)
 					r.Post("/update/{updateId}/cancel", h.CancelUpdate)
 					r.Post("/cli-tools/{tool}/ensure", h.EnsureRuntimeCLITool)
+					r.Post("/trial", h.StartRuntimeTrial)
 					r.Post("/models", h.InitiateListModels)
 					r.Get("/models/{requestId}", h.GetModelListRequest)
 					r.Post("/local-skills", h.InitiateListLocalSkills)

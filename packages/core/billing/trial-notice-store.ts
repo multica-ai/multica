@@ -6,8 +6,7 @@ import { defaultStorage } from "../platform/storage";
 import type { TrialReminderMilestone } from "./trial";
 
 /**
- * The trial's one-time notices: the welcome card, each reminder, and the
- * "trial ended" message. Each shows once per device.
+ * Device-local trial notices. The first-result dialog is claimed on the server.
  */
 export type TrialNotice =
   | "welcome"

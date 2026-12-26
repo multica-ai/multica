@@ -445,6 +445,12 @@
         "after": "Os convidados existentes mantêm o acesso após o teste. Novos convidados exigem Business."
       },
       "toggle": "O que acontece após o teste?"
+    },
+    "first_result": {
+      "title": "Seu primeiro trabalho está pronto",
+      "body": "Você está testando o Business de graça e nada é cobrado no fim. Se for útil, escolha um plano.",
+      "body_discount": "Você está testando o Business de graça e nada é cobrado no fim. Se for útil, os planos anuais têm uma oferta de lançamento agora.",
+      "keep_trial": "Continuar o teste gratuito"
     }
   },
   "launch": {

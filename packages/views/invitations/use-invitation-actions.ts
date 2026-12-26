@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { paths, useHasOnboarded } from "@multica/core/paths";
+import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import type { Invitation } from "@multica/core/types";
 import {
   workspaceKeys,
@@ -19,7 +20,11 @@ export function useInvitationActions() {
   const hasOnboarded = useHasOnboarded();
 
   const accept = useMutation({
-    mutationFn: async (invitation: Invitation) => {
+    mutationFn: async ({ invitation, name }: { invitation: Invitation; name?: string }) => {
+      // The name comes first: joining ends the invitation, and with it the one
+      // screen that asks. Leaving in between brings the person back here.
+      const { user, setUser, refreshMe } = useAuthStore.getState();
+      if (name && name !== user?.name) setUser(await api.updateMe({ name }));
       await api.acceptInvitation(invitation.id);
       // The accept transaction already sets onboarded_at; this records that
       // the person came through the invited flow, which also settles the
@@ -27,7 +32,6 @@ export function useInvitationActions() {
       // user before guards and the tour look at it. Losing the record is
       // fine, but a new user must be onboarded locally before entering the
       // workspace or its layout bounces back to onboarding.
-      const { setUser, refreshMe } = useAuthStore.getState();
       try {
         setUser(
           await api.markOnboardingComplete({
@@ -44,9 +48,12 @@ export function useInvitationActions() {
     },
     // Land inside the joined workspace; staying put and just dropping the
     // invitation reads as nothing happened (MUL-820).
-    onSuccess: (workspaces, invitation) => {
+    onSuccess: (workspaces, { invitation }) => {
       const joined = workspaces.find((w) => w.id === invitation.workspace_id);
-      if (joined) push(paths.workspace(joined.slug).issues());
+      if (!joined) return;
+      const target = paths.workspace(joined.slug);
+      // Multica 1.0 starts from the projects (MUL-11767).
+      push(isWorkspaceMulticaV1Enabled(joined) ? target.projects() : target.issues());
     },
     // On failure the invitation was usually concluded on another surface
     // while it was on screen, or the join went through and a later step

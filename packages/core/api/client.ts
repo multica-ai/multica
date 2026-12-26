@@ -136,6 +136,7 @@ import type {
   ListMcpCallLogsParams,
   ListMcpCallLogsResponse,
   McpOAuthGrant,
+  RuntimeTrial,
   RuntimeUsage,
   RuntimeUsageByAgent,
   DashboardUsageDaily,
@@ -490,6 +491,10 @@ import {
   type RuntimeRestart,
   SearchIssuesResponseSchema,
   ProjectSchema,
+  GuidedProjectSchema,
+  FirstResultClaimSchema,
+  RuntimeTrialListSchema,
+  RuntimeTrialSchema,
   ArchiveProjectResponseSchema,
   ProjectCheckinStatusSchema,
   CompactProjectChatResponseSchema,
@@ -3058,12 +3063,15 @@ export class ApiClient {
   }
 
   // Agents
-  async listAgents(params?: { workspace_id?: string; include_archived?: boolean }): Promise<Agent[]> {
+  async listAgents(
+    params?: { workspace_id?: string; include_archived?: boolean },
+    workspaceSlug?: string,
+  ): Promise<Agent[]> {
     const search = new URLSearchParams();
     if (params?.workspace_id) search.set("workspace_id", params.workspace_id);
     if (params?.include_archived) search.set("include_archived", "true");
     return this.fetch(`/api/agents?${search}`, {
-      headers: { "X-Client-Capabilities": AGENT_LIST_SUMMARY_CAPABILITY },
+      headers: { ...workspaceHeader(workspaceSlug), "X-Client-Capabilities": AGENT_LIST_SUMMARY_CAPABILITY },
     });
   }
 
@@ -3115,6 +3123,10 @@ export class ApiClient {
        *  one that creates it. The session's identity is the member and Mika,
        *  never this string — it is localized. */
       session_title?: string;
+      /** What the member calls her. Used only when this call creates her. */
+      name?: string;
+      /** Leaves out the onboarding conversation; the guided project has it. */
+      skip_session?: boolean;
     },
     workspaceSlug?: string,
   ): Promise<MikaBootstrapResponse> {
@@ -3204,10 +3216,11 @@ export class ApiClient {
     );
   }
 
-  async updateAgent(id: string, data: UpdateAgentRequest): Promise<AgentDetail> {
+  async updateAgent(id: string, data: UpdateAgentRequest, workspaceSlug?: string): Promise<AgentDetail> {
     assertAgentConversationStartersWriteSupported(data);
     return this.fetch(`/api/agents/${id}`, {
       method: "PUT",
+      headers: workspaceHeader(workspaceSlug),
       body: JSON.stringify(data),
     });
   }
@@ -3310,6 +3323,22 @@ export class ApiClient {
       headers: workspaceHeader(workspaceSlug),
     });
     return parseWithFallback(raw, AgentRuntimeSchema.array(), [], { endpoint: "listRuntimes" });
+  }
+
+  /** The caller's latest trial on each runtime (MUL-11767). */
+  async listRuntimeTrials(workspaceSlug?: string): Promise<RuntimeTrial[]> {
+    const raw = await this.fetch<unknown>("/api/runtimes/trials", { headers: workspaceHeader(workspaceSlug) });
+    return parseWithFallback(raw, RuntimeTrialListSchema, { trials: [] }, { endpoint: "GET /api/runtimes/trials" }).trials;
+  }
+
+  /** Has the runtime's agent answer once, as the caller. */
+  async startRuntimeTrial(runtimeId: string, workspaceSlug?: string): Promise<RuntimeTrial> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/trial`, {
+      method: "POST",
+      headers: workspaceHeader(workspaceSlug),
+    });
+    return parseWithFallback<RuntimeTrial>(raw, RuntimeTrialSchema,
+      { runtime_id: runtimeId, task_id: "", status: "failed" }, { endpoint: "POST /api/runtimes/:id/trial" });
   }
 
   // Cloud Billing — proxies to multica-cloud /api/v1/billing/*. The
@@ -6036,6 +6065,37 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "GET /api/projects/:id" });
   }
 
+  /** The project onboarding made for the caller, or null (MUL-11767). */
+  async getGuidedProject(workspaceSlug?: string): Promise<Project | null> {
+    const raw = await this.fetch<unknown>("/api/projects/guided", { headers: workspaceHeader(workspaceSlug) });
+    return parseWithFallback(raw, GuidedProjectSchema, { project: null }, { endpoint: "GET /api/projects/guided" }).project;
+  }
+
+  /** Only one device can show the first-result dialog for this member and workspace. */
+  async claimFirstResultNotice(workspaceId: string): Promise<boolean> {
+    const endpoint = "/api/projects/guided/first-result/claim";
+    const raw = await this.fetch<unknown>(endpoint, {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId }),
+    });
+    return parseWithFallback(raw, FirstResultClaimSchema, { show: false }, { endpoint: `POST ${endpoint}` }).show;
+  }
+
+  /** Creates it, or returns the one that exists. */
+  async startGuidedProject(
+    data: { lead_agent_id: string; language: "en" | "zh" | "ko" | "ja" },
+    workspaceSlug?: string,
+  ): Promise<Project> {
+    const raw = await this.fetch<unknown>("/api/projects/guided", {
+      method: "POST",
+      headers: workspaceHeader(workspaceSlug),
+      body: JSON.stringify(data),
+    });
+    const { project } = parseWithFallback(raw, GuidedProjectSchema, { project: null }, { endpoint: "POST /api/projects/guided" });
+    if (!project) throw new Error("Malformed response from POST /api/projects/guided");
+    return project;
+  }
+
   async getProjectCheckin(id: string): Promise<ProjectCheckinStatus> {
     const raw = await this.fetch<unknown>(`/api/projects/${id}/checkin`);
     return parseWithFallback<ProjectCheckinStatus>(raw, ProjectCheckinStatusSchema,
@@ -7333,8 +7393,8 @@ export class ApiClient {
   // Connected Apps (MUL-8516). Workspace-scoped: team accounts belong to the
   // workspace, personal accounts to the caller.
 
-  async getAppsOverview(): Promise<AppsOverview> {
-    const raw = await this.fetch<unknown>(`/api/apps`);
+  async getAppsOverview(workspaceSlug?: string): Promise<AppsOverview> {
+    const raw = await this.fetch<unknown>(`/api/apps`, { headers: workspaceHeader(workspaceSlug) });
     return parseWithFallback(raw, AppsOverviewSchema, EMPTY_APPS_OVERVIEW, { endpoint: "GET /api/apps" });
   }
 
@@ -7352,10 +7412,11 @@ export class ApiClient {
     scope: AppAccountScope,
     toolkitSlug: string,
     returnTo?: string,
-    options?: { desktop?: boolean },
+    options?: { desktop?: boolean; workspaceSlug?: string },
   ): Promise<ComposioConnectInitResponse> {
     const raw = await this.fetch<unknown>(`/api/apps/${scope}/connect`, {
       method: "POST",
+      headers: workspaceHeader(options?.workspaceSlug),
       body: JSON.stringify({
         toolkit_slug: toolkitSlug,
         ...(returnTo ? { return_to: returnTo } : {}),
@@ -7526,9 +7587,14 @@ export class ApiClient {
     return parseWithFallback(raw, AgentAppsResponseSchema, { apps: [] }, { endpoint: "GET /api/agents/:id/apps" });
   }
 
-  async updateAgentApps(agentId: string, body: UpdateAgentAppsRequest): Promise<{ apps: AgentApp[] } | null> {
+  async updateAgentApps(
+    agentId: string,
+    body: UpdateAgentAppsRequest,
+    workspaceSlug?: string,
+  ): Promise<{ apps: AgentApp[] } | null> {
     const raw = await this.fetch<unknown>(`/api/agents/${agentId}/apps`, {
       method: "PUT",
+      headers: workspaceHeader(workspaceSlug),
       body: JSON.stringify(body),
     });
     return parseWithFallback(raw, AgentAppsResponseSchema, null, { endpoint: "PUT /api/agents/:id/apps" });
