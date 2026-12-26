@@ -3252,6 +3252,36 @@ func (q *Queries) SetChannelInstallationStatus(ctx context.Context, arg SetChann
 	return err
 }
 
+const setTelegramReceiveIssue = `-- name: SetTelegramReceiveIssue :one
+UPDATE channel_installation
+SET config = CASE
+        WHEN $1::text = '' THEN config - 'receive_issue'
+        ELSE jsonb_set(config, '{receive_issue}', to_jsonb($1::text))
+    END
+WHERE id = $2
+  AND channel_type = 'telegram'
+  AND status = 'active'
+  AND config->>'bot_token_encrypted' = $3::text
+  AND COALESCE(config->>'receive_issue', '') <> $1::text
+RETURNING workspace_id
+`
+
+type SetTelegramReceiveIssueParams struct {
+	ReceiveIssue      string      `json:"receive_issue"`
+	ID                pgtype.UUID `json:"id"`
+	BotTokenEncrypted string      `json:"bot_token_encrypted"`
+}
+
+// Keep why a bot receives no messages, or drop it (empty issue) once it does.
+// Only the loop that polls with the row's current token knows: connecting the
+// bot again stores another sealed token. Returns no row when nothing changed.
+func (q *Queries) SetTelegramReceiveIssue(ctx context.Context, arg SetTelegramReceiveIssueParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, setTelegramReceiveIssue, arg.ReceiveIssue, arg.ID, arg.BotTokenEncrypted)
+	var workspace_id pgtype.UUID
+	err := row.Scan(&workspace_id)
+	return workspace_id, err
+}
+
 const settleChannelReplyDelivery = `-- name: SettleChannelReplyDelivery :execrows
 UPDATE channel_reply_delivery
 SET phase = 'settled', settled_reason = $3, owner_token = NULL, owner_expires_at = NULL, updated_at = now()

@@ -1659,7 +1659,10 @@
     "disconnect_confirm_cancel": "取消",
     "toast_disconnected": "已断开 Telegram 机器人",
     "toast_disconnect_failed": "断开失败",
-    "bot_token_label": "机器人 token"
+    "bot_token_label": "机器人 token",
+    "not_receiving": "收不到消息",
+    "token_rejected_hint": "Telegram 不接受此机器人的 token。请断开连接，再用 @BotFather 中当前的 token 重新连接。",
+    "conflict_hint": "另一个程序正在接收此机器人的消息。请停止该程序，或移除此机器人的 webhook。"
   },
   "repositories": {
     "section_title": "代码仓库",

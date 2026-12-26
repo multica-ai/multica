@@ -1670,7 +1670,10 @@
     "disconnect_confirm_cancel": "Cancelar",
     "toast_disconnected": "Bot do Telegram desconectado",
     "toast_disconnect_failed": "Falha ao desconectar",
-    "bot_token_label": "Token do bot"
+    "bot_token_label": "Token do bot",
+    "not_receiving": "Não recebe mensagens",
+    "token_rejected_hint": "O Telegram rejeita o token deste bot. Desconecte o bot e conecte-o novamente com o token atual do @BotFather.",
+    "conflict_hint": "Outro programa recebe as mensagens deste bot. Interrompa esse programa ou remova o webhook do bot."
   },
   "repositories": {
     "section_title": "Repositórios",

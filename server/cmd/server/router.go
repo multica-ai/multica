@@ -1415,12 +1415,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Per-installation inbound: the Supervisor builds + supervises one
 			// long-polling loop per active Telegram installation.
 			telegram.RegisterTelegram(channelRegistry, telegram.ChannelDeps{
-				Decrypt:           box.Open,
-				Logger:            slog.Default(),
-				RecentContextSize: telegram.DefaultRecentContextSize,
-				AcceptsMedia:      store != nil,
-				MoveChat:          telegram.NewChatMover(queries),
-				AlbumLedger:       telegram.NewAlbumLedger(queries),
+				Decrypt:            box.Open,
+				Logger:             slog.Default(),
+				RecentContextSize:  telegram.DefaultRecentContextSize,
+				AcceptsMedia:       store != nil,
+				MoveChat:           telegram.NewChatMover(queries),
+				AlbumLedger:        telegram.NewAlbumLedger(queries),
+				RecordReceiveIssue: telegram.NewReceiveIssueRecorder(queries, bus),
 			})
 
 			installSvc, ierr := telegram.NewInstallService(queries, pool, box, slog.Default())

@@ -41,6 +41,13 @@ type telegramChannel struct {
 	// (see album.go). A nil ledger keeps the record in memory for one loop.
 	installationID pgtype.UUID
 	albums         AlbumLedger
+	// reportReceive records why the bot receives nothing, or with an empty
+	// issue that it has received for receiveSettle (see receive_issue.go), and
+	// says whether that was written. Nil disables. receiveRetry spaces the
+	// attempts to write that it receives again.
+	reportReceive func(ctx context.Context, issue string) bool
+	receiveSettle time.Duration
+	receiveRetry  time.Duration
 }
 
 // pollRetryDelay spaces retries after a transient getUpdates failure inside
@@ -68,9 +75,9 @@ func (c *telegramChannel) Send(ctx context.Context, out channel.OutboundMessage)
 // Connect runs the getUpdates long-polling receive loop until ctx is
 // cancelled (returns nil — graceful stop) or the link fails in a way the loop
 // cannot absorb (returns the error — the Supervisor reconnects under
-// backoff). A 409 Conflict is surfaced as ErrConflict with a precise message:
-// it means another consumer is polling this bot token, a state backoff cannot
-// fix but the operator can.
+// backoff). A 409 Conflict that comes back is surfaced as ErrConflict with a
+// precise message: it means another consumer keeps polling this bot token, a
+// state backoff cannot fix but the operator can.
 func (c *telegramChannel) Connect(ctx context.Context) error {
 	if c.handler == nil {
 		return errors.New("telegram: inbound handler not configured")
@@ -81,6 +88,10 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 	// reconnect relies on. next is the update after the newest one read.
 	var next int64
 	albums := newAlbumBuffer(c.albums)
+	// The bot counts as receiving once polling has gone receiveSettle without
+	// a conflict; receiving says the installation has that on record.
+	quietSince, receiving := time.Now(), c.reportReceive == nil
+	var conflictedAt, triedAt time.Time
 	for {
 		offset, timeout := next, longPollTimeoutSecs
 		if oldest, ok := albums.oldestUpdateID(); ok {
@@ -96,6 +107,25 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if errors.Is(err, ErrConflict) {
+				// One getUpdates call from elsewhere ends this poll, and the
+				// bot receives again right after. A program that keeps
+				// polling, or a webhook, brings the conflict back before the
+				// bot counts as receiving.
+				lasting := !conflictedAt.IsZero() && time.Since(conflictedAt) < c.receiveSettle
+				conflictedAt = time.Now()
+				quietSince = conflictedAt
+				if !lasting {
+					c.logger.InfoContext(ctx, "telegram: another getUpdates call ended this poll; polling again", "bot_id", c.botID)
+					if !sleepCtx(ctx, pollRetryDelay) {
+						return nil
+					}
+					continue
+				}
+			}
+			if issue := receiveIssueOf(err); issue != "" && c.reportReceive != nil {
+				c.reportReceive(ctx, issue)
 			}
 			if errors.Is(err, ErrConflict) {
 				c.logger.WarnContext(ctx, "telegram: getUpdates conflict — this bot token is polled by another instance; stop the other consumer or use a distinct bot per environment",
@@ -117,6 +147,10 @@ func (c *telegramChannel) Connect(ctx context.Context) error {
 				return nil
 			}
 			return fmt.Errorf("telegram: getUpdates: %w", err)
+		}
+		if !receiving && time.Since(quietSince) >= c.receiveSettle && time.Since(triedAt) >= c.receiveRetry {
+			// A write that failed is tried again on a later poll.
+			receiving, triedAt = c.reportReceive(ctx, ""), time.Now()
 		}
 		for _, u := range updates {
 			if u.UpdateID < next {
@@ -437,6 +471,9 @@ type ChannelDeps struct {
 	// replays only what is new. The production wiring sets NewAlbumLedger;
 	// nil keeps the record in memory for each polling loop.
 	AlbumLedger AlbumLedger
+	// RecordReceiveIssue shows on the installation why the bot receives no
+	// messages. The production wiring sets NewReceiveIssueRecorder.
+	RecordReceiveIssue ReceiveIssueRecorder
 }
 
 // RegisterTelegram registers the per-installation Telegram Factory so the
@@ -468,6 +505,16 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 		if err != nil {
 			return nil, fmt.Errorf("telegram: installation app_id is not a bot id: %w", err)
 		}
+		var reportReceive func(context.Context, string) bool
+		if deps.RecordReceiveIssue != nil {
+			reportReceive = func(ctx context.Context, issue string) bool {
+				err := deps.RecordReceiveIssue(ctx, cfg.ID, ic.BotTokenEncrypted, issue)
+				if err != nil {
+					logger.WarnContext(ctx, "telegram: receive issue not recorded", "bot_id", botID, "issue", issue, "error", err)
+				}
+				return err == nil
+			}
+		}
 		return &telegramChannel{
 			installationID: cfg.ID,
 			albums:         deps.AlbumLedger,
@@ -479,6 +526,9 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			recent:         newRecentContextBuffer(deps.RecentContextSize),
 			acceptsMedia:   deps.AcceptsMedia,
 			moveChat:       deps.MoveChat,
+			reportReceive:  reportReceive,
+			receiveSettle:  receiveSettle,
+			receiveRetry:   receiveRetry,
 		}, nil
 	}
 }

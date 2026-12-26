@@ -1692,7 +1692,10 @@
     "disconnect_confirm_cancel": "Отмена",
     "toast_disconnected": "Бот Telegram отключён",
     "toast_disconnect_failed": "Не удалось отключить",
-    "bot_token_label": "Токен бота"
+    "bot_token_label": "Токен бота",
+    "not_receiving": "Не получает сообщения",
+    "token_rejected_hint": "Telegram отклоняет токен этого бота. Отключите бота и подключите его снова с текущим токеном из @BotFather.",
+    "conflict_hint": "Сообщения этого бота получает другая программа. Остановите её или удалите вебхук бота."
   },
   "repositories": {
     "section_title": "Репозитории",

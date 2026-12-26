@@ -49,6 +49,10 @@ type installConfig struct {
 	AppID             string `json:"app_id"`
 	BotUsername       string `json:"bot_username,omitempty"`
 	BotTokenEncrypted string `json:"bot_token_encrypted"`
+	// ReceiveIssue is why the bot receives no messages (see receive_issue.go).
+	// It is a status, not a credential: a change does not restart the polling
+	// loop.
+	ReceiveIssue string `json:"receive_issue,omitempty"`
 }
 
 // credentials is the decoded, decrypted form the transports run on. The
@@ -90,8 +94,9 @@ func decodeCredentials(raw json.RawMessage, decrypt Decrypter) (credentials, err
 // PublicConfig is the non-secret subset of an installation config, safe to
 // surface on the management API (the encrypted bot token is never included).
 type PublicConfig struct {
-	BotID       string
-	BotUsername string
+	BotID        string
+	BotUsername  string
+	ReceiveIssue string
 }
 
 // DecodePublicConfig extracts the display-safe fields from a stored config
@@ -100,7 +105,7 @@ type PublicConfig struct {
 func DecodePublicConfig(raw json.RawMessage) PublicConfig {
 	var cfg installConfig
 	_ = json.Unmarshal(raw, &cfg)
-	return PublicConfig{BotID: cfg.AppID, BotUsername: cfg.BotUsername}
+	return PublicConfig{BotID: cfg.AppID, BotUsername: cfg.BotUsername, ReceiveIssue: cfg.ReceiveIssue}
 }
 
 // decryptToken base64-decodes the stored ciphertext (tolerating MIME newline

@@ -25,6 +25,7 @@ import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
 import { issueViewKeys } from "../issue-views/queries";
 import { issueViewPrefKeys } from "../issue-views/preferences";
+import { telegramKeys } from "../telegram/queries";
 import { useGitHubConnectionStore } from "../github/connection-store";
 import {
   markWorkspaceDeletePending,
@@ -2191,6 +2192,7 @@ describe("useRealtimeSync — hidden reconnect deferral", () => {
       { name: "issueViews", key: issueViewKeys.all("ws-1") },
       { name: "issueViewPrefs", key: issueViewPrefKeys.all("ws-1") },
       { name: "docs", key: docKeys.tree("ws-1") },
+      { name: "telegramInstallations", key: telegramKeys.installations("ws-1") },
       { name: "wakeupSummaries", key: ["issue-wakeup-summaries", "ws-1"] as const },
       { name: "waitingSummaries", key: ["issue-waiting-summaries", "ws-1"] as const },
       { name: "pausedWakeups", key: ["issue-wakeup-paused", "ws-1"] as const },

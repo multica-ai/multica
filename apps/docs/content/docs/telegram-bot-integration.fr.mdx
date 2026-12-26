@@ -154,6 +154,7 @@ Les liens d'association utilisent `MULTICA_APP_URL`, ou à défaut `FRONTEND_ORI
 - **Le bot ne peut pas être vérifié** : vérifiez d'abord la connectivité du serveur et les réglages du proxy. Ne générez un nouveau jeton que si Telegram rejette lui-même le jeton actuel.
 - **Conflit de webhook** : supprimez le webhook existant du bot avant de le connecter. Telegram n'autorise pas `getUpdates` tant qu'un webhook est actif.
 - **Conflit de polling 409** : une autre instance ou un autre processus Multica interroge le même bot. Arrêtez l'autre consommateur ou utilisez un bot distinct par environnement.
+- **Ne reçoit pas les messages** : la section **Messagerie** d'un agent l'affiche lorsque Telegram rejette le jeton ou qu'un autre programme reçoit les messages du bot. Si le jeton est rejeté, déconnectez le bot puis reconnectez-le avec le jeton actuel. Une fois l'autre programme arrêté ou le webhook supprimé, l'état redevient **Connecté** en cinq minutes environ.
 - **Aucune réponse dans le groupe** : vérifiez que le bot est dans le groupe et que le message le @mentionne ou répond à l'un de ses messages.
 - **Lien d'association expiré** : envoyez un autre message privé au bot et utilisez le lien le plus récent.
 - **Le bot ne s'exécute pas** : vérifiez si l'agent est archivé et si son [runtime](/daemon-runtimes) est en ligne.
