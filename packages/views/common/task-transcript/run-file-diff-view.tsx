@@ -803,7 +803,7 @@ function FileCard({
           </span>
         ) : null}
       </div>
-      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden rounded-b-md transition-[height] duration-200 ease-out data-starting-style:h-0 data-ending-style:h-0 motion-reduce:transition-none">
+      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden rounded-b-md transition-[height] duration-200 ease-ui-out data-starting-style:h-0 data-ending-style:h-0 motion-reduce:transition-none">
         {expanded ? (
           <>
             {file.beforeMode !== file.afterMode ? (
