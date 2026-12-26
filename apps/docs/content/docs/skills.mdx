@@ -83,7 +83,7 @@ When creating or editing a skill, each file, including `SKILL.md`, must be at mo
 
 ## Attaching to an agent
 
-After creating or importing a skill, add it to specific agents so they can load it automatically: choose **Add to agent** on the skill page, or open the agent's **Skills** tab and click **Add skill**. The agent decides when to load an attached skill from its description. You can also type `$` in a chat message or issue comment to pick any workspace skill you can view and mount it for that single run without attaching it permanently (subject to both your and the run's access permissions).
+After creating or importing a skill, add it to specific agents so they can load it automatically: choose **Add to agent** on the skill page, or open the agent's **Skills** tab and click **Add skill**. Attaching a skill to an agent doesn’t make Multica include the full skill in every prompt. Each coding tool decides what goes into the initial context, such as the skill’s name, description, or location. Tools like Claude Code and Codex load the instructions on demand and can read supporting files as needed. You can also type `$` in a chat message or issue comment to pick any workspace skill you can view and mount it for that single run without attaching it permanently (subject to both your and the run's access permissions).
 
 Select the skill from the `$` menu so the message includes its link. Typing the name as plain text won’t attach it. In issue descriptions, docs, and autopilot runbooks, skill links are references only.
 
