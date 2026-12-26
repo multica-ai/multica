@@ -112,7 +112,21 @@
       "context_overflow": "Cette discussion est devenue trop longue pour le modèle. Démarrez une nouvelle discussion pour continuer.",
       "runtime_missing_executable": "Le CLI de l'agent n'a pas pu être exécuté sur cette machine. Vérifiez qu'il est correctement installé et présent dans le PATH, puis réessayez.",
       "runtime_version_unsupported": "Le CLI de l'agent est trop ancien pour ce runtime. Mettez-le à jour, puis réessayez.",
-      "fallback": "Une erreur est survenue et l'agent n'a pas pu terminer sa réponse. Veuillez réessayer."
+      "fallback": "Une erreur est survenue et l'agent n'a pas pu terminer sa réponse. Veuillez réessayer.",
+      "runtime_reconnect_timeout": "L'agent est resté hors ligne au-delà du délai de reconnexion. Réessayez dès qu'il sera de nouveau en ligne.",
+      "local_directory_error": "Impossible de préparer le dossier local du projet sur la machine de l'agent. Consultez les détails de l'erreur puis réessayez.",
+      "queued_expired": "Cette demande est restée trop longtemps en file d'attente sans être prise en charge. Veuillez réessayer.",
+      "iteration_limit": "L'agent a atteint sa limite d'étapes pour cette exécution. Répondez pour reprendre là où il s'est arrêté.",
+      "api_invalid_request": "Le fournisseur du modèle a rejeté la requête de cette conversation. Démarrez une nouvelle discussion pour continuer.",
+      "codex_resume_oversized": "L'état enregistré de la session est trop volumineux pour être repris. Démarrez une nouvelle discussion.",
+      "provider_server_error": "Le fournisseur du modèle a renvoyé une erreur serveur temporaire. Réessayez dans un instant.",
+      "process_failure": "Le processus de l'agent s'est arrêté de manière inattendue avant la fin. Veuillez réessayer.",
+      "empty_or_unparseable_output": "L'agent a renvoyé une sortie vide ou illisible. Veuillez réessayer.",
+      "agent_timeout": "L'agent a atteint sa durée maximale d'exécution. Réessayez ou découpez votre demande en étapes plus petites.",
+      "missing_config": "Une configuration requise ou une clé API manque pour cet agent ou cet environnement. Vérifiez les paramètres de l'agent avant de réessayer.",
+      "model_not_found_or_unavailable": "Le modèle sélectionné n'est pas reconnu ou disponible dans cet environnement. Choisissez un modèle compatible dans les paramètres de l'agent.",
+      "cleanup_unconfirmed": "Impossible de confirmer l'arrêt du processus précédent de l'agent ; l'exécution a été interrompue pour éviter des effets en double. Vérifiez que l'ancien processus est terminé avant de continuer.",
+      "cleanup_blocked": "Cette exécution n'a pas démarré car un processus précédent est peut-être encore actif. Confirmez son arrêt avant de réessayer."
     },
     "tools_one": "{{count}} outil",
     "tools_other": "{{count}} outils",
@@ -126,8 +140,6 @@
     "loading_older": "Chargement des messages plus anciens…",
     "quick_actions_heading": "Questions de suivi",
     "quick_actions_aria": "Suggestions pour continuer",
-    "quick_actions_insert": "Insérer",
-    "quick_actions_insert_tooltip": "Insérer dans le champ (Maj+clic)",
     "quick_actions_regenerate": "Régénérer les suggestions",
     "quick_actions_regenerate_failed": "Impossible d'actualiser les suggestions. Veuillez réessayer.",
     "replying": "Réponse en cours",
@@ -152,7 +164,56 @@
       "step_search_code": "Rechercher dans le code \"{{query}}\"",
       "step_run_command": "Exécuter {{command}}",
       "step_edit_target": "Modifier {{target}}"
-    }
+    },
+    "hide_details": "Masquer les détails",
+    "raw_error_heading": "Erreur brute",
+    "elapsed_meta": "Durée {{elapsed}}",
+    "stopped_label": "Réponse arrêtée",
+    "open_agent_settings": "Vérifier les paramètres de l'agent",
+    "start_new_chat": "Nouvelle discussion",
+    "retry_report": "Relancer le rapport",
+    "retry_checkin": "Relancer le point",
+    "failure_title": {
+      "agent_error": "Erreur de l'agent",
+      "timeout": "Délai dépassé",
+      "codex_semantic_inactivity": "L'agent ne répond plus",
+      "runtime_offline": "Agent hors ligne",
+      "runtime_reconnect_timeout": "Reconnexion expirée",
+      "runtime_access_denied": "Accès à l'environnement refusé",
+      "runtime_access_revoked": "Accès à l'environnement révoqué",
+      "runtime_recovery": "L'agent a redémarré",
+      "manual": "Réponse arrêtée",
+      "skill_bundle_unavailable": "Échec du téléchargement des skills",
+      "runtime_cli_timeout": "Délai CLI local dépassé",
+      "environment_prepare_failed": "Échec de préparation de l'environnement",
+      "local_directory_missing": "Dossier du projet introuvable",
+      "local_directory_error": "Dossier du projet indisponible",
+      "queued_expired": "Demande expirée en file",
+      "iteration_limit": "Limite d'étapes atteinte",
+      "api_invalid_request": "Requête rejetée",
+      "codex_resume_oversized": "Session trop volumineuse",
+      "provider_network": "Connexion au modèle perdue",
+      "provider_content_filter": "Bloqué par le filtre de contenu",
+      "provider_auth_or_access": "Échec d'authentification",
+      "provider_quota_limit": "Quota du modèle épuisé",
+      "provider_capacity_or_rate_limit": "Fournisseur de modèle saturé",
+      "provider_server_error": "Erreur du fournisseur",
+      "process_failure": "Processus de l'agent interrompu",
+      "empty_or_unparseable_output": "Sortie de l'agent illisible",
+      "agent_timeout": "Durée maximale dépassée",
+      "context_overflow": "Limite de contexte dépassée",
+      "missing_config": "Configuration manquante",
+      "model_not_found_or_unavailable": "Modèle indisponible",
+      "runtime_missing_executable": "CLI de l'agent introuvable",
+      "runtime_version_unsupported": "CLI de l'agent obsolète",
+      "fallback": "Impossible de terminer la réponse",
+      "cleanup_unconfirmed": "L'ancien processus tourne peut-être encore",
+      "cleanup_blocked": "Arrêt du processus précédent requis"
+    },
+    "retry_fresh_context": "Réessayer dans un contexte neuf",
+    "project_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session en conservant le contexte du projet.",
+    "in_place_fresh_context_guidance": "Cette conversation a dépassé la limite de contexte du modèle. Réessayez ou envoyez un nouveau message pour continuer dans une nouvelle session.",
+    "context_compacted_notice": "Contexte antérieur organisé"
   },
   "session_history": {
     "untitled": "Sans titre",
@@ -283,7 +344,7 @@
   },
   "list": {
     "typing": "Rédaction…",
-    "failed": "Échec de l'envoi",
+    "failed": "Échec de la réponse",
     "you_prefix": "Vous : ",
     "no_messages": "Aucun message pour l'instant",
     "no_response_preview": "Aucune réponse textuelle",
@@ -297,7 +358,9 @@
     "archived_title": "Archivées",
     "row_actions_aria": "Actions de discussion",
     "wakeup_preview": "Revenu faire le point",
-    "wakeup_active": "Attend pour faire le point"
+    "wakeup_active": "Attend pour faire le point",
+    "stopped": "Réponse arrêtée",
+    "failed_reason": "Échec de la réponse · {{reason}}"
   },
   "header": {
     "agent_settings": "Paramètres de l'agent",
@@ -339,7 +402,8 @@
       "fired": "Point fait",
       "expired": "Échéance atteinte",
       "cancelled": "Annulé",
-      "failed": "N'a pas pu s'exécuter"
+      "failed": "N'a pas pu s'exécuter",
+      "silent_dismissed": "Clos silencieusement"
     },
     "report": {
       "waiting": "En attente du compte rendu",
@@ -366,6 +430,13 @@
     },
     "queue_label": "Réveil : {{title}}",
     "queue_fallback": "Réveil"
+  },
+  "quote": {
+    "reply": "Citer et répondre",
+    "clear": "Retirer la citation",
+    "you": "Vous",
+    "unavailable": "Message d'origine indisponible",
+    "send_failed_toast": "Le message cité n'est plus disponible. Retirez la citation pour envoyer."
   },
   "minimap": {
     "aria_label": "Plan de conversation",

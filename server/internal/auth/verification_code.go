@@ -21,11 +21,15 @@ const VerificationCodeSecretEnv = "MULTICA_VERIFICATION_CODE_SECRET"
 const (
 	VerificationPurposeLogin           = "login"
 	VerificationPurposeAccountDeletion = "account_deletion"
+	// VerificationPurposeTwoFactor confirms the account email before
+	// two-step verification is turned on (MUL-11964).
+	VerificationPurposeTwoFactor = "two_factor"
 )
 
 const (
 	verificationCodeHKDFInfo                = "multica:verification-code-hmac:v1"
 	accountDeletionVerificationCodeHKDFInfo = "multica:verification-code-hmac:account-deletion:v1"
+	twoFactorVerificationCodeHKDFInfo       = "multica:verification-code-hmac:two-factor:v1"
 )
 
 func verificationCodeHMACKey() []byte {
@@ -68,8 +72,11 @@ func hashVerificationCodeWithKey(key []byte, email, code string) string {
 // Sign-in codes keep the original key, so codes issued before purposes
 // existed still verify.
 func HashVerificationCodeFor(purpose, email, code string) string {
-	if purpose == VerificationPurposeAccountDeletion {
+	switch purpose {
+	case VerificationPurposeAccountDeletion:
 		return hashVerificationCodeWithKey(verificationCodeHMACKeyFor(accountDeletionVerificationCodeHKDFInfo), email, code)
+	case VerificationPurposeTwoFactor:
+		return hashVerificationCodeWithKey(verificationCodeHMACKeyFor(twoFactorVerificationCodeHKDFInfo), email, code)
 	}
 	return HashVerificationCode(email, code)
 }

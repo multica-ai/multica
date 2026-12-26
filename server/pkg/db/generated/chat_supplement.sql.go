@@ -45,7 +45,7 @@ WITH next AS MATERIALIZED (
     WHERE s.task_id = $1
       AND s.status = 'pending'
       AND t.status = 'running'
-      AND cs.status = 'active'
+      AND cs.status = 'active' AND NOT cs.is_project_channel
       AND cs.agent_id = t.agent_id
       AND (
           NOT cs.is_project_main
@@ -55,6 +55,14 @@ WITH next AS MATERIALIZED (
                 AND p.workspace_id = cs.workspace_id
                 AND p.archived_at IS NULL
                 AND p.lead_agent_id = t.agent_id
+          )
+          OR EXISTS (
+              SELECT 1 FROM project_member_chat mc
+              JOIN project p ON p.id = mc.project_id
+              WHERE mc.chat_session_id = cs.id
+                AND mc.workspace_id = cs.workspace_id
+                AND p.archived_at IS NULL
+                AND mc.lead_agent_id = t.agent_id
           )
       )
       AND NOT EXISTS (
@@ -68,21 +76,30 @@ WITH next AS MATERIALIZED (
     UPDATE chat_task_supplement s SET status = 'delivering'
     FROM next WHERE s.message_id = next.message_id RETURNING s.task_id, s.message_id, s.chat_session_id, s.workspace_id, s.author_id, s.status, s.created_at
 )
-SELECT claimed.message_id, m.content, COALESCE(NULLIF(btrim(u.name), ''), 'a user')::text AS author_name
+SELECT claimed.message_id, claimed.chat_session_id, m.content, m.quoted_message_id,
+    COALESCE(NULLIF(btrim(u.name), ''), 'a user')::text AS author_name
 FROM claimed JOIN chat_message m ON m.id = claimed.message_id
 LEFT JOIN "user" u ON u.id = claimed.author_id
 `
 
 type ClaimNextChatTaskSupplementRow struct {
-	MessageID  pgtype.UUID `json:"message_id"`
-	Content    string      `json:"content"`
-	AuthorName string      `json:"author_name"`
+	MessageID       pgtype.UUID `json:"message_id"`
+	ChatSessionID   pgtype.UUID `json:"chat_session_id"`
+	Content         string      `json:"content"`
+	QuotedMessageID pgtype.UUID `json:"quoted_message_id"`
+	AuthorName      string      `json:"author_name"`
 }
 
 func (q *Queries) ClaimNextChatTaskSupplement(ctx context.Context, taskID pgtype.UUID) (ClaimNextChatTaskSupplementRow, error) {
 	row := q.db.QueryRow(ctx, claimNextChatTaskSupplement, taskID)
 	var i ClaimNextChatTaskSupplementRow
-	err := row.Scan(&i.MessageID, &i.Content, &i.AuthorName)
+	err := row.Scan(
+		&i.MessageID,
+		&i.ChatSessionID,
+		&i.Content,
+		&i.QuotedMessageID,
+		&i.AuthorName,
+	)
 	return i, err
 }
 

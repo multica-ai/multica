@@ -2,15 +2,16 @@
 
 import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BellOff, Pencil } from "@multica/ui/icons";
+import { Pencil } from "@multica/ui/icons";
+import { BellToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
 import { issueSystemWakeupsOptions, useUpdateIssueSystemWakeup } from "@multica/core/issues";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { SystemWakeup } from "@multica/core/types";
+import type { SubIssueWait, SystemWakeup, SystemWakeupInput } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
-import { Switch } from "@multica/ui/components/ui/switch";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import {
   Popover,
@@ -24,6 +25,7 @@ import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 import { wakeupsHref } from "../../autopilots/components/wakeups-tab";
 import { useStatusLabel } from "../utils/status-label";
+import { ChildDoneTimingSelect, useChildDoneSettingLabel } from "./child-done-timing-select";
 import { useWakeupText } from "./wakeup-presentation";
 
 const MAX_INSTRUCTION_BYTES = 4000;
@@ -74,8 +76,11 @@ function SystemWakeupChip({
   const text = useWakeupText();
   const paths = useWorkspacePaths();
   const update = useUpdateIssueSystemWakeup(workspaceId, issueId);
-  const title =
-    rule.staged && rule.stage !== null
+  const settingLabel = useChildDoneSettingLabel();
+  const delivered = rule.timing === "delivered";
+  const title = delivered
+    ? t(($) => $.wakeups.system.title_delivered)
+    : rule.staged && rule.stage !== null
       ? t(($) => $.wakeups.system.title_stage, { stage: rule.stage })
       : t(($) => $.wakeups.system.title_all);
   const paused = rule.paused_reason
@@ -95,17 +100,33 @@ function SystemWakeupChip({
   const label = !rule.enabled
     ? t(($) => $.wakeups.system.chip_off)
     : !rule.target
-      ? t(($) => $.wakeups.system.chip_assignee)
+      ? delivered
+        ? t(($) => $.wakeups.system.chip_assignee_delivered)
+        : t(($) => $.wakeups.system.chip_assignee)
       : rule.target.type === "member"
-        ? t(($) => $.wakeups.system.chip_notify, { name: rule.target.name })
-        : t(($) => $.wakeups.system.chip_wake, { name: rule.target.name });
-  const save = (input: { enabled: boolean; instruction: string }) =>
-    update.mutateAsync({ rule: rule.rule, ...input });
-  const toggle = (enabled: boolean) => {
-    void save({ enabled, instruction: rule.instruction }).catch(() =>
-      toast.error(t(($) => $.wakeups.system.save_error)),
-    );
-  };
+        ? delivered
+          ? t(($) => $.wakeups.system.chip_notify_delivered, { name: rule.target.name })
+          : t(($) => $.wakeups.system.chip_notify, { name: rule.target.name })
+        : delivered
+          ? t(($) => $.wakeups.system.chip_wake_delivered, { name: rule.target.name })
+          : t(($) => $.wakeups.system.chip_wake, { name: rule.target.name });
+  const save = (input: SystemWakeupInput) => update.mutateAsync({ rule: rule.rule, ...input });
+  const waitingFor = (wait: SubIssueWait) =>
+    wait.reason
+      ? t(($) => $.wakeups.system.waiting_item, {
+          id: wait.identifier,
+          reason: t(($) => $.wakeups.system.waiting_reason[wait.reason as Exclude<SubIssueWait["reason"], "">]),
+        })
+      : wait.identifier;
+  const waiting = delivered && rule.waiting_on ? rule.waiting_on.map(waitingFor) : rule.waiting;
+  const undelivered = delivered ? (rule.undelivered ?? 0) : 0;
+  const counts = { done: rule.total - rule.remaining - undelivered, total: rule.total };
+  const progress: string[] = [];
+  if (!delivered) progress.push(t(($) => $.wakeups.system.progress, counts));
+  else if (rule.total > 0) progress.push(t(($) => $.wakeups.system.progress_delivered, counts));
+  if (undelivered > 0) progress.push(t(($) => $.wakeups.system.undelivered, { count: undelivered }));
+  if (waiting.length > 0) progress.push(t(($) => $.wakeups.system.waiting_on, { ids: waiting.join(", ") }));
+  if (rule.not_started) progress.push(t(($) => $.wakeups.system.not_started, { count: rule.not_started }));
   return (
     <Popover>
       <PopoverTrigger
@@ -120,11 +141,10 @@ function SystemWakeupChip({
           />
         }
       >
-        {rule.enabled ? (
-          <Bell className="size-3.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <BellOff className="size-3.5 shrink-0 text-faint-foreground" aria-hidden="true" />
-        )}
+        <BellToggleIcon
+          active={rule.enabled}
+          className={cn("size-3.5 shrink-0", !rule.enabled && "text-faint-foreground")}
+        />
         <span className="truncate">{label}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto" keepMounted>
@@ -142,28 +162,28 @@ function SystemWakeupChip({
               : t(($) => $.wakeups.system.target_none)}
           </dd>
           <dt className="text-muted-foreground">{t(($) => $.wakeups.system.progress_title)}</dt>
-          <dd>
-            {t(($) => $.wakeups.system.progress, { done: rule.total - rule.remaining, total: rule.total })}
-            {rule.waiting.length > 0 &&
-              ` · ${t(($) => $.wakeups.system.waiting_on, { ids: rule.waiting.join(", ") })}`}
-          </dd>
+          <dd>{progress.join(" · ")}</dd>
           <dt className="text-muted-foreground">{t(($) => $.wakeups.system.skip_title)}</dt>
           <dd>{t(($) => $.wakeups.system.skip)}</dd>
           <dt className="text-muted-foreground">{t(($) => $.wakeups.source_title)}</dt>
           <dd>{t(($) => $.wakeups.system.source)}</dd>
         </dl>
         <InstructionEditor rule={rule} pending={update.isPending} onSave={save} />
-        <div className="flex items-center gap-2 border-t border-border pt-2.5">
-          <span className="flex-1 text-caption">{t(($) => $.wakeups.system.enable)}</span>
-          <Switch
-            checked={rule.enabled}
-            disabled={update.isPending}
-            aria-label={t(($) => $.wakeups.system.toggle)}
-            onCheckedChange={toggle}
+        <div className="flex items-center gap-2 border-t border-border pt-3">
+          <span className="flex-1 text-caption">{t(($) => $.wakeups.system.timing)}</span>
+          <ChildDoneTimingSelect
+            setting={rule}
+            label={t(($) => $.wakeups.system.timing)}
+            pending={update.isPending}
+            onChange={(input) =>
+              void save(input).catch(() => toast.error(t(($) => $.wakeups.system.save_error)))
+            }
           />
         </div>
         <p className="text-caption text-muted-foreground">
-          {rule.workspace_default ? t(($) => $.wakeups.system.default_on) : t(($) => $.wakeups.system.default_off)}{" "}
+          {t(($) => $.wakeups.system.workspace_default, {
+            value: settingLabel({ enabled: rule.workspace_default, timing: rule.workspace_timing }),
+          })}{" "}
           <AppLink
             href={wakeupsHref(paths.autopilots())}
             className="rounded-xs font-medium text-brand hover:underline focus-visible:outline-2 focus-visible:outline-ring"
@@ -192,7 +212,7 @@ function InstructionEditor({
 }: {
   rule: SystemWakeup;
   pending: boolean;
-  onSave: (input: { enabled: boolean; instruction: string }) => Promise<unknown>;
+  onSave: (input: SystemWakeupInput) => Promise<unknown>;
 }) {
   const { t } = useT("issues");
   const id = useId();
@@ -247,8 +267,12 @@ function InstructionEditor({
         try {
           await onSave({ enabled: rule.enabled, instruction });
           setEditing(false);
-        } catch {
-          setError(t(($) => $.wakeups.system.save_error));
+        } catch (err) {
+          setError(
+            err instanceof ApiError && err.status === 403
+              ? t(($) => $.wakeups.system.instruction_denied)
+              : t(($) => $.wakeups.system.save_error),
+          );
         }
       }}
     >

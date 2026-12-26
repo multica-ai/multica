@@ -13,7 +13,9 @@
     "history": "Historial",
     "more": "Más",
     "copy_link": "Copiar enlace",
-    "open_folder": "Abrir carpeta"
+    "open_folder": "Abrir carpeta",
+    "open_in_new_tab": "Abrir en una pestaña nueva",
+    "open_in_new_window": "Abrir en una ventana nueva"
   },
   "errors": {
     "move": "No se pudo mover el elemento",
@@ -90,7 +92,7 @@
   },
   "not_found": {
     "title": "Documento no encontrado",
-    "description": "Puede haberse eliminado."
+    "description": "Puede haberse eliminado o es posible que no tengas acceso."
   },
   "edited": "Editado {{time}}",
   "view_history": "Ver historial",

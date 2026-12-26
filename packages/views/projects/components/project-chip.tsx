@@ -29,16 +29,20 @@ const BASE_CLASS =
 
 /** The project a chip shows, from the project list cache or its own query. */
 export function useChipProject(projectId: string) {
+  return useChipProjectQuery(projectId).project;
+}
+
+function useChipProjectQuery(projectId: string) {
   const wsId = useWorkspaceId();
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const listProject = projects.find((p) => p.id === projectId);
 
-  const { data: detailProject } = useQuery({
+  const { data: detailProject, isLoading } = useQuery({
     ...projectDetailOptions(wsId, projectId),
     enabled: !listProject,
   });
 
-  return listProject ?? detailProject;
+  return { project: listProject ?? detailProject, isLoading };
 }
 
 export function ProjectChip({
@@ -47,12 +51,12 @@ export function ProjectChip({
   className,
 }: ProjectChipProps) {
   const { t } = useT("projects");
-  const project = useChipProject(projectId);
+  const { project, isLoading } = useChipProjectQuery(projectId);
   const cls = className ? `${BASE_CLASS} ${className}` : BASE_CLASS;
 
   if (!project) {
     return (
-      <span className={cls}>
+      <span className={cls} data-awaiting-size={isLoading || undefined}>
         <ProjectIcon size="md" />
         <span className="min-w-0 truncate text-muted-foreground">
           {fallbackLabel ?? t(($) => $.chip.fallback_label)}

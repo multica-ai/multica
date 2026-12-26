@@ -13,7 +13,6 @@ import type { TaskStatusPillStageOverrides } from "./chat-stage";
 import { useChatWakeups } from "./chat-wakeups";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import {
-  CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX,
   isProjectKickoffTurn,
   isVisibleChatMessage,
   mergeOptimisticMessages,
@@ -40,10 +39,16 @@ export function ChatWindowMessages({
   onPromptHistoryChange,
   annotations,
   hideWakeupCards,
+  hideActiveWakeupCards,
   listHeader,
   kickoffStatusLabels,
   queue,
   onResendMessage,
+  agentId,
+  onNewChat,
+  freshContextMode,
+  onRetryWakeup,
+  onRetryProjectCheckin,
   sendScrollNonce,
   scrollHandleRef,
   showMinimap = false,
@@ -69,12 +74,18 @@ export function ChatWindowMessages({
   onPromptHistoryChange?: (prompts: string[]) => void;
   annotations?: ComponentProps<typeof ChatMessageList>["annotations"];
   hideWakeupCards?: boolean;
+  hideActiveWakeupCards?: boolean;
   /** Optional permanent conversation-start header placed at the top of the message list. */
   listHeader?: ReactNode;
   /** Optional stage label overrides applied to the native status row during a project kickoff turn. */
   kickoffStatusLabels?: TaskStatusPillStageOverrides;
   queue?: ComponentProps<typeof ChatMessageList>["queue"];
   onResendMessage?: ComponentProps<typeof ChatMessageList>["onResendMessage"];
+  agentId?: ComponentProps<typeof ChatMessageList>["agentId"];
+  onNewChat?: ComponentProps<typeof ChatMessageList>["onNewChat"];
+  freshContextMode?: ComponentProps<typeof ChatMessageList>["freshContextMode"];
+  onRetryWakeup?: ComponentProps<typeof ChatMessageList>["onRetryWakeup"];
+  onRetryProjectCheckin?: ComponentProps<typeof ChatMessageList>["onRetryProjectCheckin"];
   sendScrollNonce?: ComponentProps<typeof ChatMessageList>["sendScrollNonce"];
   scrollHandleRef?: ComponentProps<typeof ChatMessageList>["scrollHandleRef"];
   showMinimap?: boolean;
@@ -150,11 +161,6 @@ export function ChatWindowMessages({
     onPromptHistoryChange?.(promptHistory);
   }, [onPromptHistoryChange, promptHistory]);
 
-  // Older pages prepend rows without changing the newest window's indices.
-  const olderMessageCount = useMemo(
-    () => pages.slice(1).reduce((count, page) => count + page.messages.length, 0),
-    [pages],
-  );
   const showSkeleton =
     !!sessionId && optimisticMessages.length === 0 && (isLoading || pendingTaskLoading);
   const visibleMessages = useMemo(
@@ -196,9 +202,6 @@ export function ChatWindowMessages({
           messages={messages}
           pendingTask={pendingTask}
           availability={availability}
-          firstItemIndex={messages.length > 0
-            ? CHAT_VIRTUOSO_INITIAL_FIRST_ITEM_INDEX - olderMessageCount
-            : 0}
           hasOlderMessages={!!hasNextPage}
           isFetchingOlderMessages={isFetchingNextPage}
           onLoadOlderMessages={() => void fetchNextPage()}
@@ -210,10 +213,16 @@ export function ChatWindowMessages({
           annotations={annotations}
           wakeups={wakeups}
           hideWakeupCards={hideWakeupCards}
+          hideActiveWakeupCards={hideActiveWakeupCards}
           listHeader={listHeader}
           statusPillLabelOverrides={isKickoffTurn ? kickoffStatusLabels : undefined}
           queue={queue}
           onResendMessage={onResendMessage}
+          agentId={agentId}
+          onNewChat={onNewChat}
+          freshContextMode={freshContextMode}
+          onRetryWakeup={onRetryWakeup}
+          onRetryProjectCheckin={onRetryProjectCheckin}
           sendScrollNonce={sendScrollNonce}
           scrollHandleRef={scrollHandleRef}
           showMinimap={showMinimap}

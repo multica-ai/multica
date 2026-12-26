@@ -11,16 +11,16 @@ import (
 )
 
 type chatTaskPrivacyFixture struct {
-	ownerID     string
-	agentID     string
-	chatTaskID  string
-	issueTaskID string
+	ownerID       string
+	agentID       string
+	chatTaskID    string
+	channelTaskID string
+	issueTaskID   string
 }
 
-// seedChatTaskPrivacy builds a plain member's agent with a finished chat task
-// the member started and a running issue task, both carrying a result and an
-// error. The bystander in these tests is testUserID, the workspace owner, so an
-// admin role cannot be what decides access.
+// Use a member's private chat, a channel task requested by another member
+// and an issue task on the same agent. The second member is the workspace
+// owner, so admin privileges cannot be what decides transcript access.
 func seedChatTaskPrivacy(t *testing.T) chatTaskPrivacyFixture {
 	t.Helper()
 	ownerID := dbfx.User(t, "Chat task owner", "chat-task-privacy-owner@example.test")
@@ -42,6 +42,17 @@ func seedChatTaskPrivacy(t *testing.T) chatTaskPrivacyFixture {
 		"type":    "text",
 		"content": "private chat transcript",
 	})
+	// The first caller and the author of the next turn are different people.
+	channelID := dbfx.ChatSession(t, agentID, testutil.Cols{"creator_id": ownerID, "is_project_channel": true})
+	channelTaskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID, "chat_session_id": channelID, "initiator_user_id": testUserID,
+		"status": "running", "started_at": testutil.Raw("now()"),
+		"result": testutil.Raw(`'{"output":"channel reply"}'::jsonb`),
+		"error":  "channel error",
+	})
+	dbfx.Insert(t, "task_message", testutil.Cols{
+		"task_id": channelTaskID, "seq": 1, "type": "text", "content": "channel transcript",
+	})
 	issueID := dbfx.Issue(t, "chat task privacy issue", testutil.Cols{"status": "in_progress"})
 	issueTaskID := dbfx.Task(t, agentID, testutil.Cols{
 		"runtime_id": runtimeID,
@@ -51,7 +62,7 @@ func seedChatTaskPrivacy(t *testing.T) chatTaskPrivacyFixture {
 		"result":     testutil.Raw(`'{"output":"issue output"}'::jsonb`),
 		"error":      "issue error",
 	})
-	return chatTaskPrivacyFixture{ownerID: ownerID, agentID: agentID, chatTaskID: chatTaskID, issueTaskID: issueTaskID}
+	return chatTaskPrivacyFixture{ownerID: ownerID, agentID: agentID, chatTaskID: chatTaskID, channelTaskID: channelTaskID, issueTaskID: issueTaskID}
 }
 
 func TestListTaskMessagesByUserHidesChatTranscriptFromNonOwner(t *testing.T) {
@@ -72,6 +83,22 @@ func TestListTaskMessagesByUserHidesChatTranscriptFromNonOwner(t *testing.T) {
 	}
 	read(testUserID, f.chatTaskID).Want(http.StatusNotFound)
 	read(testUserID, f.issueTaskID).Want(http.StatusOK)
+	read(f.ownerID, f.channelTaskID).Want(http.StatusNotFound)
+	read(testUserID, f.channelTaskID).Want(http.StatusNotFound)
+
+	// The per-batch realtime lookup must agree with the full scope lookup.
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.channelTaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := testHandler.TaskService.ResolveTaskScopeChecked(t.Context(), task)
+	if err != nil || scope.ChatSessionOwnerID != "" || scope.WorkspaceID != testWorkspaceID {
+		t.Fatalf("channel task scope = %+v, err = %v", scope, err)
+	}
+	target, err := testHandler.Queries.GetTaskMessageReportTarget(t.Context(), task.ID)
+	if err != nil || target.ChatSessionOwnerID.Valid || target.ChatSessionWorkspaceID != parseUUID(testWorkspaceID) {
+		t.Fatalf("channel message target owner = %v, err = %v", target.ChatSessionOwnerID, err)
+	}
 }
 
 func TestAgentTaskListsRedactForeignChatTaskContent(t *testing.T) {
@@ -102,15 +129,21 @@ func TestAgentTaskListsRedactForeignChatTaskContent(t *testing.T) {
 				for _, task := range list(t, viewer) {
 					byViewer[viewer][task.ID] = task
 				}
-				for _, id := range []string{f.chatTaskID, f.issueTaskID} {
+				if channel := byViewer[viewer][f.channelTaskID]; channel.Result != nil || channel.Error != nil {
+					t.Errorf("viewer %s saw the channel task content", viewer)
+				}
+				for _, id := range []string{f.chatTaskID, f.issueTaskID, f.channelTaskID} {
 					if _, ok := byViewer[viewer][id]; !ok {
 						t.Fatalf("viewer %s: task %s missing; rows must stay listed for presence", viewer, id)
 					}
 				}
 			}
 
+			// Run history never returns a result, so there only the error
+			// tells an owner's row from a redacted one.
+			returnsResult := name != "agent tasks"
 			own := byViewer[f.ownerID][f.chatTaskID]
-			if own.Result == nil || own.Error == nil || *own.Error != "private chat error" {
+			if (own.Result != nil) != returnsResult || own.Error == nil || *own.Error != "private chat error" {
 				t.Fatalf("owner sees chat task result=%v error=%v, want full content", own.Result, own.Error)
 			}
 			foreign := byViewer[testUserID][f.chatTaskID]
@@ -121,7 +154,7 @@ func TestAgentTaskListsRedactForeignChatTaskContent(t *testing.T) {
 				t.Fatalf("non-owner chat row = %+v, want its metadata kept", foreign)
 			}
 			issue := byViewer[testUserID][f.issueTaskID]
-			if issue.Result == nil || issue.Error == nil || *issue.Error != "issue error" {
+			if (issue.Result != nil) != returnsResult || issue.Error == nil || *issue.Error != "issue error" {
 				t.Fatalf("issue task result=%v error=%v, want it untouched", issue.Result, issue.Error)
 			}
 		})

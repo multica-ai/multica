@@ -1206,3 +1206,95 @@ func TestLarkCLIApp_ProxyEnforcesBodyPermissionAndInviteRules(t *testing.T) {
 		t.Fatalf("blocked asymmetric call reached upstream: %v", f.up.proxyCalls)
 	}
 }
+
+// MUL-11839: without MULTICA_APPS_SECRET_KEY, agents must not emit dead-end
+// connection cards for built-in native apps (feishu / mobbin), and connect /
+// team-request endpoints must report apps_not_configured instead of falling
+// through to Composio with "app not supported".
+func TestDisabledBuiltinApps_RefuseRequestsAndConnectWithoutKey(t *testing.T) {
+	f := newAppsFixture(t)
+	token := f.token(t)
+
+	for _, tc := range []struct {
+		slug, wantLabel string
+	}{
+		{"feishu", "Feishu / Lark"},
+		{"mobbin", "Mobbin"},
+	} {
+		// 1. MCP gateway apps_request_connection refuses and writes no request.
+		_, text, isErr := f.gateway(t, token, "apps_request_connection", map[string]any{
+			"app":     tc.slug,
+			"summary": "need " + tc.slug,
+		})
+		if !isErr || !strings.Contains(text, tc.wantLabel) || !strings.Contains(text, "not configured on this server") {
+			t.Fatalf("apps_request_connection(%s) = (isErr=%v, %q), want error mentioning %q not configured", tc.slug, isErr, text, tc.wantLabel)
+		}
+
+		// 2. Personal connect returns 403 apps_not_configured (not 400 app not supported).
+		w := httptest.NewRecorder()
+		f.h.ConnectPersonalApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/personal/connect", map[string]string{"toolkit_slug": tc.slug}))
+		var errResp struct{ Code, Error string }
+		_ = json.Unmarshal(w.Body.Bytes(), &errResp)
+		if w.Code != http.StatusForbidden || errResp.Code != "apps_not_configured" || !strings.Contains(errResp.Error, tc.wantLabel) {
+			t.Fatalf("ConnectPersonalApp(%s) = %d %s, want 403 apps_not_configured", tc.slug, w.Code, w.Body.String())
+		}
+
+		// 3. Team connect returns 403 apps_not_configured (not 400 app not supported).
+		w = httptest.NewRecorder()
+		f.h.ConnectTeamApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/team/connect", map[string]string{"toolkit_slug": tc.slug}))
+		errResp = struct{ Code, Error string }{}
+		_ = json.Unmarshal(w.Body.Bytes(), &errResp)
+		if w.Code != http.StatusForbidden || errResp.Code != "apps_not_configured" || !strings.Contains(errResp.Error, tc.wantLabel) {
+			t.Fatalf("ConnectTeamApp(%s) = %d %s, want 403 apps_not_configured", tc.slug, w.Code, w.Body.String())
+		}
+
+		// 4. Member team request returns 403 apps_not_configured.
+		w = httptest.NewRecorder()
+		f.h.RequestTeamApp(w, appsReqAs(t, f.member, http.MethodPost, "/api/apps/team/requests", map[string]string{"toolkit_slug": tc.slug}))
+		errResp = struct{ Code, Error string }{}
+		_ = json.Unmarshal(w.Body.Bytes(), &errResp)
+		if w.Code != http.StatusForbidden || errResp.Code != "apps_not_configured" {
+			t.Fatalf("RequestTeamApp(%s) = %d %s, want 403 apps_not_configured", tc.slug, w.Code, w.Body.String())
+		}
+	}
+
+	var reqCount int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM app_action_request WHERE workspace_id = $1 AND toolkit_slug = ANY($2::text[])`, testWorkspaceID, []string{"feishu", "mobbin"}).Scan(&reqCount); err != nil {
+		t.Fatal(err)
+	}
+	if reqCount != 0 {
+		t.Fatalf("app_action_request rows for disabled built-in apps = %d, want 0", reqCount)
+	}
+
+	// Team-scope agent attachment for feishu is still refused even without the key.
+	if w := f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "feishu", "account_scope": "team", "level": "read"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("UpdateAgentApps(feishu team) without key = %d: %s, want 400", w.Code, w.Body.String())
+	}
+}
+
+// MUL-11839: when MULTICA_APPS_SECRET_KEY is configured and an older client
+// hits POST /api/apps/personal/connect for feishu, return actionable update
+// guidance instead of developer jargon or "app not supported".
+func TestLarkCLIApp_OldClientConnectPersonalReturnsUpdateGuidance(t *testing.T) {
+	f := newLarkAppsFixture(t)
+
+	w := httptest.NewRecorder()
+	f.h.ConnectPersonalApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/personal/connect", map[string]string{"toolkit_slug": "feishu"}))
+	var errResp struct{ Code, Error string }
+	_ = json.Unmarshal(w.Body.Bytes(), &errResp)
+	if w.Code != http.StatusBadRequest || errResp.Code != "client_update_required" || !strings.Contains(errResp.Error, "Update your app") {
+		t.Fatalf("ConnectPersonalApp(feishu) = %d %s, want 400 client_update_required with update guidance", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	f.h.ConnectTeamApp(w, appsReqAs(t, testUserID, http.MethodPost, "/api/apps/team/connect", map[string]string{"toolkit_slug": "feishu"}))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "team account is not yet supported") {
+		t.Fatalf("ConnectTeamApp(feishu) = %d %s, want 400 team scope unsupported", w.Code, w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	f.h.RequestTeamApp(w, appsReqAs(t, f.member, http.MethodPost, "/api/apps/team/requests", map[string]string{"toolkit_slug": "feishu"}))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "team account is not yet supported") {
+		t.Fatalf("RequestTeamApp(feishu) = %d %s, want 400 team scope unsupported", w.Code, w.Body.String())
+	}
+}

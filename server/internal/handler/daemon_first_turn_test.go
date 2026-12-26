@@ -30,15 +30,19 @@ type firstTurnClaim struct {
 	FirstTurnIssue json.RawMessage `json:"first_turn_issue"`
 }
 
-// claimFirstTurn claims runtimeID's next task as a daemon that advertises
-// first-turn-issue-v1 when capable is set.
-func claimFirstTurn(t *testing.T, runtimeID string, capable bool) firstTurnClaim {
-	t.Helper()
+func firstTurnClaimRequest(runtimeID string, capable bool) *http.Request {
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
 	if capable {
 		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
 	}
-	req = withURLParam(req, "runtimeId", runtimeID)
+	return withURLParam(req, "runtimeId", runtimeID)
+}
+
+// claimFirstTurn claims runtimeID's next task as a daemon that advertises
+// first-turn-issue-v1 when capable is set.
+func claimFirstTurn(t *testing.T, runtimeID string, capable bool) firstTurnClaim {
+	t.Helper()
+	req := firstTurnClaimRequest(runtimeID, capable)
 	var resp struct {
 		Task *firstTurnClaim `json:"task"`
 	}
@@ -107,19 +111,22 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := 600000 + int(time.Now().UnixNano()%100000)*10
 			secret := dbfx.Issue(t, marker+" secret blocker", testutil.Cols{"project_id": projectID, "number": base})
+			fileURL := "https://cdn.example.com/" + marker + "/"
 			issueID := dbfx.Issue(t, marker+" assigned issue", testutil.Cols{
 				"number":      base + 1,
-				"description": "Fix the `login` page <b>now</b> & keep \"quotes\"\n```\nnot a fence\n```",
+				"description": "Fix the `login` page <b>now</b> & keep \"quotes\"\n```\nnot a fence\n```\n[spec.txt](" + fileURL + "spec.txt)",
 				"metadata":    testutil.Raw(`'{"external_issue_url":"https://example.com/1"}'::jsonb`),
 			})
 			dbfx.InsertNoID(t, "issue_blocker", testutil.Cols{
 				"workspace_id": testWorkspaceID, "issue_id": issueID, "blocker_issue_id": secret,
 				"created_by_type": "member", "created_by_id": testUserID,
 			}, "issue_id = $1 AND blocker_issue_id = $2", issueID, secret)
-			dbfx.Insert(t, "attachment", testutil.Cols{
-				"workspace_id": testWorkspaceID, "issue_id": issueID, "uploader_type": "member", "uploader_id": testUserID,
-				"filename": "spec.txt", "url": "https://cdn.example.com/" + marker + "/spec.txt", "content_type": "text/plain", "size_bytes": 4,
-			})
+			for _, name := range []string{"spec.txt", "unreferenced.txt"} {
+				dbfx.Insert(t, "attachment", testutil.Cols{
+					"workspace_id": testWorkspaceID, "issue_id": issueID, "uploader_type": "member", "uploader_id": testUserID,
+					"filename": name, "url": fileURL + name, "content_type": "text/plain", "size_bytes": 4,
+				})
+			}
 
 			runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime "+tc.name)
 			agentID := dbfx.Agent(t, marker+" agent "+tc.name, runtimeID)
@@ -142,6 +149,10 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 			read := readIssueAsRun(t, claim.AuthToken, issueID)
 			if !reflect.DeepEqual(carried, read) {
 				t.Fatalf("first_turn_issue differs from the run's own read:\n  claim %s\n  read  %v", claim.FirstTurnIssue, read)
+			}
+			attachments, _ := carried["attachments"].([]any)
+			if len(attachments) != 1 || attachments[0].(map[string]any)["filename"] != "spec.txt" {
+				t.Fatalf("attachments = %v, want only the referenced spec.txt", carried["attachments"])
 			}
 			blockedBy, _ := carried["blocked_by"].([]any)
 			if len(blockedBy) != tc.wantBlockedBy {
@@ -304,13 +315,16 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
 	ctx := context.Background()
 
-	t.Run("moved to restricted project during flush", func(t *testing.T) {
+	// Exercise preparation and final delivery independently. A cancelled
+	// claim alone cannot tell us what the optional opening read contained.
+	setupMove := func(t *testing.T) (runtimeID, taskID string) {
+		t.Helper()
 		marker := fmt.Sprintf("ftmove%d", time.Now().UnixNano())
 		outsider := createPlainMember(t, marker+"-outsider@multica.test")
 		restrictedProjectID := dbfx.Project(t, marker+" private", testutil.Cols{"visibility": projectaccess.VisibilityPrivate})
 		addProjectMemberRow(t, restrictedProjectID, testUserID)
 
-		runtimeID := createClaimReclaimRuntime(t, ctx, marker+" runtime")
+		runtimeID = createClaimReclaimRuntime(t, ctx, marker+" runtime")
 		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, marker+" agent")
 		dbfx.Exec(t, `UPDATE issue SET description = 'Before move' WHERE id = $1`, issueID)
 
@@ -331,19 +345,46 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"loaded":false}`))
 		}))
-		defer service.Close()
+		t.Cleanup(service.Close)
 		useCollab(t, service.URL)
+		t.Cleanup(func() {
+			if got := flushCalls.Load(); got != 1 {
+				t.Errorf("collab flush calls = %d, want 1", got)
+			}
+		})
 
-		dbfx.Task(t, agentID, testutil.Cols{
+		taskID = dbfx.Task(t, agentID, testutil.Cols{
 			"runtime_id": runtimeID, "issue_id": issueID,
 			"originator_user_id": outsider, "accountable_user_id": outsider,
 		})
-		claim := claimFirstTurn(t, runtimeID, true)
-		if got := flushCalls.Load(); got != 1 {
-			t.Fatalf("collab flush calls = %d, want 1 (test must actually exercise post-flush recheck)", got)
+		return runtimeID, taskID
+	}
+
+	t.Run("opening read omits issue moved to restricted project", func(t *testing.T) {
+		runtimeID, taskID := setupMove(t)
+		task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
 		}
-		if len(claim.FirstTurnIssue) != 0 {
-			t.Fatalf("first_turn_issue leaked after concurrent move to restricted project: %s", claim.FirstTurnIssue)
+		issue, err := testHandler.Queries.GetIssue(ctx, task.IssueID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, snapshot := testHandler.firstTurnIssue(firstTurnClaimRequest(runtimeID, true), &task, issue)
+		if len(record) != 0 || snapshot.Description != issue.Description {
+			t.Fatal("expected no opening record and the original issue description")
+		}
+	})
+
+	t.Run("moved to restricted project during flush", func(t *testing.T) {
+		runtimeID, taskID := setupMove(t)
+		w := testutil.Call(t, testHandler.ClaimTaskByRuntime, firstTurnClaimRequest(runtimeID, true)).Want(http.StatusOK)
+		if strings.TrimSpace(w.Body.String()) != `{"task":null}` {
+			t.Fatal("expected an empty poll after the project move")
+		}
+		if dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'cancelled'`, taskID) != 1 ||
+			dbfx.Count(t, `SELECT count(*) FROM task_token WHERE task_id = $1`, taskID) != 0 {
+			t.Fatal("expected cancellation without a task token")
 		}
 	})
 

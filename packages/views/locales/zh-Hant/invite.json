@@ -24,6 +24,7 @@
     "go_to_dashboard": "前往工作區"
   },
   "linked": {
+    "wrong_account": "請切換至受邀帳號再接受邀請。",
     "not_found": "此邀請可能已過期、已被撤銷，或不屬於你的帳號。",
     "accepted": "此邀請已被接受。",
     "declined": "此邀請已被拒絕。",

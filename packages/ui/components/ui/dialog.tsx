@@ -51,7 +51,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-backdrop-scrim data-open:animation-duration-[var(--dialog-enter-duration)] data-closed:animation-duration-[var(--dialog-exit-duration)] data-open:ease-[var(--dialog-enter-easing)] data-closed:ease-[var(--dialog-exit-easing)] motion-reduce:animate-none! data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-backdrop-scrim transition-opacity duration-150 ease-ui-out data-ending-style:duration-100 data-ending-style:ease-ui-in data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-none",
         className
       )}
       {...props}
@@ -77,56 +77,77 @@ function SafeAreaLayer({ children }: { children: React.ReactNode }) {
   )
 }
 
-function DialogContent({
-  className,
-  children,
-  showCloseButton = true,
-  ...props
-}: DialogPrimitive.Popup.Props & {
+type DialogContentProps = DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
-}) {
+  /** Smoothly animate width/max-width/height changes (e.g. expandable composer dialogs). */
+  animateSize?: boolean
+}
+
+function DialogContent(props: DialogContentProps) {
   return (
     <DialogPortal>
       {/* Nested dialogs need their own backdrop for outside dismissal. */}
       <DialogOverlay forceRender />
       <SafeAreaLayer>
-        <DialogPrimitive.Popup
-          data-slot="dialog-content"
-          className={cn(
-            // The popup is centred by transform, so without a height bound it
-            // grows in both directions and pushes its own footer past the
-            // viewport edge — the save button of a content-driven dialog (a
-            // property with many options, say) becomes unclickable. Cap it to
-            // the safe area and let it scroll as a last resort; a dialog that
-            // fits is unaffected. `overflow-auto` shares tailwind-merge's
-            // conflict group with `overflow-hidden`, so a dialog that manages
-            // its own scrolling still opts out by passing that.
-            "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100%-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-dialog bg-surface-raised p-4 text-body text-popover-foreground shadow-floating ring-1 ring-floating-border data-open:animation-duration-[var(--dialog-enter-duration)] data-closed:animation-duration-[var(--dialog-exit-duration)] data-open:ease-[var(--dialog-enter-easing)] data-closed:ease-[var(--dialog-exit-easing)] motion-reduce:animate-none! outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-            className
-          )}
-          {...props}
-          data-modal-surface=""
-        >
-          {children}
-          {showCloseButton && (
-            <DialogPrimitive.Close
-              data-slot="dialog-close"
-              render={
-                <Button
-                  variant="ghost"
-                  className="absolute top-2 right-2"
-                  size="icon-sm"
-                />
-              }
-            >
-              <XIcon
-              />
-              <span className="sr-only">Close</span>
-            </DialogPrimitive.Close>
-          )}
-        </DialogPrimitive.Popup>
+        <DialogPopup {...props} />
       </SafeAreaLayer>
     </DialogPortal>
+  )
+}
+
+function DialogPopup({
+  className,
+  children,
+  showCloseButton = true,
+  animateSize = false,
+  ...props
+}: DialogContentProps) {
+  // The portal mounts fresh on each open. Keep the title width stable when
+  // a pending action temporarily removes the close button.
+  const [openedWithCloseButton] = React.useState(showCloseButton)
+
+  return (
+    <DialogPrimitive.Popup
+      data-slot="dialog-content"
+      className={cn(
+        // The popup is centred by transform, so without a height bound it
+        // grows in both directions and pushes its own footer past the
+        // viewport edge — the save button of a content-driven dialog (a
+        // property with many options, say) becomes unclickable. Cap it to
+        // the safe area and let it scroll as a last resort; a dialog that
+        // fits is unaffected. `overflow-auto` shares tailwind-merge's
+        // conflict group with `overflow-hidden`, so a dialog that manages
+        // its own scrolling still opts out by passing that.
+        "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100%-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-dialog bg-surface-raised p-4 text-body text-popover-foreground shadow-floating ring-1 ring-floating-border outline-none sm:max-w-sm ease-ui-out data-ending-style:duration-100 data-ending-style:ease-ui-in data-starting-style:opacity-0 data-starting-style:scale-95 data-ending-style:opacity-0 data-ending-style:scale-95 motion-reduce:transition-none",
+        // The built-in close button extends 20px into the padded content.
+        // Custom headers and titles own their spacing (including truncation).
+        (openedWithCloseButton || showCloseButton) && "[&>.dialog-default-header:first-child>.dialog-default-title:first-child]:pr-6",
+        animateSize
+          ? "transition-[opacity,scale,width,max-width,height] [interpolate-size:allow-keywords] duration-200"
+          : "transition-[opacity,scale] duration-150",
+        className
+      )}
+      {...props}
+      data-modal-surface=""
+    >
+      {children}
+      {showCloseButton && (
+        <DialogPrimitive.Close
+          data-slot="dialog-close"
+          render={
+            <Button
+              variant="ghost"
+              className="absolute top-2 right-2 rounded-button"
+              size="icon-sm"
+            />
+          }
+        >
+          <XIcon
+          />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
+      )}
+    </DialogPrimitive.Popup>
   )
 }
 
@@ -134,7 +155,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex flex-col gap-2", !className && "dialog-default-header", className)}
       {...props}
     />
   )
@@ -152,7 +173,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-dialog border-t border-surface-border bg-surface-hover/70 p-4 sm:flex-row sm:justify-end",
+        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-dialog border-t border-surface-border bg-surface-hover/70 p-3 sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -172,7 +193,8 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "font-heading text-title-sm leading-none font-medium",
+        "font-heading text-title-sm font-medium",
+        className ? "leading-none" : "dialog-default-title leading-tight text-balance wrap-anywhere",
         className
       )}
       {...props}
@@ -188,7 +210,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-body text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "text-body text-muted-foreground text-pretty wrap-anywhere *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}

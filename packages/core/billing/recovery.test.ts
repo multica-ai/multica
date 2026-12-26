@@ -8,6 +8,7 @@ const actions = (
     purchaseSeats: boolean;
     changePlan: boolean;
     checkPlanChange: boolean;
+    cancelScheduledPlanChange: boolean;
     purchaseAutopilotRuns: boolean;
   }> = {},
 ) => ({
@@ -16,6 +17,7 @@ const actions = (
   purchaseSeats: false,
   changePlan: false,
   checkPlanChange: false,
+  cancelScheduledPlanChange: false,
   purchaseAutopilotRuns: false,
   startTrial: false,
   ...overrides,

@@ -116,7 +116,7 @@ func TestRevisionConflictsPreserveLatestIssueAndComment(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE id = $1`, commentID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	updateIssue := func(title, base string) *httptest.ResponseRecorder {
@@ -251,7 +251,7 @@ func TestTextBaselinesIgnoreUnrelatedAggregateRevisionChanges(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE id = $1`, commentID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// An unrelated priority write advances the aggregate owner revision.
@@ -370,7 +370,7 @@ func TestConcurrentRevisionWritesHaveExactlyOneWinner(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE id = $1`, commentID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	assertOneWinner := func(run func(value string) int) {
@@ -512,7 +512,7 @@ func TestNoOpIssueUpdateDoesNotAdvanceRevisionOrUpdatedAt(t *testing.T) {
 		t.Fatalf("seed old issue timestamp: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	w := httptest.NewRecorder()
@@ -555,7 +555,7 @@ func TestNoOpIssueWithAttachmentPublishesFreshOwnerBeforeAttachmentEvent(t *test
 	}
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM attachment WHERE id = $1`, attachmentID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	h := *testHandler
@@ -629,7 +629,7 @@ func TestIssueUpdateAndAttachmentBindingExcludeInterleavingMutation(t *testing.T
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, attachmentID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	reachedLink := make(chan struct{}, 1)
@@ -747,7 +747,7 @@ func TestIssueUpdateRollsBackWhenAttachmentBindingFails(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, attachmentID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	h := *testHandler
@@ -805,9 +805,9 @@ func TestAuxiliaryVisibleMutationsAdvanceOwnerRevisionExactlyOnce(t *testing.T) 
 		testPool.Exec(ctx, `DELETE FROM comment_reaction WHERE comment_id = $1`, commentID)
 		testPool.Exec(ctx, `DELETE FROM issue_reaction WHERE issue_id = $1`, issueID)
 		testPool.Exec(ctx, `DELETE FROM issue_to_label WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue_label WHERE id = $1`, labelID)
+		testPool.Exec(ctx, testutil.DeleteLabelByID, labelID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE id = $1`, commentID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	labelParams := db.AttachLabelToIssueParams{IssueID: issueUUID, LabelID: pgtype.UUID{Bytes: labelID, Valid: true}, WorkspaceID: workspaceUUID}

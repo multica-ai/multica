@@ -7,8 +7,10 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useAppearanceStore } from "@multica/core/appearance";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import enCommon from "../locales/en/common.json";
 import enChat from "../locales/en/chat.json";
+import { AppShellProvider } from "../layout/app-shell-context";
 import {
   NavigationProvider,
   type NavigationAdapter,
@@ -157,7 +159,15 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
   useIsMobile: () => layout.width < 768,
   useIsCompact: () => layout.width < 768,
 }));
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
+vi.mock("../common/actor-avatar", () => ({
+  ActorAvatar: () => <span data-testid="actor-avatar" />,
+}));
 vi.mock("@multica/core/paths", () => ({
+  spaceForPath: () => "chat",
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
   useRequiredWorkspaceSlug: () => "acme",
   useWorkspacePaths: () => ({ chat: () => "/acme/chat" }),
 }));
@@ -252,7 +262,6 @@ vi.mock("./components/use-chat-controller", async () => {
         hasOrderedFollowUps: false,
         showSkeleton: false,
         hasMessages: mockHasMessages.current,
-        firstItemIndex: 0,
         hasOlderMessages: false,
         isFetchingOlderMessages: false,
         fetchOlderMessages,
@@ -313,7 +322,6 @@ vi.mock("./components/use-chat-controller", async () => {
         pendingTaskId: null,
         showSkeleton: false,
         hasMessages: mockHasMessages.current,
-        firstItemIndex: 0,
         hasOlderMessages: false,
         isFetchingOlderMessages: false,
         fetchOlderMessages,
@@ -358,7 +366,6 @@ const agent: Agent = {
   runtime_id: "runtime-1",
   name: "Lambda",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -807,5 +814,133 @@ describe("ChatPage archive and session transitions", () => {
     expect(mockArchiveSession).toHaveBeenCalledWith("session-1");
     expect(mockAdvanceSelectionAfterArchive).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "select-thread" })).toBeInTheDocument();
+  });
+
+  it("opens straight into the ready composer on ?new=1 and strips the query param", () => {
+    const { replace } = renderPage("new=1");
+    expect(replace).toHaveBeenCalledWith("/acme/chat");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage across multica_v1", () => {
+  function renderInShell(v1Enabled: boolean, search = "") {
+    const replace = vi.fn();
+    const navigation: NavigationAdapter = {
+      push: vi.fn(),
+      replace,
+      back: vi.fn(),
+      pathname: "/acme/chat",
+      searchParams: new URLSearchParams(search),
+      hash: "",
+      getShareableUrl: (path) => path,
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <NavigationProvider value={navigation}>
+            <SidebarProvider>
+              <AppShellProvider v1Enabled={v1Enabled}>
+                <ChatPage />
+              </AppShellProvider>
+            </SidebarProvider>
+          </NavigationProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    return { ...view, replace };
+  }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("returns a bare Chat link to the last open chat under multica_v1", () => {
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace } = renderInShell(true);
+    expect(storeRef.current.activeSessionId).toBe("session-1");
+    expect(replace).toHaveBeenCalledWith("/acme/chat?session=session-1");
+  });
+
+  it("waits for a choice when a bare link has no chat to return to", () => {
+    const { replace } = renderInShell(true);
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByText("chat-input")).toBeNull();
+  });
+
+  it.each(["agent=agent-1", "new=1"])("starts fresh on ?%s despite a last open chat", (search) => {
+    storeRef.current = { activeSessionId: "session-1" };
+    const { replace } = renderInShell(true, search);
+    expect(storeRef.current.activeSessionId).toBeNull();
+    expect(replace).not.toHaveBeenCalledWith("/acme/chat?session=session-1");
+    expect(screen.getByText("chat-input")).toBeInTheDocument();
+  });
+
+  it("keeps the bare link's empty selection in the classic layout", () => {
+    storeRef.current = { activeSessionId: "session-1" };
+    renderInShell(false);
+    expect(storeRef.current.activeSessionId).toBeNull();
+  });
+
+  it("shows the thread list by default", () => {
+    const { container } = renderInShell(true, "session=session-1");
+    const column = container.querySelector("[data-slot='list-column']");
+    expect(column).toHaveAttribute("data-state", "expanded");
+  });
+
+  it("keeps reading and writing list_column_width when multica_v1 is disabled", () => {
+    localStorage.clear();
+    localStorage.setItem("list_column_width", "424");
+
+    const { container } = renderInShell(false);
+    const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
+    const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
+    const handle = container.querySelector<HTMLElement>("[data-slot='space-panel-resize']")!;
+
+    expect(column).toHaveClass("w-[min(var(--list-column-width),40vw)]");
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("424px");
+
+    vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ width: 424 } as DOMRect);
+    fireEvent.pointerDown(handle, { button: 0, isPrimary: true, pointerId: 11, clientX: 424 });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 11, clientX: 450 }));
+    });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { pointerId: 11, clientX: 450 }));
+    });
+
+    expect(localStorage.getItem("list_column_width")).toBe("450");
+    expect(localStorage.getItem("chat_list_width")).toBeNull();
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("450px");
+  });
+
+  it("reads and writes chat_list_width independently when multica_v1 is enabled", () => {
+    localStorage.clear();
+    localStorage.setItem("list_column_width", "424");
+
+    const { container } = renderInShell(true);
+
+    const wrapper = container.querySelector<HTMLElement>("[data-slot='sidebar-wrapper']")!;
+    const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
+    const handle = container.querySelector<HTMLElement>("[data-slot='space-panel-resize']")!;
+
+    expect(column).toHaveClass("w-[min(var(--chat-list-width),40vw)]");
+    expect(wrapper.style.getPropertyValue("--chat-list-width")).toBe("320px");
+
+    vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ width: 320 } as DOMRect);
+    fireEvent.pointerDown(handle, { button: 0, isPrimary: true, pointerId: 12, clientX: 320 });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 12, clientX: 390 }));
+    });
+    act(() => {
+      document.dispatchEvent(new PointerEvent("pointerup", { pointerId: 12, clientX: 390 }));
+    });
+
+    expect(localStorage.getItem("chat_list_width")).toBe("390");
+    expect(localStorage.getItem("list_column_width")).toBe("424");
+    expect(wrapper.style.getPropertyValue("--chat-list-width")).toBe("390px");
+    expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("424px");
   });
 });

@@ -88,6 +88,10 @@ type CommentWrite struct {
 	// MaxRunes bounds the rewritten Content length (0 uses the default
 	// CommentContentMaxChars limit).
 	MaxRunes int
+	// AgentWritten marks text an agent wrote. Its credentials are masked
+	// before it is stored whatever the scanner does, so a scanner records
+	// them as already redacted.
+	AgentWritten bool
 }
 
 // CommentScanner sees every comment created or edited through the comment

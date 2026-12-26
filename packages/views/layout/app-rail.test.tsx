@@ -19,12 +19,13 @@ import type { InboxItem } from "@multica/core/types";
 const state = vi.hoisted(() => ({
   pathname: "/acme/issues",
   search: "",
+  guest: false,
   inboxItems: undefined as InboxItem[] | undefined,
   appForeground: true,
   inboxUnread: 0,
   chatSessions: [] as { id: string; unread_count?: number }[],
   chat: { activeSessionId: null as string | null, isOpen: false },
-  stuck: [] as unknown[],
+  offlineRuns: null as { count: number } | null,
   desktop: false,
   markAllInboxRead: vi.fn(),
   markAllChatsRead: vi.fn(),
@@ -32,7 +33,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
-  useIsGuest: () => false,
+  useCurrentMember: () => ({ role: state.guest ? "guest" : "member", isLoading: false }),
 }));
 vi.mock("../navigation", () => ({
   AppLink: ({
@@ -94,11 +95,18 @@ vi.mock("../common/use-app-foreground", () => ({
   useAppForeground: () => state.appForeground,
 }));
 vi.mock("./panels/team-status", () => ({
-  useTeamAgentStatus: () => ({ stuck: state.stuck }),
+  useOwnOfflineRunsAlert: () => state.offlineRuns,
 }));
 vi.mock("./rail-workspaces", () => ({ RailWorkspaces: () => null }));
 vi.mock("./help-launcher", () => ({ HelpLauncher: () => null }));
 vi.mock("./account-menu", () => ({ AccountMenu: () => null }));
+vi.mock("../runtimes/components/runtime-quota-popover", () => ({
+  RuntimeQuotaStatus: ({ wsId }: { wsId: string }) => (
+    <button type="button" data-testid="rail-runtime-quota" data-ws-id={wsId}>
+      Quota
+    </button>
+  ),
+}));
 
 function CollapseButton() {
   const { setOpen } = useSidebar();
@@ -143,12 +151,13 @@ const countBadge = (href: string) => link(href)?.querySelector("number-flow-reac
 beforeEach(() => {
   state.pathname = "/acme/issues";
   state.search = "";
+  state.guest = false;
   state.inboxItems = undefined;
   state.appForeground = true;
   state.inboxUnread = 0;
   state.chatSessions = [];
   state.chat = { activeSessionId: null, isOpen: false };
-  state.stuck = [];
+  state.offlineRuns = null;
   state.desktop = false;
   state.markAllInboxRead.mockReset();
   state.markAllChatsRead.mockReset();
@@ -219,10 +228,18 @@ describe("AppRail spaces", () => {
     expect(document.querySelector('a[data-space="work"]')).toHaveAttribute("aria-current", "page");
   });
 
-  it("marks Settings in the footer while on a settings route", () => {
+  it("marks Settings in the footer while on a settings route and clears it when leaving", () => {
     state.pathname = "/acme/settings";
-    renderRail();
-    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    const { visit } = renderRail();
+    const settingsLink = screen.getByRole("link", { name: "Settings" });
+    expect(settingsLink).toHaveAttribute("aria-current", "page");
+    expect(settingsLink.matches('[data-slot="app-rail"] [aria-current="page"]')).toBe(true);
+    expect(settingsLink.querySelector("svg.icon.icon-settings .icon-body")).not.toBeNull();
+    expect(settingsLink.querySelector("svg.icon.icon-settings circle.icon-cut")).not.toBeNull();
+
+    visit("/acme/issues");
+    expect(settingsLink).not.toHaveAttribute("aria-current");
+    expect(settingsLink.matches('[data-slot="app-rail"] [aria-current="page"]')).toBe(false);
   });
 
   it("lands Team on agents and keeps it lit across the team pages", () => {
@@ -450,8 +467,8 @@ describe("AppRail badges", () => {
     expect(link("/acme/agents")?.querySelector(".bg-warning")).toBeNull();
   });
 
-  it("flags Team when an agent is stuck", () => {
-    state.stuck = [{ id: "agent-1" }];
+  it("flags Team when runs wait on the viewer's offline machine", () => {
+    state.offlineRuns = { count: 1 };
     renderRail();
     expect(link("/acme/agents")?.querySelector(".bg-warning")).not.toBeNull();
   });
@@ -585,12 +602,21 @@ describe("AppRail panel peek", () => {
 });
 
 describe("AppRail footerSlot", () => {
-  it("renders footerSlot before settings in the bottom utility stack", () => {
+  it("renders footerSlot and RuntimeQuotaStatus before settings in the bottom utility stack", () => {
     renderRail(null, <AppRail footerSlot={<button type="button" data-testid="rail-footer-slot">Update</button>} />);
     const slot = screen.getByTestId("rail-footer-slot");
+    const quota = screen.getByTestId("rail-runtime-quota");
     const settings = screen.getByRole("link", { name: "Settings" });
     expect(slot.parentElement).toBe(settings.parentElement);
-    expect(slot.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(quota.parentElement).toBe(settings.parentElement);
+    expect(slot.compareDocumentPosition(quota) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(quota.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("hides RuntimeQuotaStatus for workspace guests", () => {
+    state.guest = true;
+    renderRail();
+    expect(screen.queryByTestId("rail-runtime-quota")).toBeNull();
   });
 });
 

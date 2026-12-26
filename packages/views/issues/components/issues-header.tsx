@@ -118,6 +118,7 @@ import {
   type NegatableFilterDimension,
   type SortField,
   type IssueGrouping,
+  type ListGrouping,
   type SwimlaneGrouping,
   type TableGrouping,
   type ViewMode,
@@ -1933,14 +1934,24 @@ export function IssueDisplayControls({
   onTableFacetChange,
   viewBaseline,
   hideFilter = false,
+  hideCardProperties = false,
   iconOnly = false,
+  iconClassName,
+  displayTrigger,
+  onLayoutSelect,
 }: {
+  displayTrigger?: React.ReactElement;
+  onLayoutSelect?: (mode: ViewMode) => void;
   scopedIssues: Issue[];
   hideViewToggle?: boolean;
   /** The host renders its own filter trigger (the view header's chip row). */
   hideFilter?: boolean;
+  /** Hide card-property toggles on compact surfaces whose rows fix their slots. */
+  hideCardProperties?: boolean;
   /** A ghost icon button named only by its tooltip, for the issue view header. */
   iconOnly?: boolean;
+  /** Styles the icon-only trigger's glyph without changing the button's hit area. */
+  iconClassName?: string;
   dateFilter?: IssueDateFilter | null;
   onDateFilterChange?: (filter: IssueDateFilter | null) => void;
   /** Open saved view: menu marks the view's values checked-and-disabled;
@@ -1983,6 +1994,7 @@ export function IssueDisplayControls({
   const sortBy = useViewStore((s) => s.sortBy);
   const sortDirection = useViewStore((s) => s.sortDirection);
   const grouping = useViewStore((s) => s.grouping);
+  const listGrouping = useViewStore((s) => s.listGrouping ?? "status");
   const swimlaneGrouping = useViewStore((s) => s.swimlaneGrouping);
   const cardProperties = useViewStore((s) => s.cardProperties);
   const tableGrouping = useViewStore((s) => s.tableGrouping ?? "none");
@@ -2088,8 +2100,10 @@ export function IssueDisplayControls({
     childProgress: "card_child_progress",
     pullRequests: "card_pull_requests",
   };
-  const availableCardPropertyOptions = cardPropertyOptionsForView(viewMode);
-  const availableSortOptions = sortOptionsForView(viewMode, grouping);
+  const availableCardPropertyOptions = hideCardProperties
+    ? []
+    : cardPropertyOptionsForView(viewMode);
+  const availableSortOptions = sortOptionsForView(viewMode, grouping, listGrouping);
   const sortPropertyId = propertyIdFromViewKey(sortBy);
   const groupingPropertyId = propertyIdFromViewKey(grouping);
   const tableGroupingPropertyId = propertyIdFromViewKey(tableGrouping);
@@ -2105,6 +2119,10 @@ export function IssueDisplayControls({
   const groupingLabel = groupingPropertyId
     ? propertyById.get(groupingPropertyId)?.name ?? t(($) => $.display.group_status)
     : t(($) => $.display[GROUPING_LABEL_KEY[grouping as keyof typeof GROUPING_LABEL_KEY]]);
+  const listGroupingLabel =
+    listGrouping === "none"
+      ? t(($) => $.table.group_none)
+      : t(($) => $.display.group_status);
   const swimlaneGroupingLabel = t(($) => $.display[SWIMLANE_GROUPING_LABEL_KEY[swimlaneGrouping]]);
   const effectiveTableGrouping =
     tableGroupingPropertyId && !propertyById.has(tableGroupingPropertyId)
@@ -2174,14 +2192,14 @@ export function IssueDisplayControls({
               render={
                 <TooltipTrigger
                   render={
-                    iconOnly ? (
+                    displayTrigger ?? (iconOnly ? (
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         className="text-muted-foreground"
                         aria-label={t(($) => $.display.button)}
                       >
-                        <LayoutIcon />
+                        <LayoutIcon className={iconClassName} />
                       </Button>
                     ) : (
                       <Button
@@ -2194,7 +2212,7 @@ export function IssueDisplayControls({
                         <span className={controlLabelClass}>{t(($) => $.display.button)}</span>
                         <ChevronDown className={cn("size-3 text-muted-foreground", controlLabelClass)} />
                       </Button>
-                    )
+                    ))
                   }
                 />
               }
@@ -2218,7 +2236,10 @@ export function IssueDisplayControls({
                     <Toggle
                       key={mode}
                       pressed={active}
-                      onPressedChange={() => act.setViewMode(mode)}
+                      onPressedChange={() => {
+                        act.setViewMode(mode);
+                        onLayoutSelect?.(mode);
+                      }}
                       title={t(($) => $.view[mode])}
                       className="relative h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-transparent"
                     >
@@ -2276,6 +2297,33 @@ export function IssueDisplayControls({
                         </SelectItem>
                       ))}
                     </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {viewMode === "list" && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-caption font-medium text-muted-foreground">
+                    {t(($) => $.display.grouping_section)}
+                  </span>
+                  <Select
+                    items={[
+                      { value: "status", label: t(($) => $.display.group_status) },
+                      { value: "none", label: t(($) => $.table.group_none) },
+                    ]}
+                    value={listGrouping}
+                    onValueChange={(v) => {
+                      if (v) act.setListGrouping(v as ListGrouping);
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-36" aria-label={t(($) => $.display.grouping_section)}>
+                      <SelectValue>{listGroupingLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      <SelectGroup>
+                        <SelectItem value="status">{t(($) => $.display.group_status)}</SelectItem>
+                        <SelectItem value="none">{t(($) => $.table.group_none)}</SelectItem>
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
@@ -2417,7 +2465,9 @@ export function IssueDisplayControls({
               {showColumnToggles && (
                 <div>
                   <span className="text-caption font-medium text-muted-foreground">
-                    {t(($) => $.display.columns_section)}
+                    {viewMode === "list" && listGrouping === "none"
+                      ? t(($) => $.display.group_status)
+                      : t(($) => $.display.columns_section)}
                   </span>
                   {/* Same chip grammar as Card properties: pressed = column shown.
                       A status filter picks the columns itself and overrides
@@ -2445,7 +2495,9 @@ export function IssueDisplayControls({
                   </div>
                   {statusFilters.length > 0 && (
                     <p className="mt-1.5 text-caption text-faint-foreground">
-                      {t(($) => $.display.columns_locked_by_filter)}
+                      {viewMode === "list" && listGrouping === "none"
+                        ? t(($) => $.display.statuses_locked_by_filter)
+                        : t(($) => $.display.columns_locked_by_filter)}
                     </p>
                   )}
                 </div>

@@ -22,7 +22,7 @@ func TestCommentThreadQueuesMergeAndExecuteIndependently(t *testing.T) {
 	rootB := dbfx.Comment(t, issueID, "thread B")
 	replyA := dbfx.Comment(t, issueID, "A supplement", testutil.Cols{"parent_id": rootA})
 	nestedA := dbfx.Comment(t, issueID, "A nested supplement", testutil.Cols{"parent_id": replyA})
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestCommentFoldedIntoQueuedRunBroadcastsCoalesced(t *testing.T) {
 	issueID := dbfx.Issue(t, "coalesced broadcast issue", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
 	root := dbfx.Comment(t, issueID, "release flow is incomplete")
 	reply := dbfx.Comment(t, issueID, "so is the issue pipeline", testutil.Cols{"parent_id": root})
-	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM agent_task_queue WHERE issue_id = $1", issueID) })
+	t.Cleanup(func() { dbfx.Exec(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID) })
 	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
 	if err != nil {
 		t.Fatal(err)

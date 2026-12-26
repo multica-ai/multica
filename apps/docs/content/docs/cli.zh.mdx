@@ -130,6 +130,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+`multica issue search` 会搜索标题、描述和评论。工作区评论很多时，可能来不及搜完全部评论。这时命令只列出标题和描述匹配的任务，并在 stderr 给出提示；使用 `--output json` 时，结果里会带上 `"comments_incomplete": true`。只在评论里匹配的任务可能没有列出，可以用 `--project <project-id>` 缩小范围，或稍后再试。
+
 长描述或评论从 stdin 读取，避免处理换行和引号：
 
 ```bash
@@ -158,14 +160,22 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 评论正文中单独的 `@名称` 是纯文本。CLI 会在 stderr 输出警告，但不会解析名称、修改评论或让命令失败。要提及智能体、成员或小队，请使用包含目标类型和 ID 的规范链接，例如 `[@名称](mention://agent/<id>)`。代码、链接、电子邮件地址以及包名或路径不在此诊断范围内。
 
-如果这次运行由另一个智能体委派，在当前任务下执行 `issue comment add` 时可能收到 `no_agent_route: true`。CLI 也会在 stderr 提示，提及和小队规则都没有触发智能体。只有需要交接时，才要检查提及链接和已有的唤醒规则。用户直接发起的请求和智能体为自己设置的唤醒都不会触发这条提示。旧版服务器会省略此字段。
+如果评论回复的是另一个智能体，或者任务的负责人是另一个智能体或小队，而这条评论没有触发任何智能体，`issue comment add` 会返回 `no_agent_route: true`，CLI 也会在 stderr 提示。如果仍需要另一个智能体处理，且没有唤醒规则覆盖，再发一条评论提及它。备注、提问卡片，以及用户提及其他成员的评论不会触发这条提示。旧版服务器会省略此字段，或只在工作由另一个智能体委派时返回。
 
-如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容、`--steer` 和 `--steer-active` 参数、附件路径和文件内容生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
-
-智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--parent` 的用法和 `issue comment add` 相同。提问只是这一轮在该讨论里的回复：智能体回复完这一轮要回的其他讨论后再结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
+只有运行中的智能体能给评论添加[操作按钮](/comments#reply-actions)。一条评论最多传 3 次 `--action`，操作不能重复。下面两个按钮让成员分别选择完成任务或解决讨论。
 
 ```bash
-multica issue question ask MUL-123 --file questions.json --content-file why.md --parent <comment-id>
+multica issue comment add MUL-123 --content-file result.md --action status=done --action resolve
+```
+
+**可用格式** `status=<key>`、`duplicate=<issue-id>`、`assign=<name|id|none>`、`priority=<urgent|high|medium|low|none>`、`resolve`。
+
+如果 `issue comment add` 超时或连接中断，评论可能已经保存。在智能体运行中，直接重新执行同一条命令是安全的：CLI 会根据运行、任务、父评论、内容、`--steer` 和 `--steer-active` 参数、解析后的 `--action` 值、附件路径和文件内容生成幂等键，服务器会返回已保存的评论，不会再发一条。在其他场景下，每次尝试都传同一个 `--idempotency-key <key>` 即可获得同样的保护。旧版服务器会忽略这个键。
+
+智能体需要人来做决定时，用 `issue question ask` 发一张提问卡片，而不是普通评论。`--file` 是包含问题和选项的 JSON 文件（格式见 `multica issue question ask --help`），`--content-file` 是卡片上方的说明，`--attachment` 给说明附上图片和文件，`--parent` 的用法和 `issue comment add` 相同。提问只是这一轮在该讨论里的回复：智能体回复完这一轮要回的其他讨论后再结束本轮，回答会以回复的形式到达并启动它的下一轮。参见[回答智能体的提问](/comments#回答智能体的提问)。
+
+```bash
+multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
 
 同一项目、同一父任务下已有标题相同（不区分大小写，忽略多余空格）且未关闭的任务时，`issue create` 会拒绝创建并给出那个任务。确实要再建一个，加 `--allow-duplicate`；要把一个任务标为另一个的重复，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
@@ -227,12 +237,14 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` 只返回顶层评论，每条附带回复数和最近活动时间。
+- 不带范围参数的 `comment list` 默认返回最新 200 条评论（保留回复所需的祖先评论，并在 stderr 输出 `--before` / `--before-id` 翻页游标，跨页读取时按 `id` 去重）；需要更大窗口时可传 `--limit`（最大 2000）。
 - `--summary` 把每条内容截成预览。
 - `--compact` 只作用于 JSON 输出，去掉不带信息的字段（例如重复的 `issue_id`、空数组）。
+- 使用 `--compact` 时，JSON 还会省略 `question` 和 `question_answer`，但保留提问卡状态。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就关闭了卡片。
 - `--recent N` 返回最近活跃的 N 个线程，每个线程带上全部回复，回复多时输出可能很长。
 - 已解决的线程默认折叠成首条评论和结论，需要原文时加 `--full`。
 
-列表也可以只取需要的字段：`multica issue list --output json --fields id,identifier,title,status`。服务器支持 `fields` 参数时直接在服务端裁剪响应，旧服务器则由 CLI 本地筛选；两种方式都能减少输出和上下文。
+列表也可以只取需要的字段：`multica issue list --output json --fields id,identifier,title,status`。服务器支持 `fields` 参数时直接在服务端裁剪响应，旧服务器则由 CLI 本地筛选；两种方式都能减少输出和上下文。列表不包含任务描述：每一行的 `description` 都是 `null`，这里的 `--fields` 也不接受它。要读某个任务的描述请用 `multica issue get`。
 
 按最近更新时间列出任务时，同时传入 RFC3339 时间戳 `--updated-since` 和 `--updated-until`。服务端返回当前 `updated_at` 大于等于 `since`、小于 `until` 的任务，即 `[since, until)`。这两个参数可与现有筛选、排序和分页参数组合使用。翻页时保持时间范围一致；分页不提供快照，并发更新可能改变结果集。
 
@@ -260,6 +272,17 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 ```
 
 在终端里以成员身份创建时需要 `--agent-id`；智能体在自己的运行中创建时默认唤醒它自己。
+
+## 搜索当前对话 [#chat-history]
+
+智能体只能在聊天运行中读取当前对话，包括 Multica 内的私聊。`chat history` 列出最近的消息。在 Slack 中，它列出顶层消息，用 `chat thread [id]` 可展开一个讨论串。
+
+```bash
+multica chat search "release checklist" --limit 5
+multica chat history --around <message-id> --window 4
+```
+
+`chat search` 搜索 Multica 保存的当前对话消息。从 `matches` 中复制一条结果的 `id`，传给 `--around` 就能按时间顺序查看上下文。`--window` 指定前后各取多少条消息，默认各 4 条，最多各 10 条。`--around` 和 `--before` 不能同时使用。
 
 ## 聊天唤醒 [#chat-wakeups]
 
@@ -297,6 +320,8 @@ multica agent skills set <agent-id> --skill-ids <skill-id>,<skill-id>
 multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
+`multica agent list` 的结果不含智能体的指令和 skill 的描述，需要时用 `multica agent get <agent-id>` 查看。
+
 要解除多个 skill 的绑定，可向 `remove` 传入以逗号分隔的 ID。命令遇到第一个错误就会停止，已解除的绑定不会恢复。重试前先用 `multica agent skills list <agent-id>` 确认当前绑定。
 
 `set` 会用传入的 ID 替换智能体的整个 skill 列表，不在列表里的 skill 会被解除绑定。仍在列表里的 skill 保持原来的启用或停用状态，新加入的 skill 默认启用。
@@ -326,11 +351,11 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-env` 系列只在 `agent create` 中可用。之后修改用 `agent env set`，它整体替换原有变量，值写成 `****` 的键保留原值。`agent env get` 和 `agent env set` 输出的值都显示为 `****`，要看原值（比如复制到另一个智能体）请加 `--show-values`。
 - `agent update --mcp-config null` 清除 MCP 配置。
 - `--custom-args` 是 JSON 数组，排在启动参数的最后。选模型用 `--model`，部分工具会拒绝出现在自定义参数里的 `--model`。
-- 谁能调用智能体用 `--permission-mode`：`private` 只有所有者，`public_to` 配合 `--public-to-workspace` 或 `--public-to-member <user-id>`。`--visibility private|workspace` 是旧写法，会映射到 `--permission-mode`；两者同时给出时以 `--permission-mode` 为准。在 Multica Cloud 上，`--public-to-member` 需要 Business 套餐，见[套餐与计费](/billing#business-features)。
+- 谁能调用智能体用 `--permission-mode`：`private` 只有所有者，`public_to` 配合 `--public-to-workspace` 或 `--public-to-member <user-id>`。`--visibility private|workspace` 是旧写法，会映射到 `--permission-mode`；两者同时给出时以 `--permission-mode` 为准。在 Multica Cloud 上，`--public-to-member` 需要 Business 或 Scale 套餐，见[套餐与计费](/billing#business-features)。
 
 ### 智能体运行记录
 
-`multica agent tasks <agent-id> --limit 200` 返回最新一页运行记录。默认与最大分页大小都是 200。还有更多运行记录时，stderr 会打印一个 cursor；原样传入 `--before '<cursor>'` 即可读取下一页。`--output json` 保持数组输出，且只包含该页的用量。
+`multica agent tasks <agent-id> --limit 200` 返回最新一页运行记录。默认与最大分页大小都是 200。还有更多运行记录时，stderr 会打印一个 cursor；原样传入 `--before '<cursor>'` 即可读取下一页。`--output json` 保持数组输出，且只包含该页的用量。每条记录的 `result` 始终是 `null`：运行历史不返回运行的最终输出。运行关联了你能访问的任务时，用 `multica issue runs <issue-id> --output json` 查看该任务的运行记录即可读到。没有关联任务的运行（例如聊天发起的运行）没有命令能取回它的 `result`；`multica issue run-messages <run-id>` 接受完整的运行 UUID，返回这次运行的消息。
 
 对应的 `GET /api/agents/{id}/tasks` 接口接受 `limit` 和 `before`，返回的仍是 JSON 数组。响应头 `X-Agent-Tasks-Next-Cursor` 提供下一个 cursor；没有该响应头说明已是最后一页。cursor 保留 `(created_at, id)` 顺序，包含时间戳精度。无效的 limit 或 cursor 返回 HTTP 400；超过 200 的 limit 会被截断到 200。不按 cursor 翻页的客户端只会收到最新的 200 条运行记录。
 
@@ -459,6 +484,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 读取保存的视图，列出视图里的任务 |
 | `doc` | 搜索、读取和编辑知识库中的文档和文件夹；在文档讨论里回复；查看和恢复历史版本 |
 | `agent`、`skill`、`squad` | 管理智能体、skill 和小队 |
+| `chat` | [搜索当前对话](#chat-history) |
 | `autopilot` | 管理自动化、触发器和运行历史 |
 | `workspace` | 创建、查看、切换工作区和邀请成员 |
 | `repo` | 管理工作区仓库，并把仓库检出到本机 |
@@ -470,8 +496,6 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `auth`、`login`、`setup` | 登录、查看认证状态和初始化连接 |
 | `config` | 查看或修改当前 CLI profile 的本地配置 |
 | `update`、`version` | 更新 CLI 或查看版本 |
-
-`multica chat` 读取的是**智能体当前正在处理的外部聊天会话**，主要供聊天集成中的智能体使用，不能用来浏览任意工作区对话。
 
 ## ID 和输出格式
 
@@ -515,9 +539,11 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 
 下表覆盖当前全部顶层命令，按 CLI 自身的分组排列。所有命令都接受全局 flag `--server-url`、`--workspace-id`、`--profile` 和 `--debug`。`--output` 是逐命令注册的 flag，默认格式因命令而异：`list` 类默认表格，`get`、`create` 类多默认 JSON。完整参数以 `multica <command> --help` 为准。
 
+遇到 HTTP 401、403 或 5xx API 错误时，如果提示末尾有 `(HTTP 401, request_id=…)` 这样的诊断信息，求助时只需分享这一段。代理可能改写 CLI 生成的请求 ID，导致服务端日志中的 ID 不同。请勿公开 `--debug` 输出，其中可能包含 URL 路径和响应正文。
+
 ### 任务附件
 
-`issue create`、`issue update` 和 `issue comment add` 的每个 `--attachment` 接受一个完整文件路径，保留文件名中的逗号和双引号。多个文件须重复 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 时不添加附件；显式传入空路径会报错。所有本地路径都通过检查后才开始上传。
+`issue create`、`issue update`、`issue comment add` 和 `issue question ask` 的每个 `--attachment` 接受一个完整文件路径，保留文件名中的逗号和双引号。多个文件须重复 flag，例如 `--attachment 'report,final.csv' --attachment notes.txt`。省略 flag 时不添加附件；显式传入空路径会报错。所有本地路径都通过检查后才开始上传。
 
 从旧 CSV 解析方式迁移：要添加两个文件，将 `--attachment a,b` 改为 `--attachment a --attachment b`。前一种写法现在只选择名为 `a,b` 的单个文件。旧用法 `--attachment '"report,final.csv"'` 中额外的 CSV 双引号也须移除，改用 `--attachment 'report,final.csv'`；只有文件名本身包含双引号时才保留。
 
@@ -542,8 +568,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `pull-requests <id>` | 列出关联的 PR | |
 | | `pull-requests link <id> <pr-url>` | 关联一个已同步、但标题和分支里没有任务编号的 PR | 也能恢复用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除关联的 PR，之后不会再自动关联 | `<pr>` 可以是 PR 链接、编号或 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理评论 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置顶或取消置顶任务评论 |
-| | `question ask <issue-id>` | 发一张提问卡片，智能体下一轮等它的回答；参见[回答智能体的提问](/comments#回答智能体的提问) | `--file`（必填，JSON 格式的问题）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--idempotency-key` |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理评论 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`：置顶或取消置顶任务评论 |
+| | `question ask <issue-id>` | 发一张提问卡片，智能体下一轮等它的回答；参见[回答智能体的提问](/comments#回答智能体的提问) | `--file`（必填，JSON 格式的问题）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按时间列出活动记录和评论 | `--action`（可重复）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任务唤醒，详见[任务唤醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
 | | `subscriber list/add/remove <issue-id>` | 管理订阅者 | `--user`、`--user-id`（缺省为当前用户） |
@@ -555,7 +581,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `usage <issue-id>` | 查看聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原智能体和触发上下文，重跑指定运行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消进行中或排队中的运行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 套餐 |
+| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |
 | | `list` | 列出和筛选项目 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次读取项目详情、进度、资源、运行中智能体和近期活动 | `--output`（默认 `json`，可选 `table`） |
 | | `progress <id>` | 查看项目进度、每周趋势、完成预测与分组分布 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -603,7 +629,9 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `briefs <squad>` | 查看每个智能体成员实际收到的小队内容；需要有管理该小队的权限 | `--agent`（名称或 ID） |
 | | `member list/add/set-role/remove` | 管理小队成员 | |
 | | `activity <issue-id> <outcome>` | 记录队长评价 | |
-| `chat` | `history`、`thread [id]` | 读取智能体当前正在处理的外部聊天会话 | `--limit`、`--before` |
+| `chat` | `history` | 读取当前对话的最近消息 | `--limit`、`--before`、`--around`、`--window` |
+| | `thread [id]` | 读取当前 Slack 频道里的讨论串 | `--limit`、`--before` |
+| | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
 | | `count` | 当前工作区及你所在各工作区的未读数；智能体运行时只返回所在工作区 | `--output` |

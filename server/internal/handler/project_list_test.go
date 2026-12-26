@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -245,7 +246,7 @@ func TestProjectLastActivityFollowsItsIssues(t *testing.T) {
 	}))
 	project := decodeProject(t, w, http.StatusCreated)
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE project_id = $1`, project.ID)
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssuesWhere(`project_id = $1`), project.ID)
 		_, _ = testPool.Exec(ctx, `DELETE FROM project WHERE id = $1`, project.ID)
 	})
 	if project.LastActivityAt != project.UpdatedAt {

@@ -175,9 +175,6 @@ type wallClockSchedule struct {
 }
 
 func (s wallClockSchedule) Next(t time.Time) time.Time {
-	if !s.fixedTime {
-		return s.spec.Next(t)
-	}
 	loc := t.Location()
 	// robfig starts the five-year search at the first whole second after t.
 	yearLimit := t.Truncate(time.Second).Add(time.Second).Year() + 5
@@ -186,8 +183,8 @@ func (s wallClockSchedule) Next(t time.Time) time.Time {
 		end := spanEnd(start)
 		_, seconds := start.Zone()
 		offset := time.Duration(seconds) * time.Second
-		if repeatEnd, ok := repeatedSpanEnd(start); ok {
-			// Only the first occurrence of a repeated wall time can fire.
+		if repeatEnd, ok := repeatedSpanEnd(start); s.fixedTime && ok {
+			// Fixed schedules fire only once. Wildcards match both occurrences.
 			if beforeFirst := repeatEnd.Add(-time.Second); beforeFirst.After(after) {
 				after = beforeFirst
 			}
@@ -213,8 +210,8 @@ func (s wallClockSchedule) Next(t time.Time) time.Time {
 
 		_, nextSeconds := end.Zone()
 		jump := time.Duration(nextSeconds-seconds) * time.Second
-		if jump > 0 && next.Before(end.Add(jump)) {
-			// The matching wall time was skipped. Fire at the first valid
+		if s.fixedTime && jump > 0 && next.Before(end.Add(jump)) {
+			// Only fixed schedules catch up. Fire at the first valid
 			// instant, which also covers a real match at that instant.
 			return end
 		}

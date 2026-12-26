@@ -193,8 +193,8 @@ func TestCanInvokeAgent_PublicToMemberWhitelist(t *testing.T) {
 			"assignee_id":   agent.ID,
 		}))
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE agent_id = $1`, agent.ID)
-			testPool.Exec(context.Background(), `DELETE FROM issue WHERE workspace_id = $1 AND title = 'assign to member-scoped agent'`, testWorkspaceID)
+			testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`agent_id = $1`), agent.ID)
+			testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`workspace_id = $1 AND title = 'assign to member-scoped agent'`), testWorkspaceID)
 		})
 		return rec.Code
 	}

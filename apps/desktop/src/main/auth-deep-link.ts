@@ -7,6 +7,23 @@ export type DesktopAuthCallbackResult =
   | { ok: true; token: string }
   | { ok: false; reason: DesktopAuthCallbackRejection };
 
+/**
+ * How the person asked to sign in. "passkey" is the one that says something:
+ * the web sign-in page then does not hand over a session the browser already
+ * has without asking, because the passkey may belong to another account.
+ */
+export interface DesktopLoginRequest {
+  method?: "passkey";
+}
+
+/** Reads a login request that came over IPC, keeping only what is known. */
+export function parseDesktopLoginRequest(raw: unknown): DesktopLoginRequest {
+  if (typeof raw !== "object" || raw === null) return {};
+  return (raw as { method?: unknown }).method === "passkey"
+    ? { method: "passkey" }
+    : {};
+}
+
 export interface PendingDesktopAuthOptions {
   ttlMs?: number;
   now?: () => number;
@@ -47,7 +64,10 @@ export class PendingDesktopAuthManager {
     this.generateNonce = options?.generateNonce ?? defaultGenerateNonce;
   }
 
-  beginLogin(appUrl: string): { url: string; nonce: string } {
+  beginLogin(
+    appUrl: string,
+    request: DesktopLoginRequest = {},
+  ): { url: string; nonce: string } {
     const nonce = this.generateNonce();
     this.pending = { nonce, createdAt: this.now() };
     const base = appUrl.replace(/\/+$/, "");
@@ -55,6 +75,7 @@ export class PendingDesktopAuthManager {
       platform: "desktop",
       desktop_nonce: nonce,
     });
+    if (request.method) params.set("method", request.method);
     return {
       nonce,
       url: `${base}/login?${params.toString()}`,

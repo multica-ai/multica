@@ -766,6 +766,10 @@ WITH linked AS (
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY($3::uuid[])
+    AND NOT EXISTS (
+      SELECT 1 FROM chat_session
+      WHERE chat_session.id = attachment.chat_session_id AND chat_session.is_project_main
+    )
     AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
   RETURNING attachment.issue_id
 ), bumped_issue AS (
@@ -798,6 +802,8 @@ type LinkAttachmentsToIssueRow struct {
 // foreign key used to take (MUL-11573): issue creation links its uploads after
 // the issue committed, outside any lock on it, so without this an upload could
 // be linked to an issue a concurrent delete has just cleared.
+// A file in a project chat stays with that private chat (MUL-12129): an issue
+// link would show it to everyone on the project.
 func (q *Queries) LinkAttachmentsToIssue(ctx context.Context, arg LinkAttachmentsToIssueParams) (LinkAttachmentsToIssueRow, error) {
 	row := q.db.QueryRow(ctx, linkAttachmentsToIssue,
 		arg.IssueID,
@@ -1206,6 +1212,40 @@ type ListCommentAttachmentIDsAmongParams struct {
 // it got every file it asked for before committing.
 func (q *Queries) ListCommentAttachmentIDsAmong(ctx context.Context, arg ListCommentAttachmentIDsAmongParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listCommentAttachmentIDsAmong, arg.CommentID, arg.WorkspaceID, arg.AttachmentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectChatAttachmentIDsAmong = `-- name: ListProjectChatAttachmentIDsAmong :many
+SELECT attachment.id FROM attachment
+JOIN chat_session ON chat_session.id = attachment.chat_session_id
+WHERE attachment.id = ANY($1::uuid[])
+  AND attachment.workspace_id = $2
+  AND chat_session.is_project_main
+`
+
+type ListProjectChatAttachmentIDsAmongParams struct {
+	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
+	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+}
+
+// Which of attachment_ids belong to somebody's project chat.
+func (q *Queries) ListProjectChatAttachmentIDsAmong(ctx context.Context, arg ListProjectChatAttachmentIDsAmongParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listProjectChatAttachmentIDsAmong, arg.AttachmentIds, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}

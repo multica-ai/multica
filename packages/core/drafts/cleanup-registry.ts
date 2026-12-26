@@ -21,7 +21,8 @@ import { abortAll as abortAllUploads } from "./upload-coordinator";
 export interface DraftCleanupEntry {
   /**
    * Base persist key, before any workspace-slug suffix. For workspace-scoped
-   * stores the real localStorage key is `${storageKey}:${slug}`.
+   * stores the real localStorage key is `${storageKey}:${slug}`, followed by
+   * `:${item}` in a store that gives every item a key of its own.
    */
   storageKey: string;
   /**
@@ -56,7 +57,11 @@ export function clearRegisteredWorkspaceDrafts(
 ): void {
   for (const entry of entries.values()) {
     if (entry.workspaceScoped) {
-      adapter.removeItem(`${entry.storageKey}:${slug}`);
+      const key = `${entry.storageKey}:${slug}`;
+      adapter.removeItem(key);
+      for (const stored of adapter.keys?.() ?? []) {
+        if (stored.startsWith(`${key}:`)) adapter.removeItem(stored);
+      }
     } else {
       adapter.removeItem(entry.storageKey);
     }

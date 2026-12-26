@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -15,6 +16,7 @@ import {
   Layers,
   Link2,
   ListTodo,
+  MoreHorizontal,
   Pencil,
   Plus,
   SquarePen,
@@ -45,7 +47,7 @@ import { cn } from "@multica/ui/lib/utils";
 import type { CreateIssueViewRequest, IssueView } from "@multica/core/api/schemas";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useIsGuest } from "@multica/core/permissions";
+import { useCurrentMember } from "@multica/core/permissions";
 import { useActiveIssueView } from "@multica/core/issue-views/use-active-view";
 import type { IssueViewScope } from "@multica/core/issue-views/queries";
 import {
@@ -75,6 +77,7 @@ import {
   type NegatableFilterDimension,
 } from "@multica/core/issues/stores/filter-tree";
 import type { Project } from "@multica/core/types";
+import { useAppShell } from "../layout/app-shell-context";
 import { PageHeader } from "../layout/page-header";
 import { RefreshablePageIcon } from "../layout/refreshable-page-icon";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
@@ -113,6 +116,11 @@ function viewScopeOf(base: IssueViewHeaderBase): IssueViewScope {
     : { scope_type: base.kind };
 }
 
+function IssueHeaderRow({ host, children }: { host?: HTMLElement | null; children: ReactNode }) {
+  if (host === undefined) return <PageHeader className="@container/issue-header">{children}</PageHeader>;
+  return host && createPortal(children, host);
+}
+
 /**
  * One row for every issue list page. The left side says what is being looked
  * at: the view's name and its menu, the filter, then Reset / Save once they
@@ -125,7 +133,9 @@ export function IssueViewHeader({
   baseMenu,
   baseBadge,
   hideCreate = false,
+  actionsHost,
   afterTitle,
+  beforeCreate,
   trailing,
 }: {
   controller: IssueSurfaceController;
@@ -136,16 +146,21 @@ export function IssueViewHeader({
   baseBadge?: ReactNode;
   /** Drops the new-issue button, e.g. on an archived project. */
   hideCreate?: boolean;
+  /** A project workbench already owns the page header and layout control. */
+  actionsHost?: HTMLElement | null;
   /** Page-level navigation right after the title, e.g. the project's tabs. */
   afterTitle?: ReactNode;
+  /** View-level triggers right before New issue, e.g. the project Overview drawer button. */
+  beforeCreate?: ReactNode;
   /** Layout toggles at the far end, e.g. the project's properties panel. */
   trailing?: ReactNode;
 }) {
   const { t } = useT("issues");
   const reduceMotion = useReducedMotion();
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled === true;
   // A guest (MUL-9420) cannot create issues.
-  const guest = useIsGuest(wsId);
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
   const paths = useWorkspacePaths();
   const viewScope = viewScopeOf(base);
   const { activeView, setActive, missing } = useActiveIssueView(wsId, viewScope);
@@ -212,13 +227,20 @@ export function IssueViewHeader({
   }, [activeView, editViewId, needsSetup, stopEdit]);
   const activeBuiltin = isFilteredBuiltinViewKey(activeView?.id) ? activeView.id : null;
   const activeViewName = activeBuiltin ? builtinLabel(activeBuiltin) : activeView?.name;
-  const starId = activeBuiltin === "no_project"
-    ? null
+  // Under Multica 1.0, built-in issue views are fixed by the Issues sidebar
+  // section (no individual star/unstar); only custom saved views toggle.
+  // No project is reached through the Work tree, never the starred list.
+  const starId = v1Enabled || activeBuiltin === "no_project"
+    ? activeView && !activeBuiltin
+      ? savedViewItemId(activeView.id)
+      : null
     : activeBuiltin
       ? builtinViewItemId(activeBuiltin)
       : activeView
         ? savedViewItemId(activeView.id)
-        : builtinKey && builtinViewItemId(builtinKey);
+        : builtinKey
+          ? builtinViewItemId(builtinKey)
+          : null;
   const starred = starId ? actions.sidebar.isStarred(starId) : false;
   const renaming =
     !!activeView && renameTarget?.surface === "header" && renameTarget.viewId === activeView.id;
@@ -364,7 +386,7 @@ export function IssueViewHeader({
 
   return (
     <>
-      <PageHeader className="@container/issue-header">
+      <IssueHeaderRow host={actionsHost}>
         <div className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-clip">
           {renaming && activeView ? (
             <span className="flex min-w-0 shrink-0 items-center gap-2">
@@ -381,7 +403,7 @@ export function IssueViewHeader({
             </span>
           ) : (
             <DropdownMenu>
-              <h1 className="flex min-w-20">
+              <h1 className={cn("flex", actionsHost && !activeView ? "shrink-0" : "min-w-20")}>
                 <DropdownMenuTrigger
                   render={
                     <Button
@@ -391,8 +413,15 @@ export function IssueViewHeader({
                     />
                   }
                 >
-                  {title}
-                  <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+                  {actionsHost && !activeView ? (
+                    <>
+                      <MoreHorizontal className="size-4" />
+                      <span className="sr-only">{baseName}</span>
+                      {baseBadge}
+                    </>
+                  ) : (
+                    <>{title}<ChevronDown className="size-3 shrink-0 text-muted-foreground" /></>
+                  )}
                 </DropdownMenuTrigger>
               </h1>
               <DropdownMenuContent align="start" className="w-auto min-w-52">
@@ -553,7 +582,10 @@ export function IssueViewHeader({
               compact
             />
           )}
-          <IssueDisplayControls
+          {/* Keep space for both icon buttons while membership resolves.
+              A narrow project header shares this row with its tabs. */}
+          {!hideCreate && roleLoading && <span aria-hidden="true" className="h-7 w-15" />}
+          {actionsHost === undefined && (hideCreate || !roleLoading) && <IssueDisplayControls
             hideFilter
             scopedIssues={controller.surfaceIssues}
             allowGantt={controller.allowGantt}
@@ -561,8 +593,9 @@ export function IssueViewHeader({
             tableFacetCounts={controller.tableFacetCounts}
             onTableFacetChange={controller.setActiveTableFacet}
             iconOnly
-          />
-          {!hideCreate && !guest && (
+          />}
+          {beforeCreate}
+          {!hideCreate && !roleLoading && role !== "guest" && (
             <IconButton
               label={t(($) => $.views.new_issue)}
               shortcut={<ActionShortcutKeycaps action="createIssue" />}
@@ -586,7 +619,7 @@ export function IssueViewHeader({
           onOpenChange={(open) => !open && setDeleteTarget(null)}
           onConfirm={actions.remove}
         />
-      </PageHeader>
+      </IssueHeaderRow>
       <AnimatePresence initial={false}>
         {needsSetup && (
           <motion.div

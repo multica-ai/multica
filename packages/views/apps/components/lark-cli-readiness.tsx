@@ -3,11 +3,10 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import {
   AlertTriangle,
-  Check,
   ChevronRight,
-  Copy,
   Download,
   Loader2,
   RefreshCw,
@@ -291,7 +290,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
   return (
     <div
       data-testid="lark-cli-failure-banner"
-      className="mx-4 mb-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2.5 text-caption"
+      className="mx-4 mb-3 rounded-md border border-warning/40 bg-warning/10 p-3 text-caption"
     >
       <Collapsible open={open} onOpenChange={setOpen}>
         <div className="flex flex-wrap items-center gap-2">
@@ -342,7 +341,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
         </div>
 
         <CollapsibleContent>
-          <div className="mt-2.5 divide-y rounded-md border bg-card">
+          <div className="mt-3 divide-y rounded-md border bg-card">
             {failedGroups.map((group) => {
               const busy = !!retryingKeys[group.key];
               const copied = copiedKey === group.key;
@@ -352,7 +351,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
                   key={group.key}
                   className="space-y-1.5 px-3 py-2"
                 >
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <AppLink
@@ -406,7 +405,7 @@ export function LarkAppFailureBanner({ overview }: { overview: AppsOverview }) {
                           });
                         }}
                       >
-                        {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+                        <CopyCheckIcon copied={copied} className="size-3" />
                         {copied
                           ? t(($) => $.connected_apps.lark_cli.copied)
                           : t(($) => $.connected_apps.lark_cli.manual_command)}
@@ -484,7 +483,7 @@ export function AgentLarkFailureNotice({
   };
 
   return (
-    <div className="mx-3 mb-2.5 space-y-1.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption">
+    <div className="mx-3 mb-3 space-y-1.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption">
       <div className="flex flex-wrap items-center gap-2">
         <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
         <span className="min-w-0 flex-1 text-foreground">
@@ -512,7 +511,7 @@ export function AgentLarkFailureNotice({
             });
           }}
         >
-          {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+          <CopyCheckIcon copied={copied} className="size-3" />
           {copied
             ? t(($) => $.connected_apps.lark_cli.copied)
             : t(($) => $.connected_apps.lark_cli.manual_command)}
@@ -590,7 +589,7 @@ export function MachineLarkCLIRow({
   return (
     <div
       data-testid="machine-lark-cli-row"
-      className="mt-2.5 space-y-2 border-t pt-2.5"
+      className="mt-3 space-y-2 border-t pt-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -650,7 +649,7 @@ export function MachineLarkCLIRow({
                 });
               }}
             >
-              {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+              <CopyCheckIcon copied={copied} className="size-3" />
               {copied
                 ? t(($) => $.connected_apps.lark_cli.copied)
                 : t(($) => $.connected_apps.lark_cli.manual_command)}

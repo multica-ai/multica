@@ -236,6 +236,30 @@ describe("regression tests from Phase 3 review", () => {
     });
   });
 
+  it("reads 'this <part of day>' as the same part of today", () => {
+    const morning = at(2026, 12, 19, 8, 30);
+    const noonish = at(2026, 12, 19, 10, 30);
+    const cases: Array<[string, Date, Date | undefined]> = [
+      ["this evening", morning, at(2026, 12, 19, 18, 0)],
+      ["this evening", noonish, at(2026, 12, 19, 18, 0)],
+      ["this afternoon", noonish, at(2026, 12, 19, 14, 0)],
+      ["this night", noonish, at(2026, 12, 19, 20, 0)],
+      ["this morning", morning, at(2026, 12, 19, 9, 0)],
+      // Already over: an error, not tomorrow and not a 9:00 AM default.
+      ["this morning", noonish, undefined],
+    ];
+    for (const [input, now, expected] of cases) {
+      const result = parseNaturalDateTime(input, now);
+      expect(result.candidates.map((c) => c.date), `${input} at ${now.toISOString()}`).toEqual(
+        expected ? [expected] : [],
+      );
+      if (!expected) expect(result.error).toBe("past");
+    }
+    expect(parseNaturalDateOnly("this evening", noonish).candidates.map((c) => c.dateOnly)).toEqual([
+      "2026-12-19",
+    ]);
+  });
+
   it("interprets 今晚/tonight + bare hour as evening PM", () => {
     expect(parseNaturalDateTime("今晚8点", sundayEarly, { maxDays: 366 })).toEqual({
       candidates: [{ date: at(2026, 12, 20, 20, 0) }],

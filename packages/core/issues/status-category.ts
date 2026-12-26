@@ -169,6 +169,48 @@ export function visibleStatusKeys(
 }
 
 /**
+ * Orders status groups for vertical list surfaces in actionability-first order
+ * (MUL-11896):
+ * 1. `started` — reversed progression (closest to completion / needs decision on top)
+ * 2. `unstarted` — reversed progression (`todo` above `backlog`)
+ * 3. `done` — forward progression
+ * 4. `closed` — forward progression
+ *
+ * Horizontal surfaces (Board, Swimlane) keep left-to-right workflow order.
+ */
+export function orderStatusesForList(
+  statuses: readonly IssueStatus[],
+  categoryOf: (status: IssueStatus) => IssueStatusCategory,
+): IssueStatus[] {
+  const started: IssueStatus[] = [];
+  const unstarted: IssueStatus[] = [];
+  const done: IssueStatus[] = [];
+  const closed: IssueStatus[] = [];
+  for (const status of statuses) {
+    switch (categoryOf(status)) {
+      case "started":
+        started.push(status);
+        break;
+      case "unstarted":
+        unstarted.push(status);
+        break;
+      case "done":
+        done.push(status);
+        break;
+      case "closed":
+        closed.push(status);
+        break;
+    }
+  }
+  return [
+    ...started.reverse(),
+    ...unstarted.reverse(),
+    ...done,
+    ...closed,
+  ];
+}
+
+/**
  * Whether an issue belongs to a given lifecycle category (MUL-6243).
  *
  * Comparing `issue.status` to a built-in key answers lifecycle questions only

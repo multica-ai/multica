@@ -40,7 +40,8 @@
       "check_status": "상태 확인",
       "billing_and_invoices": "청구 및 인보이스",
       "compare_plans": "요금제 비교",
-      "compare_all_plans": "모든 플랜 비교"
+      "compare_all_plans": "모든 플랜 비교",
+      "keep_plan": "{{plan}} 유지"
     },
     "errors": {
       "action_title": "결제 작업 실패",
@@ -101,6 +102,9 @@
       "title_with_seats": "구독 및 좌석",
       "renews_on": "{{date}} 갱신",
       "ends_on": "{{date}} 종료",
+      "scheduled_change": "{{date}}에 {{plan}}(으)로 변경",
+      "scheduled_change_description": "그때까지 {{current}} 요금제가 유지됩니다. 다음 갱신부터 {{plan}} 요금이 청구됩니다.",
+      "scheduled_change_renewal": "갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산됩니다. 현재 기준: {{renewal}}.",
       "dashboard_history_meta": "분석 기록 {{days}}일",
       "unlimited_members": "멤버 수 무제한, 고정 요금",
       "scale_savings_title": "Scale로 비용 절감",
@@ -135,6 +139,7 @@
         "business_storage": "멤버당 첨부 파일 저장 공간 100GB",
         "business_dashboard": "365일 분석 기록",
         "business_secret_scanning": "댓글 비밀 정보 스캔",
+        "business_support": "우선 이메일 지원",
         "scale_everything": "Business의 모든 기능",
         "scale_members": "멤버 수 무제한, 고정 요금",
         "scale_autopilots": "월 {{limit}}회 오토파일럿 실행(공유)",
@@ -277,6 +282,11 @@
       "error_title": "요금제를 변경할 수 없음",
       "success_title": "요금제가 변경됨",
       "success_description": "이제 이 워크스페이스는 {{plan}} 요금제를 사용합니다.",
+      "scheduled_title": "요금제 변경이 예약됨",
+      "scheduled_description": "이 워크스페이스는 {{date}}에 {{plan}} 요금제로 변경됩니다.",
+      "kept_title": "예약된 변경이 취소됨",
+      "kept_description": "이 워크스페이스는 {{plan}} 요금제를 계속 사용합니다.",
+      "keep_failed": "예약된 변경을 취소하지 못했습니다. 다시 시도하세요.",
       "unresolved": "이전 요금제 변경을 확인할 수 없습니다. 요금제를 변경하기 전에 지원팀에 문의하세요.",
       "check_failed": "요금제 변경을 확인할 수 없습니다. 다시 시도하세요.",
       "addon_downgrade_notice": "변경 후 이번 달 한도는 추가 구매분을 포함해 {{limit}}회가 됩니다. 이번 달에 {{used}}회를 사용했습니다.",
@@ -284,10 +294,13 @@
       "unlimited_members": "멤버 수 무제한",
       "immediate_description": "즉시 적용됩니다.",
       "credit_description": "즉시 적용됩니다. 미사용 차액은 다음 청구서에 크레딧으로 반영됩니다.",
+      "period_end_description": "{{date}}까지 {{current}} 요금제가 유지되고, 다음 갱신부터 {{plan}} 요금이 청구됩니다. 현재 기간에 대한 환불이나 차감은 없습니다.",
       "next_invoice_charge_description": "즉시 적용됩니다. 남은 결제 기간의 차액은 다음 청구서에 합산됩니다.",
       "business_features_retained": "이미 구성한 Business 설정은 계속 작동하며 제거도 가능하지만, 새로 추가하려면 Business가 필요합니다.",
       "per_seat_resumes": "현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
       "scale_to_business_note": "모든 Business 기능은 그대로 유지되며 현재 멤버와 대기 중인 초대 수에 따라 좌석당 요금으로 돌아갑니다.",
+      "business_features_stay": "모든 Business 기능은 그대로 유지됩니다.",
+      "per_seat_at_renewal": "그 이후에는 좌석당 요금이 적용됩니다. 갱신 금액은 그날의 멤버와 대기 중인 초대 수로 계산되므로, 그 전에 인원을 추가하면 금액이 올라갑니다.",
       "scale_flat_note": "모든 Business 기능이 포함되며 멤버 수 무제한 고정 요금이 적용됩니다.",
       "next_invoice_adjustment": "다음 청구서에 합산"
     },
@@ -314,7 +327,8 @@
       "title": "요금제 비교",
       "description": "모든 요금제에서 에이전트와 런타임은 무제한이며 좌석을 차지하지 않습니다.",
       "current_badge": "현재 요금제",
-      "active_plan": "사용 중"
+      "active_plan": "사용 중",
+      "scheduled": "{{date}} 시작"
     }
   },
   "return_page": {
@@ -439,7 +453,7 @@
     "start": "Business 체험 시작",
     "started_other": "{{count}}일 Business 체험이 시작되었습니다",
     "unavailable_title": "이 워크스페이스는 체험을 시작할 수 없습니다",
-    "unavailable_body": "이미 체험했거나 유료 요금제를 사용 중입니다.",
+    "unavailable_body": "이 워크스페이스가 이미 체험했거나 유료 요금제를 사용 중이거나, 내 체험을 이미 사용했습니다.",
     "failed": "체험을 시작하지 못했습니다. 다시 시도해 주세요.",
     "card_title": "Business 무료 체험",
     "card_description_other": "카드 없이 {{count}}일 동안 Business를 쓸 수 있습니다. 체험이 끝나면 워크스페이스는 Free로 돌아갑니다."
@@ -516,5 +530,26 @@
     "success": "{{size}}를 확보했습니다",
     "partial": "{{size}}를 확보했습니다. 일부 첨부 파일이 남아 있으니 다시 실행해 나머지를 정리하세요.",
     "error": "공간을 확보하지 못했습니다. 다시 시도하세요."
+  },
+  "autopilot_limit": {
+    "stopped": "이번 달 자동화 실행 {{limit}}회를 모두 사용하여 일정 및 Webhook 실행이 중지되었습니다.",
+    "stopped_no_figures": "이번 달 자동화 실행 횟수를 모두 사용하여 일정 및 Webhook 실행이 중지되었습니다.",
+    "resumes": "{{date}}에 재개됩니다. 수동 실행은 계속할 수 있습니다.",
+    "stopped_until": "이번 달 자동화 실행 {{limit}}회를 모두 사용하여 일정 및 Webhook 실행이 {{date}}까지 중지되었습니다.",
+    "manual_runs": "수동 실행은 계속할 수 있습니다.",
+    "subscribe_business": "Business 구독",
+    "buy_runs": "실행 횟수 추가 구매",
+    "trial_note": "카드가 필요 없습니다. 체험을 시작하면 바로 재개됩니다.",
+    "subscribe_note": "구독하면 이번 달 사용량이 다시 시작되어 바로 재개됩니다.",
+    "admins_notified": "관리자에게 알렸습니다.",
+    "ask_admin": "실행 횟수를 늘리려면 워크스페이스 관리자에게 요청하세요.",
+    "check_failed": "업그레이드 옵션을 불러오지 못했습니다.",
+    "recovered_title": "자동화가 다시 실행됩니다",
+    "recovered_trial": "Business 체험이 시작되었으며 {{date}}에 종료됩니다. 이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",
+    "recovered_body": "이후 일정 및 Webhook 실행은 평소대로 시작됩니다.",
+    "missed": "한도에 도달하여 실행되지 않음",
+    "ran_since": "이후 다시 실행됨",
+    "run_missed": "지금 실행",
+    "view_autopilot": "자동화 보기"
   }
 }

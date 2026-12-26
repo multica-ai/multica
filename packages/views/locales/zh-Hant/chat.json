@@ -109,7 +109,21 @@
       "context_overflow": "此對話長度已超出模型上限。請開啟新對話以繼續。",
       "runtime_missing_executable": "無法在這臺裝置上執行 AI 代理的 CLI。確認已正確安裝並且在 PATH 中，然後重試。",
       "runtime_version_unsupported": "AI 代理的 CLI 版本過低。升級後重試。",
-      "fallback": "出了點問題，AI 代理未能完成回覆。請重試。"
+      "fallback": "出了點問題，AI 代理未能完成回覆。請重試。",
+      "runtime_reconnect_timeout": "AI 代理離線時間過長，未能自動重連。等它恢復上線後再試。",
+      "local_directory_error": "執行 AI 代理的機器無法存取此專案關聯的本地資料夾。請檢視下方錯誤後再試。",
+      "queued_expired": "請求在佇列中等待逾時，未被領取執行。請重新發起。",
+      "iteration_limit": "AI 代理達到單輪步驟上限而停止，可以繼續追問或請它接著完成。",
+      "api_invalid_request": "模型服務拒絕了本次對話的請求內容，同一會話內重試無法恢復。請新開對話繼續。",
+      "codex_resume_oversized": "目前會話狀態過大，無法繼續恢復。請新開一個對話繼續。",
+      "provider_server_error": "模型服務暫時回傳了伺服器錯誤，請稍後重試。",
+      "process_failure": "AI 代理程序在完成前意外結束，請重試。",
+      "empty_or_unparseable_output": "AI 代理回傳了空結果或無法解析的輸出，請重試。",
+      "agent_timeout": "AI 代理執行達到最大時長而停止。可以重試，或將需求拆小一些。",
+      "missing_config": "該 AI 代理或執行時缺少必要設定或 API Key，請先在 AI 代理設定中補齊後再試。",
+      "model_not_found_or_unavailable": "所選模型在目前執行環境中未被識別或不可用，請在 AI 代理設定中更換可用模型。",
+      "cleanup_unconfirmed": "無法確認上一次 AI 代理程序已完全停止，已中止此次執行以避免重複副作用。請先在執行機器上確認舊程序已結束後再繼續。",
+      "cleanup_blocked": "上一次執行的程序可能仍在執行，此次執行已被攔截啟動。請先確認舊程序已停止後再試。"
     },
     "tools_other": "{{count}} 個工具",
     "tool_result_named": "{{tool}} 結果：",
@@ -121,8 +135,6 @@
     "loading_older": "正在載入更早的訊息…",
     "quick_actions_heading": "後續提問",
     "quick_actions_aria": "後續提問建議",
-    "quick_actions_insert": "填入",
-    "quick_actions_insert_tooltip": "填入輸入框（Shift+點擊）",
     "quick_actions_regenerate": "重新生成建議",
     "quick_actions_regenerate_failed": "無法重新生成建議，請重試。",
     "replying": "正在回覆",
@@ -144,7 +156,56 @@
       "step_search_code": "搜尋程式碼 \"{{query}}\"",
       "step_run_command": "執行 {{command}}",
       "step_edit_target": "編輯 {{target}}"
-    }
+    },
+    "hide_details": "收合詳情",
+    "raw_error_heading": "原始錯誤資訊",
+    "elapsed_meta": "耗時 {{elapsed}}",
+    "stopped_label": "已停止回覆",
+    "open_agent_settings": "檢查 AI 代理設定",
+    "start_new_chat": "新開對話",
+    "retry_report": "重新回報",
+    "retry_checkin": "重新巡檢",
+    "failure_title": {
+      "agent_error": "AI 代理執行出錯",
+      "timeout": "處理逾時",
+      "codex_semantic_inactivity": "長時間無回應",
+      "runtime_offline": "AI 代理離線",
+      "runtime_reconnect_timeout": "重連逾時",
+      "runtime_access_denied": "無權存取私有執行時",
+      "runtime_access_revoked": "執行時存取已撤銷",
+      "runtime_recovery": "AI 代理中途重啟",
+      "manual": "已停止回覆",
+      "skill_bundle_unavailable": "skill 下載失敗",
+      "runtime_cli_timeout": "本地 CLI 回應逾時",
+      "environment_prepare_failed": "執行環境準備失敗",
+      "local_directory_missing": "專案本地資料夾不存在",
+      "local_directory_error": "本地資料夾不可用",
+      "queued_expired": "排隊等待逾時",
+      "iteration_limit": "已達單輪步驟上限",
+      "api_invalid_request": "請求內容被拒絕",
+      "codex_resume_oversized": "會話狀態過大",
+      "provider_network": "與模型服務的連線中斷",
+      "provider_content_filter": "觸發內容過濾",
+      "provider_auth_or_access": "模型憑證或權限失效",
+      "provider_quota_limit": "模型帳號額度已用盡",
+      "provider_capacity_or_rate_limit": "模型服務繁忙或觸發限流",
+      "provider_server_error": "模型服務暫時異常",
+      "process_failure": "AI 代理程序意外結束",
+      "empty_or_unparseable_output": "AI 代理輸出異常",
+      "agent_timeout": "執行時間超限",
+      "context_overflow": "對話超出模型上下文上限",
+      "missing_config": "缺少必要設定",
+      "model_not_found_or_unavailable": "模型設定不可用",
+      "runtime_missing_executable": "找不到 AI 代理 CLI",
+      "runtime_version_unsupported": "AI 代理 CLI 版本過低",
+      "fallback": "未能完成回覆",
+      "cleanup_unconfirmed": "舊程序可能仍在執行",
+      "cleanup_blocked": "等待舊程序停止"
+    },
+    "retry_fresh_context": "在全新上下文中重試",
+    "project_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會在保留專案上下文的前提下開啟新的模型會話繼續。",
+    "in_place_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會開啟新的模型會話繼續。",
+    "context_compacted_notice": "已整理早期上下文"
   },
   "session_history": {
     "untitled": "無標題",
@@ -275,7 +336,7 @@
   },
   "list": {
     "typing": "正在輸入…",
-    "failed": "傳送失敗",
+    "failed": "回覆失敗",
     "you_prefix": "你：",
     "no_messages": "還沒有訊息",
     "no_response_preview": "無文字回覆",
@@ -289,7 +350,9 @@
     "archived_title": "已歸檔",
     "row_actions_aria": "聊天操作",
     "wakeup_preview": "回來匯報",
-    "wakeup_active": "等待回來匯報"
+    "wakeup_active": "等待回來匯報",
+    "stopped": "已停止回覆",
+    "failed_reason": "回覆失敗 · {{reason}}"
   },
   "header": {
     "agent_settings": "AI 代理設定",
@@ -331,7 +394,8 @@
       "fired": "已回報",
       "expired": "已到期",
       "cancelled": "已取消",
-      "failed": "未能執行"
+      "failed": "未能執行",
+      "silent_dismissed": "已靜默消音"
     },
     "report": {
       "waiting": "等待回報",
@@ -358,6 +422,13 @@
     },
     "queue_label": "喚醒：{{title}}",
     "queue_fallback": "喚醒"
+  },
+  "quote": {
+    "reply": "引用回覆",
+    "clear": "移除引用",
+    "you": "你",
+    "unavailable": "原訊息已無法使用",
+    "send_failed_toast": "你引用的訊息已無法使用，移除引用後即可傳送。"
   },
   "minimap": {
     "aria_label": "對話大綱",

@@ -220,7 +220,7 @@ func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	rows, err := h.Queries.ListWorkspaceWaitingSummaryRows(r.Context(), db.ListWorkspaceWaitingSummaryRowsParams{
+	rows, err := service.ListWorkspaceWaitingSummaries(r.Context(), h.TxStarter, db.ListWorkspaceSelfWaitingSummaryRowsParams{
 		WorkspaceID:      parseUUID(workspaceID),
 		AgentIds:         ids,
 		HiddenProjectIds: hidden.Param(),
@@ -230,7 +230,7 @@ func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.R
 		return
 	}
 	type waitingRow struct {
-		db.ListWorkspaceWaitingSummaryRowsRow
+		db.ListWorkspaceSelfWaitingSummaryRowsRow
 		Condition json.RawMessage `json:"condition"`
 	}
 	out := make([]waitingRow, 0, len(rows))
@@ -242,7 +242,7 @@ func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.R
 		if len(row.Condition) > 0 {
 			cond = json.RawMessage(row.Condition)
 		}
-		out = append(out, waitingRow{ListWorkspaceWaitingSummaryRowsRow: row, Condition: cond})
+		out = append(out, waitingRow{ListWorkspaceSelfWaitingSummaryRowsRow: row, Condition: cond})
 	}
 	writeJSON(w, 200, out)
 }
@@ -360,6 +360,37 @@ func (h *Handler) EnableIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, result)
 }
 
+// RestoreIssueWakeup undoes the caller's own recent cancel and keeps the rule
+// as it was. EnableIssueWakeup starts it over as the caller's.
+func (h *Handler) RestoreIssueWakeup(w http.ResponseWriter, r *http.Request) {
+	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "wakeupID"), "wakeup id")
+	if !ok {
+		return
+	}
+	var in service.WakeupRestoreInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in); err != nil {
+		writeError(w, 400, "invalid restore body")
+		return
+	}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
+	originator := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if originator == "" {
+		writeError(w, 403, "a human originator is required")
+		return
+	}
+	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	result, err := svc.Restore(r.Context(), issue.ID, id, parseUUID(originator), in)
+	if err != nil {
+		wakeupError(w, err)
+		return
+	}
+	writeJSON(w, 200, result)
+}
+
 // maybeRefreshPRsForIssueWakeup kicks off a non-blocking snapshot refresh for
 // open/draft GitHub PRs linked to issue when a checks/conflicts wakeup is
 // created or re-enabled and the PR's snapshot is missing or stale.
@@ -449,12 +480,13 @@ func (h *Handler) TriggerIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	actedAt := h.agentTriggerTime(r.Context())
 	if err := svc.Trigger(r.Context(), issue.ID, id, member); err != nil {
 		wakeupError(w, err)
 		return
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
+	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, actedAt)
 	w.WriteHeader(http.StatusNoContent)
 }
 

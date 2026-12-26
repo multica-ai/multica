@@ -13,6 +13,11 @@ export interface SettingsSearchEntry {
   integration?: string;
   title: string;
   description?: string;
+  /**
+   * Canonical English titles and common aliases so users in any UI language
+   * can still find settings by English keywords while seeing localized results.
+   */
+  keywords?: readonly string[];
 }
 
 export interface SettingsSearchResult extends SettingsSearchEntry {
@@ -38,10 +43,22 @@ export function descriptionSnippet(description: string, needle: string): string 
   return `${ELLIPSIS}${description.slice(start)}`;
 }
 
+function textMatchScore(text: string, needle: string): number {
+  const lower = text.toLocaleLowerCase();
+  if (lower === needle) return 100;
+  if (lower.startsWith(needle)) return 80;
+  const idx = lower.indexOf(needle);
+  if (idx < 0) return 0;
+  const prev = lower[idx - 1];
+  if (prev && /[\s\-_/.·(&]/.test(prev)) return 60;
+  return 40;
+}
+
 /**
- * Rank entries whose title or description contains the query: title matches
- * first (page-level before in-page), then description-only matches, each in
- * index order so results read in the same order as the navigation.
+ * Rank entries whose title, keywords, or description contain the query:
+ * stronger title/keyword matches (exact > prefix > word-prefix > substring)
+ * rank ahead of broader matches and description-only matches; ties keep
+ * page-level entries ahead of in-page entries in navigation order.
  */
 export function searchSettings(
   entries: readonly SettingsSearchEntry[],
@@ -49,17 +66,33 @@ export function searchSettings(
 ): SettingsSearchResult[] {
   const needle = normalizeSettingsQuery(query);
   if (!needle) return [];
-  const titleHits: SettingsSearchResult[] = [];
-  const descriptionHits: SettingsSearchResult[] = [];
+  const scored: {
+    result: SettingsSearchResult;
+    score: number;
+    isPage: boolean;
+    order: number;
+  }[] = [];
   const seen = new Set<string>();
-  for (const entry of entries) {
+  for (let order = 0; order < entries.length; order++) {
+    const entry = entries[order]!;
     const key = `${entry.tab}#${entry.anchor ?? ""}#${entry.integration ?? ""}`;
     if (seen.has(key)) continue;
-    const inTitle = entry.title.toLocaleLowerCase().includes(needle);
+
+    let score = textMatchScore(entry.title, needle);
+    if (entry.keywords) {
+      for (const kw of entry.keywords) {
+        const kwScore = textMatchScore(kw, needle);
+        if (kwScore > score) score = kwScore;
+      }
+    }
     const inDescription =
       !!entry.description &&
       entry.description.toLocaleLowerCase().includes(needle);
-    if (!inTitle && !inDescription) continue;
+    if (score === 0 && inDescription) {
+      score = 20;
+    }
+    if (score === 0) continue;
+
     seen.add(key);
     const result: SettingsSearchResult = {
       ...entry,
@@ -69,7 +102,19 @@ export function searchSettings(
           : entry.description
         : undefined,
     };
-    (inTitle ? titleHits : descriptionHits).push(result);
+    scored.push({
+      result,
+      score,
+      isPage: !entry.anchor && !entry.integration,
+      order,
+    });
   }
-  return [...titleHits, ...descriptionHits];
+  return scored
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        Number(b.isPage) - Number(a.isPage) ||
+        a.order - b.order,
+    )
+    .map((item) => item.result);
 }

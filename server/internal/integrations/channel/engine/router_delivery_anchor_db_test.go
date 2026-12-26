@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -129,7 +130,7 @@ func newAnchorHarness(t *testing.T) *anchorHarness {
 		_, _ = pool.Exec(cleanupCtx, `
 			DELETE FROM channel_task_delivery WHERE task_id IN (
 				SELECT id FROM agent_task_queue WHERE chat_session_id = $1)`, fixture.sessionID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, fixture.sessionID)
+		_, _ = pool.Exec(cleanupCtx, testutil.DeleteTasksWhere(`chat_session_id = $1`), fixture.sessionID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM chat_message WHERE chat_session_id = $1`, fixture.sessionID)
 	})
 	return &anchorHarness{pool: pool, router: router, timers: timers, fixture: fixture}

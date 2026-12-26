@@ -3,8 +3,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowUpRight, CheckCircle2, Loader2, Star, X } from "@multica/ui/icons";
+import { ArrowUpRight, Loader2, Star } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
+import {
+  CORNER_NOTICE_WIDTH_CLASS,
+  CornerNoticeCard,
+  useCornerNoticeStackSlot,
+} from "@multica/ui/components/ui/corner-notice";
 import { cn } from "@multica/ui/lib/utils";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useAuthStore } from "@multica/core/auth";
@@ -187,7 +192,7 @@ export function StarPrompt() {
     (tracker: ReturnType<typeof createQuietTypingTracker> | null) => {
       if (!tracker || !tracker.isQuiet(STAR_PROMPT_DELAY_MS)) return false;
       const session = useSessionPromptStore.getState();
-      if (session.corner !== null || session.surveyPending || session.updatePending) return false;
+      if (!session.canClaimCorner("star") || session.surveyPending) return false;
       if (useChatStore.getState().isOpen) return false;
       return true;
     },
@@ -544,16 +549,29 @@ export function StarPrompt() {
     }
   }, [beginClose, t]);
 
-  // Escape closes the card when no inner menu/dialog/IME consumed it.
+  const corner = useSessionPromptStore((s) => s.corner);
+  const cardRef = useRef<HTMLElement>(null);
+  const visible = Boolean(showing && !chatOpen);
+  const stackSlot = useCornerNoticeStackSlot(
+    "star",
+    2,
+    cardRef,
+    visible && !showing?.leaving,
+  );
+  const isFront = stackSlot.isFront && corner === "star";
+
+  // Escape closes the card only when it is the front-most notice and no inner
+  // menu/dialog/IME consumed it.
   useEffect(() => {
-    if (!showing || showing.leaving || chatOpen) return;
+    if (!showing || showing.leaving || chatOpen || !isFront) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
       close();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showing, chatOpen, close]);
+  }, [showing, chatOpen, isFront, close]);
 
   const handleDirectStar = useCallback(async () => {
     const current = showingRef.current;
@@ -598,145 +616,144 @@ export function StarPrompt() {
 
   return (
     <section
+      ref={cardRef}
       aria-labelledby={titleId}
-      aria-live="polite"
+      aria-live={isFront ? "polite" : undefined}
+      aria-hidden={!isFront || undefined}
       data-slot="star-prompt"
+      data-depth={stackSlot.depth}
       data-state={showing.leaving ? "leaving" : showing.confirmed ? "confirmed" : "open"}
-      inert={showing.leaving || undefined}
+      inert={showing.leaving || !isFront ? true : undefined}
+      style={stackSlot.style}
       className={cn(
-        "absolute right-[var(--chat-launcher-inset)] z-50 w-[min(23.75rem,calc(100%-2*var(--chat-launcher-inset)))] rounded-xl bg-surface-raised p-4 pb-3 text-popover-foreground shadow-floating ring-1 ring-floating-border",
-        "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
+        "mc-notice-stack-card absolute right-[var(--chat-launcher-inset)]",
+        CORNER_NOTICE_WIDTH_CLASS,
+        isFront
+          ? "animate-in fade-in-0 slide-in-from-bottom-2 duration-200 ease-ui-out motion-reduce:animate-none"
+          : "animate-in fade-in-0 duration-200 ease-ui-out motion-reduce:animate-none",
         "transition-[opacity,translate] duration-150 ease-ui-in motion-reduce:transition-none",
         showing.leaving && "pointer-events-none translate-y-1 opacity-0",
         launcherVisible ? "above-chat-launcher" : "bottom-[var(--chat-launcher-inset)]",
       )}
     >
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t(($) => $.star_prompt.close)}
-        disabled={busy}
-        onClick={close}
-        className="absolute top-2 right-2 text-muted-foreground"
-      >
-        <X />
-      </Button>
-
       {showing.confirmed ? (
-        <div className="flex items-start gap-2.5 pr-6">
-          <CheckCircle2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
-          <div className="min-w-0">
-            <h2 id={titleId} className="text-body font-semibold [overflow-wrap:anywhere]">
-              {t(($) => $.star_prompt.starred_title)}
-            </h2>
-            <p className="mt-1 text-label text-muted-foreground">
-              {t(($) => $.star_prompt.starred_body)}
-            </p>
-            <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-caption font-medium text-foreground tabular-nums">
-              <Star aria-hidden="true" className="size-3 fill-brand text-brand" />
-              <span>{MULTICA_GITHUB_REPO}</span>
-              {displayedStars !== null && (
-                <>
-                  <span aria-hidden="true" className="text-muted-foreground">
-                    ·
-                  </span>
-                  <span>{formatStarCount(displayedStars)}</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="flex items-start gap-2 pr-6">
-            <Star aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
-            <div className="min-w-0">
-              <h2 id={titleId} className="text-body font-semibold [overflow-wrap:anywhere]">
-                {heading}
-              </h2>
-              <p className="mt-1 text-label text-muted-foreground">
-                {showing.degraded
-                  ? t(($) => $.star_prompt.body_fallback)
-                  : showing.mode === "gh"
-                    ? t(($) => $.star_prompt.body_direct)
-                    : t(($) => $.star_prompt.body)}
-              </p>
-            </div>
-          </div>
-          <div className="mt-3 flex items-center justify-end gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={showPermanentDismiss ? () => void dismissForever() : close}
-            >
-              {showPermanentDismiss
-                ? t(($) => $.star_prompt.dont_ask_again)
-                : t(($) => $.star_prompt.later)}
-            </Button>
-
-            {showing.mode === "gh" ? (
-              <Button
-                variant="default"
-                size="sm"
-                aria-label={t(($) => $.star_prompt.star_label)}
-                disabled={busy}
-                onClick={() => void handleDirectStar()}
-              >
-                {showing.starring ? (
-                  <>
-                    <Loader2
-                      aria-hidden="true"
-                      className="size-3.5 animate-spin motion-reduce:animate-none"
-                    />
-                    {t(($) => $.star_prompt.starring)}
-                  </>
-                ) : (
-                  <>
-                    <GitHubIcon className="size-3.5" />
-                    {t(($) => $.star_prompt.star)}
-                    {displayedStars !== null && (
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex items-center gap-1.5 tabular-nums"
-                      >
-                        <span className="h-3 w-px bg-current opacity-30" />
-                        {formatStarCount(displayedStars)}
-                      </span>
-                    )}
-                  </>
-                )}
-              </Button>
-            ) : (
-              <a
-                href={MULTICA_GITHUB_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={t(($) => $.star_prompt.star_label)}
-                // Browser handoff is not verified success; close into the 7-day
-                // cooldown instead of falsely retiring as confirmed starred.
-                onClick={close}
-                className={buttonVariants({ size: "sm" })}
-              >
-                <GitHubIcon className="size-3.5" />
-                {showing.degraded
-                  ? t(($) => $.star_prompt.open_github)
-                  : t(($) => $.star_prompt.star)}
-                {displayedStars !== null && !showing.degraded ? (
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex items-center gap-1.5 tabular-nums"
-                  >
-                    <span className="h-3 w-px bg-current opacity-30" />
-                    {formatStarCount(displayedStars)}
-                  </span>
-                ) : (
-                  <ArrowUpRight aria-hidden="true" className="size-3.5 opacity-80" />
-                )}
-              </a>
+        <CornerNoticeCard
+          badge="GitHub"
+          badgeTone="success"
+          pattern="rays"
+          titleId={titleId}
+          title={t(($) => $.star_prompt.starred_title)}
+          body={t(($) => $.star_prompt.starred_body)}
+          closeLabel={t(($) => $.star_prompt.close)}
+          closeDisabled={busy}
+          onClose={close}
+        >
+          <div className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-caption font-medium text-foreground tabular-nums">
+            <Star aria-hidden="true" className="size-3 fill-brand text-brand" />
+            <span>{MULTICA_GITHUB_REPO}</span>
+            {displayedStars !== null && (
+              <>
+                <span aria-hidden="true" className="text-muted-foreground">
+                  ·
+                </span>
+                <span>{formatStarCount(displayedStars)}</span>
+              </>
             )}
           </div>
-        </>
+        </CornerNoticeCard>
+      ) : (
+        <CornerNoticeCard
+          badge="GitHub"
+          badgeTone="brand"
+          pattern="rays"
+          titleId={titleId}
+          title={heading}
+          body={
+            showing.degraded
+              ? t(($) => $.star_prompt.body_fallback)
+              : showing.mode === "gh"
+                ? t(($) => $.star_prompt.body_direct)
+                : t(($) => $.star_prompt.body)
+          }
+          closeLabel={t(($) => $.star_prompt.close)}
+          closeDisabled={busy}
+          onClose={close}
+          footerActions={
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={showPermanentDismiss ? () => void dismissForever() : close}
+              >
+                {showPermanentDismiss
+                  ? t(($) => $.star_prompt.dont_ask_again)
+                  : t(($) => $.star_prompt.later)}
+              </Button>
+
+              {showing.mode === "gh" ? (
+                <Button
+                  variant="default"
+                  size="sm"
+                  aria-label={t(($) => $.star_prompt.star_label)}
+                  disabled={busy}
+                  onClick={() => void handleDirectStar()}
+                >
+                  {showing.starring ? (
+                    <>
+                      <Loader2
+                        aria-hidden="true"
+                        className="size-3.5 animate-spin motion-reduce:animate-none"
+                      />
+                      {t(($) => $.star_prompt.starring)}
+                    </>
+                  ) : (
+                    <>
+                      <GitHubIcon className="size-3.5" />
+                      {t(($) => $.star_prompt.star)}
+                      {displayedStars !== null && (
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex items-center gap-1.5 tabular-nums"
+                        >
+                          <span className="h-3 w-px bg-current opacity-30" />
+                          {formatStarCount(displayedStars)}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </Button>
+              ) : (
+                <a
+                  href={MULTICA_GITHUB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={t(($) => $.star_prompt.star_label)}
+                  // Browser handoff is not verified success; close into the 7-day
+                  // cooldown instead of falsely retiring as confirmed starred.
+                  onClick={close}
+                  className={buttonVariants({ size: "sm" })}
+                >
+                  <GitHubIcon className="size-3.5" />
+                  {showing.degraded
+                    ? t(($) => $.star_prompt.open_github)
+                    : t(($) => $.star_prompt.star)}
+                  {displayedStars !== null && !showing.degraded ? (
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1.5 tabular-nums"
+                    >
+                      <span className="h-3 w-px bg-current opacity-30" />
+                      {formatStarCount(displayedStars)}
+                    </span>
+                  ) : (
+                    <ArrowUpRight aria-hidden="true" className="size-3.5 opacity-80" />
+                  )}
+                </a>
+              )}
+            </>
+          }
+        />
       )}
     </section>
   );

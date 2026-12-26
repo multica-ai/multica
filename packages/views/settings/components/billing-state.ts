@@ -29,28 +29,28 @@ export type AutopilotUsageView =
 /**
  * Quota admission counts completed and reserved runs. Keep reserved work
  * visible so the progress bar matches the server's blocking decision for a
- * limited workspace. Limit mode and the reached decision are server facts;
- * this helper only prepares presentation values. Observe never blocks a run,
- * so the server sends no reached decision and the limit never reads as hit.
+ * limited workspace. Observe never blocks a run, so the server sends no
+ * reached decision and the limit never reads as hit.
+ *
+ * The limit is the entitlement's, as for storage and app calls: Cloud just
+ * computed it for the current plan, add-on runs included, while the usage read
+ * can still carry a policy cached before an upgrade.
  */
 export function resolveAutopilotUsage(
   entitlements: WorkspaceSubscriptionEntitlements,
   usage: AutopilotQuotaUsage | undefined,
   failed: boolean,
 ): AutopilotUsageView {
-  if (entitlements.limits.autopilotRuns.mode === "unlimited") {
-    return { kind: "unlimited" };
-  }
+  const { mode, limit } = entitlements.limits.autopilotRuns;
+  if (mode === "unlimited") return { kind: "unlimited" };
 
   if (!failed && usage !== undefined && usage.action !== "off") {
-    const { used, reserved, total, limit, reset_at: resetAt } = usage;
-    const reached = usage.action === "observe" ? false : usage.reached;
+    const { used, reserved, total, reset_at: resetAt } = usage;
     if (
       used !== null &&
       reserved !== null &&
       total !== null &&
-      limit !== null &&
-      reached !== null &&
+      (usage.action === "observe" || usage.reached !== null) &&
       resetAt !== null &&
       used >= 0 &&
       reserved >= 0 &&
@@ -72,7 +72,7 @@ export function resolveAutopilotUsage(
         total,
         limit,
         progress,
-        reached,
+        reached: usage.action !== "observe" && total >= limit,
         resetAt,
       };
     }
@@ -89,7 +89,8 @@ export function hasActiveWorkspaceSeatCapacity(
 
 /**
  * All paid plans an active subscription can switch to, or empty when Cloud
- * does not offer a switch. Scale is included once Cloud prices it (or when
+ * does not offer a switch. The plan already scheduled for the next period is
+ * left out. Scale is included once Cloud prices it (or when
  * the workspace is already on Scale).
  */
 export function resolvePlanChangeTargets(
@@ -103,7 +104,10 @@ export function resolvePlanChangeTargets(
     current === "scale"
       ? ["pro", "business", "scale"]
       : availablePaidPlans(prices);
-  return pool.filter((plan) => plan !== current);
+  return pool.filter(
+    (plan) =>
+      plan !== current && plan !== summary.scheduledPlanChange?.targetPlan,
+  );
 }
 
 /**
@@ -119,7 +123,8 @@ export function resolvePlanChangeTarget(
     case "pro":
       return "business";
     case "business":
-      return "pro";
+      // Already scheduled: the card offers to keep Business instead.
+      return summary.scheduledPlanChange?.targetPlan === "pro" ? null : "pro";
     default:
       return null;
   }

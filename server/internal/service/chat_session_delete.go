@@ -82,6 +82,11 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 		return out, ChatDeleteStepError{"failed to lock chat agent", err}
 	}
 
+	if err := qtx.DeleteProjectMemberChatBySession(ctx, db.DeleteProjectMemberChatBySessionParams{
+		ChatSessionID: session.ID, WorkspaceID: session.WorkspaceID,
+	}); err != nil {
+		return out, ChatDeleteStepError{"failed to delete project chat binding", err}
+	}
 	if err := qtx.DeleteChatTaskSupplementsBySession(ctx, session.ID); err != nil {
 		return out, ChatDeleteStepError{"failed to delete chat supplements", err}
 	}
@@ -100,6 +105,18 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	out.ReactionTargets, err = CaptureChannelReactionTargets(ctx, qtx, cancelled)
 	if err != nil {
 		return out, ChatDeleteStepError{"failed to capture channel reaction targets", err}
+	}
+
+	// chat_session_id is cleared when the tasks detach below, so the run rows
+	// cannot be traced back to this chat afterwards. Queue every session the
+	// chat ever used (not only the active runs cancelled above) while the link
+	// still exists.
+	qoderSessions, err := qtx.ListQoderSessionIDsByChatSession(ctx, session.ID)
+	if err != nil {
+		return out, ChatDeleteStepError{"failed to list Qoder sessions", err}
+	}
+	if err := EnqueueQoderSessionCleanup(ctx, qtx, session.WorkspaceID, "chat_delete", qoderSessions); err != nil {
+		return out, ChatDeleteStepError{"failed to queue Qoder session cleanup", err}
 	}
 
 	// The session's runs outlive it with chat_session_id cleared, and that

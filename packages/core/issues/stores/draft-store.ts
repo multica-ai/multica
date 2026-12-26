@@ -18,6 +18,9 @@ import { normalizeStoredUploads, type DraftUpload } from "../../drafts/draft-upl
 // typed text, assignee selections, or uploaded attachments.
 
 export interface IssueCreateDraft {
+  parentIssueId?: string;
+  stage?: number | null;
+  childIssues?: { id: string; identifier: string }[];
   title: string;
   description: string;
   status: IssueStatus;
@@ -56,6 +59,9 @@ const emptyDraft = (): IssueCreateDraft => ({
 });
 
 interface IssueDraftStore {
+  /** In-memory only. A tab can unmount and remount while a create is pending. */
+  tabSubmitting?: boolean;
+  tabBatch?: number;
   draft: IssueCreateDraft;
   /** In-memory only. While present, writes target an isolated create session
    *  (comment sub-issue or failed quick-create recovery) and persistence
@@ -64,7 +70,7 @@ interface IssueDraftStore {
   isolatedDraftBackup?: IssueCreateDraft;
   /** In-memory only. Snapshot of the draft a successful "Create another"
    *  create reset into the next issue of the batch. Compared by value so an
-   *  untouched continuation (which only inherits the submitted status and
+   *  untouched continuation (which only inherits the submitted status, project and
    *  assignee) is not treated as recoverable user edits, while any field the
    *  user actually changed is. */
   batchContinuationBaseline?: IssueCreateDraft;
@@ -209,6 +215,11 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
 
   return {
     ...emptyDraft(),
+    parentIssueId: typeof d.parentIssueId === "string" ? d.parentIssueId : undefined,
+    stage: typeof d.stage === "number" ? d.stage : undefined,
+    childIssues: Array.isArray(d.childIssues)
+      ? d.childIssues.filter((c) => typeof c?.id === "string" && typeof c?.identifier === "string")
+      : undefined,
     title: typeof d.title === "string" ? d.title : "",
     description: typeof d.description === "string" ? d.description : "",
     status: (d.status as IssueStatus) ?? "todo",
@@ -257,14 +268,10 @@ function draftValuesEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
-function hasInheritedStatus(
-  draft: IssueCreateDraft,
-  batchContinuationBaseline?: IssueCreateDraft,
-): boolean {
-  return (
-    batchContinuationBaseline !== undefined &&
-    draftValuesEqual(draft, batchContinuationBaseline)
-  );
+function outsideBatch(draft: IssueCreateDraft, baseline?: IssueCreateDraft): IssueCreateDraft {
+  return baseline && draftValuesEqual(draft, baseline)
+    ? { ...draft, status: "todo", projectId: undefined }
+    : draft;
 }
 
 function hasRecoverableIntent(
@@ -278,95 +285,93 @@ function hasRecoverableIntent(
   );
 }
 
-export const useIssueDraftStore = create<IssueDraftStore>()(
-  persist(
-    (set, get) => ({
-      draft: emptyDraft(),
-      lastAssigneeType: undefined,
-      lastAssigneeId: undefined,
-      setDraft: (patch) =>
-        set((s) => ({ draft: { ...s.draft, ...patch } })),
-      beginBatchContinuation: () =>
-        set((s) => ({ batchContinuationBaseline: s.draft })),
-      endBatchContinuation: () =>
-        set((s) => {
-          const baseline = s.batchContinuationBaseline;
-          if (!baseline) return s;
-          return {
-            draft: hasInheritedStatus(s.draft, baseline)
-              ? { ...s.draft, status: "todo" }
-              : s.draft,
-            batchContinuationBaseline: undefined,
-          };
-        }),
-      clearDraft: () =>
-        set((s) => ({
-          draft: {
-            ...emptyDraft(),
-            assigneeType: s.lastAssigneeType,
-            assigneeId: s.lastAssigneeId,
-          },
-          batchContinuationBaseline: undefined,
-        })),
-      beginIsolatedDraft: () =>
-        set((s) => {
-          if (s.isolatedDraftBackup) return s;
-          return {
-            isolatedDraftBackup: s.draft,
-            batchContinuationBaseline: undefined,
+// Desktop tabs own their storage key across workspace switches. The dialog
+// alone follows the active workspace and its rehydration lifecycle.
+export function createIssueDraftStore(key?: string, storage = defaultStorage) {
+  return create<IssueDraftStore>()(
+    persist(
+      (set, get) => ({
+        draft: emptyDraft(),
+        lastAssigneeType: undefined,
+        lastAssigneeId: undefined,
+        setDraft: (patch) =>
+          set((s) => ({ draft: { ...s.draft, ...patch } })),
+        beginBatchContinuation: () =>
+          set((s) => ({ batchContinuationBaseline: s.draft })),
+        endBatchContinuation: () =>
+          set((s) => {
+            const baseline = s.batchContinuationBaseline;
+            if (!baseline) return s;
+            return {
+              draft: outsideBatch(s.draft, baseline),
+              batchContinuationBaseline: undefined,
+            };
+          }),
+        clearDraft: () =>
+          set((s) => ({
             draft: {
               ...emptyDraft(),
               assigneeType: s.lastAssigneeType,
               assigneeId: s.lastAssigneeId,
             },
-          };
-        }),
-      endIsolatedDraft: () =>
-        set((s) =>
-          s.isolatedDraftBackup
-            ? {
-                draft: s.isolatedDraftBackup,
-                isolatedDraftBackup: undefined,
-                batchContinuationBaseline: undefined,
-              }
-            : s,
-        ),
-      setLastAssignee: (type, id) =>
-        set({ lastAssigneeType: type, lastAssigneeId: id }),
-      hasDraft: () => {
-        const { draft, batchContinuationBaseline } = get();
-        return hasRecoverableIntent(draft, batchContinuationBaseline);
-      },
-    }),
-    {
-      name: "multica_issue_draft",
-      storage: createJSONStorage(() => createWorkspaceAwareStorage(defaultStorage)),
-      partialize: (state) => {
-        const draft = state.isolatedDraftBackup ?? state.draft;
-        const inheritedStatus =
-          state.isolatedDraftBackup === undefined &&
-          hasInheritedStatus(state.draft, state.batchContinuationBaseline);
-        return {
-          draft: inheritedStatus ? { ...draft, status: "todo" as const } : draft,
+            batchContinuationBaseline: undefined,
+          })),
+        beginIsolatedDraft: () =>
+          set((s) => {
+            if (s.isolatedDraftBackup) return s;
+            return {
+              isolatedDraftBackup: s.draft,
+              batchContinuationBaseline: undefined,
+              draft: {
+                ...emptyDraft(),
+                assigneeType: s.lastAssigneeType,
+                assigneeId: s.lastAssigneeId,
+              },
+            };
+          }),
+        endIsolatedDraft: () =>
+          set((s) =>
+            s.isolatedDraftBackup
+              ? {
+                  draft: s.isolatedDraftBackup,
+                  isolatedDraftBackup: undefined,
+                  batchContinuationBaseline: undefined,
+                }
+              : s,
+          ),
+        setLastAssignee: (type, id) =>
+          set({ lastAssigneeType: type, lastAssigneeId: id }),
+        hasDraft: () => {
+          const { draft, batchContinuationBaseline } = get();
+          return hasRecoverableIntent(draft, batchContinuationBaseline);
+        },
+      }),
+      {
+        name: key ?? "multica_issue_draft",
+        storage: createJSONStorage(() => key ? storage : createWorkspaceAwareStorage(defaultStorage)),
+        partialize: (state) => ({
+          draft: state.isolatedDraftBackup ?? outsideBatch(state.draft, state.batchContinuationBaseline),
           lastAssigneeType: state.lastAssigneeType,
           lastAssigneeId: state.lastAssigneeId,
-        };
+        }),
+        merge: (persistedState, currentState) => {
+          const persisted = (persistedState ?? {}) as Partial<IssueDraftStore> & {
+            draft?: unknown;
+          };
+          return {
+            ...currentState,
+            lastAssigneeType: persisted.lastAssigneeType,
+            lastAssigneeId: persisted.lastAssigneeId,
+            draft: migrateDraft(persisted.draft),
+            batchContinuationBaseline: undefined,
+          };
+        },
       },
-      merge: (persistedState, currentState) => {
-        const persisted = (persistedState ?? {}) as Partial<IssueDraftStore> & {
-          draft?: unknown;
-        };
-        return {
-          ...currentState,
-          lastAssigneeType: persisted.lastAssigneeType,
-          lastAssigneeId: persisted.lastAssigneeId,
-          draft: migrateDraft(persisted.draft),
-          batchContinuationBaseline: undefined,
-        };
-      },
-    },
-  ),
-);
+    ),
+  );
+}
+
+export const useIssueDraftStore = createIssueDraftStore();
 
 registerForWorkspaceRehydration(() => useIssueDraftStore.persist.rehydrate());
 

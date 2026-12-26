@@ -397,9 +397,13 @@ cleared_chat_sessions AS (
     RETURNING chat_session_id
 ),
 cleared_chat_contexts AS (
+    -- One array, not two IN (subquery) arms under OR, which no index can serve.
     DELETE FROM channel_chat_context_generation
-    WHERE chat_session_id IN (SELECT chat_session_id FROM cleared_chat_sessions)
-       OR chat_session_id IN (SELECT id FROM doomed_sessions)
+    WHERE chat_session_id = ANY(ARRAY(
+        SELECT chat_session_id FROM cleared_chat_sessions
+        UNION ALL
+        SELECT id FROM doomed_sessions
+    ))
 ),
 cleared_outbound_cards AS (
     -- Reach channel_outbound_card_message (keyed by chat_session_id, no FK)

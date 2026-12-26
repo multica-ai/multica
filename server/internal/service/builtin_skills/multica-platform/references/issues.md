@@ -168,7 +168,7 @@ multica view delete "Urgent bugs"
 - Filter flags take names (status, label, project, member, agent) and resolve
   them before writing; `--property` takes the `issue list --property` forms,
   `--negate <filter>` makes a filter "is not". Layout flags (`--view-mode`,
-  `--grouping`, `--sort`, ...) are in `multica view create --help`.
+  `--grouping`, `--list-grouping`, `--sort`, ...) live in `view create --help`.
 - `--scope` (`workspace` default, `my`, or a project via `--project <name>`)
   is fixed at creation. Views start private and owned by the runtime owner.
 - `update` changes only what its flags name; a list flag replaces that
@@ -313,7 +313,7 @@ archived statuses remain readable via an explicit status filter.
   apply to it.
 - **`in_review`** is an accepted issue status. Some workflows use it while a PR
   is open and awaiting review; moving to it is an explicit mutation.
-- **`done`** on a child issue can wake its parent's assignee (see Stages in `references/sub-issues.md`).
+- **`done`** on a child issue, or `in_review` where the parent wakes on delivery, can wake its parent's assignee (see Stages in `references/sub-issues.md`).
 - **`cancelled`** is a terminal, user-driven decision to close the issue. Like
   `done` it enqueues no new agent work, but it does **not** stop tasks already in
   flight — a run in progress keeps going. To stop a running task, cancel the
@@ -471,7 +471,7 @@ multica issue wakeup create <issue> --until-issue <other-issue-id> --until-issue
 - `wakeup disable <issue> <id>` stops future triggers and withdraws unclaimed work. Users can also turn it off in the issue sidebar. Closing/cancelling/completing the issue disables its wakeups; reopening does not restore them.
 - `--parent <comment-id>` keeps result delivery in the original thread.
 - Give waits an end: `--expires-in 72h` (restarts if the rule is re-enabled) or `--expires-at <RFC3339>`. With `--on-timeout wake`, an event rule runs the target once with a `wakeup.timeout` fact when the deadline passes first; the default `end` stops quietly. Recurring checks should carry an end date.
-- Members create the same rules from the issue sidebar. The parent's stage wake (see Stages in `references/sub-issues.md`) appears there as a system rule; a member may turn it off for one issue or set its instruction, which your `[WAKEUP]` block then carries.
+- Members create the same rules from the issue sidebar. The parent's stage wake (see Stages in `references/sub-issues.md`) appears there as a system rule; a member may choose when it wakes, turn it off for one issue or set its instruction, which your `[WAKEUP]` block then carries.
 
 Read current state with issue get, comment list, and run inspection before
 judging business completion. Wait for a linked pull request with `--until-pr`

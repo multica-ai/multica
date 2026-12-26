@@ -126,10 +126,12 @@ describe("ListRow side peek", () => {
     expect(navigation.push).not.toHaveBeenCalled();
   });
 
-  it("marks the peeked row as the peek target", () => {
+  it("marks the peeked row with a clean highlight and no colored left border bar", () => {
     const { container } = renderRow("issue-1");
     const row = container.querySelector('[data-peek-target="issue-1"]');
     expect(row).toHaveAttribute("data-peeked");
+    expect(row?.className).toContain("data-[peeked]:bg-");
+    expect(row?.className).not.toContain("inset_2px_0_0");
   });
 });
 

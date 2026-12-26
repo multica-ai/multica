@@ -2746,6 +2746,9 @@ func discoverAntigravityModels(ctx context.Context, runtimeCmd Command) ([]Model
 	defer cancel()
 	cmd := runtimeCmd.exec(runCtx, "models")
 	hideAgentWindow(cmd)
+	// Discovery runs with the daemon's environment (no agent custom_env here),
+	// so the auto-update guard has to be injected explicitly.
+	cmd.Env = antigravityEnv(cmd.Environ())
 	out, err := outputOwned(cmd, runtimeCmd.logger)
 	if err != nil && len(out) == 0 {
 		return nil, nil

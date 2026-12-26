@@ -1,6 +1,6 @@
 import { cloneElement, type ComponentProps, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { setApiInstance } from "@multica/core/api";
@@ -343,29 +343,44 @@ describe("SidebarIssueList", () => {
     expect(screen.getByRole("link", { name: "Issue 2" }).querySelector("[data-testid=agents]")).toBeNull();
   });
 
-  it("shows a waiting badge instead of the unread dot during an active one-shot wakeup", () => {
+  it("shows an unread result while another agent still runs on the issue", () => {
+    renderList({
+      tasks: [{ id: "t2", issue_id: "issue-1", agent_id: "a2", status: "running" }],
+      unread: [
+        { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: new Date().toISOString(), comment_id: null },
+      ],
+    });
+    const row = screen.getByRole("link", { name: /^Issue 1/ });
+    expect(row.querySelector(".bg-brand")).not.toBeNull();
+    // The row still says who is running.
+    expect(row.querySelector("[data-testid=agents]")).not.toBeNull();
+    expect(row).toHaveTextContent("Working");
+    expect(row.querySelector(".shimmer-text")).not.toBeNull();
+  });
+
+  it("shows the unread dot next to the waiting badge", () => {
     const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const past = new Date(Date.now() - 60 * 1000).toISOString();
     renderList({
       total: 3,
       unread: [
-        { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
+        { issue_id: "issue-2", outcome: "completed", agent_id: "a1", task_id: "t2", created_at: past, comment_id: null },
         { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
       ],
       wakeups: [
-        {
-          id: "w-1",
-          issue_id: "issue-1",
+        ...["issue-1", "issue-2"].map((issue_id) => ({
+          id: `w-${issue_id}`,
+          issue_id,
           agent_id: "a1",
           agent_name: "Agent A",
-          kind: "event",
-          mode: "once",
+          kind: "event" as const,
+          mode: "once" as const,
           event_types: [],
           expires_at: future,
-          condition: { type: "pull_request", event: "checks_finished" },
+          condition: { type: "pull_request" as const, event: "checks_finished" as const },
           active_count: 1,
           event_count: 1,
-        },
+        })),
         {
           id: "w-3",
           issue_id: "issue-3",
@@ -381,25 +396,29 @@ describe("SidebarIssueList", () => {
       ],
     });
 
-    // issue-1 has an unexpired one-shot wakeup: shows waiting badge, hides unread dot & bright title.
+    // Both wait for the same thing; issue-2 also has a result the viewer has not read.
     const waitingRow = screen.getByRole("link", { name: /Issue 1/ });
     expect(waitingRow.querySelector(".bg-brand")).toBeNull();
     expect(waitingRow.querySelector("span.text-foreground")).toBeNull();
-    expect(waitingRow.querySelector("[role=img]")).not.toBeNull();
+    const waitLabel = waitingRow.querySelector("[role=img]")?.getAttribute("aria-label");
+    expect(waitLabel).toBeTruthy();
+    const resultRow = screen.getByRole("link", { name: /Issue 2/ });
+    expect(within(resultRow).getByRole("img", { name: waitLabel! })).toBeInTheDocument();
+    expect(resultRow.querySelector(".bg-brand")).not.toBeNull();
+    expect(resultRow.querySelector("span.text-foreground")).not.toBeNull();
 
     // issue-3 only has a continuous listener wakeup: keeps normal unread dot.
     const unreadRow = screen.getByRole("link", { name: /Issue 3/ });
     expect(unreadRow.querySelector(".bg-brand")).not.toBeNull();
+    expect(within(unreadRow).queryByRole("img", { name: waitLabel! })).toBeNull();
   });
 
   it("clears the waiting badge automatically when its wakeup expires", () => {
     vi.useFakeTimers();
     try {
       const expiresSoon = new Date(Date.now() + 5_000).toISOString();
-      const past = new Date(Date.now() - 60 * 1000).toISOString();
       renderList({
         total: 1,
-        unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
         wakeups: [
           {
             id: "w-exp",
@@ -418,12 +437,12 @@ describe("SidebarIssueList", () => {
       });
 
       const row = screen.getByRole("link", { name: /Issue 1/ });
-      expect(row.querySelector(".bg-brand")).toBeNull();
+      expect(row.querySelector("[role=img]")).not.toBeNull();
 
       act(() => {
         vi.advanceTimersByTime(5_100);
       });
-      expect(row.querySelector(".bg-brand")).not.toBeNull();
+      expect(row.querySelector("[role=img]")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -436,15 +455,8 @@ describe("SidebarIssueList", () => {
       const soon = new Date(now + 5_000).toISOString();
       const freshCreatedAt = new Date(now - 60 * 60 * 1000).toISOString();
       const agedCreatedAt = new Date(now - 25 * 60 * 60 * 1000).toISOString();
-      const past = new Date(now - 60 * 1000).toISOString();
       renderList({
         total: 4,
-        unread: [
-          { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
-          { issue_id: "issue-2", outcome: "completed", agent_id: "a1", task_id: "t2", created_at: past, comment_id: null },
-          { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
-          { issue_id: "issue-4", outcome: "completed", agent_id: "a1", task_id: "t4", created_at: past, comment_id: null },
-        ],
         wakeups: [
           {
             id: "w-at",
@@ -493,37 +505,28 @@ describe("SidebarIssueList", () => {
       });
 
       const atRow = screen.getByRole("link", { name: /Issue 1/ });
-      expect(atRow.querySelector(".bg-brand")).toBeNull();
       expect(atRow.querySelector("[role=img]")).not.toBeNull();
 
       const freshCondRow = screen.getByRole("link", { name: /Issue 3/ });
-      expect(freshCondRow.querySelector(".bg-brand")).toBeNull();
       expect(freshCondRow.querySelector("[role=img]")).not.toBeNull();
 
       // Enabled deadline-less agent condition wakeup past 24h stays waiting (no artificial 24h cutoff).
       const agedCondRow = screen.getByRole("link", { name: /Issue 4/ });
-      expect(agedCondRow.querySelector(".bg-brand")).toBeNull();
       expect(agedCondRow.querySelector("[role=img]")).not.toBeNull();
 
       // Once the kind="at" next_fire_at passes, its waiting badge clears automatically.
       act(() => {
         vi.advanceTimersByTime(5_100);
       });
-      expect(atRow.querySelector(".bg-brand")).not.toBeNull();
+      expect(atRow.querySelector("[role=img]")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("reads dedicated waiting summaries for 4th+ continuation wakeups, child_done, and blockers_done", () => {
-    const past = new Date(Date.now() - 60 * 1000).toISOString();
     renderList({
       total: 4,
-      unread: [
-        { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
-        { issue_id: "issue-3", outcome: "completed", agent_id: "a1", task_id: "t3", created_at: past, comment_id: null },
-        { issue_id: "issue-4", outcome: "completed", agent_id: "a1", task_id: "t4", created_at: past, comment_id: null },
-      ],
       // Top-3 preview cache has zero rows for these issues (e.g. parent/blocked system rules or 4th+ wakeup).
       wakeups: [],
       waiting: [
@@ -568,15 +571,12 @@ describe("SidebarIssueList", () => {
     });
 
     const fourthRow = screen.getByRole("link", { name: /Issue 1/ });
-    expect(fourthRow.querySelector(".bg-brand")).toBeNull();
     expect(fourthRow.querySelector("[role=img]")).toHaveAttribute("aria-label", "Waiting for CI");
 
     const parentRow = screen.getByRole("link", { name: /Issue 3/ });
-    expect(parentRow.querySelector(".bg-brand")).toBeNull();
     expect(parentRow.querySelector("[role=img]")).toHaveAttribute("aria-label", "Waiting for sub-issues");
 
     const blockedRow = screen.getByRole("link", { name: /Issue 4/ });
-    expect(blockedRow.querySelector(".bg-brand")).toBeNull();
     expect(blockedRow.querySelector("[role=img]")).toHaveAttribute("aria-label", "Waiting for blockers");
   });
 
@@ -584,15 +584,10 @@ describe("SidebarIssueList", () => {
     vi.useFakeTimers();
     try {
       const now = Date.now();
-      const past = new Date(now - 60_000).toISOString();
       const soon = new Date(now + 5_000).toISOString();
       const later = new Date(now + 60_000).toISOString();
       renderList({
         total: 2,
-        unread: [
-          { issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null },
-          { issue_id: "issue-2", outcome: "completed", agent_id: "a1", task_id: "t2", created_at: past, comment_id: null },
-        ],
         wakeups: [],
         waiting: [
           {
@@ -626,24 +621,21 @@ describe("SidebarIssueList", () => {
 
       const boundedRow = screen.getByRole("link", { name: /Issue 1/ });
       const unboundedRow = screen.getByRole("link", { name: /Issue 2/ });
-      expect(boundedRow.querySelector(".bg-brand")).toBeNull();
-      expect(unboundedRow.querySelector(".bg-brand")).toBeNull();
+      expect(boundedRow.querySelector("[role=img]")).not.toBeNull();
+      expect(unboundedRow.querySelector("[role=img]")).not.toBeNull();
 
       // Passing the first wakeup's next_fire_at must NOT drop either badge.
       act(() => {
         vi.advanceTimersByTime(5_100);
       });
-      expect(boundedRow.querySelector(".bg-brand")).toBeNull();
       expect(boundedRow.querySelector("[role=img]")).not.toBeNull();
-      expect(unboundedRow.querySelector(".bg-brand")).toBeNull();
       expect(unboundedRow.querySelector("[role=img]")).not.toBeNull();
 
       // Once waiting_until passes, the bounded issue clears while the unbounded one stays waiting.
       act(() => {
         vi.advanceTimersByTime(55_000);
       });
-      expect(boundedRow.querySelector(".bg-brand")).not.toBeNull();
-      expect(unboundedRow.querySelector(".bg-brand")).toBeNull();
+      expect(boundedRow.querySelector("[role=img]")).toBeNull();
       expect(unboundedRow.querySelector("[role=img]")).not.toBeNull();
     } finally {
       vi.useRealTimers();
@@ -655,7 +647,6 @@ describe("SidebarIssueList", () => {
       vi.useFakeTimers();
       try {
         const now = Date.now();
-        const past = new Date(now - 60_000).toISOString();
         const soon = new Date(now + 5_000).toISOString();
         const later = new Date(now + 3_600_000).toISOString();
         const wakeups = [soon, later].map((next_fire_at, i) => ({
@@ -672,18 +663,15 @@ describe("SidebarIssueList", () => {
         }));
         renderList({
           total: 1,
-          unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
           wakeups,
           waiting: dedicated ? [{ ...wakeups[0], waiting_source: "self" }] : null,
         });
         const row = screen.getByRole("link", { name: /Issue 1/ });
         expect(row.querySelector("[role=img]")).not.toBeNull();
-        expect(row.querySelector(".bg-brand")).toBeNull();
 
         act(() => {
           vi.advanceTimersByTime(5_100);
         });
-        expect(row.querySelector(".bg-brand")).toBeNull();
         expect(row.querySelector("[role=img] svg")).not.toBeNull();
       } finally {
         vi.useRealTimers();
@@ -696,7 +684,6 @@ describe("SidebarIssueList", () => {
       vi.useFakeTimers();
       try {
         const now = Date.now();
-        const past = new Date(now - 60_000).toISOString();
         const soon = new Date(now + 5_000).toISOString();
         const later = new Date(now + 3_600_000).toISOString();
         const wakeups = [soon, later].map((next_fire_at, i) => ({
@@ -713,18 +700,15 @@ describe("SidebarIssueList", () => {
         }));
         renderList({
           total: 1,
-          unread: [{ issue_id: "issue-1", outcome: "completed", agent_id: "a1", task_id: "t1", created_at: past, comment_id: null }],
           wakeups,
           waiting: dedicated ? [{ ...wakeups[0], waiting_source: "self", waiting_until: later }] : null,
         });
         const row = screen.getByRole("link", { name: /Issue 1/ });
         expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("First agent");
-        expect(row.querySelector(".bg-brand")).toBeNull();
 
         act(() => {
           vi.advanceTimersByTime(5_100);
         });
-        expect(row.querySelector(".bg-brand")).toBeNull();
         expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).not.toContain("First agent");
         expect(row.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("Second agent");
       } finally {

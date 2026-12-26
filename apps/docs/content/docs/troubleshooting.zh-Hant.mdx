@@ -139,6 +139,8 @@ multica --debug login
 3. AI 代理是否還有可用併發額度；
 4. 守護程序是否還有全域性執行容量。
 
+底部狀態列只會提醒你有哪些執行正在等待你自己的離線機器。如果執行時屬於隊友，請聯絡對方讓機器重新上線。
+
 AI 代理預設最多同時執行 6 次執行，單個守護程序預設最多同時執行 20 次。達到上限時，新執行會留在佇列中，等已有執行結束後再開始。執行時離線時，執行也會繼續排隊。只有該執行時心跳缺席超過重連寬限期、且該執行自己也已等滿這麼久，執行才會失敗。所以排在忙碌執行時後面的長佇列不會因為等得久而被判失敗，指派給已經離線的機器時，也還有完整的一個寬限期可以把它喚醒。
 
 ```bash
@@ -199,6 +201,21 @@ multica issue runs <issue-id>
 每次升級 CLI 後都需要重複這些步驟。只有連線 Multica Cloud 的守護程序預設開啟自動更新；用 `--no-auto-update` 啟動守護程序後，只在你手動升級時更新。[桌面應用](/desktop-app)內建的 CLI 使用 Developer ID 簽名，授權在升級後依然有效。
 
 </Accordion>
+<Accordion title="Hermes 找不到命名 profile 的登入" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+如果 AI 代理使用命名的 Hermes profile，執行可能會報 `No Codex credentials stored`，但在終端機裡執行 `hermes -p <name>` 卻正常。如果 AI 代理單獨設定了模型，錯誤也可能是 `model_resolution_failed`。
+
+直接執行 Hermes 時，命名 profile 可以使用預設 profile 裡的登入。Multica 為每次執行準備獨立的 Hermes home，只使用命名 profile 自己的登入，不使用僅儲存在預設 profile 裡的登入。不只是 Codex，其他只在預設 profile 裡登入過的提供方也會受影響。寫在命名 profile 自己 `.env` 裡的 API key 不受影響。
+
+為這個命名 profile 單獨登入一次，然後重新執行：
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+把 `<name>` 和 `openai-codex` 換成你的 profile 和提供方。不要省略 `-p <name>`：Hermes 錯誤訊息裡的命令沒有帶上它，照原樣執行不會登入到這個命名 profile。
+
+</Accordion>
 <Accordion title="使用 Hermes CLI 之後，Hermes 執行會重新安裝依賴" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
 
 如果你在 Hermes CLI（或 Hermes 桌面應用）和 Multica 的 Hermes 執行之間來回切換，每次切換都可能讓啟動多花 30–60 秒，因為 Hermes 要重建共享的 Python 依賴環境。每次重建還會在磁碟上多留一代環境，直到 Hermes 自己清理。
@@ -248,7 +265,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**：郵件不會發出，驗證碼和邀請連結只寫入 backend 日誌；
+- **DEV mode**：郵件不會發出，驗證碼和邀請連結寫入 backend 日誌。擁有者和管理員也可以在設定 → 成員複製待接受的[邀請連結](/members-roles)。
 - **Resend**：確認 API key 有效，且發件地址的網域已經驗證；
 - **SMTP**：確認主機、埠、憑據和發件地址，並從錯誤日誌判斷失敗發生在連線、TLS、認證還是投遞階段。
 

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,8 +37,53 @@ func computeNextRun(cronExpr, timezone string) (time.Time, error) {
 // column. A cron that parses but never fires ("0 0 30 2 *") is saveable, and
 // the cron library reports "no next occurrence" as the zero time: that is
 // stored as NULL, not as a next run in year 0001.
+func (h *Handler) computeNextRunForAutopilot(ctx context.Context, ap db.Autopilot, cronExpr, tz string) (time.Time, error) {
+	var wsQuiet *service.CheckinQuietHours
+	if ws, err := h.Queries.GetWorkspace(ctx, ap.WorkspaceID); err == nil {
+		wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+	}
+	effQuiet, _ := service.ResolveEffectiveQuietHours(ap.QuietHours, wsQuiet)
+	return service.NextAutopilotRunAtUTC(cronExpr, tz, time.Now(), effQuiet)
+}
+
 func nextRunTimestamp(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()}
+}
+
+// quietHoursRefreshBatch bounds how many autopilots refreshAutopilotsNextRun
+// reads, and how many triggers it writes, in one statement.
+const quietHoursRefreshBatch = 100
+
+// refreshAutopilotsNextRun recomputes the display-only next_run_at of the
+// autopilots' schedule triggers after the quiet hours that apply to them
+// changed. All of them must resolve to the same quietHours.
+func refreshAutopilotsNextRun(ctx context.Context, q *db.Queries, autopilotIDs []pgtype.UUID, quietHours service.CheckinQuietHours) error {
+	now := time.Now()
+	for ids := range slices.Chunk(autopilotIDs, quietHoursRefreshBatch) {
+		triggers, err := q.ListScheduleTriggersForAutopilots(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("list schedule triggers: %w", err)
+		}
+		// One autopilot can have any number of triggers.
+		for batch := range slices.Chunk(triggers, quietHoursRefreshBatch) {
+			var params db.RefreshTriggersNextRunParams
+			for _, trig := range batch {
+				next, err := service.NextAutopilotRunAtUTC(trig.CronExpression, trig.Timezone, now, quietHours)
+				if err != nil {
+					continue // An unreadable schedule keeps the time it shows.
+				}
+				params.TriggerIds = append(params.TriggerIds, trig.ID)
+				params.NextRunAts = append(params.NextRunAts, nextRunTimestamp(next))
+			}
+			if len(params.TriggerIds) == 0 {
+				continue
+			}
+			if err := q.RefreshTriggersNextRun(ctx, params); err != nil {
+				return fmt.Errorf("refresh next runs: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // ── Response types ──────────────────────────────────────────────────────────
@@ -55,9 +101,10 @@ type AutopilotResponse struct {
 	AssigneeID         string  `json:"assignee_id"`
 	Status             string  `json:"status"`
 	PauseReason        *string `json:"pause_reason"`
-	ExecutionMode       string  `json:"execution_mode"`
-	TargetChatSessionID *string `json:"target_chat_session_id,omitempty"`
-	IssueTitleTemplate  *string `json:"issue_title_template"`
+	ExecutionMode       string          `json:"execution_mode"`
+	TargetChatSessionID *string         `json:"target_chat_session_id,omitempty"`
+	QuietHours          json.RawMessage `json:"quiet_hours"`
+	IssueTitleTemplate  *string         `json:"issue_title_template"`
 	CreatedByType      string  `json:"created_by_type"`
 	CreatedByID        string  `json:"created_by_id"`
 	LastRunAt          *string `json:"last_run_at"`
@@ -70,6 +117,8 @@ type AutopilotResponse struct {
 	TriggerKinds  []string `json:"trigger_kinds,omitempty"`
 	NextRunAt     *string  `json:"next_run_at,omitempty"`
 	LastRunStatus *string  `json:"last_run_status,omitempty"`
+	// Enabled schedules, soonest next run first.
+	Schedules []AutopilotScheduleEntry `json:"schedules,omitempty"`
 
 	// Always non-nil (empty slice when no subscribers configured) so
 	// frontend optional-chain rules can treat the field as authoritative.
@@ -88,6 +137,12 @@ type AutopilotResponse struct {
 	// owners/admins, NOT by granted collaborators (who can write but cannot
 	// re-grant). Nil when built without a caller in context. See MUL-3807.
 	CanManageAccess *bool `json:"can_manage_access,omitempty"`
+}
+
+// AutopilotScheduleEntry is one enabled schedule of a listed autopilot.
+type AutopilotScheduleEntry struct {
+	CronExpression string `json:"cron_expression"`
+	Timezone       string `json:"timezone"`
 }
 
 type AutopilotQuotaUsageResponse struct {
@@ -221,6 +276,7 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		PauseReason:        textToPtr(a.PauseReason),
 		ExecutionMode:       a.ExecutionMode,
 		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
+		QuietHours:          a.QuietHours,
 		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
 		CreatedByType:      a.CreatedByType,
 		CreatedByID:        uuidToString(a.CreatedByID),
@@ -355,15 +411,22 @@ func runToResponse(r db.AutopilotRun) AutopilotRunResponse {
 	}
 }
 
-// runToResponseSlim mirrors runToResponse but omits TriggerPayload, intended
-// for list endpoints where echoing the full webhook envelope (up to
-// 256 KiB × N rows) would dominate response size. Clients fetch the full
-// payload via GET /api/autopilots/{id}/runs/{runId} when the user opens
-// the run detail dialog.
-func runToResponseSlim(r db.AutopilotRun) AutopilotRunResponse {
-	resp := runToResponse(r)
-	resp.TriggerPayload = nil
-	return resp
+func runToResponseSlim(r db.ListAutopilotRunsRow) AutopilotRunResponse {
+	return runToResponse(db.AutopilotRun{
+		ID:            r.ID,
+		AutopilotID:   r.AutopilotID,
+		TriggerID:     r.TriggerID,
+		Source:        r.Source,
+		Status:        r.Status,
+		IssueID:       r.IssueID,
+		TaskID:        r.TaskID,
+		TriggeredAt:   r.TriggeredAt,
+		CompletedAt:   r.CompletedAt,
+		FailureReason: r.FailureReason,
+		ReasonCode:    r.ReasonCode,
+		Result:        r.Result,
+		CreatedAt:     r.CreatedAt,
+	})
 }
 
 // ── Request types ───────────────────────────────────────────────────────────
@@ -376,22 +439,24 @@ type CreateAutopilotRequest struct {
 	// compatibility with desktop clients shipped before MUL-2429.
 	AssigneeType       *string           `json:"assignee_type"`
 	AssigneeID         string            `json:"assignee_id"`
-	ExecutionMode       string            `json:"execution_mode"`
-	TargetChatSessionID *string           `json:"target_chat_session_id,omitempty"`
-	IssueTitleTemplate  *string           `json:"issue_title_template"`
-	Subscribers        []SubscriberInput `json:"subscribers"`
+	ExecutionMode       string                     `json:"execution_mode"`
+	TargetChatSessionID *string                    `json:"target_chat_session_id,omitempty"`
+	QuietHours          *service.CheckinQuietHours `json:"quiet_hours,omitempty"`
+	IssueTitleTemplate  *string                    `json:"issue_title_template"`
+	Subscribers         []SubscriberInput          `json:"subscribers"`
 }
 
 type UpdateAutopilotRequest struct {
-	Title              *string `json:"title"`
-	Description        *string `json:"description"`
-	ProjectID          *string `json:"project_id"`
-	AssigneeType       *string `json:"assignee_type"`
-	AssigneeID         *string `json:"assignee_id"`
-	Status             *string `json:"status"`
-	ExecutionMode       *string `json:"execution_mode"`
-	TargetChatSessionID *string `json:"target_chat_session_id"`
-	IssueTitleTemplate  *string `json:"issue_title_template"`
+	Title               *string                    `json:"title"`
+	Description         *string                    `json:"description"`
+	ProjectID           *string                    `json:"project_id"`
+	AssigneeType        *string                    `json:"assignee_type"`
+	AssigneeID          *string                    `json:"assignee_id"`
+	Status              *string                    `json:"status"`
+	ExecutionMode       *string                    `json:"execution_mode"`
+	TargetChatSessionID *string                    `json:"target_chat_session_id"`
+	QuietHours          *service.CheckinQuietHours `json:"quiet_hours"`
+	IssueTitleTemplate  *string                    `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -528,10 +593,24 @@ func (h *Handler) ListAutopilots(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	schedulesByAutopilot := map[pgtype.UUID][]AutopilotScheduleEntry{}
+	if len(autopilotIDs) > 0 {
+		schedules, err := h.Queries.ListEnabledAutopilotSchedules(r.Context(), autopilotIDs)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list autopilot schedules")
+			return
+		}
+		for _, s := range schedules {
+			schedulesByAutopilot[s.AutopilotID] = append(schedulesByAutopilot[s.AutopilotID],
+				AutopilotScheduleEntry{CronExpression: s.CronExpression, Timezone: s.Timezone})
+		}
+	}
+
 	resp := make([]AutopilotResponse, len(autopilots))
 	for i, row := range autopilots {
 		r := autopilotToResponse(row.Autopilot, subsByAutopilot[uuidToString(row.Autopilot.ID)])
 		r.TriggerKinds = row.TriggerKinds
+		r.Schedules = schedulesByAutopilot[row.Autopilot.ID]
 		if row.NextRunAt.Valid {
 			r.NextRunAt = timestampToPtr(row.NextRunAt)
 		}
@@ -960,6 +1039,11 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.QuietHours != nil && !req.QuietHours.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid quiet_hours")
+		return
+	}
+
 	autopilot, err := qtx.CreateAutopilot(r.Context(), db.CreateAutopilotParams{
 		WorkspaceID:         wsUUID,
 		Title:               req.Title,
@@ -973,6 +1057,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		IssueTitleTemplate:  ptrToText(req.IssueTitleTemplate),
 		ProjectID:           projectID,
 		TargetChatSessionID: targetChatSessionID,
+		QuietHours:          req.QuietHours.JSON(),
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create autopilot")
@@ -1182,6 +1267,14 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 		params.IssueTitleTemplate = ptrToText(req.IssueTitleTemplate)
 	}
+	if _, ok := rawFields["quiet_hours"]; ok {
+		if req.QuietHours != nil && !req.QuietHours.Valid() {
+			writeError(w, http.StatusBadRequest, "invalid quiet_hours")
+			return
+		}
+		params.QuietHoursSet = true
+		params.QuietHours = req.QuietHours.JSON()
+	}
 	if _, ok := rawFields["project_id"]; ok {
 		projectID, ok := h.parseAutopilotProjectID(w, r, req.ProjectID, prev.WorkspaceID)
 		if !ok {
@@ -1378,6 +1471,18 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if params.QuietHoursSet {
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := qtx.GetWorkspace(r.Context(), autopilot.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+		}
+		effQuiet, _ := service.ResolveEffectiveQuietHours(autopilot.QuietHours, wsQuiet)
+		if err := refreshAutopilotsNextRun(r.Context(), qtx, []pgtype.UUID{autopilot.ID}, effQuiet); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update autopilot")
+			return
+		}
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update autopilot")
 		return
@@ -1463,6 +1568,16 @@ func (h *Handler) validateAutopilotChatTurnTargetTx(
 		writeProjectArchived(w)
 		return pgtype.UUID{}, false
 	}
+	chat, err := service.ProjectChatForUser(r.Context(), qtx, project, actor.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load target chat session")
+		return pgtype.UUID{}, false
+	}
+	if !chat.IsOriginal() && !chat.Project.ChatSessionID.Valid {
+		writeError(w, http.StatusForbidden, "only the owner of this project's main chat can attach a chat_turn autopilot")
+		return pgtype.UUID{}, false
+	}
+	project = chat.Project
 	if !project.ChatSessionID.Valid || !project.LeadAgentID.Valid {
 		writeError(w, http.StatusBadRequest, "target project has no active Lead Agent main chat")
 		return pgtype.UUID{}, false
@@ -1875,7 +1990,7 @@ func (h *Handler) CreateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		if req.Timezone != nil && *req.Timezone != "" {
 			tz = *req.Timezone
 		}
-		t, err := computeNextRun(*req.CronExpression, tz)
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, *req.CronExpression, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2258,7 +2373,7 @@ func (h *Handler) UpdateAutopilotTrigger(w http.ResponseWriter, r *http.Request)
 		tz = *req.Timezone
 	}
 	if prev.Kind == "schedule" && cronExpr != "" {
-		t, err := computeNextRun(cronExpr, tz)
+		t, err := h.computeNextRunForAutopilot(r.Context(), ap, cronExpr, tz)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -2582,10 +2697,6 @@ func (h *Handler) ListAutopilotRuns(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]AutopilotRunResponse, len(runs))
 	for i, run := range runs {
-		// Omit trigger_payload in the list response — a webhook envelope
-		// can be up to 256 KiB and `limit` defaults to 20, so the full
-		// list would be a ~5 MB worst case. Detail dialog fetches the
-		// full payload from GetAutopilotRun.
 		resp[i] = runToResponseSlim(run)
 	}
 	total, err := h.Queries.CountAutopilotRuns(r.Context(), autopilot.ID)

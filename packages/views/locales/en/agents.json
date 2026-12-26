@@ -75,7 +75,9 @@
     "fallback_runtime_cloud": "Cloud",
     "actions_aria": "Row actions",
     "task_count_one": "{{count}} run",
-    "task_count_other": "{{count}} runs"
+    "task_count_other": "{{count}} runs",
+    "queued_count_one": "{{count}} queued",
+    "queued_count_other": "{{count}} queued"
   },
   "activity_tooltip": {
     "last_7_days": "Last 7 days",
@@ -145,7 +147,7 @@
     "archive_failed_toast": "Failed to archive agent",
     "agent_restored_toast": "Agent restored",
     "restore_failed_toast": "Failed to restore agent",
-    "dm": "DM",
+    "dm": "New chat with {{name}}",
     "dm_no_permission_toast": "You don't have access to chat with this agent.",
     "runtime_required_toast": "Bind a runtime before running this agent.",
     "assign_work": "Assign work",
@@ -1020,6 +1022,7 @@
       "runtime_reconnect_timeout": "Daemon did not reconnect in time",
       "runtime_recovery": "Daemon restarted",
       "runtime_access_revoked": "Runtime access revoked",
+      "project_access_revoked": "Project access lost",
       "timeout": "Run timed out",
       "cleanup_unconfirmed": "Couldn't confirm the agent process stopped",
       "cleanup_blocked": "Previous run may be active; rerun manually",

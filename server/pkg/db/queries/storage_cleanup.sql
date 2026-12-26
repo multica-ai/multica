@@ -53,8 +53,13 @@ SELECT sqlc.arg(workspace_id), sqlc.arg(preview_id),
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg(workspace_id) FOR KEY SHARE);
 
 -- name: DeleteExpiredStorageCleanupPreviews :exec
--- storage_cleanup_preview only ever holds the previews of the last day, so
--- the scan for expired ones is small; their attachments go by primary key.
+-- Runs on every preview, whatever the workspace, so it must not read the
+-- previews that are still valid. It takes the 20 oldest expired ones from
+-- idx_storage_cleanup_preview_created_at and deletes them by ctid, which is
+-- stable because the subquery locks them; joining back on the primary key let
+-- the planner scan the table instead. Each preview adds one row, so batches of
+-- 20 clear any backlog. A preview left for a later batch cannot be run: the
+-- cleanup checks its age. Attachments go by primary key.
 --
 -- Previews first, then their attachments: the order workspace deletion
 -- takes them in. SKIP LOCKED leaves a preview another transaction holds —
@@ -63,12 +68,14 @@ WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg(workspace_id
 -- opposite orders.
 WITH expired AS (
   DELETE FROM storage_cleanup_preview p
-  WHERE (p.workspace_id, p.id) IN (
-    SELECT e.workspace_id, e.id
+  WHERE p.ctid = ANY(ARRAY(
+    SELECT e.ctid
     FROM storage_cleanup_preview e
     WHERE e.created_at < sqlc.arg(expired_before)
+    ORDER BY e.created_at
+    LIMIT 20
     FOR UPDATE SKIP LOCKED
-  )
+  ))
   RETURNING p.workspace_id, p.id
 )
 DELETE FROM storage_cleanup_preview_attachment pa

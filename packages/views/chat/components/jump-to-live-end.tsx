@@ -20,7 +20,7 @@ import { useT } from "../../i18n";
 // Hides immediately once back within HIDE_THRESHOLD_PX (48px), and stays
 // suppressed while a newly sent turn is top-anchored.
 
-/** Most frames a jump keeps re-aiming at the last row while Virtuoso measures it. */
+/** Most frames a jump keeps re-aiming at the last row while the virtual list measures it. */
 export const JUMP_MAX_FRAMES = 30;
 
 /** Distance past which the pill becomes eligible (matches follow disengage). */
@@ -34,17 +34,17 @@ export const JUMP_SHOW_DEBOUNCE_MS = 150;
 
 export interface JumpToLiveEnd {
   visible: boolean;
-  /** The agent replied while the reader was away from the live end. */
+  /** The agent finished a reply while the reader was away from the live end. */
   hasNewReply: boolean;
   jump(): void;
 }
 
 /**
- * `pinToLiveEnd` must scroll through Virtuoso (see `useStickToBottom`): the
+ * `pinToLiveEnd` must scroll through the virtual list (see `useStickToBottom`): the
  * container's `scrollHeight` is an estimate, so a jump re-aims each frame
  * until the list holds at the live end. `tailKey` changes whenever the last
- * row is new or has grown, and `tailIsReply` says whether that row is the
- * agent's — together they flag a reply landing out of view.
+ * row is new or its reply finishes, and `tailIsReply` says whether that row is
+ * a finished agent reply — together they flag one landing out of view.
  */
 export function useJumpToLiveEnd(
   scrollEl: HTMLElement | null,

@@ -276,7 +276,9 @@
     "running_chip_one": "· {{count}} en cours",
     "running_chip_other": "· {{count}} en cours",
     "queued_chip_one": "· {{count}} en attente",
-    "queued_chip_other": "· {{count}} en attente"
+    "queued_chip_other": "· {{count}} en attente",
+    "registration_error_title": "Échec de l'enregistrement du runtime personnalisé",
+    "registration_error_hint": "Vérifiez que la commande est installée et présente dans le PATH utilisé par le daemon de cette machine, puis redémarrez le daemon. Si la commande est incorrecte, un administrateur de l'espace de travail peut la corriger dans le runtime personnalisé."
   },
   "detail_page": {
     "not_found_title": "Runtime introuvable",
@@ -706,7 +708,6 @@
     "reset_since": "Réinitialisée depuis le dernier relevé",
     "verdict_ahead": "{{pct}} % d'avance sur le rythme · épuisée dans environ {{duration}}",
     "verdict_on_pace": "Au rythme actuel, tient jusqu'à la réinitialisation",
-    "verdict_limited": "Reprend après la réinitialisation",
     "credits": "Crédits",
     "credits_balance": "Reste {{balance}}",
     "credits_unlimited": "Illimités",
@@ -719,15 +720,17 @@
     "remaining": "{{pct}}% restant",
     "remaining_short": "{{pct}}% rest.",
     "reset_short": "Réinitialisé",
-    "bar_trigger": "Quota",
-    "bar_aria": "Quota restant des environnements",
-    "bar_provider_remaining": "{{provider}} {{pct}}% rest.",
-    "bar_provider_limited": "{{provider}} saturé",
     "tab_my_online": "Mes en ligne",
     "tab_others": "Autres",
     "group_my_offline": "Mes environnements hors ligne",
     "group_shared": "Partagés avec l’espace",
     "empty_my_online": "Aucun environnement personnel en ligne",
-    "manage_runtimes": "Gérer les environnements"
+    "manage_runtimes": "Gérer les environnements",
+    "rail_trigger": "Quota des environnements",
+    "online_count": "{{count}} en ligne",
+    "short_session_hours": "{{hours}} h",
+    "partial_limit": "Limite partielle",
+    "synced_ago": "Synchronisé {{ago}}",
+    "verdict_ahead_short": "Rythme élevé · épuisé dans ~{{duration}}"
   }
 }

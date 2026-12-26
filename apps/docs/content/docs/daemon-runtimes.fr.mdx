@@ -59,7 +59,7 @@ Par défaut, le daemon s'exécute en arrière-plan. Commandes courantes :
 
 Si le daemon ne répond plus, `multica daemon stop --force` attend son arrêt normal avant de forcer l’arrêt. Sur macOS et Linux, après un arrêt forcé, la CLI tente d’arrêter les groupes de processus d’agents enregistrés par ce daemon. Elle signale une erreur si elle ne peut pas confirmer leur arrêt. Après un plantage, le daemon vérifie aussi les groupes restants au démarrage avant de reprendre les exécutions.
 
-Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change.
+Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change. Choisissez un répertoire réservé au daemon, et non un répertoire contenant vos propres fichiers : une fois le daemon démarré, les commandes `multica` que vous lancez n'importe où sous cette racine sont refusées.
 
 Au démarrage, le daemon détecte les outils de codage IA pris en charge présents dans le `PATH` et enregistre des runtimes pour les espaces de travail auxquels vous êtes autorisé à vous connecter. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes. Pour lancer la détection immédiatement, redémarrez le daemon.
 
@@ -138,11 +138,15 @@ Par défaut, un daemon traite au maximum 20 exécutions simultanées, et chaque 
 
 Les exécutions qui attendent un répertoire local en mode Direct n'occupent pas de slot d'exécution du daemon. Elles en reprennent un avant de démarrer et restent comptées comme du travail détenu par le daemon pour la sécurité de l'arrêt et des mises à jour.
 
-Une fois une limite atteinte, les nouvelles exécutions restent en file d'attente. Le parallélisme d'un agent se règle dans ses paramètres, le plafond global de la machine avec `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Les exécutions en parallèle se disputent en même temps la capacité de la machine, le quota du compte de l'outil et le même répertoire de travail.
+Une fois une limite atteinte, les nouvelles exécutions restent en file d'attente. Les plus prioritaires démarrent en premier, et chaque heure d'attente fait gagner un niveau de priorité à une exécution : un travail urgent plus récent ne peut donc pas en bloquer indéfiniment une plus ancienne. Le parallélisme d'un agent se règle dans ses paramètres, le plafond global de la machine avec `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Les exécutions en parallèle se disputent en même temps la capacité de la machine, le quota du compte de l'outil et le même répertoire de travail.
 
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 
-Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé. Vous pouvez consulter ce quota restant depuis la barre d'état inférieure dans les fenêtres Web de bureau larges et l'application Desktop (**Quota** — vos runtimes en ligne par défaut, et les runtimes hors ligne ou partagés dans **Autres**), la liste des runtimes ou la page de détail d'un runtime. Sur le Web mobile tactile (téléphones, pliables, tablettes), la barre d'état inférieure est masquée ; consultez le quota restant depuis **Équipe → Runtimes** ou la page de détail d'un runtime. Claude Code est mis à jour à partir des événements de limite émis pendant l'exécution des tâches ; Codex, Antigravity (`agy` 1.5.22+) et Grok CLI sont aussi interrogés périodiquement à vide via leurs propres commandes CLI officielles en lecture seule (sans lire directement les jetons OAuth locaux). Les versions antérieures d'`agy` ignorent l'interrogation en arrière-plan. Les comptes à clé API n'ont pas de limites de forfait.
+Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé.
+
+Sur le Web et dans l’application de bureau, cliquez sur **Quota des environnements** en bas de la barre de navigation de gauche. Si deux onglets apparaissent, **Mes en ligne** regroupe vos runtimes en ligne et **Autres** vos runtimes hors ligne et les runtimes partagés. La liste des runtimes et leur fiche indiquent aussi le quota, y compris sur le Web mobile.
+
+Claude Code est mis à jour à partir des événements de limite émis pendant l'exécution des tâches ; Codex, Antigravity (`agy` 1.5.22+) et Grok CLI sont aussi interrogés périodiquement à vide via leurs propres commandes CLI officielles en lecture seule (sans lire directement les jetons OAuth locaux). Les versions antérieures d'`agy` ignorent l'interrogation en arrière-plan. Les comptes à clé API n'ont pas de limites de forfait.
 
 ## Configuration MCP locale [#local-mcp]
 
@@ -192,6 +196,23 @@ Les deux commandes s'exécutent dans un dossier de connexion conservé à côté
 
 La connexion s'applique à partir de l'exécution suivante de l'agent, qui la récupère dans le dossier de connexion avant de démarrer ; l'exécution en cours ne la prend pas en compte. Pour utiliser votre propre fichier de connexion, définissez `CURSOR_MCP_AUTH_SOURCE` dans les variables d'environnement de l'agent avec le chemin absolu d'un `mcp-auth.json` ou du répertoire de projet Cursor qui le contient ; il est prioritaire sur le fichier par agent. Deux exécutions d'un même agent qui rafraîchissent le même jeton au même moment peuvent encore se déconnecter l'une l'autre ; reconnectez-vous si cela arrive.
 
+### Connexions MCP de Codex [#codex-mcp-login]
+
+L'endroit où Codex conserve une connexion OAuth MCP dépend de l'ordinateur du runtime :
+
+- **Trousseau du système** (macOS, et Linux avec un trousseau) : les exécutions utilisent la même connexion que votre propre Codex si le serveur y a le même nom et la même URL. Une seule connexion suffit pour tous les agents Codex de cet ordinateur.
+- **Fichier** (Windows, Linux sans trousseau, ou `mcp_oauth_credentials_store = "file"` dans votre configuration Codex) : Codex lie la connexion à un seul répertoire personnel Codex, et chaque exécution a le sien. Le daemon conserve donc une connexion par agent Codex dans `.codex-mcp-auth/<agent-id>/`, à la racine des espaces de travail, et toutes les exécutions de cet agent la partagent. Une connexion faite dans votre propre Codex n'est pas reprise. Ce fichier n'est pas chiffré : toute personne qui peut le lire peut utiliser la connexion ; sous Windows, votre propre Codex continue de chiffrer ses connexions.
+
+Dans les deux cas, les exécutions lancées par d'autres membres utilisent aussi cette connexion.
+
+Si un serveur de la configuration de l'agent demande encore une connexion, la transcription de l'exécution indique lequel et donne la commande à lancer sur l'ordinateur du runtime, par exemple :
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécution en cours ne la prend pas en compte. Ajoutez `--no-browser` sur un ordinateur sans navigateur. Pour vous déconnecter, lancez la même commande avec `logout` au lieu de `login`. Sous Windows, `mcp_oauth_credentials_store = "keyring"` dans votre configuration Codex empêche les exécutions de partager une connexion ; supprimez ce réglage ou choisissez `"auto"`.
+
 ## Nettoyage et conservation [#cleanup]
 
 Le daemon fait un premier nettoyage environ 30 secondes après son démarrage, puis toutes les 2 heures. Les répertoires utilisés par une exécution en cours ne sont jamais nettoyés. `multica daemon disk-usage` affiche l'occupation par espace de travail ou par exécution. Les durées ci-dessous sont les valeurs par défaut ; les variables `MULTICA_GC_*` correspondantes figurent dans [Variables d'environnement](/environment-variables#gc).
@@ -218,6 +239,8 @@ Pour un chat non archivé dans un répertoire de travail géré par Multica, le 
 
 Lorsque l'utilisation totale sous la racine des espaces de travail dépasse `MULTICA_GC_MAX_BYTES` (`50GiB` par défaut ; `0` désactive), le daemon évince les entrées inactives des plus anciennes aux plus récentes selon quatre paliers de sûreté : répertoires terminés → artefacts régénérables → worktrees propres inchangés/fusionnés → worktrees propres poussés les plus anciens. L'éviction par quota ne supprime jamais les exécutions actives, les environnements locaux en cours, les répertoires de suivi sur place ni les checkouts contenant des modifications non commitées ou non poussées. Vous pouvez aussi prévisualiser ou lancer le nettoyage manuellement avec `multica daemon gc` (`--dry-run`, `--artifacts-only`, `--max-bytes`).
 
+Le daemon relève aussi chaque minute l'espace libre du volume qui contient la racine des espaces de travail. En dessous de `MULTICA_GC_DISK_LOW_WATERMARK` (`30GiB` par défaut, plafonné à 15 % du volume, mais jamais sous le seuil critique ; `0` désactive), il lance le nettoyage immédiatement au lieu d'attendre la passe suivante : le cache de compilation Go partagé par les exécutions est réduit en premier, puis les niveaux du quota ci-dessus récupèrent ce qui manque encore. En dessous de `MULTICA_GC_DISK_CRITICAL_WATERMARK` (`5GiB` par défaut, ou 10 % du volume si c'est moins ; une valeur que vous définissez s'applique telle quelle ; `0` désactive), il cesse de prendre de nouvelles tâches jusqu'à ce que de l'espace soit libéré ; les tâches en cours continuent et `multica daemon status` en indique la raison.
+
 Avant de supprimer un répertoire entier pour respecter le quota ou récupérer l'espace d'une branche fusionnée, le daemon vérifie les dépôts Git détectés, y compris les dépôts imbriqués et les sous-modules initialisés. Il ignore le répertoire s'il ne peut pas confirmer que toutes les modifications ont été validées et poussées. **L'expiration du délai de conservation peut tout de même effacer les modifications locales**. Avant l'échéance, poussez vos commits et copiez les autres fichiers à conserver hors du répertoire d'exécution.
 
 Lors d’une exécution sur place, le répertoire de travail est le répertoire local du projet. Le daemon le laisse intact pendant le nettoyage. Le répertoire de suivi conserve les journaux du daemon et `output/`. Après `MULTICA_GC_COMPLETED_TASK_TTL` (14 jours par défaut), il supprime tout le `codex-home` si les historiques de session sont stockés hors du répertoire de suivi. Les homes contenant l'unique historique local sont conservés. La valeur `0` désactive cette expiration. Une exécution ultérieure recrée le home et reconnecte le stockage de conversation ; celui-ci reste soumis à sa propre politique de conservation ci-dessous.
@@ -232,7 +255,7 @@ Les nouveaux noms de répertoire de cache utilisent jusqu'à 16 caractères ASCI
 
 Un cache n'est supprimé que si les trois conditions sont réunies : aucun espace de travail ni projet ne référence plus le dépôt, aucun worktree ne subsiste, et aucune exécution n'en a fait de checkout depuis 30 jours. Il est recloné au besoin. Les nouveaux caches utilisent par défaut un clone partiel `--filter=blob:none` (`MULTICA_REPO_PARTIAL_CLONE`, avec repli automatique sur un clone complet si non pris en charge), et les mises à jour exécutent `git fetch --prune origin` pour supprimer les références de branches distantes effacées. Après avoir supprimé les branches d'agent périmées, le daemon exécute `git reflog expire --expire=7.days --all` et `git gc --prune=7.days` (configurable via `MULTICA_GC_REPO_PRUNE_AGE`) par dépôt dès que ce dépôt n'a plus de worktree actif ni d'environnement local, avec préemption automatique si une opération de premier plan arrive.
 
-Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés par Git dans `.multica/worktree.toml` (`cow`, `shared` et `copy_budget` en option) ou `.worktreeinclude` afin que les nouveaux worktrees réutilisent les caches volumineux sans tout réinstaller. Les entrées `cow` clonent en copy-on-write (APFS `clonefile` sur macOS, `FICLONE` sur Linux Btrfs/XFS) avec repli sur une copie plafonnée (`2 GiB` / `50 000` entrées par défaut) ; les entrées `shared` créent des liens symboliques (ou jonctions de répertoire sous Windows) déliés en toute sécurité avant la suppression du worktree. Seuls les chemins relatifs au dépôt, ignorés par Git et non suivis sont matérialisés.
+Les dépôts peuvent aussi déclarer des répertoires de dépendances ignorés par Git dans `.multica/worktree.toml` (`cow`, `shared` et `copy_budget` en option) ou `.worktreeinclude` afin que les nouveaux worktrees réutilisent les caches volumineux sans tout réinstaller. Les entrées `cow` clonent en copy-on-write (APFS `clonefile` sur macOS, `FICLONE` sur Linux Btrfs/XFS) avec repli sur une copie plafonnée (`2 GiB` / `50 000` entrées par défaut) ; les entrées `shared` créent des liens symboliques (ou jonctions de répertoire sous Windows) déliés en toute sécurité avant la suppression du worktree. En mode `worktree` d'un répertoire local, cette étape s'arrête après 60 secondes et l'exécution démarre sans les chemins restants. Seuls les chemins relatifs au dépôt, ignorés par Git et non suivis sont matérialisés.
 
 ### Processus lancés par une exécution [#run-processes]
 
@@ -253,7 +276,9 @@ Sous Linux et macOS, le daemon reconnaît les processus d'une exécution à leur
 | Historiques de session Hermes | `hermes-sessions/` dans le répertoire de configuration Multica (par défaut `~/.multica` ; `~/.multica/profiles/<name>` pour un profil nommé) | Supprimés après 14 jours sans usage |
 | Mémoire Hermes (une par agent) | `hermes-state/` dans le même répertoire | Supprimée après 90 jours sans usage |
 | Connexions MCP de Cursor (une par agent) | `cursor-mcp-auth/` dans le même répertoire | Conservées |
+| Connexions MCP de Codex (une par agent) | `.codex-mcp-auth/` à la racine des espaces de travail | Conservées |
 | Répertoire temporaire privé de chaque exécution (`TMPDIR`) | `multica-task-*` dans le répertoire temporaire du système | Supprimé à la fin de l'exécution ; si le daemon a été tué, un nettoyage ultérieur s'en charge |
+| Cache de compilation Go partagé par les exécutions (`GOCACHE`) | `cache/go-build` dans `~/.multica` | Les entrées les moins récemment utilisées sont supprimées au-delà de 20 GiB (`MULTICA_GC_GO_CACHE_MAX_BYTES`) ; votre propre cache de compilation Go n'est jamais nettoyé |
 
 Les exécutions Hermes liées à une tâche ou à un chat utilisent le répertoire persistant de leur conversation comme `HERMES_HOME` isolé, avec un fichier `state.db` ordinaire et ses journaux SQLite à l’intérieur. Cette disposition fonctionne aussi bien avec l’ACP exécuté dans le processus qu’avec l’ACP passant par la Gateway. Les historiques existants sont réutilisés et les historiques locaux sont migrés avant l’exécution suivante.
 
@@ -267,7 +292,7 @@ Les sous-agents natifs de Codex sont eux aussi désactivés par défaut : Multic
 
 ### Hooks utilisateur de Codex [#codex-hooks]
 
-Dans Desktop, ouvrez **Paramètres → Daemon → Hériter des hooks utilisateur de Codex** et redémarrez le daemon au repos. Seul le profil Desktop actuel change. Dans un terminal, ajoutez `--profile <nom>` à la commande ci-dessous pour un profil nommé.
+Dans Desktop, ouvrez **Paramètres → Daemon → Avancé → Hériter des hooks utilisateur de Codex** et redémarrez le daemon au repos. Seul le profil Desktop actuel change. Dans un terminal, ajoutez `--profile <nom>` à la commande ci-dessous pour un profil nommé.
 
 Exécutez `multica config set codex_inherit_user_hooks true` puis redémarrez le daemon. Toutes ses tâches Codex héritent des hooks utilisateur. Sur un runtime partagé, les tâches lancées par d’autres membres peuvent aussi déclencher vos commandes locales. Désactivé par défaut. Pour désactiver, définissez `false` dans le profil et redémarrez. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` est prioritaire sur le profil.
 
@@ -288,7 +313,7 @@ Seul le propriétaire peut le rendre **public**. Les administrateurs de l'espace
 Sur la page d'une machine, chaque ligne de sa liste **Runtimes** affiche sa visibilité actuelle. Le propriétaire peut basculer entre **Privé**, **Public** et **Membres spécifiques** directement depuis le contrôle de visibilité de la ligne, ou depuis la page de détail du runtime. Pour le partager seulement avec certaines personnes, choisissez **Membres spécifiques…** dans la liste (ou **Membres** sur la page de détail), sélectionnez un ou plusieurs membres de l'espace de travail, puis cliquez sur **Enregistrer**. Ces membres peuvent sélectionner le runtime et y créer des agents. Seul le propriétaire peut modifier la liste, et y figurer ne donne pas le droit de renommer, supprimer ou administrer le runtime.
 
 <Callout type="info">
-**Multica Cloud** : le partage avec des **Membres spécifiques** nécessite le forfait Business. Sans Business, les listes existantes continuent de fonctionner et vous pouvez retirer des membres ou rendre le runtime **Privé** ou **Public**, mais vous ne pouvez pas ajouter de membres. Voir [Forfaits et facturation](/billing#business-features).
+**Multica Cloud** : le partage avec des **Membres spécifiques** nécessite le forfait Business ou Scale. Sans l'un de ces forfaits, les listes existantes continuent de fonctionner et vous pouvez retirer des membres ou rendre le runtime **Privé** ou **Public**, mais vous ne pouvez pas ajouter de membres. Voir [Forfaits et facturation](/billing#business-features).
 </Callout>
 
 Depuis la page **Runtimes** elle-même, ouvrez le menu **⋯** d'une ligne de machine (ou faites un clic droit sur la ligne) pour choisir **Ouvrir dans un nouvel onglet** ou accéder directement à la page de paramètres de n'importe quel runtime de cette machine sous **Paramètres du runtime**, sans passer par la page de la machine (les runtimes personnalisés en attente qui n'ont pas encore de page de paramètres sont omis ; une ligne Qoder Cloud Agents connectée propose uniquement **Ouvrir dans un nouvel onglet**).
@@ -327,6 +352,7 @@ Le tableau liste les variables que les runtimes personnalisés peuvent utiliser 
 | `MULTICA_TASK_SLOT` | Emplacement dans le pool de parallélisme global du daemon ; utile pour les ressources indexées par emplacement, comme les GPU | Indicatif |
 | `MULTICA_REPO_CHECKOUT_MODE` | Vaut `isolated` uniquement dans les exécutions Codex sous Linux et Windows, pour que `multica repo checkout` crée un clone autonome avec `.git` dans le répertoire de travail ; absente des autres exécutions | Indicatif |
 | `TMPDIR` | Répertoire temporaire privé de l'exécution ; également fourni sous `TMP` et `TEMP`, sauf sous Windows, où les tâches héritent des chemins temporaires utilisateur pour le `/tmp` partagé de Git Bash ; Claude Code sous Windows utilise par défaut le répertoire temporaire de la tâche pour `CLAUDE_CODE_TMPDIR` | Indicatif |
+| `GOCACHE` | Cache de compilation Go partagé par les exécutions de ce daemon, dont le daemon limite la taille ; l'environnement personnalisé d'un agent peut le remplacer. Non défini si vous avez choisi vous-même un cache de compilation Go ou si `MULTICA_GC_GO_CACHE_MAX_BYTES=0` | Indicatif |
 
 Le serveur détermine l'auteur des requêtes effectuées avec `MULTICA_TOKEN` ; les écritures telles que les commentaires de tâche sont attribuées à l'agent assigné et à l'exécution en cours. Pour tout savoir sur le rattachement du jeton, ses permissions, l'attribution, sa durée de vie maximale de 24 heures et son nettoyage, consultez [Jetons temporaires pour les exécutions d'agents](/auth-tokens#jetons-temporaires-pour-les-exécutions-dagents).
 
@@ -430,6 +456,8 @@ Sur la page Qoder Cloud Agents, les administrateurs peuvent modifier la connexio
 ### Fonctionnement des exécutions
 
 Au-delà de la limite de simultanéité, les exécutions attendent dans la file. Une relance sur le même ticket reprend la session Qoder précédente de l'agent si elle est inactive. Un agent peut définir un dépôt par défaut, utilisé quand le projet du ticket n'en a pas. L'agent est invité à pousser une branche nommée d'après l'identifiant du ticket et à préfixer le titre de la pull request avec cet identifiant, afin que la pull request soit liée au ticket.
+
+La suppression d'un ticket ou d'un chat archive les sessions Qoder créées par ses exécutions ; le serveur effectue ce nettoyage de façon asynchrone et réessaie les échecs temporaires.
 
 Cette première version prend en charge l'exécution des tickets, le chat, le suivi de progression, l'annulation et la reprise à partir d'un journal d'exécution persistant. Les fichiers et images joints aux tickets et aux messages de chat sont transmis à la session, PDF et documents Office compris, jusqu'à 5 Mo par fichier ; les fichiers plus volumineux ne le sont pas, et l'agent est informé de leur existence. Les répertoires locaux et la création d'agents Qoder Cloud Agents distants depuis Multica ne sont pas pris en charge. La page Runtimes sépare les runtimes distants des ordinateurs connectés. Dans le chat, les fichiers que l’agent livre avec DeliverArtifacts, jusqu’à 10 Mo chacun, sont joints à sa réponse.
 

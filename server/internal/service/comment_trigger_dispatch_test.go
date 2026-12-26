@@ -14,16 +14,13 @@ import (
 
 // A run that posted nothing gets its final output saved as a comment, and only
 // that comment is dispatched. When the server cannot tell whether the run
-// already commented or recorded no_action, the output is still shown but starts
-// nobody: its mentions may have been dispatched already.
+// already commented or recorded no_action, the run stays running and nothing is
+// posted: the daemon reports the completion again.
 func TestCompleteTaskDispatchesSynthesizedComment(t *testing.T) {
-	for _, tc := range []struct {
-		name, failOn   string
-		wantDispatched int
-	}{
-		{"final output", "", 1},
-		{"already-commented check fails", "-- name: HasAgentCommentedSince :one", 0},
-		{"no_action check fails", "-- name: HasSquadLeaderNoActionEvaluationForTask :one", 0},
+	for _, tc := range []struct{ name, failOn string }{
+		{"final output", ""},
+		{"already-commented check fails", "-- name: HasRunCommented :one"},
+		{"no_action check fails", "-- name: HasSquadLeaderNoActionEvaluationForTask :one"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, owner := newPrincipalFixture(t)
@@ -38,9 +35,6 @@ func TestCompleteTaskDispatchesSynthesizedComment(t *testing.T) {
 			})
 
 			svc := f.svc.TaskSvc
-			if tc.failOn != "" {
-				svc.Queries = db.New(failNamedQueryDBTX{DBTX: f.Pool, failOn: tc.failOn})
-			}
 			var dispatched []db.Comment
 			svc.CommentTriggers = commentTriggerRecorder(func(_ context.Context, gotIssue db.Issue, gotComment db.Comment) {
 				if gotIssue.ID != parseTestUUID(t, issue) {
@@ -48,20 +42,33 @@ func TestCompleteTaskDispatchesSynthesizedComment(t *testing.T) {
 				}
 				dispatched = append(dispatched, gotComment)
 			})
-			if _, err := svc.CompleteTask(t.Context(), parseTestUUID(t, task), []byte(`{"output":"final output"}`), "", "", "", false, "", ""); err != nil {
+			complete := func() error {
+				_, err := svc.CompleteTask(t.Context(), parseTestUUID(t, task), []byte(`{"output":"final output"}`), "", "", "", false, "", "")
+				return err
+			}
+			if tc.failOn != "" {
+				healthy := svc.TxStarter
+				svc.TxStarter = failNamedQueryStarter{healthy, tc.failOn}
+				if err := complete(); err == nil {
+					t.Fatal("completed without knowing whether a reply is owed")
+				}
+				svc.TxStarter = healthy
+				if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE id=$1 AND status='running'", task); n != 1 {
+					t.Fatal("the run is not running any more, so the daemon cannot report it again")
+				}
+			}
+			if err := complete(); err != nil {
 				t.Fatalf("CompleteTask: %v", err)
 			}
 
 			if n := f.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1 AND type='comment' AND content='final output'", issue); n != 1 {
 				t.Fatalf("saved %d final output comments, want 1", n)
 			}
-			if len(dispatched) != tc.wantDispatched {
-				t.Fatalf("dispatched %d comments, want %d", len(dispatched), tc.wantDispatched)
+			if len(dispatched) != 1 {
+				t.Fatalf("dispatched %d comments, want 1", len(dispatched))
 			}
-			if tc.wantDispatched == 1 {
-				if got := dispatched[0]; got.Type != "comment" || got.AuthorID != parseTestUUID(t, agent) || got.Content != "final output" {
-					t.Fatalf("dispatched %+v, want the agent's final output comment", got)
-				}
+			if got := dispatched[0]; got.Type != "comment" || got.AuthorID != parseTestUUID(t, agent) || got.Content != "final output" {
+				t.Fatalf("dispatched %+v, want the agent's final output comment", got)
 			}
 		})
 	}
@@ -92,18 +99,28 @@ func (r commentTriggerRecorder) DispatchSynthesizedCommentTriggers(ctx context.C
 	r(ctx, issue, comment)
 }
 
-// failNamedQueryDBTX fails the single-row sqlc query whose header is failOn and
-// passes everything else through.
-type failNamedQueryDBTX struct {
-	db.DBTX
+// failNamedQueryStarter begins transactions that fail the single-row sqlc query
+// whose header is failOn and pass everything else through.
+type failNamedQueryStarter struct {
+	TxStarter
 	failOn string
 }
 
-func (f failNamedQueryDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, f.failOn) {
+func (s failNamedQueryStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	return failNamedQueryTx{tx, s.failOn}, err
+}
+
+type failNamedQueryTx struct {
+	pgx.Tx
+	failOn string
+}
+
+func (tx failNamedQueryTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, tx.failOn) {
 		return failedRow{}
 	}
-	return f.DBTX.QueryRow(ctx, sql, args...)
+	return tx.Tx.QueryRow(ctx, sql, args...)
 }
 
 type failedRow struct{}

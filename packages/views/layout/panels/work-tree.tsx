@@ -1,5 +1,6 @@
 "use client";
 
+import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
 import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -69,7 +70,7 @@ import {
   panelRowStateClass,
 } from "../panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
-import { ProjectMenu } from "../../projects/components/project-row-actions";
+import { SidebarProjectMenu } from "../sidebar-project-menu";
 import { getProjectFoldersExtension, useProjectFolders, type ProjectFolders } from "../../extensions";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { CollectionRowContext } from "../collection-list/row-context";
@@ -290,6 +291,7 @@ export function ProjectsSection({
   return (
     <PanelSection
       label={t(($) => $.nav.projects)}
+      icon={collapsed && <ProjectReplyMark />}
       collapsed={collapsed}
       onCollapsedChange={setCollapsed}
       action={
@@ -390,6 +392,7 @@ export function ProjectsSection({
             href={p.projects()}
             icon={<span className="size-4" aria-hidden />}
             label={t(($) => $.panels.work.all_projects, { count: totalProjects })}
+            trailing={<ProjectReplyMark exclude={topIds} />}
             active={pathname === p.projects()}
             className="text-caption"
           />
@@ -557,7 +560,7 @@ function ProjectFolderTreeItem({
                     <IconButton
                       label={folders.labels.addTo(folder.name)}
                       size="icon-xs"
-                      className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                      className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(pointer:coarse)]:opacity-100"
                       onPointerDown={(event) => event.stopPropagation()}
                     >
                       <Plus />
@@ -684,13 +687,13 @@ function NoProjectTreeItem({
             {showCount && (
               <PanelCount
                 value={count}
-                className="transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
+                className="transition-opacity group-has-[:focus-visible]/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
               />
             )}
             <IconButton
               label={t(($) => $.panels.work.new_issue_no_project)}
               size="icon-xs"
-              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
               onPointerDown={(event) => event.stopPropagation()}
               // Explicit: an unfinished draft's project must not fill in.
               onClick={() => openCreateIssueWithPreference({ project_id: null })}
@@ -764,13 +767,7 @@ function ProjectTreeItem({
   const prefetch = usePrefetch(wsId, source, params);
 
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: project.id });
-  // Right-click opens the projects page's row menu at the cursor. It mounts on
-  // the first right-click, so idle rows hold no menu or its queries.
   const rowMenu = useRowMenu();
-  const rowMenuContext = useMemo(
-    () => ({ menu: rowMenu.menu, setMenu: rowMenu.setMenu }),
-    [rowMenu.menu, rowMenu.setMenu],
-  );
 
   return (
     <li
@@ -798,7 +795,7 @@ function ProjectTreeItem({
         listId={listId}
         toggleLabel={t(($) => $.panels.work.project_issues, { name: project.title })}
         onPrefetch={prefetch}
-        labelSuffix={project.visibility === "private" && <PrivateProjectLock />}
+        labelSuffix={<>{project.visibility === "private" && <PrivateProjectLock />}<ProjectReplyMark projectId={project.id} /></>}
         onContextMenu={(event: MouseEvent) => {
           if (shouldOpenRowMenu(event)) rowMenu.openAtPointer(event);
         }}
@@ -808,13 +805,13 @@ function ProjectTreeItem({
             {showCount && (
               <PanelCount
                 value={project.issue_count - project.done_count}
-                className="transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
+                className="transition-opacity group-has-[:focus-visible]/row:opacity-0 group-hover/row:opacity-0 [@media(pointer:coarse)]:opacity-0"
               />
             )}
             <IconButton
               label={t(($) => $.panels.work.new_issue_in_project, { name: project.title })}
               size="icon-xs"
-              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+              className="absolute -right-2 z-10 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => openCreateIssueWithPreference({ project_id: project.id })}
             >
@@ -823,20 +820,7 @@ function ProjectTreeItem({
           </span>
         }
       />
-      {rowMenu.menu.point && (
-        <CollectionRowContext.Provider value={rowMenuContext}>
-          <ProjectMenu
-            project={project}
-            triggerHidden
-            leading={
-              <DropdownMenuItem onClick={() => openCreateIssueWithPreference({ project_id: project.id })}>
-                <Plus />
-                {t(($) => $.panels.work.new_issue_here)}
-              </DropdownMenuItem>
-            }
-          />
-        </CollectionRowContext.Provider>
-      )}
+      <SidebarProjectMenu project={project} rowMenu={rowMenu} />
       <PanelDisclosure open={expanded}>
         <SidebarIssueList
           id={listId}

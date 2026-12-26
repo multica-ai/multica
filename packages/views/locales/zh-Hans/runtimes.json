@@ -270,7 +270,9 @@
     "toast_deleted": "已删除运行时",
     "toast_delete_failed": "删除运行时失败",
     "running_chip_other": "· {{count}} 个进行中",
-    "queued_chip_other": "· {{count}} 个排队中"
+    "queued_chip_other": "· {{count}} 个排队中",
+    "registration_error_title": "自定义运行时注册失败",
+    "registration_error_hint": "请确认该命令已安装，并且在这台机器的守护进程使用的 PATH 中，然后重启守护进程。如果命令本身填写有误，工作区管理员可以在自定义运行时中修改。"
   },
   "detail_page": {
     "not_found_title": "未找到运行时",
@@ -689,7 +691,6 @@
     "reset_since": "上次记录后已重置",
     "verdict_ahead": "超出节奏 {{pct}}% · 约 {{duration}}后用完",
     "verdict_on_pace": "按当前节奏可撑到重置",
-    "verdict_limited": "重置后恢复",
     "credits": "Credits",
     "credits_balance": "余额 {{balance}}",
     "credits_unlimited": "不限",
@@ -702,15 +703,17 @@
     "remaining": "剩余 {{pct}}%",
     "remaining_short": "剩 {{pct}}%",
     "reset_short": "已重置",
-    "bar_trigger": "额度",
-    "bar_aria": "运行时剩余用量",
-    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
-    "bar_provider_limited": "{{provider}} 已触顶",
     "tab_my_online": "我的在线",
     "tab_others": "其他",
     "group_my_offline": "我的离线运行时",
     "group_shared": "团队共享",
     "empty_my_online": "暂无在线的个人运行时",
-    "manage_runtimes": "管理运行时"
+    "manage_runtimes": "管理运行时",
+    "rail_trigger": "运行时额度",
+    "online_count": "{{count}} 个在线",
+    "short_session_hours": "{{hours}} 小时",
+    "partial_limit": "部分触顶",
+    "synced_ago": "{{ago}}同步",
+    "verdict_ahead_short": "超出节奏 · 约 {{duration}}后用完"
   }
 }

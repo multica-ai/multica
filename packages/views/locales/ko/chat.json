@@ -109,7 +109,21 @@
       "context_overflow": "이 채팅이 모델에서 처리할 수 있는 길이를 초과했습니다. 계속하려면 새 채팅을 시작하세요.",
       "runtime_missing_executable": "이 기기에서 에이전트의 CLI를 실행할 수 없습니다. 올바르게 설치되어 있고 PATH에 있는지 확인한 뒤 다시 시도해 주세요.",
       "runtime_version_unsupported": "에이전트의 CLI 버전이 너무 낮습니다. 업그레이드한 뒤 다시 시도해 주세요.",
-      "fallback": "문제가 발생하여 에이전트가 답변을 완료하지 못했습니다. 다시 시도해 주세요."
+      "fallback": "문제가 발생하여 에이전트가 답변을 완료하지 못했습니다. 다시 시도해 주세요.",
+      "runtime_reconnect_timeout": "에이전트가 재연결 대기 시간 동안 오프라인 상태를 유지했습니다. 온라인이 되면 다시 시도해 주세요.",
+      "local_directory_error": "에이전트 기기에서 프로젝트 로컬 폴더를 준비할 수 없습니다. 아래 오류 내용을 확인한 뒤 다시 시도해 주세요.",
+      "queued_expired": "요청이 대기열에서 너무 오래 기다려 만료되었습니다. 다시 시도해 주세요.",
+      "iteration_limit": "에이전트가 한 번의 실행 단계 한도에 도달해 중단되었습니다. 이어서 메시지를 보내 계속 진행할 수 있습니다.",
+      "api_invalid_request": "모델 제공업체가 이 대화의 요청 내용을 거부했습니다. 새 채팅을 시작해 계속하세요.",
+      "codex_resume_oversized": "저장된 세션 상태가 너무 커서 이어갈 수 없습니다. 새 채팅을 시작해 주세요.",
+      "provider_server_error": "모델 제공업체에서 일시적인 서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+      "process_failure": "에이전트 프로세스가 완료 전에 예기치 않게 종료되었습니다. 다시 시도해 주세요.",
+      "empty_or_unparseable_output": "에이전트가 비어 있거나 해석할 수 없는 출력을 반환했습니다. 다시 시도해 주세요.",
+      "agent_timeout": "에이전트 최대 실행 시간을 초과했습니다. 다시 시도하거나 요청을 더 작게 나누어 보세요.",
+      "missing_config": "이 에이전트 또는 런타임에 필요한 설정이나 API 키가 누락되었습니다. 에이전트 설정을 확인한 뒤 다시 시도해 주세요.",
+      "model_not_found_or_unavailable": "선택한 모델이 현재 런타임에서 인식되지 않거나 사용할 수 없습니다. 에이전트 설정에서 지원되는 모델로 변경해 주세요.",
+      "cleanup_unconfirmed": "이전 에이전트 프로세스가 종료되었는지 확인되지 않아 중복 부작용을 막기 위해 중단했습니다. 계속하기 전에 실행 기기에서 이전 프로세스가 종료되었는지 확인해 주세요.",
+      "cleanup_blocked": "이전 프로세스가 아직 실행 중일 수 있어 이번 실행을 시작하지 않았습니다. 이전 프로세스가 중지되었는지 확인한 뒤 다시 시도해 주세요."
     },
     "tools_other": "도구 {{count}}개",
     "tool_result_named": "{{tool}} 결과: ",
@@ -121,8 +135,6 @@
     "loading_older": "이전 메시지를 불러오는 중…",
     "quick_actions_heading": "후속 질문",
     "quick_actions_aria": "추천 후속 질문",
-    "quick_actions_insert": "넣기",
-    "quick_actions_insert_tooltip": "입력창에 넣기 (Shift+클릭)",
     "quick_actions_regenerate": "제안 다시 생성",
     "quick_actions_regenerate_failed": "제안을 다시 생성하지 못했습니다. 다시 시도해 주세요.",
     "replying": "답변 중",
@@ -144,7 +156,56 @@
       "step_search_code": "코드 검색 \"{{query}}\"",
       "step_run_command": "실행 {{command}}",
       "step_edit_target": "편집 {{target}}"
-    }
+    },
+    "hide_details": "세부 정보 숨기기",
+    "raw_error_heading": "원본 오류 정보",
+    "elapsed_meta": "소요 {{elapsed}}",
+    "stopped_label": "응답 중지됨",
+    "open_agent_settings": "에이전트 설정 확인",
+    "start_new_chat": "새 채팅 시작",
+    "retry_report": "보고 다시 시도",
+    "retry_checkin": "점검 다시 시도",
+    "failure_title": {
+      "agent_error": "에이전트 실행 오류",
+      "timeout": "응답 시간 초과",
+      "codex_semantic_inactivity": "에이전트 응답 없음",
+      "runtime_offline": "에이전트 오프라인",
+      "runtime_reconnect_timeout": "재연결 시간 초과",
+      "runtime_access_denied": "런타임 접근 거부됨",
+      "runtime_access_revoked": "런타임 접근 권한 취소됨",
+      "runtime_recovery": "에이전트가 재시작됨",
+      "manual": "응답 중지됨",
+      "skill_bundle_unavailable": "스킬 다운로드 실패",
+      "runtime_cli_timeout": "로컬 CLI 시간 초과",
+      "environment_prepare_failed": "실행 환경 준비 실패",
+      "local_directory_missing": "프로젝트 폴더 없음",
+      "local_directory_error": "프로젝트 폴더 사용 불가",
+      "queued_expired": "대기열 요청 만료됨",
+      "iteration_limit": "실행 단계 한도 도달",
+      "api_invalid_request": "요청이 거부됨",
+      "codex_resume_oversized": "세션 크기 초과",
+      "provider_network": "모델 서비스 연결 끊김",
+      "provider_content_filter": "콘텐츠 필터에 의해 차단됨",
+      "provider_auth_or_access": "인증 또는 권한 오류",
+      "provider_quota_limit": "모델 할당량 소진",
+      "provider_capacity_or_rate_limit": "모델 서비스 혼잡 또는 제한",
+      "provider_server_error": "모델 서비스 일시 오류",
+      "process_failure": "에이전트 프로세스 종료됨",
+      "empty_or_unparseable_output": "에이전트 출력 오류",
+      "agent_timeout": "최대 실행 시간 초과",
+      "context_overflow": "컨텍스트 한도 초과",
+      "missing_config": "필수 설정 누락",
+      "model_not_found_or_unavailable": "모델을 사용할 수 없음",
+      "runtime_missing_executable": "에이전트 CLI 없음",
+      "runtime_version_unsupported": "에이전트 CLI 버전 낮음",
+      "fallback": "응답을 완료하지 못함",
+      "cleanup_unconfirmed": "이전 프로세스가 아직 실행 중일 수 있음",
+      "cleanup_blocked": "이전 프로세스 중지 확인 필요"
+    },
+    "retry_fresh_context": "새 컨텍스트로 다시 시도",
+    "project_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 프로젝트 컨텍스트를 유지한 채 새 모델 세션으로 계속할 수 있습니다.",
+    "in_place_fresh_context_guidance": "이 대화가 모델의 컨텍스트 한도를 초과했습니다. 다시 시도하거나 새 메시지를 보내면 새 모델 세션으로 계속할 수 있습니다.",
+    "context_compacted_notice": "이전 컨텍스트를 정리했습니다"
   },
   "session_history": {
     "untitled": "제목 없음",
@@ -275,7 +336,7 @@
   },
   "list": {
     "typing": "입력 중…",
-    "failed": "전송 실패",
+    "failed": "응답 실패",
     "you_prefix": "나: ",
     "no_messages": "아직 메시지가 없습니다",
     "no_response_preview": "텍스트 답변 없음",
@@ -289,7 +350,9 @@
     "archived_title": "보관됨",
     "row_actions_aria": "채팅 작업",
     "wakeup_preview": "보고하러 돌아옴",
-    "wakeup_active": "보고 대기 중"
+    "wakeup_active": "보고 대기 중",
+    "stopped": "응답 중지됨",
+    "failed_reason": "응답 실패 · {{reason}}"
   },
   "header": {
     "agent_settings": "에이전트 설정",
@@ -331,7 +394,8 @@
       "fired": "보고함",
       "expired": "기한 도달",
       "cancelled": "취소됨",
-      "failed": "실행하지 못함"
+      "failed": "실행하지 못함",
+      "silent_dismissed": "조용히 종료됨"
     },
     "report": {
       "waiting": "보고 대기 중",
@@ -358,6 +422,13 @@
     },
     "queue_label": "웨이크업: {{title}}",
     "queue_fallback": "웨이크업"
+  },
+  "quote": {
+    "reply": "인용 답장",
+    "clear": "인용 삭제",
+    "you": "나",
+    "unavailable": "원본 메시지를 볼 수 없습니다",
+    "send_failed_toast": "인용한 메시지를 더 이상 사용할 수 없습니다. 인용을 삭제하면 보낼 수 있습니다."
   },
   "minimap": {
     "aria_label": "대화 개요",

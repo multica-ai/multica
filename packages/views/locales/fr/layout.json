@@ -8,6 +8,7 @@
     "autopilots": "Automatisations",
     "agents": "Agents",
     "squads": "Squads",
+    "agents_and_squads": "Agents et squads",
     "usage": "Statistiques",
     "runtimes": "Runtimes",
     "skills": "Skills",
@@ -64,6 +65,59 @@
       "next": "Suivant",
       "done": "Compris",
       "page": "Nouveauté {{current}} sur {{total}}"
+    }
+  },
+  "layout_tour": {
+    "skip": "Ignorer",
+    "next": "Suivant",
+    "go_to_project": "Voir dans un projet",
+    "done": "Compris",
+    "progress": "Étape {{current}} sur {{total}}",
+    "top": {
+      "title": "Commencez ici chaque jour",
+      "new_issue": "Accessible depuis toute page",
+      "new_issue_collapsed": "Dépliez la barre, tout en haut",
+      "inbox": "Traitez « À traiter » d'abord",
+      "chat": "Vos échanges précédents"
+    },
+    "dock": {
+      "title": "Tout le reste est en bas",
+      "agents": "Créez vos agents ici",
+      "runtimes": "Voir les postes en ligne",
+      "usage": "Volume et coûts",
+      "quota": "Voir le reste disponible",
+      "settings": "Membres, préférences et skills"
+    },
+    "lead": {
+      "title": "Choisissez un Lead Agent",
+      "title_chosen": "Donnez l'objectif à {{agent}}",
+      "title_on_board": "Parler à votre Lead Agent",
+      "body": "Décrivez votre objectif : il découpe les tâches et suit l'avancement.",
+      "body_chosen": "Il découpe les tâches et suit l'avancement. Cliquez sur son nom pour changer.",
+      "body_on_board": "Ouvrez « {{chat}} » et décrivez votre objectif : il découpe les tâches et suit l'avancement."
+    },
+    "create": {
+      "title": "Commencez par un projet",
+      "body": "Créez un projet, choisissez un Lead Agent et donnez-lui votre objectif."
+    },
+    "board": {
+      "title": "{{view}} est ici",
+      "body": "Basculez avec « {{chat}} » à tout moment. Cet appareil retient votre choix."
+    },
+    "classic_note": "Vous préférez l'ancienne vue ? Revenez-y depuis votre avatar. Uniquement sur cet appareil ; les projets gardent la nouvelle vue et l'ancienne sera retirée.",
+    "card": {
+      "title": "Une nouvelle interface",
+      "close": "Fermer",
+      "open_sidebar": "Cliquez sur {{icon}} en haut à gauche pour ouvrir la barre latérale",
+      "new_issue": "Haut de la barre latérale",
+      "inbox": "Traitez « À traiter » d'abord",
+      "agents": "Bas de la barre, créer un agent",
+      "board": "Basculez en haut du projet"
+    },
+    "replay": {
+      "title": "Découvrir la nouvelle interface",
+      "body": "Où trouver discussions, agents, boîte de réception et tableau.",
+      "action": "Revoir"
     }
   },
   "star_prompt": {
@@ -218,11 +272,14 @@
       "needs_attention": "À traiter",
       "stuck_one": "{{count}} exécution en attente d'un runtime hors ligne",
       "stuck_other": "{{count}} exécutions en attente d'un runtime hors ligne",
+      "machine_offline_one": "{{machine}} hors ligne · {{count}} exécution en attente",
+      "machine_offline_other": "{{machine}} hors ligne · {{count}} exécutions en attente",
       "working_now": "En cours",
       "show_more_agents": "Afficher {{count}} de plus…",
       "show_fewer_agents": "Afficher moins",
       "running_tasks_one": "{{count}} exécution en cours",
       "running_tasks_other": "{{count}} exécutions en cours",
+      "running_and_waiting_tasks": "{{running}} en cours · {{waiting}} en attente",
       "all_agents": "Tous les agents",
       "my_agents": "Mes agents",
       "squads_and_members": "Squads et membres",
@@ -253,7 +310,9 @@
     "get_more_themes": "Obtenir plus de thèmes...",
     "appearance_settings": "Paramètres d’apparence",
     "language": "Langue",
-    "shortcuts": "Raccourcis clavier"
+    "shortcuts": "Raccourcis clavier",
+    "switch_to_classic_layout": "Passer à la disposition classique",
+    "switch_to_new_layout": "Passer à la nouvelle disposition"
   },
   "collection": {
     "filter": "Filtrer",
@@ -304,5 +363,60 @@
     "copy_table": "Copier le tableau",
     "copied": "Copié",
     "copy_failed": "Impossible de copier"
+  },
+  "v1": {
+    "search_placeholder": "Rechercher ou aller à...",
+    "workbench": "Espace de travail",
+    "automation": "Automatisation",
+    "all_agents": "Tous les agents",
+    "all_projects": "Tous les projets",
+    "squad_badge": "Escouade",
+    "back_to_workspace": "Retour à l’espace",
+    "settings_capabilities": "Capacités et infra",
+    "pin_to_sidebar": "Épingler dans la barre latérale",
+    "unpin_from_sidebar": "Détacher de la barre latérale",
+    "hide_from_sidebar": "Masquer de la barre latérale",
+    "show_in_sidebar": "Afficher dans la barre latérale",
+    "customize_agents": "Personnaliser les agents",
+    "customize_projects": "Personnaliser les projets",
+    "visible_count": "Affichés par défaut",
+    "open_profile": "Ouvrir le profil",
+    "open_chat": "Ouvrir la discussion",
+    "no_agents": "Aucun agent pour l’instant",
+    "no_projects": "Aucun projet pour l’instant",
+    "issues_all": "Toutes les tâches",
+    "issues_mine": "Mes tâches",
+    "issues_views": "Vues",
+    "collapse_sidebar": "Réduire la barre latérale",
+    "directory_all": "Tous",
+    "open_squad": "Ouvrir l’équipe",
+    "quota_attention": "Quota d’exécution faible",
+    "add_to_sidebar": "Ajouter à la barre latérale",
+    "remove_from_sidebar": "Retirer de la barre latérale",
+    "sidebar_not_loaded": "La barre latérale n'était pas chargée, votre modification n'a donc pas été enregistrée. Réessayez.",
+    "open_project": "Ouvrir le projet",
+    "create_first_agent": "Créer le premier agent",
+    "create_first_project": "Créer le premier projet",
+    "no_sidebar_agents": "Aucun agent dans la barre latérale",
+    "browse_agents": "Voir tous les agents ({{count}})",
+    "no_sidebar_projects": "Aucun projet dans la barre latérale",
+    "browse_projects": "Voir tous les projets ({{count}})",
+    "customize_sidebar": "Personnaliser la barre latérale...",
+    "customize_sidebar_title": "Personnaliser la barre latérale",
+    "reset_sidebar_layout": "Réinitialiser",
+    "top_entries_label": "Navigation supérieure",
+    "always_shown": "Toujours affiché",
+    "sidebar_sections_label": "Sections",
+    "drag_to_reorder": "Glisser pour réordonner",
+    "section_sub_pinned": "Affiché si épinglé",
+    "section_sub_agents": "Agents et équipes",
+    "section_sub_projects": "Liste manuelle",
+    "section_sub_issues": "Vues rapides",
+    "customize_sync_hint": "Synchronisé partout · Les éléments masqués restent dans ⌘K",
+    "hide_section": "Masquer la section {{section}}",
+    "hide_entry": "Masquer {{name}} de la barre latérale",
+    "toggle_item_visibility": "Afficher ou masquer {{name}}",
+    "drag_section_handle": "Réordonner {{section}}",
+    "save_failed": "Impossible d'enregistrer la modification de la disposition"
   }
 }
