@@ -1,7 +1,16 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { AgentTask, TimelineEntry } from "../types";
-import { agentRunState, commentSupplementReceipts, deliveredSteersForTask, recipientActions, recipientRouting, resolveRecipientAction, TASK_SUPPLEMENT_CAPABILITY } from "./run-steering";
+import {
+  agentRunState,
+  commentSupplementReceipts,
+  deliveredSteersForTask,
+  publishedReplyTaskIds,
+  recipientActions,
+  recipientRouting,
+  resolveRecipientAction,
+  TASK_SUPPLEMENT_CAPABILITY,
+} from "./run-steering";
 
 function task(over: Partial<AgentTask>): AgentTask {
   return {
@@ -118,5 +127,40 @@ describe("deliveredSteersForTask", () => {
       ...entry.supplements!,
     ] };
     expect(deliveredSteersForTask([multiple], "task")).toHaveLength(1);
+  });
+});
+
+describe("publishedReplyTaskIds", () => {
+  function timelineEntry(over: Partial<TimelineEntry>): TimelineEntry {
+    return {
+      type: "comment",
+      id: "c-1",
+      actor_type: "agent",
+      actor_id: "agent-1",
+      comment_type: "comment",
+      content: "Done.",
+      created_at: "2026-09-23T00:01:00Z",
+      ...over,
+    } as TimelineEntry;
+  }
+
+  it("matches only live non-system agent replies belonging to the requested task IDs", () => {
+    const timeline: TimelineEntry[] = [
+      timelineEntry({ id: "c-prev", source_task_id: "turn-old" }),
+      timelineEntry({ id: "c-member", actor_type: "member", source_task_id: "turn-member" }),
+      timelineEntry({ id: "c-sys", comment_type: "system", source_task_id: "turn-sys" }),
+      timelineEntry({ id: "c-del", deleted_at: "2026-09-23T00:02:00Z", source_task_id: "turn-del" }),
+      timelineEntry({ id: "a-1", type: "activity", source_task_id: "turn-act" }),
+      timelineEntry({ id: "c-b", source_task_id: "turn-b" }),
+      timelineEntry({ id: "c-a", source_task_id: "turn-a" }),
+      timelineEntry({ id: "c-a-2", source_task_id: "turn-a" }),
+    ];
+    const requested = new Set(["turn-a", "turn-b", "turn-member", "turn-sys", "turn-del", "turn-act", "turn-pending"]);
+    expect(publishedReplyTaskIds(timeline, requested)).toEqual(["turn-a", "turn-b"]);
+  });
+
+  it("returns an empty array when timeline or taskIds is empty", () => {
+    expect(publishedReplyTaskIds([], new Set(["turn-1"]))).toEqual([]);
+    expect(publishedReplyTaskIds([timelineEntry({ source_task_id: "turn-1" })], new Set())).toEqual([]);
   });
 });

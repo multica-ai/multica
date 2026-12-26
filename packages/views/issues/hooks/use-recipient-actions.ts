@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { issueTasksOptions } from "@multica/core/issues/queries";
+import { issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
 import {
   agentRunState,
+  publishedReplyTaskIds,
   recipientActions,
   recipientRouting,
   resolveRecipientAction,
@@ -13,9 +14,10 @@ import {
   type RecipientAction,
   type RecipientRouting,
 } from "@multica/core/issues/run-steering";
-import type { AgentTask, CommentTriggerPreviewAgent } from "@multica/core/types";
+import type { AgentTask, CommentTriggerPreviewAgent, TimelineEntry } from "@multica/core/types";
 
 const NO_TASKS: AgentTask[] = [];
+const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 const ACTIVE_STATUSES = new Set<AgentTask["status"]>(["queued", "deferred", "dispatched", "waiting_local_directory", "running"]);
 const NO_CHOICES: Record<string, RecipientAction> = {};
 
@@ -61,12 +63,42 @@ export function useRecipientActions({
     enabled: !!issueId && agents.length > 0,
     select: selectActive,
   });
+  // Once a running turn posts its reply comment, the issue timeline compacts
+  // its live card into the reply header while the agent CLI finishes shutting
+  // down. Read the cached timeline only while a steerable recipient is running
+  // (never issuing an extra fetch or subscribing on idle rows) so
+  // the composer stops defaulting to steer during that post-reply tail.
+  const runningTaskKey = useMemo(() => {
+    if (!allowSteer) return "";
+    const ids = tasks
+      .filter((task) => task.status === "running")
+      .map((task) => task.id);
+    ids.sort();
+    return ids.join(",");
+  }, [allowSteer, tasks]);
+  const selectRepliedRunningTasks = useCallback(
+    (timeline: TimelineEntry[]): string => {
+      if (!runningTaskKey) return "";
+      return publishedReplyTaskIds(timeline, new Set(runningTaskKey.split(","))).join(",");
+    },
+    [runningTaskKey],
+  );
+  const { data: repliedRunningTaskKey = "" } = useQuery({
+    ...issueTimelineOptions(issueId),
+    enabled: false,
+    subscribed: !!issueId && runningTaskKey.length > 0,
+    select: selectRepliedRunningTasks,
+  });
+  const repliedRunningTaskIds = useMemo(
+    () => (repliedRunningTaskKey ? new Set(repliedRunningTaskKey.split(",")) : EMPTY_TASK_IDS),
+    [repliedRunningTaskKey],
+  );
   // The personal default can turn steering off for every composer; it only
   // decides what happens without a per-message choice.
   const steerWithoutChoice = useCommentComposerStore((s) => s.runningAgentReply !== "after_run");
   const steerByDefault = useCallback(
-    (task: AgentTask) => steerWithoutChoice && steerHere(task),
-    [steerWithoutChoice, steerHere],
+    (task: AgentTask) => steerWithoutChoice && !repliedRunningTaskIds.has(task.id) && steerHere(task),
+    [steerWithoutChoice, repliedRunningTaskIds, steerHere],
   );
   const [chosen, setChosen] = useState<Record<string, RecipientAction>>(NO_CHOICES);
 
