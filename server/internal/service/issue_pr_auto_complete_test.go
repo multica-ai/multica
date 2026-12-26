@@ -25,7 +25,7 @@ func TestIssueCreatePRAutoCompleteAtomic(t *testing.T) {
 			f := testutil.New(pool, "", "")
 			userID := f.User(t, "PR automation creator", uuid.NewString()+"@multica.test")
 			workspaceID := f.Workspace(t, "PR automation create", "pr-create-"+uuid.NewString())
-			f.Cleanup(t, "DELETE FROM issue WHERE workspace_id = $1", workspaceID)
+			f.Cleanup(t, testutil.DeleteIssuesWhere("workspace_id = $1"), workspaceID)
 			f.Cleanup(t, "DELETE FROM issue_pr_automation WHERE workspace_id = $1", workspaceID)
 			q := db.New(pool)
 			bus := events.New()

@@ -20,7 +20,7 @@ Multica 记录和协调工作，连接上来的电脑负责执行：电脑上的
 
 本地运行时调用的 AI 编程工具、这些工具自己的登录凭据和本地代码目录，都留在连接的电脑上。Multica 服务器不替本地工具执行命令，也不会自动上传整个工作目录。
 
-为了让团队能够协作，服务器会保存任务、评论、智能体配置、运行上下文、执行记录和智能体写回的结果。这些内容可能包含智能体主动读取并写入回复的代码片段或其他项目上下文。
+为了让团队能够协作，服务器会保存任务、评论、智能体配置、运行上下文、执行记录和智能体写回的结果。守护进程会把工具输入和输出预览发给服务器，记入[执行日志](/tasks)。即使智能体没有在回复中引用代码，读取文件或运行 `git diff` 也可能让代码出现在日志里。
 
 <Callout type="warning">
 "本地执行"不等于所有 secret 都只存在本机。智能体的自定义环境变量和 MCP 配置保存在服务器侧，展示时受敏感信息规则限制；自定义环境变量会在执行时发送给运行时。
@@ -31,7 +31,7 @@ Multica 记录和协调工作，连接上来的电脑负责执行：电脑上的
 <Tabs items={["Desktop", "CLI"]}>
 <Tab value="Desktop">
 
-Multica Desktop 会自动启动守护进程，不需要额外运行命令。
+Multica Desktop 会自动启动守护进程，不需要额外运行命令。 如果本地守护进程在启动完成前退出，桌面端可在确认进程已退出后重试启动。
 
 </Tab>
 <Tab value="CLI">
@@ -59,9 +59,9 @@ multica daemon start
 
 守护进程无响应时，`multica daemon stop --force` 会先等待正常退出，超时后再强制终止。在 macOS 和 Linux 上，强制终止后，CLI 会尝试停止该守护进程记录的智能体进程组，无法确认清理结果时会报错。守护进程崩溃后，下次启动时也会先检查残留进程组，再恢复运行。
 
-如需把执行工作目录放到其他磁盘，可用 `multica config set workspaces_root <path>` 为当前 profile 持久化根目录，也可在 `daemon start` 或 `daemon restart` 中传入 `--workspaces-root <path>`。flag 的优先级高于 `MULTICA_WORKSPACES_ROOT`，环境变量又高于 profile 配置。修改根目录不会迁移已有的执行目录。
+如需把执行工作目录放到其他磁盘，可用 `multica config set workspaces_root <path>` 为当前 profile 持久化根目录，也可在 `daemon start` 或 `daemon restart` 中传入 `--workspaces-root <path>`。flag 的优先级高于 `MULTICA_WORKSPACES_ROOT`，环境变量又高于 profile 配置。修改根目录不会迁移已有的执行目录。请使用守护进程专用的目录，不要指向存放自己文件的目录：守护进程启动后，你在该根目录下任何位置运行的 `multica` 命令都会被拒绝。
 
-启动时，守护进程检测 `PATH` 中受支持的 AI 编程工具，为你有权连接的工作区注册运行时。工具刚安装或刚登录时，重启守护进程就会重新检测。
+启动时，守护进程检测 `PATH` 中受支持的 AI 编程工具，为你有权连接的工作区注册运行时。守护进程运行期间每两分钟检查一次新工具。要立即重新检测，可以重启守护进程。
 
 守护进程至少需要检测到一款内置支持的 AI 编程工具才能启动。安装方法和可执行文件名见[安装 AI 编程工具](/install-agent-runtime)。
 
@@ -97,8 +97,15 @@ multica daemon autostart disable
 - 在 Windows 上，守护进程继承登录用户的环境，请将智能体 CLI 所在目录添加到 Windows 用户 `PATH`，以便登录时自动发现。在 macOS 和 Linux 上，登录会话只带上 `enable` 时 shell 里的 `PATH`（Multica 重写登记项时会同步刷新），shell 导出的其他变量（API key、`HTTPS_PROXY` 等）都不会带过去。守护进程配置用 `multica config set` 持久化，其他变量放进用户级环境。
 - Linux 的 systemd 用户单元在登录时启动。要在开机后不登录也启动，按 `enable` 输出的提示运行 `loginctl enable-linger <用户名>`。
 - `multica daemon stop` 只停止当前进程，不删除登记。
+- 在 macOS 上，以及 Linux 使用 systemd 用户单元时，CLI 更新后或守护进程意外退出时，登记项会把守护进程重新拉起。旧版 CLI 登记的 LaunchAgent 要在下次登录后才会这样做。
 - 同一位置已有不是 Multica 创建的文件（例如你自己写的 systemd 单元）时，`enable` 和 `disable` 都会拒绝修改它。
 - Desktop 拉起的守护进程由 Desktop 管理，`daemon start` 不会为它提示或更新登记。
+
+### 重启 CLI 守护进程 [#restarting-cli]
+
+在「运行时」打开自己的机器，选择「重启 CLI」。只有所有者可以重启支持该功能且能唯一定位的在线 CLI 实例。守护进程在停机前检查登录，启动时重读本机配置。共享该进程的工作区都会短暂断线。等待运行结束期间可以取消，排队 30 分钟后请求过期。
+
+旧版、离线或存在多个实例时，请按页面指引在终端操作。如果只在新终端修改了环境变量，请在那里执行 `multica daemon restart`，保留原 `--profile` 和启动参数。重启前后用 `multica daemon status --output json` 确认先前已无活跃任务，随后 PID 已变化且状态为 `running`。若页面未确认重启，请先检查状态再重试。查看当前工作区的注册结果和命令回退提示，再发起一次新运行验证第三方路由。
 
 ### 在运行时页面更新 CLI [#updating-cli]
 
@@ -132,11 +139,15 @@ multica daemon autostart disable
 
 等待直接修改模式本地目录的运行不占用守护进程执行槽位。开始前会重新获取槽位；等待期间仍由守护进程持有，关闭和更新时的安全检查仍会计入这些运行。
 
-达到上限后，新运行继续排队。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。
+达到上限后，新运行继续排队。优先级高的运行先开始；每等待一小时，运行的优先级就相当于提高一档，所以后来的紧急工作不会让较早的运行一直等下去。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
-Claude Code 和 Codex 运行时的页面上还有**额度**：CLI 账号在套餐的 5 小时会话和每周窗口里已经用了多少、什么时候重置，以及用量是否跑在时间前面。这些数据由 CLI 在执行任务时上报，反映的是这个运行时最近一次运行时的状态。API Key 账号没有套餐额度。
+对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度**（%）统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。
+
+在网页端和桌面端，点击左侧导航栏下方的**运行时额度**。如果显示两个标签页，**我的在线**列出你的在线运行时，**其他**列出你的离线运行时和共享运行时。你也可以在运行时列表或详情页查看额度，手机浏览器上也能查。
+
+Claude Code 由执行任务期间 CLI 上报的限流事件更新；Codex、Antigravity（需 `agy` 1.5.22+）和 Grok CLI 还会由守护进程在空闲时通过各自官方只读 CLI 命令定期查询（不直接读取本机 OAuth 令牌），更早版本的 `agy` 会跳过后台额度查询。API Key 账号没有套餐额度。
 
 ## 本机 MCP 配置 [#local-mcp]
 
@@ -166,6 +177,8 @@ Cursor 按项目目录保存 MCP 的 OAuth 登录，而每次运行都有自己�
 
 智能体有 MCP 配置时，每次运行都有自己的 Cursor 数据目录，运行在那里的 `mcp-auth.json` 就是这份副本。没有 MCP 配置时，运行使用你自己的 Cursor 数据目录（`~/.cursor`，或 daemon 的 `CURSOR_DATA_DIR`）和其中配置的 MCP 服务；daemon 只把 Cursor 在 `projects/` 下为运行目录保存的 `mcp-auth.json` 换成智能体登录文件的副本。运行的目录被清理时，这份副本会一并删除。
 
+如果上层 Git 仓库会让 Cursor 把托管的 MCP 配置或登录信息关联到该仓库，守护进程会在自己的运行目录或登录目录中初始化一个空 Git 仓库，隔离这些配置。使用托管 MCP 原地运行时，请选择仓库根目录。如果要从子目录启动，请使用 worktree 模式。
+
 没有 MCP 配置时，有两种运行不放副本，因为它们对应的 Cursor 项目你自己也在用，副本会替换掉你在那里的登录：在项目本地目录里原地工作的运行，以及目录外层套着一个 git 仓库的运行，例如主目录下的 dotfiles 仓库（Cursor 会把这个仓库当作项目）。这些运行使用 Cursor 在该目录下已有的登录，运行记录里也不会给出登录命令；需要时自己在该目录里执行 `cursor-agent mcp login <server>` 登录。
 
 如果某个服务仍需登录，运行记录里会写明是哪个服务，并给出要在运行时所在电脑上执行的命令。有 MCP 配置的智能体，例如：
@@ -183,6 +196,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 两种命令都在登录文件旁边一个单独保留的登录目录里执行，所以运行自己的目录被清理后也仍然可用。
 
 登录从这个智能体的下一次运行开始生效，那次运行开始前会从登录目录取回这份登录；当前这次运行用不上。如果想改用你自己的登录文件，在智能体的环境变量里把 `CURSOR_MCP_AUTH_SOURCE` 设为某个 `mcp-auth.json` 的绝对路径，或包含它的 Cursor 项目目录；它优先于按智能体保留的文件。同一个智能体的两次运行如果恰好同时刷新同一个 token，仍可能把对方挤下线，出现时重新登录即可。
+
+### Codex 的 MCP 登录 [#codex-mcp-login]
+
+Codex 把 MCP 的 OAuth 登录存在哪里，取决于运行时所在电脑：
+
+- **系统钥匙串**（macOS，以及有钥匙串服务的 Linux）：只要服务的名称和 URL 与你自己 Codex 里的一致，运行就会使用同一份登录。登录一次，这台电脑上的所有 Codex 智能体都能用。
+- **文件**（Windows、没有钥匙串服务的 Linux，或在 Codex 配置里设了 `mcp_oauth_credentials_store = "file"`）：Codex 把登录绑定在一个 Codex 主目录上，而每次运行都有自己的主目录。因此 daemon 会在工作区根目录的 `.codex-mcp-auth/<agent-id>/` 下为每个 Codex 智能体保留一份登录，由它的所有运行共用。你在自己 Codex 里完成的登录不会带过来。这个文件没有加密，能读取它的人都能使用这份登录；在 Windows 上，你自己 Codex 里的登录仍会加密。
+
+两种情况下，其他成员触发的运行也会使用这份登录。
+
+如果智能体配置里的某个服务仍需登录，运行记录里会写明是哪个服务，并给出要在运行时所在电脑上执行的命令，例如：
+
+```bash
+CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
+```
+
+登录从这个智能体的下一次运行开始生效，当前这次运行用不上。电脑上没有浏览器时，加上 `--no-browser`。要退出登录，把同一条命令里的 `login` 换成 `logout`。在 Windows 上，如果 Codex 配置里设了 `mcp_oauth_credentials_store = "keyring"`，运行无法共用登录，请删掉这项设置或改成 `"auto"`。
 
 ## 清理与保留 [#cleanup]
 
@@ -210,6 +240,8 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。配额驱逐永远不会移除运行中任务、活跃本地环境、直接运行记录目录，以及含未提交或未推送改动的检出。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。
 
+守护进程还会每分钟检查工作目录根目录所在卷的剩余空间。低于 `MULTICA_GC_DISK_LOW_WATERMARK`（默认 `30GiB`，最多取卷容量的 15%，但不低于临界水位；设 `0` 关闭）时立即清理，不等下一轮：先清理各次运行共用的 Go 构建缓存，仍不足的部分再按上述配额优先级回收。低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（默认 `5GiB`，最多取卷容量的 10%；自行设置的值按原值生效；设 `0` 关闭）时暂停领取新任务，空间恢复后继续；运行中的任务不受影响，`multica daemon status` 会显示原因。
+
 因超出配额或分支已合入而删除整个目录前，守护进程会检查找到的 Git 仓库，包括嵌套仓库和已初始化的子模块。无法确认改动都已提交并推送时，会跳过该目录。**到期清理仍可能丢弃本地改动**。请在到期前推送提交，并把需要保留的其他文件复制到运行目录之外。
 
 直接运行时，项目的本地目录就是工作目录。守护进程清理时会保留这个目录。运行记录目录保留 daemon 日志和 `output/`。运行完成超过 `MULTICA_GC_COMPLETED_TASK_TTL`（默认 14 天）后，如果会话记录保存在记录目录外，就删除整个 `codex-home`；仍保存任务本地会话记录的 home 会保留。将该变量设为 `0` 可关闭 home 到期清理。后续运行会重建 home 并重新连接会话存储；会话存储仍遵循下文独立的保留策略。
@@ -218,13 +250,23 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 ### 共享的仓库缓存
 
-守护进程为每个工作区的仓库保留一份裸仓库缓存，位置在工作目录根目录下的 `.repos/<工作区 ID>/`。这台电脑上同一工作区的运行共用这份缓存：每次检出从缓存创建 git worktree，只拉取新提交，不重新克隆。Linux 和 Windows 上的 Codex 运行例外，会从缓存得到一份 `.git` 在工作目录内的独立克隆，因为在 Codex 的 workspace-write 沙箱下，工作目录外的 Git 元数据是只读的。
+守护进程为每个工作区的仓库保留一份裸仓库缓存，位置在工作目录根目录下的 `.repos/<工作区 ID>/`。这台电脑上同一工作区的运行共用这份缓存：每次检出从缓存创建 git worktree，只拉取新提交，不重新克隆。全新检出已缓存在本地的完整提交哈希时会跳过远端 fetch，因此 `origin/*` 可能滞后于远端，比对远端分支前可运行 `git fetch origin`。Linux 和 Windows 上的 Codex 运行例外，会从缓存得到一份 `.git` 在工作目录内的独立克隆，因为在 Codex 的 workspace-write 沙箱下，工作目录外的 Git 元数据是只读的。
 
 新缓存目录名采用仓库名中最多 16 个 ASCII 字符加 12 位哈希，避免长远端地址拉长 Windows 上的 Git 元数据路径。同步或检出时，已有缓存若在清理失效记录后没有已注册的 worktree，且目标目录不存在，就会迁移到短名称，保留全部内容，无需重新克隆。仍有 worktree 注册的缓存保留原路径，确保关联检出继续可用。迁移失败时，守护进程会记录警告并继续使用已有缓存，后续操作可重试迁移。
 
 缓存在三个条件同时满足时删除：已经没有工作区或项目引用这个仓库，没有剩余 worktree，并且 30 天内没有运行从它检出。之后需要时会重新克隆。新建缓存默认使用 `--filter=blob:none` 部分克隆（`MULTICA_REPO_PARTIAL_CLONE`，远端不支持时自动回退完整克隆），拉取时执行 `git fetch --prune origin` 及时清理远端已删除分支。清理删掉过期的智能体分支后，守护进程会在该仓库没有活跃 worktree 或本地环境时按单仓粒度执行 `git reflog expire --expire=7.days --all` 和 `git gc --prune=7.days`（可通过 `MULTICA_GC_REPO_PRUNE_AGE` 调整），前台操作到达时自动抢占中止。
 
-仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。仅允许仓库内相对路径且已被忽略的未跟踪路径。
+仓库还可以在 `.multica/worktree.toml`（支持 `cow`、`shared` 与可选 `copy_budget`）或 `.worktreeinclude` 中声明已被 `.gitignore` 忽略的依赖目录，使新建 worktree 复用大型依赖而无需每次重装：`cow` 项优先通过写时复制克隆（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不可用时回退为有上限的复制（默认 `2 GiB` / `50,000` 项）；`shared` 项创建符号链接（Windows 为目录联接），清理 worktree 前会安全解除链接。本地目录的 `worktree` 模式下，这一步最多用 60 秒，超时后运行照常开始，未处理完的路径不会出现在 worktree 中。仅允许仓库内相对路径且已被忽略的未跟踪路径。
+
+### 运行启动的进程 [#run-processes]
+
+运行结束时，守护进程会停止这次运行启动的所有进程，包括用 `&`、`nohup`、`setsid` 脱离的进程，以及工具放进独立进程组的命令。这些进程先收到 `SIGTERM`，有两秒时间退出，之后收到 `SIGKILL`；已取消或超时的运行跳过这两秒。运行结果不受影响。十秒后仍在运行的进程会记入日志，下次守护进程启动时再停一次。在 Windows 上，每次运行所在的 Job Object 本来就会结束它的全部进程。
+
+要让开发服务器等服务在运行结束后继续运行，在 `.multica/environments.toml` 里声明它，再用 `multica env start` 启动。守护进程在运行之外托管它，见[环境](/environments)。
+
+为下次运行保持预热的 Claude Code 或 Codex 进程会比运行活得更久。守护进程保留它时，会停止这次运行留下的进程，而该进程自己的子进程（例如 MCP 服务器）会一直保留到它退出。智能体没有释放的 ACP 终端会在会话结束时停止。
+
+在 Linux 和 macOS 上，守护进程通过运行时的进程组，以及进程继承的 `MULTICA_RUN_SCOPE` 值识别一次运行的进程。macOS 不公开系统自带程序（例如 `/bin/sh`、`sleep`）的环境变量，因此守护进程在 macOS 上还会在运行期间跟踪运行启动的进程。以下进程仍可能逃过清理：离开进程组且清空了环境变量的进程；在 macOS 上，父进程在守护进程看到它之前就已退出的系统程序。如果只想像旧版本一样停止运行时的进程组，为守护进程设置 `MULTICA_AGENT_PROCESS_CLEANUP=group`。
 
 ### 会话、记忆与临时目录
 
@@ -235,7 +277,9 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 | Hermes 会话记录 | Multica 配置目录（默认 `~/.multica`，命名 profile 为 `~/.multica/profiles/<name>`）下的 `hermes-sessions/` | 14 天未使用后删除 |
 | Hermes 记忆（每个智能体一份） | 同一目录下的 `hermes-state/` | 90 天未使用后删除 |
 | Cursor 的 MCP 登录（每个智能体一份） | 同一目录下的 `cursor-mcp-auth/` | 保留 |
+| Codex 的 MCP 登录（每个智能体一份） | 工作区根目录下的 `.codex-mcp-auth/` | 保留 |
 | 每次运行的私有临时目录（`TMPDIR`） | 系统临时目录下的 `multica-task-*` | 运行结束后删除，守护进程被强制结束时由之后的清理补删 |
+| 各次运行共用的 Go 构建缓存（`GOCACHE`） | `~/.multica` 下的 `cache/go-build` | 超过 20 GiB（`MULTICA_GC_GO_CACHE_MAX_BYTES`）时从最久未使用的条目开始删除；你自己的 Go 构建缓存不会被清理 |
 
 Hermes 在任务和聊天中的运行会将会话持久目录作为隔离的 `HERMES_HOME`，`state.db` 及其 SQLite 日志文件均为目录内的普通文件。这个布局同时支持旧版进程内 ACP 和新版由 Gateway 执行的 ACP。已有会话记录会直接复用，旧运行目录中的会话历史会在下次运行前迁移。
 
@@ -249,7 +293,7 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 
 ### Codex 用户级 Hooks [#codex-hooks]
 
-在 Desktop 的**设置 → 守护进程 → 继承 Codex 用户级 Hooks** 中开启，等任务结束后重启守护进程。设置只影响当前 Desktop 配置档案。对于终端管理的守护进程，使用下方命令；有独立配置档案时请加上 `--profile <名称>`。
+在 Desktop 的**设置 → 守护进程 → 高级 → 继承 Codex 用户级 Hooks** 中开启，等任务结束后重启守护进程。设置只影响当前 Desktop 配置档案。对于终端管理的守护进程，使用下方命令；有独立配置档案时请加上 `--profile <名称>`。
 
 在守护进程所在机器上执行 `multica config set codex_inherit_user_hooks true` 并重启守护进程后，它启动的所有 Codex 任务都会继承用户级 Hooks。共享运行环境中，其他成员发起的任务也可能触发你的本地命令，请确认可以接受后再开启。默认关闭。将当前配置中的值改为 `false` 并重启即可关闭。`MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` 优先于配置文件。
 
@@ -270,7 +314,7 @@ Multica 将守护进程用户的 `hooks.json`（最大 32 MiB）复制到任务�
 在机器页面的**运行时**列表中，每一行都会显示当前的可见范围，所有者可以直接点击行上的可见范围图标在**私有**、**公开**和**指定成员**之间切换，也可以在运行时详情页修改。只想开放给部分成员时，在列表或运行时详情中选择**指定成员**，勾选一位或多位工作区成员，然后**保存**。这些成员可以选择该运行时并在上面创建智能体。只有所有者能修改名单；在名单上不代表可以重命名、删除或管理这条运行时。
 
 <Callout type="info">
-**Multica Cloud**：共享给**指定成员**需要 Business 套餐。没有 Business 时，已有名单照常生效，也可以移除成员或把运行时改为**私有**或**公开**，但不能加人。见[套餐与计费](/billing#business-features)。
+**Multica Cloud**：共享给**指定成员**需要 Business 或 Scale 套餐。没有这两个套餐时，已有名单照常生效，也可以移除成员或把运行时改为**私有**或**公开**，但不能加人。见[套餐与计费](/billing#business-features)。
 </Callout>
 
 在顶层的**运行时**页面中，也可以打开机器行的 **⋯** 菜单（或右键点击该行），选择**在新标签页打开**，或在**运行时设置**分组下直接进入该机器任一运行时的设置页，无需先打开机器页（尚未生成设置页的待注册自定义运行时不会显示；已连接的 Qoder Cloud Agents 行仅提供**在新标签页打开**）。
@@ -309,6 +353,7 @@ Multica 将守护进程用户的 `hooks.json`（最大 32 MiB）复制到任务�
 | `MULTICA_TASK_SLOT` | 守护进程全局并发池中的槽位，可用于 GPU 等按槽位编号的资源 | 仅供参考 |
 | `MULTICA_REPO_CHECKOUT_MODE` | 只在 Linux 和 Windows 的 Codex 运行中设为 `isolated`，让 `multica repo checkout` 生成 `.git` 在工作目录内的独立克隆；其他运行不设置 | 仅供参考 |
 | `TMPDIR` | 当前 task 的私有临时目录；也会以 `TMP` 和 `TEMP` 提供，但在 Windows 上 task 会继承用户临时路径以维持 Git Bash 的共享 `/tmp`；Windows 上的 Claude Code 会将 `CLAUDE_CODE_TMPDIR` 默认设为 task 临时目录 | 仅供参考 |
+| `GOCACHE` | 该守护进程各次运行共用的 Go 构建缓存，由守护进程控制容量上限；智能体的自定义环境变量可以覆盖它。你自己指定了 Go 构建缓存或设置 `MULTICA_GC_GO_CACHE_MAX_BYTES=0` 时不设置 | 仅供参考 |
 
 使用 `MULTICA_TOKEN` 发起请求时，作者身份由服务端决定；任务评论等写入操作会归属到被指派的智能体和当前 task。令牌的完整绑定关系、权限、归属方式、最长 24 小时的有效期和清理规则见[智能体执行的临时令牌](/auth-tokens#智能体执行的临时令牌)。
 
@@ -414,6 +459,8 @@ Qoder Cloud Agents 通过远端会话执行分配的任务。Multica 服务端�
 ### 运行方式
 
 超出并发上限的任务会排队等待。同一任务的后续运行会在上一会话空闲时继续使用该 Qoder 会话。智能体可以设置默认仓库，在任务所属项目未绑定仓库时使用。智能体会被要求以任务标识命名分支，并在 PR 标题前加上任务标识，以便 PR 自动关联到任务。
+
+删除任务或聊天时，会归档其运行创建过的 Qoder 会话；服务端异步执行清理，并在出现临时故障时重试。
 
 首版支持任务运行、聊天、担任小队队长、通过智能体创建任务、进度同步、取消和基于持久化记录的恢复。模型、工具和 skill 在 Qoder 中配置。任务和聊天消息里的附件和图片会交给远端会话，包括 PDF 和 Office 文档，每个文件不超过 5 MB；更大的文件不会传过去，智能体只知道有这些文件。聊天中智能体用 DeliverArtifacts 交付的文件（每个不超过 10 MB）会作为附件随回复发出。暂不支持本地目录，也不支持从 Multica 创建远端 Qoder Cloud Agents 智能体。运行时页面分别展示远端运行时和电脑。
 

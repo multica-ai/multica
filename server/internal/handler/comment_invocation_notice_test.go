@@ -27,7 +27,7 @@ func TestCommentInvocationDeniedNoticePersistsWithoutDisclosure(t *testing.T) {
 	missingID := uuid.NewString()
 	issueID := dbfx.Issue(t, "Persist denied mentions")
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	content := fmt.Sprintf("[@Private alias](mention://agent/%s) [@Missing alias](mention://agent/%s) [@Foreign alias](mention://agent/%s) [@Team alias](mention://squad/%s) [@Allowed alias](mention://agent/%s)", privateID, missingID, foreignID, squadID, allowedID)
 	preview := previewCommentTriggersForTest(t, issueID, map[string]any{"content": content})
 	if len(preview.Blocked) != 4 {
@@ -102,7 +102,7 @@ func TestCommentTargetUnavailableNoticeCoversUnresolvedIds(t *testing.T) {
 	allowedID := createHandlerTestAgent(t, "Unresolved notice control", nil)
 	issueID := dbfx.Issue(t, "Unresolved mention notice")
 	dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	// A malformed id (7-char first group) fails util.ParseUUID and a missing
 	// squad id resolves to no squad — both block with target_unavailable, not
 	// invocation_not_allowed, yet the author still deserves a saved receipt.
@@ -202,7 +202,7 @@ func TestCommentInvocationDeniedNoticeSkipsOtherSubmissions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			issueID := dbfx.Issue(t, "No permission notice for "+tc.name)
 			dbfx.Cleanup(t, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": tc.content}), "id", issueID)).Want(http.StatusCreated)
 			var comments int
 			dbfx.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id = $1`, issueID).Scan(&comments)

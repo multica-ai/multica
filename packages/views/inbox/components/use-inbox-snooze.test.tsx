@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { inboxKeys } from "@multica/core/inbox/queries";
+import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { beginInboxUndoAction, dismissInboxUndo, toastInboxUndo } from "./inbox-undo-toast";
 import { useInboxSnooze, useIssueSnooze } from "./use-inbox-snooze";
@@ -46,13 +48,48 @@ const snoozedEntry: SnoozedInboxIssue = {
   updates: 2,
 };
 
-function Snoozer({ read, onSnoozed }: { read?: boolean; onSnoozed?: () => void }) {
+function makeNav(): NavigationAdapter & { push: ReturnType<typeof vi.fn<(path: string) => void>> } {
+  return {
+    push: vi.fn<(path: string) => void>(),
+    replace: vi.fn<(path: string) => void>(),
+    back: vi.fn<() => void>(),
+    pathname: "/acme/inbox",
+    searchParams: new URLSearchParams(),
+    hash: "",
+    getShareableUrl: (path: string) => path,
+  };
+}
+
+function renderSnooze(
+  ui: React.ReactElement,
+  { qc = queryClient(), nav = makeNav() }: { qc?: QueryClient; nav?: ReturnType<typeof makeNav> } = {},
+) {
+  return {
+    ...renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <NavigationProvider value={nav}>{ui}</NavigationProvider>
+      </QueryClientProvider>,
+    ),
+    qc,
+    nav,
+  };
+}
+
+function Snoozer({
+  read,
+  returnHref,
+  onSnoozed,
+}: {
+  read?: boolean;
+  returnHref?: string;
+  onSnoozed?: () => void;
+}) {
   const { snooze } = useInboxSnooze();
   return (
     <button
       type="button"
       onClick={() => {
-        snooze({ id: "n1", read }, later);
+        snooze({ id: "n1", issue_id: "i1", read }, later, returnHref ? { returnHref } : undefined);
         onSnoozed?.();
       }}
     >
@@ -97,11 +134,7 @@ describe("useInboxSnooze", () => {
   it("still shows the toast with Undo after the snoozing component unmounts", async () => {
     let finish!: (value: { issue_id: string; snoozed_until: string }) => void;
     vi.mocked(api.snoozeInbox).mockImplementation(() => new Promise((resolve) => (finish = resolve)));
-    renderWithI18n(
-      <QueryClientProvider client={queryClient()}>
-        <Leaving />
-      </QueryClientProvider>,
-    );
+    renderSnooze(<Leaving />);
     fireEvent.click(screen.getByText("Snooze"));
     expect(screen.getByText("Next issue")).toBeInTheDocument();
     await waitFor(() => expect(api.snoozeInbox).toHaveBeenCalled());
@@ -115,42 +148,39 @@ describe("useInboxSnooze", () => {
 
   it("still reports a failure after the snoozing component unmounts", async () => {
     vi.mocked(api.snoozeInbox).mockRejectedValue(new Error("Snooze rejected"));
-    renderWithI18n(
-      <QueryClientProvider client={queryClient()}>
-        <Leaving />
-      </QueryClientProvider>,
-    );
+    renderSnooze(<Leaving />);
     fireEvent.click(screen.getByText("Snooze"));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Snooze rejected"));
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("undoes a first snooze by bringing the issue back as it was", async () => {
-    renderWithI18n(
-      <QueryClientProvider client={queryClient()}>
-        <Snoozer read />
-      </QueryClientProvider>,
-    );
+  it("undoes a first snooze by bringing the issue back as it was and focusing it when returnHref is set", async () => {
+    const qc = queryClient();
+    const invalidate = vi.spyOn(qc, "invalidateQueries");
+    const { nav } = renderSnooze(<Snoozer read returnHref="/acme/inbox?issue=i1" />, { qc });
     fireEvent.click(screen.getByText("Snooze"));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     await undoFromToast();
 
     expect(api.unsnoozeInbox).toHaveBeenCalledWith("n1", { read: true });
     expect(api.snoozeInbox).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=i1"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: inboxKeys.list("ws") });
+    expect(useInboxSelectionStore.getState().transitionByWorkspace.ws).toMatchObject({
+      targetKey: "i1",
+      direction: "prev",
+    });
   });
 
-  it("undoes a change of time by putting back the previous time", async () => {
-    renderWithI18n(
-      <QueryClientProvider client={queryClient([snoozedEntry])}>
-        <Snoozer />
-      </QueryClientProvider>,
-    );
+  it("undoes a change of time by putting back the previous time without navigating to live inbox", async () => {
+    const { nav } = renderSnooze(<Snoozer returnHref="/acme/inbox?issue=i1" />, { qc: queryClient([snoozedEntry]) });
     fireEvent.click(screen.getByText("Snooze"));
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     await undoFromToast();
 
     expect(api.snoozeInbox).toHaveBeenLastCalledWith("n1", earlier.toISOString());
     expect(api.unsnoozeInbox).not.toHaveBeenCalled();
+    expect(nav.push).not.toHaveBeenCalled();
   });
 
   it("discards a newly created standalone issue snooze on Undo", async () => {
@@ -289,11 +319,7 @@ describe("useInboxSnooze", () => {
         </button>
       );
     }
-    renderWithI18n(
-      <QueryClientProvider client={queryClient()}>
-        <BringBackB />
-      </QueryClientProvider>,
-    );
+    renderSnooze(<BringBackB />);
 
     toastInboxUndo("Archived A", { label: "Undo", undo: undoArchiveA, turn: beginInboxUndoAction() });
     fireEvent.click(screen.getByText("Bring back B"));
@@ -318,11 +344,7 @@ describe("useInboxSnooze", () => {
         </button>
       );
     }
-    renderWithI18n(
-      <QueryClientProvider client={queryClient()}>
-        <SidebarBringBack />
-      </QueryClientProvider>,
-    );
+    renderSnooze(<SidebarBringBack />);
 
     fireEvent.click(screen.getByText("Bring back"));
     await waitFor(() => expect(api.unsnoozeInbox).toHaveBeenCalledTimes(1));
@@ -373,11 +395,7 @@ describe("useInboxSnooze", () => {
         </>
       );
     }
-    renderWithI18n(
-      <QueryClientProvider client={queryClient([snoozedEntry])}>
-        <Controls />
-      </QueryClientProvider>,
-    );
+    renderSnooze(<Controls />, { qc: queryClient([snoozedEntry]) });
 
     fireEvent.click(screen.getByText("Reschedule item"));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
@@ -417,11 +435,7 @@ describe("useInboxSnooze", () => {
         </>
       );
     }
-    renderWithI18n(
-      <QueryClientProvider client={queryClient([snoozedEntry])}>
-        <Controls />
-      </QueryClientProvider>,
-    );
+    renderSnooze(<Controls />, { qc: queryClient([snoozedEntry]) });
 
     // 1. Start a slow reschedule.
     fireEvent.click(screen.getByText("Reschedule issue"));

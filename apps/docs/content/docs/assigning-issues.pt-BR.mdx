@@ -58,11 +58,11 @@ Para projetos que repassam trabalho repetidamente entre pessoas ou agentes, use 
 
 ## Atribuir sem iniciar
 
-A opção **Ainda não iniciar** na caixa de confirmação salva o responsável sem criar uma execução desta vez. Use-a para definir quem será o dono da tarefa primeiro e começar somente quando o contexto ou as dependências estiverem prontos.
+A opção **Não iniciar ainda** na caixa de confirmação salva o responsável sem criar uma execução desta vez. Use-a para definir quem será o dono da tarefa primeiro e começar somente quando o contexto ou as dependências estiverem prontos.
 
-Qualquer **status estacionado** (com a opção **Início auto** desativada em **Configurações → Fluxos de trabalho → Biblioteca de status**) também adia a execução na criação ou atribuição. Ao atribuir um agente ou squad a uma tarefa estacionada, a caixa de confirmação oferece **Mover para A fazer e iniciar** ou **Atribuir** mantendo a tarefa em pausa.
+Qualquer **status estacionado** (com a opção **Início auto** desativada em **Configurações → Fluxos de trabalho → Biblioteca de status**) também adia a execução na criação ou atribuição. Ao atribuir um agente ou squad a uma tarefa estacionada, a caixa de confirmação oferece **Mover para A fazer e iniciar** ou o botão **Atribuir em** seguido do nome do status para manter a tarefa em pausa.
 
-Quando a tarefa já tem um agente ou squad como responsável, tirá-la de um status estacionado abre a caixa de confirmação, porque essa mudança de status é o que inicia a execução. Ela oferece **Ainda não iniciar** para alterar o status sem despertar o agente. A caixa aparece para qualquer destino diferente de outro status estacionado ou de um status na categoria `done` (Concluído) ou `closed` (Fechado).
+Quando a tarefa já tem um agente ou squad como responsável, tirá-la de um status estacionado abre a caixa de confirmação, porque essa mudança de status é o que inicia a execução. Ela oferece **Não iniciar ainda** para alterar o status sem despertar o agente. A caixa aparece para qualquer destino diferente de outro status estacionado ou de um status na categoria `done` (Concluído) ou `closed` (Fechado).
 
 Administradores podem alternar **Iniciar agentes automaticamente** em `backlog` e em qualquer [status personalizado](/issues#custom-statuses) não terminal (`todo` sempre inicia automaticamente, e status terminais `done` / `closed` nunca iniciam execuções). Novos espaços de trabalho trazem `backlog` com início automático ativado. Os espaços existentes mantêm a configuração atual. A mudança vale apenas para criações, atribuições e movimentações futuras, nunca disparando tarefas existentes retroativamente.
 

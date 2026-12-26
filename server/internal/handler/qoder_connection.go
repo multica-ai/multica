@@ -357,6 +357,9 @@ func (h *Handler) saveQoderConnection(w http.ResponseWriter, r *http.Request, re
 	if err == nil {
 		_, err = tx.Exec(r.Context(), `INSERT INTO cloud_agent_connection(workspace_id,provider,owner_id,token_id,config_encrypted) VALUES($1,'qoder_cloud',$2,$3,$4) ON CONFLICT(workspace_id,provider) DO UPDATE SET owner_id=excluded.owner_id,token_id=excluded.token_id,config_encrypted=excluded.config_encrypted,enabled=($5 OR cloud_agent_connection.enabled),journal_encrypted='',revision=cloud_agent_connection.revision+1,status=CASE WHEN $5 OR cloud_agent_connection.enabled THEN 'starting' ELSE cloud_agent_connection.status END,last_error='',updated_at=now()`, ws, parseUUID(user), pat.ID, encrypted, resume)
 	}
+	if err == nil {
+		err = q.ResumeQoderSessionCleanup(r.Context(), ws)
+	}
 	if err != nil || tx.Commit(r.Context()) != nil {
 		writeError(w, 500, "cannot save Qoder Cloud Agents configuration")
 		return
@@ -476,6 +479,7 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 			}
 		}
 		h.cleanupInactiveQoder(ctx)
+		h.drainQoderSessionCleanup(ctx)
 		for ws, rev := range desired {
 			if retryLater[ws] || time.Now().Before(retryAt[ws]) {
 				continue

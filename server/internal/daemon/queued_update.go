@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // queuedServerUpdate is a deferrable update from the Runtimes page that
@@ -78,13 +80,17 @@ func (d *Daemon) handleQueuedUpdate(ctx context.Context, runtimeID string, updat
 }
 
 // finishActiveTask ends a task's activeTasks slot and, when the daemon just
-// became idle, starts a held update.
+// became idle, starts a held update or checks for a still-pending restart.
 func (d *Daemon) finishActiveTask() {
 	if d.activeTasks.Add(-1) == 0 {
 		go func() {
 			d.queuedUpdateMu.Lock()
 			defer d.queuedUpdateMu.Unlock()
 			d.tryQueuedUpdateLocked(d.recoveryContext())
+			if rid := d.waitingRestartRuntime; rid != "" {
+				d.waitingRestartRuntime = ""
+				go d.handlePendingWorkHint(rid, protocol.PendingWorkKindRestart)
+			}
 		}()
 	}
 }

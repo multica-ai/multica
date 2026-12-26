@@ -450,7 +450,7 @@ func CanDispatchRecoverySignal(ctx context.Context, q Querier, workspaceID pgtyp
 	if entry.Category == CategoryDone || entry.Category == CategoryClosed {
 		return false, nil
 	}
-	if entry.ParksAgent {
+	if ParksAgent(entry) {
 		return false, nil
 	}
 	if !signalCreatedAt.IsZero() && entry.ParksAgentDisabledAt.Valid && !signalCreatedAt.After(entry.ParksAgentDisabledAt.Time) {
@@ -478,7 +478,18 @@ func IsParkedWithError(ctx context.Context, q Querier, workspaceID pgtype.UUID, 
 	if entry.Category == CategoryDone || entry.Category == CategoryClosed {
 		return false, nil
 	}
-	return entry.ParksAgent, nil
+	return ParksAgent(entry), nil
+}
+
+// ParksAgent reports whether a catalog row parks agents, before any category
+// check. A NULL parks_agent means the status was never configured and keeps
+// the legacy behavior where only backlog parks; it matches the SQL readers'
+// COALESCE(parks_agent, key = 'backlog').
+func ParksAgent(entry db.IssueStatus) bool {
+	if entry.ParksAgent.Valid {
+		return entry.ParksAgent.Bool
+	}
+	return entry.Key == Backlog
 }
 
 // Effective maps a status key to the canonical key whose platform behavior it
@@ -596,7 +607,7 @@ func builtInEntry(workspaceID pgtype.UUID, key string) db.IssueStatus {
 		Key:         key,
 		Category:    category,
 		IsSystem:    true,
-		ParksAgent:  key == Backlog,
+		ParksAgent:  pgtype.Bool{Bool: key == Backlog, Valid: true},
 	}
 }
 
@@ -718,7 +729,7 @@ func (r *Resolver) load(ctx context.Context, q Querier) {
 		if e.ArchivedAt.Valid {
 			r.archived[e.Key] = true
 		}
-		if e.ParksAgent && e.Category != CategoryDone && e.Category != CategoryClosed {
+		if ParksAgent(e) && e.Category != CategoryDone && e.Category != CategoryClosed {
 			r.parked[e.Key] = true
 		}
 	}

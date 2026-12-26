@@ -118,16 +118,18 @@ func (h *Handler) getWorkspace(ctx context.Context, id pgtype.UUID) (db.Workspac
 // issueDetailReads are the issue detail's reads that depend on nothing but the
 // issue itself.
 type issueDetailReads struct {
-	sourceContext    db.IssueSourceContext
-	sourceContextErr error
-	dependents       []db.ListIssueDependentsRow
-	dependentsErr    error
-	labels           []db.ListLabelsForIssuesRow
-	labelsErr        error
-	reactions        []db.IssueReaction
-	reactionsErr     error
-	attachments      []db.Attachment
-	attachmentsErr   error
+	sourceContext     db.IssueSourceContext
+	sourceContextErr  error
+	dependents        []db.ListIssueDependentsRow
+	dependentsErr     error
+	labels            []db.ListLabelsForIssuesRow
+	labelsErr         error
+	reactions         []db.IssueReaction
+	reactionsErr      error
+	attachments       []db.Attachment
+	attachmentsErr    error
+	subIssueLayout    db.GetSubIssueLayoutRow
+	subIssueLayoutErr error
 }
 
 // readIssueDetail sends the issue detail's independent reads in one round
@@ -141,7 +143,7 @@ type issueDetailReads struct {
 // Reads whose field the response will not carry are skipped entirely: a caller
 // that projects fields out passes the needs it actually has, so the batch does
 // not load rows the response would drop.
-func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue, needs issueDetailReadNeeds) issueDetailReads {
+func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue, hidden projectaccess.Hidden, needs issueDetailReadNeeds) issueDetailReads {
 	var d issueDetailReads
 	var blockers blockerRead
 	ids := []pgtype.UUID{issue.ID}
@@ -152,7 +154,7 @@ func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue, needs iss
 		})
 	}
 	queueRead(b, &blockers.rows, &blockers.err, func(ctx context.Context, q *db.Queries) ([]db.ListIssueBlockersRow, error) {
-		return q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueIds: ids})
+		return listIssueBlockersForIssue(ctx, q, issue.WorkspaceID, issue.ID)
 	})
 	if needs.Dependents {
 		queueRead(b, &d.dependents, &d.dependentsErr, func(ctx context.Context, q *db.Queries) ([]db.ListIssueDependentsRow, error) {
@@ -174,19 +176,27 @@ func (h *Handler) readIssueDetail(ctx context.Context, issue db.Issue, needs iss
 			return q.ListAttachmentsByIssue(ctx, db.ListAttachmentsByIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
 		})
 	}
+	if needs.SubIssueLayout {
+		queueRead(b, &d.subIssueLayout, &d.subIssueLayoutErr, func(ctx context.Context, q *db.Queries) (db.GetSubIssueLayoutRow, error) {
+			return q.GetSubIssueLayout(ctx, db.GetSubIssueLayoutParams{WorkspaceID: issue.WorkspaceID, ParentIssueID: issue.ID, HiddenProjectIds: hidden.Param()})
+		})
+	}
 	b.send(ctx)
 	requestReadsFrom(ctx).blockers().set(issueKey{issue.WorkspaceID, issue.ID}, blockers)
 	return d
 }
 
 // issueDetailReadNeeds selects which optional issue-detail reads a request
-// needs. The default for an unprojected detail read is all true.
+// needs. The default for an unprojected detail read is everything but the
+// opt-in SubIssueLayout.
 type issueDetailReadNeeds struct {
 	SourceContext bool
 	Reactions     bool
 	Dependents    bool
 	Labels        bool
 	Attachments   bool
+	// SubIssueLayout is opt-in: only the issue page lays out from it.
+	SubIssueLayout bool
 }
 
 func allIssueDetailReadNeeds() issueDetailReadNeeds {

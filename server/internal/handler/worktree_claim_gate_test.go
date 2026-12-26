@@ -149,7 +149,7 @@ func TestWorktreeDeliveryMetadataRoundTripsThroughBothTerminalPaths(t *testing.T
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("setup: create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	newRunningTask := func(t *testing.T) string {
 		t.Helper()
@@ -161,7 +161,7 @@ func TestWorktreeDeliveryMetadataRoundTripsThroughBothTerminalPaths(t *testing.T
 		`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 			t.Fatalf("setup: create task: %v", err)
 		}
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 		return taskID
 	}
 
@@ -262,7 +262,7 @@ func TestWorktreeDeliveryMetadataSurvivesEveryTerminalPath(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("setup: create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	newTask := func(t *testing.T, status string) string {
 		t.Helper()
@@ -274,7 +274,7 @@ func TestWorktreeDeliveryMetadataSurvivesEveryTerminalPath(t *testing.T) {
 		`, agentID, runtimeID, issueID, status).Scan(&taskID); err != nil {
 			t.Fatalf("setup: create task: %v", err)
 		}
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 		return taskID
 	}
 	post := func(t *testing.T, taskID, endpoint string, body map[string]any, call func(http.ResponseWriter, *http.Request)) {
@@ -517,7 +517,7 @@ func TestWorktreeClaimGateCancelPersistsReason(t *testing.T) {
 	`, agentID, runtimeID).Scan(&taskID); err != nil {
 		t.Fatalf("setup: create task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	const reason = "worktree mode needs a newer runtime on that machine"
 	if _, err := testHandler.Queries.CancelAgentTaskWithReason(ctx, db.CancelAgentTaskWithReasonParams{
@@ -567,7 +567,7 @@ func seedWorktreeGateClaimFixture(t *testing.T, ctx context.Context, label, daem
 	`, testWorkspaceID, daemonID, label+" runtime", metadata, testUserID).Scan(&runtimeID); err != nil {
 		t.Fatalf("setup: create runtime: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteRuntimeByID, runtimeID) })
 
 	var agentID string
 	if err := testPool.QueryRow(ctx, `
@@ -580,7 +580,7 @@ func seedWorktreeGateClaimFixture(t *testing.T, ctx context.Context, label, daem
 	`, testWorkspaceID, label+" agent", runtimeID, testUserID).Scan(&agentID); err != nil {
 		t.Fatalf("setup: create agent: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, agentID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteAgentByID, agentID) })
 
 	var projectID string
 	if err := testPool.QueryRow(ctx, `
@@ -613,7 +613,7 @@ func seedWorktreeGateClaimFixture(t *testing.T, ctx context.Context, label, daem
 	`, testWorkspaceID, projectID, label+" issue", testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("setup: create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority)
@@ -622,7 +622,7 @@ func seedWorktreeGateClaimFixture(t *testing.T, ctx context.Context, label, daem
 	`, agentID, runtimeID, issueID).Scan(&taskID); err != nil {
 		t.Fatalf("setup: create task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	return runtimeID, taskID
 }
@@ -1017,7 +1017,7 @@ func TestDaemonRegisterPersistsCapabilities(t *testing.T) {
 			t.Fatalf("expected runtimes in response, got %v", resp)
 		}
 		id := runtimes[0].(map[string]any)["id"].(string)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteRuntimeByID, id) })
 		return id
 	}
 

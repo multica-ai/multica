@@ -27,12 +27,16 @@ func writeRequestCancellation(w http.ResponseWriter, r *http.Request, err error)
 // request must be cancelled before treating it as an abandoned query.
 // Successful reads may pass r.Context().Err() before writing their response.
 func writeQueryCancellation(w http.ResponseWriter, r *http.Request, err error) bool {
-	if writeRequestCancellation(w, r, err) {
-		return true
-	}
-	if !errors.Is(r.Context().Err(), context.Canceled) || !isSearchStatementTimeout(err) {
+	if !isQueryCancellation(r, err) {
 		return false
 	}
 	w.WriteHeader(middleware.StatusClientClosedRequest)
 	return true
+}
+
+// isQueryCancellation is writeQueryCancellation's test, for helpers that
+// return the error to a handler instead of writing the response.
+func isQueryCancellation(r *http.Request, err error) bool {
+	return isRequestCancellation(r, err) ||
+		(errors.Is(r.Context().Err(), context.Canceled) && isSearchStatementTimeout(err))
 }

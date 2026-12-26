@@ -65,6 +65,20 @@ const arbitraryZRe = /^z-\[[^\]]+\]$/;
 // `text-base` (16px mobile input zoom floor), `text-2xl` (emoji containers), and
 // `text-4xl+` (editorial hero display headlines) are intentionally left outside.
 const rawTextSizeRe = /^text-(?:xs|sm|lg|xl|3xl)(?:\/[^\s]+)?$/;
+const definedTypeScale = new Set([
+  "text-micro",
+  "text-caption",
+  "text-label",
+  "text-body",
+  "text-body-lg",
+  "text-title-sm",
+  "text-title",
+  "text-title-lg",
+  "text-display-sm",
+  "text-display",
+]);
+const semanticTypeScalePrefixRe =
+  /^text-(?:micro|caption|label|body|title|display)-[a-z0-9-]+(?:\/[^\s]+)?$/;
 
 function utilityName(token) {
   const withoutVariant = token.slice(token.lastIndexOf(":") + 1);
@@ -91,6 +105,14 @@ function classify(token) {
   if (rawTextSizeRe.test(utility)) {
     return "raw-text-size";
   }
+  const baseUtility = utility.split("/")[0];
+  if (
+    semanticTypeScalePrefixRe.test(utility) &&
+    !definedTypeScale.has(baseUtility) &&
+    !baseUtility.startsWith("text-display-chip")
+  ) {
+    return "unknown-text-scale";
+  }
   return null;
 }
 
@@ -101,6 +123,7 @@ const HINTS = {
   "cubic-bezier": "use ease-ui-out or ease-ui-in from packages/ui/styles/tokens.css",
   "arbitrary-z": "use a z-layer token (z-sticky, z-chrome, z-overlay, z-popover, z-devtools) or numeric z-*",
   "raw-text-size": "use the role-named typography scale in packages/ui/styles/tokens.css (text-micro, text-caption, text-label, text-body, text-title-sm, text-title, text-title-lg, text-display-sm, text-display)",
+  "unknown-text-scale": "unknown type scale step — use a defined step from packages/ui/styles/tokens.css (text-micro, text-caption, text-label, text-body, text-body-lg, text-title-sm, text-title, text-title-lg, text-display-sm, text-display)",
 };
 
 export function visualTokenViolations(sourceText, filePath) {

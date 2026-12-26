@@ -748,3 +748,433 @@ func TestCheckoutManagedBotCredentialHelperPathWithSpaces(t *testing.T) {
 		t.Fatalf("expected bot token from credential helper, got:\n%s", string(out))
 	}
 }
+
+// TestCheckoutManagedBotTriggererCoAuthorIndependentOfWorkspaceSwitch verifies
+// MUL-11664: turning off the workspace's non-managed `multica-agent`
+// Co-authored-by switch must NOT suppress the human triggerer's Co-authored-by
+// trailer in Managed Bot checkouts (both linked worktrees and isolated
+// checkouts), while sibling non-managed/host checkouts sharing the same bare
+// cache still omit `multica-agent`.
+func TestCheckoutManagedBotTriggererCoAuthorIndependentOfWorkspaceSwitch(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	gitIdentityCommand(t, "config", "--global", "user.name", "Host Owner")
+	gitIdentityCommand(t, "config", "--global", "user.email", "host@example.com")
+
+	// Workspace has non-managed Co-authored-by disabled.
+	if err := f.cache.WriteCoAuthoredByState("ws-1", false); err != nil {
+		t.Fatalf("WriteCoAuthoredByState(false): %v", err)
+	}
+
+	// 1. Managed Bot linked worktree with CoAuthoredByEnabled=false still credits Alice.
+	wtBot, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Lambda",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: false,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree bot: %v", err)
+	}
+
+	// 2. Sibling host-mode linked worktree on the SAME bare cache must NOT get
+	// `multica-agent` and must NOT remove the shared hook needed by wtBot.
+	wtHost, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "HostAgent",
+		TaskID:              secondTaskID,
+		CoAuthoredByEnabled: false,
+		GitIdentity:         nil,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree host: %v", err)
+	}
+
+	// Daemon workspace sync reconciles hooks with enabled=false — wtBot's hook must survive.
+	if err := f.cache.ReconcileCoAuthoredByHooks("ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHooks(false): %v", err)
+	}
+
+	gitIdentityCommand(t, "-C", wtBot.Path, "commit", "--allow-empty", "-m", "managed commit while toggle off")
+	botMsg := gitIdentityCommand(t, "-C", wtBot.Path, "log", "-1", "--format=%B")
+	if !strings.Contains(botMsg, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("Managed Bot commit lost triggerer co-author when workspace switch is off:\n%s", botMsg)
+	}
+	if strings.Contains(botMsg, "multica-agent") {
+		t.Fatalf("Managed Bot commit unexpectedly included multica-agent:\n%s", botMsg)
+	}
+
+	gitIdentityCommand(t, "-C", wtHost.Path, "commit", "--allow-empty", "-m", "host commit while toggle off")
+	hostMsg := gitIdentityCommand(t, "-C", wtHost.Path, "log", "-1", "--format=%B")
+	if strings.Contains(hostMsg, "Co-authored-by:") {
+		t.Fatalf("host commit unexpectedly included Co-authored-by while workspace switch is off:\n%s", hostMsg)
+	}
+
+	// 3. Toggling workspace switch back ON adds multica-agent to host worktree,
+	// while Managed Bot worktree still credits ONLY Alice (never multica-agent).
+	if err := f.cache.WriteCoAuthoredByState("ws-1", true); err != nil {
+		t.Fatalf("WriteCoAuthoredByState(true): %v", err)
+	}
+	gitIdentityCommand(t, "-C", wtHost.Path, "commit", "--allow-empty", "-m", "host commit after toggle on")
+	hostMsgOn := gitIdentityCommand(t, "-C", wtHost.Path, "log", "-1", "--format=%B")
+	if !strings.Contains(hostMsgOn, "Co-authored-by: multica-agent <github@multica.ai>") {
+		t.Fatalf("host commit missing multica-agent after toggle on:\n%s", hostMsgOn)
+	}
+	gitIdentityCommand(t, "-C", wtBot.Path, "commit", "--allow-empty", "-m", "managed commit after toggle on")
+	botMsgOn := gitIdentityCommand(t, "-C", wtBot.Path, "log", "-1", "--format=%B")
+	if !strings.Contains(botMsgOn, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") || strings.Contains(botMsgOn, "multica-agent") {
+		t.Fatalf("Managed Bot commit attribution drifted after toggle on:\n%s", botMsgOn)
+	}
+
+	// 4. Isolated Managed Bot checkout also keeps triggerer attribution when switch is off
+	// and survives ReconcileCoAuthoredByHookInCheckout(false).
+	if err := f.cache.WriteCoAuthoredByState("ws-1", false); err != nil {
+		t.Fatalf("WriteCoAuthoredByState(false): %v", err)
+	}
+	isoBot, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Lambda",
+		TaskID:              "33333333-3333-3333-3333-333333333333",
+		CoAuthoredByEnabled: false,
+		IsolatedGitMetadata: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Carol <carol@example.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree isolated bot: %v", err)
+	}
+	if err := f.cache.ReconcileCoAuthoredByHookInCheckout(isoBot.Path, "ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHookInCheckout(false): %v", err)
+	}
+	gitIdentityCommand(t, "-C", isoBot.Path, "commit", "--allow-empty", "-m", "isolated managed commit while toggle off")
+	isoMsg := gitIdentityCommand(t, "-C", isoBot.Path, "log", "-1", "--format=%B")
+	if !strings.Contains(isoMsg, "Co-authored-by: Carol <carol@example.com>") || strings.Contains(isoMsg, "multica-agent") {
+		t.Fatalf("isolated Managed Bot commit attribution failed while switch is off:\n%s", isoMsg)
+	}
+
+	// 5. Once the Managed Bot linked worktree is gone, ReconcileCoAuthoredByHooks(false)
+	// removes the shared bare hook cleanly.
+	if err := os.RemoveAll(wtBot.Path); err != nil {
+		t.Fatalf("remove wtBot: %v", err)
+	}
+	if err := f.cache.ReconcileCoAuthoredByHooks("ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHooks(false) after removal: %v", err)
+	}
+	hookPath := filepath.Join(f.cache.Lookup("ws-1", f.source), "hooks", "prepare-commit-msg")
+	if _, err := os.Stat(hookPath); !os.IsNotExist(err) {
+		t.Fatalf("expected shared hook to be removed once Managed Bot worktree is deleted, stat err=%v", err)
+	}
+}
+
+// TestReconcileCoAuthoredByHooksUpgradesOldGatedHookForManagedBot verifies the
+// in-place upgrade path from pre-MUL-11664 hooks (which checked STATE_FILE
+// before multica-commit-trailer) when a workspace already has
+// co_authored_by_enabled=false and an active Managed Bot checkout.
+func TestReconcileCoAuthoredByHooksUpgradesOldGatedHookForManagedBot(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+
+	if err := f.cache.WriteCoAuthoredByState("ws-1", false); err != nil {
+		t.Fatalf("WriteCoAuthoredByState(false): %v", err)
+	}
+	wtBot, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Emacs",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: false,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Emacs (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree bot: %v", err)
+	}
+
+	// Overwrite with the pre-MUL-11664 hook script where STATE_FILE=0 exits early.
+	oldHook := fmt.Sprintf(`#!/bin/sh
+# multica:prepare-commit-msg:co-authored-by
+# Installed by the Multica daemon. Do not edit — it will be overwritten.
+STATE_FILE=%s
+if [ -f "$STATE_FILE" ]; then
+  case "$(cat "$STATE_FILE" 2>/dev/null)" in
+    0) exit 0 ;;
+  esac
+fi
+exit 0
+`, shellSingleQuoted(filepath.ToSlash(f.cache.CoAuthoredByStatePath("ws-1"))))
+	hookPath := filepath.Join(f.cache.Lookup("ws-1", f.source), "hooks", "prepare-commit-msg")
+	if err := os.WriteFile(hookPath, []byte(oldHook), 0o755); err != nil {
+		t.Fatalf("seed pre-MUL-11664 hook: %v", err)
+	}
+
+	// Reconciling with enabled=false must upgrade (not delete) the hook in place.
+	if err := f.cache.ReconcileCoAuthoredByHooks("ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHooks(false): %v", err)
+	}
+	gitIdentityCommand(t, "-C", wtBot.Path, "commit", "--allow-empty", "-m", "after in-place hook upgrade")
+	msg := gitIdentityCommand(t, "-C", wtBot.Path, "log", "-1", "--format=%B")
+	if !strings.Contains(msg, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("expected upgraded hook to restore Alice co-author trailer:\n%s", msg)
+	}
+}
+
+// TestCheckoutManagedBotPauseAndResumeRespectsMasterSwitch verifies Must-Fix #1
+// (MUL-11664): pausing GitHub features (`github_enabled: false`) must stop
+// Managed Bot triggerer Co-authored-by attribution immediately on both linked
+// worktrees and isolated checkouts (before AND after hook reconciliation), and
+// resuming (`github_enabled: true`) must restore triggerer attribution even
+// while the non-managed `co_authored_by_enabled` switch stays off.
+func TestCheckoutManagedBotPauseAndResumeRespectsMasterSwitch(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+	gitIdentityCommand(t, "config", "--global", "user.name", "Host Owner")
+	gitIdentityCommand(t, "config", "--global", "user.email", "host@example.com")
+
+	if err := f.cache.WriteGitHubEnabledState("ws-1", true); err != nil {
+		t.Fatalf("WriteGitHubEnabledState(true): %v", err)
+	}
+	if err := f.cache.WriteCoAuthoredByState("ws-1", false); err != nil {
+		t.Fatalf("WriteCoAuthoredByState(false): %v", err)
+	}
+
+	wtBot, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Lambda",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: false,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree linked bot: %v", err)
+	}
+
+	isoBot, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Lambda",
+		TaskID:              secondTaskID,
+		CoAuthoredByEnabled: false,
+		IsolatedGitMetadata: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree isolated bot: %v", err)
+	}
+
+	wtHost, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "HostAgent",
+		TaskID:              "33333333-3333-3333-3333-333333333333",
+		CoAuthoredByEnabled: false,
+		GitIdentity:         nil,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree host: %v", err)
+	}
+
+	commitMsg := func(repoPath, title string) string {
+		t.Helper()
+		gitIdentityCommand(t, "-C", repoPath, "commit", "--allow-empty", "-m", title)
+		return gitIdentityCommand(t, "-C", repoPath, "log", "-1", "--format=%B")
+	}
+
+	// Precondition: active workspace attributes Alice on both linked and isolated checkouts.
+	if msg := commitMsg(wtBot.Path, "active linked"); !strings.Contains(msg, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("precondition linked bot missing Alice:\n%s", msg)
+	}
+	if msg := commitMsg(isoBot.Path, "active isolated"); !strings.Contains(msg, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("precondition isolated bot missing Alice:\n%s", msg)
+	}
+
+	// 1. Pause GitHub features: even BEFORE hook reconciliation removes hooks,
+	// the state file gate stops Alice's email immediately.
+	if err := f.cache.WriteGitHubEnabledState("ws-1", false); err != nil {
+		t.Fatalf("WriteGitHubEnabledState(false): %v", err)
+	}
+	if msg := commitMsg(wtBot.Path, "paused linked before reconcile"); strings.Contains(msg, "Co-authored-by:") {
+		t.Fatalf("paused linked bot still wrote Co-authored-by before reconcile:\n%s", msg)
+	}
+	if msg := commitMsg(isoBot.Path, "paused isolated before reconcile"); strings.Contains(msg, "Co-authored-by:") {
+		t.Fatalf("paused isolated bot still wrote Co-authored-by before reconcile:\n%s", msg)
+	}
+
+	// Reconcile while paused also removes the daemon-installed hooks cleanly.
+	if err := f.cache.ReconcileCoAuthoredByHooks("ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHooks(paused): %v", err)
+	}
+	if err := f.cache.ReconcileCoAuthoredByHookInCheckout(isoBot.Path, "ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHookInCheckout(paused): %v", err)
+	}
+	if msg := commitMsg(wtBot.Path, "paused linked after reconcile"); strings.Contains(msg, "Co-authored-by:") {
+		t.Fatalf("paused linked bot still wrote Co-authored-by after reconcile:\n%s", msg)
+	}
+	if msg := commitMsg(isoBot.Path, "paused isolated after reconcile"); strings.Contains(msg, "Co-authored-by:") {
+		t.Fatalf("paused isolated bot still wrote Co-authored-by after reconcile:\n%s", msg)
+	}
+
+	// 2. Resume GitHub features (while non-managed co_authored_by_enabled stays false):
+	// reconciling restores Alice's attribution on both linked and isolated checkouts,
+	// while the sibling host worktree still omits multica-agent.
+	if err := f.cache.WriteGitHubEnabledState("ws-1", true); err != nil {
+		t.Fatalf("WriteGitHubEnabledState(true): %v", err)
+	}
+	if err := f.cache.ReconcileCoAuthoredByHooks("ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHooks(resumed): %v", err)
+	}
+	if err := f.cache.ReconcileCoAuthoredByHookInCheckout(isoBot.Path, "ws-1", false); err != nil {
+		t.Fatalf("ReconcileCoAuthoredByHookInCheckout(resumed): %v", err)
+	}
+	if msg := commitMsg(wtBot.Path, "resumed linked"); !strings.Contains(msg, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("resumed linked bot failed to restore Alice:\n%s", msg)
+	}
+	if msg := commitMsg(isoBot.Path, "resumed isolated"); !strings.Contains(msg, "Co-authored-by: Alice <42+alice@users.noreply.github.com>") {
+		t.Fatalf("resumed isolated bot failed to restore Alice:\n%s", msg)
+	}
+	if msg := commitMsg(wtHost.Path, "resumed host with brand switch off"); strings.Contains(msg, "Co-authored-by:") {
+		t.Fatalf("resumed host worktree unexpectedly wrote Co-authored-by while brand switch is off:\n%s", msg)
+	}
+}
+
+// TestCheckoutManagedBotPreservesUserPrepareCommitMsgHook verifies Must-Fix #3
+// (MUL-11664): checkout hook installation shares the daemon ownership guard
+// with reconciliation, so a pre-existing custom user `prepare-commit-msg` hook
+// is never overwritten in Managed Bot mode (even when co_authored_by_enabled is off).
+func TestCheckoutManagedBotPreservesUserPrepareCommitMsgHook(t *testing.T) {
+	identityTestEnvironment(t)
+	f := newExistingCheckoutFixture(t, false)
+
+	const userHook = "#!/bin/sh\n# custom user prepare-commit-msg hook\nexit 0\n"
+	bareHooksDir := filepath.Join(f.cache.Lookup("ws-1", f.source), "hooks")
+	if err := os.MkdirAll(bareHooksDir, 0o755); err != nil {
+		t.Fatalf("create bare hooks dir: %v", err)
+	}
+	bareHookPath := filepath.Join(bareHooksDir, "prepare-commit-msg")
+	if err := os.WriteFile(bareHookPath, []byte(userHook), 0o755); err != nil {
+		t.Fatalf("seed user bare hook: %v", err)
+	}
+
+	if err := f.cache.WriteCoAuthoredByState("ws-1", false); err != nil {
+		t.Fatalf("WriteCoAuthoredByState(false): %v", err)
+	}
+
+	// Linked worktree Managed Bot checkout must leave the custom bare hook intact.
+	if _, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             t.TempDir(),
+		AgentName:           "Lambda",
+		TaskID:              firstTaskID,
+		CoAuthoredByEnabled: false,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	}); err != nil {
+		t.Fatalf("CreateWorktree linked bot: %v", err)
+	}
+	gotBare, err := os.ReadFile(bareHookPath)
+	if err != nil {
+		t.Fatalf("read bare user hook: %v", err)
+	}
+	if string(gotBare) != userHook {
+		t.Fatalf("Managed Bot checkout overwrote custom bare hook:\nwant: %q\ngot:  %q", userHook, string(gotBare))
+	}
+
+	// Isolated checkout reuse with a custom user hook must also preserve it.
+	isoWorkDir := t.TempDir()
+	iso, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             isoWorkDir,
+		AgentName:           "Lambda",
+		TaskID:              secondTaskID,
+		CoAuthoredByEnabled: false,
+		IsolatedGitMetadata: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorktree initial isolated: %v", err)
+	}
+	isoHookPath := filepath.Join(iso.Path, ".git", "hooks", "prepare-commit-msg")
+	if err := os.MkdirAll(filepath.Dir(isoHookPath), 0o755); err != nil {
+		t.Fatalf("create isolated hooks dir: %v", err)
+	}
+	if err := os.WriteFile(isoHookPath, []byte(userHook), 0o755); err != nil {
+		t.Fatalf("seed user isolated hook: %v", err)
+	}
+	if _, err := f.cache.CreateWorktree(WorktreeParams{
+		WorkspaceID:         "ws-1",
+		RepoURL:             f.source,
+		WorkDir:             isoWorkDir,
+		AgentName:           "Lambda",
+		TaskID:              secondTaskID,
+		CoAuthoredByEnabled: false,
+		IsolatedGitMetadata: true,
+		GitIdentity: &GitIdentityConfig{
+			AuthorName:      "Lambda (Multica)",
+			AuthorEmail:     "280593070+multica-team[bot]@users.noreply.github.com",
+			CommitterName:   "multica-team[bot]",
+			CommitterEmail:  "280593070+multica-team[bot]@users.noreply.github.com",
+			DisableSigning:  true,
+			CoAuthorTrailer: "Co-authored-by: Alice <42+alice@users.noreply.github.com>",
+		},
+	}); err != nil {
+		t.Fatalf("CreateWorktree reused isolated bot: %v", err)
+	}
+	gotIso, err := os.ReadFile(isoHookPath)
+	if err != nil {
+		t.Fatalf("read isolated user hook: %v", err)
+	}
+	if string(gotIso) != userHook {
+		t.Fatalf("Managed Bot isolated checkout overwrote custom user hook:\nwant: %q\ngot:  %q", userHook, string(gotIso))
+	}
+}

@@ -79,7 +79,10 @@ func TestPiCleanupDetachedTool(t *testing.T) {
 	}
 }
 
-func TestPiCleanupSuccessfulBackgroundServiceSurvives(t *testing.T) {
+// A successful run ends everything it started, including a service detached
+// into a session of its own (GH #8153): the run scope's marker proves it.
+// `multica env start` is the supported way to keep a service running.
+func TestPiCleanupSuccessfulRunStopsItsBackgroundService(t *testing.T) {
 	for _, provider := range []string{"pi", "omp"} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
@@ -101,16 +104,20 @@ func TestPiCleanupSuccessfulBackgroundServiceSurvives(t *testing.T) {
 				for range session.Messages {
 				}
 			}()
-			result := waitPiResult(t, session, 4*time.Second)
+			result := waitPiResult(t, session, 4*time.Second+runScopeTermGrace)
 			if result.Status != "completed" {
 				t.Fatalf("successful run = %s: %s", result.Status, result.Error)
 			}
-			before, _ := os.ReadFile(filepath.Join(dir, "receipt"))
-			time.Sleep(150 * time.Millisecond)
-			after, _ := os.ReadFile(filepath.Join(dir, "receipt"))
-			if len(after) <= len(before) {
-				t.Fatalf("successful background service stopped at Result: %d -> %d", len(before), len(after))
+			data, err := os.ReadFile(filepath.Join(dir, "pids.json"))
+			if err != nil {
+				t.Fatal(err)
 			}
+			var pids []int
+			if err := json.Unmarshal(data, &pids); err != nil || len(pids) != 2 {
+				t.Fatalf("pids.json = %s (%v), want the runtime and its service", data, err)
+			}
+			// The stop runs before Result is sent.
+			waitRunScopeProcessesGone(t, pids[1:], 0)
 		})
 	}
 }

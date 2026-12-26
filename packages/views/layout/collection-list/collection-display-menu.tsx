@@ -64,9 +64,9 @@ export function CollectionDisplayMenu<T>({
     <Popover>
       <PopoverTrigger render={<CollectionDisplayButton icon={triggerIcon} />} />
       <PopoverContent align="end" className="w-64 p-0">
-        {extra ? <div className="border-b px-3 py-2.5 last:border-b-0">{extra}</div> : null}
+        {extra ? <div className="border-b p-3 last:border-b-0">{extra}</div> : null}
         {grouping ? (
-          <div className="border-b px-3 py-2.5 last:border-b-0">
+          <div className="border-b p-3 last:border-b-0">
             <span className="text-caption font-medium text-muted-foreground">
               {t(($) => $.collection.group_by)}
             </span>
@@ -99,7 +99,7 @@ export function CollectionDisplayMenu<T>({
           </div>
         ) : null}
         {sort && sortOptions.length > 0 ? (
-          <div className="border-b px-3 py-2.5 last:border-b-0">
+          <div className="border-b p-3 last:border-b-0">
             <span className="text-caption font-medium text-muted-foreground">
               {t(($) => $.collection.sort_by)}
             </span>
@@ -156,7 +156,7 @@ export function CollectionDisplayMenu<T>({
           </div>
         ) : null}
         {toggles.length > 0 ? (
-          <div className="px-3 py-2.5">
+          <div className="p-3">
             <span className="text-caption font-medium text-muted-foreground">
               {t(($) => $.collection.section_columns)}
             </span>

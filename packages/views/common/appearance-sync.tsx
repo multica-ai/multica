@@ -12,6 +12,7 @@ import {
   appearanceStylesheet,
   appearanceThemeAttributes,
   appearanceThemeCss,
+  migrateLegacyBuiltInTheme,
   selectAppearance,
   themeFromFolderFiles,
   useAppearanceStore,
@@ -196,6 +197,7 @@ export function AppearanceSync() {
   const syncBackdropLayer = useBackdrop();
 
   useLayoutEffect(() => {
+    migrateLegacyBuiltInTheme(prefs.theme);
     const root = document.documentElement;
     const theme = activeTheme(prefs, safeMode);
 

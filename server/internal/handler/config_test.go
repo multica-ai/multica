@@ -701,6 +701,37 @@ func TestGetConfigDeclaresIssueCreatePropertiesSupport(t *testing.T) {
 	}
 }
 
+func TestGetConfigDeclaresIssueAutoTitleSupportAndLLMState(t *testing.T) {
+	// Default test handler has LLM disabled: supported=true, llm_enabled omitted/false.
+	w := httptest.NewRecorder()
+	testHandler.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GetConfig: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if raw["issue_auto_title_supported"] != true {
+		t.Fatalf("issue_auto_title_supported = %v, want true", raw["issue_auto_title_supported"])
+	}
+	if _, present := raw["issue_auto_title_llm_enabled"]; present {
+		t.Fatalf("expected issue_auto_title_llm_enabled omitted when LLM is disabled, got %v", raw["issue_auto_title_llm_enabled"])
+	}
+
+	srv := stubLLMCompletion(t, http.StatusOK, `{"title":"ok"}`)
+	withStubLLM(t, srv)
+	w2 := httptest.NewRecorder()
+	testHandler.GetConfig(w2, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+	var raw2 map[string]any
+	if err := json.Unmarshal(w2.Body.Bytes(), &raw2); err != nil {
+		t.Fatalf("decode config with LLM: %v", err)
+	}
+	if raw2["issue_auto_title_llm_enabled"] != true {
+		t.Fatalf("issue_auto_title_llm_enabled = %v, want true when LLM is enabled", raw2["issue_auto_title_llm_enabled"])
+	}
+}
+
 func TestGetConfigDeclaresIssueBatchOpsSupport(t *testing.T) {
 	w := httptest.NewRecorder()
 	testHandler.GetConfig(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))

@@ -56,15 +56,20 @@ WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
 -- name: CreateAutopilot :one
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
+    target_chat_session_id, quiet_hours,
     created_by_type, created_by_id
-) VALUES (
+)
+SELECT
     $1, $2, sqlc.narg('description'), $3, $4,
     $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'),
+    sqlc.narg('target_chat_session_id'), sqlc.narg('quiet_hours')::jsonb,
     $7, $8
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: UpdateAutopilot :one
 UPDATE autopilot SET
@@ -80,6 +85,11 @@ UPDATE autopilot SET
     execution_mode = COALESCE(sqlc.narg('execution_mode'), execution_mode),
     issue_title_template = sqlc.narg('issue_title_template'),
     project_id = sqlc.narg('project_id'),
+    target_chat_session_id = sqlc.narg('target_chat_session_id'),
+    quiet_hours = CASE
+      WHEN @quiet_hours_set::boolean THEN sqlc.narg('quiet_hours')::jsonb
+      ELSE quiet_hours
+    END,
     updated_at = now()
 WHERE id = $1
 RETURNING *;
@@ -213,19 +223,25 @@ JOIN autopilot a ON a.id = t.autopilot_id
 WHERE t.id = $1 AND t.autopilot_id = $2 AND a.workspace_id = $3;
 
 -- name: CreateAutopilotTrigger :one
+-- Takes FOR KEY SHARE on the autopilot, the lock the dropped autopilot_id
+-- foreign key took, so the write is fenced against workspace teardown (see
+-- LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
+-- writes no row (pgx.ErrNoRows).
 INSERT INTO autopilot_trigger (
     autopilot_id, kind, enabled, cron_expression, timezone,
     next_run_at, webhook_token, label, provider, event_filters,
     published_by_type, published_by_id,
     created_by_type, created_by_id
-) VALUES (
+)
+SELECT
     $1, $2, $3, sqlc.narg('cron_expression'), sqlc.narg('timezone'),
     sqlc.narg('next_run_at'), sqlc.narg('webhook_token'), sqlc.narg('label'),
     COALESCE(sqlc.narg('provider')::text, 'generic'),
     sqlc.narg('event_filters'),
     sqlc.narg('published_by_type'), sqlc.narg('published_by_id'),
     sqlc.narg('created_by_type'), sqlc.narg('created_by_id')
-) RETURNING *;
+WHERE EXISTS (SELECT 1 FROM autopilot WHERE autopilot.id = $1 FOR KEY SHARE)
+RETURNING *;
 
 -- name: SetAutopilotTriggerPublisher :exec
 -- Re-stamp a single trigger's responsible publisher after a substantive edit of
@@ -247,9 +263,20 @@ WHERE id = $1;
 -- Such a change governs every trigger's future runs, so responsibility transfers to
 -- the editing member for all of them; a per-trigger edit uses the single-trigger
 -- variant so it never reassigns another trigger (MUL-4302).
-UPDATE autopilot_trigger
+--
+-- Rows are locked in id order, as in RefreshTriggersNextRun: the two can cover
+-- the same triggers at once, and opposite orders deadlock.
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE autopilot_id = $1
+    ORDER BY id
+    FOR NO KEY UPDATE
+)
+UPDATE autopilot_trigger t
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
-WHERE autopilot_id = $1;
+FROM locked
+WHERE t.autopilot_id = $1
+  AND t.id = locked.id;
 
 -- name: LockAutopilotTriggerForUpdate :one
 SELECT * FROM autopilot_trigger
@@ -261,6 +288,25 @@ UPDATE autopilot_trigger SET
     enabled = COALESCE(sqlc.narg('enabled')::boolean, enabled),
     cron_expression = COALESCE(sqlc.narg('cron_expression'), cron_expression),
     timezone = COALESCE(sqlc.narg('timezone'), timezone),
+    -- Only schedule edits invalidate history. Renames, publisher changes
+    -- and the scheduler's own next_run_at writes must allow normal catch-up.
+    -- A timezone change counts only while the column is the effective zone:
+    -- a TZ=/CRON_TZ= cron prefix overrides it, except TZ=Local, which defers
+    -- to the column (robfig's Parser.Parse and service.parseCronSchedule).
+    -- The cron is unchanged whenever this branch decides, so the stored
+    -- value is the one that applies.
+    schedule_changed_at = CASE
+      WHEN kind = 'schedule' AND (
+        cron_expression IS DISTINCT FROM COALESCE(sqlc.narg('cron_expression'), cron_expression)
+        OR (
+          (COALESCE(cron_expression, '') !~ '^(CRON_)?TZ='
+            OR COALESCE(cron_expression, '') ~ '^(CRON_)?TZ=Local ')
+          AND COALESCE(NULLIF(timezone, ''), 'UTC') IS DISTINCT FROM
+              COALESCE(NULLIF(COALESCE(sqlc.narg('timezone'), timezone), ''), 'UTC')
+        )
+      ) THEN clock_timestamp()
+      ELSE schedule_changed_at
+    END,
     next_run_at = sqlc.narg('next_run_at'),
     label = COALESCE(sqlc.narg('label'), label),
     event_filters = COALESCE(sqlc.narg('event_filters'), event_filters),
@@ -269,7 +315,21 @@ WHERE id = $1
 RETURNING *;
 
 -- name: DeleteAutopilotTrigger :exec
+-- No foreign key points at autopilot_trigger any more (migration 906): run
+-- DetachAutopilotRunsFromTrigger and DeleteWebhookDeliveriesForTrigger after
+-- this, in the same transaction. Deleting the trigger first is what makes that
+-- cleanup complete; see CreateAutopilotRun.
 DELETE FROM autopilot_trigger WHERE id = $1;
+
+-- name: DetachAutopilotRunsFromTrigger :exec
+-- Replaces the ON DELETE SET NULL of the dropped autopilot_run.trigger_id
+-- foreign key: runs outlive their trigger as history. autopilot_id adds nothing
+-- to the filter (a trigger belongs to one autopilot) but lets the statement use
+-- the indexes that lead with it: no index covers trigger_id alone.
+UPDATE autopilot_run
+SET trigger_id = NULL
+WHERE autopilot_id = $1
+  AND trigger_id = $2;
 
 -- name: AdvanceTriggerNextRun :exec
 UPDATE autopilot_trigger
@@ -277,6 +337,59 @@ SET next_run_at = sqlc.narg('next_run_at'),
     last_fired_at = now(),
     updated_at = now()
 WHERE id = $1;
+
+-- name: SetTriggerNextRunOnly :exec
+-- Refreshes the display-only next_run_at after a quiet-hours config change
+-- or mid-tick quiet skip without touching last_fired_at.
+UPDATE autopilot_trigger
+SET next_run_at = sqlc.narg('next_run_at'),
+    updated_at = now()
+WHERE id = $1;
+
+-- name: RefreshTriggersNextRun :exec
+-- Batch form of SetTriggerNextRunOnly: next_run_ats[i] belongs to
+-- trigger_ids[i]. A row that already holds its value is not written again.
+-- Rows are locked in id order, so statements covering the same triggers cannot
+-- deadlock; a transaction that runs several batches must pass ascending ids.
+-- The UPDATE repeats the id filter because, with the join alone, the planner can
+-- read the whole table to find the locked rows.
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE id = ANY(@trigger_ids::uuid[])
+    ORDER BY id
+    FOR NO KEY UPDATE
+), refreshed AS (
+    SELECT unnest(@trigger_ids::uuid[]) AS id,
+           unnest(@next_run_ats::timestamptz[]) AS next_run_at
+)
+UPDATE autopilot_trigger t
+SET next_run_at = refreshed.next_run_at,
+    updated_at = now()
+FROM locked
+JOIN refreshed ON refreshed.id = locked.id
+WHERE t.id = ANY(@trigger_ids::uuid[])
+  AND t.id = locked.id
+  AND t.next_run_at IS DISTINCT FROM refreshed.next_run_at;
+
+-- name: ListAutopilotIDsInheritingWorkspaceQuietHours :many
+-- The autopilots a change of the workspace's default quiet hours applies to.
+-- Their triggers are read separately, by autopilot id: autopilot_trigger has no
+-- workspace_id, and a generic plan for the join reads every workspace's rows.
+SELECT id FROM autopilot
+WHERE workspace_id = $1
+  AND status != 'archived'
+  AND quiet_hours IS NULL;
+
+-- name: ListScheduleTriggersForAutopilots :many
+-- Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
+-- idx_autopilot_trigger_autopilot supports ANY($1). In id order, the order
+-- RefreshTriggersNextRun needs across batches.
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
+  AND kind = 'schedule'
+  AND cron_expression <> ''
+ORDER BY id;
 
 -- name: GetWebhookTriggerByToken :one
 -- Look up a webhook trigger by its public bearer token. Joined to autopilot
@@ -344,16 +457,42 @@ RETURNING *;
 -- idempotency_key is set only for a run that is not metered against the
 -- autopilot run quota; uq_autopilot_run_idempotency_key makes a retried
 -- request reuse its run.
+--
+-- trigger_id has no foreign key (migration 906), so a run that names a trigger
+-- takes the FOR KEY SHARE lock on the trigger row that the key used to take.
+-- DeleteAutopilotTrigger deletes the trigger before detaching its runs: a run
+-- that took the lock first is committed before that cleanup reads, and one
+-- that waits finds the trigger gone and writes no row (pgx.ErrNoRows), as the
+-- key's 23503 used to refuse it. The trigger must also belong to the run's
+-- autopilot, which that cleanup's autopilot_id filter relies on.
+--
+-- The run also takes FOR KEY SHARE on the autopilot, the lock the dropped
+-- autopilot_id foreign key took, so the write is fenced against workspace
+-- teardown (see LockWorkspaceAutopilotsForDelete). The trigger check
+-- sits inside the autopilot's so the trigger is locked first: teardown deletes
+-- the triggers before it locks the autopilots.
 INSERT INTO autopilot_run (
     autopilot_id, trigger_id, source, status, trigger_payload, squad_id, planned_at,
     webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key, id
-) VALUES (
+)
+SELECT
     $1, sqlc.narg('trigger_id'), $2, $3, sqlc.narg('trigger_payload'),
     sqlc.narg('squad_id'), sqlc.narg('planned_at'),
     sqlc.narg('webhook_delivery_id'), sqlc.narg('quota_reservation_id'),
     sqlc.narg('reason_code'), sqlc.narg('idempotency_key'),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
-) RETURNING *;
+WHERE EXISTS (
+    SELECT 1 FROM autopilot
+    WHERE autopilot.id = $1
+      AND (sqlc.narg('trigger_id')::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM autopilot_trigger
+          WHERE autopilot_trigger.id = sqlc.narg('trigger_id')
+            AND autopilot_trigger.autopilot_id = $1
+          FOR KEY SHARE
+      ))
+    FOR KEY SHARE
+)
+RETURNING *;
 
 -- name: GetAutopilotRunByIdempotencyKey :one
 SELECT * FROM autopilot_run
@@ -486,7 +625,11 @@ WHERE a.workspace_id = sqlc.arg('workspace_id')
   AND ar.id = ANY(sqlc.arg('run_ids')::uuid[]);
 
 -- name: ListAutopilotRuns :many
-SELECT * FROM autopilot_run
+-- The list shows the result but never the webhook body (up to 256 KiB
+-- per run). GetAutopilotRun fetches trigger_payload for the detail view.
+SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id,
+       triggered_at, completed_at, failure_reason, reason_code, result, created_at
+FROM autopilot_run
 WHERE autopilot_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3;
@@ -506,14 +649,29 @@ RETURNING *;
 -- sync can tell the run's own dispatch apart from mention/comment tasks on
 -- the same issue. Status stays issue_created; only an unlinked active run is
 -- written. (MUL-8200)
+--
+-- task_id has no foreign key to lean on (MUL-11575): this and
+-- UpdateAutopilotRunRunning take the FOR KEY SHARE lock on the task that the
+-- key used to take, and write nothing once the task is gone. A task delete
+-- holds the task FOR UPDATE and then clears the column
+-- (DetachTaskBatchReferences).
 UPDATE autopilot_run
 SET task_id = $2
-WHERE id = $1 AND status = 'issue_created' AND task_id IS NULL;
+WHERE autopilot_run.id = $1 AND autopilot_run.status = 'issue_created' AND autopilot_run.task_id IS NULL
+  AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE);
 
 -- name: UpdateAutopilotRunRunning :one
+-- Links the created task and marks the run running, without reopening a run
+-- that already reached a terminal state (e.g. a concurrent cancellation
+-- committed and settled the run between CreateAutopilotTask and this call).
 UPDATE autopilot_run
-SET status = 'running', task_id = $2
-WHERE id = $1
+SET status = CASE
+        WHEN status IN ('completed', 'failed', 'skipped') THEN status
+        ELSE 'running'
+    END,
+    task_id = COALESCE(task_id, $2)
+WHERE autopilot_run.id = $1
+  AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE)
 RETURNING *;
 
 -- name: UpdateAutopilotRunSkipped :one
@@ -540,6 +698,10 @@ RETURNING *;
 -- The CTE sequence is: update the run, lock a still-reserved slot, finalize
 -- that slot exactly once, then move one unit from reserved_count to either
 -- used_count (consume) or nowhere (release). used_count never decreases.
+-- free_request_key is only for the dispatch that is ending its own run: it lets
+-- the same request be tried again, provided the run has created nothing. That is
+-- decided here, once: later the links prove nothing, because deleting the issue
+-- clears them and removes its tasks.
 WITH updated_run AS (
     UPDATE autopilot_run AS ar
     SET status = @terminal_status::text,
@@ -555,6 +717,17 @@ WITH updated_run AS (
         reason_code = CASE
             WHEN @terminal_status::text IN ('failed', 'skipped') THEN sqlc.narg('reason_code')::text
             ELSE ar.reason_code
+        END,
+        idempotency_key = CASE
+            WHEN @free_request_key::boolean
+                AND ar.status NOT IN ('completed', 'failed', 'skipped')
+                AND ar.issue_id IS NULL
+                AND ar.task_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_task_queue task WHERE task.autopilot_run_id = ar.id
+                )
+            THEN NULL
+            ELSE ar.idempotency_key
         END
     WHERE ar.id = @run_id
     RETURNING ar.*
@@ -615,9 +788,10 @@ SELECT * FROM updated_run;
 -- Filters out webhook / api triggers, disabled triggers, paused/archived
 -- autopilots, and any trigger missing its cron expression. ORDER BY id
 -- keeps the per-tick scope list stable across replicas.
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
+JOIN workspace w ON w.id = a.workspace_id
 WHERE t.kind = 'schedule'
   AND t.enabled = TRUE
   AND a.status = 'active'
@@ -635,10 +809,10 @@ ORDER BY t.id;
 -- false once they are gone, so this statement writes no row instead of stranding
 -- a task in a workspace that has just been deleted (MUL-5999).
 -- run_only autopilot dispatch. Attribution depends on the trigger:
---   * schedule / webhook / api: no human authorized the run, so originator_user_id
---     stays NULL and accountable_user_id is the rule_owner (the publisher of the
---     autopilot's active rule version), with rule_version_id recording the snapshot
---     (MUL-4302 §3.4) — the accountable-diverges-from-originator case.
+--   * schedule / webhook / api: resolves the firing trigger's created_by
+--     principal (originator_source='trigger_owner', MUL-6951), degrading to the
+--     rule_owner (audit-only, NULL originator) or unattributed/owner_fallback
+--     when no trigger principal resolves (MUL-4302 §3.4-3.5).
 --   * manual: a member clicked "run now", a direct human action, so originator and
 --     accountable are BOTH that member (originator_source='direct_human'); no rule
 --     version is involved (MUL-4302 §4).
@@ -655,6 +829,7 @@ WITH enqueue_agent AS MATERIALIZED (
 INSERT INTO agent_task_queue (
     agent_id, runtime_id, issue_id, status, priority, autopilot_run_id, trigger_summary,
     originator_user_id, accountable_user_id, rule_version_id,
+    runtime_mcp_overlay, runtime_connected_apps,
     originator_source, trigger_evidence_kind, trigger_evidence_ref_id,
     id
 )
@@ -663,6 +838,8 @@ SELECT
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
     sqlc.narg(rule_version_id),
+    sqlc.narg(runtime_mcp_overlay),
+    sqlc.narg(runtime_connected_apps),
     sqlc.narg(originator_source),
     sqlc.narg(trigger_evidence_kind),
     sqlc.narg(trigger_evidence_ref_id),
@@ -677,6 +854,30 @@ SELECT * FROM agent_task_queue
 WHERE autopilot_run_id = $1
 ORDER BY created_at
 LIMIT 1;
+
+-- name: GetLatestAutopilotTaskByRun :one
+-- Returns the newest task linked to an autopilot run via autopilot_run_id,
+-- backed by idx_agent_task_queue_autopilot_run_created_at.
+SELECT * FROM agent_task_queue
+WHERE autopilot_run_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: ListAutopilotInboxTitlesByTaskIDs :many
+-- Resolves autopilot titles for task-backed app notifications at inbox read
+-- time so private-project visibility is always checked against the reader's
+-- current membership (revocation immediately hides the autopilot title while
+-- keeping the stored agent-name notification actionable). Non-autopilot tasks
+-- (e.g. private doc comments) never join here.
+SELECT t.id AS task_id,
+       t.trigger_summary,
+       a.title AS autopilot_title,
+       a.project_id
+FROM agent_task_queue t
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id
+WHERE a.workspace_id = $1
+  AND t.id = ANY(sqlc.arg('task_ids')::uuid[]);
 
 -- =====================
 -- Run lookup by linked entities
@@ -698,7 +899,7 @@ LIMIT 1;
 
 -- name: FailAutopilotRunsByIssue :many
 -- Fails active autopilot runs linked to a given issue.
--- Must be called BEFORE issue deletion (ON DELETE SET NULL clears issue_id).
+-- Must be called BEFORE issue deletion (DeleteIssueDependents clears issue_id).
 -- Only still-reserved run_only slots are released. A create_issue slot was
 -- consumed when the issue was created and remains counted after deletion.
 WITH updated_runs AS (
@@ -740,6 +941,228 @@ WITH updated_runs AS (
     RETURNING p.workspace_id
 )
 SELECT * FROM updated_runs;
+
+-- name: SettleAutopilotRunsByTasks :one
+-- Atomically settles non-terminal task-backed autopilot_run rows (run_only and
+-- chat_turn) for a batch of terminal tasks and finalizes their still-reserved
+-- quota slots in one statement. Called from SettleTerminalTaskState inside the
+-- same transaction as the task status flip so bulk cancellations, agent
+-- archiving, runtime revocations, and mid-request client disconnects cannot
+-- strand runs in 'running' with unreleased quota reservations.
+--
+-- Completed tasks mark the run 'completed' (carrying task.result) and consume
+-- the reservation; failed/cancelled tasks mark the run 'failed' (matching
+-- taskFailureReasonForAutopilotRun) and release the reservation.
+--
+-- Canonical lock order across all callers:
+--   agent_task_queue (already locked by caller)
+--   -> autopilot_run (ORDER BY id)
+--   -> autopilot_quota_reservation (ORDER BY id)
+--   -> autopilot_quota_period (ORDER BY workspace_id, period_start, period_end)
+WITH task_outcomes AS MATERIALIZED (
+    SELECT DISTINCT ON (t.autopilot_run_id)
+        t.autopilot_run_id AS run_id,
+        t.id AS task_id,
+        t.status AS task_status,
+        t.result AS task_result,
+        CASE
+            WHEN t.error IS NOT NULL AND btrim(t.error, E' \t\r\n') <> '' THEN t.error
+            WHEN t.failure_reason IS NOT NULL AND btrim(t.failure_reason, E' \t\r\n') <> '' THEN t.failure_reason
+            ELSE 'task failed'
+        END AS failure_reason
+    FROM agent_task_queue t
+    WHERE t.id = ANY(@task_ids::uuid[])
+      AND t.autopilot_run_id IS NOT NULL
+      AND t.status IN ('completed', 'failed', 'cancelled')
+    ORDER BY t.autopilot_run_id, t.created_at DESC, t.id DESC
+), locked_runs AS MATERIALIZED (
+    SELECT ar.id,
+           o.task_id,
+           o.task_status,
+           o.task_result,
+           o.failure_reason
+    FROM autopilot_run ar
+    JOIN task_outcomes o ON o.run_id = ar.id
+    WHERE ar.issue_id IS NULL
+      AND ar.status NOT IN ('completed', 'failed', 'skipped')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM agent_task_queue active
+          WHERE active.autopilot_run_id = ar.id
+            AND active.status NOT IN ('completed', 'failed', 'cancelled')
+      )
+    ORDER BY ar.id
+    FOR UPDATE OF ar
+), updated_runs AS (
+    UPDATE autopilot_run AS ar
+    SET status = CASE WHEN lr.task_status = 'completed' THEN 'completed' ELSE 'failed' END,
+        completed_at = now(),
+        task_id = COALESCE(ar.task_id, lr.task_id),
+        result = CASE WHEN lr.task_status = 'completed' THEN lr.task_result ELSE ar.result END,
+        failure_reason = CASE WHEN lr.task_status = 'completed' THEN ar.failure_reason ELSE lr.failure_reason END
+    FROM locked_runs lr
+    WHERE ar.id = lr.id
+    RETURNING ar.id, ar.quota_reservation_id, (lr.task_status = 'completed') AS consume
+), locked_reservations AS MATERIALIZED (
+    SELECT qr.id,
+           qr.workspace_id,
+           qr.period_start,
+           qr.period_end,
+           ur.consume
+    FROM autopilot_quota_reservation qr
+    JOIN updated_runs ur ON ur.quota_reservation_id = qr.id
+    WHERE qr.state = 'reserved'
+    ORDER BY qr.id
+    FOR UPDATE OF qr
+), finalized_reservations AS (
+    UPDATE autopilot_quota_reservation AS qr
+    SET state = CASE WHEN locked.consume THEN 'consumed' ELSE 'released' END,
+        finalized_at = now()
+    FROM locked_reservations AS locked
+    WHERE qr.id = locked.id
+      AND EXISTS (
+          SELECT 1 FROM autopilot_quota_period p
+          WHERE p.workspace_id = locked.workspace_id
+            AND p.period_start = locked.period_start
+            AND p.period_end = locked.period_end
+      )
+    RETURNING locked.workspace_id, locked.period_start, locked.period_end, locked.consume
+), deltas_by_period AS MATERIALIZED (
+    SELECT workspace_id,
+           period_start,
+           period_end,
+           count(*)::bigint AS reserved_delta,
+           count(*) FILTER (WHERE consume)::bigint AS used_delta
+    FROM finalized_reservations
+    GROUP BY workspace_id, period_start, period_end
+), locked_periods AS MATERIALIZED (
+    SELECT p.workspace_id,
+           p.period_start,
+           p.period_end,
+           d.reserved_delta,
+           d.used_delta
+    FROM autopilot_quota_period p
+    JOIN deltas_by_period d
+      ON p.workspace_id = d.workspace_id
+     AND p.period_start = d.period_start
+     AND p.period_end = d.period_end
+    ORDER BY p.workspace_id, p.period_start, p.period_end
+    FOR UPDATE OF p
+), settled_periods AS (
+    UPDATE autopilot_quota_period AS p
+    SET reserved_count = reserved_count - lp.reserved_delta,
+        used_count = used_count + lp.used_delta,
+        updated_at = now()
+    FROM locked_periods lp
+    WHERE p.workspace_id = lp.workspace_id
+      AND p.period_start = lp.period_start
+      AND p.period_end = lp.period_end
+    RETURNING p.workspace_id
+)
+SELECT count(*)::bigint FROM updated_runs;
+
+-- name: SettleAutopilotRunFromTask :one
+-- Atomically settles one non-terminal task-backed autopilot_run from a
+-- terminal task (linked via autopilot_run_id or autopilot_run.task_id) and
+-- finalizes its still-reserved quota slot. CAS-guarded on non-terminal
+-- autopilot_run.status and absence of any active task for the run so
+-- concurrent reconciler replicas settle each run at most once.
+--
+-- The reconciler calls this outside a transaction, so nothing else holds the
+-- task while its id is copied into autopilot_run.task_id. FOR KEY SHARE takes
+-- the lock that column's dropped foreign key took (MUL-11577): the statement
+-- waits for a concurrent delete of the task and then settles nothing
+-- (pgx.ErrNoRows). It locks the task before the run, as
+-- SettleAutopilotRunsByTasks does.
+WITH task_outcome AS MATERIALIZED (
+    SELECT t.id AS task_id,
+           t.status AS task_status,
+           t.result AS task_result,
+           CASE
+               WHEN t.error IS NOT NULL AND btrim(t.error, E' \t\r\n') <> '' THEN t.error
+               WHEN t.failure_reason IS NOT NULL AND btrim(t.failure_reason, E' \t\r\n') <> '' THEN t.failure_reason
+               ELSE 'task failed'
+           END AS failure_reason
+    FROM agent_task_queue t
+    WHERE t.id = @task_id
+      AND t.status IN ('completed', 'failed', 'cancelled')
+    FOR KEY SHARE
+), locked_run AS MATERIALIZED (
+    SELECT ar.id,
+           o.task_id,
+           o.task_status,
+           o.task_result,
+           o.failure_reason
+    FROM autopilot_run ar
+    CROSS JOIN task_outcome o
+    WHERE ar.id = @run_id
+      AND ar.issue_id IS NULL
+      AND ar.status NOT IN ('completed', 'failed', 'skipped')
+      AND (
+          ar.task_id = o.task_id
+          OR EXISTS (
+              SELECT 1
+              FROM agent_task_queue linked
+              WHERE linked.id = o.task_id
+                AND linked.autopilot_run_id = ar.id
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM agent_task_queue active
+          WHERE active.autopilot_run_id = ar.id
+            AND active.status NOT IN ('completed', 'failed', 'cancelled')
+      )
+    FOR UPDATE OF ar
+), updated_run AS (
+    UPDATE autopilot_run AS ar
+    SET status = CASE WHEN lr.task_status = 'completed' THEN 'completed' ELSE 'failed' END,
+        completed_at = now(),
+        task_id = COALESCE(ar.task_id, lr.task_id),
+        result = CASE WHEN lr.task_status = 'completed' THEN lr.task_result ELSE ar.result END,
+        failure_reason = CASE WHEN lr.task_status = 'completed' THEN ar.failure_reason ELSE lr.failure_reason END
+    FROM locked_run lr
+    WHERE ar.id = lr.id
+    RETURNING ar.*, (lr.task_status = 'completed') AS consume
+), locked_reservation AS MATERIALIZED (
+    SELECT qr.id,
+           qr.workspace_id,
+           qr.period_start,
+           qr.period_end,
+           ur.consume
+    FROM autopilot_quota_reservation qr
+    JOIN updated_run ur ON ur.quota_reservation_id = qr.id
+    WHERE qr.state = 'reserved'
+    FOR UPDATE OF qr
+), finalized_reservation AS (
+    UPDATE autopilot_quota_reservation AS qr
+    SET state = CASE WHEN locked.consume THEN 'consumed' ELSE 'released' END,
+        finalized_at = now()
+    FROM locked_reservation AS locked
+    WHERE qr.id = locked.id
+      AND EXISTS (
+          SELECT 1 FROM autopilot_quota_period p
+          WHERE p.workspace_id = locked.workspace_id
+            AND p.period_start = locked.period_start
+            AND p.period_end = locked.period_end
+      )
+    RETURNING locked.workspace_id, locked.period_start, locked.period_end, locked.consume
+), settled_period AS (
+    UPDATE autopilot_quota_period AS p
+    SET reserved_count = reserved_count - 1,
+        used_count = used_count + CASE WHEN finalized.consume THEN 1 ELSE 0 END,
+        updated_at = now()
+    FROM finalized_reservation AS finalized
+    WHERE p.workspace_id = finalized.workspace_id
+      AND p.period_start = finalized.period_start
+      AND p.period_end = finalized.period_end
+    RETURNING p.workspace_id
+)
+SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id,
+       triggered_at, completed_at, failure_reason, trigger_payload,
+       result, created_at, squad_id, planned_at, webhook_delivery_id,
+       quota_reservation_id, reason_code, idempotency_key
+FROM updated_run;
 
 -- =====================
 -- Failure-rate auto-pause
@@ -804,6 +1227,16 @@ JOIN member AS m
 WHERE s.autopilot_id = $1
   AND s.user_type = 'member'
 ORDER BY s.created_at ASC, s.user_id ASC;
+
+-- name: ListEnabledAutopilotSchedules :many
+-- The schedules behind a page of list rows, so a row can say how often it runs.
+-- Pausing a routine leaves its triggers enabled, so a paused one keeps them.
+-- idx_autopilot_trigger_autopilot supports ANY($1).
+SELECT autopilot_id, cron_expression::text AS cron_expression, COALESCE(timezone, 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY(@autopilot_ids::uuid[])
+  AND kind = 'schedule' AND enabled AND cron_expression IS NOT NULL
+ORDER BY autopilot_id, next_run_at ASC NULLS LAST, created_at ASC, id ASC;
 
 -- name: ListAutopilotSubscribersForAutopilots :many
 -- Batch form of ListAutopilotSubscribers for the list endpoint, which must not

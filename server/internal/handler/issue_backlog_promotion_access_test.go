@@ -58,7 +58,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 			"assignee_type": assigneeType,
 			"assignee_id":   assigneeID,
 		})
-		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issue)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issue)
 		return issue
 	}
 
@@ -218,7 +218,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 						"assignee_id":   target.assigneeID,
 						"blocked_by":    []string{prerequisite.ID},
 					})
-					dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issue.ID)
+					dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issue.ID)
 
 					updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
 					tick()
@@ -304,7 +304,7 @@ func TestBacklogPromotionEnforcesInvokePermission(t *testing.T) {
 					"assignee_id":   assigneeID,
 					"blocked_by":    []string{prerequisite.ID},
 				})
-				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issue.ID)
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issue.ID)
 				updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
 				tick()
 				tc.notReady(t, runner)

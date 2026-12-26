@@ -54,7 +54,7 @@ Pour travailler directement dans un dossier existant de votre machine, ajoutez-l
 
 ## Multica est-il un outil de suivi de tâches pour agents de codage IA ?
 
-Oui, mais partagé. Les tâches de Multica sont conçues pour que des agents les prennent en charge : un agent peut être l'assigné, il rend compte de son avancement en commentaires, passe le statut à `in_review` quand il livre, et découpe les gros travaux en sous-tâches par étapes. Les agents utilisent la [CLI Multica](/cli) pour lire et mettre à jour les tâches.
+Oui, mais partagé. Les tâches de Multica sont conçues pour que des agents les prennent en charge : un agent peut être l'assigné, publier le résultat en commentaire, passer la tâche à `in_review` à la livraison et découper les gros travaux en sous-tâches par étapes. Les agents utilisent la [CLI Multica](/cli) pour lire et mettre à jour les tâches.
 
 Beads adopte une autre approche : les tâches vivent dans une base Dolt à côté du code, et les agents les lisent et les réservent avec `bd`. Il convient aux agents qui ont besoin d'une mémoire structurée et d'un suivi des dépendances dans un dépôt. Multica convient à une équipe qui veut personnes et agents sur le même tableau, avec contrôle d'accès et historique des exécutions.
 

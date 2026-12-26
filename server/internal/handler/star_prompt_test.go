@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func callStarPrompt(t *testing.T, userID, action string) *httptest.ResponseRecorder {
@@ -203,7 +205,7 @@ func TestListIssuesCountsAgentDoneCategoryIncludingCustomStatuses(t *testing.T) 
 		t.Fatalf("create custom status: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE assignee_id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`assignee_id = $1`), agentID)
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_status WHERE workspace_id = $1 AND key = $2`, testWorkspaceID, customKey)
 	})
 

@@ -37,13 +37,25 @@
 // reflected here.
 //
 //   - Chat auto-titling — server/internal/handler/chat_title.go. Sends the
-//     first user message of a new chat session, verbatim and uncapped.
+//     first user message of a new chat session, cut to its first 1000 and
+//     last 1000 runes when longer than 2000.
 //     Attachments are never included.
 //   - Chat follow-up questions, a.k.a. quick actions —
 //     server/internal/service/chat_quick_actions_generate.go.
 //     Sends the tail of the conversation: up to 6 messages, the reply being
 //     answered capped at 3000 runes (2000 head + 1000 tail) and each older
 //     message at 800.
+//   - Issue auto-titling — server/internal/handler/issue_title.go. Sends the
+//     user's issue description (cut to its first 1000 and last 1000 runes when
+//     longer than 2000) plus an optional read-only source-context excerpt (up
+//     to 800 runes) when creating a sub-issue from a comment with an empty
+//     title. Attachment/signed URLs are stripped before sending.
+//   - Project chat rolling summary —
+//     server/internal/service/chat_rolling_summary.go. Incrementally folds
+//     settled conversation messages (each capped at 1500 runes, up to 80 per
+//     pass) plus the prior rolling summary into a compact summary (capped at
+//     3500 runes) used across session rollovers and manual context compaction.
+//     Attachments are never included.
 //
 // Request shape beyond the prompts is deployment-controlled and lives in
 // Config: MaxRetries (transport budget) and DisableThinking, which appends
@@ -401,6 +413,9 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 	if len(completion.Choices) == 0 {
 		return "", errors.New("llm: upstream returned no choices")
 	}
+	if completion.Choices[0].FinishReason == "length" {
+		return "", errors.New("llm: upstream reached the token limit before completing the text")
+	}
 	return completion.Choices[0].Message.Content, nil
 }
 
@@ -418,10 +433,11 @@ func (c *Client) GenerateText(ctx context.Context, model, systemPrompt, userProm
 // the GPT-5.6 family it disables reasoning and leaves sampling controls at the
 // model default. That keeps maxCompletionTokens available to the visible JSON
 // instead of spending it on reasoning, and avoids sampling parameters that
-// those models may reject. Other models keep the caller's temperature so a
-// configurable deployment does not change behavior. temperature and
-// maxCompletionTokens apply only when positive; zero leaves the corresponding
-// upstream default in place. Model empty -> the configured default.
+// those models may reject. Other models keep the caller's temperature unless
+// the upstream explicitly requires the default or rejects the parameter. Both
+// sampling temperature and maxCompletionTokens apply only when positive.
+// Zero leaves the corresponding upstream default in place.
+// Model empty -> the configured default.
 func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userPrompt string, temperature float64, maxCompletionTokens int64) (string, error) {
 	if !c.Enabled() {
 		return "", ErrNotConfigured
@@ -465,8 +481,8 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
-	// Some older OpenAI-compatible gateways have not implemented one or both
-	// modern fields. Negotiate only when the upstream explicitly identifies an
+	// The token limit can be combined with either temperature or reasoning
+	// effort, never both. Negotiate only when the upstream identifies an
 	// unsupported parameter: validation fails before generation, and each field
 	// can be removed or replaced at most once under the shared deadline.
 	//
@@ -491,6 +507,8 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 		case params.MaxCompletionTokens.Valid() && isUnsupportedParameter(err, "max_completion_tokens"):
 			params.MaxCompletionTokens = param.Opt[int64]{}
 			params.MaxTokens = openai.Int(maxCompletionTokens)
+		case params.Temperature.Valid() && (isUnsupportedParameter(err, "temperature") || requiresDefaultTemperature(err)):
+			params.Temperature = param.Opt[float64]{}
 		case params.ReasoningEffort != "" && isUnsupportedParameter(err, "reasoning_effort"):
 			params.ReasoningEffort = ""
 		default:
@@ -508,6 +526,15 @@ func (c *Client) GenerateJSON(ctx context.Context, model, systemPrompt, userProm
 		return "", errors.New("llm: upstream returned empty JSON content")
 	}
 	return choice.Message.Content, nil
+}
+
+// An out-of-range temperature can also produce unsupported_value. Only
+// drop the caller's sampling preference for a default-only model.
+func requiresDefaultTemperature(err error) bool {
+	var apiErr *openai.Error
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest &&
+		apiErr.Param == "temperature" && apiErr.Code == "unsupported_value" &&
+		strings.Contains(strings.ToLower(apiErr.Message), "only the default")
 }
 
 func isUnsupportedParameter(err error, parameter string) bool {

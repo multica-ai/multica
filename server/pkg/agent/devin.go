@@ -191,7 +191,7 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			// Cancel before Wait: the child may ignore EOF. Wait closes our pipe
 			// ends, releasing readers even if an escaped descendant holds them.
 			cancel()
-			_ = cmd.Wait()
+			_ = waitOwnedProcessLeader(cmd)
 			<-readerDone
 			<-stderrDone
 			releaseProcessGroup(cmd)

@@ -651,6 +651,12 @@ func (b *Bridge) createSession(ctx context.Context, r *run, resources []map[stri
 		return err
 	}
 	metadata := map[string]string{"source": "multica", "multica_task_id": r.TaskID, "multica_workspace_id": b.cfg.WorkspaceID, resourcesMetadataKey: fingerprint}
+	if r.IssueID != "" {
+		metadata["multica_issue_id"] = r.IssueID
+	}
+	if r.ChatSessionID != "" {
+		metadata["multica_chat_session_id"] = r.ChatSessionID
+	}
 	if err := b.qoder.call(ctx, http.MethodPost, "/sessions", map[string]any{"agent": r.AgentID, "environment_id": b.cfg.EnvironmentID, "title": "Multica run " + r.TaskID, "metadata": metadata, "resources": resources}, &session); err != nil {
 		if rateLimited(err) {
 			r.Phase = "prepared"

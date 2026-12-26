@@ -87,7 +87,7 @@ function addWindow(initiallyVisible = true) {
 
 describe("desktop daemon lifecycle", () => {
   beforeEach(() => {
-    vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers(); context.handlers.clear();
+    vi.resetModules(); vi.clearAllMocks(); context.fetch.mockReset(); vi.useFakeTimers(); context.handlers.clear();
     context.autoStart = false; context.autoStop = true; context.locale = "en"; context.holdStart = false;
     context.windows = [];
     context.profileConfig = null;
@@ -186,6 +186,31 @@ describe("desktop daemon lifecycle", () => {
     }
   });
 
+  it("remembers a lost external daemon without locking local controls", async () => {
+    context.health.mockResolvedValue({ status: "running", os: process.platform === "linux" ? "windows" : "linux" });
+    vi.stubEnv("MULTICA_CODEX_INHERIT_USER_HOOKS", "");
+    try {
+      await setup();
+      const getStatus = context.handlers.get("daemon:get-status")!;
+      expect(await getStatus({})).toMatchObject({ state: "running", externallyManaged: true });
+
+      context.health.mockResolvedValue(null);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const status = await getStatus({});
+      expect(status).toMatchObject({ state: "stopped", externalDaemonObserved: true });
+      // Settings, tray, and Codex hooks read this as "can't control a running
+      // daemon"; it must stay off once the external daemon is gone.
+      expect(status).not.toHaveProperty("externallyManaged");
+      await expect(context.handlers.get("daemon:codex-hooks")!({}, "desktop-example.test"))
+        .resolves.toEqual({ enabled: false, managed: false });
+
+      await context.handlers.get("daemon:set-target-api-url")!({}, "https://other.test");
+      expect(await getStatus({})).toMatchObject({ state: "stopped", externalDaemonObserved: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("leaves an already prevented quit to the Windows updater", async () => {
     await setup();
     const event = { defaultPrevented: true, preventDefault: vi.fn() };
@@ -216,8 +241,8 @@ describe("desktop daemon lifecycle", () => {
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.finishStop).toBeTypeOf("function"));
     expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({
-      message: "1 run is active on this device.",
-      buttons: ["Cancel", "Stop now and quit"], defaultId: 0,
+      detail: expect.stringContaining("Quitting will interrupt 1 run on this device."),
+      buttons: ["Cancel", "Quit"], defaultId: 0,
     }));
     expect(context.exec).toHaveBeenCalledWith(expect.any(String), ["daemon", "stop", "--force", "--profile", "desktop-example.test"], expect.objectContaining({ timeout: 55_000 }), expect.any(Function));
     expect(context.quit).not.toHaveBeenCalled();
@@ -229,7 +254,7 @@ describe("desktop daemon lifecycle", () => {
     context.locale = "zh-CN"; context.dialog.mockResolvedValue({ response: 0 });
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.emit).toHaveBeenCalledWith("activate"));
-    expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ buttons: ["取消", "立即停止并退出"] }));
+    expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ buttons: ["取消", "退出"] }));
     expect(context.exec).not.toHaveBeenCalled(); expect(context.quit).not.toHaveBeenCalled();
   });
 
@@ -296,12 +321,28 @@ describe("desktop daemon lifecycle", () => {
     expect(context.quit).not.toHaveBeenCalled();
   });
 
-  it("does not prompt for an idle daemon", async () => {
-    context.health.mockResolvedValue({ status: "running", active_task_count: 0 });
+  it("persists only the idle opt-out and leaves the daemon running by default", async () => {
+    context.autoStop = false;
+    context.autoStart = true;
+    context.health.mockResolvedValue({ status: "running", active_task_count: 0, has_active_environments: false });
+    context.dialog.mockResolvedValue({ response: 1, checkboxChecked: true });
+    await setup();
+    requestQuit();
+    await vi.waitFor(() => expect(context.quit).toHaveBeenCalledOnce());
+    const { writeFile } = await import("fs/promises");
+    const write = vi.mocked(writeFile).mock.calls.find(([path]) => String(path).endsWith("desktop_prefs.json"));
+    expect(JSON.parse(String(write?.[1]))).toMatchObject({
+      confirmQuitWhenIdle: false, autoStart: true, autoStop: false,
+    });
+    expect(context.exec).not.toHaveBeenCalled();
+  });
+
+  it("offers opt-out for an idle daemon", async () => {
+    context.health.mockResolvedValue({ status: "running", active_task_count: 0, has_active_environments: false });
     const window = addWindow();
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.finishStop).toBeTypeOf("function"));
-    expect(context.dialog).not.toHaveBeenCalled();
+    expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ checkboxLabel: "Don’t ask when idle" }));
     expect(window.hide).toHaveBeenCalledOnce();
     context.finishStop!();
     await vi.waitFor(() => expect(context.quit).toHaveBeenCalledOnce());
@@ -312,13 +353,14 @@ describe("desktop daemon lifecycle", () => {
     context.dialog.mockResolvedValue({ response: 0 });
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({
-      message: "Could not confirm whether any runs are active on this device.",
+      detail: expect.stringContaining("Quitting may affect work in progress on this device."),
     })));
     expect(context.exec).not.toHaveBeenCalled();
   });
 
   it("clears the auth probe timeout when the network fails during startup", async () => {
     await setup();
+    context.pid = process.pid;
     context.health.mockResolvedValue(null);
     context.fetch.mockRejectedValueOnce(new Error("offline"));
     await context.handlers.get("daemon:start")!({});
@@ -347,7 +389,7 @@ describe("desktop daemon lifecycle", () => {
     await setupInstallingCLI();
     requestQuit();
     await vi.waitFor(() => expect(context.quit).toHaveBeenCalledOnce());
-    expect(context.dialog).not.toHaveBeenCalled();
+    expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ buttons: ["Cancel", "Quit"] }));
     expect(context.exec).not.toHaveBeenCalled();
   });
 
@@ -401,11 +443,44 @@ describe("desktop daemon lifecycle", () => {
     context.dialog.mockResolvedValue({ response: 0 });
     requestQuit();
     await vi.waitFor(() => expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({
-      type: "warning", buttons: ["Cancel", "Stop now and quit"], defaultId: 0,
+      type: "warning", buttons: ["Cancel", "Quit"], defaultId: 0,
     })));
     expect(context.exec).not.toHaveBeenCalled();
     expect(context.quit).not.toHaveBeenCalled();
   });
+  it("detects expired authentication before recovering a daemon that exits immediately", async () => {
+    context.health.mockResolvedValue(null);
+    context.fetch.mockResolvedValue(new Response(null, { status: 401 }));
+    await setup();
+    await expect(context.handlers.get("daemon:start")!({})).resolves.toEqual({ success: true });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(context.handlers.get("daemon:get-status")!({})).resolves.toMatchObject({ state: "auth_expired" });
+    expect(context.fetch).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(context.exec.mock.calls.filter(([, args]) => args[1] === "start")).toHaveLength(1);
+  });
+
+  it.each(["PID file", "port record"])("recovers a daemon that disappears after the CLI returns during startup (%s)", async (evidence) => {
+    context.fetch.mockResolvedValue(new Response(null, { status: 200 }));
+    context.health.mockResolvedValue(null);
+    await setup();
+    await expect(context.handlers.get("daemon:start")!({})).resolves.toEqual({ success: true });
+    context.health.mockResolvedValue({ status: "starting" });
+    if (evidence === "PID file") context.pid = process.pid;
+    else context.readPort.mockResolvedValue({ port: 19515, pid: process.pid });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    context.health.mockResolvedValue(null);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(context.exec.mock.calls.filter(([, args]) => args[1] === "start")).toHaveLength(1);
+
+    context.pid = null; context.readPort.mockResolvedValue(null);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const starts = context.exec.mock.calls.filter(([, args]) => args[1] === "start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1][1]).toEqual(starts[0][1]);
+  });
+
   it("keeps auto-start suppressed when cancelling a failed quit recreates the renderer", async () => {
     context.autoStart = true;
     context.dialog.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 });

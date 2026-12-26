@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 )
 
@@ -22,26 +23,27 @@ func TestBuildQuickCreatePromptRules(t *testing.T) {
 	out := buildQuickCreatePrompt(Task{QuickCreatePrompt: "fix the login button color"})
 
 	mustContain := []string{
-		// high-fidelity invariant
-		"Faithfully restate what the user wants",
-		"Preserve specific names, identifiers, file paths",
-		// strip non-spec material: verbal routing wrappers + conversational fillers
-		"verbal routing wrappers about creating the issue",
+		// no external resource fetching or task execution during quick-create
+		"Do NOT fetch external URLs, PRs, issues, docs, or repositories",
+		"the executing agent will read referenced resources firsthand",
+		"Do NOT fetch external URLs, PRs, or issues to expand the title",
+		// verbatim-by-default invariant
+		"Preserve the user's original input verbatim by default",
+		"or add a `## Context` / background section",
+		"unmistakable meta-wrapper around issue creation",
 		"pure conversational fillers",
 		// cc routing must survive: mention link stays in description so the
 		// auto-subscribe path fires (multica issue create has no --subscriber flag)
 		"CC exception",
 		"auto-subscribes members",
-		// context section is conditional and must not be an apology log
-		"include ONLY when the input cited external resources",
-		"never use it as an apology log",
 		// hard rules
-		"never invent requirements",
+		"preserve specific names, identifiers, file paths, URLs, code snippets",
+		"never invent requirements, context summaries, implementation details",
 		"never reduce multi-sentence input",
-		// attachment boundary (MUL-5696): the ban is scoped to URLs, and file
-		// delivery defers to the quick-create ## Output section — a blanket
-		// "do NOT pass --attachment" contradicted it (it names --attachment
-		// on the create call as this surface's only file-delivery channel).
+		// stricter priority boundary
+		"explicitly states urgency for THIS new issue",
+		"Do NOT infer priority from historical or topical mentions",
+		// attachment boundary (MUL-5696)
 		"`--attachment` takes LOCAL file paths, never URLs",
 		"Files you produced: see `## Output`",
 	}
@@ -51,8 +53,15 @@ func TestBuildQuickCreatePromptRules(t *testing.T) {
 		}
 	}
 
-	if strings.Contains(out, "do NOT pass `--attachment`") {
-		t.Errorf("buildQuickCreatePrompt carries the unconditional --attachment ban that conflicts with the quick-create ## Output delivery channel (MUL-5696)\n--- output ---\n%s", out)
+	for _, banned := range []string{
+		"do NOT pass `--attachment`",
+		"use your judgment on whether fetching the resource would produce a meaningfully better title",
+		"Use a two-section structure",
+		"include ONLY when the input cited external resources",
+	} {
+		if strings.Contains(out, banned) {
+			t.Errorf("buildQuickCreatePrompt still carries retired rule %q\n--- output ---\n%s", banned, out)
+		}
 	}
 
 	// How to run the create, what to print, and how to pass a long
@@ -119,23 +128,66 @@ func TestIssuePromptsKeepSourceContextRuleOutOfPerTurnMessage(t *testing.T) {
 	}
 }
 
-// TestBuildQuickCreatePromptAssigneeIncludesSquads locks in the MUL-2165
-// fix: the assignee-resolution rules must tell the agent to consult the
-// squad list alongside members and agents. Before this, a quick-create
-// input like "assign to <SquadName>" silently fell through to
-// "Unrecognized assignee" because squads were never queried.
+// TestBuildQuickCreatePromptAssigneeIncludesSquads locks in the MUL-2165 +
+// MUL-11485 assignee rules: explicit assignment directives resolve members,
+// agents, and squads (using squad id, or canonical mention:// UUID directly),
+// while topical @mentions keep the modal picker intact without stripping names.
 func TestBuildQuickCreatePromptAssigneeIncludesSquads(t *testing.T) {
 	out := buildQuickCreatePrompt(Task{QuickCreatePrompt: "fix the login button color"})
 	mustContain := []string{
 		"multica squad list",
 		"Squads are first-class assignees",
-		"Treat bare @-routing as an assignee directive",
-		"让 @独立团 review 这个 PR",
+		"ONLY override it when the user gives an EXPLICIT assignment/delegation directive",
+		"Do NOT treat a person, agent, or squad mentioned as a topic, subject, or author",
+		"canonical `mention://<type>/<uuid>` link, pass `--assignee-id <uuid>` directly",
 		"pass the squad's `id` as `--assignee-id`",
 	}
 	for _, s := range mustContain {
 		if !strings.Contains(out, s) {
 			t.Errorf("buildQuickCreatePrompt assignee block missing %q\n--- output ---\n%s", s, out)
+		}
+	}
+	if strings.Contains(out, "Treat bare @-routing as an assignee directive") {
+		t.Errorf("buildQuickCreatePrompt still encourages hijacking bare @mentions:\n%s", out)
+	}
+}
+
+// TestBuildPromptQuickCreateSkipsPerTurnContextBlocks pins MUL-11485:
+// BuildPrompt must not append execution-time per-turn context blocks
+// (Connected Apps, Managed Git Identity, On Behalf Of, worktree branch,
+// shared directory, project workflow) to quick-create prompts.
+func TestBuildPromptQuickCreateSkipsPerTurnContextBlocks(t *testing.T) {
+	t.Parallel()
+	out := BuildPrompt(
+		Task{
+			QuickCreatePrompt:             "fix the login button color",
+			InitiatorName:                 "Jiayuan",
+			InitiatorEmail:                "jiayuan@example.com",
+			AgentGitIdentityMode:          "bot",
+			Agent:                         &AgentData{ID: "a-1", Name: "Lambda"},
+			ConnectedApps:                 []runtimeapps.ConnectedApp{{Provider: "multica", ServerName: "multica_apps", ToolkitSlug: "feishu", ToolkitName: "Feishu"}},
+			ProjectWorkflow:               &ProjectWorkflowData{Brief: "workflow brief"},
+			WakeupJoined:                  "joined wakeup note",
+			PriorSessionResumeUnavailable: true,
+		},
+		"antigravity",
+		WithSharedLocalDirectory(),
+		WithWorktreeBranch("agent/test", "deadbeef"),
+		WithWorktreeReplayConflicts([]string{"a.go"}),
+	)
+	for _, banned := range []string{
+		"## Connected Apps",
+		"## Managed Git Identity",
+		"## On Behalf Of",
+		"## Your task branch",
+		"## Shared working directory",
+		"## Unresolved merge",
+		"## Session Continuity Notice",
+		"[Project workflow]",
+		"[WAKEUP — joined this run]",
+	} {
+		if strings.Contains(out, banned) {
+			t.Errorf("quick-create BuildPrompt leaked per-turn context block %q\n---\n%s", banned, out)
 		}
 	}
 }
@@ -472,6 +524,13 @@ func TestBuildChatPromptAttachmentIDsCanBeBoundToCreatedIssues(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("chat prompt missing %q\n--- output ---\n%s", want, out)
 		}
+	}
+
+	// A project chat's files stay in the chat; an issue gets a copy.
+	task.IsProjectMainChat = true
+	out = BuildPrompt(task, "claude")
+	if strings.Contains(out, "--attachment-id <id>") || !strings.Contains(out, "`--attachment <path>` to `multica issue create`") {
+		t.Errorf("project chat prompt does not ask for a copy\n--- output ---\n%s", out)
 	}
 }
 
@@ -1037,15 +1096,15 @@ func TestBuildPromptOpeningReadsShareATurn(t *testing.T) {
 	}{
 		"assignment": {
 			task: Task{IssueID: "issue-1"},
-			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.",
+			want: "Read the issue with `multica issue get issue-1 --compact --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2), then complete the task.",
 		},
 		"comment": {
 			task: Task{IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
-			want: "Read the issue with `multica issue get issue-1 --output json` in the same turn as any comment reads below (workflow step 2).",
+			want: "Read the issue with `multica issue get issue-1 --compact --output json` in the same turn as any comment reads below (workflow step 2).",
 		},
 		"wakeup": {
 			task: Task{IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
-			want: "Read the issue with `multica issue get issue-1 --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
+			want: "Read the issue with `multica issue get issue-1 --compact --output json` and scan comment threads with `multica issue comment list issue-1 --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met;",
 		},
 	}
 	for name, tc := range cases {
@@ -1917,7 +1976,7 @@ func TestPerTurnContextBlocksCarryMovedBriefSections(t *testing.T) {
 		"acting on behalf of **Bohan** (bohan@example.com)",
 		"credentials and access remain scoped to the runtime owner",
 		"## Connected Apps",
-		"- Notion (`notion`) via MCP server `composio`",
+		"Notion (`notion`, MCP `composio`)",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("per-turn prompt lost moved brief content %q\n---\n%s", want, prompt)
@@ -2337,7 +2396,7 @@ func TestBuildPromptIssueChangedNamesFieldsAndReads(t *testing.T) {
 	for _, want := range []string{
 		"Since your last run the issue changed: description, status",
 		"status: todo; assignee: member user-3",
-		"Read it: `multica issue get " + issueID + " --output json`",
+		"Read it: `multica issue get " + issueID + " --compact --output json`",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prompt missing %q, got:\n%s", want, out)
@@ -2375,7 +2434,7 @@ func TestBuildPromptIssueStateFallsBackToTheRead(t *testing.T) {
 			task.IssueStatus = "todo"
 			mutate(&task)
 			out := BuildPrompt(task, "claude")
-			if !strings.Contains(out, "Read the issue with `multica issue get "+issueID+" --output json` in the same turn as any comment reads below (workflow step 2).") {
+			if !strings.Contains(out, "Read the issue with `multica issue get "+issueID+" --compact --output json` in the same turn as any comment reads below (workflow step 2).") {
 				t.Errorf("expected the unconditional issue read, got:\n%s", out)
 			}
 			if strings.Contains(out, "The issue is unchanged") {
@@ -2427,12 +2486,12 @@ func TestPromptPointsSubIssueRunsAtTheirParent(t *testing.T) {
 
 	header := "[Parent issue]\nThis issue is a sub-issue of MUL-9 \"Merge PRs from Multica\" (status: in_progress)."
 	readCmds := []string{
-		"`multica issue get parent-uuid --output json`",
+		"`multica issue get parent-uuid --compact --output json`",
 		"`multica issue comment list parent-uuid --roots-only --summary --compact --output json`",
 	}
 	full := []string{
 		"this issue's description is only the part handed to you",
-		"Read the parent in the same turn as the reads above: `multica issue get parent-uuid --output json`, `multica issue comment list parent-uuid --roots-only --summary --compact --output json`, and `multica issue children parent-uuid --output json`",
+		"Read the parent in the same turn as the reads above: `multica issue get parent-uuid --compact --output json`, `multica issue comment list parent-uuid --roots-only --summary --compact --output json`, and `multica issue children parent-uuid --output json`",
 		"Then expand the parent threads that shaped this sub-issue.",
 		"If they conflict, ask on this issue instead of picking one.",
 	}

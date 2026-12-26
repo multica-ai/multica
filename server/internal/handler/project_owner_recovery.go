@@ -180,7 +180,9 @@ func (h *Handler) JoinPrivateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(inserted) == 0 {
 		// Already a member: nothing changed, nobody to tell.
-		writeJSON(w, http.StatusOK, projectToResponse(project))
+		resp := projectToResponse(project)
+		h.fillProjectChat(r, &resp, project)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
@@ -200,7 +202,9 @@ func (h *Handler) JoinPrivateProject(w http.ResponseWriter, r *http.Request) {
 
 	h.publishProjectMembersChanged(project, owner.UserID)
 	h.notifyProjectOwnerJoined(ctx, project, owner.UserID, existing)
-	writeJSON(w, http.StatusOK, projectToResponse(project))
+	resp := projectToResponse(project)
+	h.fillProjectChat(r, &resp, project)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // notifyProjectOwnerJoined tells the members a private project already had

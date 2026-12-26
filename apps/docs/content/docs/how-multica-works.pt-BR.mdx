@@ -28,10 +28,10 @@ Para ver a lista completa de tarefas, agentes, execuções e runtimes e como ele
 | Configuração de agentes e skills | Diretórios de código e arquivos locais |
 | Status, registros e resultados das execuções | Alterações reais em arquivos e execução de comandos |
 
-Essa fronteira é a mesma no Multica Cloud e em implantações auto-hospedadas.
+Essa fronteira é a mesma no Multica Cloud e em implantações auto-hospedadas. Nos dois casos, os [logs de execução](/daemon-runtimes) podem conter código das entradas das ferramentas, das prévias das saídas e das respostas dos agentes.
 
 <Callout type="warning">
-Uma exceção: qualquer valor salvo no `custom_env` de um agente é armazenado no servidor do Multica e enviado ao runtime no momento da execução. Não coloque em `custom_env` segredos que nunca possam sair do seu computador.
+Qualquer valor salvo no `custom_env` de um agente é armazenado no servidor do Multica e enviado ao runtime no momento da execução. Não coloque em `custom_env` segredos que nunca possam sair do seu computador.
 </Callout>
 
 ## Como os agentes são acionados

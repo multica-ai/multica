@@ -15,6 +15,8 @@ Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando
 
 Um chat também pode carregar contexto de fundo. Clique em **+** no canto inferior esquerdo do campo de entrada e escolha **Contexto do projeto** para anexar um [projeto](/projects) à conversa; quando o agente executa, ele recebe a descrição, os repositórios e outros recursos daquele projeto.
 
+Em um chat aberto, pressione `⌘K` (`Ctrl+K` no Windows e no Linux) e escolha **Vincular ao projeto...**. Digite um nome e pressione `Enter` para selecionar o primeiro projeto correspondente. Escolher outro projeto abre um novo chat e mantém o vínculo do chat original. Se apenas **Sem projeto** corresponder à busca, `Enter` mantém o menu aberto. Para desvincular o chat, clique em **Sem projeto** ou selecione essa opção com as setas e pressione `Enter`.
+
 ## Iniciar uma conversa
 
 <Steps>
@@ -44,7 +46,9 @@ Se o runtime estiver offline, a mensagem aguarda até que ele volte a ficar onli
 
 Antes da primeira mensagem, o Chat exibe até três sugestões configuradas para o agente selecionado. Selecionar uma apenas preenche o campo de composição com o prompt completo; nada é enviado, então você pode editar antes. Agentes sem sugestões configuradas mostram exemplos gerais.
 
-Depois que o agente responde, às vezes ele oferece **Perguntas de acompanhamento** abaixo da resposta. Clicar em uma a envia imediatamente. Na web e no desktop, passe o mouse sobre uma para ler o texto completo e escolha **Enviar**, ou **Editar** para colocar o texto completo no campo de composição sem enviá-lo, depois de qualquer rascunho que já esteja lá. Shift-clique em uma pergunta para editá-la diretamente.
+Depois que o agente responde, às vezes ele oferece sugestões de acompanhamento abaixo da resposta mais recente. Clicar em uma envia o texto exibido imediatamente, e as sugestões anteriores desaparecem assim que um novo turno começa. Na web e no desktop, faça Shift-clique em uma sugestão para colocá-la no campo de composição sem enviá-la, depois de qualquer rascunho que já esteja lá.
+
+Na página de chat na Web e no aplicativo para computador, os arquivos Markdown e PDF abrem ao lado da conversa quando há espaço. O documento e a prévia da tarefa vinculada compartilham a barra lateral direita. Use a seta de voltar para retornar ao item anterior. O botão da barra lateral ou `Cmd/Ctrl + /` oculta e restaura a barra inteira. Clique em uma imagem para ampliá-la e escolha **Responder** para continuar seu rascunho abaixo dela.
 
 <ChatDemo />
 
@@ -52,7 +56,9 @@ Depois que o agente responde, às vezes ele oferece **Perguntas de acompanhament
 
 Você não precisa sair da página em que está para conversar. Páginas do espaço de trabalho podem abrir um chat em uma janela flutuante. A janela e a página **Chat** compartilham as mesmas conversas, então você pode continuar um chat em qualquer uma delas.
 
-Em uma janela larga, o chat rápido fica na extremidade direita da barra de status na parte inferior do aplicativo:
+Em uma tarefa, projeto ou documento com título, clique em **Adicionar esta página como contexto** na janela flutuante ou pressione `Tab` no campo de mensagem. A próxima mensagem incluirá um link para a página. O botão não aparece em documentos sem título.
+
+Em uma janela larga no desktop (Web sem toque principal ou aplicativo Desktop), o chat rápido fica na extremidade direita da barra de status na parte inferior do aplicativo:
 
 - **Perguntar ao Multica** inicia um novo chat.
 - Um chat recebe um chip na barra enquanto o agente está trabalhando nele, enquanto tem uma resposta não lida e depois que você o abre na janela flutuante. Um indicador giratório no chip significa que o agente está respondendo, e um ponto colorido indica uma resposta não lida; passe o mouse sobre o chip para ver o título e o estado do chat. Clique em um chip para abrir aquele chat e clique novamente para fechar a janela. Chips que não cabem vão para um menu **+N**.
@@ -60,14 +66,16 @@ Em uma janela larga, o chat rápido fica na extremidade direita da barra de stat
 - **Histórico de chats**, o último botão da barra, lista seus chats recentes com as mesmas marcas de em execução e não lidos. Escolha um para abri-lo ou clique em **Todos os chats** para ir para a página **Chat**.
 - A janela abre acima do botão ou chip em que você clicou.
 
-Uma janela estreita não tem barra de status. Em vez disso, um botão redondo de chat no canto inferior direito abre a janela. O botão pulsa suavemente enquanto um agente está respondendo, e sua dica (tooltip) avisa quando um chat está em execução ou tem respostas não lidas.
+Em telas Web largas sensíveis ao toque (tablets, celulares dobráveis abertos, celulares na horizontal), a barra de status inferior e a janela de chat flutuante ficam ocultas para preservar espaço vertical. Abra **Chat** diretamente pelo trilho de navegação à esquerda — as ações de chat na equipe e na busca também levam direto à página **Chat**, e `⌘J` / `⇧⌘J` não abrem uma janela flutuante.
+
+Uma janela estreita (como um celular na vertical) não tem barra de status. Em vez disso, um botão redondo de chat no canto inferior direito abre a janela. O botão pulsa suavemente enquanto um agente está respondendo, e sua dica (tooltip) avisa quando um chat está em execução ou tem respostas não lidas.
 
 - Pressione `⌘J` (`Ctrl+J` no Windows e Linux) para abrir ou fechar a janela flutuante; abri-la coloca o cursor no campo de mensagem. A tecla também funciona enquanto você digita nesse campo. Você pode reatribuí-la em **Configurações → Atalhos**; veja [Busca, atalhos e preferências](/shortcuts).
 - Pressione `⇧⌘J` (`Ctrl+Shift+J` no Windows e Linux) para iniciar um novo chat, o mesmo que **Perguntar ao Multica**; `⌘J` reabre o último chat que você teve aberto. Pressione novamente no novo chat para fechar a janela.
 - Arraste as bordas da janela para redimensioná-la, ou expanda e minimize.
 - Na própria página **Chat**, o chat rápido não aparece na barra de status e o botão redondo não é exibido. Nem `⌘J` nem `⇧⌘J` fazem nada ali: a página já mostra a mesma conversa.
 
-Se você não quiser a janela flutuante, desative **Janela de chat flutuante** em **Configurações → Preferências → Comentários e chat**. O chat rápido sai da barra de status, o botão redondo deixa de aparecer e o Chat fica acessível apenas pela barra lateral. A opção vale somente para o dispositivo atual.
+Se você não quiser a janela flutuante, desative **Janela de chat flutuante** em **Configurações → Preferências → Chat e agentes**. O chat rápido sai da barra de status, o botão redondo deixa de aparecer e o Chat fica acessível apenas pela barra lateral. A opção vale somente para o dispositivo atual.
 
 ## Chat vs. tarefas
 
@@ -88,7 +96,13 @@ Se a sessão local não existir mais, o contexto não puder ser continuado ou o 
 
 ## Acompanhar e parar uma execução
 
-Enquanto o agente executa, a interface exibe a fase atual e a atividade de ferramentas. Expanda **Ver detalhes** para inspecionar a execução completa.
+Na Web e no aplicativo para desktop, o chat mostra as seis etapas mais recentes enquanto o agente trabalha. Você pode expandir as etapas anteriores. Por padrão, a lista se recolhe quando a resposta final começa. Clique no tempo decorrido ou no número de etapas para reabri-la.
+
+Quando o chat tem espaço suficiente na horizontal e pelo menos três trocas de mensagens, passe o cursor sobre as marcas na borda direita para ver uma prévia de cada troca. Clique em uma marca para ir até ela. A janela flutuante não exibe essas marcas.
+
+Na web e no Desktop, o chat e a [transcrição da execução](/tasks) reservam espaço enquanto o agente escreve um bloco `html` ou `mermaid`. A prévia aparece ali assim que o bloco é fechado, mesmo que a resposta continue. Se a resposta parar no meio do bloco, você pode copiar o código-fonte incompleto.
+
+Na web e no Desktop, clique em **Mostrar tudo** abaixo de uma prévia HTML longa para expandi-la. **Mostrar menos** recolhe a prévia e mantém o que você digitou.
 
 Para interromper, clique no botão de parar ao lado do campo de entrada (exibido enquanto o campo está vazio). O conteúdo já retornado à conversa é mantido.
 
@@ -96,13 +110,17 @@ Se o agente ainda não tiver produzido nada, a mensagem que você acabou de envi
 
 ## Enviar mensagens enquanto uma resposta está em andamento [#send-messages-while-a-reply-is-in-progress]
 
-Você pode continuar digitando enquanto o agente está respondendo. **Enviar** adiciona à resposta atual uma mensagem sem link de skill — anexos incluídos — sem interrompê-la, quando o runtime suporta direcionamento. O agente a lê no próximo ponto seguro e continua a tarefa original. Atualize seu daemon para habilitar este recurso.
+Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Guiar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Fila** (guarda a mensagem para um novo turno após o término da resposta atual). O direcionamento requer um daemon e uma [ferramenta de código com IA](/providers) compatíveis.
 
-Na web e no desktop, **Adicionar à execução atual** acima do rascunho significa que sua mensagem se juntará à resposta em andamento. **Iniciar após esta execução** significa que a mensagem entrará na fila, por exemplo quando tiver um link de skill, ou quando a execução atual não suportar direcionamento.
+Na web e no Desktop, **Configurações → Preferências → Chat e agentes → Ao responder a um agente em execução** define o padrão para o chat e os comentários de tarefas neste dispositivo. A opção inicial é **Adicionar à execução atual**.
 
-Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, entram na fila. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
+No chat, o botão indica a ação do atalho durante a resposta. Se uma mensagem precisar entrar na fila durante a inicialização, as próximas seguem em ordem, mesmo após recarregar, até que essas mensagens sejam removidas ou comece o próximo turno. Quando os dois modos estiverem disponíveis, mantenha `Option` / `Alt` e as demais teclas modificadoras do atalho de envio pressionadas para ver o outro modo no botão. Sem soltar as teclas, pressione `Enter` ou clique no botão para enviar nesse modo. Você também pode clicar com o botão direito. Com uma lista de sugestões aberta, o atalho escolhe primeiro o item destacado. Quando o rascunho contém um link de skill, a mensagem só pode entrar na fila. Colocar uma mensagem na fila manualmente ou enviar um link de skill não afeta o próximo envio.
 
-Mensagens na fila aparecem acima do campo de entrada e são executadas em ordem. Você pode removê-las, usar **⋯ → Editar mensagem na fila** para restaurá-las no campo de entrada ou **⋯ → Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
+No celular, abra **More**, toque no seu perfil e configure **Preferences → When replying to a running agent** em cada aparelho. Quando os dois modos estão disponíveis, **Send** usa o padrão do aparelho; mantenha-o pressionado para enviar uma única mensagem pelo outro modo.
+
+Mensagens com links de skill, e mensagens enviadas antes de uma resposta começar ou para um runtime sem suporte a direcionamento, ficam travadas em **Fila**. Se uma orientação não for entregue antes de a resposta terminar, ela automaticamente se torna uma mensagem na fila; você não precisa reenviar. Se você parar enquanto a entrega está em andamento, o Chat aguarda o resultado dela antes de enfileirar orientações não entregues. Se a resposta for tentada novamente de forma automática, a orientação permanece com a solicitação original para que ambas sejam processadas juntas. Ao retomar a mesma sessão, orientações já entregues ali não são enviadas novamente.
+
+Mensagens na fila aparecem inline ao final da conversa e são executadas em ordem. Cada mensagem traz ações diretas de **Mover para cima / Mover para baixo** (com várias mensagens na fila), **Enviar agora**, **Editar mensagem na fila** (edita no local sem mexer no seu rascunho atual) e **Remover**, e quando há várias mensagens na fila você pode usar **Limpar tudo** para retirá-las. **Enviar agora (para a resposta atual)** move uma mensagem da fila para a frente e interrompe a resposta atual. Isso exige uma resposta ativa e permissão para executar o agente.
 
 O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e mobile atualizados. No mobile, mensagens na fila aparecem no final da conversa; remova ou edite na web ou no desktop. Clientes mais antigos e conversas de canais do Slack e Lark mantêm o comportamento de fila anterior.
 
@@ -110,7 +128,7 @@ O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e
 
 Peça ao agente para retornar quando algo acontecer, por exemplo: "Avise quando esta tarefa estiver pronta para revisão" ou "Lembre-me em duas horas". Ele pode criar um despertar que inicia outra execução nesta conversa quando uma tarefa atingir um status, subtarefas terminarem, um PR do GitHub for mesclado ou fechado, os checks dele terminarem, uma execução terminar ou um membro comentar em uma tarefa. Ele também pode retornar em um horário definido ou verificar periodicamente.
 
-Na web e no desktop, um cartão abaixo da resposta registra o acompanhamento. A faixa acima do campo de entrada mostra o que o agente está aguardando e o prazo limite. Abra a faixa ou o botão de relógio no cabeçalho da conversa para ver **Despertares**, incluindo os que terminaram nos últimos 7 dias. Use **Cancelar despertar** para parar de esperar; se uma execução de relatório falhar ou for cancelada, use **Tentar novamente** para solicitá-la de novo. Para alterar quando um despertar ativo roda sem pedir ao agente, use **Alterar horário**: mova um lembrete, mude a frequência de uma verificação ou defina um novo prazo. Se uma verificação mais frequente ultrapassar 100 execuções, o prazo é antecipado.
+Na web e no desktop, os despertares ativos aparecem na faixa acima do campo de entrada — mostrando o que o agente está aguardando e o prazo limite — sem se repetir na última resposta. Assim que a conversa avança ou um despertar termina, um registro compacto inline permanece na resposta que o criou. Abra a faixa ou o botão de relógio no cabeçalho da conversa para ver **Despertares**, incluindo os que terminaram nos últimos 7 dias. Use **Cancelar despertar** para parar de esperar; se uma execução de relatório falhar ou for cancelada, use **Tentar novamente** para solicitá-la de novo. Para alterar quando um despertar ativo roda sem pedir ao agente, use **Alterar horário**: mova um lembrete, mude a frequência de uma verificação ou defina um novo prazo. Se uma verificação mais frequente ultrapassar 100 execuções, o prazo é antecipado.
 
 Condições e verificações periódicas aguardam 24 horas por padrão, e no máximo 7 dias. Se o prazo chegar primeiro, o agente recebe um último turno para relatar como estão as coisas. Lembretes únicos podem ser agendados com até 30 dias de antecedência. Uma conversa pode ter no máximo 10 despertares ativos. Arquivar a conversa cancela seus despertares ativos; perder acesso ao agente ou ao trabalho monitorado também pode encerrá-los.
 

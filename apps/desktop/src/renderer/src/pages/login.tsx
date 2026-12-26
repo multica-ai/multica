@@ -8,6 +8,12 @@ export function DesktopLoginPage() {
     // default browser. The deep-link callback is accepted only with that nonce.
     void window.desktopAPI.startBrowserLogin();
   };
+  // This window cannot use passkeys, so a sign-in that needs one continues in
+  // the browser. Saying it is a passkey sign-in keeps the browser from handing
+  // back a session it already has for what may be another account.
+  const handlePasskeyLogin = () => {
+    void window.desktopAPI.startBrowserLogin({ method: "passkey" });
+  };
 
   return (
     <div className="flex h-screen flex-col">
@@ -19,6 +25,7 @@ export function DesktopLoginPage() {
           // Initial workspace navigation happens in routes.tsx via IndexRedirect.
         }}
         onGoogleLogin={handleGoogleLogin}
+        onBrowserLogin={handlePasskeyLogin}
       />
     </div>
   );

@@ -19,15 +19,28 @@ export function useCurrentMember(wsId: string): {
   role: MemberRole | null;
   member: MemberWithUser | null;
   isLoading: boolean;
+  /** True only when the initial member read failed with no cached list. */
+  isError: boolean;
+  isFetching: boolean;
+  refetch: () => Promise<unknown>;
 } {
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const { data: members, isLoading } = useQuery(memberListOptions(wsId));
+  const {
+    data: members,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery(memberListOptions(wsId));
   const member = members?.find((m) => m.user_id === userId) ?? null;
   return {
     userId,
     role: member?.role ?? null,
     member,
     isLoading,
+    isError: isError && members === undefined,
+    isFetching,
+    refetch,
   };
 }
 

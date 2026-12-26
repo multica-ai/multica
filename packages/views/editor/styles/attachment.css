@@ -28,6 +28,7 @@
   width: 100%;
   height: auto;
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
 }
 
 /* An image in a list of standalone attachments (the "card" layout): full
@@ -124,6 +125,7 @@
   bottom: 0.5rem;
   padding: 0.125rem 0.4375rem;
   border-radius: var(--radius-sm);
+  corner-shape: var(--surface-corner-shape, round);
   background: var(--primary);
   color: var(--primary-foreground);
   font-size: var(--text-micro);
@@ -184,13 +186,89 @@
   max-width: 100%;
 }
 
+/* In a chat grid the column already supplies a definite width. Using the
+   single-image fallback here would leave space inside each cell until decode. */
+[data-slot="user-message-media"][data-layout="grid"] .image-figure[data-pending] {
+  width: 100%;
+}
+
 .image-figure[data-pending] .image-content {
   width: 100%;
   aspect-ratio: 16 / 10;
 }
 
+/* A local preview usually decodes within a few frames, so an upload holds a
+   small box: a full-size one would flash around every small image. */
+.image-figure[data-pending]:has(> .image-upload-pill) {
+  display: inline-block;
+  width: 12rem;
+}
+
+/* No pixel size is known, so this box never changes: the image is fitted into
+   it whole, at most at its own size, and a failed load keeps it too. */
+.image-figure[data-boxed] {
+  display: inline-block;
+  width: 40rem;
+  max-width: 100%;
+}
+
+.image-figure.image-standalone[data-boxed] {
+  width: 40rem;
+}
+
+.image-figure[data-boxed] .image-content {
+  max-height: none;
+  margin: 0;
+  object-fit: scale-down;
+  background-color: var(--muted);
+}
+
+/* A chosen width sets the box's width; its height stays within the body cap. */
+.image-figure[data-boxed][data-display-sized] {
+  width: var(--image-display-width);
+}
+
+.image-figure[data-boxed][data-display-sized] .image-content {
+  max-height: 25rem;
+}
+
+/* The label sits in the box the image would have had, over the browser's own
+   broken-image frame. */
+.image-figure[data-failed] .image-content {
+  opacity: 0;
+}
+
+.image-figure[data-failed]:not([data-sized]) .image-content {
+  aspect-ratio: 16 / 10;
+}
+
+.image-failed {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  overflow: hidden;
+  border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
+  background-color: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+}
+
+/* A box too small for the sentence keeps the icon. */
+@container (max-width: 12rem) or (max-height: 2.5rem) {
+  .image-failed-label {
+    display: none;
+  }
+}
+
 .image-figure[data-loading] {
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   background-color: var(--muted);
 }
 
@@ -238,6 +316,8 @@
   color: var(--foreground);
   font-size: 0.75rem;
   line-height: 1;
+  /* The image can be narrower than the label. */
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -299,6 +379,7 @@
   background: color-mix(in srgb, black 75%, transparent);
   backdrop-filter: blur(8px);
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   opacity: 0;
   pointer-events: none;
   z-index: 30;
@@ -340,6 +421,7 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: calc(var(--radius) - 2px);
+  corner-shape: var(--surface-corner-shape, round);
   color: white;
   transition: background 0.15s;
 }
@@ -373,6 +455,10 @@
   max-width: 100%;
 }
 
+[data-comment-images="thumbnails"] [data-comment-image-list] .image-standalone[data-boxed] {
+  width: 20rem;
+}
+
 [data-comment-images="thumbnails"] [data-comment-image-list] > .image-node:only-child .image-content {
   max-width: min(100%, 35rem);
   max-height: 25rem;
@@ -381,6 +467,10 @@
 [data-comment-images="thumbnails"] [data-comment-image-list] > .image-node:only-child .image-standalone[data-sized] {
   width: min(var(--image-width), 35rem, 25rem * var(--image-aspect));
   max-width: 100%;
+}
+
+[data-comment-images="thumbnails"] [data-comment-image-list] > .image-node:only-child .image-standalone[data-boxed] {
+  width: 35rem;
 }
 
 [data-comment-images="thumbnails"] .image-figure[data-sized]:not(.image-standalone) {
