@@ -108,17 +108,20 @@ type Manager struct {
 	chaseBackoff   []time.Duration
 	now            func() time.Time
 	jitter         func() time.Duration
+	// afterFunc schedules chase retries; tests replace it to fire them on demand.
+	afterFunc func(time.Duration, func()) *time.Timer
 	// fetch is the snapshot fetcher, a seam so tests can drive the queue /
 	// backoff without a live GitHub. Defaults to FetchPRSnapshot.
 	fetch func(ctx context.Context, c *Client, installationID int64, owner, repo string, number int32) (*PRSnapshot, error)
 
 	queue chan address
 
-	mu       sync.Mutex
-	active   map[address]bool // queued OR in-flight → coalesce (single in-flight per PR)
-	inFlight map[address]bool
-	trailing map[address]bool // one event that arrived while active; replay once after the current fetch
-	attempts map[address]int  // chase attempts for the current undecided window
+	mu          sync.Mutex
+	active      map[address]bool // queued OR in-flight → coalesce (single in-flight per PR)
+	inFlight    map[address]bool
+	trailing    map[address]bool // one event that arrived while active; replay once after the current fetch
+	attempts    map[address]int  // chase attempts for the current undecided window
+	chaseTimers map[address]*time.Timer
 	// Last address returned by the bounded TTL sweep. The query starts after
 	// this cursor and wraps, preventing a fixed first page from starving later
 	// installations when early addresses repeatedly fail.
@@ -159,12 +162,14 @@ func NewManager(client *Client, queries *db.Queries, pool TxBeginner, onApplied 
 		chaseBackoff:   defaultChaseBackoff,
 		now:            time.Now,
 		jitter:         func() time.Duration { return time.Duration(rand.Int63n(int64(250 * time.Millisecond))) },
+		afterFunc:      time.AfterFunc,
 		fetch:          FetchPRSnapshot,
 		queue:          make(chan address, queueBuffer),
 		active:         map[address]bool{},
 		inFlight:       map[address]bool{},
 		trailing:       map[address]bool{},
 		attempts:       map[address]int{},
+		chaseTimers:    map[address]*time.Timer{},
 		rateUntil:      map[int64]time.Time{},
 	}
 }
@@ -207,6 +212,14 @@ func (m *Manager) Start(ctx context.Context) {
 	m.ctx = ctx
 	m.mu.Unlock()
 
+	context.AfterFunc(ctx, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for addr := range m.attempts {
+			m.cancelChaseLocked(addr)
+		}
+	})
+
 	for i := 0; i < m.concurrency; i++ {
 		go m.worker(ctx)
 	}
@@ -238,17 +251,16 @@ func (m *Manager) Enqueue(installationID int64, owner, repo string, number int32
 	}
 	m.active[addr] = true
 	m.mu.Unlock()
+	m.enqueueReserved(addr)
+}
 
+func (m *Manager) enqueueReserved(addr address) {
 	select {
 	case m.queue <- addr:
 	default:
 		// Queue is saturated; drop and let the TTL sweep / next event recover
 		// rather than block a webhook handler. Unmark so it can be re-enqueued.
-		m.mu.Lock()
-		delete(m.active, addr)
-		delete(m.inFlight, addr)
-		delete(m.trailing, addr)
-		m.mu.Unlock()
+		m.release(addr)
 		slog.Warn("ghsnapshot: refresh queue full, dropping enqueue")
 	}
 }
@@ -319,18 +331,19 @@ func (m *Manager) worker(ctx context.Context) {
 			m.mu.Lock()
 			m.inFlight[addr] = true
 			m.mu.Unlock()
-			m.process(ctx, addr)
-			m.finish(addr)
+			chase := m.process(ctx, addr)
+			m.finish(addr, chase)
 		}
 	}
 }
 
-func (m *Manager) process(ctx context.Context, addr address) {
+// process reports whether the worker should continue chasing this address.
+func (m *Manager) process(ctx context.Context, addr address) bool {
 	// Per-request jitter smooths bursts. Installation-scoped rate-limit waits
 	// are handled before this point so they never consume a worker slot.
 	if j := m.jitter(); j > 0 {
 		if !sleepCtx(ctx, j) {
-			return
+			return false
 		}
 	}
 
@@ -343,13 +356,13 @@ func (m *Manager) process(ctx context.Context, addr address) {
 			// Do not create an unbounded retry loop for a persistently limited
 			// installation. The bounded TTL sweep (open/draft PRs only) or the
 			// next webhook/view event hands the address back after Retry-After.
-			return
+			return false
 		}
 		// Transient/GitHub failure: keep the last-known snapshot (the row is
 		// untouched, so the card shows stale data, never wrong data). No secret
 		// is ever logged. The next trigger or the TTL sweep retries.
 		slog.Warn("ghsnapshot: fetch failed", "owner", addr.Owner, "repo", addr.Repo, "number", addr.Number, "err", err.Error())
-		return
+		return false
 	}
 
 	rows, err := m.listGitHubPRRowsByAddress(ctx, db.ListGitHubPRRowsByAddressParams{
@@ -361,7 +374,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	if err != nil {
 		m.record(RefreshFailed)
 		slog.Warn("ghsnapshot: list rows failed", "err", err.Error())
-		return
+		return false
 	}
 
 	anyApplied := false
@@ -400,12 +413,12 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	// the PR would wait for the next sweep. If the row was deleted or closed,
 	// the next fetch observes empty/closed rows and stops immediately.
 	if (anyApplied && anyOpenApplied && !snap.Decided()) || (!anyApplied && anyOpenUnapplied && !m.hasTrailing(addr)) {
-		m.scheduleChase(addr)
-	} else {
-		m.mu.Lock()
-		delete(m.attempts, addr)
-		m.mu.Unlock()
+		return true
 	}
+	m.mu.Lock()
+	m.cancelChaseLocked(addr)
+	m.mu.Unlock()
+	return false
 }
 
 // listGitHubPRRowsByAddress is eventual-consistency safe because the returned
@@ -469,20 +482,32 @@ func (m *Manager) deferActive(ctx context.Context, addr address, delay time.Dura
 
 func (m *Manager) release(addr address) {
 	m.mu.Lock()
+	m.releaseLocked(addr)
+	m.mu.Unlock()
+}
+
+func (m *Manager) releaseLocked(addr address) {
 	delete(m.active, addr)
 	delete(m.inFlight, addr)
 	delete(m.trailing, addr)
-	m.mu.Unlock()
+	// A failed or dropped refresh may have consumed the last chase timer.
+	if m.chaseTimers[addr] == nil {
+		delete(m.attempts, addr)
+	}
 }
 
 // finish releases an address after a worker completes it, or turns the single
 // coalesced trailing edge into the next queued refresh without ever allowing
 // two workers to own the same address concurrently.
-func (m *Manager) finish(addr address) {
+func (m *Manager) finish(addr address, chase bool) {
 	m.mu.Lock()
+	// Keep scheduling and release atomic so a timer cannot yield to a
+	// worker that has already made its final scheduling decision.
+	if chase {
+		m.scheduleChaseLocked(addr)
+	}
 	if !m.trailing[addr] {
-		delete(m.active, addr)
-		delete(m.inFlight, addr)
+		m.releaseLocked(addr)
 		m.mu.Unlock()
 		return
 	}
@@ -495,11 +520,7 @@ func (m *Manager) finish(addr address) {
 	default:
 		// The worker just consumed one slot, so saturation is unlikely, but keep
 		// the webhook path non-blocking and let the TTL sweep recover.
-		m.mu.Lock()
-		delete(m.active, addr)
-		delete(m.inFlight, addr)
-		delete(m.trailing, addr)
-		m.mu.Unlock()
+		m.release(addr)
 		slog.Warn("ghsnapshot: refresh queue full, dropping trailing enqueue")
 	}
 }
@@ -669,25 +690,60 @@ func sameCheckRuns(stored []db.ListGitHubPRCheckRunsForCompareRow, snap *PRSnaps
 	return true
 }
 
-// scheduleChase re-enqueues the address after the current backoff step. Bounded
+func (m *Manager) cancelChaseLocked(addr address) {
+	if timer := m.chaseTimers[addr]; timer != nil {
+		timer.Stop()
+		delete(m.chaseTimers, addr)
+	}
+	delete(m.attempts, addr)
+}
+
+// scheduleChaseLocked re-enqueues the address after the current backoff step. Bounded
 // by maxChaseAttempts so an endlessly-pending CI or a wedged mergeability
 // verdict can never spin forever (acceptance criterion 7).
-func (m *Manager) scheduleChase(addr address) {
-	m.mu.Lock()
+func (m *Manager) scheduleChaseLocked(addr address) {
+	if m.ctx != nil && m.ctx.Err() != nil {
+		m.cancelChaseLocked(addr)
+		return
+	}
 	attempt := m.attempts[addr]
+	if m.chaseTimers[addr] != nil {
+		// Count every undecided refresh, but keep the earliest deadline. The
+		// cap only stops new retries: a burst of undecided webhooks must not
+		// cancel the retry that is already scheduled.
+		m.attempts[addr] = min(attempt+1, maxChaseAttempts)
+		return
+	}
 	if attempt >= maxChaseAttempts {
-		delete(m.attempts, addr)
-		m.mu.Unlock()
+		m.cancelChaseLocked(addr)
 		return
 	}
 	m.attempts[addr] = attempt + 1
-	idx := attempt
-	if idx >= len(m.chaseBackoff) {
-		idx = len(m.chaseBackoff) - 1
-	}
-	delay := m.chaseBackoff[idx]
-	m.mu.Unlock()
-	m.scheduleRetry(addr, delay)
+	delay := m.chaseBackoff[min(attempt, len(m.chaseBackoff)-1)]
+	var timer *time.Timer
+	timer = m.afterFunc(delay, func() {
+		m.mu.Lock()
+		// Stop may have lost a race with this callback.
+		if m.chaseTimers[addr] != timer {
+			m.mu.Unlock()
+			return
+		}
+		delete(m.chaseTimers, addr)
+		if m.ctx != nil && m.ctx.Err() != nil {
+			delete(m.attempts, addr)
+			m.mu.Unlock()
+			return
+		}
+		// An active refresh takes over the chase without a trailing event.
+		if m.active[addr] {
+			m.mu.Unlock()
+			return
+		}
+		m.active[addr] = true
+		m.mu.Unlock()
+		m.enqueueReserved(addr)
+	})
+	m.chaseTimers[addr] = timer
 }
 
 // scheduleRetry re-enqueues the address after delay, unless the manager is
