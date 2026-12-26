@@ -17,6 +17,7 @@ const pages = new Map<string, { url: string }>([
   ["ja:", { url: "/ja" }],
   ["fr:", { url: "/fr" }],
   ["pt-BR:", { url: "/pt-BR" }],
+  ["ru:", { url: "/ru" }],
   ["en:agents", { url: "/agents" }],
   ["zh:agents", { url: "/zh/agents" }],
   ["zh-Hant:agents", { url: "/zh-Hant/agents" }],
@@ -24,6 +25,7 @@ const pages = new Map<string, { url: string }>([
   ["ja:agents", { url: "/ja/agents" }],
   ["fr:agents", { url: "/fr/agents" }],
   ["pt-BR:agents", { url: "/pt-BR/agents" }],
+  ["ru:agents", { url: "/ru/agents" }],
 ]);
 
 vi.mock("@/lib/source", () => ({
@@ -135,6 +137,16 @@ describe("docsAlternates", () => {
         "x-default": "https://www.multica.ai/docs/agents",
       },
     });
+  });
+
+  it("includes Russian hreflang only for existing Russian content", async () => {
+    const { docsAlternates } = await import("./site");
+    expect(docsAlternates(["agents"]).languages).not.toHaveProperty("ru");
+    existingDocs.add("agents.ru.mdx");
+    expect(docsAlternates(["agents"]).languages.ru).toBe("https://www.multica.ai/docs/ru/agents");
+    expect(docsAlternates([]).languages).not.toHaveProperty("ru");
+    existingDocs.add("index.ru.mdx");
+    expect(docsAlternates([]).languages.ru).toBe("https://www.multica.ai/docs/ru");
   });
 
   it("keeps the locale root alternates limited to real localized MDX pages", async () => {

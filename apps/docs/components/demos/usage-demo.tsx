@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Токены, стоимость и причины ошибок",
+    chapters: ["Обзор потребления", "Смена показателей", "Вкладка ошибок"],
+    caption: "Аналитика объединяет токены, стоимость, длительность выполнения и классы ошибок по проектам и агентам.",
+  },
   en: {
     title: "Inspect token usage, cost, and error breakdowns",
     chapters: ["Usage overview", "Switch metrics", "Errors tab"],

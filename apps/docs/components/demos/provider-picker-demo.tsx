@@ -12,6 +12,16 @@ const NEEDS: Need[] = ["resume", "mcp", "model"];
 const needIcon: Record<Need, typeof History> = { resume: History, mcp: Plug, model: Cpu };
 
 const copy = {
+  ru: {
+    title: "Выбор инструментов программирования с ИИ по возможностям",
+    needs: {
+      resume: "Продолжение сеанса",
+      mcp: "MCP под управлением Multica",
+      model: "Выбор модели в Multica",
+    } as Record<Need, string>,
+    matching: (n: number, total: number) => `${n} / ${total} инструментов`,
+    none: "Ни один инструмент не поддерживает все выбранные возможности.",
+  },
   en: {
     title: "Filter AI coding tools by capability",
     needs: {

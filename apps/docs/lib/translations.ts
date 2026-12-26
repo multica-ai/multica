@@ -4,6 +4,67 @@ import type { Lang } from "./i18n";
 // Fumadocs built-in UI strings (search, TOC, last-updated, etc.) per locale.
 // English uses Fumadocs defaults, so only the translated locales override them.
 export const uiTranslations: Partial<Record<Lang, Partial<Translations>>> = {
+  ru: {
+    "Ask AI(AI chat button)": "Спросить ИИ",
+    "Back to Home(404 page)": "На главную",
+    "Close Banner(banner)(aria-label)": "Закрыть баннер",
+    "Close Search(search dialog)(aria-label)": "Закрыть поиск",
+    "Close Sidebar(aria-label)": "Закрыть боковую панель",
+    "Close Sidebar(sidebar)(aria-label)": "Закрыть боковую панель",
+    "Close(image zoom)(aria-label)": "Закрыть",
+    "Collapse Sidebar(sidebar)(aria-label)": "Свернуть боковую панель",
+    "Copied Anchor Link(heading anchor)(aria-label)": "Ссылка на раздел скопирована",
+    "Copied Link(accordion)(aria-label)": "Ссылка скопирована",
+    "Copied Markdown(page actions)": "Markdown скопирован",
+    "Copied Text(code block)(aria-label)": "Текст скопирован",
+    "Copy Anchor Link(heading anchor)(aria-label)": "Скопировать ссылку на раздел",
+    "Copy Link(accordion)(aria-label)": "Скопировать ссылку",
+    "Copy Markdown(page actions)": "Скопировать Markdown",
+    "Copy Text(code block)(aria-label)": "Скопировать текст",
+    "Dark(theme switcher)(aria-label)": "Тёмная тема",
+    "Default(type table)": "По умолчанию",
+    "Hide Sidebar(sidebar)": "Скрыть боковую панель",
+    "Image Viewer(image zoom)(aria-label)": "Просмотр изображения",
+    "Layout Tab(layout tab trigger)": "Вкладка раздела",
+    "Light(theme switcher)(aria-label)": "Светлая тема",
+    "Next Image(image zoom)(aria-label)": "Следующее изображение",
+    "Open Search(search trigger)(aria-label)": "Открыть поиск",
+    "Open Sidebar(sidebar)(aria-label)": "Открыть боковую панель",
+    "Open in ChatGPT(page actions)": "Открыть в ChatGPT",
+    "Open in Claude(page actions)": "Открыть в Claude",
+    "Open in Cursor(page actions)": "Открыть в Cursor",
+    "Open in GitHub(page actions)": "Открыть в GitHub",
+    "Open in Scira AI(page actions)": "Открыть в Scira AI",
+    "Open(page actions)": "Открыть",
+    "Page Not Found(404 page)": "Страница не найдена",
+    "Parameters(type table)": "Параметры",
+    "Previous Image(image zoom)(aria-label)": "Предыдущее изображение",
+    "Prop(type table)": "Свойство",
+    "Read {url}, I want to ask questions about it.(page actions)": "Прочитай {url}, я хочу задать вопросы по этой странице.",
+    "Returns(type table)": "Возвращает",
+    "Search failed(search dialog)": "Ошибка поиска",
+    "Search failed, showing results for {query}(search dialog)": "Ошибка поиска. Показаны результаты для {query}",
+    "Show Sidebar(sidebar)": "Показать боковую панель",
+    "System(theme switcher)(aria-label)": "Системная тема",
+    "Table of Contents(inline table of contents)": "Содержание",
+    "The page you are looking for might have been removed, had its name changed, or is temporarily unavailable.(404 page)": "Страница могла быть удалена, переименована или временно недоступна.",
+    "Toggle Menu(mobile menu)(aria-label)": "Переключить меню",
+    "Type(type table)": "Тип",
+    "View as Markdown(page actions)": "Посмотреть Markdown",
+    displayName: "Русский",
+    "Search(search trigger)": "Поиск",
+    "Search(search dialog)": "Поиск",
+    "No results found(search dialog)": "Ничего не найдено",
+    "On this page(table of contents)": "На этой странице",
+    "No Headings(table of contents)": "Нет заголовков",
+    "Last updated on(page footer)": "Обновлено",
+    "Choose a language(language switcher)": "Выбрать язык",
+    "Choose a language(language switcher)(aria-label)": "Выбрать язык",
+    "Next Page(pagination)": "Следующая страница",
+    "Previous Page(pagination)": "Предыдущая страница",
+    "Toggle Theme(theme switcher)(aria-label)": "Переключить тему",
+    "Edit on GitHub(edit page)": "Редактировать на GitHub",
+  } satisfies Translations,
   zh: {
     "Search(search trigger)": "搜索",
     "Search(search dialog)": "搜索",
@@ -92,6 +153,7 @@ export const uiTranslations: Partial<Record<Lang, Partial<Translations>>> = {
 
 // Display name shown in the LanguageToggle dropdown.
 export const localeLabels: Record<Lang, string> = {
+  ru: "Русский",
   en: "English",
   zh: "简体中文",
   "zh-Hant": "繁體中文",
@@ -104,6 +166,12 @@ export const localeLabels: Record<Lang, string> = {
 // Copy for the welcome page (Hero + Byline). Pages are translated as MDX;
 // this dict only carries TSX-rendered chrome above the MDX body.
 export const homeCopy = {
+  ru: {
+    eyebrow: "Документация Multica",
+    titleLead: "Люди и агенты ",
+    titleAccent: "в одном месте.",
+    byline: ["Начало работы", "Обновлено в июле 2026", "Чтение: 2 минуты"],
+  },
   en: {
     eyebrow: "Multica Docs",
     titleLead: "Humans and agents,",
@@ -151,6 +219,7 @@ export const homeCopy = {
 // Chrome around the editorial demos embedded in docs pages. Each demo keeps
 // its own scenario copy next to its component.
 export const demoChromeCopy = {
+  ru: { play: "Воспроизвести", pause: "Пауза", replay: "Повторить", reset: "Сбросить" },
   en: { play: "Play", pause: "Pause", replay: "Replay", reset: "Reset" },
   zh: { play: "播放", pause: "暂停", replay: "重播", reset: "重置" },
   "zh-Hant": { play: "播放", pause: "暫停", replay: "重播", reset: "重設" },

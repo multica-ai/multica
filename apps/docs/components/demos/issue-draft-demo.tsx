@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Создание задачи с агентом (C)",
+    chapters: ["Нажатие C", "Описание цели", "Создание и запуск"],
+    caption: "Нажмите C в любом месте рабочего пространства, опишите цель обычным языком, и Multica подготовит и запустит задачу.",
+  },
   en: {
     title: "Create an issue (C)",
     chapters: ["Press C", "Assign & describe", "Create & start"],

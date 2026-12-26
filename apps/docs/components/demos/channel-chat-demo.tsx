@@ -7,6 +7,26 @@ import { EditorialFigure, useDemoCopy } from "./demo-kit";
 type Command = "mention" | "issue";
 
 const copy = {
+  ru: {
+    kicker: "СВЯЗЬ С МЕССЕНДЖЕРОМ",
+    title: "Как сообщения проходят между мессенджером и Multica",
+    tabs: { mention: "@-упоминание → Быстрый ответ", issue: "/issue → Задача с отслеживанием" },
+    channelZone: "SLACK / LARK / TELEGRAM / WECOM / DISCORD",
+    multicaZone: "РАБОЧЕЕ ПРОСТРАНСТВО MULTICA",
+    msgMention: "@Engineer Обобщи сегодняшние сбои проверок CI",
+    msgIssue: "/issue Исправить нестабильный тест оформления заказа в Safari",
+    bridgeTitle: "Подключённый бот",
+    bridgeSub: "Передаёт групповые @-упоминания и команды",
+    chatResultTitle: "Запуск чата Multica",
+    chatResultSub: "Ответ прямо в той же ветке",
+    issueResultTitle: "Создана задача ENG-48",
+    issueResultSub: "Назначена Engineer · Запуск начинается сразу",
+    replyLoop: "Ответ или ссылка на задачу возвращается в канал",
+    captions: {
+      mention: "В групповом чате запуск вызывают только сообщения с @-упоминанием подключённого бота. Ответ поступает в ту же ветку чата.",
+      issue: "Начните сообщение с `/issue`, чтобы создать отслеживаемую задачу Multica прямо из чата и запустить агента. Первая строка становится названием, остальные — описанием.",
+    },
+  },
   en: {
     kicker: "CHANNEL BRIDGE",
     title: "How messages flow between your chat app and Multica",

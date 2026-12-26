@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Назначение задачи агенту",
+    chapters: ["Выбор агента", "Подтверждение запуска", "Выполнение", "Результат"],
+    caption: "Назначение агента открывает подтверждение, переводит задачу в выполнение на время работы, затем в проверку вместе с ответом.",
+  },
   en: {
     title: "Assign an issue to an agent",
     chapters: ["Pick agent", "Confirm start", "Live run", "Delivered"],

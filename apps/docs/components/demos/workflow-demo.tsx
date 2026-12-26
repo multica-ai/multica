@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Передача задачи по процессу проекта",
+    chapters: ["Статусы процесса", "Подтверждение передачи", "Запуск следующего исполнителя"],
+    caption: "Переход к этапу с агентом-исполнителем позволяет подтвердить инструкции передачи и запускает следующего агента в той же задаче.",
+  },
   en: {
     title: "Hand off an issue through a project workflow",
     chapters: ["Workflow statuses", "Confirm handoff", "Next owner runs"],

@@ -8,6 +8,27 @@ import { EditorialFigure, useDemoCopy } from "./demo-kit";
 type Ws = "acme" | "personal";
 
 const copy = {
+  ru: {
+    kicker: "ВКЛАДКИ ПРИЛОЖЕНИЯ",
+    title: "У каждого пространства своя панель вкладок",
+    workspaces: {
+      acme: {
+        name: "Acme Engineering",
+        tabs: [
+          { label: "Задачи", pinned: true },
+          { label: "ACM-142 · Ограничение частоты запросов", active: true },
+          { label: "ACM-151 · Оформление заказа в Safari" },
+        ],
+        summary: "Закреплённые вкладки остаются на своей странице; открытие задачи создаёт новую вкладку, сохраняя список.",
+      },
+      personal: {
+        name: "Личный сайт",
+        tabs: [{ label: "Входящие", pinned: true }, { label: "SITE-1 · Создание портфолио", active: true }],
+        summary: "При переключении пространства меняется вся панель вкладок. После возврата в Acme Engineering сохраняются вкладки и положение прокрутки.",
+      },
+    },
+    shortcuts: "⌘1–9 — выбор вкладки · ⌘T — новая · ⌘W — закрыть",
+  },
   en: {
     kicker: "DESKTOP TABS",
     title: "Each workspace keeps its own tab strip",

@@ -26,6 +26,7 @@ describe("docs locale proxy matcher", () => {
     "/docs/zh",
     "/docs/fr/agents",
     "/docs/pt-BR/agents",
+    "/docs/ru/agents",
     "/docs/llms.txt",
     "/docs/llms-full.txt",
     "/docs/agents.md",
@@ -43,6 +44,7 @@ describe("markdownRewritePath", () => {
     ["/zh/agents.md", "/docs/zh/llms.mdx/agents"],
     ["/zh-Hant/index.md", "/docs/zh-Hant/llms.mdx"],
     ["/pt-BR/agents.md", "/docs/pt-BR/llms.mdx/agents"],
+    ["/ru/agents.md", "/docs/ru/llms.mdx/agents"],
   ])("serves %s as Markdown", (pathname, target) => {
     expect(markdownRewritePath(pathname, false)).toBe(target);
   });
@@ -52,6 +54,7 @@ describe("markdownRewritePath", () => {
     ["/agents", "/docs/en/llms.mdx/agents"],
     ["/zh", "/docs/zh/llms.mdx"],
     ["/ko/agents", "/docs/ko/llms.mdx/agents"],
+    ["/ru/agents", "/docs/ru/llms.mdx/agents"],
   ])("serves %s as Markdown when the client prefers it", (pathname, target) => {
     expect(markdownRewritePath(pathname, true)).toBe(target);
   });

@@ -7,6 +7,25 @@ import { EditorialFigure, useDemoCopy } from "./demo-kit";
 type Mode = "worktree" | "in_place";
 
 const copy = {
+  ru: {
+    kicker: "РЕЖИМ ВЫПОЛНЕНИЯ",
+    title: "Два запуска для одной локальной папки",
+    tabs: { worktree: "Параллельно (worktree)", in_place: "Напрямую (в папке)" },
+    run1: "ENG-21 · Обновить текст о ценах",
+    run2: "ENG-22 · Добавить ответы на вопросы",
+    workingCopy: "Ваша рабочая копия",
+    path: "~/Projects/marketing-site",
+    untouched: "Не меняется во время запусков",
+    modifiedDirectly: "Изменяется напрямую, по одному запуску",
+    waiting: "Ожидает завершения ENG-21",
+    branch1: "agent/engineer/eng-21",
+    branch2: "agent/engineer/eng-22",
+    isolated: "Изолированная worktree",
+    captions: {
+      worktree: "В параллельном режиме каждый запуск получает отдельную git worktree и возвращает ветку `agent/...` для проверки. Ваша рабочая копия не меняется.",
+      in_place: "В прямом режиме запуски выполняются по одному в вашей папке. ENG-22 ждёт освобождения каталога до завершения ENG-21.",
+    },
+  },
   en: {
     kicker: "EXECUTION MODE",
     title: "Two concurrent runs on one local folder",

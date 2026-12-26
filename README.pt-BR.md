@@ -36,7 +36,7 @@ sem vendor lock-in.
 
 [Site](https://multica.ai) · [Docs](https://multica.ai/docs/pt-BR) · [Início rápido](https://multica.ai/docs/pt-BR/cloud-quickstart) · [Download](https://multica.ai/download) · [Visão](VISION.pt-BR.md) · [Auto-hospedagem](https://multica.ai/docs/pt-BR/self-host-quickstart) · [Discord](https://discord.gg/W8gYBn226t) · [X](https://x.com/MulticaAI)
 
-[English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | **Português (Brasil)**
+[English](README.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | **Português (Brasil)** | [Русский](README.ru.md)
 
 </div>
 
@@ -274,7 +274,7 @@ autenticar: [Instale um runtime de agente](https://multica.ai/docs/pt-BR/install
 A documentação está disponível em [Português (Brasil)](https://multica.ai/docs/pt-BR),
 [English](https://multica.ai/docs), [简体中文](https://multica.ai/docs/zh),
 [繁體中文](https://multica.ai/docs/zh-Hant), [日本語](https://multica.ai/docs/ja),
-[한국어](https://multica.ai/docs/ko) e [Français](https://multica.ai/docs/fr).
+[한국어](https://multica.ai/docs/ko), [Français](https://multica.ai/docs/fr) e [Русский](https://multica.ai/docs/ru).
 
 ---
 

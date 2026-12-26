@@ -1,0 +1,277 @@
+---
+title: Участие в разработке
+description: Настройте локальную среду Multica, запускайте тесты и предлагайте изменения по соглашениям репозитория.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica — сервер Go и монорепозиторий pnpm. Проще всего начать с `make dev`:
+команда готовит окружение, базу и миграции текущей рабочей копии,
+затем запускает Web и API.
+
+## Требования [#requirements]
+
+- Node.js 22.
+- pnpm 10.28.2.
+- Go 1.26.9.
+- Docker Engine или Docker Desktop.
+- Git и Make.
+
+Источники истины для версий — корневой `package.json`, `server/go.mod`
+и рабочие процессы CI.
+
+## Первый запуск [#first-start]
+
+```bash
+git clone https://github.com/multica-ai/multica.git
+cd multica
+make dev
+```
+
+Основная рабочая копия использует `.env`. Если его нет, `make dev` создаёт
+из `.env.example`, запускает общий PostgreSQL, устанавливает зависимости,
+применяет миграции и запускает API и Web.
+
+Стандартные адреса:
+
+```text
+Web: http://localhost:3000
+API: http://localhost:8080
+```
+
+Фиксированный локальный код подтверждения берётся из конфигурации разработки.
+Не используйте локальный `.env` для доступной из интернета установки.
+
+## Разработка в worktree [#developing-in-a-worktree]
+
+Репозиторий поддерживает одновременную работу основной копии и нескольких
+worktree. Они разделяют один контейнер PostgreSQL, но имеют отдельные базы и порты.
+
+```bash
+git worktree add ../multica-feature -b feat/my-change main
+cd ../multica-feature
+make setup-worktree
+make start-worktree
+```
+
+`make setup-worktree` создаёт `.env.worktree`; имя базы и порты определяются
+по пути. Для повторного запуска:
+
+```bash
+make start-worktree
+```
+
+Для остановки Web и API текущего worktree:
+
+```bash
+make stop-worktree
+```
+
+Также можно напрямую выполнить `make dev`. Скрипт распознаёт worktree
+по файлу `.git` и выбирает `.env.worktree`.
+
+<Callout type="info">
+Разные worktree разделяют контейнер PostgreSQL, а не базу данных.
+Не создавайте отдельный проект Compose для каждого worktree.
+Сначала проверьте `POSTGRES_DB`, `PORT` и `FRONTEND_PORT` в `.env.worktree`.
+</Callout>
+
+## Основные команды [#common-commands]
+
+### Полный рабочий процесс [#full-workflow]
+
+```bash
+make up               # Start this checkout's environment (C=api,collab,web,daemon,desktop)
+make status           # Show what is running and prove it is this environment
+make list             # List every environment on this machine
+make down             # Stop the processes, keep the database
+make down C=daemon    # Stop only the listed components
+make destroy          # Stop, then drop the database and free the slot
+make gc               # Collect expired or directory-less environments
+make dev              # Prepare and start the current checkout in the foreground
+make check            # Run the complete local verification workflow
+make build            # Build the server, CLI, and migrate binaries
+```
+
+`make up` рассматривает окружение как именованный объект: под блокировкой
+выделяет порты API, Web и рендерера Desktop, имя базы и профиль CLI
+и записывает их в `~/.multica/dev/`. Две рабочие копии не займут один слот
+без предупреждения. Команда проверяет базу через `DATABASE_URL`,
+а сервер — через `GET /health`, возвращающий `pid`, `commit` и `started_at`.
+Одного HTTP 200 недостаточно: его мог вернуть оставшийся на порту процесс.
+`make destroy` удаляет базу, профиль CLI, рабочие каталоги демона, Desktop userData
+и запись реестра. При неудачном удалении запись остаётся для повторной попытки.
+Временные окружения после TTL по возможности очищаются при следующем `make up`.
+
+### Интерфейс [#frontend]
+
+```bash
+pnpm install
+pnpm dev:web
+pnpm dev:desktop
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm test
+```
+
+Корневые команды по умолчанию исключают мобильное приложение.
+У него отдельные скрипты и CI. До изменений прочитайте `apps/mobile/AGENTS.md`.
+
+### Сервер [#backend]
+
+```bash
+make server
+make daemon
+make test
+make migrate-up
+make migrate-down
+make sqlc
+```
+
+`make test` готовит базу и применяет миграции до тестов Go.
+В worktree без `.env` команда `make` автоматически выбирает `.env.worktree`.
+Можно задать его явно: `make test ENV_FILE=.env.worktree`.
+
+Перед `make test`, `make check` или `make check-worktree` остановите
+API разработки, использующий ту же базу, чтобы фоновые обработчики
+не забирали тестовые задания. Выберите способ, соответствующий запуску:
+
+- После `make up` — `make down C=api`.
+- После `make start` / `make dev` — `make stop`; после `make start-worktree` — `make stop-worktree`.
+- После `make server` — Ctrl-C в его терминале.
+
+Для команды CLI из исходников:
+
+```bash
+make cli ARGS="issue list"
+```
+
+Чтобы продлить зарегистрированное окружение, включая уже истёкшее,
+выполните из его рабочей копии `make up ARGS="--ttl 48"`.
+Данные сохранятся, будет задан новый TTL на 48 часов.
+
+## Изменение возможностей интерфейса [#changing-frontend-features]
+
+Размещайте общие возможности Web и Desktop по ответственности:
+
+1. Типы API, запросы, мутации и независимую логику — в `packages/core/`.
+2. Базовый интерфейс — в `packages/ui/`; он не должен зависеть от бизнес-кода.
+3. Бизнес-страницы и компоненты — в `packages/views/`.
+4. Next.js, Electron и адаптеры маршрутизации оставляйте в соответствующем приложении.
+5. Подключайте общие страницы и в Web, и в Desktop.
+
+TanStack Query управляет серверными данными. Zustand — состоянием клиента:
+фильтрами, черновиками и компоновкой. Точные границы описаны
+в [Архитектуре проекта](/developers/architecture) и корневом `AGENTS.md`.
+
+При добавлении или изменении API обновите схему Zod в `packages/core/api/`
+и добавьте тесты разбора отсутствующих полей, неизвестных значений
+перечислений и некорректных данных.
+
+## Изменение базы данных [#changing-the-database]
+
+Миграции находятся в `server/migrations/`, запросы — в `server/pkg/db/queries/`.
+
+1. Выбирайте следующий свободный числовой префикс и создавайте `.up.sql` и `.down.sql`.
+2. Не добавляйте внешние ключи БД, каскадное удаление и обновление. Связи и очистку обеспечивайте на уровне приложения.
+3. Каждый новый индекс должен использовать `CREATE INDEX CONCURRENTLY` или `CREATE UNIQUE INDEX CONCURRENTLY`.
+4. Для каждого такого индекса нужен отдельный файл миграции только с этим выражением.
+5. После изменения запросов запускайте `make sqlc` и коммитьте результат в `server/pkg/db/generated/`.
+6. Не редактируйте сгенерированные sqlc файлы вручную.
+
+Если несколько записей должны пройти или откатиться вместе,
+используйте транзакцию приложения на уровне сервиса.
+
+## Расположение тестов [#test-locations]
+
+| Изменение | Где тестировать |
+| --- | --- |
+| Общая бизнес-логика, запросы, хранилища | `packages/core/*.test.ts` |
+| Общие страницы и компоненты | `packages/views/*.test.tsx` |
+| Платформенные связи Web или Desktop | Соответствующий каталог `apps/*` |
+| Сквозные сценарии | `e2e/*.spec.ts` |
+| Сервер | `*_test.go` в соответствующем пакете Go |
+
+Начните с ближайшей к изменению проверки, затем расширяйте охват.
+Для изменения только документации:
+
+```bash
+pnpm --filter @multica/docs typecheck
+```
+
+Для общих изменений интерфейса:
+
+```bash
+pnpm typecheck
+pnpm test
+```
+
+Для серверных изменений:
+
+```bash
+make test
+```
+
+Перед отправкой:
+
+```bash
+make check
+```
+
+`make check` проверяет типы TypeScript, модульные тесты, тесты Go
+и Playwright E2E. CI также собирает и проверяет линтером изменённые части
+и выполняет проверки платформ и установщиков.
+
+## Сброс текущей базы разработки [#resetting-the-current-development-database]
+
+Для чистых данных сбрасывайте базу из **файла окружения текущей рабочей копии**:
+
+```bash
+make stop
+make db-reset
+make start
+```
+
+`make db-reset` удаляет и пересоздаёт текущую `POSTGRES_DB` и отказывается
+подключаться к удалённой базе. Перед запуском проверьте `.env`
+или `.env.worktree` и подтвердите целевую базу.
+
+## Создание обращения на GitHub [#opening-an-issue]
+
+- **[Запрос возможности](https://github.com/multica-ai/multica/blob/main/.github/ISSUE_TEMPLATE/feature_request.yml):** объясните **Problem** (проблему) и **Goal** (цель). Общие **Proposal** (предложение), **Alternatives** (альтернативы) и **Screenshots** (скриншоты) необязательны. Можно описать проблему без проектирования решения.
+- **[Сообщение об ошибке](https://github.com/multica-ai/multica/blob/main/.github/ISSUE_TEMPLATE/bug_report.yml):** опишите **Problem**, **Expected behavior** (ожидаемое поведение) и **Steps to reproduce** (воспроизведение). Для непостоянной ошибки укажите попытки и частоту. Скриншоты, журналы и сведения об окружении необязательны.
+
+Выберите затронутую область для маршрутизации обращения. Сообщения об ошибках
+также запрашивают тип установки. Скриншоты в обращениях необязательны:
+правило обязательных скриншотов для PR с изменением интерфейса
+или взаимодействия к ним не относится.
+
+## Перед отправкой [#before-submitting]
+
+- Прочитайте корневой `AGENTS.md` и соответствующие вложенные инструкции.
+- Меняйте только необходимую для задачи область.
+- Пишите комментарии кода на английском.
+- Не коммитьте `.env`, токены, результаты сборки и локальные пути.
+- Используйте conventional commits, например `feat(scope)`, `fix(scope)` или `docs`.
+
+### Требования к pull request [#pull-request-requirements]
+
+Используйте [шаблон PR](https://github.com/multica-ai/multica/blob/main/.github/PULL_REQUEST_TEMPLATE.md)
+и следуйте [требованиям к вкладу](https://github.com/multica-ai/multica/blob/main/CONTRIBUTING.ru.md#pull-request-requirements):
+
+1. **Problem:** конкретная проблема, кого затрагивает и почему важна.
+2. **Goal:** предполагаемый результат изменения.
+3. **Proposal:** общее устройство решения и почему оно достигает цели. Объясните читателю без глубокого знания проекта; сведите детали реализации к минимуму.
+4. **Alternatives, необязательно:** при необходимости кратко опишите другие подходы и причину отказа от них.
+5. **Screenshots:** для изменений интерфейса и взаимодействия приложите скриншоты или запись работающего приложения с затронутыми экранами и состояниями. Сравнение до и после настоятельно рекомендуется; для нового экрана покажите результат. Если влияния на интерфейс или взаимодействие нет, укажите «N/A» и объясните причину.
+
+**PR с изменением интерфейса или взаимодействия без скриншотов или записи
+по умолчанию отклоняются.** Ревьюер должен запросить изменения или закрыть PR,
+пока доказательства не предоставлены. Без описания проблемы, цели
+или общего предложения PR также не готов к проверке.
+
+## Что дальше [#next-steps]
+
+- [Соглашения разработки](/developers/conventions) — контракты репозитория: имена, термины и китайские тексты.
+- [Архитектура проекта](/developers/architecture) — слои, общие пакеты и путь одного выполнения.

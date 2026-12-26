@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Создание и настройка агента",
+    chapters: ["Новый агент", "Выбор среды выполнения", "Настройка идентичности"],
+    caption: "Выберите подключённую локальную среду выполнения, задайте инструкции, модель и доступ перед созданием агента.",
+  },
   en: {
     title: "Create and configure an agent",
     chapters: ["Open New Agent", "Choose runtime", "Configure identity"],

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { createI18nSearchAPI } from "fumadocs-core/search/server";
 import { i18n } from "./i18n";
 import { searchLocaleMap, tokenizeCJK, tokenizeJapanese } from "./search-locales";
 
@@ -26,5 +27,25 @@ describe("tokenizers", () => {
 
   it("keeps kana for Japanese", () => {
     expect(tokenizeJapanese("タスクを作成")).toEqual(["タ", "ス", "ク", "を", "作", "成"]);
+  });
+});
+
+
+describe("Russian documentation search", () => {
+  const api = createI18nSearchAPI("simple", {
+    i18n,
+    localeMap: searchLocaleMap,
+    indexes: [
+      { title: "Русская страница", content: "Напоминания возвращают агента к задаче. Очередь запусков поддерживает Codex.", url: "/ru/issue-wakeups", locale: "ru" },
+      { title: "English page", content: "Напоминания Очередь Codex", url: "/issue-wakeups", locale: "en" },
+    ],
+  });
+
+  it.each(["НАПОМИНАНИЯ", "очередь", "Codex"])("finds Russian body content for %s without leaking other locales", async (query) => {
+    const response = await api.GET(new Request(`https://example.test/api/search?locale=ru&query=${encodeURIComponent(query)}`));
+    expect(response.ok).toBe(true);
+    expect(await response.json()).toEqual([
+      expect.objectContaining({ url: "/ru/issue-wakeups" }),
+    ]);
   });
 });

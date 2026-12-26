@@ -4,6 +4,11 @@ import { CLIP_MANIFEST } from "./clip-manifest";
 import { EditorialClip, useDemoCopy } from "./demo-kit";
 
 const copy = {
+  ru: {
+    title: "Напоминание для продолжения задачи",
+    chapters: ["Открытие будильников", "Выбор времени или события", "Правило сохранено"],
+    caption: "Добавьте на боковой панели задачи напоминание по времени или событию: при выполнении условия агент автоматически вернётся к задаче.",
+  },
   en: {
     title: "Schedule a follow-up wakeup on an issue",
     chapters: ["Open Wakeups", "Pick time or event", "Rule scheduled"],

@@ -1,0 +1,647 @@
+---
+title: Использование CLI
+description: Установка и вход в Multica CLI, управление рабочими пространствами, задачами, агентами и средами выполнения из терминала.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+
+Multica CLI подключает локальные среды выполнения и управляет пространствами, задачами, агентами и автоматизацией из терминала. Страница описывает основные сценарии; параметры установленной версии всегда определяются собственным `--help` каждой команды.
+
+## Установка [#installation]
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+```
+
+При установленном Homebrew также можно выполнить:
+
+```bash
+brew install multica-ai/tap/multica
+```
+
+</Tab>
+<Tab value="Windows">
+
+Выполните в PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+```
+
+</Tab>
+</Tabs>
+
+Проверьте установку:
+
+```bash
+multica version
+```
+
+## Первое подключение [#first-connection]
+
+Выберите сервис:
+
+<Tabs items={["Multica Cloud", "Собственный экземпляр"]}>
+<Tab value="Multica Cloud">
+
+```bash
+multica setup
+```
+
+</Tab>
+<Tab value="Собственный экземпляр">
+
+```bash
+multica setup self-host \
+  --server-url https://api.example.com \
+  --app-url https://app.example.com
+```
+
+</Tab>
+</Tabs>
+
+`setup` сохраняет адрес сервера, открывает браузер для входа и запускает демон. После завершения проверьте:
+
+```bash
+multica auth status
+multica daemon status
+```
+
+Если нужен только повторный вход без перезаписи остальной конфигурации, выполните `multica login`.
+
+На компьютере без браузера, например в SSH-сеансе, контейнере или облачной виртуальной машине, добавьте `--remote`; `multica setup` тоже поддерживает его:
+
+```bash
+multica login --remote
+```
+
+CLI выводит URL. Откройте его в браузере любого устройства, войдите и подтвердите запрос. Страница покажет одноразовый код; вставьте его в терминал для завершения. Код действует один раз, истекает через 5 минут и завершает вход только для CLI, напечатавшего URL.
+
+Также можно заранее создать персональный токен доступа в веб-настройках и ввести через:
+
+```bash
+multica login --token
+```
+
+Команда предлагает вставить токен в терминал, не сохраняя полное значение в истории оболочки.
+
+## Выбор рабочего пространства [#choosing-a-workspace]
+
+Выведите список пространств и переключите используемое по умолчанию:
+
+```bash
+multica workspace list
+multica workspace switch <slug>
+```
+
+Следующие команды используют это пространство. Для одной команды переопределите его через `--workspace-id` или задайте `MULTICA_WORKSPACE_ID`.
+
+Приглашение участников:
+
+```bash
+multica workspace member invite teammate@example.com
+multica workspace member invite admin@example.com --role admin
+```
+
+## Основные операции с задачами [#common-issue-operations]
+
+```bash
+# View and search
+multica issue list
+multica issue get MUL-123
+multica issue search "login failure"
+
+# Create and update
+multica issue create --title "Fix login failure"
+multica issue status MUL-123 in_progress
+multica issue assign MUL-123 --to "Backend Agent"
+
+# Comments and runs
+multica issue comment list MUL-123
+multica issue comment add MUL-123 --content "Check the regression tests first"
+multica issue comment update <comment-id> --expected-revision 2 --content "Check the regression tests and release notes"
+multica issue comment pin <comment-id>
+multica issue comment unpin <comment-id>
+multica issue runs MUL-123
+```
+
+Читайте длинные описания и комментарии из stdin, чтобы не обрабатывать переносы строк и кавычки:
+
+```bash
+multica issue create --title "Upgrade notes" --description-stdin < notes.md
+multica issue comment add MUL-123 --content-stdin < review.md
+multica issue comment update <comment-id> --expected-revision 2 --content-file revised-review.md
+```
+
+Комментарий вмещает до 65 536 символов с одинаковым подсчётом для всех языков. `issue comment add` отклоняет более длинный текст до отправки. Сохраните длинный журнал или выгрузку в файл и передайте через `--attachment <path>`.
+
+Просмотр, остановка или повтор отдельного запуска:
+
+```bash
+multica issue run-messages <task-id> --issue MUL-123
+multica issue cancel-task <task-id> --issue MUL-123
+multica issue rerun-task <run-id> --issue MUL-123
+multica issue rerun-task <run-id> --issue MUL-123 --fresh
+```
+
+Добавьте комментарий в ещё работающий запуск вместо постановки следующего в очередь. Это доступно только запускам, принимающим дополнительные сообщения; корректировать агента можно тогда же, когда комментарий мог бы его запустить:
+
+```bash
+multica issue comment add MUL-123 --content-file note.md --steer <task-id>
+multica issue comment add MUL-123 --content-file note.md --steer-active
+```
+
+Обычное `@Name` в тексте комментария остаётся текстом. CLI предупреждает в stderr без разрешения имён, изменения комментария или ошибки команды. Для упоминания агента, участника или команды используйте каноническую ссылку с типом и идентификатором, например `[@Name](mention://agent/<id>)`. Код, ссылки, почта, обозначения пакетов и путей исключаются из этой диагностики.
+
+Для работы, порученной другим агентом, `issue comment add` может вернуть `no_agent_route: true` в задаче исполнителя. CLI также сообщает в stderr, что ни упоминание, ни правило команды не запустило агента. Проверяйте ссылку и существующие напоминания, только если кто-то ещё должен действовать. Прямые ответы на запросы людей и самостоятельно назначенные напоминания не предупреждают. Старые серверы не возвращают поле.
+
+При тайм-ауте или потере соединения `issue comment add` комментарий уже мог сохраниться. Внутри запуска агента повтор той же команды безопасен: CLI передаёт ключ идемпотентности из запуска, задачи, родителя, содержимого и вложений, а сервер возвращает сохранённый комментарий вместо повторной публикации. В остальных случаях передавайте один `--idempotency-key <key>` при каждой попытке для такой же защиты. Старые серверы игнорируют ключ.
+
+Если в том же проекте и у того же родителя уже есть открытая задача с тем же названием без учёта регистра и лишних пробелов, `issue create` отказывает и указывает её. Для намеренного создания второй добавьте `--allow-duplicate`. Для отметки дубликата используйте `multica issue status MUL-124 cancelled --duplicate-of MUL-123`.
+
+Для последовательной передачи PR задайте `issue create --title "..." --pr-auto-complete off` или `issue update <id> --pr-auto-complete off`, чтобы статус задачи сохранялся при слияниях. `--pr-auto-complete on` возвращает правило пространства со следующего события PR. `issue pull-requests <id>` показывает переопределение задачи, настройку пространства, целевой статус и состояние решения даже без связанных PR. Когда ни один PR не может связаться с задачами пространства, добавляется строка `Auto-link` с причиной: не подключено [приложение GitHub](/github-integration) или [собственный Git-провайдер](/vcs-integration) либо автоматическая привязка отключена. Поддерживающие серверы атомарно сохраняют переопределение при создании; старые получают отдельный PUT. При его сбое CLI сообщает идентификатор созданной задачи и команду обновления для повтора; не повторяйте создание.
+
+### Массовое обновление [#batch-updates]
+
+Примените одно изменение к нескольким задачам или передайте по одному ключу либо UUID на строку через `--ids-stdin`:
+
+```bash
+multica issue batch update MUL-123 MUL-124 --priority high --add-label QA --dry-run
+multica issue batch update MUL-123 MUL-124 --priority high --add-label QA
+multica issue batch update MUL-123 MUL-124 --property "Severity=High" --unset-property Reviewer
+```
+
+`--add-label` и `--remove-label` сохраняют остальные метки; `--clear-labels` очищает до добавлений. `--property` задаёт значение, `--unset-property` очищает; многозначные свойства заменяются целиком. Поддерживаются также статус, исполнитель, проект, даты, родитель и этап. Добавьте `--no-start` для изменения без запусков агентов.
+
+Каждая задача получает результат: `updated`, `unchanged` или `skipped` с причиной. При любом пропуске команда печатает результаты и выходит с ненулевым кодом; успешные изменения сохраняются. Исправляйте и повторяйте только пропущенные задачи. `--dry-run` показывает проверки и план изменений без записи.
+
+### Удаление задач [#deleting-issues]
+
+Удалите одну задачу или передайте несколько ключей либо полных UUID для общей операции:
+
+```bash
+multica issue delete MUL-123
+multica issue delete MUL-123 MUL-124 --yes --output json
+```
+
+Удаление необратимо: убирает комментарии и вложения, отменяет работающие запуски, отмечает связанные запуски автопилотов неудачными, очищает ссылающиеся на удалённые задачи отметки дубликатов и отвязывает подзадачи без удаления. Все идентификаторы разрешаются до подтверждения; неизвестная или недоступная задача прерывает команду до удаления.
+
+Команда спрашивает подтверждение. `--yes` пропускает вопрос; без него неинтерактивный запуск, который не может ответить, завершается без удаления.
+
+`--dry-run` проверяет удаляемые объекты и права без записи и запроса подтверждения:
+
+```bash
+multica issue delete MUL-123 MUL-124 --dry-run --output json
+```
+
+### Хронология [#timeline]
+
+`issue get` показывает текущее состояние задачи. `issue timeline` перечисляет по времени изменения статуса, приоритета, исполнителя, названия, дат, связей, события напоминаний и ручные вмешательства в запуски вперемежку с комментариями. Это отвечает на вопросы о времени перехода на ревью и длительности текущего статуса. Для истории и исходов запусков используйте `issue runs`:
+
+```bash
+multica issue timeline MUL-123 --action status_changed
+multica issue timeline MUL-123 --activity-only --output json
+multica issue timeline MUL-123 --since 2026-08-19T00:00:00Z
+```
+
+`--activity-only` исключает комментарии, сохраняя все записи активности. `--action` выбирает только указанные действия, повторяется и подразумевает `--activity-only`. Сервер ограничивает глубину истории; при усечении stderr содержит предупреждение, и вывод не подходит для определения длительностей.
+
+### Чтение длинных обсуждений [#reading-long-comment-threads]
+
+Чтение комментариев по одному расходует много токенов агента. Сначала просмотрите обсуждения, затем откройте нужное:
+
+```bash
+multica issue comment list MUL-123 --roots-only --summary --output json --compact
+multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json --compact
+```
+
+- `--roots-only` возвращает только корневые комментарии с числом ответов и временем последней активности.
+- `--summary` сокращает каждый комментарий до короткого предпросмотра.
+- `--compact` для JSON исключает неинформативные поля, например повторяющийся `issue_id` и пустые массивы.
+- `--recent N` возвращает N последних активных обсуждений со всеми ответами; вывод может быть длинным.
+- Закрытые обсуждения по умолчанию сворачиваются до корня и вывода; `--full` возвращает весь текст.
+
+В списках тоже можно оставить нужные поля: `multica issue list --output json --fields id,identifier,title,status`. Фильтрация происходит в CLI и уменьшает вывод и контекст, а не запрос.
+
+Для списка по времени последнего изменения задайте вместе `--updated-since` и `--updated-until` в RFC3339. Сервер возвращает задачи с текущим `updated_at` не раньше `since` и строго до `until`: `[since, until)`. Флаги совместимы с фильтрами, сортировкой и страницами. Сохраняйте границы между страницами; параллельные изменения могут менять выборку, поскольку пагинация не даёт снимка.
+
+```bash
+multica issue list --updated-since 2026-11-05T10:00:00Z \
+  --updated-until 2026-11-05T10:01:00Z \
+  --sort created_at --direction asc --limit 100 --offset 0 \
+  --output json --fields id,workspace_id,project_id,title
+```
+
+### Напоминания [#wakeups]
+
+Напоминание начинает обычный запуск агента по событию, выполнению условия или времени. Полные правила: [Напоминания по задачам](/issue-wakeups).
+
+```bash
+multica issue wakeup events
+multica issue wakeup create MUL-123 --agent-id <agent-id> \
+  --event comment.created --filter-actor-type member --filter-actor-id <user-id> \
+  --instruction "When they reply, update the quote from their answer"
+multica issue wakeup create MUL-123 --agent-id <agent-id> \
+  --kind every --every 1h --expires-in 72h \
+  --instruction "Check whether the supplier has replied"
+multica issue wakeup list MUL-123
+multica issue wakeup runs MUL-123 <wakeup-id>
+```
+
+Создание из терминала участника требует `--agent-id`; агент внутри собственного запуска по умолчанию будит себя.
+
+## Напоминания чата [#chat-wakeups]
+
+Только агент внутри запуска чата может использовать `chat wakeup`; текущий диалог определяется автоматически. Команды не принимают идентификатор сеанса и недоступны из обычного терминала участника или запуска задачи. Элементы управления пользователя описаны в [Возвращении позже](/chat#follow-up-later).
+
+```bash
+multica chat wakeup create --title "Review ready" \
+  --until-issue MUL-123 --state in_review --expires-in 48h \
+  --instruction "Summarize the result in this conversation"
+multica chat wakeup create --title "Check back in two hours" \
+  --after 2h --instruction "Remind the user to review the result"
+multica chat wakeup list
+```
+
+Используйте ровно одно условие `--until-*`, `--at` / `--after` или `--every`. Создание и обновление требуют `--title` и `--instruction` либо `--instruction-file`. `update` заменяет конфигурацию и запускает относительные сроки заново; нельзя переключать правило между условием, напоминанием и проверкой. Условия и проверки по умолчанию действуют 24 часа, максимум 7 дней через `--expires-in` или `--expires-at`. Напоминания допускают до 30 дней без флагов истечения. Проверки выполняются не чаще раза в 10 минут и не более 100 раз до срока: `--every 10m` с обычными 24 часами дал бы 144 проверки и отклоняется. Выберите больший интервал или более ранний срок, например `--expires-in 16h`.
+
+Условия: `--until-issue` с `--state` или `--status`, `--until-children-done` с необязательным `--stage`, `--until-pr`, `--until-run`, `--until-reply` с необязательным `--from <user-id>`. Условие PR использует зеркалируемый в пространстве GitHub PR: `owner/repo#N[:merged|closed|checks]`. `checks` ждёт окончания проверок текущего коммита независимо от успеха или сбоя. Условие `checks` можно создать только при чтении статусов CI сервером из GitHub; собственному серверу нужны `GITHUB_APP_ID` и `GITHUB_APP_PRIVATE_KEY`. См. [Интеграция с GitHub](/github-integration). Уже завершённая при создании проверка записывается как исходная и не будит агента сразу.
+
+`list`, `get <id>` и `cancel <id>` позволяют проверить или отменить правило. Во время регулярной проверки `checkin <id> --note "..."` записывает тихое обновление без ответа, а `finish <id>` завершает проверку при достижении цели. Последний ход по сроку должен отчитаться и не может закончиться тихой проверкой.
+
+## Агенты и навыки [#agents-and-skills]
+
+```bash
+multica agent list
+multica agent get <agent-id>
+multica agent create --help
+multica agent update <agent-id> --help
+
+multica skill list
+multica skill get <skill-id>
+multica skill import --url <skill-url>
+multica agent skills list <agent-id>
+multica agent skills add <agent-id> --skill-ids <skill-id>
+multica agent skills remove <agent-id> --skill-ids <skill-id>
+```
+
+Для отключения нескольких навыков передайте в `remove` ID через запятую. Команда останавливается при первой ошибке, сохраняя предыдущие удаления. Перед повтором проверьте `multica agent skills list <agent-id>`.
+
+При совпадении имени импорт по умолчанию останавливается без изменения существующего. Выберите нужное действие:
+
+```bash
+multica skill import --url <skill-url> --on-conflict overwrite
+multica skill import --url <skill-url> --on-conflict rename
+multica skill import --url <skill-url> --on-conflict skip
+```
+
+`overwrite` разрешён только создателю навыка и сохраняет исходные идентификатор и привязки агентов.
+
+Переменные окружения и MCP часто содержат токены. Значения командной строки остаются в истории оболочки и выводе `ps`; используйте формы `-file` или `-stdin`:
+
+```bash
+multica agent create --name "Ops helper" --runtime-id <runtime-id> \
+  --custom-env-file ./agent-env.json \
+  --mcp-config-file ./mcp.json \
+  --custom-args '["--max-turns", "40"]'
+
+multica agent env set <agent-id> --custom-env-stdin < agent-env.json
+multica agent update <agent-id> --mcp-config-file ./mcp.json
+```
+
+- Флаги `--custom-env` доступны только у `agent create`. Позднее меняйте переменные через `agent env set`, заменяющий весь набор. Ключи со значением `****` сохраняют прежнее значение. `agent env get` и `agent env set` печатают маску `****`; `--show-values` раскрывает значения, например для переноса другому агенту.
+- `agent update --mcp-config null` очищает MCP.
+- `--custom-args` — массив JSON в конце аргументов запуска. Выбирайте модель через `--model`; некоторые инструменты отклоняют `--model` в пользовательских аргументах.
+- `--permission-mode` определяет право вызова: `private` только владельцу или `public_to` с `--public-to-workspace` либо `--public-to-member <user-id>`. Старая форма `--visibility private|workspace` преобразуется в `--permission-mode`; при наличии обоих приоритет у `--permission-mode`. В Multica Cloud `--public-to-member` требует Business. См. [Тарифы и оплата](/billing#business-features).
+
+### История запусков агента [#agent-run-history]
+
+`multica agent tasks <agent-id> --limit 200` возвращает первую страницу новых запусков. Размер по умолчанию и максимум — 200. При наличии следующих stderr печатает курсор; передайте его без изменений как `--before '<cursor>'`. `--output json` сохраняет вывод массивом и включает использование только этой страницы.
+
+Соответствующая точка `GET /api/agents/{id}/tasks` принимает `limit` и `before` и сохраняет JSON-массив. Заголовок `X-Agent-Tasks-Next-Cursor` даёт следующий курсор; отсутствие означает последнюю страницу. Курсор сохраняет порядок `(created_at, id)`, включая точность времени. Некорректные лимиты и курсоры возвращают HTTP 400; лимиты выше 200 ограничиваются. Клиент без перехода по курсору получает только 200 новых запусков.
+
+## Демон и среды выполнения [#daemon-and-runtimes]
+
+```bash
+multica daemon start
+multica daemon stop
+multica daemon restart
+multica daemon status --output json
+multica daemon logs --follow
+
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"
+multica runtime usage <runtime-id>
+multica runtime activity <runtime-id>
+```
+
+```bash
+multica daemon autostart enable
+multica runtime usage <runtime-id> --days 30
+multica runtime update <runtime-id> --target-version <version> --wait
+multica runtime profile create --display-name "Internal Claude wrapper" \
+  --command-name ccms --fixed-args '["start","q36"]' --runtime-type claude
+```
+
+`daemon autostart` регистрирует текущий профиль для старта при входе. Особенности платформ: [Запуск при входе](/daemon-runtimes#autostart). `runtime usage` по умолчанию охватывает 90 дней, `--days` — до 365. `runtime update` просит демон компьютера обновить CLI до версии. В отличие от **Обновить** на странице **Среды выполнения**, которое [ждёт освобождения](/daemon-runtimes#updating-cli), запрос не ставится в очередь: при работающих задачах он завершается ошибкой. `--wait` ждёт завершения и выходит с ненулевым кодом при сбое обновления, его тайм-ауте или тайм-ауте ожидания. `runtime profile create` выбирает совместимый инструмент через `--runtime-type`; старый `--protocol-family` тоже действует. `--command-name` — только исполняемый файл; фиксированные аргументы задаются `--fixed-args`, массивом строк JSON как `--custom-args`. В `update` каждый флаг меняет своё поле: смена `--command-name` сохраняет аргументы, `--fixed-args '[]'` очищает. `runtime profile create` по умолчанию привязывается к этому компьютеру; `--daemon-id <id>` выбирает другой зарегистрированный локальный компьютер. Старый непривязанный профиль привяжите через `multica runtime profile update <profile-id> --daemon-id <id>`.
+
+Удаление среды с привязанными активными агентами по умолчанию отклоняется. `multica runtime delete <id> --cascade` отвязывает их, сохраняет конфигурацию и историю, отменяет активные запуски. Экземпляр существующего пользовательского профиля никогда не удаляется каскадно: когда он отключён и не имеет активных агентов или незавершённых запусков, владелец или администратор пространства выводит его из эксплуатации командой `multica runtime delete <id>`.
+
+Устройство и пользовательские профили описаны в разделе [Демон и среды выполнения](/daemon-runtimes).
+
+## Окружения [#environments]
+
+```bash
+multica env start web
+multica env start web --wait=false
+multica env list
+multica env stop web
+```
+
+`multica env`, полная форма `multica environment`, поднимает окружения из `.multica/environments.toml` репозитория. Демон контролирует их: они работают после завершения запуска, отображаются справа в задаче и останавливаются по TTL. `start` ждёт ответа и выводит URL. Команды используют учётные данные задачи и работают только внутри запуска агента; самостоятельно используйте боковую панель. Формат и примеры: [Окружения](/environments).
+
+## Проекты, пространства и автопилоты [#projects-workspaces-and-autopilots]
+
+```bash
+multica project create --title "Summer campaign" --lead "Lei Li" \
+  --repo https://github.com/acme/campaign-site
+multica project resource add <project-id> --type github_repo \
+  --url https://github.com/acme/brand-assets --default-branch-hint main
+
+multica workspace create --name "Operations" --slug ops --issue-prefix OPS
+multica workspace update --context-stdin < team-context.md
+
+multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
+  --mode create_issue --issue-title-template "Sales report {{date}}"
+multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/London
+```
+
+`project create --workflow <id|name|default>` выбирает процесс при создании. Принимается префикс идентификатора или точное имя; без флага или с `default` используется процесс пространства. Неоднозначные и некорректные ссылки отклоняются до создания проекта.
+
+- `--lead` принимает имя участника или агента. `--default-branch-hint` только сообщает агенту ветку репозитория по умолчанию, не переключая её.
+- `--context` пространства передаётся каждому его агенту. `--slug` неизменяем после создания. `--issue-prefix` приводится к верхнему регистру; изменение перенумеровывает все задачи, а старые идентификаторы во внешних ссылках перестают разрешаться.
+- `--issue-title-template` подставляет только `{{date}}` в UTC, `YYYY-MM-DD`, и отклоняет другие `{{...}}`. У расписания `--timezone` по умолчанию UTC.
+
+### Фильтры событий вебхука [#webhook-event-filters]
+
+Используйте `--event-filters-file` у `autopilot trigger-add` или `trigger-update` для событий и действий вебхука. Сохраните непустой JSON-массив в `filters.json`:
+
+```json
+[
+  {"event": "pull_request_review", "actions": ["submitted"]},
+  {"event": "push"}
+]
+```
+
+Каждая запись также принимает `conditions` по тем же правилам полей тела, что приложение. Например, эта запись принимает только нечерновые pull request в `main`:
+
+```json
+{
+  "event": "pull_request",
+  "conditions": [
+    { "path": "pull_request.draft", "op": "equals", "value": false },
+    { "path": "pull_request.base.ref", "op": "equals", "value": "main" }
+  ]
+}
+```
+
+На правило допускается до 20 условий, путь поля — до 256 символов, список `in` — до 100 значений. Превышение при создании или обновлении возвращает HTTP 400.
+
+Первый пример принимает отправки ревью PR и все события push. Отсутствие `actions` или пустой массив принимает все действия события.
+
+```bash
+multica autopilot trigger-add <autopilot-id> --kind webhook --event-filters-file filters.json
+multica autopilot trigger-list <autopilot-id> --full-id
+multica autopilot trigger-update <autopilot-id> <trigger-id> --event-filters-file filters.json
+multica autopilot get <autopilot-id> --output json
+```
+
+Файл заменяет весь список фильтров при обновлении. Без обоих флагов фильтрации сохранённые фильтры остаются, включая изменение метки и включённости. `autopilot get` возвращает их в верхнеуровневом массиве `triggers`.
+
+Для удаления фильтров и приёма всех событий используйте флаг только для обновления:
+
+```bash
+multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filters
+```
+
+`--clear-event-filters` несовместим с `--event-filters-file`. Верхнеуровневый `null`, пустой массив, неизвестные поля, некорректный JSON и пустые имена событий или действий отклоняются. Флаги действуют только на вебхуки; создание без файла принимает все события. Сопоставление входящих событий: [Автопилоты](/autopilots#event-filters).
+
+## Обзор команд [#command-overview]
+
+| Команда | Назначение |
+| --- | --- |
+| `issue` | Создание, изменение, назначение и поиск задач; комментарии, подписчики, метки, свойства, напоминания, хронология и запуски |
+| `project` | Проекты, ресурсы и используемый процесс |
+| `inbox` | Уведомления: список, прочтение, архивирование, откладывание |
+| `workflow` | Процессы задач: статусы и ответственные за них |
+| `issue-status` | Каталог статусов пространства, их цвета и значки |
+| `label`, `property` | Метки и пользовательские свойства пространства |
+| `quick-action` | Управление и выполнение быстрых действий |
+| `view` | Сохранённые представления и их задачи |
+| `doc` | Поиск, чтение, изменение документов и папок, ответы в обсуждениях, просмотр и восстановление истории |
+| `agent`, `skill`, `squad` | Агенты, навыки и команды агентов |
+| `autopilot` | Автоматизации, триггеры и история запусков |
+| `workspace` | Создание, просмотр и переключение пространств, приглашение участников |
+| `repo` | Репозитории пространства и локальные рабочие копии |
+| `daemon`, `runtime` | Старт и остановка демона, просмотр и управление средами |
+| `env` | Старт, остановка и список объявленных репозиторием окружений, только внутри запуска агента |
+| `mcp` | Локальный мост stdio MCP к пространству Multica |
+| `attachment` | Загрузка и скачивание вложений |
+| `user profile` | Просмотр и обновление собственного профиля |
+| `auth`, `login`, `setup` | Вход, проверка аутентификации, подготовка подключения |
+| `config` | Локальная конфигурация текущего профиля CLI |
+| `update`, `version` | Обновление CLI или версия |
+
+`multica chat` читает **внешний сеанс чата, который сейчас обрабатывает агент**. Он предназначен прежде всего для агентов чат-интеграций, а не просмотра любых диалогов пространства.
+
+## Идентификаторы и форматы вывода [#ids-and-output-formats]
+
+Задачи используют ключи вроде `MUL-123` или полные UUID; короткие префиксы UUID не принимаются.
+
+Команды `list` других ресурсов обычно печатают копируемые короткие идентификаторы и поддерживают `--full-id`. При неоднозначности CLI просит больше символов или полный UUID. Короткие идентификаторы запусков также требуют `--issue` для определения задачи.
+
+Многие команды поддерживают структурированный вывод:
+
+```bash
+multica issue list --output json
+multica agent list --output json
+```
+
+В скриптах используйте JSON вместо разбора терминальных таблиц. Поддерживаемые форматы и параметры страниц определяет `multica <command> --help`.
+
+## Профили и конфигурация [#profiles-and-configuration]
+
+Конфигурация по умолчанию находится в `~/.multica/config.json`. `--profile <name>` изолирует другой адрес сервера, токен, пространство по умолчанию и состояние демона:
+
+```bash
+multica setup self-host --profile staging \
+  --server-url https://api.staging.example.com \
+  --app-url https://app.staging.example.com
+
+multica issue list --profile staging
+```
+
+Именованные профили хранятся в `~/.multica/profiles/<name>/config.json`. Просмотр текущих значений:
+
+```bash
+multica config show
+multica config show --profile staging
+```
+
+Не задавайте `MULTICA_DAEMON_PORT` в оболочке компьютера, сервисе Compose или точке входа контейнера демона. Обычно демон выводит порт работоспособности из `--profile`; если привязка невозможна, выбирает свободный loopback-порт и сам передаёт фактическое значение задачам агентов. Полностью уберите переменную из старых стартовых окружений: версии 0.4.22 и 0.4.23 иначе принимают оболочку за управляемую задачу и запрещают вход. Новые версии позволяют защищённому входу человека и `daemon status` восстановиться, если порт — единственный признак задачи. Обычные команды API и разрешения профиля намеренно остаются закрыты до удаления переменной.
+
+Внутри управляемой демоном задачи CLI не читает и не меняет профили человека. Команды API используют ограниченные задачей учётные данные демона. `config show` и `config set` работают с отдельным состоянием задачи. Человеческие и локальные команды `login`, `logout`, `setup`, `workspace switch`, изменение локальных путей профиля среды, `daemon start` / `stop` / `restart`, `daemon logs`, `daemon gc`, `daemon probe-runtimes` недоступны. `auth status` не печатает токен в этом контексте.
+
+`daemon status` и `daemon disk-usage` доступны для проверки своей среды и ограничены ею: `status` проверяет внедрённый порт, `disk-usage` сканирует внедрённый корень рабочих каталогов. Обе не принимают `--profile`; `disk-usage` также запрещает `--all-profiles` и `--workspaces-root`, а столбец STATUS пуст, поскольку для определения нужен токен человека. Для остального используйте `du` и `df`.
+
+Это защищает неявное разрешение профиля CLI, сохраняя обычные `HOME` и XDG других инструментов. Это не граница файловой системы ОС: процессы одного пользователя всё ещё могут открыть явно известный путь. Для такой гарантии нужен отдельный пользователь, контейнер, виртуальная машина или аналогичная изоляция.
+
+<Callout type="warning">
+Файлы конфигурации CLI содержат токены доступа от вашего имени. Не коммитьте их, не загружайте в журналы и не передавайте другим.
+</Callout>
+
+## Справочник команд [#command-reference]
+
+Таблицы охватывают все текущие команды верхнего уровня с группировкой CLI. Все принимают глобальные `--server-url`, `--workspace-id`, `--profile`, `--debug`. `--output` регистрируется отдельно; формат по умолчанию разный: у `list` обычно таблица, у `get` и `create` чаще JSON. Полные флаги определены в `multica <command> --help`.
+
+### Вложения задач [#issue-attachments]
+
+Для `issue create`, `issue update`, `issue comment add` каждый `--attachment` принимает один буквальный путь, включая запятые и двойные кавычки имени. Повторяйте флаг для нескольких файлов: `--attachment 'report,final.csv' --attachment notes.txt`. Без флага вложений нет; явно пустой путь — ошибка. Все локальные пути проверяются до загрузки любого файла.
+
+Переход с CSV: замените `--attachment a,b` на `--attachment a --attachment b` для двух файлов. Первый вариант теперь выбирает один `a,b`. Уберите дополнительные CSV-кавычки старого обходного варианта `--attachment '"report,final.csv"'`: используйте `--attachment 'report,final.csv'`, если двойных кавычек нет в самом имени.
+
+### Основные [#core]
+
+| Команда | Подкоманда | Назначение | Основные флаги |
+| --- | --- | --- | --- |
+| `issue` | `list` | Список задач | `--status`, `--include-closed` — также отменённые, скрытые по умолчанию; `--priority`, `--assignee`, `--project`, `--blocked` — только ожидающие незавершённых блокировок или ранних этапов; `--updated-since` / `--updated-until` — парные границы RFC3339; `--metadata` — повторяемый; `--property` — повторяемый, `"Name=Value"` или сравнение `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"`, `__none__` для незаданного; `--limit`, `--offset`, `--sort`, включая `property:<name-or-id>`; `--full-id`, `--fields` — сохраняемые поля JSON через запятую; `--resolve-properties` — только JSON, имена свойств, вариантов и участников рядом с сохранёнными идентификаторами |
+| | `get <id>` | Одна задача (`pinned_comments` только в JSON) | `--resolve-properties` — только JSON, имена свойств, вариантов и участников рядом с идентификаторами |
+| | `create` | Создание задачи | `--title` обязателен; `--description` / `--description-stdin` / `--description-file`, `--pr-auto-complete on/off`, `--status`, `--priority`, `--assignee`, `--parent`, `--stage`, `--blocked-by` — повторяемый ключ или UUID ожидаемой до старта задачи; `--project`, `--start-date`, `--due-date`, `--attachment` и `--property` повторяемы; `--allow-duplicate` создаёт и при открытой задаче того же названия |
+| | `update <id>` | Обновление полей | Поля `create`, плюс `--remove-blocked-by` — повторяемое удаление ручной блокировки; `--description-base-revision` из `issue get`, защита от устаревшей перезаписи описания; `--position`, `--no-start`, `--duplicate-of` |
+| | `edit-description <id>` | Замена точного текста описания без переписывания всего | Обязательные `--old` / `--old-file` и `--new` / `--new-file`; `--replace-all` |
+| | `batch update <id>...` | Одно изменение нескольким задачам | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
+| | `delete <id>...` | Необратимое удаление задач | `--yes` пропускает подтверждение; ключи задач или полные UUID; `--dry-run` |
+| | `assign <id>` | Назначение или снятие исполнителя | `--to` — нечёткий поиск имён участников, агентов и команд; `--to-id`, `--unassign`, `--no-start` |
+| | `status <id> <status>` | Изменение статуса | `--no-start`, `--duplicate-of` |
+| | `reorder <id>` | Перемещение внутри колонки | |
+| | `search <query>` | Поиск задач | `--limit`, `--include-closed`, `--project` |
+| | `children <id>` | Подзадачи по этапам | |
+| | `pull-requests <id>` | Связанные PR | |
+| | `pull-requests link <id> <pr-url>` | Привязка синхронизированного PR без ключа задачи в названии и ветке | Также восстанавливает PR после `unlink` |
+| | `pull-requests unlink <id> <pr>` | Удаление связи PR с сохранением запрета привязки | `<pr>` — URL, номер или идентификатор PR |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Комментарии | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`; `update`: обязательный `--expected-revision`, `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin` закрепляет или открепляет комментарии задачи |
+| | `timeline <id>` | Активность и комментарии по времени | Повторяемый `--action`, `--activity-only`, `--since`, `--tail` |
+| | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Напоминания задач; см. [Напоминания по задачам](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, условия `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
+| | `subscriber list/add/remove <issue-id>` | Подписчики | `--user`, `--user-id`, по умолчанию текущий пользователь |
+| | `label list/add/remove <issue-id>` | Метки задачи | |
+| | `metadata list/get/set/delete <issue-id>` | Метаданные задачи «ключ — значение» | |
+| | `property list/set/unset <issue-id>` | Значения пользовательских свойств | `set`: `--name`, `--value`; `actor` / `multi_actor` принимает имя, почту или идентификатор участника |
+| | `runs <issue-id>` | История запусков | `--full-id` |
+| | `run-messages <task-id>` | Сообщения одного запуска | `--since`, `--issue` |
+| | `usage <issue-id>` | Суммарные токены | |
+| | `rerun-task <run-id>` | Повтор конкретного запуска с исходными агентом и контекстом триггера | `--issue`, `--fresh` |
+| | `cancel-task <task-id>` | Отмена работающего или ожидающего запуска | `--issue` |
+| `project` | `get/create/update/delete` | Проекты | `create`: обязательный `--title`, `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, повторяемый `--repo`, `--visibility` (`workspace` или `private`), повторяемый `--member` с `--visibility private`; `update`: `--visibility`, `--member` добавляет участников и при переходе в личный проект, и у уже личного. В Multica Cloud личный проект и добавление участников требуют Business |
+| | `list` | Список и фильтрация проектов | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` от 1 до 200, `--offset` |
+| | `overview <id>` | Проект, прогресс, ресурсы, работающие агенты и недавняя активность одним чтением | `--output`: `json` по умолчанию или `table` |
+| | `progress <id>` | Прогресс, недельная история, прогноз и детализация | `--history`, `--by` (`assignee` или `label`), `--output` (`table` или `json`) |
+| | `activity <id>` | Недавние изменения задач проекта, новые первыми | `--limit`, `--before` — `next_cursor` JSON; `--output` (`table` или `json`) |
+| | `status <id> <status>` | Статус проекта | |
+| | `archive/restore <id>` | Архивирование или восстановление. Архив скрыт из `list`, не принимает новые задачи и приостанавливает создающие их автопилоты | `list --archived` показывает только архивные |
+| | `resource list/add/update/remove` | Ресурсы проекта | `--type`, `--url`, `--default-branch-hint`, `--ref`, `--sparse-paths` для `github_repo`, `--clear-sparse-paths` для `update`, `github_repo`; `--local-path`, `--daemon-id`, `--execution-mode` (`in_place` / `worktree` локального каталога) |
+| | `member list/add/remove` | Участники личного проекта. Менять могут только включённые в список `owner`/`admin` и управляющий доступом проекта; агенты доступ не меняют | `add <project-id> <member>...`, `remove <project-id> <member>`; участник — имя, почта или пользовательский ID |
+| | `workflow get/set <project-id>` | Текущий процесс проекта или переключение | `set <project-id> <workflow\|default>`: повторяемый `--map old=new`, `--dry-run` показывает план переноса статусов. Переключение не переназначает задачи и не запускает работу. Только администраторы и руководитель проекта |
+| `workflow` | `list/get/create/update/delete` | Процессы. `get` и остальные принимают ID, префикс, точное имя или `default`. Статусы процесса — записи каталога пространства, изменяемые через `issue-status` | `create` / `update`: `--name`, `--description`, `--steps-file` — массив шагов JSON, заменяет все; `update`: повторяемый `--map old=new`, `--dry-run`. Изменение и удаление доступны владельцу процесса и администраторам; используемый проектом процесс не удаляется |
+| | `handoff set <workflow> <status-key>` | Исполнитель, инструкции или маршрутизация шага. `--next` или `--back` без `--route-by-instructions` возвращает фиксированные переходы | `--handler` (`none`, `project_lead`, `creator` или имя/UUID участника, агента, команды), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions` только для агентов и команд: очищает оба перехода для выбора исполнителем; `--copy-for-project` |
+| `issue-status` | `list/get/create/update/archive` | Каталог статусов пространства для всех процессов. Текущий статус задачи меняет `issue status` | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`; `update`: `--name`, `--description`, `--color`, `--icon`, пустое возвращает значок категории; `--position`; `list`: `--include-archived`. Запись только владельцу или администратору |
+| `label` | `list/get/create/update/delete` | Метки пространства | `list`: `--resource-type` (`issue` или `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type` (`issue` или `skill`), `--description` |
+| `property` | `list/get/create/update/archive/unarchive` | Пользовательские свойства пространства | `create`: `--name`, `--type` (`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), повторяемый `--option` только для выбора; `list`: `--include-archived`. Тип неизменяем после создания |
+| `quick-action` | `list/get/create/update/archive/restore/delete/run` | [Быстрые действия](/quick-actions). Принимают UUID, префикс или точное имя; управление требует участника-человека, `public` — владельца или администратора | `list`: `--include-archived`, `--full-id`; `create` / `update`: `--name`, `--description`, `--prompt` / `--prompt-file` / `--prompt-stdin`, `--agent` / `--squad` либо `--clear-target` у `update`; `--visibility` (`private` или `public`, у `create` по умолчанию `private`), `--status` у `update`; `run <action> <issue>`: `--dry-run` без публикации |
+| `view` | `list/get/issues/create/update/duplicate/delete` | Доступные личные и общие представления. `issues` показывает их задачи в сохранённом порядке с серверными фильтрами. `create`, `update`, `duplicate`, `delete` записывают как приложение, с показом и редактированием на панели. `update` меняет только указанные поля и отклоняет перезапись изменившегося после чтения представления. Менять и удалять может владелец, а для общего — также владелец или администратор пространства. В запуске вашего агента представления и условия «мои» принадлежат вам независимо от владельца среды; в других запусках «мои» относится к владельцу среды и видны только общие | `<view>` — ID, префикс или точное имя; `list`: `--scope` (`workspace`, `my`, `project`), `--project`, `--full-id`; `issues`: `--limit` до 100, `--cursor` из `next_cursor` прошлой страницы, `--today` — день отсчёта относительных фильтров, по умолчанию сегодня; `--timezone` — календарь дат создания/изменения, по умолчанию компьютера; `--fields` только JSON, `--full-id`; `create`: `--name`, `--scope`, `--project`, `--scope-variant`, `--visibility`; фильтры `create/update/duplicate`: `--status`, `--priority`, `--assignee`, `--creator`, `--label`, `--project-filter`, `--project-status`, `--relation`, `--due`, `--property "Name=Value"`, `--negate <filter>`, `--include-no-assignee`, `--include-no-project`, `--agent-running`, `--agent-idle`, `--unread`, `--created` / `--updated` (`today`, `last_3_days`, `last_7_days`, дата или `FROM..TO`, одно условие даты на представление); отображение: `--view-mode`, `--grouping`, `--table-grouping`, `--swimlane-grouping`, `--gantt-zoom`, `--sort`, `--direction`, `--show-sub-issues`; `--definition-file` — JSON `query`/`display`, например отредактированный `view get`; `--clear-filters` для update/duplicate, `--dry-run` |
+| `doc` | `list/search/get` | Документы и папки, поиск по заголовкам и содержимому, чтение с текущей ревизией. См. [Документы пространства](/workspace-docs) | `list` / `search`: `--scope` (`workspace`, `private`, `all`; у агентов по умолчанию `workspace`); `search`: `--limit`; `get`: `--output content` только Markdown |
+| | `create/update/edit` | Создание, замена названия или всего текста, замена цитированного текста. `edit` не требует ревизии и безопасен при совместном редактировании | `create`: `--title`, `--folder`, `--visibility` (`workspace` или `private`), `--content` / `--content-file` / `--content-stdin`, `--message`; `update`: обязательный `--base-revision` из `doc get`; `edit`: `--old` / `--old-file`, `--new` / `--new-file`, `--replace-all` |
+| | `move <doc-id>` | Перемещение в папку, корень или другую область видимости | `--folder` — ID папки или `root`; `--visibility` (`workspace` или `private`, только человеку) |
+| | `history/restore <doc-id>` | Список или просмотр версии; восстановление старой как новой | `history`: `--version`; `restore`: обязательные `--version`, `--base-revision` |
+| | `comment list/add <doc-id>` | Чтение обсуждений и ответы. Создание, закрытие и удаление обсуждений оставлено людям | `list`: `--thread`, `--include-resolved`; `add`: обязательный `--parent`, `--content` / `--content-file` / `--content-stdin` |
+| | `folder list/create/update/move` | Папки документов, `update` переименовывает | `list`: `--scope` (`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility` (`workspace` или `private`); `update`: `--title`; `move`: `--parent` — ID или `root`, `--visibility` (`workspace` или `private`, только человеку) |
+| `agent` | `list/get/create/update/archive/restore` | Агенты | `--name`, обязательный для `create` `--runtime-id`, `--instructions`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` только у `create`; `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, старая форма `--visibility`, `--max-concurrent-tasks` |
+| | `copy <agent-id>` | Новый агент-копия без изменения оригинала | `--name` — исходное с ` (copy)` по умолчанию; `--runtime-id`, другая среда требует и `--model`; `--no-skills`. Секретные `custom_env`, `mcp_config`, `runtime_config` не копируются, передайте заново флагами `create` |
+| | `tasks <id>` | Запуски агента | |
+| | `avatar <id>` | Загрузка аватара | |
+| | `env get/set <agent-id>` | Чтение и запись окружения владельцем агента или владельцем/администратором пространства; чтения записываются | `set`: `--custom-env` / `--custom-env-file` / `--custom-env-stdin`, заменяет весь набор; `****` сохраняет значение ключа. Вывод маскируется `****`, кроме `--show-values` |
+| | `skills list/set/add/remove <agent-id>` | Привязанные навыки | `--skill-ids`: `set` заменяет список, `add` добавляет, `remove` удаляет только указанные |
+| | `mcp list/add/enable/disable/remove <agent-id>` | Назначение агенту MCP-серверов пространства | ID из `workspace mcp list`. Библиотечная запись не действует до назначения здесь; `disable` прекращает передачу, сохраняя назначение |
+| `autopilot` | `list/get/create/update/delete` | Автоматизации | `create`: обязательные `--title`, `--mode`, ровно один из `--agent` / `--squad` / `--squad-id`; `--description`, `--issue-title-template`, `--project`, повторяемый `--subscriber` |
+| | `trigger <id>` | Ручное срабатывание | |
+| | `runs <id>` | История запусков | |
+| | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Триггеры расписаний и вебхуков | `trigger-add`: `--kind` (`schedule` или `webhook`), `--cron`, `--timezone` по умолчанию UTC, `--label` |
+| `workspace` | `list/get/create/update/switch` | Пространства. `switch` задаёт пространство профиля по умолчанию; внутри агента `list` показывает только собственное | `create`: обязательные `--name`, `--slug`, затем `--issue-prefix`, `--description`, `--context` / `--context-stdin`; `update` меняет то же, кроме короткого имени |
+| | `mcp list/add/update/remove` | Библиотека MCP-серверов пространства | Запись владельцу/администратору. Добавленный сервер никому не назначен: используйте `multica agent mcp add`. `list` показывает только имена и транспорт; сохранённая запись доступна только для записи, не возвращается. `--server-config-file` / `--server-config-stdin` исключает токены из истории оболочки |
+| | `member list/invite <email>` | Участники и приглашения | `invite`: `--role`, member или admin, по умолчанию member |
+| `repo` | `list/add/remove/checkout` | Репозитории пространства и локальные копии | Повторяемый `--url`; `add`: `--sparse-paths`, `--clear-sparse-paths`; `checkout`: `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
+| `skill` | `list/get/create/update/delete` | Навыки | `get`: `--with-content`, по умолчанию метаданные и `revision`; `update`: `--base-revision` из `skill get`, отклоняет устаревшую перезапись с HTTP 409 |
+| | `import` | Импорт по URL или из локального файла | `--url` / `--file`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`, по умолчанию `fail`) |
+| | `search <query>` | Поиск навыков | |
+| | `files list/upsert/delete <skill-id>` | Файлы навыка | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` отклоняет устаревшую перезапись с HTTP 409 |
+| | `label list/add/remove <skill-id>` | Метки навыка | `add` / `remove`: `<label-id>` — полный UUID или короткий префикс |
+| `squad` | `list/get/create/update/delete` | Команды агентов, `delete` архивирует | `update`: `--name`, `--description`, `--instructions`, `--leader`, `--avatar-url`, `--handoff-mode` (`leader` или `direct`; см. [Режим совместной работы](/squads#collaboration-mode)) |
+| | `briefs <squad>` | Контекст, получаемый каждым агентом команды; нужны права управления командой | `--agent` — имя или ID |
+| | `member list/add/set-role/remove` | Участники команды | |
+| | `activity <issue-id> <outcome>` | Запись оценки лидера | |
+| `chat` | `history`, `thread [id]` | Внешний сеанс чата, обрабатываемый агентом | `--limit`, `--before` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | Продолжение текущего запуска чата; см. [Напоминания чата](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| `inbox` | `list` | [Список уведомлений](/inbox) без прочтения; `--archived` или `--snoozed` выбирает архивные либо отложенные | `--unread`, `--issue`, `--since`, `--project`, `--type`, `--output` (`table` или `json`); `--archived` читает все страницы |
+| | `count` | Непрочитанные текущего и всех ваших пространств; агент видит только своё | `--output` |
+| | `read [<id>...]` | Прочтение уведомлений целыми задачами для каждого, либо одной задачи, либо всех | `--issue`, `--all` требует `--yes` |
+| | `unread <id>...` | Отметка непрочитанными | |
+| | `archive [<id>...]` | Архивирование целыми задачами для каждого уведомления либо массово | `--all`, `--read`, `--completed` требуют `--yes` |
+| | `unarchive <id>...` | Возврат из архива | |
+| | `snooze [<id>...]` | Откладывание задачи каждого уведомления или любой видимой через `--issue` до времени | `--until` — RFC 3339, `30m`, `3h`, `1d`, `1w`, `tomorrow`; `--issue` |
+| | `unsnooze [<id>...]` | Возврат отложенных сейчас либо отмена отдельных напоминаний через `--discard` | `--issue`, `--discard` |
+
+### Среда выполнения [#runtime]
+
+| Команда | Подкоманда | Назначение | Основные флаги |
+| --- | --- | --- | --- |
+| `daemon` | `start` | Локальный демон | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` с `0` без предела, `--max-concurrent-tasks`, `--no-auto-update`; каждому соответствует переменная `MULTICA_*` |
+| | `stop` / `status` / `restart` | Остановка, состояние, перезапуск; `restart` принимает флаги `start` | |
+| | `logs` | Журнал | `--follow`, `--lines` |
+| | `disk-usage` | Локальное использование диска | `--by-workspace`, `--by-task`, `--top` |
+| | `gc` | Очистка рабочих каталогов и кешей демона; недоступна внутри управляемой задачи | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` или `json`) |
+| | `autostart enable/disable/status` | Регистрация или удаление старта при входе для профиля | `status`: `--output` |
+| `runtime` | `list/usage/activity/update/rename/delete` | Среды выполнения | `usage`: `--days`, по умолчанию 90, максимум 365; `update`: обязательный `--target-version`, `--wait`; `delete`: `--cascade` отвязывает агентов, сохраняет данные, отменяет запуски |
+| | `profile list/create/update/delete` | Пользовательские профили | `create`: обязательные `--display-name`, `--command-name`, затем `--runtime-type` или старый `--protocol-family`, `--description`, `--fixed-args` — массив JSON; `update`: `--enabled`, `--fixed-args`, `'[]'` очищает |
+| | `profile set-path/unset-path <profile-id>` | Локальный путь команды, никогда не загружается на сервер | |
+| `env` | `start <name>` / `stop <name>` / `list` | Окружения задачи только внутри агента. См. [Окружения](/environments) | `start`: `--wait`, по умолчанию `true`; все: `--output` (`table` или `json`) |
+| `mcp` | — | Мост stdio MCP, передающий JSON-RPC 2.0 в `/mcp` или `/w/<slug>/mcp` Multica. См. [Multica MCP](/multica-mcp) | `--workspace`: короткое имя фиксирует пространство подключения, UUID только задаёт используемое по умолчанию; `--token` (`mul_...`), по умолчанию `MULTICA_TOKEN` или профиль входа |
+
+### Дополнительные [#additional]
+
+| Команда | Подкоманда | Назначение | Основные флаги |
+| --- | --- | --- | --- |
+| `auth` | `status` / `logout` | Проверка входа; `logout` удаляет локальный токен без отзыва на сервере | |
+| `user` | `profile get/update` | Собственный профиль | |
+| `login` | — | Вход через браузер и автоматическая настройка пространств | `--token` без значения спрашивает в терминале; `--remote` — код браузера другого устройства |
+| `setup` | `cloud` по умолчанию, `self-host` | Сохранение сервера, вход и старт демона | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `attachment` | `download <attachment-id>`, `upload <path>` | Скачивание и загрузка вложений | `download`: `--output-dir`; `upload`: `--task` |
+| `config` | `show`, `set <key> <value>` | Локальная конфигурация текущего профиля | Приоритет: флаги > окружение > `config.json` > встроенные значения; пустая строка очищает |
+| `update` | — | Обновление CLI до последней версии | |
+| `version` | — | Версия | `--output` (`text` или `json`) |
+
+## Управление Multica из другого агента [#driving-multica-from-another-coding-agent]
+
+Если основная работа уже идёт в Codex, Claude Code или Cursor, управляйте Multica оттуда вместо перехода в терминал. [Навык Multica CLI](https://github.com/multica-ai/multica-cli) учит безопасной работе с командами страницы: чтению задач и обсуждений без лишних токенов, комментариям через файл и учёту побочных эффектов упоминаний, статусов и назначений.
+
+Навык работает только через ваш авторизованный CLI и сам доступа не даёт. Права определяются входом, профилем и пространством. Нужен CLI v0.4.26 или новее. README репозитория описывает установку через каталог плагинов Claude Code, установщик навыков Codex, Cursor и другие инструменты с инструкциями Markdown.
+
+## Дальнейшие шаги [#next-steps]
+
+- [Multica MCP](/multica-mcp) — внешние MCP-клиенты через OAuth 2.1, статические токены или `multica mcp`.
+- [Навык Multica CLI](https://github.com/multica-ai/multica-cli) — управление из Codex, Claude Code и Cursor.
+- [Аутентификация и токены](/auth-tokens) — создание, обновление и отзыв PAT.
+- [Устранение неполадок](/troubleshooting) — ошибки команд и незапускающаяся работа.
+- [Создание и настройка агента](/agents-create) — полный смысл полей `agent create`.

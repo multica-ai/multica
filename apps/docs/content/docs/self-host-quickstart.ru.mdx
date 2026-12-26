@@ -1,0 +1,482 @@
+---
+title: Быстрый старт самостоятельного размещения
+description: Запустите Multica через Docker Compose, войдите и подключите первый компьютер.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+import { Step, Steps } from "fumadocs-ui/components/steps";
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
+import { Accordion, Accordions } from "fumadocs-ui/components/accordion";
+
+Самостоятельное размещение Multica состоит из двух частей:
+
+| Часть | Что выполняется | Где находится |
+|---|---|---|
+| **Сервис Multica** | Веб-приложение, API и PostgreSQL | Один компьютер с установленным Docker |
+| **Компьютер выполнения** | Демон Multica и ИИ-инструменты для программирования | Компьютер, на котором разработчики работают |
+
+Это может быть один компьютер или разные. Самостоятельное размещение заменяет только часть Multica Cloud.
+
+Это руководство использует Docker Compose. Развёртывание в Kubernetes описано в [руководстве по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.ru.md#kubernetes-deployment-alternative) в репозитории.
+
+## Перед началом [#before-you-start]
+
+Для компьютера сервиса Multica нужны:
+
+- Docker Engine или Docker Desktop с работающим `docker compose`;
+- Git, Make, curl и OpenSSL;
+- свободные порты `3000` и `8080`.
+
+Сначала проверьте доступность Docker и Compose:
+
+```bash
+docker info
+docker compose version
+```
+
+Multica использует Compose v2 с вызовом `docker compose`. Устаревший `docker-compose` v1 не поддерживается.
+
+На компьютере выполнения также должен быть установлен хотя бы один [ИИ-инструмент для программирования](/providers) с выполненным входом, например Claude Code, Codex или Cursor. Multica CLI устанавливается на шаге 5.
+
+<Steps>
+<Step>
+
+## Запустите Multica [#1-start-multica]
+
+На компьютере, где будет работать сервис:
+
+```bash
+git clone --depth 1 https://github.com/multica-ai/multica.git
+cd multica
+make selfhost
+```
+
+Повторный `make selfhost` использует существующие `.env` и тома, не создавая секреты заново.
+
+<Accordions>
+<Accordion title="Что делает make selfhost при первом запуске" id="what-make-selfhost-does">
+
+1. Создаёт `.env` из `.env.example`.
+2. Генерирует случайные `JWT_SECRET`, пароль PostgreSQL и `MULTICA_VCS_SECRET_KEY` — ключ шифрования для интеграций с собственным Git-хостингом.
+3. Скачивает образы PostgreSQL, бэкенда и фронтенда Multica.
+4. Создаёт постоянные тома и запускает три контейнера.
+5. Ждёт, пока бэкенд начнёт отвечать на проверки работоспособности.
+
+</Accordion>
+</Accordions>
+
+<Callout type="info">
+`make selfhost` скачивает опубликованные образы и не собирает код вашей рабочей копии. Для проверки локального кода используйте `make selfhost-build`.
+
+Опубликованные образы соответствуют последнему **тегу релиза**, а обычный `git clone` получает `main`, которая обычно опережает релиз. Если вы что-либо собираете из этой рабочей копии — CLI или образы через `make selfhost-build`, — сначала переключитесь на соответствующий тег релиза, чтобы версии собранных файлов и работающих контейнеров совпадали:
+
+```bash
+git fetch --tags --depth 1
+git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
+```
+</Callout>
+
+</Step>
+<Step>
+
+## Проверьте готовность сервисов [#2-confirm-the-services-are-ready]
+
+Проверьте состояние контейнеров:
+
+```bash
+docker compose -f docker-compose.selfhost.yml ps
+```
+
+`postgres` должен показывать `healthy`, а `backend` и `frontend` — работать. Затем проверьте бэкенд, базу данных и миграции:
+
+```bash
+curl -fsS http://localhost:8080/readyz
+```
+
+Ожидаемый ответ:
+
+```json
+{"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+```
+
+Контейнер бэкенда выполняет миграции базы данных при каждом старте до начала обслуживания запросов. Вручную запускать миграции не нужно.
+
+</Step>
+<Step>
+
+## Выберите способ доступа [#3-choose-how-to-access]
+
+<Tabs items={["Локальный доступ", "Удалённый доступ"]}>
+<Tab value="Локальный доступ">
+
+Откройте [http://localhost:3000](http://localhost:3000). Если нет сохранённых адресов или переопределений URL, `multica setup self-host` использует локальный сервис. Если вы уже используете другой сервер, проверьте адреса перед подтверждением.
+
+</Tab>
+<Tab value="Удалённый доступ" id="remote-access">
+
+Docker Compose привязывает `3000` и `8080` только к `127.0.0.1`. Не меняйте адрес на `0.0.0.0` ради публикации портов в интернете; используйте обратный прокси с HTTPS.
+
+Пример ниже использует два домена:
+
+- `app.example.com` — веб-приложение Multica;
+- `api.example.com` — API, проверки работоспособности и подключения демона.
+
+Сначала задайте публичные URL в `.env`:
+
+```bash
+FRONTEND_ORIGIN=https://app.example.com
+MULTICA_APP_URL=https://app.example.com
+MULTICA_PUBLIC_URL=https://api.example.com
+```
+
+С этой конфигурацией весь трафик браузера остаётся на домене приложения, cookie не передаются между доменами и `COOKIE_DOMAIN` не нужен. Если браузер обращается прямо к домену API, его нужно задать. См. [Переменные окружения](/environment-variables).
+
+Затем настройте DNS и проксирование локальных портов через Caddy. Caddy получает сертификаты TLS и перенаправляет WebSocket.
+
+<Tabs items={["Два домена", "Единый origin"]}>
+<Tab value="Два домена">
+
+```text
+app.example.com {
+    # Hand browser WebSockets straight to the backend
+    @ws path /ws /ws/*
+    handle @ws {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
+    # Everything else goes to the frontend, which forwards API and login requests
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}
+
+api.example.com {
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}
+```
+
+</Tab>
+<Tab value="Единый origin">
+
+```text
+multica.example.com {
+    # CLI reachability probe: `multica setup` GETs <server-url>/health and
+    # needs a 200 — older web releases don't forward it, so route it directly
+    handle /health {
+        reverse_proxy 127.0.0.1:8080
+    }
+
+    # Browser realtime WebSocket — the web image cannot proxy WS upgrades
+    handle /ws {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
+    # Daemon long-connection WebSocket: daemons dial {server-url}/api/daemon/ws
+    # (not /ws). Without this route the handshake fails and the daemon silently
+    # falls back to polling
+    handle /api/daemon/ws {
+        reverse_proxy 127.0.0.1:8080 {
+            flush_interval -1
+        }
+    }
+
+    # Everything else goes to the frontend, which forwards API and login requests
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}
+```
+
+</Tab>
+</Tabs>
+
+**Единый origin** — один домен или один хост с одним портом, что часто используется на небольших серверах, — явно направляет критичные для демона пути в бэкенд, а остальное передаёт фронтенду. Укажите один адрес для обоих URL: `FRONTEND_ORIGIN` и `MULTICA_APP_URL` в `.env`, затем `--server-url` и `--app-url` в `multica setup self-host`.
+
+После изменения `.env` пересоздайте контейнеры через `up -d`, чтобы новая конфигурация применилась:
+
+```bash
+docker compose -f docker-compose.selfhost.yml up -d
+curl -fsS https://api.example.com/readyz
+curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
+```
+
+Последняя команда выводит `daemon_server_url` — URL, по которому демоны обращаются к API. Если он содержит `localhost`, в `.env` остались локальные значения по умолчанию. Явно задайте публичные URL в `FRONTEND_ORIGIN` и `MULTICA_APP_URL` вместо ссылок `${FRONTEND_PORT}`, скопированных из `.env.example`, затем пересоздайте контейнеры.
+
+<Accordions>
+<Accordion title="Как определяется daemon_server_url" id="how-daemon-server-url-is-resolved">
+
+Сначала используется `MULTICA_DAEMON_SERVER_URL`, если задан, затем `MULTICA_PUBLIC_URL`, иначе URL приложения: `MULTICA_APP_URL` с резервным `FRONTEND_ORIGIN`. Если не заданы ни `MULTICA_APP_URL`, ни `FRONTEND_ORIGIN`, поле вообще отсутствует в ответе, поэтому grep ничего не выводит, даже если задан `MULTICA_DAEMON_SERVER_URL` или `MULTICA_PUBLIC_URL`.
+
+</Accordion>
+</Accordions>
+
+<Callout type="warning">
+`docker compose restart` только перезапускает существующие контейнеры и не перечитывает `.env`. После изменения конфигурации выполните `docker compose -f docker-compose.selfhost.yml up -d`, чтобы перечитать `.env`.
+</Callout>
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+## Войдите и создайте рабочее пространство [#4-log-in-and-create-a-workspace]
+
+Локально откройте `http://localhost:3000` либо настроенный `https://app.example.com` и введите электронную почту для запроса кода подтверждения.
+
+По умолчанию почтовый сервис не настроен. После запроса кода прочитайте его в журнале бэкенда:
+
+```bash
+docker compose -f docker-compose.selfhost.yml logs backend \
+  | grep "Verification code"
+```
+
+Журнал содержит строку вида:
+
+```text
+[DEV] Verification code for you@example.com: 123456
+```
+
+Введите код и создайте первое рабочее пространство. После настройки Resend или SMTP коды отправляются по почте, и участникам больше не нужно читать журналы контейнеров. См. [Настройка аутентификации](/auth-setup).
+
+<Callout type="warning">
+При самостоятельном размещении по умолчанию используется `APP_ENV=production`, отключающий фиксированные коды подтверждения. Не задавайте `MULTICA_DEV_VERIFICATION_CODE` для публичного экземпляра.
+</Callout>
+
+</Step>
+<Step>
+
+## Подключите компьютер [#5-connect-a-computer]
+
+Выполните команды ниже на **компьютере с вашими ИИ-инструментами**, который может отличаться от сервера Docker.
+
+<Callout type="warning">
+Запуски имеют все права пользователя демона: читают и меняют всё, к чему у него есть доступ. Запускайте демон от отдельного пользователя Unix, в контейнере или виртуальной машине, а не под личной учётной записью. См. [Модель безопасности](/security-model).
+</Callout>
+
+Сначала установите Multica CLI:
+
+<Tabs groupId="os" persist items={["macOS / Linux", "Windows"]}>
+<Tab value="macOS / Linux">
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+```
+
+</Tab>
+<Tab value="Windows">
+
+```powershell
+irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex
+```
+
+</Tab>
+</Tabs>
+
+Затем укажите CLI адрес вашего сервиса. Выберите, где работает сервис Multica:
+
+<Tabs items={["На этом компьютере", "На другом компьютере"]}>
+<Tab value="На этом компьютере">
+
+```bash
+multica setup self-host
+```
+
+</Tab>
+<Tab value="На другом компьютере">
+
+```bash
+multica setup self-host \
+  --server-url https://api.example.com \
+  --app-url https://app.example.com
+```
+
+</Tab>
+</Tabs>
+
+Для удалённого сервиса используйте два настроенных выше URL. CLI проверяет `<server-url>/health` перед сохранением адресов. Если проверка не проходит, существующая конфигурация не меняется. См. [Устранение неполадок](/troubleshooting#multica-setup-reports-the-server-is-not-reachable).
+
+По умолчанию настройка открывает браузер. При работе через SSH добавьте `--remote` к `multica setup self-host`. Откройте напечатанный URL на устройстве с доступом к веб-приложению, подтвердите вход и вставьте код в исходный терминал. Затем настройка запускает демон.
+
+Проверьте подключение:
+
+```bash
+multica daemon status
+```
+
+В выводе должны быть:
+
+- `Daemon: running`;
+- `Agents` со списком ИИ-инструментов этого компьютера;
+- `Workspaces` больше `0`.
+
+</Step>
+<Step>
+
+## Завершите первый запуск [#6-complete-the-first-run]
+
+Вернитесь в Multica. Когда в списке сред выполнения появится подключённая среда, создайте агента и назначьте ему первую задачу.
+
+Если запуск отмечен завершённым и ответ агента появился в хронологии, собственный сервис, компьютер и ИИ-инструмент связаны друг с другом. Подробные действия описаны в шагах 3–5 [быстрого старта](/cloud-quickstart).
+
+</Step>
+</Steps>
+
+## Основные команды администратора [#common-admin-commands]
+
+Выполняйте их из каталога репозитория `multica`:
+
+```bash
+# Check status
+docker compose -f docker-compose.selfhost.yml ps
+
+# Tail backend logs
+docker compose -f docker-compose.selfhost.yml logs -f backend
+
+# Apply .env changes
+docker compose -f docker-compose.selfhost.yml up -d
+
+# Stop the services, keeping the volumes
+docker compose -f docker-compose.selfhost.yml down
+```
+
+<Callout type="warning">
+`docker compose down` сохраняет `pgdata` и `backend_uploads`. Добавление `-v` удаляет эти тома вместе с базой данных. Не выполняйте `docker compose down -v`, если не намерены стереть экземпляр.
+</Callout>
+
+## Обновление [#upgrade]
+
+<Steps>
+<Step>
+
+### Проверьте закреплённый тег образа [#check-for-a-pinned-image-tag]
+
+Оба образа определяются как `${MULTICA_IMAGE_TAG:-latest}` (`docker-compose.selfhost.yml`, `services.backend.image` / `services.frontend.image`), а `.env.example` содержит `MULTICA_IMAGE_TAG=latest`.
+
+```bash
+grep MULTICA_IMAGE_TAG .env
+# MULTICA_IMAGE_TAG=v0.4.5   ← pinned: edit to `latest` (or the release you want) first
+```
+
+<Callout type="warning">
+**Если `MULTICA_IMAGE_TAG` закреплён, команды обновления ниже ничего не обновят.** `pull` лишь повторно скачает тот же тег, и вы останетесь на старой версии без ошибки или предупреждения.
+</Callout>
+
+</Step>
+<Step>
+
+### Создайте резервную копию Postgres [#back-up-postgres]
+
+Миграции применяются только вперёд, поэтому перед обновлением важного развёртывания создайте дамп:
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec -T postgres \
+  pg_dump -U multica multica > multica-backup.sql && gzip multica-backup.sql
+```
+
+Если вы меняли значения `multica` по умолчанию, используйте собственные `POSTGRES_USER` / `POSTGRES_DB` из `.env`. Данные находятся в именованном томе `multica_pgdata`, который сохраняется после `docker compose down`, но не после `down -v`.
+
+<Callout type="warning">
+**Не передавайте `pg_dump` напрямую в `gzip` через конвейер.** Оболочка возвращает код выхода *последней* команды конвейера, поэтому `pg_dump … | gzip > backup.sql.gz` завершается с `0` даже при сбое дампа, оставляя корректный пустой архив размером 20 байт. Первоначальная запись в файл позволяет проверить код самого `pg_dump`, а `&&` сжимает только успешно созданный дамп.
+</Callout>
+
+</Step>
+<Step>
+
+### Скачайте новые образы и пересоздайте контейнеры [#pull-the-new-images-and-recreate-the-containers]
+
+На существующей установке оба варианта дают **одинаковый результат**: цель `selfhost` в `Makefile` выполняет те же `docker compose pull` и `up -d`, а дополнительно создаёт отсутствующий `.env` и ждёт `/health` перед выводом сводки состояния. Выберите удобный вариант:
+
+<Tabs items={["make selfhost", "docker compose"]}>
+<Tab value="make selfhost">
+
+```bash
+cd multica
+git pull --ff-only
+make selfhost
+```
+
+</Tab>
+<Tab value="docker compose">
+
+```bash
+cd multica
+git pull --ff-only
+docker compose -f docker-compose.selfhost.yml pull
+docker compose -f docker-compose.selfhost.yml up -d
+```
+
+</Tab>
+</Tabs>
+
+Как и на [шаге 2](#2-confirm-the-services-are-ready), контейнер бэкенда выполняет `./migrate up` при старте (`docker/entrypoint.sh`) до обслуживания трафика. Отдельной команды обновления нет: запуск нового образа *и есть* шаг миграции. Следите за процессом:
+
+```bash
+docker compose -f docker-compose.selfhost.yml logs -f backend
+```
+
+Миграции, заполняющие исторические данные, например 103, также выполняют заполнение автоматически. В редких случаях оно завершается ошибкой `refusing to drop legacy daily rollups`. См. [Устранение неполадок](/troubleshooting#migration-103-blocks-an-upgrade).
+
+</Step>
+<Step>
+
+### Проверяйте через `/readyz`, а не `/health` [#verify-with-readyz-not-health]
+
+```bash
+curl -s localhost:8080/readyz
+# {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+```
+
+Любой ответ, кроме HTTP 200 с обеими проверками `ok`, означает, что новая версия не завершила миграции. Проверьте журналы бэкенда перед направлением трафика.
+
+`/health` — проверка **жизнеспособности процесса**: она возвращает `{"status":"ok"}`, пока процесс работает, в том числе после ошибки миграций. `/readyz` (`readyHandler`, зарегистрированный в `server/cmd/server/router.go`; `/healthz` — его псевдоним) проверяет базу данных и применённые миграции, поэтому именно он выявляет неудачное обновление.
+
+</Step>
+</Steps>
+
+<Accordions type="multiple">
+<Accordion title="Что на самом деле делает git pull" id="what-git-pull-actually-does">
+
+`git pull` обновляет **сам `docker-compose.selfhost.yml`**: новые переменные окружения, сервисы и проверки работоспособности. Это **не** способ получить новую версию Multica.
+
+Работающая версия определяется через `docker compose pull`, который запрашивает в GHCR текущее соответствие тега. Даже рабочая копия многомесячной давности скачает сегодняшние образы `latest`. И наоборот, один `git pull` ничего не меняет, пока вы не скачаете образы и не пересоздадите контейнеры.
+
+</Accordion>
+<Accordion title="Ваш .env не перезаписывается" id="your-env-is-not-overwritten">
+
+`make selfhost` создаёт `.env`, только если файл **отсутствует**. Повторный запуск на существующей установке оставляет `JWT_SECRET`, пароль Postgres, почтовые настройки и `FRONTEND_ORIGIN` без изменений.
+
+</Accordion>
+<Accordion title="Обновление в Kubernetes" id="kubernetes">
+
+У Helm собственный путь обновления: задайте нужный релиз в `images.backend.tag` / `images.frontend.tag` файла значений, затем выполните `helm upgrade`. Изменение тега меняет спецификацию pod, поэтому Kubernetes скачивает новый образ и последовательно обновляет Deployment. Это надёжный способ.
+
+Сам по себе `kubectl -n multica rollout restart` **не** обновляет приложение. Chart поставляется с `pullPolicy: IfNotPresent` (`deploy/helm/multica/values.yaml`), поэтому узел с закешированным тегом повторно использует старый образ. Перезапуск незаметно ничего не меняет — та же ловушка, что с закреплённым `MULTICA_IMAGE_TAG`. Если хотите так отслеживать плавающий тег, сначала задайте `Always` в `images.backend.pullPolicy` / `images.frontend.pullPolicy`. См. [Руководство по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.ru.md#kubernetes-deployment-alternative).
+
+</Accordion>
+</Accordions>
+
+## Частые проблемы [#common-issues]
+
+| Симптом | Что проверить сначала |
+|---|---|
+| `/readyz` не возвращает `ok` | Выполните `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
+| Код подтверждения не приходит | Если настроен SMTP или Resend, проверьте доставку почты. Ищите `Verification code` в журналах бэкенда, только когда не настроен ни один из них. |
+| `setup self-host` сообщает о недоступности сервера | С компьютера CLI проверьте, что `<server-url>/health` возвращает HTTP 200 и JSON с `"status":"ok"`. См. [Устранение неполадок](/troubleshooting#multica-setup-reports-the-server-is-not-reachable). |
+| Демон не показывает `Agents` | Убедитесь, что ИИ-инструменты есть в `PATH` и вход в них выполнен, затем запустите `multica daemon restart`. |
+| Задачи остаются в очереди | Выполните `multica daemon status` и убедитесь, что демон работает и подключён к рабочему пространству. |
+
+Другие случаи описаны в разделе [Устранение неполадок](/troubleshooting).
+
+## Дальнейшие шаги [#next-steps]
+
+- [Настройка аутентификации](/auth-setup) — электронная почта, вход через Google и ограничения регистрации.
+- [Переменные окружения](/environment-variables) — полный справочник конфигурации сервера.
+- [Руководство по самостоятельному размещению](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING.ru.md) — Kubernetes, обновления и ручное развёртывание.
+- [Настольное приложение](/desktop-app) — подключение Desktop к собственному сервису.
