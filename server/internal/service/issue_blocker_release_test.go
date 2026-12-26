@@ -40,7 +40,7 @@ func TestIssueBlockerOrdinaryAdmissionConsumesRelease(t *testing.T) {
 			case "squad":
 				task, err = s.Tasks.EnqueueTaskForSquadLeaderByActor(ctx, current, agent, parseTestUUID(t, assigneeID), parseTestUUID(t, f.UserID))
 			case "workflow-squad":
-				task, err = s.Tasks.EnqueueTaskForWorkflowSquadLeader(ctx, current, agent, parseTestUUID(t, assigneeID), "Continue this workflow step", parseTestUUID(t, f.UserID))
+				task, err = s.Tasks.EnqueueTaskForWorkflowSquadLeader(ctx, current, agent, parseTestUUID(t, assigneeID), "Continue this workflow step", RunActor{UserID: parseTestUUID(t, f.UserID)})
 			case "deferred":
 				task, err = s.Tasks.EnqueueDeferredChannelIssueTask(ctx, current, time.Now().Add(time.Minute))
 			default:

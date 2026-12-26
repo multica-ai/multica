@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentinvoke"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -169,18 +170,37 @@ func (h *Handler) invokeOriginatorFromRequest(r *http.Request, actorType, actorI
 		return actorID
 	}
 	if actorType == "agent" {
-		if taskIDHeader := r.Header.Get("X-Task-ID"); taskIDHeader != "" {
-			if taskUUID, err := util.ParseUUID(taskIDHeader); err == nil {
-				if task, err := h.Queries.GetAgentTask(r.Context(), taskUUID); err == nil {
-					if isTerminalTaskStatus(task.Status) {
-						return ""
-					}
-					return uuidToString(task.OriginatorUserID)
-				}
-			}
+		if task, ok := h.taskFromRequestHeader(r); ok {
+			return uuidToString(lentOriginator(task))
 		}
 	}
 	return ""
+}
+
+// lentOriginator is the human a run may still act for: its originator while it
+// is live, nobody once it is terminal.
+func lentOriginator(task db.AgentTaskQueue) pgtype.UUID {
+	if isTerminalTaskStatus(task.Status) {
+		return pgtype.UUID{}
+	}
+	return task.OriginatorUserID
+}
+
+// issueRunActor names who an issue write starts a run for: the member, or the
+// run an agent wrote from. Resolve it once per write and pass it to the decision,
+// the enqueue and the response: the run can end in between, and they must all
+// judge the same human. An agent whose run cannot be read lends nobody.
+func (h *Handler) issueRunActor(r *http.Request, actorType, actorID string) service.RunActor {
+	if actorType != "agent" {
+		return service.RunActor{UserID: memberActorUserID(actorType, actorID)}
+	}
+	run := &service.ActingRun{}
+	if task, ok := h.taskFromRequestHeader(r); ok {
+		run.TaskID = task.ID
+		run.OriginatorUserID = lentOriginator(task)
+		run.AccountableUserID = task.AccountableUserID
+	}
+	return service.RunActor{Run: run}
 }
 
 // requestRepresentsUser reports whether a request may reach data private to

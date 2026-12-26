@@ -23,8 +23,8 @@ const maxPreviewTriggerIssues = 500
 // validateAssigneePair so promoting an issue out of backlog cannot start a
 // private or restricted agent the caller is not allowed to invoke. The
 // self-loop check needs the request's X-Task-ID header.
-func (h *Handler) issueTriggerWriteProbe(r *http.Request, actorType, actorID, workspaceID string, issue db.Issue) service.IssueTriggerProbe {
-	originatorUserID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+func (h *Handler) issueTriggerWriteProbe(r *http.Request, actorType, actorID string, actor service.RunActor, workspaceID string, issue db.Issue) service.IssueTriggerProbe {
+	originatorUserID := uuidToString(actor.Originator())
 	return service.IssueTriggerProbe{
 		CanAccessAgent: func(agent db.Agent) bool {
 			return h.canInvokeAgent(r.Context(), agent, actorType, actorID, originatorUserID, workspaceID)
@@ -123,7 +123,7 @@ type IssueRunOutcome struct {
 // underlying cause, so the response never reveals the agent's readiness, and
 // the issue gets a system notice so the status change is not read as a run
 // that silently failed to start.
-func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger service.IssueRunTrigger, willRun, suppressRun bool, actorType, actorID, workspaceID, handoffNote string) *IssueRunOutcome {
+func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger service.IssueRunTrigger, willRun, suppressRun bool, actorType, actorID string, actor service.RunActor, workspaceID, handoffNote string) *IssueRunOutcome {
 	if issue.AssigneeType.String != "agent" && issue.AssigneeType.String != "squad" {
 		return nil
 	}
@@ -138,7 +138,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 			slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
 		}
 	case willRun:
-		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, handoffNote)
+		status, reason = h.dispatchIssueRun(r.Context(), issue, trigger, actorType, actorID, actor, handoffNote)
 		if reason == ReasonInvocationNotAllowed {
 			if err := h.Queries.DismissIssueBlockerRelease(r.Context(), issue.ID); err != nil {
 				slog.Warn("dismiss blocker release failed", "issue_id", uuidToString(issue.ID), "error", err)
@@ -157,7 +157,7 @@ func (h *Handler) resolveIssueRun(r *http.Request, issue db.Issue, trigger servi
 	if reason == ReasonInvocationNotAllowed && !suppressRun {
 		h.noteTriggerFailure(r.Context(), issue, issueRunInvocationDeniedNotice, pgtype.UUID{})
 	}
-	if !h.callerCanInvokeIssueAssignee(r, issue, actorType, actorID, workspaceID) {
+	if !h.callerCanInvokeIssueAssignee(r.Context(), issue, actorType, actorID, actor, workspaceID) {
 		status, reason = DispatchBlocked, ReasonInvocationNotAllowed
 	}
 	return &IssueRunOutcome{
@@ -188,20 +188,20 @@ func declinedRunStatus(reason DispatchReasonCode) DispatchStatus {
 // callerCanInvokeIssueAssignee applies the preview probe's gate to the agent
 // that runs: the assignee, or a squad's leader. A target that no longer
 // resolves has no readiness to expose.
-func (h *Handler) callerCanInvokeIssueAssignee(r *http.Request, issue db.Issue, actorType, actorID, workspaceID string) bool {
+func (h *Handler) callerCanInvokeIssueAssignee(ctx context.Context, issue db.Issue, actorType, actorID string, actor service.RunActor, workspaceID string) bool {
 	agentID := issue.AssigneeID
 	if issue.AssigneeType.String == "squad" {
-		squad, err := h.Queries.GetSquadInWorkspace(r.Context(), db.GetSquadInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID})
+		squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: issue.AssigneeID, WorkspaceID: issue.WorkspaceID})
 		if err != nil {
 			return true
 		}
 		agentID = squad.LeaderID
 	}
-	agent, err := h.Queries.GetAgent(r.Context(), agentID)
+	agent, err := h.Queries.GetAgent(ctx, agentID)
 	if err != nil {
 		return true
 	}
-	return h.invokeAgentDecision(r.Context(), agent, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), workspaceID)
+	return h.invokeAgentDecision(ctx, agent, actorType, actorID, uuidToString(actor.Originator()), workspaceID)
 }
 
 // dispatchIssueRun executes the enqueue side effect for a decision produced by
@@ -209,24 +209,23 @@ func (h *Handler) callerCanInvokeIssueAssignee(r *http.Request, issue db.Issue, 
 // retained for installed clients and travels only with a run that actually
 // starts. The squad path still flows through enqueueSquadLeaderTask so the
 // leader access gate and pending dedup stay in one place.
-func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID, handoffNote string) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) dispatchIssueRun(ctx context.Context, issue db.Issue, trigger service.IssueRunTrigger, actorType, actorID string, actor service.RunActor, handoffNote string) (DispatchStatus, DispatchReasonCode) {
 	switch trigger.AssigneeType {
 	case "agent":
 		// The member who performed this assign/promote is the accountable human
-		// for the run (MUL-4302 §4). An agent actor is not a human, so only a
-		// member actor is threaded; otherwise attribution falls back to the chain.
+		// for the run (MUL-4302 §4); an agent passes on the human its run acts for.
 		var err error
 		if trigger.WorkflowHandoff {
-			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			_, err = h.TaskService.EnqueueTaskForWorkflowHandoff(ctx, issue, handoffNote, actor)
 		} else {
-			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, memberActorUserID(actorType, actorID))
+			_, err = h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, handoffNote, actor)
 		}
 		if err == nil {
 			return DispatchQueued, ReasonQueued
 		}
 		return issueEnqueueFailure(issue, issue.AssigneeID, err)
 	case "squad":
-		return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, handoffNote, trigger.WorkflowHandoff)
+		return h.enqueueSquadLeaderTask(ctx, issue, actorType, actorID, actor, handoffNote, trigger.WorkflowHandoff)
 	}
 	return DispatchBlocked, ReasonTargetUnavailable
 }

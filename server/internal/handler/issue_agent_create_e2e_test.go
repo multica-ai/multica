@@ -176,7 +176,7 @@ func TestAgentCreateOriginator_E2E_CreateAssignSquad_PrivateWorkerTriggered(t *t
 // routes through the handler enqueueSquadLeaderTask gate. Pre-fix the gate saw
 // an empty originator for an agent actor and denied the private leader, so no
 // leader task was enqueued even though the HTTP assign returned 200. With the
-// agent_create stamp feeding the shared OriginatorForIssueTask, the gate now
+// agent_create stamp feeding the shared issue attribution, the gate now
 // resolves H and enqueues the leader task carrying H.
 func TestAgentCreateOriginator_E2E_UpdateAssignSquad_HandlerGateAdmitsPrivateLeader(t *testing.T) {
 	if testHandler == nil || testPool == nil {
