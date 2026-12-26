@@ -91,7 +91,7 @@ export function FilterMenuValueItem({
     >
       <HoverCheck checked={checked} />
       {icon}
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
       {trailing}
     </DropdownMenuCheckboxItem>
   );
@@ -201,7 +201,10 @@ export function FilterMenu<K extends string>({
           )}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent
-          className={cn("w-auto min-w-52", dim.flushContent && "p-0")}
+          className={cn(
+            "w-auto min-w-52 max-w-72",
+            dim.flushContent && "flex flex-col overflow-hidden p-0",
+          )}
         >
           {dim.renderSubmenu()}
         </DropdownMenuSubContent>
@@ -388,11 +391,11 @@ export function FilterMenu<K extends string>({
         finalFocus={
           state.fromOpener || activeCount === 0 ? opener?.anchor : undefined
         }
-        className="w-auto min-w-64 p-0"
+        className="flex w-auto min-w-64 flex-col overflow-hidden p-0"
       >
         <div
           data-filter-search
-          className="flex items-center gap-1.5 border-b border-foreground/5 px-2.5 py-2"
+          className="flex shrink-0 items-center gap-1.5 border-b border-foreground/5 px-2.5 py-2"
         >
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
           <input
@@ -406,7 +409,7 @@ export function FilterMenu<K extends string>({
             autoFocus
           />
         </div>
-        <div className="max-h-[min(70vh,36rem)] overflow-x-hidden overflow-y-auto p-1">
+        <div className="min-h-0 max-h-[min(70vh,36rem)] overflow-x-hidden overflow-y-auto p-1.5">
           {headerNotice}
           {menuBody}
         </div>

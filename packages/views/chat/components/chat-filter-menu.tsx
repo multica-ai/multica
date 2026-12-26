@@ -99,7 +99,7 @@ export function ChatFilterMenu({
 
   const countTrailing = (count: number) =>
     count > 0 ? (
-      <span className="ml-auto pl-3 text-caption tabular-nums text-muted-foreground">
+      <span className="ml-auto shrink-0 whitespace-nowrap pl-3 text-caption tabular-nums text-muted-foreground">
         {count}
       </span>
     ) : undefined;
@@ -126,8 +126,9 @@ export function ChatFilterMenu({
             <FilterOperatorToggle
               negated={filters.negated.includes("agent")}
               onNegatedChange={(negated) => setNegated(wsId, "agent", negated)}
+              flush
             />
-            <div className="max-h-72 overflow-y-auto">
+            <div className="min-h-0 max-h-72 overflow-x-hidden overflow-y-auto p-1.5">
               <AgentSubContent
                 agents={agents}
                 counts={facets.agents}
@@ -145,6 +146,7 @@ export function ChatFilterMenu({
               onNegatedChange={(negated) =>
                 setNegated(wsId, "project", negated)
               }
+              flush
             />
             <ProjectSubContent
               counts={facets.projects}
@@ -201,7 +203,7 @@ export function ChatFilterMenu({
         activeSummary: chip
           ? { value: chip.value, negated: chip.negated }
           : undefined,
-        flushContent: key === "project",
+        flushContent: key === "project" || key === "agent",
         renderSubmenu: () => submenuBody(key),
       };
     });
