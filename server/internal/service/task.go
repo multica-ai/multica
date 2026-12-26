@@ -7768,15 +7768,24 @@ const (
 	delegatedFailureRecoveryCovered delegatedFailureRecoveryDispatchOutcome = iota
 	delegatedFailureRecoveryReplayed
 	delegatedFailureRecoveryExhausted
+	// delegatedFailureRecoveryRetired is the terminal outcome of a signal that
+	// can never be dispatched: its failed leader run would invert the squad
+	// hierarchy on its own issue (see leaderFailureInvertsHierarchy). It is
+	// reported separately from Covered so operators can see the outbox
+	// draining.
+	delegatedFailureRecoveryRetired
 )
 
 // DelegatedFailureRecoverySweepResult separates successful coordinator
 // replays from terminally exhausted outbox entries so operators never mistake
-// a bounded stop for a successful replay.
+// a bounded stop for a successful replay. Retired counts signals withdrawn by
+// the leader gate; they change the outbox, so a tick that only retires work is
+// not an idle tick.
 type DelegatedFailureRecoverySweepResult struct {
 	Scanned   int
 	Replayed  int
 	Exhausted int
+	Retired   int
 }
 
 type delegatedFailureRecoveryTarget struct {
@@ -7813,6 +7822,38 @@ func IsDelegatedFailureRecoveryComment(comment db.Comment) bool {
 // must never start a recovery loop.
 // Lifecycle is checked only at dispatch: even an unresolved or paused status
 // must leave a durable signal that can be replayed when it becomes executable.
+//
+// A leader failure is refused only when its backward edge would invert the
+// squad hierarchy on its own issue — see leaderFailureInvertsHierarchy. The
+// common shape of that inversion is a wakeup edge: a leader run is woken by a
+// member's completion on the same issue, so its delegated_from_task_id points
+// at that member rather than at a coordinator above it. Recovering it handed
+// coordination to a member, and the two failures then ping-ponged — the
+// leader's failure woke the member, the member's failure woke the leader again,
+// and each side spent its own three-attempt budget
+// (CountDelegatedFailureRecoveryTasks counts per trigger_evidence_ref_id)
+// until both were drained. A member handing the issue up to the leader by
+// @mention produces the same same-issue shape, and is refused for the same
+// reason: the direct-handoff recovery would bounce it straight back.
+//
+// The same-issue test is what keeps this from over-reaching. A
+// quick_create/agent_create sub-issue inherits DelegatedFromTaskID from the run
+// that created it (attribution.go), and enqueueing the squad leader for that
+// sub-issue stores it with IsLeaderTask = true — but the source run lives on
+// the PARENT issue. Recovering that failure walks back up to the delegating
+// run without touching the level it came from, so it cannot ping-pong, and it
+// is exactly the handoff its creator expects. Only the leader's own issue is
+// refused. The legitimate reverse edge — a member run failing back to the
+// coordinator that delegated to it, even when that source run ran as a squad
+// leader — is untouched, because this gate reads the failed task's role and
+// issue, not the source's role (see TestMemberFailureRecoversToLeaderSource).
+func leaderFailureInvertsHierarchy(failed, source db.AgentTaskQueue) bool {
+	// Same issue is the discriminator, not the role alone: coordination can
+	// only move down a level among runs that act on the same issue, and only
+	// that pair can alternate. Two runs on different issues are a delegation
+	// chain, not a cycle.
+	return failed.IsLeaderTask && failed.IssueID == source.IssueID
+}
 func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, failed db.AgentTaskQueue) (*delegatedFailureRecoveryTarget, error) {
 	if failed.Status != "failed" || !failed.DelegatedFromTaskID.Valid || failed.AutopilotRunID.Valid ||
 		(failed.TriggerEvidenceKind.Valid && failed.TriggerEvidenceKind.String == string(attribution.EvidenceDelegatedFailure)) {
@@ -7833,6 +7874,9 @@ func loadDelegatedFailureRecoveryTarget(ctx context.Context, q *db.Queries, fail
 		return nil, fmt.Errorf("load source task: %w", err)
 	}
 	if source.AutopilotRunID.Valid || !source.IssueID.Valid || source.AgentID == failed.AgentID {
+		return nil, nil
+	}
+	if leaderFailureInvertsHierarchy(failed, source) {
 		return nil, nil
 	}
 	issue, err := q.GetIssue(ctx, source.IssueID)
@@ -8333,11 +8377,15 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 			errs = append(errs, fmt.Errorf("dispatch recovery comment %s: %w", util.UUIDToString(comment.ID), recoveryErr))
 			continue
 		}
+		// Every outcome that mutates the outbox is counted: a tick that only
+		// retired leader gates changed work even though it dispatched nothing.
 		switch outcome {
 		case delegatedFailureRecoveryReplayed:
 			result.Replayed++
 		case delegatedFailureRecoveryExhausted:
 			result.Exhausted++
+		case delegatedFailureRecoveryRetired:
+			result.Retired++
 		}
 	}
 	return result, errors.Join(errs...)
@@ -8367,6 +8415,43 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 	failed, err := s.Queries.GetAgentTask(ctx, comment.SourceTaskID)
 	if err != nil {
 		return delegatedFailureRecoveryCovered, fmt.Errorf("load failed recovery source: %w", err)
+	}
+	// A signal whose leader failure inverts the squad hierarchy can never be
+	// dispatched (see loadDelegatedFailureRecoveryTarget). Signals created
+	// before that gate would otherwise stay pending forever: the sweep would
+	// replay an obligation that is permanently undeliverable. Retire it here,
+	// where the failed task has just been read, instead of leaving it in the
+	// outbox. Every other nil target — an archived coordinator, a missing
+	// runtime, a paused issue — stays replayable, so this reads the source task
+	// and re-applies the same predicate rather than retiring on the leader flag
+	// alone: a leader failure on a DIFFERENT issue still recovers.
+	var source db.AgentTaskQueue
+	if failed.DelegatedFromTaskID.Valid {
+		source, err = s.Queries.GetAgentTask(ctx, failed.DelegatedFromTaskID)
+		if err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return delegatedFailureRecoveryCovered, fmt.Errorf("load failed recovery source: %w", err)
+			}
+			source = db.AgentTaskQueue{}
+		}
+	}
+	if leaderFailureInvertsHierarchy(failed, source) {
+		rows, err := s.Queries.SettleDelegatedFailureRecoveryComment(ctx, comment.ID)
+		if err != nil {
+			return delegatedFailureRecoveryCovered, fmt.Errorf("settle legacy leader recovery comment: %w", err)
+		}
+		// A concurrent replica settled it between the sweep's reload and this
+		// update. That is not an error, and this caller retired nothing, so it
+		// must not claim to have.
+		if rows == 0 {
+			return delegatedFailureRecoveryCovered, nil
+		}
+		slog.Info("retired legacy leader delegated failure recovery",
+			"failed_task_id", util.UUIDToString(failed.ID),
+			"comment_id", util.UUIDToString(comment.ID),
+			"rows", rows,
+		)
+		return delegatedFailureRecoveryRetired, nil
 	}
 	target, err := loadDelegatedFailureRecoveryTarget(ctx, s.Queries, failed)
 	if err != nil || target == nil {

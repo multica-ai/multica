@@ -203,11 +203,15 @@ func sweepPendingDelegatedFailureRecoveries(ctx context.Context, taskSvc *servic
 
 	result, err := taskSvc.RecoverPendingDelegatedFailures(ctx, delegatedFailureRecoveryBatchSize)
 	stats.candidates = result.Scanned
-	stats.changed = result.Replayed + result.Exhausted
+	// Retiring a legacy leader signal is a change to the outbox even though no
+	// task was dispatched; without it, a tick that drained the leader backlog
+	// would look like an idle tick.
+	stats.changed = result.Replayed + result.Exhausted + result.Retired
 	if err != nil {
 		slog.Warn("delegated failure recovery sweeper: replay failed",
 			"replayed", result.Replayed,
 			"exhausted", result.Exhausted,
+			"retired", result.Retired,
 			"error", err,
 		)
 		return stats.changed, err
@@ -217,6 +221,9 @@ func sweepPendingDelegatedFailureRecoveries(ctx context.Context, taskSvc *servic
 	}
 	if result.Exhausted > 0 {
 		slog.Warn("delegated failure recovery sweeper: automatic attempts exhausted", "count", result.Exhausted)
+	}
+	if result.Retired > 0 {
+		slog.Info("delegated failure recovery sweeper: retired legacy leader recoveries", "count", result.Retired)
 	}
 	return stats.changed, nil
 }
