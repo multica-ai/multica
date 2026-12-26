@@ -151,6 +151,16 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+担当エージェントの新しい実行をキューに入れて ID を取得。
+
+```bash
+multica issue dispatch MUL-123 --agent Lambda --comment "リリースノートを確認してください"
+```
+
+名前または UUID でエージェントを指定します。そのエージェントがタスクの直接の担当者で、作業を開始でき、同じタスクで未完了の実行がないことが条件です。権限を持つエージェントは、自身の実行中に、その実行を開始したメンバーの権限で別のタスクに作業を依頼できます。任意のコメントは `/note` として保存され、新しい実行に渡されます。コメント内のメンションから別の実行が始まることはありません。
+
+成功時は既定で `task_id` と `status: queued` を含む JSON が返ります。これはキューへの登録だけを示します。拒否された場合はコマンドが失敗し、コメントも保存されません。応答を受け取れなかった場合は、再試行の前に `issue runs` で確認してください。前の実行が終了していると、再試行で新しい実行が始まることがあります。
+
 後続の実行をキューに入れる代わりに、進行中の実行にコメントを追加する（追加メッセージを受け付ける実行のみ。コメントで起動できるエージェントに限る）:
 
 ```bash
@@ -579,6 +589,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `runs <issue-id>` | 実行履歴を表示 | `--full-id` |
 | | `run-messages <task-id>` | 1 回の実行のメッセージを表示 | `--since`、`--issue` |
 | | `usage <issue-id>` | 集計されたトークン使用量を表示 | |
+| | `dispatch <issue>` | 担当エージェントの新しい実行をキューに入れて ID を取得 | `--agent`, `--comment` |
 | | `rerun-task <run-id>` | 元のエージェントとトリガーのコンテキストで指定した実行を再試行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 進行中またはキュー中の実行をキャンセル | `--issue` |
 | `project` | `get/create/update/delete` | プロジェクトを管理 | `create`: `--title`（必須）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（繰り返し可）、`--visibility`（`workspace` または `private`）、`--member`（繰り返し可、`--visibility private` と併用）；`update`: `--visibility`、`--member`（プロジェクトをプライベートにする場合も、すでにプライベートの場合もリストに追加）。Multica Cloud では、プロジェクトをプライベートにすることとメンバーの追加に Business または Scale プランが必要 |
