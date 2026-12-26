@@ -180,7 +180,7 @@
       "title": "Ao responder a um agente em execução",
       "steer": "Adicionar à execução atual",
       "after_run": "Iniciar após esta execução",
-      "hint": "Define apenas o padrão. Você ainda pode alterar isso em qualquer mensagem antes de enviar."
+      "hint": "Você pode mudar essa opção para cada mensagem antes do envio."
     },
     "comment_images": {
       "title": "Imagens nos comentários",
@@ -988,7 +988,7 @@
     "click_avatar_hint": "Clique para enviar um avatar",
     "name_label": "Nome",
     "profile_description_label": "Sobre você",
-    "profile_description_hint": "Incluído em todas as execuções realizadas em seu nome.",
+    "profile_description_hint": "Compartilhado automaticamente com os agentes com quem você trabalha.",
     "profile_description_placeholder": "ex.: Engenheiro backend (Go + Postgres). Prefiro PRs concisos e testes junto com a alteração.",
     "profile_description_too_long": "O campo Sobre você está muito longo (máximo de {{max}} caracteres; atualmente {{count}}).",
     "save": "Atualizar perfil",
@@ -1182,7 +1182,7 @@
   },
   "notifications": {
     "title": "Caixa de entrada",
-    "description": "Escolha quais eventos chegam à Caixa de entrada na barra lateral Trabalho. Um evento desativado não cria notificação, e reativá-lo não recupera o que você perdeu.",
+    "description": "Escolha quais eventos chegam à sua Caixa de entrada.",
     "categories": {
       "direct": "Sobre você",
       "issues": "Tarefas que você acompanha",
@@ -1338,12 +1338,12 @@
     "toast_logo_failed": "Falha ao enviar o logo do espaço de trabalho",
     "name_label": "Nome",
     "description_label": "Descrição",
-    "description_placeholder": "Qual é o foco deste espaço de trabalho?",
+    "description_placeholder": "Para que serve este espaço de trabalho",
     "context_label": "Contexto dos agentes",
     "context_placeholder": "Informações de contexto para agentes de IA que trabalham neste espaço de trabalho",
     "slug_label": "Slug",
     "issue_prefix_label": "Prefixo de tarefa",
-    "issue_prefix_hint": "Usado em números de tarefa como {{example}}.",
+    "issue_prefix_hint": "Ex.: {{example}}",
     "save": "Salvar",
     "saving": "Salvando...",
     "toast_save_failed": "Falha ao salvar as configurações do espaço de trabalho",
@@ -1365,8 +1365,8 @@
     "toast_delete_subscription_active": "Cancele a assinatura deste espaço de trabalho em Faturamento antes de excluí-lo",
     "confirm_cancel": "Cancelar",
     "confirm_action": "Sair do espaço de trabalho",
-    "context_hint": "Fornecido a todos os agentes deste espaço de trabalho em cada execução.",
-    "slug_hint": "Parte de todas as URLs do espaço de trabalho. Não pode ser alterado.",
+    "context_hint": "Compartilhado automaticamente com todos os agentes deste espaço de trabalho.",
+    "slug_hint": "Usado nas URLs do espaço de trabalho e nos comandos da CLI.",
     "copy_slug": "Copiar slug",
     "copy_failed": "Não foi possível copiar para a área de transferência",
     "change_prefix": "Alterar prefixo...",
@@ -1400,7 +1400,7 @@
     "disconnect_confirm_description": "Desconectar {{login}} deste espaço de trabalho? As atualizações desta conta serão interrompidas. Registros e vínculos de PR existentes são mantidos; outras conexões não são afetadas.",
     "disconnect_confirm_cancel": "Cancelar",
     "disconnect_confirm_action": "Desconectar",
-    "not_configured": "A integração com o GitHub não está configurada para esta implantação. Os operadores devem definir",
+    "not_configured": "A integração com o GitHub não está configurada nesta implantação.",
     "not_configured_and": "e",
     "contact_admin_to_connect": "O GitHub não está conectado a este espaço de trabalho. Peça a um administrador ou proprietário para configurar o GitHub App.",
     "connected_by": "Conectado por {{name}}",
@@ -2601,7 +2601,7 @@
     "model_hint": "Os modelos rodam neste computador. Baixe um ou alterne entre os que você já tem.",
     "engine_unavailable": "A transcrição local no dispositivo não está disponível neste computador.",
     "enabled": {
-      "title": "Entrada de voz",
+      "title": "Ativar entrada de voz",
       "hint": "Mostrar o microfone no chat, nos comentários e nas respostas, e ativar o atalho de voz."
     },
     "input_title": "Entrada",
