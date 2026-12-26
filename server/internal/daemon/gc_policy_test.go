@@ -790,20 +790,25 @@ func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *tes
 	if err := os.RemoveAll(srcDir); err != nil {
 		t.Fatal(err)
 	}
-	packDir := filepath.Join(barePath, "objects", "pack")
+	objectsDir := filepath.Join(barePath, "objects")
+	packDir := filepath.Join(objectsDir, "pack")
 	beforePacks, _ := os.ReadDir(packDir)
+	beforeLoose := countLooseObjects(t, objectsDir)
 
 	if !isCheckoutPartialClone(context.Background(), res.Path) {
 		t.Fatal("expected worktree backed by partial bare cache to be detected as partial clone")
 	}
 	got := inspectCheckoutGitState(context.Background(), res.Path)
-	if got != checkoutStateUnpushed {
-		t.Fatalf("inspectCheckoutGitState = %s, want unpushed (fail-closed without invoking git cherry)", got)
+	if got != checkoutStateMerged {
+		t.Fatalf("inspectCheckoutGitState = %s, want merged (local merge-tree comparison without git cherry or lazy fetch)", got)
 	}
 
 	afterPacks, _ := os.ReadDir(packDir)
 	if len(afterPacks) != len(beforePacks) {
 		t.Fatalf("pack count changed from %d to %d during read-only inspection", len(beforePacks), len(afterPacks))
+	}
+	if afterLoose := countLooseObjects(t, objectsDir); afterLoose != beforeLoose {
+		t.Fatalf("loose object count changed from %d to %d during read-only inspection", beforeLoose, afterLoose)
 	}
 }
 
