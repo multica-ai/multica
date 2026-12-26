@@ -121,6 +121,22 @@ func TestInboundReplyCarriesWhatTheSenderQuoted(t *testing.T) {
 			selected: true,
 		},
 		{
+			name: "message of an anonymous admin",
+			message: `{` + group + `,"text":"@my_bot why?","reply_to_message":{"message_id":3,"from":{"id":1087968824,"is_bot":true,"first_name":"Group","username":"GroupAnonymousBot"},
+				"sender_chat":{"id":-100200,"type":"supergroup","title":"Team"},"chat":{"id":-100200,"type":"supergroup"},"text":"it broke"}}`,
+			text:     "<quoted_message message_id=\"-100200:3\" sender=\"Team\" type=\"text\">\nit broke\n</quoted_message>\n\nwhy?",
+			command:  "why?",
+			selected: true,
+		},
+		{
+			name: "message of another bot",
+			message: `{` + group + `,"text":"@my_bot why?","reply_to_message":{"message_id":3,"from":{"id":5,"is_bot":true,"first_name":"Alerts"},
+				"chat":{"id":-100200,"type":"supergroup"},"text":"CPU at 98%"}}`,
+			text:     "<quoted_message message_id=\"-100200:3\" sender=\"Alerts\" type=\"text\">\nCPU at 98%\n</quoted_message>\n\nwhy?",
+			command:  "why?",
+			selected: true,
+		},
+		{
 			name:     "quote Telegram added on its own is not a passage",
 			message:  `{` + private + `,"text":"why?",` + botReply + `,"quote":{"text":"First do A.","position":0}}`,
 			text:     "<quoted_message message_id=\"7:3\" sender=\"Team Bot\" type=\"text\">\nFirst do A. Then do B.\n</quoted_message>\n\nwhy?",

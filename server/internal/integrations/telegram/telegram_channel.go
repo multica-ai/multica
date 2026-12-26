@@ -263,11 +263,11 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 // explicitly addressed to the bot in a group.
 func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp bool) (msg channel.InboundMessage, handled bool, err error) {
 	msg, ok := inboundFromUpdates(items, c.botID, c.botUsername, c.recent, followUp)
+	for _, u := range items {
+		c.recordRecent(u.Message)
+	}
 	if !ok {
 		return msg, false, nil
-	}
-	for _, u := range items {
-		c.recordRecent(u.Message, msg)
 	}
 	if msg.Type != channel.MsgTypeText {
 		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
@@ -307,13 +307,21 @@ func chatMigration(m *Message) (from, to string, ok bool) {
 	return "", "", false
 }
 
-// recordRecent buffers a human group message after it has been translated,
-// so the window an @-mention reads never contains the mention itself. Runs
-// for every group message the loop sees — addressed or not, text or media —
-// because the next @-mention wants the conversation as members saw it. p2p
-// messages are never buffered: a 1:1 chat is already one continuous session.
-func (c *telegramChannel) recordRecent(m *Message, msg channel.InboundMessage) {
-	if c.recent == nil || m == nil || msg.Source.ChatType != channel.ChatTypeGroup {
+// recordRecent buffers a group message after it has been translated, so the
+// window an @-mention reads never contains the mention itself. Runs for every
+// group message the loop sees — addressed or not, text or media, and those
+// sent as the group or a channel, which start no run — because the next
+// @-mention wants the conversation as members saw it. p2p messages are never
+// buffered: a 1:1 chat is already one continuous session. Other bots'
+// messages are left out.
+func (c *telegramChannel) recordRecent(m *Message) {
+	if c.recent == nil || m == nil {
+		return
+	}
+	if chatType, ok := telegramChatType(m.Chat.Type); !ok || chatType != channel.ChatTypeGroup {
+		return
+	}
+	if m.SenderChat == nil && (m.From == nil || m.From.IsBot || m.From.ID == c.botID) {
 		return
 	}
 	var threadID int64
