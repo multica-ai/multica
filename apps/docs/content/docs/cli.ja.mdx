@@ -336,6 +336,14 @@ multica skill import --url <skill-url> --on-conflict skip
 
 `overwrite` はスキルの作成者だけが使え、元の ID とエージェントの紐付けを維持します。
 
+[ローカルの JSON マニフェスト](/skills)で 1～100 件のスキルを URL からインポートできます。上限は 1 MiB です。`--url`、`--file`、`--dir`、`--manifest` のうち 1 つだけを指定します。CLI はファイル全体を検証してから、同じ競合処理方針で順番にインポートします。
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+JSON 出力の `results` には 1 から始まる `index` が付きます。`created`、`updated`、`skipped` では処理を続けます。`conflict` または `failed` で停止し、終了コードは 0 以外、後続の項目は `not_attempted` になります。完了した変更は残ります。応答が届かなかった場合は、再試行の前にワークスペースを確認してください。
+
 環境変数や MCP 設定にはトークンが含まれることがよくあります。コマンドラインに値を直接書くとシェルの履歴や `ps` の出力に残るので、`-file` または `-stdin` の形で渡してください。
 
 ```bash
@@ -620,7 +628,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `member list/invite <email>` | メンバーの表示と招待 | `invite`: `--role`（member または admin。デフォルトは member） |
 | `repo` | `list/add/remove/checkout` | ワークスペースのリポジトリを管理。`checkout <url>` はエージェントの実行中のみ使用可能 | `add` / `remove` では `--url` を複数指定可能。URL が 1 件なら `add` で `--description` と `--sparse-paths` または `--clear-sparse-paths` も使用可能。`checkout` のオプションは `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | スキルを管理 | `get`: `--with-content`（既定はメタデータと `revision` のみ）；`update`: `--base-revision`（`skill get` の値；更新済みなら HTTP 409 で上書きを拒否） |
-| | `import` | URL、ローカルファイル、またはディレクトリからスキルをインポート | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`。デフォルトは `fail`） |
+| | `import` | URL、ファイル、ディレクトリ、JSON マニフェストからインポート | `--url` / `--file` / `--dir` / `--manifest`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`。デフォルトは `fail`） |
 | | `search <query>` | スキルを検索 | |
 | | `files list/upsert/delete <skill-id>` | スキル内のファイルを管理 | `list`: `--with-content`；`upsert` / `delete`: `--base-revision`（更新済みなら HTTP 409 で上書きを拒否） |
 | | `label list/add/remove <skill-id>` | スキルのラベルを管理 | `add` / `remove`: `<label-id>` は完全な UUID または短いプレフィックス |

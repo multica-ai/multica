@@ -10,6 +10,7 @@ once a URL or concrete target exists.
 - [The invariant](#the-invariant)
 - [Supported URL source families](#supported-url-source-families)
 - [Local archive or directory import](#local-archive-or-directory-import)
+- [Importing a list of URLs](#importing-a-list-of-urls)
 - [Direct URL flow](#direct-url-flow)
 - [Additive add vs replace-all set](#additive-add-vs-replace-all-set)
 - [Reserved SKILL.md supporting file](#reserved-skillmd-supporting-file)
@@ -30,6 +31,7 @@ import endpoint. It accepts either a hosted URL or an uploaded local archive
 multica skill import --url <url> --output json                # hosted source
 multica skill import --file <path-to.skill> --output json     # local archive
 multica skill import --dir <path-to-skill-dir> --output json  # local directory, packed by the CLI
+multica skill import --manifest skills.json --output json     # one request per URL
 ```
 
 The CLI defaults to `--on-conflict fail`. A URL import sends:
@@ -41,8 +43,8 @@ body: { "url": "<url>", "on_conflict": "fail" }
 ```
 
 A `--file` or `--dir` import hits the same route as `multipart/form-data` with
-a `file` part (the archive bytes) and an `on_conflict` field. Pass exactly one
-of `--url`, `--file`, or `--dir`.
+a `file` part (the archive bytes) and an `on_conflict` field.
+Pass exactly one of `--url`, `--file`, `--dir`, or `--manifest`.
 
 Do not finish with `npx skills add`. That installs into an external/local skill
 environment, not the Multica workspace DB, so Multica cannot manage or bind it.
@@ -100,8 +102,40 @@ applies. While packing it skips `.git`, `node_modules`, `__MACOSX`,
 `.DS_Store`, `._*` files, symlinks, and binary or non-UTF-8 files, and it fails
 when `SKILL.md` is missing or the directory has more than 512 supporting files.
 
-Any source that is neither a local archive nor a local directory goes through
-`--url`.
+## Importing a list of URLs
+
+For several hosted skills, use a local UTF-8 JSON file (up to 1 MiB, 1–100
+entries). Each entry takes exactly `source` and `url`. For example, save this
+as `skills.json` after substituting trusted URLs.
+
+```json
+{
+  "skills": [
+    { "source": "github", "url": "https://github.com/acme/tools/tree/main/skills/review" },
+    { "source": "skills_sh", "url": "https://skills.sh/acme/tools/notes" },
+    { "source": "clawhub", "url": "https://clawhub.ai/acme/check" }
+  ]
+}
+```
+
+Use the matching HTTPS host shown above (optional `www.`). GitHub also accepts
+repository and `blob` links to `SKILL.md`. ClawHub accepts `/slug` or
+`/owner/slug`. Skills.sh requires three segments. Use only ASCII letters,
+digits and `._~-` within path segments. Omit credentials, ports, queries and
+fragments. The manifest cannot specify local files or per-entry policies.
+
+```bash
+multica skill import --manifest skills.json --on-conflict skip --output json
+```
+
+The CLI validates the whole list before writing, then sends each URL once in
+order. Read the single JSON report's `results` array even on a nonzero exit.
+Match rows by 1-based `index`. Rows include `source`, `status` and available
+`skill` or `existing_skill` identities. A `skipped` row continues the batch.
+A `conflict` (default policy `fail`) or `failed` row stops it with a nonzero
+exit and leaves later rows `not_attempted`. Earlier writes stand. After an
+interruption, check the workspace before retrying. Repeating `rename` can
+create another copy and `overwrite` can replace later changes.
 
 ## Direct URL flow
 

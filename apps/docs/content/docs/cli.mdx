@@ -336,6 +336,14 @@ multica skill import --url <skill-url> --on-conflict skip
 
 `overwrite` is only allowed for the skill's creator and preserves the original ID and agent bindings.
 
+Use a [local JSON manifest](/skills) for 1–100 hosted skills (up to 1 MiB). Pass exactly one of `--url`, `--file`, `--dir` or `--manifest`. The CLI checks the entire file before the first request and applies one conflict policy in order.
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+Read the single JSON report in `results` by 1-based `index`. The CLI continues after `created`, `updated` or `skipped`. A `conflict` or `failed` result stops the batch with a nonzero exit code and leaves later entries `not_attempted`. Earlier writes remain. Check the workspace before retrying a request that lost its response.
+
 Environment variables and MCP configuration often carry tokens. Values typed on the command line stay in shell history and `ps` output, so pass them through the `-file` or `-stdin` forms:
 
 ```bash
@@ -643,7 +651,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `member list/invite <email>` | View members, send invites | `invite`: `--role` (member or admin, default member) |
 | `repo` | `list/add/remove/checkout` | Manage workspace repositories. `checkout <url>` runs inside an agent task | `add` / `remove` accept repeated `--url`. For one URL, `add` also accepts `--description` and `--sparse-paths` or `--clear-sparse-paths`. `checkout` accepts `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
 | `skill` | `list/get/create/update/delete` | Manage skills | `get`: `--with-content` (returns metadata and `revision` by default); `update`: `--base-revision` (from `skill get`; rejects stale overwrites with HTTP 409) |
-| | `import` | Import a skill from a URL, local file, or directory | `--url` / `--file` / `--dir`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; default `fail`) |
+| | `import` | Import from a URL, file, directory or JSON manifest | `--url` / `--file` / `--dir` / `--manifest`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; default `fail`) |
 | | `search <query>` | Search skills | |
 | | `files list/upsert/delete <skill-id>` | Manage the files inside a skill | `list`: `--with-content`; `upsert` / `delete`: `--base-revision` (rejects stale overwrites with HTTP 409) |
 | | `label list/add/remove <skill-id>` | Manage labels on a skill | `add` / `remove`: `<label-id>` accepts a full UUID or short prefix |

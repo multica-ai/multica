@@ -336,6 +336,14 @@ multica skill import --url <skill-url> --on-conflict skip
 
 `overwrite` 只允许 skill 的创建者使用，并保留原来的 ID 与智能体绑定关系。
 
+用[本地 JSON 清单](/skills)批量导入 1 至 100 个托管的 skill，文件上限为 1 MiB。`--url`、`--file`、`--dir` 和 `--manifest` 只能选一个。CLI 先校验整份清单，再按顺序导入，所有条目使用同一冲突策略。
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+JSON 输出中的 `results` 按从 1 开始的 `index` 对应清单条目。遇到 `created`、`updated` 或 `skipped` 会继续。遇到 `conflict` 或 `failed` 会以非零退出码停止，后续条目标为 `not_attempted`。之前的写入会保留。如果没收到响应，重试前请先检查工作区。
+
 环境变量和 MCP 配置常带有 token。命令行里直接写值会留在 shell 历史和 `ps` 输出中，用 `-file` 或 `-stdin` 形式传入：
 
 ```bash
@@ -620,7 +628,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `member list/invite <email>` | 查看成员、发出邀请 | `invite`：`--role`（member 或 admin，默认 member） |
 | `repo` | `list/add/remove/checkout` | 管理工作区仓库。`checkout <url>` 仅在智能体运行中可用 | `add` / `remove` 可重复指定 `--url`。单个 URL 的 `add` 还支持 `--description`，以及 `--sparse-paths` 或 `--clear-sparse-paths`。`checkout` 支持 `--ref`、`--fresh`、`--sparse-paths`、`--no-sparse` |
 | `skill` | `list/get/create/update/delete` | 管理 skill | `get`：`--with-content`（默认只返回元数据和 `revision`）；`update`：`--base-revision`（取自 `skill get`，内容已变更时返回 HTTP 409 拒绝覆盖） |
-| | `import` | 从 URL、本地文件或目录导入 skill | `--url` / `--file` / `--dir`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，默认 `fail`） |
+| | `import` | 从 URL、文件、目录或 JSON 清单导入 skill | `--url` / `--file` / `--dir` / `--manifest`、`--on-conflict`（`fail`、`overwrite`、`rename`、`skip`，默认 `fail`） |
 | | `search <query>` | 搜索 skill | |
 | | `files list/upsert/delete <skill-id>` | 管理 skill 内的文件 | `list`：`--with-content`；`upsert` / `delete`：`--base-revision`（内容已变更时返回 HTTP 409 拒绝覆盖） |
 | | `label list/add/remove <skill-id>` | 管理 skill 上的标签 | `add` / `remove`：`<label-id>` 可使用完整 UUID 或短前缀 |
