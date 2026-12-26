@@ -353,6 +353,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 工作区根目录所在卷的剩余空间低于该值时立即清理，不等下一轮：先清理共用的 Go 构建缓存，仍不足的部分再按 `MULTICA_GC_MAX_BYTES` 的配额优先级回收（该配额为 `0` 时跳过）。最多取卷容量的 15%，但不低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`；`0` 表示关闭 |
 | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩余空间低于该值时，守护进程暂停领取新任务，空间恢复后继续。运行中的任务不受影响，`multica daemon status` 会显示原因。默认值最多取卷容量的 10%，自行设置的值按原值生效；`0` 表示关闭 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也没有 worktree 的裸仓库缓存，多久没有检出后删除；`0` 表示不删 |
+| `MULTICA_GC_SHARED_TTL` | `48h` | 只回收已过期且无活动链接的托管副本。资源上的保留时间可覆盖默认值，填 `0` 永久保留。 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 删掉过期的智能体分支后，是否对空闲仓库缓存运行 `git reflog expire` 和 `git gc`；设为 `false` 只关掉这一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸仓库维护执行 `git reflog expire` 和 `git gc --prune` 时使用的过期窗口 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 新建裸仓库缓存是否默认使用 `--filter=blob:none` 部分克隆（远端不支持时自动回退完整克隆） |

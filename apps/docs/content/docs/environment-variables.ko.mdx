@@ -353,6 +353,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 워크스페이스 루트가 있는 볼륨의 여유 공간이 이 값보다 적으면 다음 주기를 기다리지 않고 바로 정리. 공유 Go 빌드 캐시를 먼저 정리하고, 부족한 만큼은 `MULTICA_GC_MAX_BYTES`의 우선순위에 따라 회수(해당 상한이 `0`이면 생략). 볼륨 용량의 15%가 상한이지만 `MULTICA_GC_DISK_CRITICAL_WATERMARK`보다 낮아지지는 않음. `0`이면 끔 |
 | `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 여유 공간이 이 값보다 적으면 공간이 회복될 때까지 데몬이 새 작업을 가져오지 않음. 실행 중인 작업은 계속되며 `multica daemon status`에 이유가 표시됨. 기본값은 볼륨 용량의 10%가 상한이며, 직접 설정한 값은 그대로 적용됨. `0`이면 끔 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 더 이상 참조되지 않고 worktree도 없는 bare 저장소 캐시를, 체크아웃 없이 얼마나 지나면 삭제할지. `0`이면 삭제하지 않음 |
+| `MULTICA_GC_SHARED_TTL` | `48h` | 만료되고 활성 링크가 없는 관리 대상 복사본만 정리합니다. 리소스 보존 기간이 우선하며 `0`은 영구 보존입니다. |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 오래된 에이전트 브랜치를 지운 뒤 유휴 저장소 캐시에 `git reflog expire`와 `git gc`를 실행할지. `false`면 이 단계만 끔 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | bare 저장소 유지 보수 시 `git reflog expire`와 `git gc --prune`에 적용되는 만료 기간 |
 | `MULTICA_REPO_PARTIAL_CLONE` | `true` | 새 bare 저장소 캐시에 `--filter=blob:none` 부분 클론을 사용할지(원격 미지원 시 전체 클론으로 자동 폴백) |

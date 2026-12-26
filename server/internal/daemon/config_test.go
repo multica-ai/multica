@@ -1927,3 +1927,16 @@ func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigSharedTTL(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	for value, want := range map[string]time.Duration{"": 48 * time.Hour, "0": 0, "3d": 72 * time.Hour, "-2h": -1, "bad": -1} {
+		t.Setenv("MULTICA_GC_SHARED_TTL", value)
+		cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()})
+		if want < 0 && err == nil || want >= 0 && (err != nil || cfg.GCSharedTTL != want) {
+			t.Errorf("TTL %q: got %v, %v", value, cfg.GCSharedTTL, err)
+		}
+	}
+}

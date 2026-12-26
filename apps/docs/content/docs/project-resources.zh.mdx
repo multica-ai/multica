@@ -46,6 +46,20 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 对于大型 monorepo，可以可选配置 Git cone 模式稀疏检出（`sparse_paths`），让 worktree 只检出指定的仓库内相对目录（及根目录文件）。通过 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清空）设置工作区默认值，通过 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清空）设置项目级覆盖，或在单次检出时使用 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。优先级为：`--no-sparse` > CLI `--sparse-paths` > 项目 `github_repo.sparse_paths` > 工作区 `repos[].sparse_paths` > 全量检出。`--no-sparse` 仅对全新检出生效（例如任务中首次检出，或配合会丢弃未提交改动的 `--fresh`）；复用保留的检出目录时会维持其当前稀疏范围。智能体可在不丢弃改动的前提下按需运行 `git -C <path> sparse-checkout add <dir>` 扩展目录，或运行 `git -C <path> sparse-checkout disable` 展开完整仓库。
 
+### 共享已安装的依赖
+
+添加仓库或编辑起始分支时，填写 Git 忽略的目录，多个目录用逗号分隔。只有相互信任的任务才适合共享可写文件。资源设置按路径优先，其余路径沿用仓库配置。清空两个字段或使用 `--clear-shared-paths` 可移除覆盖设置。
+
+```bash
+multica project resource update <project-id> <resource-id> --ref main --shared-paths node_modules,web/deps --shared-ttl 72h
+```
+
+首次检出不会安装依赖。按常规方式安装后，请保留该工作树。后续检出可复制一次匹配的依赖，再通过链接在同一工作区内复用。缓存按仓库、解析后的分支（含默认分支）、根目录锁文件和路径隔离。保留原状的工作树不受影响。
+
+首次复制默认最多 2 GiB、50,000 项。若依赖更大，可在资源 JSON 中设置 `worktree_shared.copy_budget.max_entries` 或 `max_bytes`。缺失、不安全或超出预算的来源会跳过。
+
+只回收已过期且无活动链接的托管副本。资源上的保留时间可覆盖默认值，填 `0` 永久保留。
+
 ## 添加本地目录
 
 添加本地目录的界面只在 Desktop 中提供，因为浏览器不能选择电脑上的文件夹。

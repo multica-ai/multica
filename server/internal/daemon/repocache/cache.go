@@ -1017,7 +1017,8 @@ type WorktreeParams struct {
 	// SparsePaths optionally restricts the worktree to Git cone-mode sparse
 	// checkout for these repository-relative directories (plus root files).
 	// Empty means a standard full checkout.
-	SparsePaths []string
+	SparsePaths    []string
+	WorktreeShared *util.WorktreeShared
 	// GitIdentity configures worktree-private Managed Bot identity, dynamic
 	// remote credentials, and per-worktree Co-authored-by trailer (MUL-10855).
 	// Nil preserves host compatibility identity.
@@ -1248,7 +1249,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		if result.Kept == "" {
-			c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath)
+			c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath, baseRef)
 		}
 
 		result.FetchError = fetchErr
@@ -1260,7 +1261,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// If worktree already exists (reused environment from a prior task),
 	// reuse it instead of creating a new one.
 	if isGitWorktree(worktreePath) {
-		result, err := updateExistingCheckoutContext(ctx, barePath, worktreePath, branchName, baseRef, params.Fresh, sparsePaths)
+		result, err := updateExistingCheckoutContext(ctx, barePath, worktreePath, branchName, baseRef, params.Fresh, sparsePaths, false)
 		if err != nil {
 			return nil, fmt.Errorf("update existing worktree: %w", err)
 		}
@@ -1283,6 +1284,9 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 			return nil, context.Cause(ctx)
 		}
 
+		if result.Kept == "" {
+			c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath, baseRef)
+		}
 		result.FetchError = fetchErr
 		result.RefreshSkipped = refreshSkipped
 		c.logCheckoutReady("repo checkout: existing worktree updated", params.RepoURL, baseRef, result)
@@ -1313,7 +1317,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		return nil, context.Cause(ctx)
 	}
 
-	c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath)
+	c.materializeWorktreeDeps(ctx, params, barePath, dirName, worktreePath, baseRef)
 
 	c.logger.Info("repo checkout: worktree created",
 		"url", params.RepoURL,
@@ -1332,42 +1336,62 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	}, nil
 }
 
-// materializeWorktreeDeps populates configured gitignored dependencies/caches
-// (`.multica/worktree.toml` or `.worktreeinclude`) into a freshly created
-// worktree. CoW paths are cloned from a lockfile-matched sibling worktree of
-// the same repository in WorkspacesRoot; explicit shared paths link to the
-// daemon-managed `<barePath>.shared` directory when present.
-func (c *Cache) materializeWorktreeDeps(ctx context.Context, params WorktreeParams, barePath, dirName, worktreePath string) {
+// Merge once. The same effective policy controls donor selection and linking.
+func (c *Cache) materializeWorktreeDeps(ctx context.Context, params WorktreeParams, barePath, dirName, worktreePath, baseRef string) {
 	cfg, err := worktreemat.LoadConfig(worktreePath)
-	if err != nil || cfg.IsEmpty() {
+	if err != nil {
+		c.logger.Warn("repo checkout: invalid worktree config", "error", err)
+	}
+	policy, err := params.WorktreeShared.Normalize()
+	if err != nil {
+		c.logger.Warn("repo checkout: invalid sharing policy", "error", err)
 		return
 	}
-
+	sources := mergeSharedPaths(&cfg, policy)
+	if cfg.IsEmpty() {
+		return
+	}
 	var cowSource string
 	if params.WorkspacesRoot != "" && len(cfg.Cow) > 0 {
 		cowSource = worktreemat.FindSiblingDonor(params.WorkspacesRoot, params.WorkspaceID, dirName, worktreePath, cfg.Cow)
 	}
 
-	var sharedSource string
+	var resolve func(string) string
 	if len(cfg.Shared) > 0 {
-		candidate := barePath + ".shared"
-		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
-			sharedSource = candidate
+		store, err := openSharedStore(ctx, barePath, worktreePath, baseRef, params.Ref == "")
+		if err == nil {
+			defer store.close()
+			// Only the operator can raise the budget for the initial snapshot.
+			var seed worktreemat.Config
+			if policy != nil && policy.CopyBudget != nil {
+				seed.CopyBudget = worktreemat.CopyBudget{MaxBytes: policy.CopyBudget.MaxBytes, MaxEntries: policy.CopyBudget.MaxEntries}
+			}
+			resolve = func(rel string) string {
+				src, err := store.source(ctx, rel, policy, sources[rel] == "resource", seed.EffectiveCopyBudget())
+				if err != nil {
+					c.logger.Warn("repo checkout: shared path skipped", "path", rel, "source", sources[rel], "error", err)
+				}
+				return src
+			}
+		} else {
+			c.logger.Warn("repo checkout: shared store unavailable", "error", err)
 		}
 	}
-
-	if cowSource == "" && sharedSource == "" {
+	if cowSource == "" && resolve == nil {
 		return
 	}
-
 	res, matErr := worktreemat.Materialize(ctx, worktreemat.MaterializeOptions{
-		WorktreeDir:     worktreePath,
-		CowSourceDir:    cowSource,
-		SharedSourceDir: sharedSource,
-		Logger:          c.logger,
+		WorktreeDir:  worktreePath,
+		CowSourceDir: cowSource,
+		Config:       &cfg,
+		SharedSource: resolve,
+		Logger:       c.logger,
 	})
 	if matErr != nil {
 		return
+	}
+	for _, rel := range res.Linked {
+		c.logger.Info("repo checkout: materialized worktree path", "path", rel, "source", sources[rel], "ref", baseRef)
 	}
 	if len(res.Cloned) > 0 || len(res.Copied) > 0 || len(res.Linked) > 0 || len(res.BudgetExceeded) > 0 {
 		c.logger.Info("repo checkout: materialized worktree paths",
@@ -1441,7 +1465,7 @@ func (c *Cache) createOrUpdateIsolatedCheckoutWithSparseContext(ctx context.Cont
 		if err := syncIsolatedCheckoutRefsContext(ctx, barePath, checkoutPath, baseRef); err != nil {
 			return nil, err
 		}
-		result, err := updateExistingCheckoutContext(ctx, "", checkoutPath, branchName, baseCommit, fresh, sparsePaths)
+		result, err := updateExistingCheckoutContext(ctx, barePath, checkoutPath, branchName, baseCommit, fresh, sparsePaths, true)
 		if err != nil || result.Kept != "" {
 			return result, err
 		}
@@ -2128,7 +2152,7 @@ func isGitWorktree(path string) bool {
 // is. Only one with nothing to lose — or any, when fresh is set — is moved to a
 // new branch from baseRef. The caller fetches beforehand, so a kept checkout
 // still has current remote refs.
-func updateExistingCheckoutContext(ctx context.Context, barePath, path, branchName, baseRef string, fresh bool, sparsePaths []string) (*WorktreeResult, error) {
+func updateExistingCheckoutContext(ctx context.Context, barePath, path, branchName, baseRef string, fresh bool, sparsePaths []string, isolated bool) (*WorktreeResult, error) {
 	if !fresh {
 		state, err := inspectCheckoutContext(ctx, path)
 		if err != nil {
@@ -2141,6 +2165,12 @@ func updateExistingCheckoutContext(ctx context.Context, barePath, path, branchNa
 			return state, nil
 		}
 	}
+	if err := worktreemat.UnlinkRecordedLinks(ctx, path, barePath+".shared"); err != nil {
+		return nil, fmt.Errorf("unlink previous worktree dependencies: %w", err)
+	}
+	if isolated {
+		barePath = ""
+	} // sparse checkout modifies only the private clone
 	actualBranch, err := updateExistingWorktreeContext(ctx, barePath, path, branchName, baseRef, sparsePaths)
 	if err != nil {
 		return nil, err

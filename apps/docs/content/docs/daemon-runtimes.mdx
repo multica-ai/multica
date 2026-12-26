@@ -257,6 +257,8 @@ A cache is removed only when all three hold: no workspace or project references 
 
 Repositories can also declare gitignored dependency directories in `.multica/worktree.toml` (`cow`, `shared`, and optional `copy_budget`) or `.worktreeinclude` so new worktrees reuse heavy caches without reinstalling from scratch. `cow` entries clone via copy-on-write (APFS `clonefile` on macOS, `FICLONE` on Linux Btrfs/XFS) with a budget-bounded fallback copy (`2 GiB` / `50,000` entries by default); `shared` entries link via symlinks (or Windows directory junctions) that are safely unlinked before worktree cleanup. In a `local_directory` worktree this step stops after 60 seconds, and the run starts without the paths it did not finish. Only repository-relative, gitignored, untracked paths are materialized.
 
+For a project repository, the daemon can reuse an existing `.shared` directory in place on the default branch. It never deletes this legacy store. Managed copies are isolated by resolved ref and lockfiles.
+
 ### Processes a run starts [#run-processes]
 
 When a run ends, the daemon stops every process the run started, including processes detached with `&`, `nohup`, or `setsid` and commands a tool started in a process group of its own. They get `SIGTERM` and two seconds to exit before `SIGKILL`; a cancelled or timed-out run skips the two seconds. The run's result does not change. A process still running after ten seconds is logged and stopped again at the next daemon start. On Windows, the Job Object each run starts in already ends all of its processes.

@@ -258,6 +258,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 倉庫也可以在 `.multica/worktree.toml`（支援 `cow`、`shared` 與可選 `copy_budget`）或 `.worktreeinclude` 中宣告已被 `.gitignore` 忽略的相依目錄，讓新建 worktree 直接複用大型快取而不必重複安裝：`cow` 項目優先使用寫時複製（macOS APFS `clonefile`、Linux Btrfs/XFS `FICLONE`），不支援時回退為受上限保護的複製（預設 `2 GiB` / `50,000` 項）；`shared` 項目以符號連結（Windows 為目錄聯接）掛載，並於清理 worktree 前安全解除連結。本地目錄的 `worktree` 模式下，這一步最多用 60 秒，逾時後執行照常開始，未處理完的路徑不會出現在 worktree 中。僅接受倉庫內相對路徑且已被忽略的未追蹤路徑。
 
+專案儲存庫的預設分支可直接使用現有的 `.shared` 目錄。常駐程式不會刪除舊目錄。受管副本依解析後的 ref 和鎖定檔隔離。
+
 ### 執行啟動的程序 [#run-processes]
 
 執行結束時，守護程序會停止這次執行啟動的所有程序，包括用 `&`、`nohup`、`setsid` 脫離的程序，以及工具放進獨立程序群組的命令。這些程序先收到 `SIGTERM`，有兩秒時間結束，之後收到 `SIGKILL`；已取消或逾時的執行會略過這兩秒。執行結果不受影響。十秒後仍在執行的程序會記入日誌，下次守護程序啟動時再停止一次。在 Windows 上，每次執行所在的 Job Object 本來就會結束它的全部程序。

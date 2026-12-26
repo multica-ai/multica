@@ -41,11 +41,11 @@ func initTestGitRepo(t *testing.T, dir string) {
 
 func TestNormalizeRelativePath(t *testing.T) {
 	valid := map[string]string{
-		"node_modules":        "node_modules",
-		"node_modules/":       "node_modules",
-		".cache/turbo":        ".cache/turbo",
-		"apps\\web\\.next":    "apps/web/.next",
-		"  .env.local  ":      ".env.local",
+		"node_modules":     "node_modules",
+		"node_modules/":    "node_modules",
+		".cache/turbo":     ".cache/turbo",
+		"apps\\web\\.next": "apps/web/.next",
+		"  .env.local  ":   ".env.local",
 	}
 	for in, want := range valid {
 		got, ok := NormalizeRelativePath(in)
@@ -316,5 +316,54 @@ func TestFindSiblingDonorMatchesLockfile(t *testing.T) {
 	got := FindSiblingDonor(wsRoot, wsID, "multica", dest, []string{"node_modules"})
 	if got != olderMatch {
 		t.Fatalf("FindSiblingDonor() = %q, want %q", got, olderMatch)
+	}
+}
+
+func TestUnlinkRecordedLinksLegacyAndReplacement(t *testing.T) {
+	root, legacy := t.TempDir(), t.TempDir()
+	initTestGitRepo(t, root)
+	for _, rel := range []string{"node_modules", ".cache"} {
+		if err := os.Mkdir(filepath.Join(legacy, rel), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(root, "node_modules")
+	if err := createSharedLink(filepath.Join(legacy, "node_modules"), dst, true); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if err := createSharedLink(other, filepath.Join(root, ".cache"), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinksManifest(t.Context(), root, linksManifest{Paths: []string{"node_modules", ".cache"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnlinkRecordedLinks(t.Context(), root, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatal("stale pre-partition link")
+	}
+	if _, err := os.Readlink(filepath.Join(root, ".cache")); err != nil {
+		t.Fatal("user replacement removed")
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "node_modules")); err != nil {
+		t.Fatal("legacy target removed")
+	}
+}
+
+func TestSharedSourceRequiresIgnoredUntrackedDirectory(t *testing.T) {
+	root := t.TempDir()
+	initTestGitRepo(t, root)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("tracked.txt\nnode_modules/\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	_, err := Materialize(t.Context(), MaterializeOptions{WorktreeDir: root, Config: &Config{Shared: []string{"tracked.txt", "readme", "node_modules"}}, SharedSource: func(rel string) string { calls = append(calls, rel); return "" }})
+	if err != nil || len(calls) != 1 || calls[0] != "node_modules" {
+		t.Fatalf("source callbacks = %v, err=%v", calls, err)
 	}
 }

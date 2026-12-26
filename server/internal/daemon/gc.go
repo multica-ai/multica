@@ -2012,7 +2012,7 @@ func (d *Daemon) pruneRepoWorktreesWithContext(ctx context.Context, workspacesRo
 		if ctx.Err() != nil {
 			return
 		}
-		if !wsEntry.IsDir() {
+		if !wsEntry.IsDir() || wsEntry.Type()&linkedDirModes != 0 {
 			continue
 		}
 		wsRepoDir := filepath.Join(reposRoot, wsEntry.Name())
@@ -2024,11 +2024,21 @@ func (d *Daemon) pruneRepoWorktreesWithContext(ctx context.Context, workspacesRo
 			if ctx.Err() != nil {
 				return
 			}
-			if !repoEntry.IsDir() {
+			if !repoEntry.IsDir() || repoEntry.Type()&linkedDirModes != 0 {
 				continue
 			}
 			barePath := filepath.Join(wsRepoDir, repoEntry.Name())
-			if !isBareRepo(barePath) {
+			if bare, ok := strings.CutSuffix(barePath, repocache.SharedSuffix); ok && strings.HasSuffix(bare, ".git") {
+				if !dryRun && d.cfg.GCSharedTTL > 0 {
+					d.withRepoMaintenance(ctx, bare, func(ctx context.Context) {
+						if n := repocache.CollectShared(ctx, bare, d.cfg.GCSharedTTL); n > 0 {
+							d.logger.Info("gc: reclaimed worktree dependency directories", "count", n)
+						}
+					})
+				}
+				continue
+			}
+			if strings.HasSuffix(barePath, ".shared") || !isBareRepo(barePath) {
 				continue
 			}
 			if dryRun {

@@ -1037,6 +1037,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 			Fresh:               req.Fresh,
 			WorkspacesRoot:      d.cfg.WorkspacesRoot,
 			SparsePaths:         sparsePaths,
+			WorktreeShared:      d.taskRepoSharing(req.WorkspaceID, req.TaskID, req.URL),
 			GitIdentity:         gitIdentity,
 		}
 		if req.RetryBusy {
