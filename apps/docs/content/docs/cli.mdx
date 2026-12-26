@@ -151,6 +151,16 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Queue one run for the current agent assignee and get its ID.
+
+```bash
+multica issue dispatch MUL-123 --agent Lambda --comment "Check the release notes"
+```
+
+Use an agent name or UUID. The issue must be assigned directly to that agent, ready for work and free of unfinished runs for that agent. An authorized agent can hand off across issues while its own run is running, using the permissions of the member who started it. The optional comment is saved as a `/note` and sent to the new run. Mentions in it start no other runs.
+
+Success returns `task_id` and `status: queued` in JSON by default. This confirms admission only. On rejection the command fails without saving the note. If the response is lost, check `issue runs` before retrying. A later request can start another run.
+
 Add a comment to a run that is still working, instead of queueing a follow-up run (only runs that accept additional messages; you can steer an agent exactly when your comment could start it):
 
 ```bash
@@ -602,6 +612,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `runs <issue-id>` | View run history | `--full-id` |
 | | `run-messages <task-id>` | View the messages of a single run | `--since`, `--issue` |
 | | `usage <issue-id>` | View aggregated token usage | |
+| | `dispatch <issue>` | Queue one run for the current agent assignee and get its ID | `--agent`, `--comment` |
 | | `rerun-task <run-id>` | Repeat a specific run with its original agent and trigger context | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancel a running or queued run | `--issue` |
 | `project` | `get/create/update/delete` | Manage projects | `create`: `--title` (required), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repeatable), `--visibility` (`workspace` or `private`), `--member` (repeatable, with `--visibility private`); `update`: `--visibility`, `--member` (adds the members whether the project is becoming private or already is). On Multica Cloud, making a project private or adding members requires the Business or Scale plan |

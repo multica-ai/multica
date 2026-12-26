@@ -151,6 +151,16 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Enfileirar uma execução para o agente responsável e obter o ID.
+
+```bash
+multica issue dispatch MUL-123 --agent Lambda --comment "Confira as notas da versão"
+```
+
+Informe o nome ou UUID do agente. A tarefa deve estar atribuída diretamente a ele e pronta para começar, sem execuções pendentes ou em andamento desse agente na tarefa. Durante sua execução, um agente autorizado pode solicitar trabalho em outra tarefa com as permissões do membro que iniciou a execução. O comentário opcional é salvo como `/note` e enviado à nova execução. Menções nele não iniciam outras execuções.
+
+Por padrão, o JSON retorna `task_id` e `status: queued` para confirmar a entrada na fila. Se a solicitação for recusada, o comando falha e o comentário não é salvo. Se a resposta se perder, consulte `issue runs` antes de tentar de novo. Uma nova solicitação após o término da execução pode iniciar outra.
+
 Adicione um comentário a uma execução ainda em andamento em vez de enfileirar uma nova execução de acompanhamento (apenas em execuções que aceitam mensagens adicionais; você pode direcionar um agente exatamente quando seu comentário poderia iniciá-lo):
 
 ```bash
@@ -587,6 +597,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `runs <issue-id>` | Ver histórico de execuções | `--full-id` |
 | | `run-messages <task-id>` | Ver as mensagens de uma única execução | `--since`, `--issue` |
 | | `usage <issue-id>` | Ver uso agregado de tokens | |
+| | `dispatch <issue>` | Enfileirar uma execução para o agente responsável e obter o ID | `--agent`, `--comment` |
 | | `rerun-task <run-id>` | Repetir uma execução específica com seu agente e contexto de disparo originais | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Cancelar uma execução em andamento ou na fila | `--issue` |
 | `project` | `get/create/update/delete` | Gerenciar projetos | `create`: `--title` (obrigatório), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (repetível), `--visibility` (`workspace` ou `private`), `--member` (repetível, com `--visibility private`); `update`: `--visibility`, `--member` (adiciona os membros se o projeto já for privado ou estiver sendo tornado privado). No Multica Cloud, tornar um projeto privado ou adicionar membros exige o plano Business ou Scale |

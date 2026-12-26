@@ -892,6 +892,18 @@ multica issue assign <id> --unassign
 
 Pass `--to-id <uuid>` to assign by canonical UUID (mutually exclusive with `--to`); useful when names overlap across members and agents.
 
+### Queue a run for the current assignee
+
+```bash
+multica issue dispatch MUL-123 --agent Lambda --comment "Check the release notes"
+```
+
+Use the agent's name or UUID. The API accepts `POST /api/issues/{id}/dispatch` with a required `agent_id` UUID and an optional `comment`. A member or a running task acting for an authorized member can request work across issues in the same workspace. The caller needs access to the issue and permission to invoke its direct agent assignee. The agent's owner must also have access to the project.
+
+The agent must be online and have no unfinished run on this issue. Dispatch refuses triage, parked, blocked and terminal issues, outstanding dependencies and earlier stages. It never reassigns an issue, cancels a run or merges work. The comment is saved as a `/note` in the same transaction and delivered as the run's triggering comment. Mentions inside it start no other runs.
+
+HTTP 202 returns the new `task_id` and `status` of `queued` after commit. The CLI prints JSON by default or a readable receipt with `--output table`. The receipt confirms queueing only. If the response is lost, check `multica issue runs MUL-123` before retrying. Once a run ends, a new request can queue another one.
+
 ### Change Status
 
 ```bash

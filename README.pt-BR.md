@@ -145,7 +145,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) →** O que um agente pode acessar e o que ele não pode.
 - **[Slack, Feishu/Lark, DingTalk, WeCom, Telegram e WeChat](https://multica.ai/docs/pt-BR/channels) →** Acione e acompanhe o trabalho dos agentes onde sua equipe já conversa. O WeChat aceita mensagens privadas apenas da conta que escaneou o QR code de conexão. Novas conexões do Feishu/Lark estão disponíveis apenas para o Feishu da China continental por enquanto; WeCom é apenas para auto-hospedagem; DingTalk, WeCom, Telegram e WeChat são [mantidos pela comunidade](https://multica.ai/docs/pt-BR/community-maintained).
 - **Web, [Desktop](https://multica.ai/docs/pt-BR/desktop-app) e [Mobile](https://multica.ai/docs/pt-BR/mobile-app) →** O mesmo espaço de trabalho no macOS, Windows, Linux, iPhone e iPad — hoje o app de iOS é compilado a partir do código-fonte e ainda não está na App Store.
-- **[CLI e API](https://multica.ai/docs/pt-BR/cli) →** Tudo pode ser automatizado por scripts. Os agentes operam o Multica pela mesma CLI que você usa.
+- **[CLI e API](https://multica.ai/docs/pt-BR/cli) →** Tudo pode ser automatizado por scripts. Os agentes operam o Multica pela mesma CLI que você usa. Use `multica issue dispatch` para enfileirar trabalho para o agente responsável e obter o ID da execução.
 
 ---
 

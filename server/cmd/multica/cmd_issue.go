@@ -704,6 +704,7 @@ func init() {
 	issueCmd.AddCommand(issueRunsCmd)
 	issueCmd.AddCommand(issueRunMessagesCmd)
 	issueCmd.AddCommand(issueUsageCmd)
+	issueCmd.AddCommand(newIssueDispatchCmd())
 	issueCmd.AddCommand(issueRerunCmd)
 	issueCmd.AddCommand(issueRerunTaskCmd)
 	issueCmd.AddCommand(issueCancelTaskCmd)

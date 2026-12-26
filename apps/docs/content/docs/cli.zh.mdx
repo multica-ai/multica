@@ -151,6 +151,16 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+为当前负责的智能体排队一次新运行并获取 ID。
+
+```bash
+multica issue dispatch MUL-123 --agent Lambda --comment "检查发布说明"
+```
+
+用名称或 UUID 指定智能体。任务必须直接分配给该智能体，满足开工条件，且该智能体在此任务上没有未结束的运行。获得授权的智能体可以在自身运行期间跨任务派发，权限以发起该次运行的成员为准。可选的评论会以 `/note` 保存并交给新运行。评论中的提及不会触发其他运行。
+
+成功时默认返回 JSON，其中包含 `task_id` 和 `status: queued`，只确认已入队。请求被拒绝时命令失败，评论也不会保存。如果没有收到响应，请先用 `issue runs` 核实，再决定是否重试。之前的运行结束后，再次请求可能启动新运行。
+
 把评论插话到仍在进行中的运行，而不是排队一个后续运行（仅限支持插话的运行；你的评论能启动哪个智能体，就能向它插话）：
 
 ```bash
@@ -579,6 +589,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `runs <issue-id>` | 查看执行历史 | `--full-id` |
 | | `run-messages <task-id>` | 查看单次执行的消息 | `--since`、`--issue` |
 | | `usage <issue-id>` | 查看聚合 token 用量 | |
+| | `dispatch <issue>` | 为当前负责的智能体排队一次新运行并获取 ID | `--agent`, `--comment` |
 | | `rerun-task <run-id>` | 沿用原智能体和触发上下文，重跑指定运行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消进行中或排队中的运行 | `--issue` |
 | `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |

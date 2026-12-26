@@ -151,6 +151,16 @@ multica issue rerun-task <run-id> --issue MUL-123
 multica issue rerun-task <run-id> --issue MUL-123 --fresh
 ```
 
+Mettre en file une exécution pour l’agent responsable et obtenir son identifiant.
+
+```bash
+multica issue dispatch MUL-123 --agent Lambda --comment "Vérifiez les notes de version"
+```
+
+Indiquez le nom ou l’UUID de l’agent. La tâche doit lui être attribuée directement et être prête à démarrer. Cet agent ne doit avoir aucune exécution en cours ou en attente sur cette tâche. Pendant son exécution, un agent autorisé peut lancer le travail sur une autre tâche avec les droits du membre à l’origine de son exécution. Le commentaire facultatif est enregistré avec `/note` et transmis à la nouvelle exécution. Les mentions ne déclenchent aucune autre exécution.
+
+Par défaut, le JSON renvoie `task_id` et `status: queued` pour confirmer la mise en file. En cas de refus, la commande échoue et le commentaire n’est pas enregistré. Si la réponse se perd, vérifiez `issue runs` avant de réessayer. Une fois l’exécution terminée, un nouvel appel peut en lancer une autre.
+
 Ajouter un commentaire à une exécution encore en cours, au lieu de mettre une exécution de suivi en file d'attente (uniquement les exécutions qui acceptent des messages supplémentaires, et seulement pour un agent que votre commentaire pourrait démarrer) :
 
 ```bash
@@ -587,6 +597,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `runs <issue-id>` | Afficher l'historique des exécutions | `--full-id` |
 | | `run-messages <task-id>` | Afficher les messages d'une exécution | `--since`, `--issue` |
 | | `usage <issue-id>` | Afficher la consommation de tokens agrégée | |
+| | `dispatch <issue>` | Mettre en file une exécution pour l’agent responsable et obtenir son identifiant | `--agent`, `--comment` |
 | | `rerun-task <run-id>` | Relancer une exécution précise avec son agent et son contexte de déclenchement d’origine | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | Annuler une exécution en cours ou en file d'attente | `--issue` |
 | `project` | `get/create/update/delete` | Gérer les projets | `create` : `--title` (obligatoire), `--lead`, `--workflow`, `--status`, `--icon`, `--start-date`, `--due-date`, `--repo` (répétable), `--visibility` (`workspace` ou `private`), `--member` (répétable, avec `--visibility private`) ; `update` : `--visibility`, `--member` (ajoute les membres, que le projet devienne privé ou le soit déjà). Sur Multica Cloud, rendre un projet privé ou y ajouter des membres nécessite le forfait Business ou Scale |
