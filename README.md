@@ -128,6 +128,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
 - **Usage analytics →** See what each run cost, per agent and per issue.
 - **[Review gates](https://multica.ai/docs/issues) →** Work lands in review, not in main. You decide what ships.
 - **[Inbox](https://multica.ai/docs/inbox) →** Get pinged when an agent needs a call, not for every step.
+- **[Per-issue notifications](https://multica.ai/docs/inbox) →** Choose what reaches you on each issue, starting at creation.
 - **[Retries and timeouts](https://multica.ai/docs/tasks#failures-and-automatic-retries) →** Failed runs retry on their own, or stop and tell you why.
 
 ## Make it yours.

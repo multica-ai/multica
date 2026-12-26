@@ -348,6 +348,7 @@ export interface IssueDetailMockApi {
   deleteIssue: Mock;
   updateIssue: Mock;
   listIssueSubscribers: Mock;
+  issueNotifyLevel: Mock;
   subscribeToIssue: Mock;
   unsubscribeFromIssue: Mock;
   unsubscribeFromIssueSubtree: Mock;
@@ -393,6 +394,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   deleteIssue: vi.fn(),
   updateIssue: vi.fn(),
   listIssueSubscribers: vi.fn().mockResolvedValue([]),
+  issueNotifyLevel: vi.fn().mockResolvedValue("mute"),
   subscribeToIssue: vi.fn().mockResolvedValue(undefined),
   unsubscribeFromIssue: vi.fn().mockResolvedValue(undefined),
   unsubscribeFromIssueSubtree: vi.fn().mockResolvedValue(undefined),
@@ -415,7 +417,7 @@ const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   listAttachments: vi.fn().mockResolvedValue([]),
   addCommentReaction: vi.fn(),
   removeCommentReaction: vi.fn(),
-  listMembers: vi.fn().mockResolvedValue([{ user_id: "user-1", name: "Test User", email: "test@test.com", role: "admin" }]),
+  listMembers: vi.fn().mockResolvedValue([{ workspace_id: "ws-1", user_id: "user-1", name: "Test User", email: "test@test.com", role: "admin" }]),
   listAgents: vi.fn().mockResolvedValue([]),
   getAgent: vi.fn().mockResolvedValue(null),
   listRuntimes: vi.fn().mockResolvedValue([]),
@@ -945,7 +947,7 @@ export function resetIssueDetailTestState(): void {
   mockApiObj.listTaskMessages.mockResolvedValue([]);
   mockApiObj.rerunIssue.mockResolvedValue({ id: "task-rerun" });
   mockApiObj.listMembers.mockResolvedValue([
-    { user_id: "user-1", name: "Test User", email: "test@test.com", role: "admin" },
+    { workspace_id: "ws-1", user_id: "user-1", name: "Test User", email: "test@test.com", role: "admin" },
   ]);
   mockApiObj.listAgents.mockResolvedValue([]);
   // Reset project mock — individual tests override per case. Default fixture

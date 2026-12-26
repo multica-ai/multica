@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type {
   IssueStatus,
   IssuePriority,
+  IssueNotifyLevel,
   IssueAssigneeType,
   IssuePropertyValues,
 } from "../../types";
@@ -25,6 +26,7 @@ export interface IssueCreateDraft {
   description: string;
   status: IssueStatus;
   priority: IssuePriority;
+  notifyLevel?: IssueNotifyLevel;
   startDate: string | null;
   dueDate: string | null;
   assigneeType?: IssueAssigneeType;
@@ -224,6 +226,9 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
     description: typeof d.description === "string" ? d.description : "",
     status: (d.status as IssueStatus) ?? "todo",
     priority: (d.priority as IssuePriority) ?? "none",
+    notifyLevel: d.notifyLevel === "mentions" || d.notifyLevel === "mute" || d.notifyLevel === "all"
+      ? d.notifyLevel
+      : undefined,
     startDate: (d.startDate as string | null) ?? null,
     dueDate: (d.dueDate as string | null) ?? null,
     assigneeType: d.assigneeType as IssueAssigneeType | undefined,

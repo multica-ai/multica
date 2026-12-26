@@ -3501,6 +3501,7 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
+	NotifyLevel   *string  `json:"notify_level,omitempty"`
 	BlockedBy     []string `json:"blocked_by,omitempty"`
 	Title         string   `json:"title"`
 	Description   *string  `json:"description"`
@@ -3538,10 +3539,11 @@ type CreateIssueRequest struct {
 	AutoTitle bool `json:"auto_title,omitempty"`
 }
 
-// CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
+// CreateIssueResponse confirms create-only options without exposing them in broadcasts.
 type CreateIssueResponse struct {
 	IssueResponse
-	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled"`
+	NotifyLevel            *string `json:"notify_level,omitempty"`
+	PRAutoCompleteDisabled bool    `json:"pr_auto_complete_disabled"`
 }
 
 // UnmarshalJSON rejects duplicate object members before Go's ordinary map
@@ -3715,6 +3717,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	// Get creator from context (set by auth middleware)
 	creatorID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+	if !h.validateIssueNotifyLevel(w, r, wsUUID, req.NotifyLevel) {
 		return
 	}
 
@@ -3994,6 +3999,8 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
+		NotifyLevel:            req.NotifyLevel,
+		NotifyUserID:           parseUUID(creatorID),
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
 		Title:                  req.Title,
@@ -4106,7 +4113,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	resp.RunOutcome = h.createIssueRunOutcome(r, issue, res.AssignedTaskID, req.SuppressRun, creatorType, actualCreatorID, workspaceID)
 	h.processChildEvents(r.Context(), issue.ParentIssueID)
-	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
+	if req.NotifyLevel != nil {
+		logAgentInboxWrite(r, "issue_notify_level", "issue_id", uuidToString(issue.ID), "notify_level", *req.NotifyLevel)
+	}
+	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, NotifyLevel: req.NotifyLevel, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
 
 func (h *Handler) createIssueRunOutcome(

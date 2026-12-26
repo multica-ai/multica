@@ -1400,6 +1400,13 @@ type IssueLabel struct {
 	Description  string             `json:"description"`
 }
 
+type IssueNotificationLevel struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+	Level       string      `json:"level"`
+}
+
 type IssueNotifyCursor struct {
 	IssueID              pgtype.UUID        `json:"issue_id"`
 	WorkspaceID          pgtype.UUID        `json:"workspace_id"`

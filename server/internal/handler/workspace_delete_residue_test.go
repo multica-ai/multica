@@ -202,6 +202,9 @@ func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
 			"workspace_id": ws, "inviter_id": user, "invitee_email": "residue-" + suffix + "@example.com", "role": "member",
 		}},
 	}
+	fx.InsertNoID(t, "issue_notification_level", testutil.Cols{
+		"workspace_id": ws, "issue_id": issueID, "user_id": user, "level": "mute",
+	}, "issue_id = $1 AND user_id = $2", issueID, user)
 	for _, row := range rows {
 		fx.Insert(t, row.table, row.cols)
 	}

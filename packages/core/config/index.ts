@@ -50,6 +50,7 @@ interface ConfigState {
   // Whether POST /api/issues atomically persists custom-property values.
   // Older servers silently drop the field, so absent must fail closed.
   issueCreatePropertiesSupported: boolean;
+  issueNotifyLevelSupported: boolean;
   // Whether POST /api/issues and comment sub-issue creation accept an empty
   // title with auto_title=true when description is non-empty. Absent fails
   // closed so rolling-deploy web builds never send empty titles to old servers.
@@ -92,6 +93,7 @@ interface ConfigState {
   setAgentConversationStartersSupported: (supported?: boolean) => void;
   setWebhookPayloadConditionsSupported: (supported?: boolean) => void;
   setIssueCreatePropertiesSupported: (supported?: boolean) => void;
+  setIssueNotifyLevelSupported: (supported?: boolean) => void;
   setIssueAutoTitleConfig: (config: { supported?: boolean; llmEnabled?: boolean }) => void;
   setCommentDeleteKeepRepliesSupported: (supported?: boolean) => void;
   setThemeStoreEnabled: (enabled?: boolean) => void;
@@ -118,6 +120,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   agentConversationStartersSupported: false,
   webhookPayloadConditionsSupported: false,
   issueCreatePropertiesSupported: false,
+  issueNotifyLevelSupported: false,
   issueAutoTitleSupported: false,
   issueAutoTitleLlmEnabled: false,
   commentDeleteKeepRepliesSupported: false,
@@ -167,6 +170,8 @@ export const configStore = createStore<ConfigState>((set) => ({
     set({ webhookPayloadConditionsSupported: supported === true }),
   setIssueCreatePropertiesSupported: (supported = false) =>
     set({ issueCreatePropertiesSupported: supported === true }),
+  setIssueNotifyLevelSupported: (supported = false) =>
+    set({ issueNotifyLevelSupported: supported === true }),
   setIssueAutoTitleConfig: ({ supported = false, llmEnabled = false }) =>
     set({
       issueAutoTitleSupported: supported === true,

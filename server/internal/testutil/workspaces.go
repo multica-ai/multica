@@ -86,6 +86,7 @@ deleted_issue_dependency AS (
 deleted_issue_label AS (DELETE FROM issue_label WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_issue_pull_request AS (DELETE FROM issue_pull_request WHERE issue_id IN (SELECT id FROM doomed_issues)),
 deleted_issue_reaction AS (DELETE FROM issue_reaction WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_issue_notification_levels AS (DELETE FROM issue_notification_level WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_issue_subscriber AS (DELETE FROM issue_subscriber WHERE issue_id IN (SELECT id FROM doomed_issues)),
 deleted_issue_to_label AS (
     DELETE FROM issue_to_label

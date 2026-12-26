@@ -7,6 +7,7 @@ import { canDeleteIssue } from "../issues/deletion-permissions";
 import { canChangeProjectLead, canManageProjectAccess } from "../projects/access";
 import { canDeleteProject } from "../projects/deletion-permissions";
 import * as rules from "./rules";
+import { isFullWorkspaceMember } from "./use-current-member";
 
 // Guests (MUL-9420) are deny-by-default: every role-gated helper must refuse a
 // guest, including on what the guest created or owned before it was made a
@@ -32,6 +33,7 @@ const openProject = { lead_type: null, lead_id: null, visibility: "workspace" } 
 type Case = [name: string, allowedAs: MemberRole, check: (role: MemberRole) => boolean];
 
 const cases: Case[] = [
+  ["isFullWorkspaceMember", "member", (role) => isFullWorkspaceMember("ws", { workspace_id: "ws", role })],
   ["canDeleteIssue (own issue)", "member", (role) => canDeleteIssue({ creator_type: "member", creator_id: ME }, ME, role, agents)],
   ["canDeleteIssue (own agent's issue)", "member", (role) => canDeleteIssue({ creator_type: "agent", creator_id: myAgent.id }, ME, role, agents)],
   ["canDeleteDoc (own doc)", "member", (role) => canDeleteDoc({ createdByType: "member", createdById: ME }, ME, role, agents)],

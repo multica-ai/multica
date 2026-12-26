@@ -689,6 +689,9 @@ func TestGetConfigDeclaresIssueCreatePropertiesSupport(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &cfg); err != nil {
 		t.Fatalf("decode config: %v", err)
 	}
+	if !cfg.IssueNotifyLevelSupported {
+		t.Fatal("missing notification level capability")
+	}
 	if !cfg.IssueCreatePropertiesSupported {
 		t.Fatal("this build atomically persists issue create properties but does not advertise the contract")
 	}

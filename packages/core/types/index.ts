@@ -206,7 +206,7 @@ export {
 export type {
   TimelineEntry,
 } from "./activity";
-export type { IssueSubscriber, IssueSubscriberDelivery } from "./subscriber";
+export type { IssueSubscriber, IssueNotifyLevel, IssueSubscriberDelivery } from "./subscriber";
 export type * from "./events";
 export type * from "./api";
 export type { Attachment } from "./attachment";

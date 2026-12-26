@@ -189,6 +189,9 @@ WITH pins AS (
 unread AS (
     DELETE FROM issue_unread AS u WHERE u.user_id = $1
 ),
+issue_notification_levels AS (
+    DELETE FROM issue_notification_level AS l WHERE l.user_id = $1
+),
 notification_prefs AS (
     DELETE FROM notification_preference AS n WHERE n.user_id = $1
 ),

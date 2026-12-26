@@ -60,6 +60,8 @@ func NewIssueService(q *db.Queries, tx TxStarter, bus *events.Bus, ac analytics.
 // to IssueService.Create. The handler owns the parsing step that turns its
 // request payload into this struct; the service stays transport-agnostic.
 type IssueCreateParams struct {
+	NotifyLevel   *string
+	NotifyUserID  pgtype.UUID // Authenticated member, independent of the creator actor.
 	BlockedBy     []pgtype.UUID
 	WorkspaceID   pgtype.UUID
 	Title         string
@@ -529,6 +531,19 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 	for _, blockerID := range p.BlockedBy {
 		if err = AddIssueBlocker(ctx, qtx, p.WorkspaceID, issue.ID, blockerID, p.CreatorType, p.CreatorID); err != nil {
 			return IssueCreateResult{}, err
+		}
+	}
+	// Creation listeners can deliver immediately after commit. A failure to
+	// save the creator's choice must roll the whole issue back.
+	if p.NotifyLevel != nil && *p.NotifyLevel != "default" {
+		n, err := qtx.SetIssueNotificationLevel(ctx, db.SetIssueNotificationLevelParams{
+			WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, UserID: p.NotifyUserID, Level: *p.NotifyLevel,
+		})
+		if err != nil {
+			return IssueCreateResult{}, fmt.Errorf("set issue notification level: %w", err)
+		}
+		if n != 1 {
+			return IssueCreateResult{}, errors.New("notification recipient is no longer a member")
 		}
 	}
 	if p.PRAutoCompleteDisabled {

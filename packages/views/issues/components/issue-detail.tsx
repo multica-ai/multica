@@ -70,6 +70,8 @@ import {
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Popover, PopoverTrigger, PopoverContent } from "@multica/ui/components/ui/popover";
+import { useConfigStore } from "@multica/core/config";
+import { IssueNotifyLevelControl } from "./issue-notify-level-control";
 import { KeyUpdatesSubscriptionBadge } from "./key-updates-subscription-badge";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@multica/ui/components/ui/command";
@@ -82,7 +84,7 @@ import type { IssueBarContainer } from "./issue-bar-container";
 import { useInboxSelectionStore, type InboxTransitionDirection } from "@multica/core/inbox/selection-store";
 import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
-import { useIsGuest } from "@multica/core/permissions";
+import { isFullWorkspaceMember, useCurrentMember } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
@@ -1434,12 +1436,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const { data: members = [], isLoading: membersLoading } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   // A guest (MUL-9420) reads and comments; it edits nothing and sees no runs.
-  const guest = useIsGuest(wsId);
+  const { member: currentMember, role: currentUserRole } = useCurrentMember(wsId);
+  const guest = currentUserRole === "guest";
   // Workspace owners and admins moderate any comment authored by anyone
   // (mirrors backend `comment.go:507-512`). Computed here so per-comment
   // rendering doesn't have to re-derive it for every row.
-  const currentUserRole =
-    members.find((m) => m.user_id === user?.id)?.role ?? null;
   const canModerateComments =
     currentUserRole === "owner" || currentUserRole === "admin";
   // Reused when something else loaded it, never requested for this page. A
@@ -1967,6 +1968,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
   });
   const { data: issue = null, isLoading: issueLoading, refetch: refetchIssue } = issueQuery;
+  const memberOfIssueWorkspace = issue?.workspace_id === wsId && isFullWorkspaceMember(wsId, currentMember);
   // The title, with the status and assignee under it when the sidebar is off
   // screen. Once it has scrolled away the header takes over from it.
   const titleBlockRef = useRef<HTMLDivElement | null>(null);
@@ -3358,6 +3360,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     toggleSubscribe: handleToggleSubscribe, toggleSubscriber, followAllActivity,
     unsubscribeFromSubtree: handleUnsubscribeSubtree,
   } = useIssueSubscribers(id, user?.id);
+  const notifySupported = useConfigStore((s) => s.issueNotifyLevelSupported);
 
   // Attachments uploaded against this issue. Drives the description
   // editor's click-time fresh-sign download: NodeViews match
@@ -4550,7 +4553,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: handleSubmitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
-            onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
+            onToggleReaction: handleToggleReaction, onCreateSubIssue: memberOfIssueWorkspace ? openCommentSubIssue : undefined,
             onResolveToggle: handleResolveToggle,
             onUpdateIssue: guest ? undefined : handleCommentUpdateIssue,
             onPinToggle: handlePinToggle,
@@ -4626,7 +4629,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onEdit={editComment}
             onDelete={deleteComment}
             onToggleReaction={handleToggleReaction}
-            onCreateSubIssue={guest ? undefined : openCommentSubIssue}
+            onCreateSubIssue={memberOfIssueWorkspace ? openCommentSubIssue : undefined}
             onResolveToggle={handleResolveToggle}
             onUpdateIssue={guest ? undefined : handleCommentUpdateIssue}
             onPinToggle={handlePinToggle}
@@ -5562,7 +5565,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     adding them to things (MUL-5483). The server's delivery
                     tier decides it: a project watcher's delegated row still
                     gets every event (MUL-9360). */}
-                {isSubscribed && subscriptionDelivery === "delegated" && (
+                {!notifySupported && isSubscribed && subscriptionDelivery === "delegated" && (
                   <Tooltip>
                     {/* Quiet surface, not plain body text: this is metadata
                         explaining a state, and must not read as a second
@@ -5576,7 +5579,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     </TooltipContent>
                   </Tooltip>
                 )}
-                {isSubscribed && (
+                {notifySupported ? memberOfIssueWorkspace && (
+                  <IssueNotifyLevelControl
+                    key={`${wsId}:${issue.id}:${user?.id}`}
+                    workspaceId={wsId}
+                    issueId={issue.id}
+                    userId={user?.id ?? ""}
+                    delivery={subscriptionDelivery}
+                  />
+                ) : isSubscribed && (
                   <KeyUpdatesSubscriptionBadge
                     delivery={subscriptionDelivery}
                     pending={togglePending}

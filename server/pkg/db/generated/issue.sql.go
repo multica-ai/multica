@@ -579,6 +579,9 @@ deleted_pull_request_links AS (
 deleted_reactions AS (
     DELETE FROM issue_reaction WHERE issue_id IN (SELECT target.id FROM target)
 ),
+deleted_notification_levels AS (
+    DELETE FROM issue_notification_level WHERE issue_id IN (SELECT target.id FROM target)
+),
 deleted_subscribers AS (
     DELETE FROM issue_subscriber WHERE issue_id IN (SELECT target.id FROM target)
 ),

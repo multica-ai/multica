@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useModalStore } from "@multica/core/modals";
 import { configStore } from "@multica/core/config";
-import type { Issue } from "@multica/core/types";
+import type { Issue, IssueNotifyLevel } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../locales/en/common.json";
 import enModals from "../locales/en/modals.json";
@@ -53,6 +53,7 @@ vi.mock("../voice", () => ({
   VoiceMicButton: () => null,
 }));
 const mockCreateCommentSubIssue = vi.hoisted(() => vi.fn());
+const mockListMembers = vi.hoisted(() => vi.fn());
 const mockAttachLabel = vi.hoisted(() => vi.fn());
 const mockListProperties = vi.hoisted(() => vi.fn());
 const mockListProjects = vi.hoisted(() => vi.fn());
@@ -143,6 +144,7 @@ const emptyIssueDraft = () => ({
   description: "",
   status: "todo" as string,
   priority: "none" as "none" | "low" | "medium" | "high" | "urgent",
+  notifyLevel: undefined as IssueNotifyLevel | undefined,
   startDate: null as string | null,
   dueDate: null as string | null,
   assigneeType: undefined as "agent" | "squad" | "member" | undefined,
@@ -359,6 +361,7 @@ vi.mock("@multica/core/api", async () => {
   return {
     api: {
       createCommentSubIssue: mockCreateCommentSubIssue,
+      listMembers: mockListMembers,
       listProperties: mockListProperties,
       listProjects: mockListProjects,
       setIssueProperty: mockSetIssueProperty,
@@ -608,6 +611,13 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
     ) : (
       <button type="button" onClick={onClick}>{children}</button>
     ),
+  DropdownMenuGroup: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuLabel: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuRadioGroup: ({ children, onValueChange }: {
+    children: ReactNode; onValueChange: (value: string) => void;
+  }) => <div onClick={(event) => onValueChange((event.target as HTMLElement).closest("button")?.value ?? "")}>{children}</div>,
+  DropdownMenuRadioItem: ({ children, value }: { children: ReactNode; value: string }) =>
+    <button type="button" value={value}>{children}</button>,
   DropdownMenuSeparator: () => null,
   DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -716,6 +726,7 @@ describe("CreateIssueModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListProjects.mockReset();
+    mockListMembers.mockResolvedValue([{ workspace_id: "ws-test", user_id: "user-1", role: "member" }]);
     mockParentIssue.value = null;
     mockQuickCreateStore.keepOpen = false;
     mockCreateSettingsStore.issueCreateFields = DEFAULT_ISSUE_CREATE_FIELDS;
@@ -831,6 +842,42 @@ describe("CreateIssueModal", () => {
     mockSetIssueProperty.mockResolvedValue({
       properties: { "property-tier": "option-enterprise" },
     });
+  });
+
+  it("submits the selected notification level with the issue", async () => {
+    configStore.getState().setIssueNotifyLevelSupported(true);
+    onTestFinished(() => configStore.getState().setIssueNotifyLevelSupported(false));
+    const user = userEvent.setup();
+    let resolveMembership!: () => void;
+    mockListMembers.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { resolveMembership = resolve; });
+      return [{ workspace_id: "ws-test", user_id: "user-1", role: "member" }];
+    });
+    mockDraftStore.draft.title = "Release checklist";
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    expect(screen.queryByText("Mentions & assignments")).toBeNull();
+    resolveMembership();
+    await user.click(await screen.findByText("Mentions & assignments"));
+    expect(mockSetDraft).toHaveBeenCalledWith({ notifyLevel: "mentions" });
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Release checklist", notify_level: "mentions",
+    }));
+  });
+
+  it.each([false, true])("omits a saved notification level without membership (from comment: %s)", async (fromComment) => {
+    configStore.getState().setIssueNotifyLevelSupported(true);
+    onTestFinished(() => configStore.getState().setIssueNotifyLevelSupported(false));
+    mockListMembers.mockResolvedValue([{ workspace_id: "ws-test", user_id: "user-1", role: "guest" }]);
+    mockDraftStore.draft.title = "Restored draft";
+    mockDraftStore.draft.notifyLevel = "mute";
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={fromComment ? sourceContextPanelData() : undefined} />);
+    expect(screen.queryByText("Mentions & assignments")).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Create issue" }));
+    const create = fromComment ? mockCreateCommentSubIssue : mockCreateIssue;
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    const args = create.mock.calls[0]!;
+    expect(fromComment ? args[1].issue : args[0]).not.toHaveProperty("notify_level");
   });
 
   it("picks relations in place and excludes both the parent and previously added children", async () => {
