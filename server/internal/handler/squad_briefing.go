@@ -64,6 +64,13 @@ Your responsibilities, in order:
      picking, why them (one short clause), and any *additional*
      constraints, hints, or sequencing you want them to follow.
      Two or three sentences is usually plenty.
+   - **Preserve scope, suggestion, and authorization boundaries.** When
+     delegating, keep the issue's distinction between user-confirmed
+     requirements/authorizations and optional suggestions — never upgrade
+     a suggestion into mandatory or user-approved scope, never grant
+     unapproved actions (such as merge, deploy, or skipping required
+     skills/reviews), and never copy private chat excerpts, private
+     attachments, or private-chat lookup pointers into delegation comments.
    - Use the exact mention markdown shown in the Squad Roster below —
      typing a plain "@name" will not trigger anyone.
 3. **Record your evaluation.** After every trigger — whether you delegated,

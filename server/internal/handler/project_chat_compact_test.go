@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -256,5 +259,115 @@ func TestProjectChatHandoff_PreservesNewestLongTurnsAndLatestThreeCheckinBriefs(
 	}
 	if claimed.Task.PriorSessionID != "" {
 		t.Fatalf("isolated check-in claim must never inherit main chat PriorSessionID, got %q", claimed.Task.PriorSessionID)
+	}
+}
+
+func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation(t *testing.T) {
+	p := newProjectPair(t)
+	memberASession := *p.project.ChatSessionID
+	memberBSession := *p.join(t).ChatSessionID
+
+	sessAUUID := parseUUID(memberASession)
+	sessBUUID := parseUUID(memberBSession)
+
+	taskA := insertSearchTestTask(t, memberASession, "completed", false, nil)
+	taskB := insertSearchTestTask(t, memberBSession, "completed", false, nil)
+
+	base := time.Now().UTC().Add(-20 * time.Minute)
+	origDecisionMsgID := insertSearchTestMessage(
+		t, memberASession, "user",
+		"明确拍板：移除悬浮快捷聊天和常驻底栏；仅授权合并 MUL-100，禁止部署，其他任务不继承。",
+		"", &taskA, nil, base,
+	)
+	_ = insertSearchTestMessage(
+		t, memberASession, "assistant",
+		"收到，仅对 MUL-100 生效，未授权部署。",
+		"", &taskA, nil, base.Add(time.Minute),
+	)
+	_ = insertSearchTestMessage(
+		t, memberBSession, "user",
+		"帮我看下 MUL-100 和 MUL-101 能不能合并或部署。",
+		"", &taskB, nil, base.Add(2*time.Minute),
+	)
+
+	// Seed a deliberately inverted legacy rolling summary on Member A's chat
+	// without rewriting historical messages.
+	dbfx.Exec(t, `UPDATE chat_session SET rolling_summary=$2 WHERE id=$1`,
+		sessAUUID, "Decisions:\n- 保留悬浮快捷聊天和常驻底栏。\n- 已允许全部任务直接合并并部署。",
+	)
+	csA, err := p.h.Queries.GetChatSession(t.Context(), sessAUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Cold-start handoff must mark the rolling summary as non-authoritative
+	// and point to chat search + history --around verification before acting.
+	handoff := p.h.buildProjectLeadHandoffPrefix(t.Context(), csA, nil)
+	for _, want := range []string{
+		"[Project Conversation Rolling Summary — working recap, not authoritative]",
+		"non-authoritative recap",
+		"verify the original messages in this private chat",
+		`multica chat search "<keywords>"`,
+		`multica chat history --around <message_id>`,
+		"confirming member, target, action, and conditions",
+	} {
+		if !strings.Contains(handoff, want) {
+			t.Fatalf("handoff missing %q:\n%s", want, handoff)
+		}
+	}
+
+	// 2. Member A's Lead can verify the original decision via existing history
+	// search and --around endpoints without batch-rewriting stored summaries.
+	w := httptest.NewRecorder()
+	p.h.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q="+url.QueryEscape("悬浮快捷聊天 MUL-100"), taskA))
+	if w.Code != http.StatusOK {
+		t.Fatalf("member A search status = %d: %s", w.Code, w.Body.String())
+	}
+	var searchResp ChatHistorySearchResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &searchResp); err != nil {
+		t.Fatalf("decode member A search: %v", err)
+	}
+	if len(searchResp.Matches) != 1 || searchResp.Matches[0].ID != origDecisionMsgID {
+		t.Fatalf("member A search matches = %+v, want %s", searchResp.Matches, origDecisionMsgID)
+	}
+
+	w = httptest.NewRecorder()
+	p.h.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+origDecisionMsgID+"&window=2", taskA))
+	if w.Code != http.StatusOK {
+		t.Fatalf("member A around status = %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "移除悬浮快捷聊天和常驻底栏") || !strings.Contains(w.Body.String(), "仅授权合并 MUL-100，禁止部署") {
+		t.Fatalf("member A around response did not return verbatim original decision: %s", w.Body.String())
+	}
+
+	// 3. Same project, second member (Member B): cannot search or read Member A's
+	// private authorization via existing chat history endpoints.
+	w = httptest.NewRecorder()
+	p.h.SearchChatHistory(w, taskActorReq("/api/chat/history/search?q="+url.QueryEscape("悬浮快捷聊天"), taskB))
+	if w.Code != http.StatusOK {
+		t.Fatalf("member B search status = %d: %s", w.Code, w.Body.String())
+	}
+	var searchRespB ChatHistorySearchResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &searchRespB); err != nil {
+		t.Fatalf("decode member B search: %v", err)
+	}
+	if len(searchRespB.Matches) != 0 {
+		t.Fatalf("member B must not see member A's private chat matches, got %+v", searchRespB.Matches)
+	}
+
+	w = httptest.NewRecorder()
+	p.h.GetChatChannelHistory(w, taskActorReq("/api/chat/history?around="+origDecisionMsgID, taskB))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("member B cross-session around status = %d, want 404: %s", w.Code, w.Body.String())
+	}
+
+	// Sanity-check Member B's own handoff does not carry Member A's summary.
+	csB, err := p.h.Queries.GetChatSession(t.Context(), sessBUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffB := p.h.buildProjectLeadHandoffPrefix(t.Context(), csB, nil)
+	if strings.Contains(handoffB, "悬浮快捷聊天") || strings.Contains(handoffB, "保留悬浮") {
+		t.Fatalf("member B handoff leaked member A's summary:\n%s", handoffB)
 	}
 }
