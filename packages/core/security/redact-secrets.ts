@@ -63,6 +63,10 @@ const patterns: { re: RegExp; replacement: string }[] = [
   // Runs after the connection-string rule and keeps short JSON control escapes,
   // as the server does.
   { re: /(?:\b|(\\[bfnrt]))shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32}\b/g, replacement: "$1[REDACTED_SHOPIFY_TOKEN]" },
+  // Google OAuth 2.0 access tokens (ya29. + at least 20 URL-safe characters,
+  // allowing internal dots and Markdown-escaped underscores). Runs after the
+  // connection-string rule and keeps short JSON control escapes, as the server does.
+  { re: /(?:\b|(\\[bfnrt]))ya29\.(?:[0-9A-Za-z_-]|\\_)(?:[0-9A-Za-z._-]|\\_){18,}(?:[0-9A-Za-z_-]|\\_)/g, replacement: "$1[REDACTED_GOOGLE_OAUTH_TOKEN]" },
 ];
 
 // Apply after specific rules and recognize complete markers from the server.
@@ -72,7 +76,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
 const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
   String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\])(\S*)|\S+)`,
+    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN|_GOOGLE_OAUTH_TOKEN)?\])(\S*)|\S+)`,
   "g",
 );
 

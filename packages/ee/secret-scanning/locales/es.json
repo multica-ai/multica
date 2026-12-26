@@ -45,6 +45,7 @@
   "rule_gitlab_token": "token de GitLab",
   "rule_multica_token": "token de Multica",
   "rule_google_api_key": "clave de API de Google",
+  "rule_google_oauth_token": "token de Google OAuth",
   "rule_stripe_key": "clave de Stripe",
   "rule_npm_token": "token de npm",
   "rule_huggingface_token": "token de Hugging Face",
