@@ -30,7 +30,7 @@ var workspaceFencedTables = []string{
 	"activity_log", "agent", "agent_runtime", "attachment", "autopilot",
 	"chat_session", "comment", "comment_reaction", "daemon_token", "feedback",
 	"github_installation", "github_pull_request", "inbox_item", "issue",
-	"issue_label", "issue_reaction", "lark_binding_token", "lark_installation",
+	"issue_label", "issue_notification_level", "issue_reaction", "lark_binding_token", "lark_installation",
 	"member", "notification_preference", "pinned_item", "project",
 	"project_resource", "skill", "squad", "task_token", "webhook_delivery",
 	"workspace_invitation",

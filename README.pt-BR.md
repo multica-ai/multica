@@ -132,6 +132,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **Análises de uso →** Veja quanto cada execução custou, por agente e por tarefa.
 - **[Portões de revisão](https://multica.ai/docs/pt-BR/issues) →** O trabalho vai para revisão, não direto para a `main`. Você decide o que entra em produção.
 - **[Caixa de entrada](https://multica.ai/docs/pt-BR/inbox) →** Receba avisos quando um agente precisar de uma decisão sua, não a cada pequeno passo.
+- **[Notificações por tarefa](https://multica.ai/docs/pt-BR/inbox) →** Escolha as notificações de cada tarefa desde a criação.
 - **[Tentativas e timeouts](https://multica.ai/docs/pt-BR/tasks#failures-and-automatic-retries) →** Execuções com falha tentam novamente sozinhas, ou param e explicam o motivo.
 
 ## Deixe do seu jeito.

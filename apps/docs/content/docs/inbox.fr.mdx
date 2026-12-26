@@ -43,7 +43,7 @@ Ces participants sont automatiquement abonnés à une tâche :
 - toute personne nouvellement @mentionnée dans la description de la tâche ou un commentaire ;
 - les abonnés préconfigurés dans une automatisation.
 
-Changer l'assigné ne supprime pas les abonnements existants. Abonnez-vous ou désabonnez-vous à tout moment depuis la page de la tâche ; après le désabonnement, les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions directes vous notifient toujours individuellement.
+Changer l'assigné ne supprime pas les abonnements existants. Abonnez-vous ou désabonnez-vous à tout moment depuis la page de la tâche ; après le désabonnement, les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions directes peuvent encore vous parvenir si elles ne sont pas en sourdine.
 
 <Callout type="info">
 Avec **Changements de statut** activé, le changement de statut d'une sous-tâche notifie aussi les abonnés de la tâche parente. Les commentaires, la priorité et les changements de dates d'une sous-tâche ne remontent pas à la tâche parente.
@@ -53,7 +53,17 @@ Avec **Changements de statut** activé, le changement de statut d'une sous-tâch
 
 Sur une tâche assignée à quelqu'un d'autre ou à son agent, un abonnement obtenu parce que vous l'avez créée, commentée ou y avez été mentionné n'apporte par défaut que les mises à jour clés : les @mentions, les réponses dans les fils auxquels vous avez participé et, avec **Changements de statut** activé, les statuts qui demandent une personne, comme `in_review`, `blocked` ou `done`. Les commentaires courants et les autres changements restent sur la tâche. Les tâches auxquelles vous vous êtes abonné vous-même, celles que vous suivez par leur projet et celles assignées à vous ou à vos agents apportent toujours tous les types de notification que vous avez activés.
 
-La page de la tâche signale un tel abonnement par **Mises à jour clés**. Son menu propose **Recevoir toute l'activité**, qui en fait un abonnement explicite à cette tâche ; il n'est ensuite plus possible de revenir aux mises à jour clés pour cette tâche, seulement de se désabonner. **Modifier la valeur par défaut** ouvre **Paramètres → Notifications**, où **Tâches des autres**, en tête de **Tâches que vous suivez**, fait passer toutes ces tâches à **Toute l'activité**.
+Choisissez **Notifications** à la création sur le Web ou sur ordinateur, puis utilisez la cloche près de l’abonnement pour modifier ce choix. Il s’applique dès la première notification, uniquement pour vous et pour cette tâche. Une nouvelle mention ou un changement d’abonnement ne le réinitialise pas.
+
+**Mes préférences** rétablit les règles actuelles, dont **Mises à jour clés** si applicable. **Recevoir toute l’activité** étend la portée de l’abonnement existant sans changer son origine. Les types désactivés et les réglages de relais d’équipe restent respectés. **Modifier la valeur par défaut** ouvre **Paramètres → Notifications → Tâches des autres**.
+
+**Mentions et attributions** conserve les mentions nominatives, les tâches qui vous sont attribuées ou retirées et les échecs définitifs des exécutions demandées par vous. Les mentions collectives, commentaires, changements de statut et autres échecs sont écartés. **Mettre en sourdine** filtre même les mentions directes. Vos rappels et les alertes obligatoires restent actifs, notamment les questions des agents, les approbations, les arrêts de récupération et la fin des dépendances. Seuls les avis autorisés peuvent écourter la mise en attente. Les notifications existantes et les réveils des agents restent inchangés.
+
+```bash
+multica issue create --title "Release checklist" --notify-level mentions
+multica issue notify-level MUL-123
+multica issue notify-level MUL-123 default
+```
 
 ## Les agents et la boîte de réception
 
@@ -105,7 +115,7 @@ L'en-tête de la tâche reste dédié au traitement de la notification, sans mas
 - **Archiver** (`E`, icône d'archive) archive la notification et ouvre la suivante. L'archivage ne modifie ni ne supprime la tâche. Pour clore la tâche tout en restant dessus, changez son statut sous le titre (ou dans le panneau des propriétés) ; par défaut, sa notification est archivée elle aussi (voir plus bas quand une notification quitte la boîte de réception).
 - **⋯** regroupe en haut du menu les actions de notification moins fréquentes, au-dessus des actions de la tâche :
   - **Marquer comme non lu / Marquer comme lu** (`U`) bascule l'état de lecture de la notification ouverte sans la fermer.
-  - **Se désabonner et archiver** (`⇧E`) est proposé sur les tâches qui ne sont pas les vôtres : assignées ni à vous, ni à un agent qui vous appartient. L'action vous désabonne de la tâche, archive la notification et ouvre la suivante. Les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions, si. Sur une tâche avec des sous-tâches, le menu propose deux choix, cette tâche seulement ou cette tâche avec toutes ses sous-tâches, et `⇧E` l'ouvre directement sur ces choix. Pour cette tâche seulement, la confirmation propose **Annuler**, qui rétablit l'abonnement tel qu'il était. Le désabonnement des sous-tâches ne s'annule pas ici ; réabonnez-vous depuis la page de la tâche. La même action se trouve dans la carte au survol et dans le menu contextuel d'une ligne.
+  - **Se désabonner et archiver** (`⇧E`) est proposé sur les tâches qui ne sont pas les vôtres : assignées ni à vous, ni à un agent qui vous appartient. L'action vous désabonne de la tâche, archive la notification et ouvre la suivante. Les mises à jour ordinaires n'arrivent plus dans votre boîte de réception, mais les @mentions peuvent encore vous parvenir si elles ne sont pas en sourdine. Sur une tâche avec des sous-tâches, le menu propose deux choix, cette tâche seulement ou cette tâche avec toutes ses sous-tâches, et `⇧E` l'ouvre directement sur ces choix. Pour cette tâche seulement, la confirmation propose **Annuler**, qui rétablit l'abonnement tel qu'il était. Le désabonnement des sous-tâches ne s'annule pas ici ; réabonnez-vous depuis la page de la tâche. La même action se trouve dans la carte au survol et dans le menu contextuel d'une ligne.
 
 Les trois boutons de tri s'affichent comme icônes monochromes cohérentes avec le reste de l'en-tête, tandis que l'identifiant est tronqué proprement sur les en-têtes étroits ; survolez un bouton pour voir son nom et son raccourci.
 

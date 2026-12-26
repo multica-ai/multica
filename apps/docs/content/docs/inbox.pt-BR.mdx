@@ -43,7 +43,7 @@ Estes participantes passam a acompanhar uma tarefa automaticamente:
 - qualquer pessoa recém-@-mencionada na descrição ou em um comentário da tarefa;
 - assinantes pré-configurados em uma automação.
 
-Alterar o responsável não remove assinaturas existentes. Você pode acompanhar ou deixar de acompanhar a qualquer momento na página da tarefa; depois de deixar de acompanhar, atualizações comuns param de chegar à sua caixa de entrada, mas @-menções diretas continuam notificando você individualmente.
+Alterar o responsável não remove assinaturas existentes. Você pode acompanhar ou deixar de acompanhar a qualquer momento na página da tarefa; depois de deixar de acompanhar, atualizações comuns param de chegar à sua caixa de entrada, mas @-menções diretas ainda chegam se não estiverem silenciadas.
 
 <Callout type="info">
 Com **Mudanças de status** ativado, a mudança de status de uma subtarefa também notifica quem acompanha a tarefa pai. Comentários, alterações de prioridade e mudanças de data de subtarefas não sobem para a tarefa pai.
@@ -53,7 +53,17 @@ Com **Mudanças de status** ativado, a mudança de status de uma subtarefa tamb�
 
 Em uma tarefa atribuída a outra pessoa ou ao agente dela, uma assinatura adquirida ao criar, comentar ou ser mencionado traz apenas atualizações importantes por padrão: @-menções, respostas em tópicos dos quais você participou e, com **Mudanças de status** ativado, status que pedem ação humana, como `in_review` (Em revisão), `blocked` (Bloqueado) ou `done` (Concluído). Comentários rotineiros e outras mudanças ficam apenas na tarefa. Tarefas que você passou a acompanhar manualmente, tarefas acompanhadas via projeto e tarefas atribuídas a você ou aos seus agentes continuam entregando todos os tipos de notificação que você tiver ativado.
 
-A página da tarefa identifica esse tipo de assinatura como **Apenas atualizações importantes**. O menu dela oferece **Receber toda a atividade**, o que transforma a assinatura em explícita para aquela tarefa; depois disso não há como voltar para apenas atualizações importantes naquela tarefa, apenas cancelar a assinatura. **Alterar o padrão** abre **Configurações → Notificações**, onde **Tarefas de outras pessoas**, no topo de **Tarefas que você acompanha**, muda todas essas tarefas para **Toda a atividade**.
+Escolha **Notificações** ao criar uma tarefa na Web ou no desktop. Depois, use o sino ao lado da assinatura. A escolha vale desde a primeira notificação, só para você nessa tarefa. Novas menções e mudanças de assinatura mantêm a escolha.
+
+**Usar minhas preferências** restaura as regras atuais, incluindo **Apenas atualizações importantes** quando aplicável. **Receber toda a atividade** amplia a cobertura da assinatura existente sem mudar sua origem. Os tipos desativados e as configurações de repasse da equipe continuam valendo. **Alterar o padrão** abre **Configurações → Notificações → Tarefas de outras pessoas**.
+
+**Menções e atribuições** permite menções diretas, atribuições a você ou removidas de você e falhas definitivas de execuções que você solicitou. Exclui menções gerais, comentários, mudanças de status e falhas de outras pessoas. **Silenciar** bloqueia até menções diretas. Ambos mantêm seus lembretes e avisos obrigatórios, como perguntas de agentes, aprovações, interrupção da recuperação e conclusão de dependências. Só avisos permitidos podem encerrar um adiamento antes da hora. Os itens existentes e os despertares de agentes continuam iguais.
+
+```bash
+multica issue create --title "Release checklist" --notify-level mentions
+multica issue notify-level MUL-123
+multica issue notify-level MUL-123 default
+```
 
 ## Agentes e a caixa de entrada
 
@@ -105,7 +115,7 @@ O cabeçalho da tarefa fica dedicado às ações que resolvem a notificação, s
 - **Arquivar** (`E`, ícone de arquivo) arquiva a notificação e abre a próxima. Arquivar não modifica nem exclui a tarefa. Para concluir a tarefa permanecendo nela, altere o status abaixo do título (ou no painel de propriedades); por padrão isso também arquiva a notificação (veja [Quando uma notificação sai da caixa de entrada](#when-a-notification-leaves-the-inbox)).
 - **⋯** concentra no topo do menu as ações menos frequentes da notificação, acima das ações da tarefa:
   - **Marcar como não lida / Marcar como lida** (`U`) alterna o estado de leitura da notificação aberta sem fechá-la.
-  - **Cancelar assinatura e arquivar** (`⇧E`) aparece em tarefas que não são suas: não atribuídas a você nem a um agente seu. Ela cancela sua assinatura da tarefa, arquiva a notificação e abre a próxima. Atualizações comuns param de chegar à sua caixa de entrada, mas @-menções continuam chegando. Em uma tarefa com subtarefas, o menu exibe duas escolhas — apenas esta tarefa ou esta tarefa e todas as subtarefas — e `⇧E` abre esse menu. Para apenas esta tarefa, a confirmação oferece **Desfazer**, que restaura a assinatura como estava. Sair também das subtarefas não pode ser desfeito ali; volte a acompanhar na página da tarefa. A mesma ação está disponível no cartão ao passar o mouse e no menu de clique com o botão direito da linha.
+  - **Cancelar assinatura e arquivar** (`⇧E`) aparece em tarefas que não são suas: não atribuídas a você nem a um agente seu. Ela cancela sua assinatura da tarefa, arquiva a notificação e abre a próxima. Atualizações comuns param de chegar à sua caixa de entrada, mas @-menções ainda chegam se não estiverem silenciadas. Em uma tarefa com subtarefas, o menu exibe duas escolhas — apenas esta tarefa ou esta tarefa e todas as subtarefas — e `⇧E` abre esse menu. Para apenas esta tarefa, a confirmação oferece **Desfazer**, que restaura a assinatura como estava. Sair também das subtarefas não pode ser desfeito ali; volte a acompanhar na página da tarefa. A mesma ação está disponível no cartão ao passar o mouse e no menu de clique com o botão direito da linha.
 
 Os três botões de triagem aparecem como ícones monocromáticos consistentes com o restante do cabeçalho, enquanto o identificador é truncado sem sobrepor os botões em telas estreitas; passe o mouse sobre qualquer botão para ver o nome e o atalho.
 

@@ -70,6 +70,8 @@ import {
   DropdownMenuItem,
 } from "@multica/ui/components/ui/dropdown-menu";
 import { Popover, PopoverTrigger, PopoverContent } from "@multica/ui/components/ui/popover";
+import { useConfigStore } from "@multica/core/config";
+import { IssueNotifyLevelControl } from "./issue-notify-level-control";
 import { KeyUpdatesSubscriptionBadge } from "./key-updates-subscription-badge";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@multica/ui/components/ui/command";
@@ -3358,6 +3360,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     toggleSubscribe: handleToggleSubscribe, toggleSubscriber, followAllActivity,
     unsubscribeFromSubtree: handleUnsubscribeSubtree,
   } = useIssueSubscribers(id, user?.id);
+  const notifySupported = useConfigStore((s) => s.issueNotifyLevelSupported);
 
   // Attachments uploaded against this issue. Drives the description
   // editor's click-time fresh-sign download: NodeViews match
@@ -5562,7 +5565,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     adding them to things (MUL-5483). The server's delivery
                     tier decides it: a project watcher's delegated row still
                     gets every event (MUL-9360). */}
-                {isSubscribed && subscriptionDelivery === "delegated" && (
+                {!notifySupported && isSubscribed && subscriptionDelivery === "delegated" && (
                   <Tooltip>
                     {/* Quiet surface, not plain body text: this is metadata
                         explaining a state, and must not read as a second
@@ -5576,7 +5579,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     </TooltipContent>
                   </Tooltip>
                 )}
-                {isSubscribed && (
+                {notifySupported ? (
+                  <IssueNotifyLevelControl
+                    key={issue.id}
+                    workspaceId={wsId}
+                    issueId={issue.id}
+                    userId={user?.id ?? ""}
+                    delivery={subscriptionDelivery}
+                  />
+                ) : isSubscribed && (
                   <KeyUpdatesSubscriptionBadge
                     delivery={subscriptionDelivery}
                     pending={togglePending}

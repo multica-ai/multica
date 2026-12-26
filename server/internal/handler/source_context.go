@@ -548,6 +548,9 @@ func (h *Handler) CreateCommentSubIssue(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusBadRequest, "issue is required for manual mode")
 			return
 		}
+		if !h.validateIssueNotifyLevel(w, r, wsUUID, req.Issue.NotifyLevel) {
+			return
+		}
 		req.Issue.Title = sanitizeNullBytes(req.Issue.Title)
 		if req.Issue.Description != nil {
 			cleanedDesc := sanitizeNullBytes(*req.Issue.Description)
@@ -828,6 +831,7 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 		ParentIssueID: capture.SourceIssueID, ProjectID: projectID, StartDate: startDate, DueDate: dueDate,
 		AttachmentIDs: attachmentIDs, LabelIDs: labelIDs, Properties: properties, Stage: stage,
 		AllowDuplicate: input.AllowDuplicate, SourceContext: &capture,
+		NotifyLevel: input.NotifyLevel, NotifyUserID: userID,
 		PRAutoCompleteDisabled: input.PRAutoCompleteDisabled,
 	}, service.IssueCreateOpts{
 		ActorID:     util.UUIDToString(userID),
@@ -852,7 +856,7 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 		h.recordPRAutoCompleteActivity(r.Context(), result.Issue, "member", uuidToString(userID), true)
 	}
 	h.processChildEvents(r.Context(), result.Issue.ParentIssueID)
-	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: response, PRAutoCompleteDisabled: input.PRAutoCompleteDisabled})
+	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: response, NotifyLevel: input.NotifyLevel, PRAutoCompleteDisabled: input.PRAutoCompleteDisabled})
 	return nil
 }
 

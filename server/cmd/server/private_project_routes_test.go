@@ -173,6 +173,7 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 	"POST /api/inbox/issues/{issueId}/snooze": {body: func(*privateRouteFixture, string) string {
 		return fmt.Sprintf(`{"until":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	}},
+	"PUT /api/issues/{id}/notify-level": {body: func(*privateRouteFixture, string) string { return `{"notify_level":"mute"}` }},
 	"POST /api/issues/{id}/labels": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"label_id":%q}`, f.shared.labelID)
 	}},

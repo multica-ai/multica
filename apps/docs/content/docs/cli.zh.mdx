@@ -555,8 +555,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | --- | --- | --- | --- |
 | `issue` | `list` | 列出任务 | `--status`、`--include-closed`（同时列出默认隐藏的已取消任务）、`--priority`、`--assignee`、`--project`、`--blocked`（仅列出等待未结束前置任务或前置阶段的任务）、`--updated-since` / `--updated-until`（配套的 RFC3339 时间范围）、`--metadata`（可重复）、`--property`（可重复，`"名称=值"` 或 `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` 这样的比较；`__none__` 匹配未设置）、`--limit`、`--offset`、`--sort`（支持 `property:<名称或 id>`）、`--full-id`、`--fields`（仅 JSON；逗号分隔，只输出这些字段）、`--resolve-properties`（仅 JSON；在保存的 id 旁附上属性、选项和成员名称） |
 | | `get <id>` | 查看单个任务（仅 JSON 输出包含 `pinned_comments`） | 仅适用于 JSON 输出。`--fields`（用逗号分隔字段名）、`--compact`（省略 `null`、空数组和空对象）、`--resolve-properties`（在保存的 id 旁附上属性、选项和成员名称） |
-| | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--no-start`（只跳过创建时的运行，后续解除阻塞仍可启动）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
-| | `update <id>` | 更新任务字段 | 除 `--allow-duplicate` 和 `--property` 外与 `create` 同类，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--duplicate-of` |
+| | `create` | 创建任务 | `--title`（必填）、`--description` / `--description-stdin` / `--description-file`、`--notify-level default/all/mentions/mute`、`--pr-auto-complete on/off`、`--status`、`--priority`、`--assignee` / `--assignee-id`、`--parent`、`--stage`、`--blocked-by`（可重复；开始前需等待的任务编号或 UUID）、`--project`、`--start-date`、`--due-date`、`--attachment`（可重复）、`--property`（可重复）、`--no-start`（只跳过创建时的运行，后续解除阻塞仍可启动）、`--allow-duplicate`（已有同名未关闭任务时仍创建） |
+| | `update <id>` | 更新任务字段 | 除 `--notify-level`、`--allow-duplicate` 和 `--property` 外与 `create` 同类，另有 `--remove-blocked-by`（可重复；移除手动阻塞）、`--description-base-revision`（取自 `issue get`，描述已变更时拒绝覆盖）、`--position`、`--duplicate-of` |
 | | `edit-description <id>` | 精确替换任务描述中的局部文本，无需整篇重写 | `--old` / `--old-file`（必填）、`--new` / `--new-file`（必填）、`--replace-all` |
 | | `batch update <id>...` | 对多条任务应用相同修改 | `--ids-stdin`, `--status`, `--priority`, `--assignee` / `--assignee-id` / `--unassign`, `--project`, `--start-date`, `--due-date`, `--parent`, `--stage`, `--add-label`, `--remove-label`, `--clear-labels`, `--property`, `--unset-property`, `--no-start`, `--dry-run` |
 | | `delete <id>...` | 永久删除一条或多条任务 | `--yes` 跳过确认；接受任务编号或完整 UUID; `--dry-run` |
@@ -572,6 +572,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `question ask <issue-id>` | 发一张提问卡片，智能体下一轮等它的回答；参见[回答智能体的提问](/comments#回答智能体的提问) | `--file`（必填，JSON 格式的问题）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按时间列出活动记录和评论 | `--action`（可重复）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任务唤醒，详见[任务唤醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
+| | `notify-level <id> [level]` | 查看或设置自己在该任务上的[通知等级](/inbox) | `default`, `all`, `mentions`, `mute` |
 | | `subscriber list/add/remove <issue-id>` | 管理订阅者 | `--user`、`--user-id`（缺省为当前用户） |
 | | `label list/add/remove <issue-id>` | 管理任务上的标签 | |
 | | `metadata list/get/set/delete <issue-id>` | 管理任务级键值元数据 | |

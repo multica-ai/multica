@@ -140,6 +140,9 @@ func (q *Queries) AddIssueSubscriber(ctx context.Context, arg AddIssueSubscriber
 }
 
 const deleteSubscriptionsByMember = `-- name: DeleteSubscriptionsByMember :exec
+WITH cleared_levels AS (
+    DELETE FROM issue_notification_level WHERE workspace_id = $1 AND user_id = $2
+)
 DELETE FROM issue_subscriber s
 USING issue i
 WHERE s.issue_id = i.id

@@ -470,6 +470,33 @@ describe("ApiClient schema fallback", () => {
       await expect(client.createIssue({ title: "Created" })).rejects.toThrow();
     });
 
+    it("refuses a notification override before either create on a legacy server", async () => {
+      const request = { title: "Launch", notify_level: "mute" } as const;
+      for (const fromComment of [false, true]) {
+        stubFetchJson({});
+        const client = new ApiClient("https://api.example.test");
+        const create = fromComment
+          ? client.createCommentSubIssue("anchor", { mode: "manual", capture_token: "capture", issue: request })
+          : client.createIssue(request);
+        await expect(create).rejects.toThrow("Update the server");
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/config");
+      }
+    });
+
+    it("rejects unknown or unconfirmed notification levels", async () => {
+      const client = new ApiClient("https://api.example.test");
+      stubFetchJson({ notify_level: "unknown" });
+      await expect(client.issueNotifyLevel("issue-1")).rejects.toThrow();
+      stubFetchJson({ notify_level: "mentions" });
+      await expect(client.issueNotifyLevel("issue-1", "mute")).rejects.toThrow();
+      stubFetchJson({ notify_level: "default" });
+      await expect(client.issueNotifyLevel("issue-1", "default")).resolves.toBe("default");
+      expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+        method: "PUT", body: JSON.stringify({ notify_level: "default" }),
+      });
+    });
+
     it("fails closed before POST when create properties are unsupported", async () => {
       const fetchMock = vi.fn().mockResolvedValue(
         new Response(JSON.stringify({}), {

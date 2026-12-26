@@ -105,6 +105,7 @@ import type {
   InboxUnarchiveResult,
   SnoozedInboxIssue,
   IssueSubscriber,
+  IssueNotifyLevel,
   IssueUnread,
   AgentQuestionAnnotation,
   AgentQuestionAnswerItem,
@@ -515,6 +516,7 @@ import {
   SquadExportPreviewSchema,
   EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
+  IssueNotifyLevelSchema,
   TaskMessageListSchema,
   TaskContextReceiptResponseSchema,
   TaskUsageResponseSchema,
@@ -2543,19 +2545,28 @@ export class ApiClient {
     return issue;
   }
 
-  async createIssue(
-    data: CreateIssueRequest,
-    workspaceSlug?: string,
-  ): Promise<Issue> {
-    const requestedProperties = requestedIssueCreateProperties(data);
-    if (requestedProperties) {
+  private async checkIssueCreateOptions(data: CreateIssueRequest) {
+    const properties = requestedIssueCreateProperties(data);
+    const override = data.notify_level && data.notify_level !== "default";
+    if (properties || override) {
       const config = await this.getConfig();
-      if (config.issue_create_properties_supported !== true) {
+      if (override && config.issue_notify_level_supported !== true) {
+        throw new Error("Update the server to set notifications when creating an issue.");
+      }
+      if (properties && config.issue_create_properties_supported !== true) {
         throw new Error(
           "This server version does not support atomic custom properties on issue creation. Update the server before creating this issue.",
         );
       }
     }
+    return properties;
+  }
+
+  async createIssue(
+    data: CreateIssueRequest,
+    workspaceSlug?: string,
+  ): Promise<Issue> {
+    const requestedProperties = await this.checkIssueCreateOptions(data);
     // Parse through a schema (not a raw cast): the create modal keys its
     // label-attach compatibility fallback off `labels` being absent vs a
     // validated Label[], so an unvalidated wrong shape must not slip through.
@@ -2622,15 +2633,7 @@ export class ApiClient {
   ): Promise<Issue | { task_id: string }> {
     try {
       const requestedProperties =
-        data.mode === "manual" ? requestedIssueCreateProperties(data.issue) : undefined;
-      if (requestedProperties) {
-        const config = await this.getConfig();
-        if (config.issue_create_properties_supported !== true) {
-          throw new Error(
-            "This server version does not support atomic custom properties on issue creation. Update the server before creating this issue.",
-          );
-        }
-      }
+        data.mode === "manual" ? await this.checkIssueCreateOptions(data.issue) : undefined;
       const raw = await this.fetch<unknown>(`/api/comments/${anchorCommentId}/sub-issues`, {
         method: "POST",
         body: JSON.stringify(data),
@@ -2997,6 +3000,19 @@ export class ApiClient {
   }
 
   // Subscribers
+  async issueNotifyLevel(issueId: string, level?: IssueNotifyLevel): Promise<IssueNotifyLevel> {
+    const raw = await this.fetch<unknown>(`/api/issues/${issueId}/notify-level`, level
+      ? { method: "PUT", body: JSON.stringify({ notify_level: level }) }
+      : {});
+    const result = parseWithFallback<{ notify_level: IssueNotifyLevel } | null>(raw, IssueNotifyLevelSchema, null, {
+      endpoint: `${level ? "PUT" : "GET"} /api/issues/:id/notify-level`,
+    });
+    if (!result || (level && result.notify_level !== level)) {
+      throw new Error("Unconfirmed issue notification level");
+    }
+    return result.notify_level;
+  }
+
   async listIssueSubscribers(issueId: string): Promise<IssueSubscriber[]> {
     const raw = await this.fetch<unknown>(`/api/issues/${issueId}/subscribers`);
     return parseWithFallback(raw, SubscribersListSchema, [], {

@@ -550,6 +550,11 @@ AND (($2::text = 'member' AND EXISTS (
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
+AND NOT EXISTS (
+    SELECT 1 FROM issue_notification_level l
+    WHERE l.workspace_id = $1 AND l.issue_id = $6 AND l.user_id = $3
+      AND l.level = ANY($13::text[])
+)
 AND NOT ($2::text = 'member' AND EXISTS (
     SELECT 1 FROM issue private_issue
     JOIN project private_project ON private_project.id = private_issue.project_id
@@ -560,23 +565,24 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
-AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 AND issue.workspace_id = $1 FOR KEY SHARE))
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 type CreateInboxItemParams struct {
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	RecipientType string      `json:"recipient_type"`
-	RecipientID   pgtype.UUID `json:"recipient_id"`
-	Type          string      `json:"type"`
-	Severity      string      `json:"severity"`
-	IssueID       pgtype.UUID `json:"issue_id"`
-	Title         string      `json:"title"`
-	Body          pgtype.Text `json:"body"`
-	ActorType     pgtype.Text `json:"actor_type"`
-	ActorID       pgtype.UUID `json:"actor_id"`
-	Details       []byte      `json:"details"`
-	ID            pgtype.UUID `json:"id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	RecipientType  string      `json:"recipient_type"`
+	RecipientID    pgtype.UUID `json:"recipient_id"`
+	Type           string      `json:"type"`
+	Severity       string      `json:"severity"`
+	IssueID        pgtype.UUID `json:"issue_id"`
+	Title          string      `json:"title"`
+	Body           pgtype.Text `json:"body"`
+	ActorType      pgtype.Text `json:"actor_type"`
+	ActorID        pgtype.UUID `json:"actor_id"`
+	Details        []byte      `json:"details"`
+	ID             pgtype.UUID `json:"id"`
+	ExcludedLevels []string    `json:"excluded_levels"`
 }
 
 // A missing recipient is a quiet skip (pgx.ErrNoRows), not a delivery failure.
@@ -592,6 +598,8 @@ type CreateInboxItemParams struct {
 // Takes the workspace write fence (see LockWorkspaceForDelete).
 // A role this build does not know is no membership (see
 // GetMemberByUserAndWorkspace), so it is sent nothing.
+// Decide before joining or waking a snooze, in the same snapshot as the
+// insert. Deliver supplies no excluded levels for mandatory rows or agents.
 // MUL-8472: a member outside a private project gets no notification about its
 // issues, whatever their workspace role. Only project members do.
 // MUL-11573: the FOR KEY SHARE lock on the issue that the inbox_item.issue_id
@@ -612,6 +620,7 @@ func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams
 		arg.ActorID,
 		arg.Details,
 		arg.ID,
+		arg.ExcludedLevels,
 	)
 	var i InboxItem
 	err := row.Scan(

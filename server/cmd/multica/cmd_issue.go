@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // resolveTextFlag picks between a `--<name>` inline value, a `--<name>-stdin`
@@ -455,6 +456,13 @@ var issueCommentUnpinCmd = &cobra.Command{
 
 // Subscriber subcommands.
 
+var issueNotifyLevelCmd = &cobra.Command{
+	Use:   "notify-level <id> [default|all|mentions|mute]",
+	Short: "Read or change your notification level for one issue",
+	Args:  cobra.RangeArgs(1, 2),
+	RunE:  runIssueNotifyLevel,
+}
+
 var issueSubscriberCmd = &cobra.Command{
 	Use:   "subscriber",
 	Short: "Work with issue subscribers",
@@ -701,6 +709,7 @@ func init() {
 	issueCmd.AddCommand(issueReorderCmd)
 	issueCmd.AddCommand(issueCommentCmd)
 	issueCmd.AddCommand(issueSubscriberCmd)
+	issueCmd.AddCommand(issueNotifyLevelCmd)
 	issueCmd.AddCommand(issueRunsCmd)
 	issueCmd.AddCommand(issueRunMessagesCmd)
 	issueCmd.AddCommand(issueUsageCmd)
@@ -767,6 +776,7 @@ func init() {
 	issueCreateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory. Off by default so a stale file from another run/environment can't be picked up (MUL-4252).")
 	issueCreateCmd.Flags().String("status", "", "Issue status")
 	issueCreateCmd.Flags().String("priority", "", "Issue priority")
+	issueCreateCmd.Flags().String("notify-level", "", "Your Inbox level: default (inherit), all, mentions (direct mentions, assignments and your failed runs), or mute")
 	issueCreateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (saved atomically on supported servers)")
 	issueCreateCmd.Flags().String("assignee", "", "Assignee name (member, agent, or squad; fuzzy match)")
 	issueCreateCmd.Flags().String("assignee-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
@@ -1912,6 +1922,10 @@ func pickIssueCreateAssignee(ctx context.Context, client *cli.APIClient, cmd *co
 }
 
 func runIssueCreate(cmd *cobra.Command, _ []string) error {
+	notifyLevel, _ := cmd.Flags().GetString("notify-level")
+	if cmd.Flags().Changed("notify-level") && !protocol.ValidIssueNotifyLevel(notifyLevel) {
+		return errors.New("--notify-level must be default, all, mentions or mute")
+	}
 	prAutoCompleteDisabled, err := issuePRAutoCompleteFlag(cmd)
 	if err != nil {
 		return err
@@ -1951,6 +1965,9 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	body := map[string]any{"title": title}
+	if notifyLevel != "" {
+		body["notify_level"] = notifyLevel
+	}
 	noStart, _ := cmd.Flags().GetBool("no-start")
 	if noStart {
 		body["suppress_run"] = true
@@ -1960,18 +1977,24 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	}
 	propertyFlags, _ := cmd.Flags().GetStringArray("property")
 	var createProperties map[string]json.RawMessage
-	if len(propertyFlags) > 0 {
+	if len(propertyFlags) > 0 || (notifyLevel != "" && notifyLevel != "default") {
 		var config struct {
+			IssueNotifyLevelSupported      bool   `json:"issue_notify_level_supported"`
 			IssueCreatePropertiesSupported bool   `json:"issue_create_properties_supported"`
 			ServerVersion                  string `json:"server_version"`
 		}
 		if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
-			return fmt.Errorf("check issue-create property support: %w", err)
+			return fmt.Errorf("check issue-create support: %w", err)
 		}
-		if !config.IssueCreatePropertiesSupported {
+		if notifyLevel != "" && notifyLevel != "default" && !config.IssueNotifyLevelSupported {
+			return errors.New("this server does not support --notify-level on issue creation")
+		}
+		if len(propertyFlags) > 0 && !config.IssueCreatePropertiesSupported {
 			return fmt.Errorf("this server version does not support atomic custom properties on issue creation%s; update the server before using --property",
 				cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 		}
+	}
+	if len(propertyFlags) > 0 {
 		createProperties, err = buildIssueCreateProperties(ctx, client, propertyFlags)
 		if err != nil {
 			return err
@@ -2111,6 +2134,9 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 			return errors.New(msg)
 		}
 		return fmt.Errorf("create issue: %w", err)
+	}
+	if notifyLevel != "" && notifyLevel != "default" && result["notify_level"] != notifyLevel {
+		return fmt.Errorf("issue %s was created, but the server did not confirm its notification level. Check it before retrying", issueDisplayKey(result))
 	}
 	if prAutoCompleteDisabled != nil {
 		if err := confirmCreatedIssuePRAutoComplete(ctx, client, result, *prAutoCompleteDisabled); err != nil {
@@ -4058,6 +4084,42 @@ func runIssueSearch(cmd *cobra.Command, args []string) error {
 }
 
 // Subscriber commands
+
+func runIssueNotifyLevel(cmd *cobra.Command, args []string) error {
+	if len(args) == 2 && !protocol.ValidIssueNotifyLevel(args[1]) {
+		return errors.New("notification level must be default, all, mentions or mute")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	ref, err := resolveIssuePathRef(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve issue: %w", err)
+	}
+	path := "/api/issues/" + ref.ID + "/notify-level"
+	var result struct {
+		Level string `json:"notify_level"`
+	}
+	if len(args) == 1 {
+		err = client.GetJSON(ctx, path, &result)
+	} else {
+		err = client.PutJSON(ctx, path, map[string]string{"notify_level": args[1]}, &result)
+	}
+	if err != nil {
+		return fmt.Errorf("issue notification level: %w", err)
+	}
+	if !protocol.ValidIssueNotifyLevel(result.Level) || (len(args) == 2 && result.Level != args[1]) {
+		return errors.New("server did not confirm the notification level")
+	}
+	if output, _ := cmd.Flags().GetString("output"); output == "json" {
+		return cli.PrintJSON(os.Stdout, result)
+	}
+	fmt.Fprintln(os.Stdout, result.Level)
+	return nil
+}
 
 func runIssueSubscriberList(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)

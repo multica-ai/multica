@@ -1,3 +1,5 @@
+export type IssueNotifyLevel = "default" | "all" | "mentions" | "mute";
+
 /**
  * Why someone is subscribed to an issue. `delegated` means an agent created
  * the issue on this member's behalf (MUL-5483) — they never touched it
@@ -23,8 +25,8 @@ export type IssueSubscriberReason =
   | "project";
 
 /**
- * How much of the issue a member subscription actually delivers, as the
- * server's notification fanout decides it. `key_updates` is the bystander
+ * The inherited subscription tier, before the viewer’s private notification
+ * level and muted groups are applied. `key_updates` is the bystander
  * tier on someone else's issue (MUL-9343); `delegated` is the tier of an issue
  * an agent created on the member's behalf (MUL-5483).
  */

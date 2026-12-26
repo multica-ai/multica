@@ -608,6 +608,13 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
     ) : (
       <button type="button" onClick={onClick}>{children}</button>
     ),
+  DropdownMenuGroup: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuLabel: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DropdownMenuRadioGroup: ({ children, onValueChange }: {
+    children: ReactNode; onValueChange: (value: string) => void;
+  }) => <div onClick={(event) => onValueChange((event.target as HTMLElement).closest("button")?.value ?? "")}>{children}</div>,
+  DropdownMenuRadioItem: ({ children, value }: { children: ReactNode; value: string }) =>
+    <button type="button" value={value}>{children}</button>,
   DropdownMenuSeparator: () => null,
   DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -831,6 +838,20 @@ describe("CreateIssueModal", () => {
     mockSetIssueProperty.mockResolvedValue({
       properties: { "property-tier": "option-enterprise" },
     });
+  });
+
+  it("submits the selected notification level with the issue", async () => {
+    configStore.getState().setIssueNotifyLevelSupported(true);
+    onTestFinished(() => configStore.getState().setIssueNotifyLevelSupported(false));
+    const user = userEvent.setup();
+    mockDraftStore.draft.title = "Release checklist";
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    await user.click(screen.getByText("Mentions & assignments"));
+    expect(mockSetDraft).toHaveBeenCalledWith({ notifyLevel: "mentions" });
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Release checklist", notify_level: "mentions",
+    }));
   });
 
   it("picks relations in place and excludes both the parent and previously added children", async () => {

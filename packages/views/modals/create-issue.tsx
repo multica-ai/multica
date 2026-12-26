@@ -30,6 +30,7 @@ import type {
   Issue,
   IssueStatus,
   IssuePriority,
+  IssueNotifyLevel,
   IssueAssigneeType,
   IssuePropertyValue,
   SourceContextPreview,
@@ -121,6 +122,7 @@ import {
 } from "@multica/core/api";
 import { FileUploadButton } from "@multica/ui/components/common/file-upload-button";
 import { ClearablePillButton, PillButton } from "../common/pill-button";
+import { IssueNotifyLevelPicker } from "../issues/components/issue-notify-level-picker";
 import { useComposerVoice, VoiceDialogFooter, VoiceMicButton } from "../voice";
 import { ActorAvatar } from "../common/actor-avatar";
 import { PropertyIcon } from "../common/property-icon";
@@ -248,6 +250,8 @@ export function CreateIssuePanel({
   // on every input event (IME composition updates included), causing typing lag
   // on slower machines (MUL-10485).
   const [draft] = useState(() => useDraft.getState().draft);
+  const notifySupported = useConfigStore((s) => s.issueNotifyLevelSupported);
+  const [notifyLevel, setNotifyLevel] = useState<IssueNotifyLevel>(draft.notifyLevel ?? "default");
   const setDraft = useDraft((s) => s.setDraft);
   const beginBatchContinuation = useDraft((s) => s.beginBatchContinuation);
   const clearDraft = useDraft((s) => s.clearDraft);
@@ -566,6 +570,7 @@ export function CreateIssuePanel({
     setTitleSeed("");
     setStatus(status);
     setPriority("none");
+    setNotifyLevel("default");
     setStartDate(null);
     setDueDate(null);
     setLabelIds([]);
@@ -580,6 +585,7 @@ export function CreateIssuePanel({
       description: "",
       status,
       priority: "none",
+      notifyLevel: undefined,
       assigneeType,
       assigneeId,
       startDate: null,
@@ -649,6 +655,7 @@ export function CreateIssuePanel({
 
         const issuePayload = {
           title: trimmedTitle,
+          ...(notifySupported && notifyLevel !== "default" ? { notify_level: notifyLevel } : {}),
           description,
           ...(autoTitle ? { auto_title: true } : {}),
           status,
@@ -1351,6 +1358,17 @@ export function CreateIssuePanel({
               align="start"
               open={dueDatePickerOpen}
               onOpenChange={setDueDatePickerOpen}
+            />
+          )}
+
+          {notifySupported && (
+            <IssueNotifyLevelPicker
+              value={notifyLevel}
+              disabled={submitBusy}
+              onChange={(level) => {
+                setNotifyLevel(level);
+                setDraft({ notifyLevel: level === "default" ? undefined : level });
+              }}
             />
           )}
 

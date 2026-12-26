@@ -13,6 +13,13 @@ JOIN issue_subscriber s
  AND s.reason <> 'delegated'
 JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = s.user_id
 WHERE i.id = sqlc.arg(issue_id)
+  -- A run-completion dot is ordinary activity. Direct requests and mentions
+  -- still surface in the Inbox according to their own delivery rules.
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_notification_level l
+      WHERE l.workspace_id = i.workspace_id AND l.issue_id = i.id
+        AND l.user_id = s.user_id AND l.level IN ('mentions', 'mute')
+  )
 ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
 SET outcome = EXCLUDED.outcome,
     agent_id = EXCLUDED.agent_id,
@@ -38,6 +45,13 @@ JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = s.user_id
 LEFT JOIN notification_preference np
   ON np.workspace_id = i.workspace_id AND np.user_id = s.user_id
 WHERE i.id = sqlc.arg(issue_id)
+  -- A run-completion dot is ordinary activity. Direct requests and mentions
+  -- still surface in the Inbox according to their own delivery rules.
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_notification_level l
+      WHERE l.workspace_id = i.workspace_id AND l.issue_id = i.id
+        AND l.user_id = s.user_id AND l.level IN ('mentions', 'mute')
+  )
   AND (
       s.user_id = ANY(@target_user_ids::uuid[])
       OR (@include_live_followers::boolean AND np.preferences->>'squad_handoffs' = 'all')

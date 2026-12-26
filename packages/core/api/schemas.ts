@@ -1167,6 +1167,7 @@ export interface AppConfigResponse {
   /** Whether issue create atomically validates and persists `properties`.
    * Older servers silently ignore the field, so absent means unsupported. */
   issue_create_properties_supported?: boolean;
+  issue_notify_level_supported?: boolean;
   /** Whether POST /api/issues and comment sub-issue create support blank
    * `title` with `auto_title: true` when `description` is non-empty. */
   issue_auto_title_supported?: boolean;
@@ -1590,6 +1591,7 @@ export const AppConfigSchema = z.object({
   agent_conversation_starters_supported: BooleanWithDefaultSchema(false),
   webhook_payload_conditions_supported: BooleanWithDefaultSchema(false),
   issue_create_properties_supported: BooleanWithDefaultSchema(false),
+  issue_notify_level_supported: BooleanWithDefaultSchema(false),
   issue_auto_title_supported: BooleanWithDefaultSchema(false),
   issue_auto_title_llm_enabled: BooleanWithDefaultSchema(false),
   comment_delete_keep_replies_supported: BooleanWithDefaultSchema(false),
@@ -1618,6 +1620,7 @@ export const EMPTY_APP_CONFIG: AppConfigResponse = {
   webhook_payload_conditions_supported: false,
   // Fail closed: old servers returned success while dropping create properties.
   issue_create_properties_supported: false,
+  issue_notify_level_supported: false,
   // Fail closed: old servers reject blank titles with 400.
   issue_auto_title_supported: false,
   issue_auto_title_llm_enabled: false,
@@ -2439,6 +2442,10 @@ export const EMPTY_ISSUE_TABLE_FACETS_RESPONSE: IssueTableFacetsResponse = {
   total: 0,
   facets: [],
 };
+
+export const IssueNotifyLevelSchema = z.object({
+  notify_level: z.enum(["default", "all", "mentions", "mute"]),
+});
 
 const SubscriberSchema = z.object({
   issue_id: z.string(),
