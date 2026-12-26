@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -933,12 +935,241 @@ func cleanupInvalidConcurrentIndexHook(indexRegclass string) preMigrationHook {
 		}
 
 		qualifiedName := pgx.Identifier{schemaName, relationName}.Sanitize()
-		if _, err := pool.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+qualifiedName); err != nil {
+		if err := execConcurrentIndexDDL(ctx, pool, "DROP INDEX CONCURRENTLY IF EXISTS "+qualifiedName); err != nil {
 			return fmt.Errorf("drop invalid concurrent index %s: %w", qualifiedName, err)
 		}
 		slog.Warn("removed invalid index before migration retry", "index", qualifiedName)
 		return nil
 	}
+}
+
+const concurrentIndexTimeoutRestoreTimeout = 5 * time.Second
+
+var concurrentIndexDDLPattern = regexp.MustCompile(`(?i)\b(?:CREATE\s+(?:UNIQUE\s+)?|DROP\s+)INDEX\s+CONCURRENTLY\b`)
+
+// isConcurrentIndexMigration reports whether sql contains a top-level
+// CREATE [UNIQUE] INDEX CONCURRENTLY or DROP INDEX CONCURRENTLY statement.
+// Comments, quoted strings, and quoted identifiers are stripped first so prose
+// mentioning CONCURRENTLY never disables timeouts on ordinary migrations.
+func isConcurrentIndexMigration(sql string) bool {
+	return concurrentIndexDDLPattern.MatchString(stripSQLCommentsAndLiterals(sql))
+}
+
+func stripSQLCommentsAndLiterals(sql string) string {
+	var b strings.Builder
+	b.Grow(len(sql))
+
+	for i := 0; i < len(sql); {
+		if sql[i] == '-' && i+1 < len(sql) && sql[i+1] == '-' {
+			i += 2
+			for i < len(sql) && sql[i] != '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		if sql[i] == '/' && i+1 < len(sql) && sql[i+1] == '*' {
+			depth := 1
+			i += 2
+			for i < len(sql) && depth > 0 {
+				if sql[i] == '/' && i+1 < len(sql) && sql[i+1] == '*' {
+					depth++
+					i += 2
+				} else if sql[i] == '*' && i+1 < len(sql) && sql[i+1] == '/' {
+					depth--
+					i += 2
+				} else {
+					i++
+				}
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		if sql[i] == '\'' {
+			isEscapeString := i > 0 && (sql[i-1] == 'e' || sql[i-1] == 'E') &&
+				(i == 1 || !isSQLIdentChar(sql[i-2]))
+			i++
+			for i < len(sql) {
+				if isEscapeString && sql[i] == '\\' && i+1 < len(sql) {
+					i += 2
+					continue
+				}
+				if sql[i] == '\'' {
+					i++
+					if i < len(sql) && sql[i] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		if sql[i] == '"' {
+			i++
+			for i < len(sql) {
+				if sql[i] == '"' {
+					i++
+					if i < len(sql) && sql[i] == '"' {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			b.WriteByte(' ')
+			continue
+		}
+
+		if sql[i] == '$' {
+			if tag, ok := matchDollarQuoteTag(sql[i:]); ok {
+				i += len(tag)
+				if end := strings.Index(sql[i:], tag); end >= 0 {
+					i += end + len(tag)
+				} else {
+					i = len(sql)
+				}
+				b.WriteByte(' ')
+				continue
+			}
+		}
+
+		b.WriteByte(sql[i])
+		i++
+	}
+
+	return b.String()
+}
+
+func isSQLIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
+}
+
+func matchDollarQuoteTag(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '$' {
+		return "", false
+	}
+	if s[1] == '$' {
+		return "$$", true
+	}
+	if !((s[1] >= 'a' && s[1] <= 'z') || (s[1] >= 'A' && s[1] <= 'Z') || s[1] == '_') {
+		return "", false
+	}
+	for i := 2; i < len(s); i++ {
+		c := s[i]
+		if c == '$' {
+			return s[:i+1], true
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// execConcurrentIndexDDL executes a CONCURRENTLY index DDL statement on a
+// single pinned connection with lock_timeout and statement_timeout disabled
+// for the duration of the statement, then restores the connection's prior
+// timeouts before releasing it back to the pool.
+func execConcurrentIndexDDL(ctx context.Context, pool *pgxpool.Pool, sql string) error {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire connection for concurrent index DDL: %w", err)
+	}
+	hijacked := false
+	defer func() {
+		if !hijacked {
+			conn.Release()
+		}
+	}()
+
+	hijacked, err = execConcurrentIndexDDLOnConn(ctx, conn, sql)
+	return err
+}
+
+func execConcurrentIndexDDLOnConn(ctx context.Context, conn *pgxpool.Conn, sql string) (bool, error) {
+	return withUnboundedConcurrentIndexTimeouts(ctx, conn, func(ctx context.Context, conn *pgxpool.Conn) error {
+		_, err := conn.Exec(ctx, sql)
+		return err
+	})
+}
+
+// withUnboundedConcurrentIndexTimeouts temporarily disables session-level
+// lock_timeout and statement_timeout on a pinned connection while fn runs,
+// then restores the prior values with a fresh bounded background context.
+//
+// CONCURRENTLY index DDL cannot run inside a transaction block, so SET LOCAL
+// is unavailable and session-level SET must execute on the exact same pinned
+// connection as the DDL. If restoring either timeout fails (for example, after
+// a server disconnect or broken session), conn is hijacked and closed instead
+// of returning a connection with unbounded timeouts to the pool; hijacked is
+// returned as true so the caller skips conn.Release().
+func withUnboundedConcurrentIndexTimeouts(
+	ctx context.Context,
+	conn *pgxpool.Conn,
+	fn func(context.Context, *pgxpool.Conn) error,
+) (hijacked bool, err error) {
+	var prevLockTimeout, prevStatementTimeout string
+	if readErr := conn.QueryRow(ctx, "SHOW lock_timeout").Scan(&prevLockTimeout); readErr != nil {
+		return false, fmt.Errorf("read session lock_timeout: %w", readErr)
+	}
+	if readErr := conn.QueryRow(ctx, "SHOW statement_timeout").Scan(&prevStatementTimeout); readErr != nil {
+		return false, fmt.Errorf("read session statement_timeout: %w", readErr)
+	}
+
+	var lockTimeoutChanged, statementTimeoutChanged bool
+	defer func() {
+		if !lockTimeoutChanged && !statementTimeoutChanged {
+			return
+		}
+		restoreCtx, cancel := context.WithTimeout(context.Background(), concurrentIndexTimeoutRestoreTimeout)
+		defer cancel()
+
+		var restoreErr error
+		if lockTimeoutChanged {
+			if _, rErr := conn.Exec(restoreCtx, "SELECT set_config('lock_timeout', $1, false)", prevLockTimeout); rErr != nil {
+				restoreErr = fmt.Errorf("restore session lock_timeout to %q: %w", prevLockTimeout, rErr)
+			}
+		}
+		if restoreErr == nil && statementTimeoutChanged {
+			if _, rErr := conn.Exec(restoreCtx, "SELECT set_config('statement_timeout', $1, false)", prevStatementTimeout); rErr != nil {
+				restoreErr = fmt.Errorf("restore session statement_timeout to %q: %w", prevStatementTimeout, rErr)
+			}
+		}
+		if restoreErr != nil {
+			hijacked = true
+			if closeErr := conn.Hijack().Close(restoreCtx); closeErr != nil {
+				restoreErr = errors.Join(restoreErr, fmt.Errorf("close dirty connection after timeout restore failure: %w", closeErr))
+			}
+			slog.Warn("failed to restore session timeouts after concurrent index DDL; closed connection", "error", restoreErr)
+			if err == nil {
+				err = restoreErr
+			} else {
+				err = errors.Join(err, restoreErr)
+			}
+		}
+	}()
+
+	if prevStatementTimeout != "0" {
+		if _, setErr := conn.Exec(ctx, "SET statement_timeout = '0'"); setErr != nil {
+			return false, fmt.Errorf("disable session statement_timeout: %w", setErr)
+		}
+		statementTimeoutChanged = true
+	}
+	if prevLockTimeout != "0" {
+		if _, setErr := conn.Exec(ctx, "SET lock_timeout = '0'"); setErr != nil {
+			return false, fmt.Errorf("disable session lock_timeout: %w", setErr)
+		}
+		lockTimeoutChanged = true
+	}
+
+	return false, fn(ctx, conn)
 }
 
 func runTaskUsageHourlyHook(ctx context.Context, pool *pgxpool.Pool) error {
@@ -1189,7 +1420,12 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) err
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
 	}
-	defer conn.Release()
+	connHijacked := false
+	defer func() {
+		if !connHijacked {
+			conn.Release()
+		}
+	}()
 
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
 		return fmt.Errorf("acquire migration advisory lock: %w", err)
@@ -1198,8 +1434,12 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) err
 	// the defer still runs; on os.Exit error paths in main() it does not,
 	// but session-level advisory locks are released automatically when
 	// the connection closes at process exit, so the next runner is never
-	// permanently blocked.
+	// permanently blocked. If conn was hijacked and closed after a failed
+	// timeout restore, closing the connection already released the lock.
 	defer func() {
+		if connHijacked {
+			return
+		}
 		if _, err := conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", lockKey); err != nil {
 			slog.Warn("failed to release migration advisory lock", "error", err)
 		}
@@ -1267,7 +1507,17 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) err
 		}
 
 		if applySQL {
-			if _, err := conn.Exec(ctx, string(sql)); err != nil {
+			sqlText := string(sql)
+			if isConcurrentIndexMigration(sqlText) {
+				var hijacked bool
+				hijacked, err = execConcurrentIndexDDLOnConn(ctx, conn, sqlText)
+				if hijacked {
+					connHijacked = true
+				}
+			} else {
+				_, err = conn.Exec(ctx, sqlText)
+			}
+			if err != nil {
 				return fmt.Errorf("apply migration %q: %w", file, err)
 			}
 		}
