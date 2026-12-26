@@ -75,7 +75,7 @@ export function useUpdateAgentApps(agentId: string) {
     qc.setQueryData<AppsOverview>(overviewKey, (old) =>
       old && { ...old, agent_apps: [...old.agent_apps.filter((a) => a.agent_id !== agentId), ...apps] });
   return useMutation({
-    mutationKey: ["agent-apps", wsId],
+    mutationKey: ["agent-apps", wsId, agentId],
     mutationFn: (body: UpdateAgentAppsRequest) => api.updateAgentApps(agentId, body),
     onMutate: async (body) => {
       await Promise.all([qc.cancelQueries({ queryKey: overviewKey }), qc.cancelQueries({ queryKey: appsKey })]);
