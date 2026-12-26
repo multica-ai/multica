@@ -591,6 +591,50 @@ func TestPruneHermesMemoryStores(t *testing.T) {
 	}
 }
 
+func TestPruneHermesMemoryStoresRefreshedBeforeReservation(t *testing.T) {
+	t.Run("directory", func(t *testing.T) {
+		testHermesMemoryRefresh(t, ".")
+	})
+	t.Run("file only", func(t *testing.T) {
+		testHermesMemoryRefresh(t, "MEMORY.md")
+	})
+}
+
+func testHermesMemoryRefresh(t *testing.T, entry string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	store := HermesMemoryStorePath("", "agent-1", "")
+	memory := filepath.Join(store, "MEMORY.md")
+	mustWrite(t, memory, "remembered")
+	now := time.Unix(1700000000, 0)
+	old := now.Add(-48 * time.Hour)
+	for _, path := range []string{memory, store} {
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	releases := 0
+	reserve := func(dir string) (func(), bool) {
+		// A task finished between the idle scan and the reservation.
+		// Updating a file in place leaves the directory timestamp stale.
+		if err := os.Chtimes(filepath.Join(dir, entry), now, now); err != nil {
+			t.Fatal(err)
+		}
+		return func() { releases++ }, true
+	}
+	removed, freed := PruneHermesMemoryStores("", 24*time.Hour, now, reserve, testLogger())
+	if removed != 0 || freed != 0 || releases != 1 {
+		t.Fatalf("removed=%d freed=%d releases=%d, want 0, 0, 1", removed, freed, releases)
+	}
+	if got, err := os.ReadFile(memory); err != nil || string(got) != "remembered" {
+		t.Fatalf("refreshed memory = %q, err = %v", got, err)
+	}
+}
+
 // TestPruneHermesMemoryStoresDisabled documents that retention <= 0 turns the
 // pruner off entirely, matching the Codex store knob.
 func TestPruneHermesMemoryStoresDisabled(t *testing.T) {

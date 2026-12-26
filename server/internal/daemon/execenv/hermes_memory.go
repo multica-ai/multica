@@ -403,6 +403,16 @@ func PruneHermesMemoryStores(daemonProfile string, retention time.Duration, now 
 					continue
 				}
 				commit = c
+				// A task can refresh the store and finish after the scan.
+				// Recheck only deletion candidates while new mounts are blocked.
+				newest, size = hermesMemoryStoreStat(storeDir)
+				if newest.IsZero() || now.Sub(newest) <= retention {
+					if commit != nil {
+						commit()
+					}
+					kept++
+					continue
+				}
 			}
 			err := os.RemoveAll(storeDir)
 			if commit != nil {
