@@ -429,13 +429,14 @@ describe("QuickCreateCancelledNotice", () => {
     render(<QuickCreateResubmitButton item={cancelled} />);
     fireEvent.click(screen.getByRole("button", { name: en.detail.resubmit }));
     await waitFor(() => expect(modalOpen).toHaveBeenCalledTimes(1));
-    expect(modalOpen).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalOpen).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: fullDetails.original_prompt,
+      initial_description: fullDetails.original_prompt,
       project_id: "project-1",
       parent_issue_id: "parent-1",
       parent_issue_identifier: "DEV-3",
-      squad_id: "squad-1",
+      assignee_type: "squad",
+      assignee_id: "squad-1",
       priority: "high",
       due_date: "2026-12-31",
     });
