@@ -452,10 +452,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		daemonHub = daemonws.NewHub()
 	}
 
-	// Initialize storage with S3 as primary, fallback to local
+	// Initialize storage: GCS when STORAGE_PROVIDER=gcs, else S3 when
+	// S3_BUCKET is set, else local disk.
 	var store storage.Storage
-	s3 := storage.NewS3StorageFromEnv()
-	if s3 != nil {
+	gcsStore, gcsErr := storage.NewGCSStorageFromEnv()
+	if gcsErr != nil {
+		slog.Error("GCS storage misconfigured", "error", gcsErr)
+		os.Exit(1)
+	}
+	if gcsStore != nil {
+		store = gcsStore
+	} else if s3 := storage.NewS3StorageFromEnv(); s3 != nil {
 		store = s3
 	} else {
 		local := storage.NewLocalStorageFromEnv()
