@@ -80,6 +80,7 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
+import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { ActorAvatar } from "../actor-avatar";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
@@ -126,7 +127,16 @@ import {
 } from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
 import { RunFileDiffView } from "./run-file-diff-view";
-import { fileChangesOptions, fileChangesStatus } from "@multica/core/agents/file-changes";
+import { fileChangeBodyKey, fileChangesOptions, fileChangesStatus } from "@multica/core/agents/file-changes";
+import type { ReplyAnnotation } from "@multica/core/drafts/reply-annotation";
+import {
+  RunAnnotationBar,
+  RunAnnotationsScope,
+  useRunAnnotationTarget,
+  useViewReply,
+} from "./run-diff-annotations";
+import { diffSourceUnchanged } from "./run-file-line-annotations";
+import { composerFocusFor, replyFocusFor } from "../../issues/components/composer-focus";
 import {
   buildWaterfallWindow,
   computeGroupSpan,
@@ -446,6 +456,8 @@ export function AgentTranscriptDialog({
   const [copiedBranch, showCopiedBranch] = useCopyFeedback();
   const [filesOpen, setFilesOpen] = useState(false);
   const fileChipRef = useRef<HTMLButtonElement>(null);
+  const dismissActiveComposerRef = useRef<(() => boolean) | null>(null);
+  const isMobile = useIsMobile();
   // Shares the RunFileDiffView cache, so opening the panel costs no extra
   // request. The file-changes entry is state semantics, not a constant button:
   // it hides while loading (no flash) and for a run that truly changed
@@ -518,6 +530,44 @@ export function AgentTranscriptDialog({
     }
   }
   const [agentInfo, setAgentInfo] = useState<Agent | null>(null);
+  // Notes on changed lines join the reply draft of the run's thread. No
+  // target — a run with no issue, a viewer who cannot comment, hidden or
+  // cleared file changes — means no line affordance at all.
+  const displayAgentName = agentName || agentInfo?.name || "";
+  const annotationTarget = useRunAnnotationTarget(
+    task,
+    displayAgentName,
+    open && !purge && firstChangesPage !== undefined && !firstChangesPage.detailsHidden &&
+      firstChangesPage.reason !== "log_cleared",
+  );
+  const closeForIssue = useCallback(() => {
+    setFilesOpen(false);
+    onOpenChange(false);
+  }, [onOpenChange]);
+  const viewReply = useViewReply(task.issue_id, closeForIssue);
+  const annotationSourceChanged = (annotation: ReplyAnnotation) => {
+    const anchor = annotation.diff;
+    if (!anchor) return false;
+    const collectionId = firstChangesPage?.collectionId ?? null;
+    const file = fileChangesQuery.data?.pages
+      .flatMap((page) => page.files)
+      .find((candidate) => candidate.id === anchor.fileId);
+    if (!diffSourceUnchanged(annotation, file, collectionId)) return true;
+    return queryClient.getQueryState(fileChangeBodyKey(wsId, task.id, collectionId, anchor.fileId))?.status === "error";
+  };
+  const goToReply = () => {
+    if (!annotationTarget) return;
+    const { draftKey, issueId, replyCommentId } = annotationTarget;
+    const focus = replyFocusFor(draftKey) ?? (draftKey.startsWith("new:") ? composerFocusFor(issueId) : null);
+    if (!focus && replyCommentId && viewReply) {
+      // The thread's reply box is not mounted (scrolled away, or another
+      // page): open the thread on the issue instead.
+      viewReply(replyCommentId);
+      return;
+    }
+    closeForIssue();
+    if (focus) setTimeout(focus, 0);
+  };
   const [runtimeInfo, setRuntimeInfo] = useState<AgentRuntime | null>(null);
   const workdirCopyTarget = useMemo(
     () => resolveWorkdirCopyTarget([task]),
@@ -1328,6 +1378,10 @@ export function AgentTranscriptDialog({
   >(
     (nextOpen, details) => {
       if (!nextOpen && details.reason === "escape-key" && !confirmPurge) {
+        if (filesOpen && dismissActiveComposerRef.current?.()) {
+          details.cancel();
+          return;
+        }
         if (filesOpen) {
           details.cancel();
           handleCloseFiles();
@@ -2038,13 +2092,30 @@ export function AgentTranscriptDialog({
         </dl>
 
         {filesOpen ? (
+          <RunAnnotationsScope
+            target={annotationTarget}
+            multiRoot={(firstChangesPage?.roots.length ?? 0) > 1}
+            onViewReply={viewReply}
+            dismissComposerRef={dismissActiveComposerRef}
+          >
+          {(annotationsValue) => (<>
           <RunFileDiffView
             taskId={task.id}
-            agentName={agentName || agentInfo?.name || ""}
+            agentName={displayAgentName}
             workdir={workdirCopyTarget?.path}
             runtime={runtimeInfo?.id === task.runtime_id ? runtimeInfo : null}
             onBack={handleCloseFiles}
           />
+          {annotationsValue ? (
+            <RunAnnotationBar
+              value={annotationsValue}
+              narrow={isMobile}
+              sourceChanged={annotationSourceChanged}
+              onGoToReply={goToReply}
+            />
+          ) : null}
+          </>)}
+          </RunAnnotationsScope>
         ) : (
         <>
         {/* ── Optional header slot (e.g. webhook payload preview) ──────── */}

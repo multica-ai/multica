@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forwardRef, useImperativeHandle, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { forwardRef, useImperativeHandle, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { RunFileChanges } from "@multica/core/agents/file-changes";
@@ -38,9 +38,22 @@ const legacyUnavailableFileChanges = vi.hoisted(() => ({
   nextCursor: null,
 }));
 
+// The reply composer's trigger preview is covered in the issues suite.
+const triggerPreview = vi.hoisted(() => ({
+  agents: [] as unknown[],
+  blocked: [] as unknown[],
+  hasAllMembersMention: false,
+  isCurrent: true,
+}));
+vi.mock("../../issues/hooks/use-comment-trigger-preview", () => ({
+  useCommentTriggerPreview: () => triggerPreview,
+  commentTriggerPreviewSignature: (content: string) => content,
+}));
+
 vi.mock("@multica/core/api", () => ({
   api: {
     listRunFileChanges: vi.fn().mockResolvedValue(legacyUnavailableFileChanges),
+    getRunFileChangeBody: vi.fn().mockResolvedValue(null),
     getAgent: vi.fn().mockResolvedValue(null),
     listRuntimes: vi.fn().mockResolvedValue([]),
     purgeTaskTranscript: vi.fn(),
@@ -49,13 +62,44 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
+vi.mock("../../editor", async (importOriginal) => {
+  const actual = await importOriginal<object>();
+  const ContentEditor = forwardRef(function ContentEditor(
+    props: { defaultValue?: string; ariaLabel?: string; onUpdate?: (v: string) => void },
+    ref,
+  ) {
+    const [value, setValue] = useState(props.defaultValue ?? "");
+    useImperativeHandle(ref, () => ({
+      getMarkdown: () => value,
+      flushPendingUpdate: () => null,
+      insertText: () => true,
+      focus: () => {},
+    }));
+    return (
+      <textarea
+        aria-label={props.ariaLabel}
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value);
+          props.onUpdate?.(event.target.value);
+        }}
+      />
+    );
+  });
+  return { ...actual, ContentEditor };
+});
+
 vi.mock("@multica/core/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/permissions")>()),
   useCurrentMember: () => ({ userId: "user-1", role: memberRole.current, member: null, isLoading: false }),
 }));
 
 vi.mock("@multica/core/workspace/hooks", () => ({
-  useActorName: () => ({ getActorName: (_type: string, id: string) => (id === "user-1" ? "Ada" : "Unknown") }),
+  useActorName: () => ({
+    getActorName: (_type: string, id: string) => (id === "user-1" ? "Ada" : "Unknown"),
+    getActorInitials: () => "A",
+    getActorAvatarUrl: () => null,
+  }),
 }));
 
 vi.mock("@multica/ui/lib/clipboard", () => ({
@@ -197,7 +241,9 @@ vi.mock("@multica/ui/components/ui/dialog", async () => {
   };
 });
 
-vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
+vi.mock("@multica/ui/components/ui/dropdown-menu", async (importOriginal) => {
+  // Menus the dialog does not open here (e.g. the reply composer's) keep the real parts.
+  const actual = await importOriginal<object>();
   const React = await import("react");
   const RadioContext = React.createContext<{
     value?: string;
@@ -205,6 +251,7 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
   }>({});
 
   return {
+    ...actual,
   DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DropdownMenuTrigger: ({
     children,
@@ -1916,6 +1963,112 @@ describe("run file diff takeover", () => {
     fireEvent.click(await screen.findByRole("button", { name: "No baseline" }));
     await screen.findByText("This run has no baseline. Final file changes are unavailable.");
     expect(document.querySelector("[data-github-split-diff]")).toBeNull();
+    client.clear();
+  });
+
+  it("unwinds Escape strictly from annotation composer -> selection range -> RunFileDiffView -> waterfall step -> dialog", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const file = {
+      id: "f1",
+      rootId: "r1",
+      path: "src/app.ts",
+      change: "modified" as const,
+      beforeBytes: 4,
+      afterBytes: 9,
+      beforeMode: "100644",
+      afterMode: "100644",
+      binary: false,
+      bodyStatus: "available" as const,
+      reason: "",
+      bodySha256: "digest-1",
+      insertions: 1,
+      deletions: 1,
+    };
+    vi.mocked(api.listRunFileChanges).mockResolvedValue({
+      ...readyWithFile,
+      files: [file],
+      insertionsTotal: 1,
+      deletionsTotal: 1,
+      statsComplete: true,
+    });
+    vi.mocked(api.getRunFileChangeBody).mockResolvedValue({
+      ...file,
+      before: "old line 1\nold line 2\n",
+      after: "new line 1\nnew line 2\n",
+    });
+    const timedItems: TimelineItem[] = [
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo hi" }, created_at: "2026-06-08T08:00:00Z" },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "hi", created_at: "2026-06-08T08:00:02Z" },
+    ];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AgentTranscriptDialog open onOpenChange={onOpenChange} task={baseTask} items={timedItems} agentName="Cursor" />
+      </QueryClientProvider>,
+    );
+
+    // Expand a waterfall step first to verify the full 3-layer stack.
+    await user.click(screen.getByRole("button", { name: /^Bash.*echo hi/ }));
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    const chip = await screen.findByTestId("transcript-file-changes-chip");
+    await user.click(chip);
+    const fileTitle = await screen.findByTitle("repo / src/app.ts");
+    await user.click(fileTitle.closest("button")!);
+
+    // Layer 1a: Escape inside annotation composer closes composer and returns focus to the diff line.
+    const lineBtn = await screen.findByRole("button", { name: "Annotate new line 1" });
+    fireEvent.pointerDown(lineBtn, { button: 0 });
+    fireEvent.pointerUp(document);
+    const composer = await screen.findByTestId("run-diff-annotation-composer");
+    fireEvent.keyDown(within(composer).getByLabelText("Comment"), { key: "Escape" });
+    expect(screen.queryByTestId("run-diff-annotation-composer")).not.toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(lineBtn));
+    expect(screen.getByTestId("run-file-diff-view")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Layer 1b: Even if focus moved to Back to steps while composer is open, Escape still closes composer first.
+    fireEvent.pointerDown(lineBtn, { button: 0 });
+    fireEvent.pointerUp(document);
+    await screen.findByTestId("run-diff-annotation-composer");
+    const backBtn = screen.getByRole("button", { name: "Back to steps" });
+    backBtn.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("run-diff-annotation-composer")).not.toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toBe(lineBtn));
+    expect(screen.getByTestId("run-file-diff-view")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Selection range Escape: clears range only without exiting RunFileDiffView.
+    lineBtn.focus();
+    fireEvent.keyDown(lineBtn, { key: "ArrowDown", shiftKey: true });
+    expect(lineBtn).toHaveAttribute("aria-pressed", "true");
+    const line2Btn = screen.getByRole("button", { name: "Annotate new line 2" });
+    expect(line2Btn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(line2Btn, { key: "Escape" });
+    expect(lineBtn).toHaveAttribute("aria-pressed", "false");
+    expect(line2Btn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("run-file-diff-view")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Layer 2: With no composer or selection open, Escape exits RunFileDiffView and restores focus to the Layer 2 chip.
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("run-file-diff-view")).not.toBeInTheDocument();
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(document.activeElement).toBe(chip);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Layer 3a: Next Escape collapses inline step details and returns focus to the step row button.
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Bash" })).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Bash.*echo hi/ }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Layer 3b: Final Escape closes the dialog itself.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
     client.clear();
   });
 });
