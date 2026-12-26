@@ -74,7 +74,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 标签和分段控件。
 
 - 指示器从旧选项移到新选项，标签文字不动。使用共享控件（`Tabs`、`SegmentedToggle`）自带的指示器和过渡，不要在调用处自己做指示器。
-- 切换时标签宽度会变的控件，不能用 layout 动画。比如关闭时只显示图标的标签，或 header 多出、少了一个按钮。layout 动画量到的是仍在移动的盒子，会冲过头。应在绘制前一次性量好每个部分的起点和终点，所有部分走同一条曲线；指示器用同一条曲线和时长，从当前位置直接过渡到新标签量好的终点。不要跟着移动中的盒子推算指示器：混合移动中的盒子，在新标签起点离终点较远时会冲过头。参考 `packages/views/inbox/components/inbox-tabs.tsx` 中的 `useTabSwitchMotion`。
+- 切换时标签宽度会变的控件，不能用 layout 动画。比如关闭时只显示图标的标签，或 header 多出、少了一个按钮。layout 动画量到的是仍在移动的盒子，会冲过头。应在绘制前一次性量好每个部分的起点和终点，所有部分走同一条曲线；指示器用同一条曲线和时长，从当前位置直接过渡到新标签量好的终点。不要跟着移动中的盒子推算指示器：混合移动中的盒子，在新标签起点离终点较远时会冲过头。参考 `packages/views/common/folding-tabs.tsx` 中的 `FoldingTabs` / `useTabSwitchMotion`。
 
 ### 状态与数值反馈
 
@@ -138,7 +138,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 标签指示器 | `Tabs` | `packages/ui/components/ui/tabs.tsx` |
 | 分段控件指示器 | `SegmentedToggle` | `packages/views/common/segmented-toggle.tsx` |
 | motion/react 的减少动态效果 | `MotionProvider`（挂在 web 和桌面端根部） | `packages/views/common/motion-provider.tsx` |
-| 标签名会展开收起的标签 | `useTabSwitchMotion` | `packages/views/inbox/components/inbox-tabs.tsx` |
+| 标签名会展开收起的标签 | `FoldingTabs` / `useTabSwitchMotion` | `packages/views/common/folding-tabs.tsx` |
 | 加载期间保持高度的内容切换 | `InboxTabBody`（模式；出现第二个使用者时再抽成原语） | `packages/views/layout/panels/inbox-section.tsx` |
 | 行退场收起 | Inbox 行的 `motion.li` 退场 | `packages/views/layout/panels/inbox-section.tsx` |
 | 右侧栏展开收起 | `AnimatedRightSidebar` | `packages/views/layout/animated-right-sidebar.tsx` |
