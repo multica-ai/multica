@@ -3075,6 +3075,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/chat/sessions", func(r chi.Router) {
 				r.Post("/", h.CreateChatSession)
 				r.Get("/", h.ListChatSessions)
+				r.Post("/mark-all-read", h.MarkAllChatSessionsRead)
+				r.Post("/archive-all", h.ArchiveAllChatSessions)
+				r.Post("/archive-all-read", h.ArchiveAllReadChatSessions)
+				r.Post("/batch-unarchive", h.BatchUnarchiveChatSessions)
 				r.Route("/{sessionId}", func(r chi.Router) {
 					r.Get("/", h.GetChatSession)
 					r.Patch("/", h.UpdateChatSession)

@@ -607,6 +607,12 @@ type ChatSessionReadPayload struct {
 	ChatSessionID string `json:"chat_session_id"`
 }
 
+// ChatSessionsBatchReadPayload is broadcast when the creator marks multiple
+// sessions as read in a single atomic batch.
+type ChatSessionsBatchReadPayload struct {
+	ChatSessionIDs []string `json:"chat_session_ids"`
+}
+
 type ChatSessionCreatedPayload struct {
 	WorkspaceID           string                   `json:"workspace_id"`
 	ChatSessionID         string                   `json:"chat_session_id"`
@@ -657,6 +663,14 @@ type ChatSessionUpdatedPayload struct {
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
 	UpdatedAt string  `json:"updated_at,omitempty"`
+}
+
+// ChatSessionsBatchUpdatedPayload is broadcast when a batch of chat sessions
+// changes status together (e.g. archive-all, archive-all-read, batch-unarchive).
+type ChatSessionsBatchUpdatedPayload struct {
+	ChatSessionIDs []string `json:"chat_session_ids"`
+	Status         string   `json:"status"`
+	UpdatedAt      string   `json:"updated_at,omitempty"`
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket
