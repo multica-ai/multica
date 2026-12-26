@@ -895,8 +895,6 @@
     "net_redacted": "機密情報は編集済みです。",
     "net_count_other": "既知のファイル {{count}} 件",
     "stat_files": "ファイル変更",
-    "timeline_zoom_in": "拡大",
-    "timeline_zoom_out": "縮小",
     "files_hidden_title": "ファイルの変更は非表示です",
     "files_hidden_body": "この実行がどのファイルをどう変更したかは、{{agent}} のオーナーとワークスペースのオーナー・管理者のみが閲覧できます。"
   },

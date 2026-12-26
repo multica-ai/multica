@@ -1038,8 +1038,6 @@
     "net_redacted": "敏感内容已脱敏。",
     "net_count_other": "{{count}} 个已知文件",
     "stat_files": "文件变更",
-    "timeline_zoom_in": "放大",
-    "timeline_zoom_out": "缩小",
     "files_hidden_title": "文件变更已隐藏",
     "files_hidden_body": "只有 {{agent}} 的所有者以及工作区所有者和管理员可以查看这次运行改了哪些文件、怎么改的。"
   },

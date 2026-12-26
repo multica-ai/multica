@@ -1046,8 +1046,6 @@
     "net_count_other": "{{count}} known files",
     "net_count_one": "{{count}} known file",
     "stat_files": "Archivos modificados",
-    "timeline_zoom_in": "Acercar",
-    "timeline_zoom_out": "Alejar",
     "files_hidden_title": "Los cambios de archivos están ocultos",
     "files_hidden_body": "Solo el propietario de {{agent}} y los propietarios y administradores del espacio de trabajo pueden ver qué archivos cambió esta ejecución y cómo."
   },

@@ -1071,8 +1071,6 @@
     "net_count_other": "{{count}} known files",
     "net_count_one": "{{count}} known file",
     "stat_files": "File changes",
-    "timeline_zoom_in": "Zoom in",
-    "timeline_zoom_out": "Zoom out",
     "files_hidden_title": "File changes are hidden",
     "files_hidden_body": "Only {{agent}}'s owner and workspace owners and admins can see which files this run changed and how."
   },

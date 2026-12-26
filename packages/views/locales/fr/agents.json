@@ -1071,8 +1071,6 @@
     "net_count_other": "{{count}} known files",
     "net_count_one": "{{count}} known file",
     "stat_files": "Fichiers modifiés",
-    "timeline_zoom_in": "Zoom avant",
-    "timeline_zoom_out": "Zoom arrière",
     "files_hidden_title": "Les modifications de fichiers sont masquées",
     "files_hidden_body": "Seuls le propriétaire de {{agent}} et les propriétaires et administrateurs de l'espace de travail peuvent voir quels fichiers cette exécution a modifiés et comment."
   },

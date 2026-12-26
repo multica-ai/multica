@@ -895,8 +895,6 @@
     "net_redacted": "민감한 내용이 가려졌습니다.",
     "net_count_other": "확인된 파일 {{count}}개",
     "stat_files": "파일 변경",
-    "timeline_zoom_in": "확대",
-    "timeline_zoom_out": "축소",
     "files_hidden_title": "파일 변경 내용이 숨겨져 있습니다",
     "files_hidden_body": "이 실행이 어떤 파일을 어떻게 변경했는지는 {{agent}}의 소유자와 워크스페이스 소유자 및 관리자만 볼 수 있습니다."
   },

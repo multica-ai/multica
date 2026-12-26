@@ -1250,7 +1250,8 @@ export function AgentTranscriptDialog({
     !!completedLabel ||
     !!usage;
 
-  const showFileCell = fileEntry.variant !== "hidden";
+  const activeFileEntry = fileEntry.variant === "hidden" ? null : fileEntry;
+  const showFileCell = activeFileEntry !== null;
   const hasInlineOutcome =
     (!toolDetailsHidden && outcome.commandCount > 0) || Boolean(task.branch_name);
 
@@ -1581,7 +1582,7 @@ export function AgentTranscriptDialog({
           </div>
 
           {/* Cell 4: File changes entry (visible on all viewports) */}
-          {showFileCell && (
+          {activeFileEntry && (
             <div
               data-testid="transcript-file-changes-cell"
               className="min-w-0 px-3 py-2 sm:px-4 sm:py-2.5 lg:px-5"
@@ -1590,7 +1591,11 @@ export function AgentTranscriptDialog({
                 {t(($) => $.transcript.stat_files)}
               </dt>
               <dd className="mt-0.5 flex min-w-0 items-center">
-                <Tooltip>
+                <Tooltip
+                  onOpenChange={(_open, details) => {
+                    if (details.reason === "escape-key") details.allowPropagation();
+                  }}
+                >
                   <TooltipTrigger
                     render={
                       <button
@@ -1599,9 +1604,9 @@ export function AgentTranscriptDialog({
                         data-testid="transcript-file-changes-chip"
                         className={cn(
                           "inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border bg-surface px-2 py-0.5 text-caption transition-colors outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring",
-                          fileEntry.variant === "muted" &&
+                          activeFileEntry.variant === "muted" &&
                             "border-transparent bg-transparent px-1 font-normal text-muted-foreground hover:bg-muted/60",
-                          fileEntry.variant === "locked" && "text-muted-foreground",
+                          activeFileEntry.variant === "locked" && "text-muted-foreground",
                           filesOpen &&
                             "border-brand bg-brand/10 text-foreground hover:bg-brand/15",
                         )}
@@ -1614,10 +1619,10 @@ export function AgentTranscriptDialog({
                           });
                         }}
                       >
-                        {fileEntry.variant === "locked" ? (
+                        {activeFileEntry.variant === "locked" ? (
                           <Lock aria-hidden className="h-3 w-3 shrink-0" />
-                        ) : fileEntry.variant === "solid" ? (
-                          fileEntry.collecting ? (
+                        ) : activeFileEntry.variant === "solid" ? (
+                          activeFileEntry.collecting ? (
                             <Loader2
                               aria-hidden
                               data-testid="file-entry-collecting-spinner"
@@ -1632,15 +1637,15 @@ export function AgentTranscriptDialog({
                         ) : (
                           <FileX aria-hidden className="h-3 w-3 shrink-0" />
                         )}
-                        {fileEntry.variant === "locked" ? (
+                        {activeFileEntry.variant === "locked" ? (
                           <span className="min-w-0 truncate">
-                            {t(($) => $.transcript.outcome_files, { count: fileEntry.filesCount })}
+                            {t(($) => $.transcript.outcome_files, { count: activeFileEntry.filesCount })}
                             {" · "}
                             {t(($) => $.transcript.tool_details_hidden_value)}
                           </span>
-                        ) : fileEntry.variant === "muted" ? (
-                          <span className="min-w-0 truncate">{fileEntry.label}</span>
-                        ) : fileEntry.collecting || fileEntry.partial ? (
+                        ) : activeFileEntry.variant === "muted" ? (
+                          <span className="min-w-0 truncate">{activeFileEntry.label}</span>
+                        ) : activeFileEntry.collecting || activeFileEntry.partial ? (
                           <span className="min-w-0 truncate font-medium">
                             {t(($) => $.transcript.files_title)}
                           </span>
@@ -1648,22 +1653,22 @@ export function AgentTranscriptDialog({
                           <>
                             <span className="min-w-0 truncate font-medium">
                               {t(($) => $.transcript.outcome_files, {
-                                count: fileEntry.filesCount,
+                                count: activeFileEntry.filesCount,
                               })}
                             </span>
-                            {fileEntry.stats && fileEntry.stats.added > 0 && (
+                            {activeFileEntry.stats && activeFileEntry.stats.added > 0 && (
                               <span className="shrink-0 tabular-nums text-success">
-                                +{fileEntry.stats.added}
+                                +{activeFileEntry.stats.added}
                               </span>
                             )}
-                            {fileEntry.stats && fileEntry.stats.removed > 0 && (
+                            {activeFileEntry.stats && activeFileEntry.stats.removed > 0 && (
                               <span className="shrink-0 tabular-nums text-destructive">
-                                −{fileEntry.stats.removed}
+                                −{activeFileEntry.stats.removed}
                               </span>
                             )}
                           </>
                         )}
-                        {fileEntry.variant === "solid" && fileEntry.partial && (
+                        {activeFileEntry.variant === "solid" && activeFileEntry.partial && (
                           <AlertTriangle
                             aria-hidden
                             data-testid="file-entry-partial-badge"
@@ -1674,15 +1679,15 @@ export function AgentTranscriptDialog({
                     }
                   />
                   <TooltipContent>
-                    {fileEntry.variant === "locked"
+                    {activeFileEntry.variant === "locked"
                       ? t(($) => $.transcript.files_hidden_body, {
                           agent: agentName || agentInfo?.name || "",
                         })
-                      : fileEntry.variant === "muted"
-                        ? fileEntry.tooltip
-                        : fileEntry.collecting
+                      : activeFileEntry.variant === "muted"
+                        ? activeFileEntry.tooltip
+                        : activeFileEntry.collecting
                           ? t(($) => $.transcript.net_collecting)
-                          : fileEntry.partial
+                          : activeFileEntry.partial
                             ? t(($) => $.transcript.net_partial)
                             : filesOpen
                               ? t(($) => $.transcript.files_chip_close)

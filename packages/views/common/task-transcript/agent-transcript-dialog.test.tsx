@@ -1657,7 +1657,7 @@ describe("run file diff takeover", () => {
     expect(overlay).not.toBeNull();
     fireEvent.click(overlay!);
     expect(onOpenChange).toHaveBeenCalledTimes(1);
-    expect(onOpenChange).toHaveBeenCalledWith(false, expect.objectContaining({ reason: "outside-press" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
     client.clear();
   });
 
@@ -1783,7 +1783,7 @@ describe("run file entry presence", () => {
   it.each([
     [{}, "fields absent"],
     [{ statsComplete: false, insertionsTotal: 5, deletionsTotal: 2 }, "stats incomplete"],
-  ])("hides the line totals when they are not provable (%s)", async (extra: Record<string, unknown>) => {
+  ])("hides the line totals when they are not provable (%s)", async (extra: Record<string, unknown>, _label: string) => {
     vi.mocked(api.listRunFileChanges).mockResolvedValue({
       ...readyNoFiles,
       ...extra,
