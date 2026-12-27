@@ -3293,6 +3293,31 @@ func TestIsACPSessionNotFound(t *testing.T) {
 			want: false,
 		},
 		{
+			// Hermes Agent reports a lost session at session/resume and
+			// session/prompt as a structured details code with no "session
+			// not found" wording anywhere in message or data (GH #10071,
+			// GH #10081). Without this shape matched, the dead id is never
+			// cleared and every later turn resumes it again.
+			name: "hermes structured not_found details at prompt",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
+			want: true,
+		},
+		{
+			name: "hermes structured not_found details at resume",
+			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
+			want: true,
+		},
+		{
+			name: "structured details that do not mean a lost session",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"details":"upstream_timeout"}`},
+			want: false,
+		},
+		{
+			name: "structured details alongside an unrelated field",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"sessionId":"ses_abc","details":"not_found"}`},
+			want: true,
+		},
+		{
 			name: "kimi session not found as invalid_params data",
 			// kimi-cli raises RequestError.invalid_params({"session_id":
 			// "Session not found"}) for every unknown-session path
@@ -3406,6 +3431,81 @@ func TestHermesBackendClearsSessionIDWhenResumedSessionNotFound(t *testing.T) {
 		}
 		if !strings.Contains(result.Error, "Session not found") {
 			t.Errorf("expected error to surface the session-not-found message, got %q", result.Error)
+		}
+		if result.SessionID != "" {
+			t.Errorf("expected empty session id so the daemon's fresh-session retry fires, got %q", result.SessionID)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for result")
+	}
+}
+
+// fakeHermesStructuredNotFoundScript impersonates the Hermes Agent shape from
+// GH #10071 / GH #10081: session/resume echoes the requested id, and the
+// stale session then fails session/prompt with code=-32603 and a structured
+// data object whose `details` is "not_found" — no "session not found" wording
+// in either message or data.
+func fakeHermesStructuredNotFoundScript() string {
+	return `#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+      ;;
+    *'"method":"session/resume"'*)
+      sid=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p')
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"%s"}}\n' "$id" "$sid"
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}}\n' "$id"
+      exit 0
+      ;;
+  esac
+done
+`
+}
+
+// TestHermesBackendClearsSessionIDWhenStructuredNotFound pins the prompt-time
+// recovery for Hermes's structured not_found frame. Without the structured
+// predicate the session id survived, so the daemon's fresh-session retry never
+// fired and every later turn resumed the same dead id.
+func TestHermesBackendClearsSessionIDWhenStructuredNotFound(t *testing.T) {
+	t.Parallel()
+
+	fakePath := filepath.Join(t.TempDir(), "hermes")
+	writeTestExecutable(t, fakePath, []byte(fakeHermesStructuredNotFoundScript()))
+
+	backend, err := New("hermes", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatalf("new hermes backend: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{
+		Timeout:         5 * time.Second,
+		ResumeSessionID: "ses_stale",
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	go func() {
+		for range session.Messages {
+		}
+	}()
+
+	select {
+	case result, ok := <-session.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		if result.Status != "failed" {
+			t.Fatalf("expected status=failed, got %q (error=%q)", result.Status, result.Error)
+		}
+		if !result.ResumeRejected {
+			t.Errorf("expected ResumeRejected=true for structured not_found, got %+v", result)
 		}
 		if result.SessionID != "" {
 			t.Errorf("expected empty session id so the daemon's fresh-session retry fires, got %q", result.SessionID)

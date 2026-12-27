@@ -67,7 +67,8 @@ func isACPResumeRejected(err error) bool {
 	// literals, so "unknown session capability requested" would otherwise be
 	// answered true before the scrub ever ran.
 	text = acpSessionRequestComplaintRe.ReplaceAllString(text, " ")
-	return acpSessionNotFoundWording(text) || acpSessionUnusableRe.MatchString(text)
+	return acpSessionNotFoundWording(text) || acpSessionUnusableRe.MatchString(text) ||
+		acpSessionNotFoundData(rpcErr.Data)
 }
 
 // acpSessionUnusableRe matches a runtime saying the session id itself is no

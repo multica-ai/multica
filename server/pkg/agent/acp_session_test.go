@@ -193,6 +193,19 @@ func TestIsACPResumeRejected(t *testing.T) {
 			err:  fmt.Errorf("request failed: %w", &acpRPCError{Method: "session/resume", Code: -32602, Message: "Invalid session identifier"}),
 			want: true,
 		},
+		{
+			// Hermes Agent rejects a resumed id with code=-32603 and
+			// data={"details":"not_found"}; neither message nor data carries
+			// the wording the phrase predicates know (GH #10071).
+			name: "hermes structured not_found details at resume",
+			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
+			want: true,
+		},
+		{
+			name: "structured details that do not mean a lost session",
+			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"upstream_timeout"}`},
+			want: false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

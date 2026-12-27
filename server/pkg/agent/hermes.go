@@ -1827,7 +1827,8 @@ func isACPSessionNotFound(err error) bool {
 	if !isACPSessionErrorCode(rpcErr.Code) {
 		return false
 	}
-	return acpSessionNotFoundWording(strings.ToLower(rpcErr.Message + " " + rpcErr.Data))
+	return acpSessionNotFoundWording(strings.ToLower(rpcErr.Message+" "+rpcErr.Data)) ||
+		acpSessionNotFoundData(rpcErr.Data)
 }
 
 // acpSessionNotFoundWording is the wording half of isACPSessionNotFound, split
@@ -1837,6 +1838,37 @@ func acpSessionNotFoundWording(text string) bool {
 	return strings.Contains(text, "session not found") ||
 		strings.Contains(text, "no session found") ||
 		strings.Contains(text, "unknown session")
+}
+
+// acpSessionNotFoundData reports whether the runtime's structured error data
+// names a missing session without saying so in a phrase the wording check
+// knows. Hermes Agent reports a lost session at both session/resume and
+// session/prompt as code=-32603 with data={"details":"not_found"}: the JSON
+// envelope carries no "session not found" wording, so the phrasing predicates
+// matched nothing and the conversation stayed pinned to the dead id forever
+// (GH #10071, GH #10081).
+//
+// Only a `details` string that reads as "not found" counts. `data` also
+// carries unrelated fields (for example the echoed sessionId), and a
+// structured failure such as {"details":"timeout"} must keep the pointer.
+func acpSessionNotFoundData(data string) bool {
+	data = strings.TrimSpace(data)
+	if !strings.HasPrefix(data, "{") {
+		return false
+	}
+	var payload struct {
+		Details json.RawMessage `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(data), &payload); err != nil || len(payload.Details) == 0 {
+		return false
+	}
+	var detail string
+	if err := json.Unmarshal(payload.Details, &detail); err != nil {
+		return false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(detail))
+	normalized = strings.NewReplacer("_", " ", "-", " ").Replace(normalized)
+	return strings.Join(strings.Fields(normalized), " ") == "not found"
 }
 
 // isACPHeldByProcess reports whether a session/load error means the session
