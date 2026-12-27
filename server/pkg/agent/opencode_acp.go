@@ -22,9 +22,9 @@ import (
 // `opencode run --format json` writes a tool_use event only once the tool has
 // finished, with the call and its result in one line. The daemon therefore never
 // sees a tool in flight on that transport, and a long silent tool — a build, a
-// test suite, a delegated subagent — is judged by the short OpenCode idle window
-// (DefaultOpenCodeIdleWatchdog, 10 min) instead of the tool budget, so healthy
-// runs get force-stopped (GH #9614). Both majors stream tool starts on ACP
+// test suite, a delegated subagent — is judged by an explicitly shortened
+// OpenCode idle window instead of the tool budget, so healthy runs get
+// force-stopped (GH #9614). Both majors stream tool starts on ACP
 // instead: 1.x and 2.x send `tool_call` when the model emits the call and an
 // `in_progress` `tool_call_update` carrying the real input the moment the tool
 // starts executing. That second frame is where MessageToolUse is emitted (see
