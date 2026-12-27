@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
+import { configStore } from "@multica/core/config";
 import { resetAllRegisteredDrafts } from "@multica/core/drafts";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { setCurrentWorkspace } from "@multica/core/platform";
@@ -82,6 +83,9 @@ describe("question card requests that outlive the card", () => {
   beforeEach(() => {
     setCurrentWorkspace("ws-a", "ws-id-a");
     resetAllRegisteredDrafts();
+    // These cases exercise the dismiss request lifecycle, not the capability
+    // gate, so declare the route the way a current server would.
+    configStore.getState().setQuestionDismissSupported(true);
     vi.clearAllMocks();
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     serverEntry = open;
@@ -92,6 +96,7 @@ describe("question card requests that outlive the card", () => {
   afterEach(() => {
     qc.clear();
     resetAllRegisteredDrafts();
+    configStore.getState().setQuestionDismissSupported(false);
     setCurrentWorkspace(null, null);
   });
 
