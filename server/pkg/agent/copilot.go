@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // copilotBackend implements Backend by spawning the GitHub Copilot CLI
@@ -330,7 +332,14 @@ func handleCopilotEvent(evt copilotEvent, st *copilotEventState) []Message {
 		})
 
 	case "assistant.turn_start":
-		msgs = append(msgs, Message{Type: MessageStatus, Status: "running"})
+		// The daemon can lose the final result on shutdown. Wait for a turn
+		// before pinning: session.start alone can precede a setup failure.
+		// Only pin a full CLI session UUID, never a name or prefix.
+		msg := Message{Type: MessageStatus, Status: "running"}
+		if !st.sawResult && st.finalStatus != "failed" && len(st.sessionID) == 36 && uuid.Validate(st.sessionID) == nil {
+			msg.SessionID = st.sessionID
+		}
+		msgs = append(msgs, msg)
 
 	case "session.error":
 		var se copilotSessionError

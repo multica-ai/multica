@@ -403,6 +403,7 @@ func TestCopilotEventLoopResultOverridesSessionStart(t *testing.T) {
 	// wins (it is the authoritative end-of-turn record).
 	lines := []string{
 		fixtureSessionStart,
+		fixtureTurnStart,
 		// Different sessionId on the result event (defensive: in practice
 		// they should match, but the contract is "result wins").
 		`{"type":"result","sessionId":"final-id","exitCode":0}`,
@@ -929,6 +930,73 @@ func TestCopilotEventLoopToolOnlyTurnClearsPendingDelta(t *testing.T) {
 
 	if got := st.finalOutput(); got != "The retry loop" {
 		t.Fatalf("killed mid-turn should deliver that turn's partial only, got %q", got)
+	}
+}
+
+func TestCopilotExecuteReportsSessionDuringTurn(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	fakePath := filepath.Join(t.TempDir(), "copilot")
+	script := "#!/bin/sh\ncat >/dev/null\ncat <<'EOF_EVENTS'\n" +
+		fixtureSessionStart + "\n" + fixtureTurnStart + "\nEOF_EVENTS\nexec sleep 60\n"
+	writeTestExecutable(t, fakePath, []byte(script))
+	backend, err := New("copilot", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "ping", ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "35059dc3-d928-4ffb-8616-b78938621d85"
+	msg := <-session.Messages
+	cancel()
+	result := <-session.Result
+	if msg.Type != MessageStatus || msg.Status != "running" || msg.SessionID != want {
+		t.Errorf("before cancellation got %+v, want running status with session %q", msg, want)
+	}
+	if result.Status != "aborted" || result.SessionID != want {
+		t.Errorf("after cancellation got %+v, want aborted with session %q", result, want)
+	}
+}
+
+func TestCopilotTurnSessionID(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		events  []string
+		resumed bool
+		want    string
+	}{
+		{"setup failure", []string{fixtureSessionStart, fixtureSessionError}, false, ""},
+		{"resume refused", []string{`{"type":"session.error","data":{"message":"simulated resume refusal"}}`}, true, ""},
+		{"failed before turn", []string{fixtureSessionStart, fixtureSessionError, fixtureTurnStart}, true, ""},
+		{"missing", []string{fixtureTurnStart}, true, ""},
+		{"wrong type", []string{`{"type":"session.start","data":{"sessionId":42}}`, fixtureTurnStart}, false, ""},
+		{"malformed", []string{`{"type":"session.start","data":{"sessionId":"--help"}}`, fixtureTurnStart}, false, ""},
+		{"blank", []string{`{"type":"session.start","data":{"sessionId":" "}}`, fixtureTurnStart}, false, ""},
+		{"resumed", []string{fixtureSessionStart, fixtureTurnStart}, true, "35059dc3-d928-4ffb-8616-b78938621d85"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs, st := runCopilotEventLoop(t, tc.events, "", tc.resumed)
+			if tc.name == "resume refused" && (st.finalStatus != "failed" || st.sessionID != "") {
+				t.Fatal("a refused resume must leave the session ID empty for daemon fallback")
+			}
+			var got string
+			for _, msg := range msgs {
+				if msg.Type == MessageStatus && msg.SessionID != "" {
+					got = msg.SessionID
+				}
+			}
+			if got != tc.want {
+				t.Errorf("running session ID = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
