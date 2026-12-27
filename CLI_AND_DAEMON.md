@@ -425,8 +425,8 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Daemon log max backups | — | `MULTICA_DAEMON_LOG_MAX_BACKUPS` | `5` (or persist per profile with `daemon_log_max_backups`) |
 | Daemon log max age (days) | — | `MULTICA_DAEMON_LOG_MAX_AGE_DAYS` | `30` (or persist per profile with `daemon_log_max_age_days`) |
 | Agent timeout | `--agent-timeout` | `MULTICA_AGENT_TIMEOUT` | `0` (no cap; bounded by the watchdogs) |
-| Agent idle watchdog | — | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
-| Agent tool watchdog | — | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
+| Agent idle watchdog | `--agent-idle-watchdog` | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
+| Agent tool watchdog | `--agent-tool-watchdog` | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
 | Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | Larger of the idle and tool budgets, or `10m` when the daemon watchdogs are off. During `clock.sleep`, Codex allows at least this long and waits until the announced end (capped at `12h`) plus up to `1m` |
 | Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (keeps the built-in `60s` ceiling) |
 | Codex handshake timeout | `--codex-handshake-timeout` | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start` and `thread/resume`: `60s` (an explicit value overrides both budgets globally) |
@@ -434,6 +434,9 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Codex turn-interrupt timeout | — | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` (bounded grace period for `turn/interrupt` acknowledgement and `turn/completed`; tune from the logged interrupt latency on unusually slow hosts) |
 | OpenCode idle watchdog | — | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` (`0` falls back to the generic idle watchdog; cannot extend it) |
 | Max concurrent tasks | `--max-concurrent-tasks` | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` |
+| Auto-update | `--no-auto-update` | `MULTICA_DAEMON_AUTO_UPDATE` | `true` on Multica Cloud, `false` on self-hosted |
+| Auto-update check interval | `--auto-update-interval` | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` |
+| Auto-reload on binary change | `--no-auto-reload` | `MULTICA_DAEMON_AUTO_RELOAD` | `true` (restarts CLI-launched daemons when the on-disk `multica` version changes) |
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
@@ -915,10 +918,18 @@ description or attachment changes. Moving the issue to any other status removes 
 ### Comments
 
 ```bash
-# List comments — flat timeline, chronological. Hard cap of 2000 rows; on
-# long-running issues prefer one of the thread-aware reads below to keep
-# context windows tight.
+# List comments — newest 200 comments by default (chronological), preserving
+# ancestor roots so reply chains stay connected. Table output automatically
+# requests summary + compact projections; pass --limit (1–2000) for a wider
+# window, or use --before / --before-id (emitted on stderr as
+# `Next comment cursor: --before <ts> --before-id <comment-id>`) to page
+# older comments (deduplicate by id across pages).
 multica issue comment list <issue-id>
+multica issue comment list <issue-id> --limit 500 --output json --compact
+
+# Scan top-level threads first (each root includes reply_count and
+# last_activity_at), then open only the threads you need with --thread.
+multica issue comment list <issue-id> --roots-only --summary --compact --output json
 
 # Find question cards still awaiting an answer (question_open: true), including
 # cards posted as replies. --full also covers cards in resolved threads.
@@ -984,6 +995,13 @@ multica issue comment add <issue-id> --content-file note.md --steer <run-id>
 # paths and contents.
 multica issue comment add <issue-id> --content-file note.md --idempotency-key <key>
 
+# Update a comment you authored (pass --expected-revision from a --thread --full --output json read)
+multica issue comment update <comment-id> --expected-revision 2 --content-file revised.md
+
+# Resolve or unresolve a comment thread
+multica issue comment resolve <comment-id>
+multica issue comment unresolve <comment-id>
+
 # Pin or unpin a comment and check pinned_comments in the JSON response
 multica issue comment pin <comment-id>
 multica issue get <issue-id> --output json
@@ -1020,15 +1038,28 @@ design — same flag, different scope:
 
 | Mode | What the cursor walks | stderr label |
 | --- | --- | --- |
-| `--recent N` | Older *threads* (last_activity_at, root_id) | `Next thread cursor` |
-| `--thread <id> --tail N` | Older *replies* inside that thread (created_at, id) | `Next reply cursor` |
+| Default list (no `--thread`, `--recent`, or `--since`; optional `--limit`) | Older *comments* (`created_at`, `id`) | `Next comment cursor` |
+| `--roots-only` (without `--since`) | Older *top-level comments* (`created_at`, `id`) | `Next comment cursor` |
+| `--recent N` | Older *threads* (`last_activity_at`, `root_id`) | `Next thread cursor` |
+| `--thread <id> --tail N` | Older *replies* inside that thread (`created_at`, `id`) | `Next reply cursor` |
 
-Outside those two modes (`--thread` without `--tail`, or no `--thread`
-and no `--recent`) the cursor flags are rejected so they cannot silently
-no-op. The server emits the cursor headers (`X-Multica-Next-Before` /
+Cursor flags are rejected with `--thread` without `--tail`, and with
+`--since` outside `--recent` or `--thread --tail` (including default
+`--since` and `--roots-only --since`) so they cannot silently no-op.
+For the default list, `--roots-only`, and `--thread <id> --tail N`, the
+server emits the cursor headers (`X-Multica-Next-Before` /
 `X-Multica-Next-Before-Id`) only when an older page actually exists —
 exact-boundary pages (e.g. `--tail 3` on a thread with exactly 3
 replies) intentionally return no cursor so callers stop paginating.
+Under `--recent N`, the server emits `Next thread cursor` whenever a
+page is full (`N` threads), even if no older threads remain, so callers
+should accept an empty trailing page (`[]`) with no cursor as the end of
+the list.
+Because default-list pages also include ancestor comments needed to keep
+reply chains connected, deduplicate by `id` when paging across pages.
+When a response cap omits older comments or a deep reply chain hits the
+per-page ancestor budget, the server sets `X-Comments-Truncated: true` or
+`X-Comments-Context-Incomplete: true` and the CLI prints a note on stderr.
 
 When `--since` is combined with `--recent` or `--thread --tail`, the
 server additionally suppresses the cursor once the cursor target itself
