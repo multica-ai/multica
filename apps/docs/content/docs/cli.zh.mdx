@@ -677,6 +677,11 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 
 它完全通过你已认证的 CLI 运行，本身不授予任何权限，权限仍然只来自你的登录、所选 profile 和工作区。要求 CLI 版本不低于 v0.4.26。该仓库的 README 说明了 Claude Code 插件市场、Codex skill 安装器、Cursor 以及其他任何加载 Markdown 指令的工具的安装方式。
 
+## 直接调用 API [#api]
+
+`multica api <method> <path>` 使用当前的 profile、工作区和登录身份发送一个请求，并输出响应。当没有对应的命名命令时使用它。服务器照常执行访问权限检查。
+路径必须以 `/api/` 开头；不跟随重定向，非 2xx 状态以非零值退出，除 `GET` 以外的方法都会先询问确认，除非传入 `--yes`（从标准输入读取请求体时必须传入）。请求体用 `--field key=value`（字符串）或 `--input <file|->`（JSON）提供。在智能体运行中只允许 `GET`。
+
 ## 接下来
 
 - [Multica MCP](/multica-mcp) — 通过 OAuth 2.1、静态密钥或 `multica mcp` 连接外部 MCP 客户端。

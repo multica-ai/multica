@@ -685,6 +685,11 @@ Se a maior parte do seu trabalho já acontece dentro do Codex, Claude Code ou Cu
 
 Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso próprio — as permissões continuam vindo do seu login, do perfil selecionado e do espaço de trabalho. Exige a CLI v0.4.26 ou mais recente. O README do repositório cobre a instalação para o marketplace de plugins do Claude Code, o instalador de skills do Codex, o Cursor e qualquer outra ferramenta que carregue instruções em Markdown.
 
+## Chamar a API diretamente [#api]
+
+`multica api <method> <path>` envia uma requisição com o perfil, o workspace e o login atuais e imprime a resposta. Use quando nenhum comando específico cobrir a ação. O servidor aplica as mesmas verificações de acesso de sempre.
+O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e todo método diferente de `GET` pede confirmação, a menos que você passe `--yes` (obrigatório quando o corpo vem da entrada padrão). Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
+
 ## Próximos passos
 
 - [Multica MCP](/multica-mcp) — conecte clientes MCP externos via OAuth 2.1, tokens estáticos ou `multica mcp`.
