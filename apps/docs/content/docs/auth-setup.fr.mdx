@@ -16,6 +16,8 @@ Une fois que l'utilisateur a saisi une adresse e-mail, Multica envoie un code de
 
 Les e-mails peuvent être envoyés via Resend ou SMTP. Lorsque les deux sont configurés, `SMTP_HOST` est prioritaire.
 
+Les instructions d’e-mail et de journaux ci-dessous décrivent le mode par défaut, avec les deux variables du webhook vides. Si `VERIFICATION_WEBHOOK_URL` et `VERIFICATION_WEBHOOK_SECRET` sont définies, récupérez le code auprès de votre récepteur ; voir le [webhook HTTPS](/auth-setup#https-login-code-webhook).
+
 ### Utiliser Resend
 
 <Steps>
@@ -78,6 +80,21 @@ SMTP_EHLO_NAME=mail.example.com
 Le serveur démarre quand même, mais les codes de vérification et les liens d'invitation sont écrits dans le journal ; aucun e-mail n'est envoyé. Ce mode ne convient qu'au développement local. Les propriétaires et administrateurs peuvent aussi copier le [lien d’invitation](/members-roles) dans Paramètres → Membres.
 
 Le journal de démarrage indique si le mode actuel est `Resend API`, `SMTP relay` ou `DEV mode`.
+
+### Webhook HTTPS pour les codes de connexion [#https-login-code-webhook]
+
+Pour un déploiement auto-hébergé, définissez les deux variables ci-dessous pour envoyer les codes à votre propre récepteur HTTPS. L’URL doit être absolue, avoir un hôte et ne contenir ni identifiants ni fragment. Le secret doit être une chaîne ASCII imprimable non vide, sans espace. Le récepteur doit vérifier l’en-tête partagé `Authorization: Bearer <secret>`. Ne placez jamais le secret dans une URL, les journaux ou la configuration du frontend.
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+Le backend envoie une seule requête `POST` avec `Content-Type: application/json` et le contenu ci-dessous. Le code expire après 600 secondes. Toute réponse 2xx réussit ; les redirections ne sont pas suivies. Le délai total est de cinq secondes et la requête est annulée avec la demande de connexion initiale. Un échec renvoie une erreur, sans nouvelle tentative, repli vers l’e-mail ni code dans les journaux. Les invitations et autres e-mails conservent le chemin SMTP → Resend → journaux. Laissez les deux variables vides pour garder la connexion par e-mail. Une configuration partielle ou invalide empêche le démarrage. Redémarrez le backend après toute modification.
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
 
 ## Code de vérification local fixe
 

@@ -258,6 +258,8 @@ Para um exemplo completo de proxy reverso, veja o [início rápido self-hosted](
 </Accordion>
 <Accordion title="E-mails de código de verificação e convite não são entregues" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
+Se o webhook estiver ativo, verifique o certificado HTTPS, a autenticação Bearer e uma resposta 2xx em cinco segundos. Falhas não usam e-mail como fallback nem imprimem o código. As mensagens `EmailService:` abaixo continuam indicando a entrega de convites e outros e-mails; veja a [configuração do webhook](/auth-setup#https-login-code-webhook).
+
 Confira primeiro o log de inicialização do backend. Ele informa se o servidor está usando `SMTP relay`, `Resend API` ou `DEV mode`:
 
 ```bash

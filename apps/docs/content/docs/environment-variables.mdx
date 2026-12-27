@@ -93,6 +93,15 @@ Self-hosted deployments must set `FRONTEND_ORIGIN`. Without it, invitation links
 
 ## Email and sign-in
 
+### HTTPS login-code webhook
+
+| Variable | Default | Description |
+|---|---|---|
+| `VERIFICATION_WEBHOOK_URL` | empty | Absolute HTTPS receiver URL; login codes only |
+| `VERIFICATION_WEBHOOK_SECRET` | empty | Shared bearer secret; backend only |
+
+Set both or leave both empty. Invalid configuration prevents startup. Restart the backend to apply. See [Sign-in and signup](/auth-setup#https-login-code-webhook) for the payload, timeout, failure behavior, and unchanged invitation delivery.
+
 ### Resend
 
 | Variable | Default | Description |

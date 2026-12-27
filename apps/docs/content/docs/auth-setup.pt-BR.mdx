@@ -16,6 +16,8 @@ Depois que o usuário informa um endereço de e-mail, o Multica envia um código
 
 O e-mail pode ser enviado via Resend ou SMTP. Quando ambos estão configurados, `SMTP_HOST` tem prioridade.
 
+As instruções de e-mail e logs abaixo descrevem o modo padrão, com ambas as variáveis do webhook vazias. Se `VERIFICATION_WEBHOOK_URL` e `VERIFICATION_WEBHOOK_SECRET` estiverem definidas, obtenha o código no seu receptor; veja [webhook HTTPS](/auth-setup#https-login-code-webhook).
+
 ### Usando Resend
 
 <Steps>
@@ -78,6 +80,21 @@ SMTP_EHLO_NAME=mail.example.com
 O servidor ainda inicia, mas os códigos de verificação e links de convite são gravados no log; nenhum e-mail é enviado. Esse modo serve apenas para desenvolvimento local. Proprietários e administradores também podem copiar o [link de convite](/members-roles) em Configurações → Membros.
 
 O log de inicialização informa se o modo atual é `Resend API`, `SMTP relay` ou `DEV mode`.
+
+### Webhook HTTPS para códigos de login [#https-login-code-webhook]
+
+Em instalações auto-hospedadas, defina as duas variáveis abaixo para enviar códigos ao seu próprio receptor HTTPS. A URL deve ser absoluta, ter um host e não conter credenciais nem fragmento. O segredo deve ser uma string ASCII imprimível não vazia e sem espaços em branco. O receptor deve validar o cabeçalho compartilhado `Authorization: Bearer <secret>`. Nunca coloque o segredo em URLs, logs ou na configuração do frontend.
+
+```dotenv
+VERIFICATION_WEBHOOK_URL=https://hooks.example.com/multica/login
+VERIFICATION_WEBHOOK_SECRET=replace-with-a-private-shared-secret
+```
+
+O backend envia uma única requisição `POST` com `Content-Type: application/json` e o conteúdo abaixo. O código expira em 600 segundos. Qualquer resposta 2xx indica sucesso; redirecionamentos não são seguidos. O prazo total é de cinco segundos, e a requisição é cancelada junto com a solicitação original de login. Falhas retornam um erro, sem nova tentativa, fallback para e-mail ou código nos logs. Convites e outros e-mails mantêm o caminho SMTP → Resend → logs. Deixe ambas as variáveis vazias para manter o login por e-mail. Configuração parcial ou inválida impede a inicialização. Reinicie o backend após alterações.
+
+```json
+{"email":"person@example.com","code":"123456","purpose":"login","expires_in_seconds":600}
+```
 
 ## Código de verificação local fixo
 

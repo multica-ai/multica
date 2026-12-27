@@ -399,6 +399,14 @@ func main() {
 	// disabled case no collector or HTTP client is ever created.
 	telemetryConfig := selfhosttelemetry.ConfigFromDoNotTrack(os.Getenv("DO_NOT_TRACK"))
 	selfhosttelemetry.LogStartupStatus(slog.Default(), telemetryConfig)
+	loginCodeSender, err := service.NewVerificationWebhookSender(os.Getenv("VERIFICATION_WEBHOOK_URL"), os.Getenv("VERIFICATION_WEBHOOK_SECRET"), nil)
+	if err != nil {
+		slog.Error("refusing to start: " + err.Error())
+		os.Exit(1)
+	}
+	if loginCodeSender != nil {
+		slog.Info("login verification codes use the HTTPS webhook; invitation and other email delivery are unchanged")
+	}
 	// Warn about missing configuration
 	if err := jwtSecretBootError(os.Getenv("JWT_SECRET"), os.Getenv("APP_ENV")); err != nil {
 		slog.Error(
@@ -412,7 +420,11 @@ func main() {
 		slog.Warn("JWT_SECRET is not set — using insecure dev default (allowed only because APP_ENV is a dev/test environment).", "app_env", os.Getenv("APP_ENV"))
 	}
 	if os.Getenv("RESEND_API_KEY") == "" && strings.TrimSpace(os.Getenv("SMTP_HOST")) == "" {
-		slog.Warn("no email backend configured (RESEND_API_KEY and SMTP_HOST both empty) — verification codes will be printed to the log instead of emailed.")
+		if loginCodeSender == nil {
+			slog.Warn("no email backend configured (RESEND_API_KEY and SMTP_HOST both empty) — verification codes will be printed to the log instead of emailed.")
+		} else {
+			slog.Warn("no email backend configured — invitations and other email still require SMTP or Resend; login codes use the webhook")
+		}
 	}
 	if os.Getenv("MULTICA_DEV_VERIFICATION_CODE") != "" {
 		if !auth.IsDevEnv(os.Getenv("APP_ENV")) {
@@ -791,6 +803,7 @@ func main() {
 
 	r, h := NewRouterWithOptions(pool, hub, bus, analyticsClient, storeRedis, RouterOptions{
 		AgentSecrets:        agentSecrets,
+		LoginCodeSender:     loginCodeSender,
 		InboxReadMetrics:    inboxReadMetrics,
 		HTTPMetrics:         httpMetrics,
 		BusinessMetrics:     businessMetrics,

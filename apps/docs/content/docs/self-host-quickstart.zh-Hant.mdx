@@ -248,6 +248,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 預設沒有配置郵件服務。請求驗證碼後，可以從 backend 日誌中讀取：
 
+以下郵件與日誌說明適用於兩個 Webhook 變數皆為空的預設模式。若已設定 `VERIFICATION_WEBHOOK_URL` 和 `VERIFICATION_WEBHOOK_SECRET`，請從自己的接收端取得登入驗證碼，參見 [HTTPS 登入驗證碼 Webhook](/auth-setup#https-login-code-webhook)。
+
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "Verification code"
@@ -480,6 +482,8 @@ Helm 有自己的升級路徑：在 values 檔案裡把 `images.backend.tag` / `
 </Accordions>
 
 ## 常見問題
+
+以下郵件與日誌說明適用於兩個 Webhook 變數皆為空的預設模式。若已設定 `VERIFICATION_WEBHOOK_URL` 和 `VERIFICATION_WEBHOOK_SECRET`，請從自己的接收端取得登入驗證碼，參見 [HTTPS 登入驗證碼 Webhook](/auth-setup#https-login-code-webhook)。
 
 | 現象 | 先檢查什麼 |
 |---|---|

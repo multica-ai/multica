@@ -249,6 +249,8 @@ Abra `http://localhost:3000` localmente, ou o endereço `https://app.example.com
 
 Nenhum serviço de e-mail vem configurado por padrão. Depois de solicitar um código, leia-o nos logs do backend:
 
+As instruções de e-mail e logs abaixo descrevem o modo padrão, com ambas as variáveis do webhook vazias. Se `VERIFICATION_WEBHOOK_URL` e `VERIFICATION_WEBHOOK_SECRET` estiverem definidas, obtenha o código no seu receptor; veja [webhook HTTPS](/auth-setup#https-login-code-webhook).
+
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "Verification code"
@@ -481,6 +483,8 @@ O Helm tem seu próprio fluxo de atualização: defina `images.backend.tag` / `i
 </Accordions>
 
 ## Problemas comuns
+
+As instruções de e-mail e logs abaixo descrevem o modo padrão, com ambas as variáveis do webhook vazias. Se `VERIFICATION_WEBHOOK_URL` e `VERIFICATION_WEBHOOK_SECRET` estiverem definidas, obtenha o código no seu receptor; veja [webhook HTTPS](/auth-setup#https-login-code-webhook).
 
 | Sintoma | O que verificar primeiro |
 |---|---|

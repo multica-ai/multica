@@ -248,6 +248,8 @@ curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"
 
 デフォルトではメールサービスは設定されていません。コードをリクエストしたら、backend のログから読み取ります。
 
+以下のメールとログの手順は、両 Webhook 変数が空の標準モード向けです。`VERIFICATION_WEBHOOK_URL` と `VERIFICATION_WEBHOOK_SECRET` を設定した場合は独自の受信先からコードを取得します。[HTTPS ログインコード Webhook](/auth-setup#https-login-code-webhook)を参照してください。
+
 ```bash
 docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "Verification code"
@@ -480,6 +482,8 @@ Helm には独自のアップグレード経路があります。values ファ�
 </Accordions>
 
 ## よくある問題
+
+以下のメールとログの手順は、両 Webhook 変数が空の標準モード向けです。`VERIFICATION_WEBHOOK_URL` と `VERIFICATION_WEBHOOK_SECRET` を設定した場合は独自の受信先からコードを取得します。[HTTPS ログインコード Webhook](/auth-setup#https-login-code-webhook)を参照してください。
 
 | 症状 | まず確認すること |
 |---|---|

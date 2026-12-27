@@ -258,6 +258,8 @@ docker compose -f docker-compose.selfhost.yml up -d
 </Accordion>
 <Accordion title="驗證碼與邀請郵件未送達" id="verification-code-and-invitation-emails-not-delivered" value="verification-code-and-invitation-emails-not-delivered">
 
+啟用登入 Webhook 時，請檢查接收端的 HTTPS 憑證、Bearer 驗證，以及是否在 5 秒內回傳 2xx。失敗不會回退至郵件或列印驗證碼。下述 `EmailService:` 資訊仍用於邀請及其他郵件；參見 [Webhook 設定](/auth-setup#https-login-code-webhook)。
+
 先檢視 backend 啟動日誌。日誌會說明當前使用 `SMTP relay`、`Resend API` 還是 `DEV mode`：
 
 ```bash

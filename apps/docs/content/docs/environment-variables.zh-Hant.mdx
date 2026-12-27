@@ -93,6 +93,15 @@ MULTICA_PUBLIC_URL=https://api.multica.example.com
 
 ## 郵件與登入
 
+### HTTPS 登入驗證碼 Webhook
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `VERIFICATION_WEBHOOK_URL` | 空 | HTTPS 接收端絕對位址，僅用於登入驗證碼 |
+| `VERIFICATION_WEBHOOK_SECRET` | 空 | 共用 Bearer 金鑰，僅限後端 |
+
+兩個變數必須同時設定或同時留空。無效設定會阻止啟動，修改後需重新啟動後端。請求本文、逾時、失敗行為及保持不變的邀請傳送見[登入與註冊](/auth-setup#https-login-code-webhook)。
+
 ### Resend
 
 | 變數 | 預設值 | 說明 |
