@@ -127,6 +127,101 @@ func handoffMention(kind, name, id string) string {
 	return fmt.Sprintf("[@%s](mention://%s/%s)", name, kind, id)
 }
 
+func TestBlockedSquadMemberReport(t *testing.T) {
+	seedTestCatalog(t)
+	blockedSquad := func(t *testing.T, mode string) (squadHandoffFixture, string) {
+		t.Helper()
+		f := newSquadHandoffFixture(t, mode)
+		blocker := dbfx.Issue(t, "Unfinished prerequisite")
+		dbfx.Cleanup(t, `DELETE FROM issue_blocker WHERE issue_id=$1`, f.issueID)
+		updateIssueForTest(t, f.issueID, map[string]any{"blocked_by": []string{blocker}}).Want(http.StatusOK)
+		if n := f.queuedTasks(t, f.leaderID); n != 0 {
+			t.Fatalf("blocked assignment queued %d leader runs", n)
+		}
+		return f, blocker
+	}
+
+	for _, tc := range []struct {
+		name  string
+		reply bool
+	}{
+		{"top level", false},
+		{"reply to leader", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, blocker := blockedSquad(t, service.SquadHandoffModeLeader)
+			body := map[string]any{"content": "The build passed"}
+			if tc.reply {
+				body["parent_id"] = dbfx.Comment(t, f.issueID, "How did the build go?", testutil.Cols{
+					"author_type": "agent", "author_id": f.leaderID,
+				})
+			}
+			report := postAgentComment(t, f.issueID, f.memberA, f.memberATask, body)
+			if n := f.queuedTasks(t, f.leaderID); n != 1 {
+				t.Fatalf("member report queued %d leader runs while blocked, want 1", n)
+			}
+			code, task, _ := claimTaskForTest(t, f.leaderRuntime)
+			if code != http.StatusOK || task == nil || !task.IsLeaderTask || task.AgentID != f.leaderID ||
+				task.TriggerCommentID == nil || *task.TriggerCommentID != report.ID || task.TriggerCommentContent != report.Content {
+				t.Fatalf("leader did not receive report %s (claim status %d)", report.ID, code)
+			}
+			startRun(t, task.ID)
+			if w := completeTaskViaHandler(t, task.ID, ""); w.Code != http.StatusOK {
+				t.Fatalf("complete leader run: %d %s", w.Code, w.Body.String())
+			}
+
+			// The blocker releases the assignment independently of the report.
+			updateIssueForTest(t, blocker, map[string]any{"status": "done"}).Want(http.StatusOK)
+			runWakeupTick(t)
+			if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+				t.Fatal(err)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2
+				AND context->>'wakeup_system'='blockers_done'`, f.issueID, f.leaderID); n != 1 {
+				t.Fatalf("blocker release queued %d assignment runs, want 1", n)
+			}
+			if commentCoveredByAnyActiveTask(t, f.issueID, f.leaderID, report.ID) {
+				t.Fatal("blocker release replayed the delivered report")
+			}
+		})
+	}
+
+	t.Run("non-member", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeLeader)
+		dbfx.Exec(t, `DELETE FROM squad_member WHERE squad_id=$1 AND member_id=$2`, f.squadID, f.memberA)
+		f.postAsMemberA(t, "The build passed")
+		if f.queuedTasks(t, f.leaderID) != 0 {
+			t.Fatal("an outside worker bypassed the blocker")
+		}
+	})
+
+	t.Run("direct mode", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeDirect)
+		f.postAsMemberA(t, "The build passed")
+		if f.queuedTasks(t, f.leaderID) != 0 {
+			t.Fatal("a direct-mode fallback bypassed the blocker")
+		}
+	})
+
+	t.Run("refused mention", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeLeader)
+		f.postAsMemberA(t, handoffMention("agent", "Ghost", "00000000-0000-0000-0000")+" please review")
+		if f.queuedTasks(t, f.leaderID) != 0 {
+			t.Fatal("a refused mention fallback bypassed the blocker")
+		}
+	})
+
+	t.Run("plain completion output", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeLeader)
+		if w := completeTaskViaHandler(t, f.memberATask, "The build passed"); w.Code != http.StatusOK {
+			t.Fatalf("complete member run: %d %s", w.Code, w.Body.String())
+		}
+		if f.queuedTasks(t, f.leaderID) != 0 {
+			t.Fatal("automatic run output woke the leader")
+		}
+	})
+}
+
 func TestDirectSquadHandoffRouting(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")

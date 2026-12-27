@@ -56,6 +56,10 @@ const (
 	// OriginNamed: a person wrote this agent's name — an @mention, or a reply
 	// to something it said. Allowed in Triage.
 	OriginNamed
+	// OriginSquadMemberReply: a member reports to the assigned squad's
+	// leader. Blockers hold assignment work, but the report can run.
+	// Triage still has no assigned leader to receive it.
+	OriginSquadMemberReply
 )
 
 // ErrIssueHasBlockers refuses derived runs until all prerequisites end.
@@ -98,7 +102,7 @@ func guardIssueNotInTriage(ctx context.Context, q *db.Queries, issueID pgtype.UU
 	if admission.TriageState.Valid {
 		return ErrIssueInTriage
 	}
-	if admission.Blocked {
+	if admission.Blocked && origin != OriginSquadMemberReply {
 		return ErrIssueHasBlockers
 	}
 

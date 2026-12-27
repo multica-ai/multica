@@ -332,6 +332,10 @@ func TestEnqueueRefusesADerivedRunInTriage(t *testing.T) {
 			_, err := testHandler.TaskService.EnqueueTaskForSquadLeader(ctx, issue, leader, squad, pgtype.UUID{}, service.OriginDerived)
 			return err
 		},
+		"squad member reply": func() error {
+			_, err := testHandler.TaskService.EnqueueTaskForSquadLeader(ctx, issue, leader, squad, pgtype.UUID{}, service.OriginSquadMemberReply)
+			return err
+		},
 		"squad leader on assign": func() error {
 			_, err := testHandler.TaskService.EnqueueTaskForSquadLeaderByActor(ctx, issue, leader, squad, pgtype.UUID{})
 			return err

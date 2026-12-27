@@ -3309,6 +3309,15 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
 		origin = service.OriginDerived
+		// Outside workers and refused mentions also fall back to the assigned
+		// leader. Only a member reporting directly to its leader can bypass a blocker.
+		squad := trigger.Squad
+		if trigger.NonLeaderAgentReply && squad != nil && !squad.ArchivedAt.Valid &&
+			squad.HandoffMode == service.SquadHandoffModeLeader &&
+			!hasAgentOrSquadMention(util.ParseMentions(obligation.CommentContent)) &&
+			h.isSquadAgentMember(ctx, *squad, obligation.ActorID) {
+			origin = service.OriginSquadMemberReply
+		}
 	case commentTriggerSourceMentionSquadLeader, commentTriggerSourceMentionAgent, commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 	default:
 		return errors.New("unsupported comment trigger source")
