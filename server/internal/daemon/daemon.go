@@ -10363,6 +10363,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 					return nil, fmt.Errorf("local_directory worktree: wait for a consistent snapshot of %s: %w",
 						localAssignment.AbsPath, lockErr)
 				}
+				if release != nil {
+					// The release is idempotent, so the explicit release below still
+					// fits: deferring it guarantees a panic while preparing the
+					// environment cannot leave the path locked forever (GH #7427).
+					defer release()
+				}
 				if waitCounted {
 					// Start a fresh prepare budget and prepare-scoped lease
 					// extender now that the snapshot lock and execution capacity
