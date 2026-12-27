@@ -10,8 +10,8 @@ func googleOAuthTokens() []string {
 	return []string{
 		asm("ya29.", "a0AfH6SMBx0123456789abcdef_XYZ-1234"), // standard user OAuth token
 		asm("ya29.", "c.b0AXv0zT0123456789abcdef_9876"),     // service account / GCE dot-segmented token
-		asm("ya29.", "a0AfH6SMBx0123456789abcdef-"),          // ends with hyphen
-		asm("ya29.", "a0AfH6SMBx0123456789abcdef_"),          // ends with underscore
+		asm("ya29.", "a0AfH6SMBx0123456789abcdef-"),         // ends with hyphen
+		asm("ya29.", "a0AfH6SMBx0123456789abcdef_"),         // ends with underscore
 	}
 }
 
@@ -51,12 +51,12 @@ func TestRedactGoogleOAuthTokenBoundaries(t *testing.T) {
 	t.Parallel()
 	tok := asm("ya29.", "a0AfH6SMBx0123456789abcdef")
 	for _, input := range []string{
-		asm("ya29.", "0123456789abcdef123"),       // 19 chars (too short)
+		asm("ya29.", "0123456789abcdef123"),        // 19 chars (too short)
 		asm("ya29.", ".0123456789abcdef123456789"), // dot immediately after prefix
 		asm("YA29.", "a0AfH6SMBx0123456789abcdef"), // uppercase prefix
-		"X" + tok,                                  // glued to preceding word char
-		"_" + tok,                                  // glued to preceding underscore
-		"ya29.example",                             // short placeholder
+		"X" + tok,      // glued to preceding word char
+		"_" + tok,      // glued to preceding underscore
+		"ya29.example", // short placeholder
 	} {
 		if got := Text(input); got != input {
 			t.Errorf("non-token %q changed to %q", input, got)
@@ -189,5 +189,70 @@ func TestGitLabMarkdownEscapedTailFingerprintUnchanged(t *testing.T) {
 	}
 	if len(msEsc) != 1 || msEsc[0].Rule != RuleGitLabToken || msEsc[0].Value != body {
 		t.Fatalf("FindBoundedMarkdownEscaped = %+v, want Value %q (same as main)", msEsc, body)
+	}
+}
+
+// Early and late Markdown-escaped hyphens must redact in Text/Prose and
+// fingerprint as the unescaped token in Find / FindBoundedMarkdownEscaped.
+func TestRedactGoogleOAuthTokenMarkdownEscapedHyphen(t *testing.T) {
+	t.Parallel()
+	const marker = "[REDACTED_GOOGLE_OAUTH_TOKEN]"
+	early := asm("ya29.", "a") + `\-` + asm("", "AfH6SMBx0123456789abcdefXY")
+	late := asm("ya29.", "01234567890123456789") + `\-` + asm("", "XYZ1234")
+	earlyTok := strings.ReplaceAll(early, `\-`, "-")
+	lateTok := strings.ReplaceAll(late, `\-`, "-")
+	for _, tc := range []struct{ name, escaped, tok string }{
+		{"early", early, earlyTok},
+		{"late", late, lateTok},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, redact := range map[string]func(string) string{"Text": Text, "Prose": Prose} {
+				if got, want := redact("token "+tc.escaped+" leaked"), "token [REDACTED CREDENTIAL] leaked"; got != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
+			}
+			for _, find := range []struct {
+				name string
+				fn   func(string) []Match
+			}{
+				{"Find", Find},
+				{"FindBounded", func(s string) []Match { return FindBounded(s, 1<<20) }},
+				{"FindBoundedMarkdownEscaped", func(s string) []Match { return FindBoundedMarkdownEscaped(s, 1<<20) }},
+			} {
+				ms := find.fn("use " + tc.escaped)
+				if len(ms) != 1 || ms[0].Rule != RuleGoogleOAuthToken || ms[0].Value != tc.tok {
+					t.Fatalf("%s = %+v, want one match with Value %q", find.name, ms, tc.tok)
+				}
+				if got := Replace("use "+tc.escaped, ms); got != "use "+marker {
+					t.Errorf("%s Replace = %q", find.name, got)
+				}
+			}
+		})
+	}
+}
+
+// Connection strings whose password contains a Markdown-escaped token must still
+// have the entire password masked rather than leaving a trailing suffix visible.
+func TestRedactConnectionStringWithMarkdownEscapedToken(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{
+			"escaped underscore",
+			"redis://app:" + asm("ya29.", "01234567890123456789") + `\_` + "XYZ!tail@cache:6379",
+			"[REDACTED CONNECTION STRING]@cache:6379",
+		},
+		{
+			"escaped hyphen",
+			"redis://app:" + asm("ya29.", "01234567890123456789") + `\-` + "XYZ!tail@cache:6379",
+			"[REDACTED CONNECTION STRING]@cache:6379",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, redact := range map[string]func(string) string{"Text": Text, "Prose": Prose} {
+				if got := redact(tc.input); got != tc.want {
+					t.Errorf("%s(%q) = %q, want %q", name, tc.input, got, tc.want)
+				}
+			}
+		})
 	}
 }

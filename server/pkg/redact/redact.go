@@ -250,7 +250,7 @@ var patterns = []secretPattern{
 	// position, the kept JSON control escape and the placeholder without spaces
 	// follow the npm token rule above.
 	{
-		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>ya29\.(?:[0-9A-Za-z_-]|\\_)(?:[0-9A-Za-z._-]|\\_){18,}(?:[0-9A-Za-z_-]|\\_))`),
+		re:          regexp.MustCompile(`(?:\b|(\\[bfnrt]))(?P<secret>ya29\.(?:[0-9A-Za-z_-]|\\[_-])(?:[0-9A-Za-z._-]|\\[_-]){18,}(?:[0-9A-Za-z_-]|\\[_-]))`),
 		replacement: "${1}[REDACTED_GOOGLE_OAUTH_TOKEN]",
 		rule:        RuleGoogleOAuthToken,
 		placeholder: "[REDACTED_GOOGLE_OAUTH_TOKEN]",
@@ -314,7 +314,7 @@ func Find(s string) []Match {
 				// Accept \_ in the pattern so Markdown-escaped tokens match on
 				// the raw pass; fingerprint the unescaped form so FindBounded and
 				// FindBoundedMarkdownEscaped agree.
-				val = strings.ReplaceAll(val, `\_`, "_")
+				val = markdownEscapes.Replace(val)
 			}
 			if p.rule == RuleConnectionPassword && isRedactedPlaceholder(val) {
 				continue
@@ -746,6 +746,7 @@ func Comment(s string) string {
 }
 
 func redactText(s string, depth int, rules ruleSet) string {
+	s = maskConnectionPasswords(s)
 	s = redactEscapedRuns(s, depth, rules)
 	if rules == textRules {
 		s = labelledPassword.ReplaceAllString(s, "${1}${2}${3}[REDACTED]")
@@ -797,6 +798,15 @@ var (
 	markdownEscapes = strings.NewReplacer(`\_`, "_", `\-`, "-")
 	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+)?(?:[a-z0-9._~+/=-]|\\[_-])+`)
 )
+
+func maskConnectionPasswords(s string) string {
+	for _, p := range patterns {
+		if p.rule == RuleConnectionPassword {
+			s = p.re.ReplaceAllString(s, p.replacement)
+		}
+	}
+	return s
+}
 
 func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	if !strings.Contains(s, `\_`) && !strings.Contains(s, `\-`) {

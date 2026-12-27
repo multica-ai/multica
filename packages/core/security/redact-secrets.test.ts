@@ -468,11 +468,21 @@ describe("redactSecrets", () => {
       }
     });
 
-    it("masks early and late Markdown-escaped underscores", () => {
-      const early = "ya29.a" + String.raw`\_` + "AfH6SMBx0123456789abcdefXY";
-      const late = "ya29.a0AfH6SMBx0123456789abcdef" + String.raw`\_` + "XYZ-1";
-      for (const tok of [early, late]) {
+    it("masks early and late Markdown-escaped underscores and hyphens", () => {
+      const earlyUnderscore = "ya29.a" + String.raw`\_` + "AfH6SMBx0123456789abcdefXY";
+      const lateUnderscore = "ya29.a0AfH6SMBx0123456789abcdef" + String.raw`\_` + "XYZ-1";
+      const earlyHyphen = "ya29.a" + String.raw`\-` + "AfH6SMBx0123456789abcdefXY";
+      const lateHyphen = "ya29.01234567890123456789" + String.raw`\-` + "XYZ1234";
+      for (const tok of [earlyUnderscore, lateUnderscore, earlyHyphen, lateHyphen]) {
         expect(redactSecrets(`token ${tok} leaked`)).toBe("token [REDACTED_GOOGLE_OAUTH_TOKEN] leaked");
+      }
+    });
+
+    it("masks Markdown-escaped Bearer tokens", () => {
+      const escapedUnderscore = "ya29.01234567890123456789" + String.raw`\_` + "XYZ1234";
+      const escapedHyphen = "ya29.01234567890123456789" + String.raw`\-` + "XYZ1234";
+      for (const tok of [escapedUnderscore, escapedHyphen]) {
+        expect(redactSecrets(`Bearer ${tok}`)).toBe("Bearer [REDACTED]");
       }
     });
 
