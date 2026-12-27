@@ -533,6 +533,10 @@ SELECT
         WHEN sqlc.narg(workflow_handoff_revision)::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', sqlc.narg(workflow_handoff_revision)::bigint)
         ELSE '{}'::jsonb
+    END || CASE
+        WHEN sqlc.narg('squad_first_executor_squad_id')::uuid IS NOT NULL
+        THEN jsonb_build_object('squad_first_executor_squad_id', sqlc.narg('squad_first_executor_squad_id')::uuid::text)
+        ELSE '{}'::jsonb
     END, '{}'::jsonb),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
@@ -2532,6 +2536,42 @@ WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
     OR context->>'head_sha' = sqlc.narg('head_sha')::text
   );
 
+-- name: LockSquadAssignmentDispatch :exec
+-- Serialize initial assignment dispatches for one (issue, squad) pair so
+-- concurrent retries, omitted hints, and executor switches cannot enqueue two
+-- unstarted squad assignment runs on the same issue. Advisory lock order
+-- matches LockWorkflowSquadHandoff (acquired before any task-owner row locks).
+SELECT pg_advisory_xact_lock(hashtextextended(
+  sqlc.arg('issue_id')::uuid::text || ':squad_assignment:' || sqlc.arg('squad_id')::uuid::text,
+  0
+));
+
+-- name: HasUnstartedSquadAssignmentTask :one
+-- Reports whether a squad already holds an unstarted initial-assignment run
+-- (either leader or direct first-executor) on the issue for the current
+-- reviewed head. Comment handoffs, wakeups, delegated failure recoveries, and
+-- workflow stage handoffs stay outside this slot.
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE issue_id = @issue_id
+  AND (
+    squad_id = @squad_id
+    OR context->>'squad_first_executor_squad_id' = sqlc.arg('squad_id')::uuid::text
+  )
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND COALESCE(context->>'workflow_handoff_revision', '') = ''
+  AND COALESCE(trigger_evidence_kind, '') <> 'delegated_failure'
+  AND (
+    COALESCE(sqlc.narg('head_sha')::text, '') = ''
+    OR context->>'head_sha' = sqlc.narg('head_sha')::text
+  );
+
 -- name: HasPendingTaskForIssueAndAgentInThread :one
 -- Same pending/head rules as HasPendingTaskForIssueAndAgent, scoped to one
 -- root comment and all descendants. NULL selects assignment-level work.
@@ -2904,13 +2944,39 @@ WHERE id = @comment_id
 SELECT recovery.*
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
-JOIN issue source_issue ON source_issue.id = source.issue_id
+LEFT JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
+-- A direct first-executor task on a direct-handoff squad's own issue recovers
+-- to the squad leader on failed.issue_id even when created from a chat run,
+-- another issue, a human, or the same agent acting as Project Lead. Must match
+-- squadDirectFirstExecutorLeader.
+LEFT JOIN issue failed_issue
+  ON NOT failed.is_leader_task
+ AND failed.squad_id IS NULL
+ AND failed.issue_id IS NOT NULL
+ AND failed.trigger_comment_id IS NULL
+ AND failed.context->>'squad_first_executor_squad_id' IS NOT NULL
+ AND failed_issue.id = failed.issue_id
+ AND failed_issue.assignee_type = 'squad'
+ AND failed_issue.assignee_id::text = failed.context->>'squad_first_executor_squad_id'
+LEFT JOIN squad direct_first_exec_squad
+  ON failed_issue.id IS NOT NULL
+ AND direct_first_exec_squad.id = failed_issue.assignee_id
+ AND direct_first_exec_squad.workspace_id = failed_issue.workspace_id
+ AND direct_first_exec_squad.archived_at IS NULL
+ AND direct_first_exec_squad.handoff_mode = 'direct'
+ AND direct_first_exec_squad.leader_id <> failed.agent_id
+JOIN issue source_issue
+  ON source_issue.id = CASE
+      WHEN direct_first_exec_squad.id IS NOT NULL THEN failed_issue.id
+      ELSE source.issue_id
+  END
 -- A member turn on a direct-handoff squad's own issue recovers to the squad
 -- leader, not to the member that handed the work over. Must match
 -- squadDirectHandoffLeader, which picks the same target at dispatch.
 LEFT JOIN squad direct_squad
-  ON NOT source.is_leader_task
+  ON direct_first_exec_squad.id IS NULL
+ AND source.id IS NOT NULL
+ AND NOT source.is_leader_task
  AND failed.issue_id = source_issue.id
  AND source_issue.assignee_type = 'squad'
  AND direct_squad.id = source_issue.assignee_id
@@ -2926,7 +2992,7 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_type = 'agent'
        AND direct_member.member_id = source.agent_id
  )
-JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
+JOIN agent source_agent ON source_agent.id = COALESCE(direct_first_exec_squad.leader_id, direct_squad.leader_id, source.agent_id)
 LEFT JOIN issue_status source_status
   ON source_status.workspace_id = source_issue.workspace_id
  AND source_status.key = source_issue.status
@@ -2939,13 +3005,20 @@ WHERE recovery.author_type = 'system'
   AND recovery.issue_id = source_issue.id
   AND recovery.workspace_id = source_issue.workspace_id
   AND failed.status = 'failed'
-  AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
-  AND source.autopilot_run_id IS NULL
-  AND source.issue_id IS NOT NULL
-  AND source.agent_id <> failed.agent_id
+  AND (
+      direct_first_exec_squad.id IS NOT NULL
+      OR (
+          failed.delegated_from_task_id IS NOT NULL
+          AND source.id IS NOT NULL
+          AND source.autopilot_run_id IS NULL
+          AND source.issue_id IS NOT NULL
+          AND source.agent_id <> failed.agent_id
+      )
+  )
   AND source_agent.id <> failed.agent_id
+  AND source_agent.workspace_id = source_issue.workspace_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
   -- for open, non-parked work, and toggling parks_agent off must never
   -- retroactively sweep pre-existing signals that were created while parked.

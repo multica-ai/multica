@@ -42,20 +42,22 @@ var providerRefusalReasons = []string{
 // handing work back to a worker that cannot run it loops forever (GH #9310).
 // The first failure always wakes the coordinator, so it can pick someone else.
 func delegatedRecoveryStopReason(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) (delegatedRecoveryStop, error) {
-	earlier, err := q.GetWorkerFailuresInRecoveryChain(ctx, db.GetWorkerFailuresInRecoveryChainParams{
-		SourceTaskID:   target.source.ID,
-		RefusalReasons: providerRefusalReasons,
-		WorkerID:       target.failed.AgentID,
-		WorkerIssueID:  target.failed.IssueID,
-	})
-	if err != nil {
-		return "", fmt.Errorf("load worker failures in recovery chain: %w", err)
-	}
-	if earlier.Refused {
-		return delegatedRecoveryProviderRefused, nil
-	}
-	if earlier.Failures+1 >= delegatedFailureRecoveryMaxWorkerFailures {
-		return delegatedRecoveryRepeatedFailure, nil
+	if target.source.ID.Valid {
+		earlier, err := q.GetWorkerFailuresInRecoveryChain(ctx, db.GetWorkerFailuresInRecoveryChainParams{
+			SourceTaskID:   target.source.ID,
+			RefusalReasons: providerRefusalReasons,
+			WorkerID:       target.failed.AgentID,
+			WorkerIssueID:  target.failed.IssueID,
+		})
+		if err != nil {
+			return "", fmt.Errorf("load worker failures in recovery chain: %w", err)
+		}
+		if earlier.Refused {
+			return delegatedRecoveryProviderRefused, nil
+		}
+		if earlier.Failures+1 >= delegatedFailureRecoveryMaxWorkerFailures {
+			return delegatedRecoveryRepeatedFailure, nil
+		}
 	}
 	recoveryTasks, err := q.CountDelegatedFailureRecoveryTasks(ctx, target.failed.ID)
 	if err != nil {
@@ -92,7 +94,10 @@ func DelegatedFailureRecoveryPromptContent(failed, source db.AgentTaskQueue) str
 }
 
 func delegatedFailureRecoveryParentID(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) pgtype.UUID {
-	parentID := target.source.TriggerCommentID
+	var parentID pgtype.UUID
+	if target.source.IssueID.Valid && target.source.IssueID == target.issue.ID {
+		parentID = target.source.TriggerCommentID
+	}
 	// For same-issue delegation, keep the recovery signal inside the failed
 	// task's discussion thread so the coordinator resumes directly under the
 	// failed run instead of splitting off a new top-level thread.

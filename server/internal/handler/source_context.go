@@ -846,7 +846,7 @@ func (h *Handler) createManualCommentSubIssue(w http.ResponseWriter, r *http.Req
 	h.fillStatusCategory(r.Context(), workspaceID, projectaccess.Hidden{}, &response)
 	labelResponses := labelsToResponse(result.Labels)
 	response.Labels = &labelResponses
-	response.RunOutcome = h.createIssueRunOutcome(r, result.Issue, result.AssignedTaskID, input.SuppressRun, "member", uuidToString(userID), uuidToString(workspaceID))
+	response.RunOutcome = h.createIssueRunOutcome(r, result.Issue, result.AssignedTaskID, input.SuppressRun, pgtype.UUID{}, "member", uuidToString(userID), uuidToString(workspaceID))
 	slog.Info("sub-issue created from captured comment", append(sourceContextAuditAttrs(r, capture.ID, capture.Snapshot.SourceIssue.ID, capture.Snapshot.AnchorCommentID, userID, "manual", limits, "success"), "target_issue_id", uuidToString(result.Issue.ID))...)
 	if input.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), result.Issue, "member", uuidToString(userID), true)

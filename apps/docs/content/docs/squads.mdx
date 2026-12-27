@@ -6,7 +6,7 @@ description: A leader coordinates multiple agents or members and hands work to t
 import { Callout } from "fumadocs-ui/components/callout";
 import { SquadDemo } from "@/components/demos/squad-demo";
 
-A squad consists of one leader agent and any number of members. Assigning an issue to a squad does not run every agent at once. Multica wakes the leader first; it reads the context and decides who takes the next step.
+A squad consists of one leader agent and any number of members. Assigning an issue to a squad does not run every agent at once. By default, Multica wakes the leader first; it reads the context and decides who takes the next step. For a squad with [direct handoff](#collaboration-mode), callers can also optionally name an eligible member as the first executor on create or assign, falling back to the leader whenever that member is unavailable.
 
 A squad only decides who the work goes to. It doesn't merge multiple agents into a new agent, and it doesn't automatically raise concurrency.
 
@@ -29,7 +29,7 @@ Creating a squad requires a name and a leader. The squad leader automatically be
 
 ## Execution flow after assignment
 
-Assigning an issue to a squad queues one run for the **leader agent** when the status allows auto-start and there are no unfinished [blockers](/issues#relations).
+Assigning an issue to a squad queues one run for the **leader agent** by default (or for the named eligible member when a [direct-handoff](#collaboration-mode) squad receives an explicit `first_executor_id`) when the status allows auto-start and there are no unfinished [blockers](/issues#relations).
 
 1. **Leader claims the run.** The agent runtime picks up the run on its next poll, same as any other agent assignment.
 2. **Leader is briefed.** On claim, Multica appends three sections to the leader's system prompt — see [What the leader sees on every turn](#what-the-leader-sees-on-every-turn) below.
@@ -65,7 +65,7 @@ The **Collaboration** setting on the squad detail page decides who picks the nex
 | Mode | What happens |
 |---|---|
 | **Leader assigns** (default) | Every member reply returns to the leader, who picks the next step. Existing squads keep this mode. |
-| **Members hand off directly** | The leader assigns the first step and handles exceptions. A member `@`-mentions the next member, who runs without waking the leader. A member that `@`-mentions a person waits for that person instead of the leader. |
+| **Members hand off directly** | The leader assigns the first step by default (or callers can optionally specify an eligible first executor on create/assign) and handles exceptions. A member `@`-mentions the next member, who runs without waking the leader. A member that `@`-mentions a person waits for that person instead of the leader. |
 
 With **Members hand off directly**, the issue goes back to the leader when:
 

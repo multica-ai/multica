@@ -2857,10 +2857,10 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $28::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $29::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $28::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $29::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -2893,8 +2893,11 @@ SELECT
         WHEN $15::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', $15::bigint)
         ELSE '{}'::jsonb
+    END || CASE
+        WHEN $16::uuid IS NOT NULL
+        THEN jsonb_build_object('squad_first_executor_squad_id', $16::uuid::text)
+        ELSE '{}'::jsonb
     END, '{}'::jsonb),
-    $16,
     $17,
     $18,
     $19,
@@ -2904,10 +2907,11 @@ SELECT
     $23,
     $24,
     $25,
+    $26,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($26::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    COALESCE($27::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
     $3,
-    COALESCE($27::uuid, gen_random_uuid())
+    COALESCE($28::uuid, gen_random_uuid())
 FROM enqueue_agent
 WHERE $5::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -2921,34 +2925,35 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 `
 
 type CreateAgentTaskParams struct {
-	AgentID                 pgtype.UUID        `json:"agent_id"`
-	IssueID                 pgtype.UUID        `json:"issue_id"`
-	FireAt                  pgtype.Timestamptz `json:"fire_at"`
-	Priority                int32              `json:"priority"`
-	TriggerCommentID        pgtype.UUID        `json:"trigger_comment_id"`
-	CoalescedCommentIds     []pgtype.UUID      `json:"coalesced_comment_ids"`
-	TriggerSummary          pgtype.Text        `json:"trigger_summary"`
-	ForceFreshSession       pgtype.Bool        `json:"force_fresh_session"`
-	IsLeaderTask            pgtype.Bool        `json:"is_leader_task"`
-	HandoffNote             pgtype.Text        `json:"handoff_note"`
-	SquadID                 pgtype.UUID        `json:"squad_id"`
-	UsageSquadID            pgtype.UUID        `json:"usage_squad_id"`
-	HeadSha                 pgtype.Text        `json:"head_sha"`
-	FreshRerun              pgtype.Bool        `json:"fresh_rerun"`
-	WorkflowHandoffRevision pgtype.Int8        `json:"workflow_handoff_revision"`
-	OriginatorUserID        pgtype.UUID        `json:"originator_user_id"`
-	AccountableUserID       pgtype.UUID        `json:"accountable_user_id"`
-	RuntimeMcpOverlay       []byte             `json:"runtime_mcp_overlay"`
-	RuntimeConnectedApps    []byte             `json:"runtime_connected_apps"`
-	OriginatorSource        pgtype.Text        `json:"originator_source"`
-	DelegatedFromTaskID     pgtype.UUID        `json:"delegated_from_task_id"`
-	RuleVersionID           pgtype.UUID        `json:"rule_version_id"`
-	RerunOfTaskID           pgtype.UUID        `json:"rerun_of_task_id"`
-	TriggerEvidenceKind     pgtype.Text        `json:"trigger_evidence_kind"`
-	TriggerEvidenceRefID    pgtype.UUID        `json:"trigger_evidence_ref_id"`
-	WorkflowStep            pgtype.Text        `json:"workflow_step"`
-	ID                      pgtype.UUID        `json:"id"`
-	RuntimeID               pgtype.UUID        `json:"runtime_id"`
+	AgentID                   pgtype.UUID        `json:"agent_id"`
+	IssueID                   pgtype.UUID        `json:"issue_id"`
+	FireAt                    pgtype.Timestamptz `json:"fire_at"`
+	Priority                  int32              `json:"priority"`
+	TriggerCommentID          pgtype.UUID        `json:"trigger_comment_id"`
+	CoalescedCommentIds       []pgtype.UUID      `json:"coalesced_comment_ids"`
+	TriggerSummary            pgtype.Text        `json:"trigger_summary"`
+	ForceFreshSession         pgtype.Bool        `json:"force_fresh_session"`
+	IsLeaderTask              pgtype.Bool        `json:"is_leader_task"`
+	HandoffNote               pgtype.Text        `json:"handoff_note"`
+	SquadID                   pgtype.UUID        `json:"squad_id"`
+	UsageSquadID              pgtype.UUID        `json:"usage_squad_id"`
+	HeadSha                   pgtype.Text        `json:"head_sha"`
+	FreshRerun                pgtype.Bool        `json:"fresh_rerun"`
+	WorkflowHandoffRevision   pgtype.Int8        `json:"workflow_handoff_revision"`
+	SquadFirstExecutorSquadID pgtype.UUID        `json:"squad_first_executor_squad_id"`
+	OriginatorUserID          pgtype.UUID        `json:"originator_user_id"`
+	AccountableUserID         pgtype.UUID        `json:"accountable_user_id"`
+	RuntimeMcpOverlay         []byte             `json:"runtime_mcp_overlay"`
+	RuntimeConnectedApps      []byte             `json:"runtime_connected_apps"`
+	OriginatorSource          pgtype.Text        `json:"originator_source"`
+	DelegatedFromTaskID       pgtype.UUID        `json:"delegated_from_task_id"`
+	RuleVersionID             pgtype.UUID        `json:"rule_version_id"`
+	RerunOfTaskID             pgtype.UUID        `json:"rerun_of_task_id"`
+	TriggerEvidenceKind       pgtype.Text        `json:"trigger_evidence_kind"`
+	TriggerEvidenceRefID      pgtype.UUID        `json:"trigger_evidence_ref_id"`
+	WorkflowStep              pgtype.Text        `json:"workflow_step"`
+	ID                        pgtype.UUID        `json:"id"`
+	RuntimeID                 pgtype.UUID        `json:"runtime_id"`
 }
 
 // Fenced against workspace teardown: lock_task_owner_rows (migration 284)
@@ -2997,6 +3002,7 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.HeadSha,
 		arg.FreshRerun,
 		arg.WorkflowHandoffRevision,
+		arg.SquadFirstExecutorSquadID,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuntimeMcpOverlay,
@@ -6159,6 +6165,46 @@ func (q *Queries) HasTaskForIssue(ctx context.Context, issueID pgtype.UUID) (boo
 	return exists, err
 }
 
+const hasUnstartedSquadAssignmentTask = `-- name: HasUnstartedSquadAssignmentTask :one
+SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
+WHERE issue_id = $1
+  AND (
+    squad_id = $2
+    OR context->>'squad_first_executor_squad_id' = $2::uuid::text
+  )
+  AND (
+    status IN ('queued', 'dispatched', 'waiting_local_directory')
+    OR (status = 'deferred' AND context->>'channel_issue_media_pending' = 'true')
+  )
+  AND comment_thread_id IS NULL
+  AND trigger_comment_id IS NULL
+  AND cardinality(coalesced_comment_ids) = 0
+  AND context->>'wakeup_id' IS NULL
+  AND COALESCE(context->>'workflow_handoff_revision', '') = ''
+  AND COALESCE(trigger_evidence_kind, '') <> 'delegated_failure'
+  AND (
+    COALESCE($3::text, '') = ''
+    OR context->>'head_sha' = $3::text
+  )
+`
+
+type HasUnstartedSquadAssignmentTaskParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	SquadID pgtype.UUID `json:"squad_id"`
+	HeadSha pgtype.Text `json:"head_sha"`
+}
+
+// Reports whether a squad already holds an unstarted initial-assignment run
+// (either leader or direct first-executor) on the issue for the current
+// reviewed head. Comment handoffs, wakeups, delegated failure recoveries, and
+// workflow stage handoffs stay outside this slot.
+func (q *Queries) HasUnstartedSquadAssignmentTask(ctx context.Context, arg HasUnstartedSquadAssignmentTaskParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasUnstartedSquadAssignmentTask, arg.IssueID, arg.SquadID, arg.HeadSha)
+	var has_unstarted bool
+	err := row.Scan(&has_unstarted)
+	return has_unstarted, err
+}
+
 const hasUnstartedTaskForIssueAndAgent = `-- name: HasUnstartedTaskForIssueAndAgent :one
 SELECT count(*) > 0 AS has_unstarted FROM agent_task_queue
 WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
@@ -7603,10 +7649,32 @@ const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFail
 SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
-JOIN issue source_issue ON source_issue.id = source.issue_id
+LEFT JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
+LEFT JOIN issue failed_issue
+  ON NOT failed.is_leader_task
+ AND failed.squad_id IS NULL
+ AND failed.issue_id IS NOT NULL
+ AND failed.trigger_comment_id IS NULL
+ AND failed.context->>'squad_first_executor_squad_id' IS NOT NULL
+ AND failed_issue.id = failed.issue_id
+ AND failed_issue.assignee_type = 'squad'
+ AND failed_issue.assignee_id::text = failed.context->>'squad_first_executor_squad_id'
+LEFT JOIN squad direct_first_exec_squad
+  ON failed_issue.id IS NOT NULL
+ AND direct_first_exec_squad.id = failed_issue.assignee_id
+ AND direct_first_exec_squad.workspace_id = failed_issue.workspace_id
+ AND direct_first_exec_squad.archived_at IS NULL
+ AND direct_first_exec_squad.handoff_mode = 'direct'
+ AND direct_first_exec_squad.leader_id <> failed.agent_id
+JOIN issue source_issue
+  ON source_issue.id = CASE
+      WHEN direct_first_exec_squad.id IS NOT NULL THEN failed_issue.id
+      ELSE source.issue_id
+  END
 LEFT JOIN squad direct_squad
-  ON NOT source.is_leader_task
+  ON direct_first_exec_squad.id IS NULL
+ AND source.id IS NOT NULL
+ AND NOT source.is_leader_task
  AND failed.issue_id = source_issue.id
  AND source_issue.assignee_type = 'squad'
  AND direct_squad.id = source_issue.assignee_id
@@ -7622,7 +7690,7 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_type = 'agent'
        AND direct_member.member_id = source.agent_id
  )
-JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
+JOIN agent source_agent ON source_agent.id = COALESCE(direct_first_exec_squad.leader_id, direct_squad.leader_id, source.agent_id)
 LEFT JOIN issue_status source_status
   ON source_status.workspace_id = source_issue.workspace_id
  AND source_status.key = source_issue.status
@@ -7635,13 +7703,20 @@ WHERE recovery.author_type = 'system'
   AND recovery.issue_id = source_issue.id
   AND recovery.workspace_id = source_issue.workspace_id
   AND failed.status = 'failed'
-  AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
-  AND source.autopilot_run_id IS NULL
-  AND source.issue_id IS NOT NULL
-  AND source.agent_id <> failed.agent_id
+  AND (
+      direct_first_exec_squad.id IS NOT NULL
+      OR (
+          failed.delegated_from_task_id IS NOT NULL
+          AND source.id IS NOT NULL
+          AND source.autopilot_run_id IS NULL
+          AND source.issue_id IS NOT NULL
+          AND source.agent_id <> failed.agent_id
+      )
+  )
   AND source_agent.id <> failed.agent_id
+  AND source_agent.workspace_id = source_issue.workspace_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
   -- for open, non-parked work, and toggling parks_agent off must never
   -- retroactively sweep pre-existing signals that were created while parked.
@@ -7711,6 +7786,10 @@ LIMIT $1
 // of idx_comment_delegated_failure_unsettled matches the first four conditions,
 // narrowing the scan to unsettled signals. Reversible eligibility must still
 // be checked before LIMIT so paused signals cannot starve executable ones.
+// A direct first-executor task on a direct-handoff squad's own issue recovers
+// to the squad leader on failed.issue_id even when created from a chat run,
+// another issue, a human, or the same agent acting as Project Lead. Must match
+// squadDirectFirstExecutorLeader.
 // A member turn on a direct-handoff squad's own issue recovers to the squad
 // leader, not to the member that handed the work over. Must match
 // squadDirectHandoffLeader, which picks the same target at dispatch.
@@ -9000,6 +9079,27 @@ func (q *Queries) LockQueuedIssueTaskForReassign(ctx context.Context, arg LockQu
 		&i.FirstDispatchedAt,
 	)
 	return i, err
+}
+
+const lockSquadAssignmentDispatch = `-- name: LockSquadAssignmentDispatch :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+  $1::uuid::text || ':squad_assignment:' || $2::uuid::text,
+  0
+))
+`
+
+type LockSquadAssignmentDispatchParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	SquadID pgtype.UUID `json:"squad_id"`
+}
+
+// Serialize initial assignment dispatches for one (issue, squad) pair so
+// concurrent retries, omitted hints, and executor switches cannot enqueue two
+// unstarted squad assignment runs on the same issue. Advisory lock order
+// matches LockWorkflowSquadHandoff (acquired before any task-owner row locks).
+func (q *Queries) LockSquadAssignmentDispatch(ctx context.Context, arg LockSquadAssignmentDispatchParams) error {
+	_, err := q.db.Exec(ctx, lockSquadAssignmentDispatch, arg.IssueID, arg.SquadID)
+	return err
 }
 
 const lockTaskClaimGeneration = `-- name: LockTaskClaimGeneration :one

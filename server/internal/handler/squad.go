@@ -1399,11 +1399,13 @@ func commentMentionsAnyone(content string) bool {
 // dedup in one place.
 
 // enqueueSquadLeaderTask triggers the squad leader agent for an issue assigned
-// to a squad. Assign and backlog-promotion paths use this directly; comment
-// paths go through computeCommentAgentTriggers so preview and create share the
-// same trigger set.
-// It reports whether a leader task was enqueued and, if not, why.
+// to a squad. Non-workflow dispatches route through the shared
+// enqueueSquadInitialDispatch path; workflow stage handoffs keep their own
+// workflow admission path.
 func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, authorType, authorID, handoffNote string, workflowHandoff bool) (DispatchStatus, DispatchReasonCode) {
+	if !workflowHandoff {
+		return h.enqueueSquadInitialDispatch(ctx, issue, pgtype.UUID{}, pgtype.UUID{}, authorType, authorID, handoffNote)
+	}
 	squad, err := h.Queries.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{
 		ID:          issue.AssigneeID,
 		WorkspaceID: issue.WorkspaceID,
@@ -1432,37 +1434,49 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 		return DispatchBlocked, ReasonInvocationNotAllowed
 	}
 
-	if !workflowHandoff {
-		hasPending, err := h.Queries.HasPendingTaskForIssueAndAgent(ctx, db.HasPendingTaskForIssueAndAgentParams{
-			IssueID: issue.ID,
-			AgentID: squad.LeaderID,
-			// Key dedup on the reviewed head (TEN-356).
-			HeadSha: h.TaskService.ResolveIssueReviewSHAParam(ctx, issue.ID),
-		})
-		if err != nil {
-			slog.WarnContext(ctx, "issue write: squad leader pending lookup failed",
-				"issue_id", uuidToString(issue.ID),
-				"squad_id", uuidToString(squad.ID),
-				"leader_id", uuidToString(squad.LeaderID),
-				"error", err,
-			)
-			return DispatchBlocked, ReasonInternalError
-		}
-		if hasPending {
-			return DispatchCoalesced, ReasonCoalesced
-		}
-	}
-
 	// The member who performed the assign/promote is the accountable human for the
 	// leader run (MUL-4302 §4) — the same principal the gate above judged. An agent
 	// author is not a human, so only a member actor is threaded.
-	if workflowHandoff {
-		_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeader(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
-	} else {
-		_, err = h.TaskService.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
-	}
+	_, err = h.TaskService.EnqueueTaskForWorkflowSquadLeader(ctx, issue, squad.LeaderID, squad.ID, handoffNote, memberActorUserID(authorType, authorID))
 	if err != nil {
 		return issueEnqueueFailure(issue, squad.LeaderID, err)
+	}
+	return DispatchQueued, ReasonQueued
+}
+
+// enqueueSquadInitialDispatch executes a non-workflow initial squad assignment
+// run (leader or validated direct first-executor) through the single shared
+// IssueService.EnqueueSquadInitialDispatch decision and atomic dedup path.
+func (h *Handler) enqueueSquadInitialDispatch(ctx context.Context, issue db.Issue, expectedSquadID, firstExecutorID pgtype.UUID, authorType, authorID, handoffNote string) (DispatchStatus, DispatchReasonCode) {
+	leaderOriginator := ""
+	if authorType == "member" {
+		leaderOriginator = authorID
+	} else {
+		leaderOriginator = uuidToString(h.TaskService.OriginatorForIssueTask(ctx, issue, pgtype.UUID{}))
+	}
+	workspaceID := uuidToString(issue.WorkspaceID)
+	res, err := h.IssueService.EnqueueSquadInitialDispatch(ctx, service.SquadInitialDispatchInput{
+		Issue:           issue,
+		ExpectedSquadID: expectedSquadID,
+		FirstExecutorID: firstExecutorID,
+		HandoffNote:     handoffNote,
+		ActorType:       authorType,
+		ActorID:         authorID,
+		CanAccessAgent: func(agent db.Agent) bool {
+			return h.canInvokeAgent(ctx, agent, authorType, authorID, leaderOriginator, workspaceID)
+		},
+	})
+	if err != nil {
+		return issueEnqueueFailure(issue, res.AgentID, err)
+	}
+	if res.Coalesced {
+		return DispatchCoalesced, ReasonCoalesced
+	}
+	if res.DeclineReason != "" {
+		return DispatchBlocked, res.DeclineReason
+	}
+	if !res.Task.ID.Valid {
+		return DispatchBlocked, ReasonTargetUnavailable
 	}
 	return DispatchQueued, ReasonQueued
 }

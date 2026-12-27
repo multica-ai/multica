@@ -6,7 +6,7 @@ description: Um líder coordena vários agentes ou membros e encaminha o trabalh
 import { Callout } from "fumadocs-ui/components/callout";
 import { SquadDemo } from "@/components/demos/squad-demo";
 
-Um squad é formado por um agente líder e qualquer número de membros. Atribuir uma tarefa a um squad não dispara todos os agentes ao mesmo tempo. O Multica acorda o líder primeiro; ele lê o contexto e decide quem assume o próximo passo.
+Um squad é formado por um agente líder e qualquer número de membros. Atribuir uma tarefa a um squad não dispara todos os agentes ao mesmo tempo. Por padrão, o Multica acorda o líder primeiro; ele lê o contexto e decide quem assume o próximo passo. Em um squad com [passagem direta](#collaboration-mode), quem cria ou atribui a tarefa também pode indicar opcionalmente um membro elegível como primeiro executor, com retorno automático ao líder caso esse membro não esteja disponível.
 
 Um squad decide apenas para quem o trabalho vai. Ele não funde vários agentes em um novo agente e não aumenta automaticamente a concorrência.
 
@@ -29,7 +29,7 @@ Criar um squad exige um nome e um líder. O líder do squad se torna membro auto
 
 ## Fluxo de execução após a atribuição
 
-Ao atribuir uma tarefa a um squad, o Multica enfileira uma execução para o **agente líder** se o status permitir o início automático e não houver [bloqueios](/issues#relations) pendentes.
+Ao atribuir uma tarefa a um squad, o Multica enfileira por padrão uma execução para o **agente líder** (ou para o membro elegível indicado quando um squad com [passagem direta](#collaboration-mode) recebe um `first_executor_id` explícito) se o status permitir o início automático e não houver [bloqueios](/issues#relations) pendentes.
 
 1. **O líder assume a execução.** O runtime do agente coleta a execução na próxima verificação, assim como em qualquer outra atribuição direta a agente.
 2. **O líder recebe o briefing.** Ao assumir a execução, o Multica anexa três seções ao prompt de sistema do líder — veja [O que o líder vê a cada turno](#what-the-leader-sees-on-every-turn) abaixo.
@@ -65,7 +65,7 @@ A configuração **Colaboração** na página de detalhes do squad define quem e
 | Modo | O que acontece |
 |---|---|
 | **Líder atribui** (padrão) | Toda resposta de membro retorna ao líder, que escolhe o próximo passo. Squads existentes mantêm esse modo. |
-| **Membros passam diretamente** | O líder atribui o primeiro passo e trata exceções. Um membro menciona o próximo membro com `@`, que executa sem acordar o líder. Um membro que menciona uma pessoa aguarda essa pessoa em vez de acionar o líder. |
+| **Membros passam diretamente** | O líder atribui o primeiro passo por padrão (ou quem cria/atribui pode indicar opcionalmente um primeiro executor elegível) e trata exceções. Um membro menciona o próximo membro com `@`, que executa sem acordar o líder. Um membro que menciona uma pessoa aguarda essa pessoa em vez de acionar o líder. |
 
 Em **Membros passam diretamente**, a tarefa volta para o líder quando:
 

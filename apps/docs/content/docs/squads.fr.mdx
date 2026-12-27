@@ -6,7 +6,7 @@ description: Un chef coordonne plusieurs agents ou membres et confie le travail 
 import { Callout } from "fumadocs-ui/components/callout";
 import { SquadDemo } from "@/components/demos/squad-demo";
 
-Un squad se compose d'un agent chef et d'un nombre quelconque de membres. Assigner une tâche à un squad ne lance pas tous les agents à la fois. Multica réveille d'abord le chef ; celui-ci lit le contexte et décide qui se charge de l'étape suivante.
+Un squad se compose d'un agent chef et d'un nombre quelconque de membres. Assigner une tâche à un squad ne lance pas tous les agents à la fois. Par défaut, Multica réveille d'abord le chef ; celui-ci lit le contexte et décide qui se charge de l'étape suivante. Pour un squad en mode [passation directe](#mode-de-collaboration), l'appelant peut aussi désigner en option un membre éligible comme premier exécutant à la création ou à l'assignation, avec repli automatique vers le chef s'il n'est pas disponible.
 
 Un squad décide seulement à qui revient le travail. Il ne fusionne pas plusieurs agents en un nouvel agent et n'augmente pas automatiquement le parallélisme.
 
@@ -29,7 +29,7 @@ Pour créer un squad, il faut un nom et un chef. Le chef du squad en devient aut
 
 ## Déroulement de l'exécution après l'assignation
 
-Lorsque vous assignez une tâche à un squad, Multica met en file une seule exécution pour l’**agent chef** si le statut autorise le démarrage automatique et qu’il ne reste aucun [bloqueur](/issues#relations).
+Lorsque vous assignez une tâche à un squad, Multica met en file par défaut une seule exécution pour l’**agent chef** (ou pour le membre éligible désigné lorsqu’un squad en [passation directe](#mode-de-collaboration) reçoit un `first_executor_id` explicite) si le statut autorise le démarrage automatique et qu’il ne reste aucun [bloqueur](/issues#relations).
 
 1. **Le chef récupère l'exécution.** Le runtime de l'agent prend en charge l'exécution lors de sa prochaine interrogation, comme pour toute autre assignation d'agent.
 2. **Le chef reçoit ses consignes.** Au moment de la récupération, Multica ajoute trois sections au prompt système du chef — voir [Ce que le chef voit à chaque tour](#ce-que-le-chef-voit-à-chaque-tour) ci-dessous.
@@ -65,7 +65,7 @@ Le réglage **Collaboration** de la page de détail du squad décide qui choisit
 | Mode | Effet |
 |---|---|
 | **Le chef attribue** (par défaut) | Chaque réponse d'un membre revient au chef, qui choisit l'étape suivante. Les squads existants conservent ce mode. |
-| **Les membres se passent la main** | Le chef attribue la première étape et gère les exceptions. Un membre mentionne le membre suivant avec `@`, qui s'exécute sans réveiller le chef. Un membre qui mentionne une personne attend sa réponse plutôt que le chef. |
+| **Les membres se passent la main** | Le chef attribue la première étape par défaut (ou l'appelant peut désigner en option un premier exécutant éligible à la création/assignation) et gère les exceptions. Un membre mentionne le membre suivant avec `@`, qui s'exécute sans réveiller le chef. Un membre qui mentionne une personne attend sa réponse plutôt que le chef. |
 
 Avec **Les membres se passent la main**, la tâche revient au chef lorsque :
 
