@@ -198,6 +198,34 @@ multica daemon status
 3. Go to **Team → Agents** and create a new agent
 4. Create an issue and assign it to your agent — it will pick up the task automatically
 
+### Review an agent’s changes before opening a pull request
+
+If only reviewers push to your repository, ask the agent to commit without pushing and report the starting commit, checkout path and test command on the issue. For a managed repository, use the path printed by `multica repo checkout`, not the parent task directory.
+
+Once the run stops, set `base` to that starting commit. In the agent's checkout, check that the commits and files belong to this issue:
+
+```bash
+git status --short
+git log --oneline --stat "$base"..HEAD
+git diff "$base" HEAD
+```
+
+Stop if the checkout is dirty or the range includes unrelated changes or merge commits. The export omits uncommitted files and skips merges. Run the project's checks here first. Set `patch` to a new absolute file path outside both checkouts, then export the reviewed commits:
+
+```bash
+git format-patch --binary --stdout "$base"..HEAD > "$patch"
+```
+
+In a clean clone of the target repository, point `patch` at the exported file. Replace `main` and `review/issue-123` with your target and a new review branch:
+
+```bash
+git fetch origin &&
+  git switch --no-track -c review/issue-123 origin/main &&
+  git am --no-3way "$patch"
+```
+
+If a patch conflicts, run `git am --abort` and ask for an update against the current target. After a successful replay, inspect `git diff origin/main...HEAD` and rerun the same checks. If they pass, push only the review branch and open a pull request. Link it and both sets of test results on the issue. After approval and merge, record the merge commit there and retire the review branch.
+
 ---
 
 ## Kubernetes Deployment (Alternative)
