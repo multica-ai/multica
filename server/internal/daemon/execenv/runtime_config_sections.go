@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
@@ -847,7 +848,7 @@ func writeProjectContext(b *strings.Builder, ctx TaskContextForEnv) {
 	}
 	if desc := strings.TrimSpace(ctx.ProjectDescription); desc != "" {
 		b.WriteString("Project description — durable context the project owner set for work in this project:\n\n")
-		b.WriteString(desc)
+		b.WriteString(boundProjectDescription(desc, ctx.ProjectID))
 		b.WriteString("\n\n")
 	}
 	if len(ctx.ProjectResources) > 0 {
@@ -861,6 +862,45 @@ func writeProjectContext(b *strings.Builder, ctx TaskContextForEnv) {
 	} else {
 		b.WriteString("This project has no resources attached yet.\n\n")
 	}
+}
+
+// A project description may be up to 6 MiB, and the runtime brief is written
+// for every session, so embedding it whole made every run pay for it up front
+// (GH #6144). Keep a head and tail preview in the brief and point at the CLI
+// to read the full description when the project is actually relevant.
+const (
+	projectDescriptionBriefBudget = 16 << 10
+	projectDescriptionBriefHead   = 8 << 10
+	projectDescriptionBriefTail   = 8 << 10
+)
+
+func boundProjectDescription(desc, projectID string) string {
+	if len(desc) <= projectDescriptionBriefBudget {
+		return desc
+	}
+	head := projectDescriptionHead(desc, projectDescriptionBriefHead)
+	start := len(desc) - projectDescriptionBriefTail
+	for start < len(desc) && !utf8.RuneStart(desc[start]) {
+		start++
+	}
+	tail := desc[start:]
+	if len(head)+len(tail) >= len(desc) {
+		return desc
+	}
+	omitted := len(desc) - len(head) - len(tail)
+	note := fmt.Sprintf("[%d bytes omitted; read the full project description with `multica project get %s --output json`]", omitted, projectID)
+	return head + "\n\n" + note + "\n\n" + tail
+}
+
+// projectDescriptionHead returns at most n leading bytes on a rune boundary.
+func projectDescriptionHead(s string, n int) string {
+	if n >= len(s) {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // writeInstructionPrecedence emits the "Agent Identity wins over the issue
