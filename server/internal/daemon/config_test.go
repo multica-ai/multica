@@ -1017,8 +1017,11 @@ func TestLoadConfig_OpenCodeIdleWatchdog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig with default: %v", err)
 	}
-	if cfg.OpenCodeIdleWatchdog != DefaultOpenCodeIdleWatchdog {
-		t.Fatalf("OpenCodeIdleWatchdog = %s, want default %s", cfg.OpenCodeIdleWatchdog, DefaultOpenCodeIdleWatchdog)
+	if cfg.OpenCodeIdleWatchdog != 0 {
+		t.Fatalf("OpenCodeIdleWatchdog = %s, want zero so the generic idle watchdog remains effective", cfg.OpenCodeIdleWatchdog)
+	}
+	if cfg.CodeArtsIdleWatchdog != 10*time.Minute {
+		t.Fatalf("CodeArtsIdleWatchdog = %s, want its historical 10m default", cfg.CodeArtsIdleWatchdog)
 	}
 
 	t.Setenv("MULTICA_OPENCODE_IDLE_WATCHDOG", "7m")
@@ -1031,6 +1034,9 @@ func TestLoadConfig_OpenCodeIdleWatchdog(t *testing.T) {
 	}
 	if cfg.OpenCodeIdleWatchdog != 7*time.Minute {
 		t.Fatalf("OpenCodeIdleWatchdog = %s, want 7m from env", cfg.OpenCodeIdleWatchdog)
+	}
+	if cfg.CodeArtsIdleWatchdog != 7*time.Minute {
+		t.Fatalf("CodeArtsIdleWatchdog = %s, want 7m from env", cfg.CodeArtsIdleWatchdog)
 	}
 
 	// Zero disables the OpenCode-specific override while leaving the generic
@@ -1045,6 +1051,34 @@ func TestLoadConfig_OpenCodeIdleWatchdog(t *testing.T) {
 	}
 	if cfg.OpenCodeIdleWatchdog != 0 {
 		t.Fatalf("OpenCodeIdleWatchdog = %s, want zero from env", cfg.OpenCodeIdleWatchdog)
+	}
+	if cfg.CodeArtsIdleWatchdog != 0 {
+		t.Fatalf("CodeArtsIdleWatchdog = %s, want zero from env", cfg.CodeArtsIdleWatchdog)
+	}
+}
+
+func TestIdleWatchdogTimeoutForProvider(t *testing.T) {
+	cfg := Config{
+		OpenCodeIdleWatchdog: 0,
+		CodeArtsIdleWatchdog: 10 * time.Minute,
+	}
+	if got := idleWatchdogTimeoutForProvider(cfg, "opencode"); got != 0 {
+		t.Fatalf("OpenCode idle override = %s, want generic fallback", got)
+	}
+	if got := idleWatchdogTimeoutForProvider(cfg, "codearts"); got != 10*time.Minute {
+		t.Fatalf("CodeArts idle override = %s, want 10m", got)
+	}
+	if got := idleWatchdogTimeoutForProvider(cfg, "codex"); got != 0 {
+		t.Fatalf("Codex idle override = %s, want generic fallback", got)
+	}
+
+	cfg.OpenCodeIdleWatchdog = 7 * time.Minute
+	cfg.CodeArtsIdleWatchdog = 7 * time.Minute
+	if got := idleWatchdogTimeoutForProvider(cfg, "opencode"); got != 7*time.Minute {
+		t.Fatalf("OpenCode idle override = %s, want shared 7m override", got)
+	}
+	if got := idleWatchdogTimeoutForProvider(cfg, "codearts"); got != 7*time.Minute {
+		t.Fatalf("CodeArts idle override = %s, want shared 7m override", got)
 	}
 }
 

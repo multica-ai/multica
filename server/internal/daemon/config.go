@@ -39,12 +39,15 @@ const (
 	DefaultCodexInitializeHandshakeTimeout = 2 * time.Minute
 	DefaultCodexTurnInterruptTimeout       = 2 * time.Second
 	DefaultCodexThreadHandshakeTimeout     = 60 * time.Second
-	// DefaultOpenCodeIdleWatchdog shortens the no-message budget for OpenCode
-	// runs while they are not executing a tool. OpenCode streams text and tool
-	// events incrementally, so a completely silent interval here covers both a
-	// missing first model token and a stalled response stream. The generic
+	// DefaultOpenCodeIdleWatchdog leaves OpenCode on the generic no-message
+	// budget. Reasoning models can legitimately exceed a shorter provider-
+	// specific window between ACP updates, including after a completed tool
+	// call. Operators can still opt into a shorter window; the generic
 	// AgentIdleWatchdog remains the global enable/disable switch.
-	DefaultOpenCodeIdleWatchdog = 10 * time.Minute
+	DefaultOpenCodeIdleWatchdog = 0
+	// CodeArts retains its historical shorter default independently of the
+	// OpenCode fallback above. Both honor the same optional environment override.
+	DefaultCodeArtsIdleWatchdog = 10 * time.Minute
 	// DefaultAgentIdleWatchdog is the per-task safety net that force-stops a
 	// run when the backend has emitted no message for this long AND its
 	// message queue is empty. Backends like Claude Code can hang indefinitely
@@ -154,6 +157,7 @@ type Config struct {
 	CodexTurnInterruptTimeout   time.Duration
 	CodexThreadHandshakeTimeout time.Duration
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
+	CodeArtsIdleWatchdog        time.Duration // CodeArts-specific no-message window with the same override and fallback semantics as OpenCode
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
 	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
 	ClaudeArgs                  []string
@@ -176,6 +180,17 @@ type Config struct {
 	// (account_pool_fork.go), from the local CLI config. nil means every
 	// provider runs under its default login only.
 	AccountPools *cli.AccountPoolsConfig
+}
+
+func idleWatchdogTimeoutForProvider(cfg Config, provider string) time.Duration {
+	switch provider {
+	case "opencode":
+		return cfg.OpenCodeIdleWatchdog
+	case "codearts":
+		return cfg.CodeArtsIdleWatchdog
+	default:
+		return 0
+	}
 }
 
 // Overrides allows CLI flags to override environment variables and defaults.
@@ -384,6 +399,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// cannot extend the global bound, and the global zero still disables the
 	// whole mechanism.
 	openCodeIdleWatchdog, err := durationFromEnv("MULTICA_OPENCODE_IDLE_WATCHDOG", DefaultOpenCodeIdleWatchdog)
+	if err != nil {
+		return Config{}, err
+	}
+	codeArtsIdleWatchdog, err := durationFromEnv("MULTICA_OPENCODE_IDLE_WATCHDOG", DefaultCodeArtsIdleWatchdog)
 	if err != nil {
 		return Config{}, err
 	}
@@ -722,6 +741,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
+		CodeArtsIdleWatchdog:            codeArtsIdleWatchdog,
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
 		ClaudeArgs:                      claudeArgs,
