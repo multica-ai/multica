@@ -215,6 +215,9 @@ func renderChatRead(cmd *cobra.Command, resp map[string]any, overview bool) erro
 		}
 	}
 	cli.PrintTable(os.Stdout, headers, rows)
+	if cursor := strVal(resp, "next_cursor"); cursor != "" {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Use --before %q to request older messages.\n", cursor)
+	}
 	return nil
 }
 
