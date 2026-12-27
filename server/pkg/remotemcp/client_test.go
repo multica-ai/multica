@@ -359,3 +359,205 @@ func TestPublicEndpointLiteralsAtValidationAndDial(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoverFollowsToolsListPagination(t *testing.T) {
+	var listIDs []int
+	var cursors []string
+	var sessionHeaders []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int            `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", "sess-page")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{"protocolVersion": "2025-03-26"},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			listIDs = append(listIDs, req.ID)
+			sessionHeaders = append(sessionHeaders, r.Header.Get("Mcp-Session-Id"))
+			cursor, _ := req.Params["cursor"].(string)
+			cursors = append(cursors, cursor)
+			var resp map[string]any
+			switch cursor {
+			case "":
+				resp = map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"tools":      []map[string]any{{"name": "zeta", "inputSchema": map[string]any{"type": "object"}}},
+						"nextCursor": "p2",
+					},
+				}
+			case "p2":
+				resp = map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"tools":      []map[string]any{{"name": "alpha", "inputSchema": map[string]any{"type": "object"}}},
+						"nextCursor": "p3",
+					},
+				}
+			case "p3":
+				resp = map[string]any{
+					"jsonrpc": "2.0", "id": req.ID,
+					"result": map[string]any{
+						"tools": []map[string]any{{"name": "mid", "inputSchema": map[string]any{"type": "object"}}},
+					},
+				}
+			default:
+				http.Error(w, "unexpected cursor", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv(DevOriginsEnv, server.URL)
+
+	tools, digest, err := Discover(context.Background(), server.URL, []string{"127.0.0.1"}, nil, nil)
+	if err != nil {
+		t.Fatalf("Discover failed: %v", err)
+	}
+	if len(tools) != 3 || tools[0].Name != "alpha" || tools[1].Name != "mid" || tools[2].Name != "zeta" {
+		t.Fatalf("tools = %+v, want [alpha mid zeta]", tools)
+	}
+	wantDigest, err := ToolSetDigest(tools)
+	if err != nil || digest != wantDigest {
+		t.Fatalf("digest = %q, want %q (err=%v)", digest, wantDigest, err)
+	}
+	if len(cursors) != 3 || cursors[0] != "" || cursors[1] != "p2" || cursors[2] != "p3" {
+		t.Fatalf("cursors = %q, want [\"\" p2 p3]", cursors)
+	}
+	if len(listIDs) != 3 || listIDs[0] != 2 || listIDs[1] != 3 || listIDs[2] != 4 {
+		t.Fatalf("listIDs = %v, want [2 3 4]", listIDs)
+	}
+	for i, sid := range sessionHeaders {
+		if sid != "sess-page" {
+			t.Fatalf("page %d Mcp-Session-Id = %q, want sess-page", i, sid)
+		}
+	}
+}
+
+func TestDiscoverRejectsDuplicateToolAcrossPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int            `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{"protocolVersion": "2025-03-26"},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			result := map[string]any{
+				"tools": []map[string]any{{"name": "search", "inputSchema": map[string]any{"type": "object"}}},
+			}
+			if req.Params["cursor"] != "p2" {
+				result["nextCursor"] = "p2"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		}
+	}))
+	defer server.Close()
+	t.Setenv(DevOriginsEnv, server.URL)
+
+	_, _, err := Discover(context.Background(), server.URL, []string{"127.0.0.1"}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("err = %v, want duplicate tool name error", err)
+	}
+}
+
+func TestDiscoverRejectsRepeatedCursor(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int    `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{"protocolVersion": "2025-03-26"},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			calls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"tools":      []map[string]any{{"name": "t" + strings.Repeat("x", calls), "inputSchema": map[string]any{"type": "object"}}},
+					"nextCursor": "stuck",
+				},
+			})
+		}
+	}))
+	defer server.Close()
+	t.Setenv(DevOriginsEnv, server.URL)
+
+	_, _, err := Discover(context.Background(), server.URL, []string{"127.0.0.1"}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "repeated cursor") {
+		t.Fatalf("err = %v, want repeated cursor error", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}
+
+func TestDiscoverRejectsUnboundedPagination(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int    `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{"protocolVersion": "2025-03-26"},
+			})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			calls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"result": map[string]any{
+					"tools":      []map[string]any{{"name": "t" + strings.Repeat("a", calls), "inputSchema": map[string]any{"type": "object"}}},
+					"nextCursor": "p" + strings.Repeat("b", calls),
+				},
+			})
+		}
+	}))
+	defer server.Close()
+	t.Setenv(DevOriginsEnv, server.URL)
+
+	_, _, err := Discover(context.Background(), server.URL, []string{"127.0.0.1"}, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "did not finish paging") {
+		t.Fatalf("err = %v, want paging limit error", err)
+	}
+	if calls != maxToolPages {
+		t.Fatalf("calls = %d, want %d", calls, maxToolPages)
+	}
+}

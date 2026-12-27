@@ -211,21 +211,47 @@ func Discover(ctx context.Context, rawEndpoint string, allowedHosts, protocolVer
 	}); err != nil {
 		return nil, "", fmt.Errorf("confirm remote MCP initialization: %w", err)
 	}
-	toolsResponse, _, err := call(ctx, client, endpoint, headers, sessionID, map[string]any{
-		"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{},
-	})
-	if err != nil {
-		return nil, "", fmt.Errorf("list remote MCP tools: %w", err)
+	var discovered []discoveredTool
+	cursor := ""
+	seenCursors := map[string]bool{}
+	nextID := 2
+	paged := false
+	for page := 0; page < maxToolPages; page++ {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		toolsResponse, _, err := call(ctx, client, endpoint, headers, sessionID, map[string]any{
+			"jsonrpc": "2.0", "id": nextID, "method": "tools/list", "params": params,
+		})
+		nextID++
+		if err != nil {
+			return nil, "", fmt.Errorf("list remote MCP tools: %w", err)
+		}
+		var result struct {
+			Tools      []discoveredTool `json:"tools"`
+			NextCursor string           `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(toolsResponse.Result, &result); err != nil {
+			return nil, "", fmt.Errorf("decode tools/list result: %w", err)
+		}
+		discovered = append(discovered, result.Tools...)
+		if result.NextCursor == "" {
+			paged = true
+			break
+		}
+		if seenCursors[result.NextCursor] {
+			return nil, "", errors.New("remote MCP tools/list returned a repeated cursor")
+		}
+		seenCursors[result.NextCursor] = true
+		cursor = result.NextCursor
 	}
-	var result struct {
-		Tools []discoveredTool `json:"tools"`
+	if !paged {
+		return nil, "", errors.New("remote MCP tools/list did not finish paging")
 	}
-	if err := json.Unmarshal(toolsResponse.Result, &result); err != nil {
-		return nil, "", fmt.Errorf("decode tools/list result: %w", err)
-	}
-	tools := make([]Tool, 0, len(result.Tools))
+	tools := make([]Tool, 0, len(discovered))
 	seen := map[string]bool{}
-	for _, tool := range result.Tools {
+	for _, tool := range discovered {
 		if strings.TrimSpace(tool.Name) == "" || seen[tool.Name] {
 			return nil, "", errors.New("remote MCP returned an invalid or duplicate tool name")
 		}
