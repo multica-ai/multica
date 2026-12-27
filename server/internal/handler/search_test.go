@@ -35,7 +35,7 @@ func TestBuildSearchQuery_SingleTerm(t *testing.T) {
 	if strings.Contains(query, "lowered_issue_title.lowered = LOWER(") {
 		t.Error("exact title rank should not wrap pattern in LOWER (already lowercased in Go)")
 	}
-	if !strings.Contains(query, "lowered_issue_title.lowered = $1") {
+	if !strings.Contains(query, "lowered_issue_title.lowered = (SELECT unaccent('unaccent'::regdictionary, $1))") {
 		t.Error("exact title rank should compare the lowered title to $1 directly")
 	}
 
@@ -123,7 +123,7 @@ func TestBuildSearchQuery_LowersCommentContentOnce(t *testing.T) {
 	if !strings.Contains(query, "CROSS JOIN LATERAL (") {
 		t.Fatalf("query does not use a lateral join for comment lowercasing:\n%s", query)
 	}
-	if !strings.Contains(query, "SELECT LOWER(c.content) AS lowered") {
+	if !strings.Contains(query, "SELECT unaccent('unaccent'::regdictionary, LOWER(c.content)) AS lowered") {
 		t.Fatalf("query does not project pre-lowered comment content:\n%s", query)
 	}
 	if !strings.Contains(query, "OFFSET 0") {
@@ -147,16 +147,16 @@ func TestBuildSearchQuery_LowersIssueTextOnceAndSkipsDescriptionForTitleMatches(
 	if count := strings.Count(query, "LOWER(COALESCE(i.description, ''))"); count != 1 {
 		t.Fatalf("query lowers issue description %d times, want exactly once:\n%s", count, query)
 	}
-	if !strings.Contains(normalizedQuery, "CROSS JOIN LATERAL ( SELECT LOWER(i.title) AS lowered OFFSET 0 ) lowered_issue_title") {
+	if !strings.Contains(normalizedQuery, "CROSS JOIN LATERAL ( SELECT unaccent('unaccent'::regdictionary, LOWER(i.title)) AS lowered OFFSET 0 ) lowered_issue_title") {
 		t.Fatalf("query does not retain the title planner fence:\n%s", query)
 	}
-	if !strings.Contains(normalizedQuery, "LEFT JOIN LATERAL ( SELECT LOWER(COALESCE(i.description, '')) AS lowered WHERE NOT (lowered_issue_title.lowered LIKE $2 OR (lowered_issue_title.lowered LIKE $5 AND lowered_issue_title.lowered LIKE $6 AND lowered_issue_title.lowered LIKE $7)) OFFSET 0 ) lowered_issue_description ON TRUE") {
+	if !strings.Contains(normalizedQuery, "LEFT JOIN LATERAL ( SELECT unaccent('unaccent'::regdictionary, LOWER(COALESCE(i.description, ''))) AS lowered WHERE NOT (lowered_issue_title.lowered LIKE (SELECT unaccent('unaccent'::regdictionary, $2)) OR (lowered_issue_title.lowered LIKE (SELECT unaccent('unaccent'::regdictionary, $5)) AND lowered_issue_title.lowered LIKE (SELECT unaccent('unaccent'::regdictionary, $6)) AND lowered_issue_title.lowered LIKE (SELECT unaccent('unaccent'::regdictionary, $7)))) OFFSET 0 ) lowered_issue_description ON TRUE") {
 		t.Fatalf("query does not condition description lowercasing on a complete title match:\n%s", query)
 	}
 	if strings.Contains(query, "LOWER(i.title) LIKE") || strings.Contains(query, "LOWER(COALESCE(i.description, '')) LIKE") {
 		t.Fatalf("issue predicates bypass the pre-lowered values:\n%s", query)
 	}
-	if !strings.Contains(query, "COALESCE(lowered_issue_description.lowered LIKE $2, FALSE) AS description_phrase") {
+	if !strings.Contains(query, "COALESCE(lowered_issue_description.lowered LIKE (SELECT unaccent('unaccent'::regdictionary, $2)), FALSE) AS description_phrase") {
 		t.Fatalf("skipped description matches do not fall back to FALSE:\n%s", query)
 	}
 
@@ -236,11 +236,11 @@ func TestBuildProjectSearchQuery_SingleTerm(t *testing.T) {
 	if strings.Contains(query, "ILIKE") {
 		t.Error("query should not contain ILIKE")
 	}
-	if !strings.Contains(query, "LOWER(p.title) LIKE") {
-		t.Error("query should contain LOWER(p.title) LIKE")
+	if !strings.Contains(query, "unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE") {
+		t.Error("query should contain unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE")
 	}
-	if !strings.Contains(query, "LOWER(COALESCE(p.description, '')) LIKE") {
-		t.Error("query should contain LOWER(COALESCE(p.description, '')) LIKE")
+	if !strings.Contains(query, "unaccent('unaccent'::regdictionary, LOWER(COALESCE(p.description, ''))) LIKE") {
+		t.Error("query should contain unaccent('unaccent'::regdictionary, LOWER(COALESCE(p.description, ''))) LIKE")
 	}
 
 	// Should exclude completed/cancelled by default.
@@ -538,7 +538,7 @@ func TestBuildProjectSearchQuery_CancelledDemotedAheadOfRelevance(t *testing.T) 
 	if cancelledAt > relevanceEndsAt {
 		t.Errorf("cancelled projects sort after the relevance tiers:\n%s", orderBy)
 	}
-	if !strings.Contains(orderBy, "CASE WHEN LOWER(p.title) = $1 THEN 0") {
+	if !strings.Contains(orderBy, "CASE WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) = (SELECT unaccent('unaccent'::regdictionary, $1)) THEN 0") {
 		t.Errorf("exact-title hit is not exempt from the cancelled demotion:\n%s", orderBy)
 	}
 	if !strings.Contains(orderBy, "p.updated_at DESC") {

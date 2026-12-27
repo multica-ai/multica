@@ -740,3 +740,61 @@ describe("SearchIndexEngine lightweight title/identifier search (MUL-11685)", ()
     expect(directProj[0]!.id).toBe("proj-done-0");
   });
 });
+
+describe("diacritics", () => {
+  const load = (titles: string[]) => {
+    const engine = new SearchIndexEngine();
+    const rows = titles.map((title) => issue({ title }));
+    rows.forEach((row) => engine.upsertIssue(row));
+    const titleOf = (id: string) => rows.find((row) => row.id === id)!.title;
+    return {
+      engine,
+      rows,
+      full: (q: string) => engine.searchIssues({ q }).map((hit) => titleOf(hit.id)),
+      lite: (q: string) => engine.searchIssuesLite({ q }).map((hit) => hit.title),
+    };
+  };
+
+  it.each([
+    ["dang nhap", "Lỗi Đăng Nhập"],
+    ["đăng nhập", "Loi dang nhap"],
+    ["duong", "Đường dẫn"],
+    ["lodz orsted", "Łódź Ørsted"],
+    ["ŁÓDŹ ØRSTED", "lodz orsted"],
+    ["đuong", "duong dan"],
+  ])("finds %s in %s", (q, title) => {
+    const { full, lite } = load([title]);
+    expect(full(q)).toEqual([title]);
+    expect(lite(q)).toEqual([title]);
+  });
+
+  it("finds text typed with combining marks", () => {
+    const { full } = load(["đăng nhập".normalize("NFD")]);
+    expect(full("dang nhap")).toHaveLength(1);
+  });
+
+  it("matches descriptions, comments and projects across diacritics", () => {
+    const engine = new SearchIndexEngine();
+    const inDescription = issue({ title: "a", description: "Không đăng nhập được" });
+    const inComment = issue({ title: "b" });
+    engine.upsertIssue(inDescription);
+    engine.upsertIssue(inComment);
+    engine.upsertComment(comment(inComment.id, "Đã đăng nhập", "2026-01-02T00:00:00Z"));
+    engine.upsertProject(project({ title: "Cổng đăng nhập" }));
+
+    expect(engine.searchIssues({ q: "dang nhap" }).map((h) => [h.id, h.matchSource])).toEqual(
+      expect.arrayContaining([
+        [inDescription.id, "description"],
+        [inComment.id, "comment"],
+      ]),
+    );
+    expect(engine.searchProjects({ q: "dang nhap" })).toHaveLength(1);
+    expect(engine.searchProjectsLite({ q: "dang nhap" })).toHaveLength(1);
+  });
+
+  it("cuts the snippet around a match across diacritics", () => {
+    const content = `${"x ".repeat(100).normalize("NFD")}Đăng nhập ${"y ".repeat(100)}`;
+    expect(extractSnippet(content, "dang nhap")).toContain("Đăng nhập");
+    expect(extractSnippet(`${"ở ".repeat(100).normalize("NFD")}dang nhap`, "đăng nhập")).toContain("dang nhap");
+  });
+});

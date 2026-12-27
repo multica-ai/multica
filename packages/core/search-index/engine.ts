@@ -1,3 +1,4 @@
+import { foldText, foldWithOffsets } from "../search/fold";
 // Import only dependency-free modules: this file runs inside the search index
 // worker, and the issues/search barrels pull in React and the API client.
 import { BUILT_IN_STATUS_CATEGORY, normalizeIssueStatusCategory } from "../issues/config/status";
@@ -286,9 +287,9 @@ export class SearchIndexEngine {
       parentIssueId: issue.parent_issue_id ?? null,
       duplicateOf: issue.duplicate_of ?? null,
       rawTitle: issue.title,
-      title: issue.title.toLowerCase(),
+      title: foldText(issue.title).toLowerCase(),
       pinyin,
-      description: description.toLowerCase(),
+      description: foldText(description).toLowerCase(),
       activityAt: timestampMicros(issue.last_activity_at || issue.search_updated_at || issue.updated_at),
       bytes: utf8Length(issue.title) + utf8Length(description),
     };
@@ -300,7 +301,7 @@ export class SearchIndexEngine {
     const entry: CommentEntry = {
       id: comment.id,
       issueId: comment.issue_id,
-      content: comment.content.toLowerCase(),
+      content: foldText(comment.content).toLowerCase(),
       createdAt: timestampMicros(comment.created_at),
       bytes: utf8Length(comment.content),
     };
@@ -322,9 +323,9 @@ export class SearchIndexEngine {
       archivedAt: project.archived_at ?? null,
       icon: project.icon ?? null,
       rawTitle: project.title,
-      title: project.title.toLowerCase(),
+      title: foldText(project.title).toLowerCase(),
       pinyin,
-      description: description.toLowerCase(),
+      description: foldText(description).toLowerCase(),
       updatedAt: timestampMicros(project.search_updated_at || project.updated_at),
       bytes: utf8Length(project.title) + utf8Length(description),
     };
@@ -366,7 +367,7 @@ export class SearchIndexEngine {
         snippetCommentId: null,
       }));
     }
-    const phrase = params.q.toLowerCase();
+    const phrase = foldText(params.q).toLowerCase();
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
@@ -532,7 +533,7 @@ export class SearchIndexEngine {
   }
 
   private searchIssueTitles(params: IssueSearchParams, nowMs: number): IssueEntry[] {
-    const phrase = params.q.trim().toLowerCase();
+    const phrase = foldText(params.q.trim()).toLowerCase();
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
@@ -652,7 +653,7 @@ export class SearchIndexEngine {
     params: ProjectSearchParams,
   ): Array<{ project: ProjectEntry; matchSource: SearchProjectResult["match_source"] }> {
     const titleOnly = params.scope === "title";
-    const phrase = (titleOnly ? params.q.trim() : params.q).toLowerCase();
+    const phrase = foldText(titleOnly ? params.q.trim() : params.q).toLowerCase();
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
@@ -805,34 +806,30 @@ function page(params: IssueSearchParams): { offset: number; limit: number } {
  */
 export function extractSnippet(content: string, query: string): string {
   const runes = Array.from(content);
-  const lowerRunes = Array.from(content.toLowerCase());
-  const queryRunes = Array.from(query.toLowerCase());
+  const { folded, starts, ends } = foldWithOffsets(content);
+  const haystack = folded.toLowerCase();
+  const phrase = foldText(query.toLowerCase());
 
-  let idx = findRunes(lowerRunes, queryRunes);
-  let matchLen = queryRunes.length;
-  if (idx < 0) {
-    const terms = splitSearchTerms(query.toLowerCase());
+  let at = phrase === "" ? -1 : haystack.indexOf(phrase);
+  let length = phrase.length;
+  if (at < 0) {
+    const terms = splitSearchTerms(phrase);
     if (terms.length > 1) {
-      let earliest = -1;
-      let earliestLen = 0;
       for (const term of terms) {
-        const termRunes = Array.from(term);
-        const pos = findRunes(lowerRunes, termRunes);
-        if (pos >= 0 && (earliest < 0 || pos < earliest)) {
-          earliest = pos;
-          earliestLen = termRunes.length;
+        const pos = haystack.indexOf(term);
+        if (pos >= 0 && (at < 0 || pos < at)) {
+          at = pos;
+          length = term.length;
         }
-      }
-      if (earliest >= 0) {
-        idx = earliest;
-        matchLen = earliestLen;
       }
     }
   }
 
-  if (idx < 0) {
+  if (at < 0) {
     return runes.length > 120 ? `${runes.slice(0, 120).join("")}...` : content;
   }
+  const idx = Array.from(content.slice(0, starts[at])).length;
+  const matchLen = Array.from(content.slice(starts[at], ends[at + length - 1])).length;
   const start = Math.max(idx - 40, 0);
   const end = Math.min(idx + matchLen + 80, runes.length);
   let snippet = runes.slice(start, end).join("");
@@ -841,23 +838,12 @@ export function extractSnippet(content: string, query: string): string {
   return snippet;
 }
 
-function findRunes(haystack: string[], needle: string[]): number {
-  if (needle.length === 0 || haystack.length < needle.length) return -1;
-  outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) continue outer;
-    }
-    return i;
-  }
-  return -1;
-}
-
 /** Server `descriptionContains`: the phrase, or (for several words) every word. */
 function descriptionContains(description: string, query: string, terms: string[]): boolean {
   if (description === "") return false;
-  const lower = description.toLowerCase();
-  if (lower.includes(query.toLowerCase())) return true;
-  return terms.length > 1 && terms.every((term) => lower.includes(term.toLowerCase()));
+  const lower = foldText(description).toLowerCase();
+  if (lower.includes(foldText(query).toLowerCase())) return true;
+  return terms.length > 1 && terms.every((term) => lower.includes(foldText(term).toLowerCase()));
 }
 
 /** Builds the response row the server would return for one hit. */
