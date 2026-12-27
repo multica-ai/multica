@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ExplicitSkill is a member-selected, assigned skill whose directory was
@@ -27,13 +28,54 @@ type SkillInvocation struct {
 	Skills         []ExplicitSkill
 }
 
+// A published skill body can be up to 256 KiB (plugincontract.MaxSkillBytes),
+// and the inline injection path is used for every selected skill beyond the
+// first on a native provider and for every provider without native skill
+// invocation. Bound what is pasted into the prompt and point at the materialized
+// SKILL.md for the rest (GH #6144).
+const (
+	explicitSkillBodyBudget = 16 << 10
+	explicitSkillBodyHead   = 8 << 10
+	explicitSkillBodyTail   = 8 << 10
+)
+
 func injectExplicitSkills(prompt string, skills []ExplicitSkill) string {
 	var b strings.Builder
 	b.WriteString(prompt)
 	for _, skill := range skills {
-		fmt.Fprintf(&b, "\n\nThe user explicitly selected this skill in this message: %s\nSkill directory (resolve relative files here): %s\n<selected-skill>\n%s\n</selected-skill>\n", skill.Name, skill.Directory, skill.Body)
+		fmt.Fprintf(&b, "\n\nThe user explicitly selected this skill in this message: %s\nSkill directory (resolve relative files here): %s\n<selected-skill>\n%s\n</selected-skill>\n", skill.Name, skill.Directory, boundExplicitSkillBody(skill))
 	}
 	return b.String()
+}
+
+func boundExplicitSkillBody(skill ExplicitSkill) string {
+	body := skill.Body
+	if len(body) <= explicitSkillBodyBudget {
+		return body
+	}
+	head := explicitSkillHead(body, explicitSkillBodyHead)
+	start := len(body) - explicitSkillBodyTail
+	for start < len(body) && !utf8.RuneStart(body[start]) {
+		start++
+	}
+	tail := body[start:]
+	if len(head)+len(tail) >= len(body) {
+		return body
+	}
+	omitted := len(body) - len(head) - len(tail)
+	path := filepath.Join(skill.Directory, "SKILL.md")
+	return fmt.Sprintf("%s\n\n[%d bytes of this skill omitted; read the full instructions from %s]\n\n%s", head, omitted, path, tail)
+}
+
+// explicitSkillHead returns at most n leading bytes on a rune boundary.
+func explicitSkillHead(s string, n int) string {
+	if n >= len(s) {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // FallbackPrompt carries the selection to providers without a native

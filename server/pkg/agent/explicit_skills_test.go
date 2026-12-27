@@ -455,3 +455,27 @@ func TestClaudeSkillInitializationReleasesOnEarlyExit(t *testing.T) {
 		t.Fatalf("early exit waited for the handshake budget: %s (%+v)", elapsed, result)
 	}
 }
+
+// TestInjectedExplicitSkillBodyIsBounded pins GH #6144 for the inline skill
+// injection path: a 256 KiB SKILL.md is not pasted whole into the prompt; the
+// head and tail survive and the agent is pointed at the materialized SKILL.md.
+func TestInjectedExplicitSkillBodyIsBounded(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "big-skill")
+	body := "HEAD-MARKER\n" + strings.Repeat("skill line\n", 4000) + "\nTAIL-MARKER"
+	s := &SkillInvocation{
+		Prompt: "platform",
+		Skills: []ExplicitSkill{{Name: "big-skill", Directory: dir, Body: body}},
+	}
+	prompt := s.FallbackPrompt()
+	if !strings.Contains(prompt, "HEAD-MARKER") || !strings.Contains(prompt, "TAIL-MARKER") {
+		t.Fatalf("bounded skill body lost an end: %s", prompt)
+	}
+	if len(prompt) > explicitSkillBodyBudget+2<<10 {
+		t.Fatalf("prompt = %d bytes, want it bounded near %d bytes", len(prompt), explicitSkillBodyBudget)
+	}
+	if want := "read the full instructions from " + filepath.Join(dir, "SKILL.md"); !strings.Contains(prompt, want) {
+		t.Fatalf("prompt missing pointer %q", want)
+	}
+}
