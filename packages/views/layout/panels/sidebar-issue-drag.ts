@@ -83,6 +83,10 @@ export interface SidebarIssueHandoff {
 const sameAssignee = (a: Issue, b: Issue) =>
   (a.assignee_type ?? null) === (b.assignee_type ?? null) && (a.assignee_id ?? null) === (b.assignee_id ?? null);
 
+/** Whether two reads agree on everything a project move and its handoff act on. */
+const sameMoveInputs = (a: Issue, b: Issue) =>
+  (a.project_id ?? null) === (b.project_id ?? null) && a.status === b.status && sameAssignee(a, b);
+
 /**
  * What undoing a project move writes. The request names only the project, but
  * the server may also remap the status onto the target's workflow and a
@@ -143,27 +147,33 @@ export function useMoveIssueToProject(wsId: string, projects: readonly Project[]
           ...(before.revision !== undefined ? { expected_revision: before.revision } : {}),
         }),
       });
+      // `issue` is what the user dropped, and what a handoff dialog described.
+      // Resolves to null when that no longer holds.
       const write = async () => {
         // Read before the optimistic write replaces the cached project.
-        const cached = findCachedIssue(qc, wsId, issue.id) ?? issue;
+        const cached = findCachedIssue(qc, wsId, issue.id);
+        const latest = cached && (cached.revision ?? 0) > (issue.revision ?? 0) ? cached : issue;
+        if (!sameMoveInputs(issue, latest)) return null;
         try {
-          return await send(cached);
+          return await send(latest);
         } catch (err) {
           if (errorCode(err) !== "revision_conflict") throw err;
           // Comments and labels advance the revision too, and sidebar rows do
-          // not follow those. Only a change to what the move acts on refuses it.
+          // not follow those, so retry once unless the move itself is affected.
           const current = await api.getIssue(issue.id);
-          const unchanged =
-            (current.project_id ?? null) === (cached.project_id ?? null) &&
-            current.status === cached.status &&
-            sameAssignee(current, cached);
-          if (!unchanged) throw err;
-          return send(current);
+          return sameMoveInputs(issue, current) ? send(current) : null;
         }
+      };
+      const reportConflict = () => {
+        // A failed update refreshes the other issue lists, not the sidebar's.
+        void qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+        toast.error(tIssues(($) => $.revision.conflict));
       };
       void write()
         .then(
-          ({ before, moved }) => {
+          (result) => {
+            if (!result) return reportConflict();
+            const { before, moved } = result;
             pushSingleIssueUndo({
               qc,
               wsId,
@@ -180,15 +190,11 @@ export function useMoveIssueToProject(wsId: string, projects: readonly Project[]
             });
           },
           (err: unknown) => {
-            const conflict = errorCode(err) === "revision_conflict";
-            // A failed update refreshes the other issue lists, not the sidebar's.
-            if (conflict) void qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+            if (errorCode(err) === "revision_conflict") return reportConflict();
             toast.error(
-              conflict
-                ? tIssues(($) => $.revision.conflict)
-                : err instanceof Error && err.message
-                  ? err.message
-                  : tProjects(($) => $.detail.toast_move_issue_failed),
+              err instanceof Error && err.message
+                ? err.message
+                : tProjects(($) => $.detail.toast_move_issue_failed),
             );
           },
         );

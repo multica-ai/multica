@@ -765,6 +765,67 @@ describe("ProjectsSection", () => {
           suppress_run: true,
         });
       });
+
+      // The dialog names who gets the issue from the status and assignee it
+      // opened on. The live update reaches the cache while it is open.
+      describe("while the handoff confirmation is open", () => {
+        const openThenChange = async (change: Partial<Issue>) => {
+          const user = userEvent.setup();
+          workflowState.workflows = [
+            {
+              id: "wf-1",
+              workspace_id: "ws-1",
+              name: "Handoff",
+              description: "",
+              is_default: false,
+              owner_id: null,
+              steps: [{ status_key: "todo", handler: { type: "member" }, instructions: "" }],
+              project_ids: ["p3"],
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ] as never[];
+          const qc = renderSection(
+            PROJECTS.map((p) => (p.id === "p3" ? { ...p, workflow_id: "wf-1" } : p)),
+            {},
+            [],
+          );
+          const refresh = vi.spyOn(qc, "invalidateQueries");
+          const spy = measureBlocks();
+          await dragFromTo(150, 250);
+          spy.mockRestore();
+          qc.setQueryData(issueKeys.detail("ws-1", "i7"), { ...dragIssue("p2"), revision: 5, ...change });
+          await user.click(screen.getByRole("button", { name: "Confirm handoff" }));
+          return refresh;
+        };
+
+        it.each<[string, Partial<Issue>]>([
+          ["status", { status: "in_progress" }],
+          ["assignee", { assignee_type: "member", assignee_id: "user-2" }],
+        ])("refuses the move when the %s changed", async (_field, change) => {
+          const error = vi.spyOn(toast, "error");
+          const refresh = await openThenChange(change);
+          await waitFor(() =>
+            expect(error).toHaveBeenCalledExactlyOnceWith(
+              "The issue or comment changed. The latest version was refreshed; compare it before saving again.",
+            ),
+          );
+          expect(updateIssueMutate).not.toHaveBeenCalled();
+          expect(refresh).toHaveBeenCalledWith({ queryKey: issueKeys.sidebarAll("ws-1") });
+          expect(workspaceUndoStack.hasUndo("ws-1")).toBe(false);
+        });
+
+        it("moves it on the current revision when only a comment was added", async () => {
+          updateIssueMutate.mockResolvedValue({ ...dragIssue("p3"), revision: 6 });
+          await openThenChange({});
+          expect(updateIssueMutate).toHaveBeenCalledExactlyOnceWith({
+            id: "i7",
+            project_id: "p3",
+            enter_workflow_step: true,
+            expected_revision: 5,
+          });
+        });
+      });
     });
 
     it("confirms a workflow handoff before the move writes", async () => {
