@@ -848,7 +848,7 @@ func writeProjectContext(b *strings.Builder, ctx TaskContextForEnv) {
 	}
 	if desc := strings.TrimSpace(ctx.ProjectDescription); desc != "" {
 		b.WriteString("Project description — durable context the project owner set for work in this project:\n\n")
-		b.WriteString(boundProjectDescription(desc, ctx.ProjectID))
+		b.WriteString(BoundProjectDescription(desc, ctx.ProjectID))
 		b.WriteString("\n\n")
 	}
 	if len(ctx.ProjectResources) > 0 {
@@ -874,14 +874,26 @@ const (
 	projectDescriptionBriefTail   = 8 << 10
 )
 
-func boundProjectDescription(desc, projectID string) string {
+// BoundProjectDescription returns the project description as embedded in the
+// runtime brief: the full text when short, or a head-and-tail preview with a
+// CLI pointer when long. Exported so context receipts fingerprint the text
+// actually delivered, not the original description.
+func BoundProjectDescription(desc, projectID string) string {
 	if len(desc) <= projectDescriptionBriefBudget {
 		return desc
 	}
 	head := projectDescriptionHead(desc, projectDescriptionBriefHead)
+	// Prefer line boundaries so a fenced code block is never split inside a
+	// fence line; the append/prepend below then keeps the excerpt balanced.
+	if idx := strings.LastIndexByte(head, '\n'); idx >= 0 {
+		head = head[:idx+1]
+	}
 	start := len(desc) - projectDescriptionBriefTail
 	for start < len(desc) && !utf8.RuneStart(desc[start]) {
 		start++
+	}
+	if idx := strings.IndexByte(desc[start:], '\n'); idx >= 0 && start+idx+1 < len(desc) {
+		start += idx + 1
 	}
 	tail := desc[start:]
 	if len(head)+len(tail) >= len(desc) {
@@ -889,7 +901,34 @@ func boundProjectDescription(desc, projectID string) string {
 	}
 	omitted := len(desc) - len(head) - len(tail)
 	note := fmt.Sprintf("[%d bytes omitted; read the full project description with `multica project get %s --output json`]", omitted, projectID)
-	return head + "\n\n" + note + "\n\n" + tail
+	var b strings.Builder
+	b.WriteString(head)
+	if projectDescriptionFenceOpen(head) {
+		if !strings.HasSuffix(head, "\n") {
+			b.WriteString("\n")
+		}
+		b.WriteString("```\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(note)
+	b.WriteString("\n\n")
+	if projectDescriptionFenceOpen(desc[:start]) {
+		b.WriteString("```\n")
+	}
+	b.WriteString(tail)
+	return b.String()
+}
+
+// projectDescriptionFenceOpen reports whether s ends inside a fenced code
+// block, using the same ``` line rule as splitBriefSections.
+func projectDescriptionFenceOpen(s string) bool {
+	open := false
+	for _, line := range strings.SplitAfter(s, "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " "), "```") {
+			open = !open
+		}
+	}
+	return open
 }
 
 // projectDescriptionHead returns at most n leading bytes on a rune boundary.

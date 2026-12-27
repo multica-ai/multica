@@ -20,7 +20,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 ## 資源進入執行的方式
 
-當 AI 代理處理專案內的任務時，Multica 會把專案名稱、專案描述和資源列表加入執行上下文，並在工作目錄中寫入 `.multica/project/resources.json`。
+當 AI 代理處理專案內的任務時，Multica 會把專案名稱、專案描述和資源列表加入執行上下文，並在工作目錄中寫入 `.multica/project/resources.json`。若專案描述超過 16 KiB，執行上下文只會包含開頭與結尾的預覽及指示；可用 `multica project get <project-id> --output json` 讀取完整描述。
 
 工作區關聯的倉庫列表始終包含在執行上下文中。專案關聯的倉庫在此基礎上指明這組工作使用的程式碼和預設 ref。
 

@@ -20,7 +20,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 ## 리소스가 실행에 들어가는 방식
 
-에이전트가 프로젝트 안의 태스크를 처리하면 Multica가 프로젝트 이름, 프로젝트 설명, 리소스 목록을 실행 컨텍스트에 추가하고 작업 디렉터리에 `.multica/project/resources.json`을 기록합니다.
+에이전트가 프로젝트 안의 태스크를 처리하면 Multica가 프로젝트 이름, 프로젝트 설명, 리소스 목록을 실행 컨텍스트에 추가하고 작업 디렉터리에 `.multica/project/resources.json`을 기록합니다. 프로젝트 설명이 16 KiB를 넘으면 실행 컨텍스트에는 앞부분과 뒷부분 미리보기와 안내만 포함됩니다. 전체 설명은 `multica project get <project-id> --output json`으로 확인하세요.
 
 워크스페이스에 연결된 저장소 목록은 항상 실행 컨텍스트에 포함됩니다. 프로젝트에 연결된 저장소는 그중 이 작업 묶음에서 사용할 코드와 기본 ref를 지정합니다.
 

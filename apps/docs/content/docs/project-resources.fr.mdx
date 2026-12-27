@@ -20,7 +20,7 @@ Deux types de ressources sont pris en charge aujourd'hui :
 
 ## Comment les ressources entrent dans une exécution
 
-Lorsqu'un agent traite une tâche du projet, Multica ajoute le nom du projet, sa description et la liste des ressources au contexte de l'exécution, et écrit `.multica/project/resources.json` dans le répertoire de travail.
+Lorsqu'un agent traite une tâche du projet, Multica ajoute le nom du projet, sa description et la liste des ressources au contexte de l'exécution, et écrit `.multica/project/resources.json` dans le répertoire de travail. Si la description d'un projet dépasse 16 Kio, le contexte de l'exécution n'en contient qu'un aperçu du début et de la fin avec un pointeur ; lisez la description complète avec `multica project get <project-id> --output json`.
 
 La liste des dépôts rattachés à l'espace de travail est toujours incluse dans le contexte de l'exécution. Les dépôts rattachés au projet précisent en plus le code et la ref par défaut qu'utilise cet ensemble de travail.
 

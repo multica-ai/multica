@@ -20,7 +20,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 ## リソースが実行に入る仕組み
 
-エージェントがプロジェクト内のタスクを処理するとき、Multica はプロジェクト名、プロジェクトの説明、リソース一覧を実行コンテキストに追加し、作業ディレクトリに `.multica/project/resources.json` を書き込みます。
+エージェントがプロジェクト内のタスクを処理するとき、Multica はプロジェクト名、プロジェクトの説明、リソース一覧を実行コンテキストに追加し、作業ディレクトリに `.multica/project/resources.json` を書き込みます。プロジェクトの説明が 16 KiB を超える場合、実行コンテキストには先頭と末尾のプレビューと参照先だけが含まれます。全文は `multica project get <project-id> --output json` で確認してください。
 
 ワークスペースに紐づくリポジトリ一覧は、常に実行コンテキストに含まれます。プロジェクトに紐づくリポジトリは、それに加えて、この一連の作業で使うコードとデフォルトの ref を指定します。
 

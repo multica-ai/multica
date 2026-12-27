@@ -35,6 +35,35 @@ func receiptHasKind(r ContextReceipt, kind string) bool {
 	return false
 }
 
+// TestBuildContextReceiptRecordsBoundedProjectDescription pins that the
+// receipt describes the preview delivered in the brief, not the full stored
+// description.
+func TestBuildContextReceiptRecordsBoundedProjectDescription(t *testing.T) {
+	desc := "HEAD-MARKER\n" + strings.Repeat("project detail line\n", 4000) + "TAIL-MARKER"
+	r := buildContextReceipt(contextReceiptInput{
+		Provider:     "kiro",
+		WorkDir:      t.TempDir(),
+		Prompt:       "do the task",
+		RuntimeBrief: "brief",
+		BriefWritten: true,
+		TaskCtx: execenv.TaskContextForEnv{
+			ProjectID:          "proj-1",
+			ProjectDescription: desc,
+		},
+	})
+	src := receiptSource(t, r, ReceiptKindProjectDescription, "")
+	bounded := execenv.BoundProjectDescription(strings.TrimSpace(desc), "proj-1")
+	if src.Bytes != len(bounded) {
+		t.Fatalf("receipt description bytes = %d, want bounded excerpt length %d (full length %d)", src.Bytes, len(bounded), len(desc))
+	}
+	if src.Bytes >= len(desc) {
+		t.Fatalf("receipt description bytes = %d, want it smaller than the full description %d", src.Bytes, len(desc))
+	}
+	if src.SHA256 != receiptHash(bounded) {
+		t.Fatalf("receipt description hash does not fingerprint the delivered excerpt")
+	}
+}
+
 func TestBuildContextReceiptFileDeliveredBrief(t *testing.T) {
 	workDir := t.TempDir()
 	r := buildContextReceipt(contextReceiptInput{

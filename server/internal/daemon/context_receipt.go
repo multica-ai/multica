@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
@@ -207,7 +208,7 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 		})
 	}
 	embedded(ReceiptKindAgentInstructions, in.TaskCtx.AgentInstructions)
-	embedded(ReceiptKindProjectDescription, in.TaskCtx.ProjectDescription)
+	embedded(ReceiptKindProjectDescription, execenv.BoundProjectDescription(strings.TrimSpace(in.TaskCtx.ProjectDescription), in.TaskCtx.ProjectID))
 
 	if in.ExistingInstructions != "" && configPath != "" {
 		r.Sources = append(r.Sources, ContextReceiptSource{

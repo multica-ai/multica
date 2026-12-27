@@ -20,7 +20,7 @@ Two resource types are supported today:
 
 ## How resources enter a run
 
-When an agent works an issue inside the project, Multica adds the project name, project description, and resource list to the run's context, and writes `.multica/project/resources.json` into the working directory.
+When an agent works an issue inside the project, Multica adds the project name, project description, and resource list to the run's context, and writes `.multica/project/resources.json` into the working directory. If a project description is longer than 16 KiB, the run context carries only a head-and-tail preview with a pointer; read the full description with `multica project get <project-id> --output json`.
 
 The workspace's linked repository list is always included in the run context. Repositories linked to the project additionally specify the code and default ref this body of work uses.
 

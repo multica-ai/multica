@@ -48,6 +48,36 @@ func TestWriteProjectContextBoundsLongDescription(t *testing.T) {
 	}
 }
 
+// TestBoundProjectDescriptionKeepsFencesBalanced pins that clipping a long
+// description cannot leave the brief inside a fenced code block, which would
+// make splitBriefSections miss later headings (Antigravity rule files).
+func TestBoundProjectDescriptionKeepsFencesBalanced(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]string{
+		"head opens a fence closed in the omitted middle": "```go\n" +
+			strings.Repeat("fmt.Println(\"x\")\n", 1500) + "```\n" +
+			strings.Repeat("text line\n", 2000) + "TAIL-MARKER",
+		"tail closes a fence opened in the omitted middle": strings.Repeat("intro line\n", 1500) +
+			"```go\n" + strings.Repeat("code line\n", 1500) + "```\nTAIL-MARKER",
+	}
+	for name, desc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out := BoundProjectDescription(desc, "proj-1")
+			if projectDescriptionFenceOpen(out) {
+				t.Errorf("bounded description leaves an unbalanced code fence:\n%s", out)
+			}
+			if !utf8.ValidString(out) {
+				t.Errorf("bounded description is not valid UTF-8")
+			}
+			if !strings.Contains(out, "TAIL-MARKER") {
+				t.Errorf("bounded description lost its tail")
+			}
+		})
+	}
+}
+
 // TestWriteProjectContextKeepsShortDescription pins that ordinary project
 // descriptions stay verbatim.
 func TestWriteProjectContextKeepsShortDescription(t *testing.T) {

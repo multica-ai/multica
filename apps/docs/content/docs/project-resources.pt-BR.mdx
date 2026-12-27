@@ -20,7 +20,7 @@ Dois tipos de recurso são compatíveis hoje:
 
 ## Como os recursos entram em uma execução
 
-Quando um agente trabalha em uma tarefa dentro do projeto, o Multica adiciona o nome do projeto, a descrição do projeto e a lista de recursos ao contexto da execução e grava `.multica/project/resources.json` no diretório de trabalho.
+Quando um agente trabalha em uma tarefa dentro do projeto, o Multica adiciona o nome do projeto, a descrição do projeto e a lista de recursos ao contexto da execução e grava `.multica/project/resources.json` no diretório de trabalho. Se a descrição do projeto tiver mais de 16 KiB, o contexto da execução traz apenas uma prévia do início e do fim com um ponteiro; leia a descrição completa com `multica project get <project-id> --output json`.
 
 A lista de repositórios vinculados ao espaço de trabalho é sempre incluída no contexto da execução. Repositórios vinculados ao projeto especificam adicionalmente o código e a ref padrão usados nessa frente de trabalho.
 
