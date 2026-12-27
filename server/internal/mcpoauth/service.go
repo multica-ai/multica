@@ -759,21 +759,40 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	clientID, clientSecret := extractClientCredentials(r, params)
+	if clientID != "" {
+		// Authenticate the client before looking up the token so invalid client
+		// credentials always fail with 401 regardless of whether the token exists.
+		if _, ok := s.authenticateClient(w, r.Context(), clientID, clientSecret); !ok {
+			return
+		}
+	}
+
 	hash := auth.HashToken(token)
 	row, err := s.queries.GetMCPOAuthTokenByHash(r.Context(), hash)
 	if err != nil {
-		// Per RFC 7009 §2.2, unknown/invalid tokens return 200 OK.
-		w.WriteHeader(http.StatusOK)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Per RFC 7009 §2.2, unknown/invalid tokens return 200 OK.
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		slog.ErrorContext(r.Context(), "mcpoauth: lookup token for revocation failed", "error", err)
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to verify token")
 		return
 	}
 
-	clientID, clientSecret := extractClientCredentials(r, params)
-	if clientID != "" && clientID != row.ClientID {
-		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_id mismatch")
-		return
-	}
 	if clientID != "" {
-		if _, ok := s.authenticateClient(w, r.Context(), clientID, clientSecret); !ok {
+		if row.ClientID != clientID {
+			// Per RFC 7009 §2.1 & §2.2, do not revoke another client's token and
+			// return 200 OK to avoid a token-existence oracle.
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+	} else {
+		// When client_id is omitted, enforce authentication against the owning
+		// client so public clients ("none") can still revoke without credentials
+		// while confidential clients must authenticate per RFC 7009 §2.1.
+		if _, ok := s.authenticateClient(w, r.Context(), row.ClientID, ""); !ok {
 			return
 		}
 	}
@@ -781,7 +800,11 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 	if row.TokenType == "refresh" {
 		s.revokeGrantFamily(r.Context(), row.GrantID)
 	} else {
-		_, _ = s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash)
+		if _, err := s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			slog.ErrorContext(r.Context(), "mcpoauth: revoke access token failed", "error", err)
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to revoke token")
+			return
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 }
