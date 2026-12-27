@@ -542,6 +542,7 @@ func TestParseInboxTime(t *testing.T) {
 	loc := time.FixedZone("UTC+8", 8*3600)
 	afternoon := time.Date(2026, 11, 18, 15, 30, 0, 0, loc) // Wednesday
 	night := time.Date(2026, 11, 18, 23, 10, 0, 0, loc)
+	beforeLeapYear := time.Date(2027, 12, 1, 12, 0, 0, 0, loc)
 	sundayEarly := time.Date(2026, 12, 20, 2, 18, 0, 0, loc) // Sunday
 	for _, tc := range []struct {
 		value string
@@ -568,6 +569,9 @@ func TestParseInboxTime(t *testing.T) {
 		{"2026-12-25 14:30", sundayEarly, false, time.Date(2026, 12, 25, 14, 30, 0, 0, loc)},
 		{"dec 25", sundayEarly, false, time.Date(2026, 12, 25, 9, 0, 0, 0, loc)},
 		{"25 dec 2pm", sundayEarly, false, time.Date(2026, 12, 25, 14, 0, 0, 0, loc)},
+		{"feb 29", beforeLeapYear, false, time.Date(2028, 2, 29, 9, 0, 0, 0, loc)},
+		{"29 feb 2pm", beforeLeapYear, false, time.Date(2028, 2, 29, 14, 0, 0, 0, loc)},
+		{"2/29", beforeLeapYear, false, time.Date(2028, 2, 29, 9, 0, 0, 0, loc)},
 		{"12/25", sundayEarly, false, time.Date(2026, 12, 25, 9, 0, 0, 0, loc)},
 		{"4pm", afternoon, false, time.Date(2026, 11, 18, 16, 0, 0, 0, loc)},
 		{"tonight 8:30", sundayEarly, false, time.Date(2026, 12, 20, 20, 30, 0, 0, loc)},
@@ -580,7 +584,7 @@ func TestParseInboxTime(t *testing.T) {
 			t.Errorf("parseInboxTime(%q, back=%v) = %v, %v; want %v", tc.value, tc.back, got, err, tc.want)
 		}
 	}
-	for _, value := range []string{"", "soon", "0d", "-1h", "tomorrow-ish", "hello monday", "2026-02-30"} {
+	for _, value := range []string{"", "soon", "0d", "-1h", "tomorrow-ish", "hello monday", "2026-02-30", "feb 30", "2/29", "feb 29 2027"} {
 		if _, err := parseInboxTime(value, afternoon, false); err == nil {
 			t.Errorf("parseInboxTime(%q) accepted", value)
 		}
@@ -633,6 +637,7 @@ func TestParseInboxTimeDSTSkippedWallTimes(t *testing.T) {
 		value string
 		now   time.Time
 	}{
+		{"yearless date before gap", "3/14 02:30", nycBeforeGap},
 		{"bare clock before gap", "02:30", nycBeforeGap},
 		{"bare clock am/pm just before gap", "2:30am", nycJustBeforeGap},
 		{"same-day weekday before gap", "sunday 02:30", nycBeforeGap},
@@ -657,6 +662,7 @@ func TestParseInboxTimeDSTSkippedWallTimes(t *testing.T) {
 		now   time.Time
 		want  time.Time
 	}{
+		{"yearless date after gap advances to next year", "3/14 02:30", nycAfterGap, time.Date(2028, 3, 14, 2, 30, 0, 0, nyc)},
 		{"bare clock after gap advances to tomorrow", "02:30", nycAfterGap, time.Date(2027, 3, 15, 2, 30, 0, 0, nyc)},
 		{"same-day weekday after gap advances to next week", "sunday 02:30", nycAfterGap, time.Date(2027, 3, 21, 2, 30, 0, 0, nyc)},
 		{"eod after gap advances to tomorrow", "eod 02:30", nycAfterGap, time.Date(2027, 3, 15, 2, 30, 0, 0, nyc)},

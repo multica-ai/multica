@@ -1181,6 +1181,17 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 		return buildDay(y, time.Month(mo), d, h, minVal)
 	}
 
+	resolveDate := func(year string, mo time.Month, d, h, minVal int) (time.Time, bool) {
+		if year != "" {
+			y, _ := strconv.Atoi(year)
+			return buildDay(y, mo, d, h, minVal)
+		}
+		y := now.Year()
+		return resolveOrAdvance(y, mo, d, h, minVal, func() (time.Time, bool) {
+			return buildDay(y+1, mo, d, h, minVal)
+		})
+	}
+
 	if m := inboxSlashDateRe.FindStringSubmatch(value); m != nil {
 		mo, _ := strconv.Atoi(m[1])
 		d, _ := strconv.Atoi(m[2])
@@ -1192,15 +1203,7 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 				return time.Time{}, false
 			}
 		}
-		y := now.Year()
-		t, ok := buildDay(y, time.Month(mo), d, h, minVal)
-		if !ok {
-			return time.Time{}, false
-		}
-		if !t.After(now) {
-			t, ok = buildDay(y+1, time.Month(mo), d, h, minVal)
-		}
-		return t, ok
+		return resolveDate("", time.Month(mo), d, h, minVal)
 	}
 
 	if m := inboxMonthDayRe.FindStringSubmatch(value); m != nil {
@@ -1214,19 +1217,7 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 				return time.Time{}, false
 			}
 		}
-		explicitYear := m[3] != ""
-		y := now.Year()
-		if explicitYear {
-			y, _ = strconv.Atoi(m[3])
-		}
-		t, ok := buildDay(y, mo, d, h, minVal)
-		if !ok {
-			return time.Time{}, false
-		}
-		if !explicitYear && !t.After(now) {
-			t, ok = buildDay(y+1, mo, d, h, minVal)
-		}
-		return t, ok
+		return resolveDate(m[3], mo, d, h, minVal)
 	}
 
 	if m := inboxDayMonthRe.FindStringSubmatch(value); m != nil {
@@ -1240,19 +1231,7 @@ func parseInboxNaturalFuture(value string, now time.Time) (time.Time, bool) {
 				return time.Time{}, false
 			}
 		}
-		explicitYear := m[3] != ""
-		y := now.Year()
-		if explicitYear {
-			y, _ = strconv.Atoi(m[3])
-		}
-		t, ok := buildDay(y, mo, d, h, minVal)
-		if !ok {
-			return time.Time{}, false
-		}
-		if !explicitYear && !t.After(now) {
-			t, ok = buildDay(y+1, mo, d, h, minVal)
-		}
-		return t, ok
+		return resolveDate(m[3], mo, d, h, minVal)
 	}
 
 	if h, minVal, ok := parseInboxClockTail(value, false); ok {
