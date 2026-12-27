@@ -1658,7 +1658,7 @@ func TestRunAutopilotRunPrintsFullTriggerPayload(t *testing.T) {
 			"autopilot_id":    autopilotID,
 			"source":          "webhook",
 			"status":          "completed",
-			"trigger_payload": map[string]any{"big": strings.Repeat("x", 64)},
+			"trigger_payload": map[string]any{"big": strings.Repeat("x", 64), "big_id": json.Number("9007199254740993")},
 		})
 	}))
 	defer srv.Close()
@@ -1679,5 +1679,8 @@ func TestRunAutopilotRunPrintsFullTriggerPayload(t *testing.T) {
 	}
 	if got["id"] != "run-1" || got["trigger_payload"] == nil {
 		t.Fatalf("run output missing id or trigger_payload:\n%s", out)
+	}
+	if !strings.Contains(out, "9007199254740993") {
+		t.Fatalf("run output rounded a 64-bit payload number:\n%s", out)
 	}
 }

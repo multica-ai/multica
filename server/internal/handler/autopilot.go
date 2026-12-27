@@ -97,19 +97,19 @@ type AutopilotResponse struct {
 	// AssigneeType is "agent" or "squad". Path A from MUL-2429: when set
 	// to "squad", AssigneeID points at squad(id) rather than agent(id) and
 	// dispatch resolves to squad.leader_id at run time.
-	AssigneeType       string  `json:"assignee_type"`
-	AssigneeID         string  `json:"assignee_id"`
-	Status             string  `json:"status"`
-	PauseReason        *string `json:"pause_reason"`
+	AssigneeType        string          `json:"assignee_type"`
+	AssigneeID          string          `json:"assignee_id"`
+	Status              string          `json:"status"`
+	PauseReason         *string         `json:"pause_reason"`
 	ExecutionMode       string          `json:"execution_mode"`
 	TargetChatSessionID *string         `json:"target_chat_session_id,omitempty"`
 	QuietHours          json.RawMessage `json:"quiet_hours"`
 	IssueTitleTemplate  *string         `json:"issue_title_template"`
-	CreatedByType      string  `json:"created_by_type"`
-	CreatedByID        string  `json:"created_by_id"`
-	LastRunAt          *string `json:"last_run_at"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
+	CreatedByType       string          `json:"created_by_type"`
+	CreatedByID         string          `json:"created_by_id"`
+	LastRunAt           *string         `json:"last_run_at"`
+	CreatedAt           string          `json:"created_at"`
+	UpdatedAt           string          `json:"updated_at"`
 
 	// List-endpoint-only derived fields (absent on the detail/create/update
 	// responses and on older servers — clients must treat them as optional).
@@ -240,10 +240,10 @@ type AutopilotRunResponse struct {
 	// non-success run (skipped/failed), persisted at the decision source. The UI
 	// localizes it instead of echoing the raw English reason (which may name a
 	// private assignee agent). Additive: nil for legacy/success-path runs.
-	ReasonCode     *string `json:"reason_code,omitempty"`
-	TriggerPayload any     `json:"trigger_payload"`
-	Result         any     `json:"result"`
-	CreatedAt      string  `json:"created_at"`
+	ReasonCode     *string         `json:"reason_code,omitempty"`
+	TriggerPayload json.RawMessage `json:"trigger_payload"`
+	Result         json.RawMessage `json:"result"`
+	CreatedAt      string          `json:"created_at"`
 }
 
 // ── Converters ──────────────────────────────────────────────────────────────
@@ -265,25 +265,25 @@ func autopilotToResponse(a db.Autopilot, subscribers []db.AutopilotSubscriber) A
 		}
 	}
 	return AutopilotResponse{
-		ID:                 uuidToString(a.ID),
-		WorkspaceID:        uuidToString(a.WorkspaceID),
-		Title:              a.Title,
-		Description:        textToPtr(a.Description),
-		ProjectID:          uuidToPtr(a.ProjectID),
-		AssigneeType:       assigneeType,
-		AssigneeID:         uuidToString(a.AssigneeID),
-		Status:             a.Status,
-		PauseReason:        textToPtr(a.PauseReason),
+		ID:                  uuidToString(a.ID),
+		WorkspaceID:         uuidToString(a.WorkspaceID),
+		Title:               a.Title,
+		Description:         textToPtr(a.Description),
+		ProjectID:           uuidToPtr(a.ProjectID),
+		AssigneeType:        assigneeType,
+		AssigneeID:          uuidToString(a.AssigneeID),
+		Status:              a.Status,
+		PauseReason:         textToPtr(a.PauseReason),
 		ExecutionMode:       a.ExecutionMode,
 		TargetChatSessionID: uuidToPtr(a.TargetChatSessionID),
 		QuietHours:          a.QuietHours,
 		IssueTitleTemplate:  textToPtr(a.IssueTitleTemplate),
-		CreatedByType:      a.CreatedByType,
-		CreatedByID:        uuidToString(a.CreatedByID),
-		LastRunAt:          timestampToPtr(a.LastRunAt),
-		CreatedAt:          timestampToString(a.CreatedAt),
-		UpdatedAt:          timestampToString(a.UpdatedAt),
-		Subscribers:        subResp,
+		CreatedByType:       a.CreatedByType,
+		CreatedByID:         uuidToString(a.CreatedByID),
+		LastRunAt:           timestampToPtr(a.LastRunAt),
+		CreatedAt:           timestampToString(a.CreatedAt),
+		UpdatedAt:           timestampToString(a.UpdatedAt),
+		Subscribers:         subResp,
 	}
 }
 
@@ -385,13 +385,15 @@ func webhookPathForToken(token string) string {
 }
 
 func runToResponse(r db.AutopilotRun) AutopilotRunResponse {
-	var payload any
-	if r.TriggerPayload != nil {
-		json.Unmarshal(r.TriggerPayload, &payload)
+	// Keep the stored JSON raw: decoding into any would turn 64-bit IDs and
+	// timestamps into float64 and round them before the response is encoded.
+	var payload json.RawMessage
+	if len(r.TriggerPayload) > 0 {
+		payload = json.RawMessage(r.TriggerPayload)
 	}
-	var result any
-	if r.Result != nil {
-		json.Unmarshal(r.Result, &result)
+	var result json.RawMessage
+	if len(r.Result) > 0 {
+		result = json.RawMessage(r.Result)
 	}
 	return AutopilotRunResponse{
 		ID:             uuidToString(r.ID),
@@ -437,8 +439,8 @@ type CreateAutopilotRequest struct {
 	ProjectID   *string `json:"project_id"`
 	// AssigneeType is optional and defaults to "agent" — preserves backward
 	// compatibility with desktop clients shipped before MUL-2429.
-	AssigneeType       *string           `json:"assignee_type"`
-	AssigneeID         string            `json:"assignee_id"`
+	AssigneeType        *string                    `json:"assignee_type"`
+	AssigneeID          string                     `json:"assignee_id"`
 	ExecutionMode       string                     `json:"execution_mode"`
 	TargetChatSessionID *string                    `json:"target_chat_session_id,omitempty"`
 	QuietHours          *service.CheckinQuietHours `json:"quiet_hours,omitempty"`

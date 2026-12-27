@@ -711,7 +711,7 @@ func runAutopilotRun(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resolve autopilot: %w", err)
 	}
 	path := "/api/autopilots/" + autopilotRef.ID + "/runs/" + url.PathEscape(args[1])
-	var run map[string]any
+	var run map[string]json.RawMessage
 	if err := client.GetJSON(ctx, path, &run); err != nil {
 		return fmt.Errorf("get run: %w", err)
 	}
@@ -719,14 +719,21 @@ func runAutopilotRun(cmd *cobra.Command, args []string) error {
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, run)
 	}
+	rawString := func(key string) string {
+		var s string
+		if raw, ok := run[key]; ok {
+			_ = json.Unmarshal(raw, &s)
+		}
+		return s
+	}
 	headers := []string{"ID", "SOURCE", "STATUS", "ISSUE", "TRIGGERED_AT", "COMPLETED_AT"}
 	cli.PrintTable(os.Stdout, headers, [][]string{{
-		strVal(run, "id"),
-		strVal(run, "source"),
-		strVal(run, "status"),
-		strVal(run, "issue_id"),
-		strVal(run, "triggered_at"),
-		strVal(run, "completed_at"),
+		rawString("id"),
+		rawString("source"),
+		rawString("status"),
+		rawString("issue_id"),
+		rawString("triggered_at"),
+		rawString("completed_at"),
 	}})
 	return nil
 }

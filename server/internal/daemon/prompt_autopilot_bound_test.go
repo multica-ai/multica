@@ -47,6 +47,33 @@ func TestBuildAutopilotPromptBoundsLongPayloadAndDescription(t *testing.T) {
 	if strings.Index(prompt, "</trigger_payload>") > strings.Index(prompt, "Autopilot instructions:") {
 		t.Errorf("autopilot instructions must follow the payload")
 	}
+	closeIdx := strings.Index(prompt, "</trigger_payload>")
+	noteIdx := strings.Index(prompt, "Trigger payload note:")
+	if noteIdx < 0 || noteIdx < closeIdx {
+		t.Errorf("recovery note must be emitted after the untrusted payload block (note=%d close=%d)", noteIdx, closeIdx)
+	}
+}
+
+// TestBuildAutopilotPromptBoundsAfterHTMLEscape pins that <, > and & expansion
+// is counted against the prompt budget.
+func TestBuildAutopilotPromptBoundsAfterHTMLEscape(t *testing.T) {
+	t.Parallel()
+
+	payload := `{"text":"` + strings.Repeat("<", 20000) + `"}`
+	prompt := buildAutopilotPrompt(Task{
+		AutopilotID:             "autopilot-1",
+		AutopilotRunID:          "run-1",
+		AutopilotTriggerPayload: []byte(payload),
+	})
+	if len(prompt) > autopilotPromptPayloadLimit+4<<10 {
+		t.Errorf("prompt = %d bytes, want it bounded near %d after HTML escaping", len(prompt), autopilotPromptPayloadLimit)
+	}
+	if !strings.Contains(prompt, "bytes omitted") {
+		t.Errorf("prompt missing omitted-bytes note")
+	}
+	if !utf8.ValidString(prompt) {
+		t.Errorf("prompt is not valid UTF-8")
+	}
 }
 
 // TestBuildAutopilotPromptKeepsShortInputs verifies normal payloads and
