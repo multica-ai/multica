@@ -30,9 +30,13 @@ import { registerProjectFoldersExtension, type ProjectFolders } from "../../exte
 import { issueKeys } from "@multica/core/issues/queries";
 import { useSidebarKeptStore } from "@multica/core/issues/stores/sidebar-kept-store";
 import type { Issue, ListIssuesResponse } from "@multica/core/types";
+import { ApiError } from "@multica/core/api";
+import { workspaceUndoStack } from "@multica/core/undo";
+import { toast } from "sonner";
+import { PanelBody } from "../panel-nav";
 import { ProjectsSection, useIssueInTree } from "./work-tree";
 
-const apiMock = vi.hoisted(() => ({ putIssueViewPreference: vi.fn() }));
+const apiMock = vi.hoisted(() => ({ putIssueViewPreference: vi.fn(), updateIssue: vi.fn() }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: apiMock,
@@ -56,7 +60,7 @@ vi.mock("@dnd-kit/core", async (importOriginal) => {
   };
 });
 
-const updateIssueMutate = vi.hoisted(() => vi.fn(async () => ({})));
+const updateIssueMutate = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({})));
 vi.mock("@multica/core/issues/mutations", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/issues/mutations")>()),
   useUpdateIssue: () => ({ mutateAsync: updateIssueMutate }),
@@ -226,17 +230,19 @@ function renderSection(
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <IssueContextMenuProvider variant="sidebar">
-        <ProjectsSection
-          wsId="ws-1"
-          userId="u1"
-          pathname="/acme/issues"
-          projects={projects}
-          totalProjects={4}
-          plainRowsLit
-          activeIssueId={null}
-          litSource={null}
-          locatedSource={null}
-        />
+        <PanelBody>
+          <ProjectsSection
+            wsId="ws-1"
+            userId="u1"
+            pathname="/acme/issues"
+            projects={projects}
+            totalProjects={4}
+            plainRowsLit
+            activeIssueId={null}
+            litSource={null}
+            locatedSource={null}
+          />
+        </PanelBody>
       </IssueContextMenuProvider>
     </QueryClientProvider>,
   );
@@ -549,8 +555,9 @@ describe("ProjectsSection", () => {
      *  issue row sits at y=150 inside Mobile. Blocks are told apart by the
      *  project link they contain, so the row inside a block never blurs
      *  into its block. */
-    const measureBlocks = () =>
+    const measureBlocks = (panel = rect(0, 400)) =>
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        if (this.classList.contains("overflow-y-auto")) return panel;
         const isRow = this.tagName === "LI" && this.textContent?.includes("Drag me") && !this.querySelector('a[href*="/projects/"]');
         if (isRow) return rect(150, 28);
         if (this.querySelector?.('a[href*="/projects/p1"]')) return rect(0, 100);
@@ -597,6 +604,98 @@ describe("ProjectsSection", () => {
         expect.objectContaining({ id: "i7", project_id: "p3" }),
       );
       spy.mockRestore();
+    });
+
+    // Scrolled down by 120px, Desktop's block is clipped by the panel and sits
+    // under the fixed panel header, where the pointer can still reach its rect.
+    it("ignores a drop on a block that is scrolled out of the panel", async () => {
+      renderSection(PROJECTS, {}, []);
+      const spy = measureBlocks(rect(120, 280));
+      await dragFromTo(150, 50);
+      expect(updateIssueMutate).not.toHaveBeenCalled();
+      await dragFromTo(150, 250);
+      expect(updateIssueMutate).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "i7", project_id: "p3" }),
+      );
+      spy.mockRestore();
+    });
+
+    describe("undo", () => {
+      const moveAndUndo = async (moved: Partial<Issue>) => {
+        updateIssueMutate.mockResolvedValue({ ...dragIssue("p3"), revision: 5, ...moved });
+        const qc = renderSection(PROJECTS, {}, []);
+        const spy = measureBlocks();
+        await dragFromTo(150, 250);
+        spy.mockRestore();
+        await waitFor(() => expect(workspaceUndoStack.hasUndo("ws-1")).toBe(true));
+        await act(async () => {
+          await workspaceUndoStack.undoLatest("ws-1");
+        });
+        return qc;
+      };
+
+      beforeEach(() => {
+        workspaceUndoStack.clear();
+        workflowState.workflows = [];
+        apiMock.updateIssue.mockReset().mockImplementation(async (_id: string, patch: object) => ({
+          ...dragIssue("p2"),
+          ...patch,
+          revision: 6,
+        }));
+      });
+
+      afterEach(() => workspaceUndoStack.clear());
+
+      it("sends back only the project when the move changed nothing else", async () => {
+        await moveAndUndo({});
+        expect(apiMock.updateIssue).toHaveBeenCalledExactlyOnceWith("i7", {
+          project_id: "p2",
+          expected_revision: 5,
+          suppress_run: true,
+        });
+      });
+
+      it("restores the status the target workflow remapped", async () => {
+        await moveAndUndo({ status: "backlog" });
+        expect(apiMock.updateIssue).toHaveBeenCalledExactlyOnceWith("i7", {
+          project_id: "p2",
+          status: "todo",
+          expected_revision: 5,
+          suppress_run: true,
+        });
+      });
+
+      it("restores an unassigned issue after a handoff assigned it", async () => {
+        await moveAndUndo({ assignee_type: "agent", assignee_id: "agent-1" });
+        expect(apiMock.updateIssue).toHaveBeenCalledExactlyOnceWith("i7", {
+          project_id: "p2",
+          assignee_type: null,
+          assignee_id: null,
+          expected_revision: 5,
+          suppress_run: true,
+        });
+      });
+
+      it("restores the previous assignee's type and id after a handoff", async () => {
+        dragIssueState.issue = { ...dragIssue("p2"), assignee_type: "member", assignee_id: "user-1" };
+        await moveAndUndo({ assignee_type: "agent", assignee_id: "agent-1" });
+        expect(apiMock.updateIssue).toHaveBeenCalledExactlyOnceWith(
+          "i7",
+          expect.objectContaining({ assignee_type: "member", assignee_id: "user-1" }),
+        );
+      });
+
+      it("reports a conflict instead of overwriting a later edit", async () => {
+        const error = vi.spyOn(toast, "error");
+        apiMock.updateIssue.mockRejectedValue(
+          new ApiError("resource changed since it was loaded", 409, "Conflict", { code: "revision_conflict" }),
+        );
+        await moveAndUndo({ status: "backlog" });
+        expect(apiMock.updateIssue).toHaveBeenCalledOnce();
+        expect(error).toHaveBeenCalledExactlyOnceWith(
+          "The issue or comment changed. The latest version was refreshed; compare it before saving again.",
+        );
+      });
     });
 
     it("confirms a workflow handoff before the move writes", async () => {

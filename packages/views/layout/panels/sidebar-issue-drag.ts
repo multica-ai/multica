@@ -6,17 +6,15 @@ import { toast } from "sonner";
 import { errorCode } from "@multica/core/api";
 import { NO_PROJECT_ORDER_ID } from "@multica/core/issues/sidebar-list";
 import { useUpdateIssue, type UpdateIssueMutationInput } from "@multica/core/issues/mutations";
+import { findCachedIssue } from "@multica/core/issues/undo";
 import {
   projectMoveMayHandOff,
   resolveProjectWorkflow,
   useIssueWorkflows,
 } from "@multica/core/issue-workflows";
-import type { Issue, Project } from "@multica/core/types";
+import type { Issue, Project, UpdateIssueRequest } from "@multica/core/types";
 import { useT } from "../../i18n";
-import {
-  captureSingleIssueUndoSnapshot,
-  pushSingleIssueUndo,
-} from "../../issues/actions/issue-undo";
+import { pushSingleIssueUndo } from "../../issues/actions/issue-undo";
 
 /** A sidebar issue row's drag id. The projects section runs one DndContext
  *  for its project rows; the prefix tells an issue drag apart from a project
@@ -82,6 +80,28 @@ export interface SidebarIssueHandoff {
 }
 
 /**
+ * What undoing a project move writes. The request names only the project, but
+ * the server may also remap the status onto the target's workflow and a
+ * confirmed handoff reassigns the issue, so the patch compares the issue with
+ * what the move returned and restores just what changed. Pinning the returned
+ * revision refuses the undo once anyone has edited the issue since.
+ */
+function projectMoveUndoPatch(before: Issue, moved: Issue): UpdateIssueRequest {
+  const patch: UpdateIssueRequest = { project_id: before.project_id ?? null };
+  if (moved.status !== before.status) patch.status = before.status;
+  if (
+    (moved.assignee_type ?? null) !== (before.assignee_type ?? null) ||
+    (moved.assignee_id ?? null) !== (before.assignee_id ?? null)
+  ) {
+    patch.assignee_type = before.assignee_type ?? null;
+    patch.assignee_id = before.assignee_id ?? null;
+  }
+  // Older backends return no revision.
+  if (moved.revision !== undefined) patch.expected_revision = moved.revision;
+  return patch;
+}
+
+/**
  * File an issue into another project from the sidebar tree: the same write,
  * undo entry and error toasts a board drag's move goes through. The update
  * changes only the project — no positional anchor, so the issue keeps its
@@ -109,25 +129,26 @@ export function useMoveIssueToProject(wsId: string, projects: readonly Project[]
         ...(options.enterWorkflowStep ? { enter_workflow_step: true } : {}),
         ...(options.stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}),
       };
-      const { id: _id, ...undoUpdates } = input;
-      const undoSnapshot = captureSingleIssueUndoSnapshot(qc, wsId, issue.id, undoUpdates, {
-        isMove: true,
-        fallbackIssue: issue,
-      });
+      // Read before the optimistic write replaces the cached project.
+      const before = findCachedIssue(qc, wsId, issue.id) ?? issue;
       void updateIssue
         .mutateAsync(input)
         .then(
-          () => {
-            if (qc && undoSnapshot) {
-              pushSingleIssueUndo({
-                qc,
-                wsId,
-                snapshot: undoSnapshot,
-                message: tIssues(($) => $.undo.issue_moved),
-                undoLabel: tIssues(($) => $.undo.action),
-                undoFailedMessage: tIssues(($) => $.undo.failed),
-              });
-            }
+          (moved) => {
+            pushSingleIssueUndo({
+              qc,
+              wsId,
+              snapshot: {
+                issueId: issue.id,
+                identifier: before.identifier ?? null,
+                kind: "move",
+                previousPatch: projectMoveUndoPatch(before, moved),
+              },
+              message: tIssues(($) => $.undo.issue_moved),
+              undoLabel: tIssues(($) => $.undo.action),
+              undoFailedMessage: tIssues(($) => $.undo.failed),
+              undoConflictMessage: tIssues(($) => $.revision.conflict),
+            });
           },
           (err: unknown) => {
             toast.error(

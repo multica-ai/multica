@@ -1,7 +1,7 @@
 "use client";
 
 import { ProjectReplyMark } from "../../projects/components/project-chat-activity";
-import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
@@ -65,6 +65,7 @@ import {
   PanelSection,
   isPathWithin,
   panelRowStateClass,
+  usePanelScrollRef,
 } from "../panel-nav";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { SidebarProjectMenu } from "../sidebar-project-menu";
@@ -224,9 +225,10 @@ export function ProjectsSection({
   );
   const topIds = useMemo(() => rows.map((row) => row.id), [rows]);
   const placement = useMemo(() => projectRowPlacement(rows), [rows]);
+  const scrollRef = usePanelScrollRef();
   const collisionDetection = useMemo(
-    () => projectCollisionDetection(placement, folders.canFile),
-    [placement, folders.canFile],
+    () => projectCollisionDetection(placement, folders.canFile, scrollRef),
+    [placement, folders.canFile, scrollRef],
   );
   const activeProjectId = plainRowsLit
     ? (projects.find((project) => isPathWithin(pathname, p.projectDetail(project.id)))?.id ?? null)
@@ -499,8 +501,14 @@ function folderHolds(row: SidebarFolderRow<Project>, match: (project: Project) =
 const projectCollisionDetection = (
   placement: ReadonlyMap<string, ProjectRowPlace>,
   canFile: boolean,
+  scrollRef: RefObject<HTMLElement | null> | null,
 ): CollisionDetection => (args) => {
   if (isSidebarIssueDrag(String(args.active.id))) {
+    // A block scrolled out of the panel keeps its rect, which then lies under
+    // the panel's header or below its edge. Only what is in view is a target.
+    const view = scrollRef?.current?.getBoundingClientRect();
+    const pointer = args.pointerCoordinates;
+    if (view && pointer && (pointer.y < view.top || pointer.y > view.bottom)) return [];
     // A project's whole block is its drop zone: hit-test the pointer against
     // every target block's rect — the issue's own project included, so a
     // small drag inside the own project answers itself (a no-op) instead of

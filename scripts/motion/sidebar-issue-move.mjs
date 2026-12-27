@@ -13,34 +13,51 @@
 
 const viewport = { width: 1280, height: 900 };
 
-async function ensureFixtures(api) {
-  const { projects } = await api("GET", "/api/projects?include_archived=true");
-  const byTitle = (title) => projects.find((p) => p.title === title);
-  const aurora = byTitle("Aurora") ?? (await api("POST", "/api/projects", { title: "Aurora" }));
-  const bluewood = byTitle("Bluewood") ?? (await api("POST", "/api/projects", { title: "Bluewood" }));
-
-  // Fresh issues for this run: the moves below change project_id, so a rerun
-  // must not drag last run's leftovers.
-  const { issues } = await api("GET", "/api/issues?limit=100");
-  for (const issue of issues) {
-    if (issue.project_id === aurora.id || issue.project_id === bluewood.id) {
-      await api("DELETE", `/api/issues/${issue.id}`);
-    }
-  }
-  const make = (title, project) => api("POST", "/api/issues", { title, project_id: project.id });
-  return {
-    aurora,
-    bluewood,
-    toRow: await make("Draft the launch brief", aurora), // path A: dropped on the project's row
-    toTaskRow: await make("Review the press kit", aurora), // path B: dropped on a task row
-    reduced: await make("Schedule the social posts", aurora), // reduced-motion pass
-    keep: await make("Set up the staging site", bluewood), // the row probe stays put
-    own: await make("Write the onboarding guide", bluewood), // the no-op drop
-    // The GIF passes run after the sample pass moved their sample twins, so
-    // they drag their own issues to film a real cross-project filing.
-    gifRow: await make("Book the launch venue", aurora), // filmed on the project's row
-    gifTaskRow: await make("Print the badges", aurora), // filmed on a task row
+/** Two projects and their issues, created for this run. `cleanup` deletes
+ *  only these, so projects that already use the same names are left alone. */
+async function createFixtures(api) {
+  const projects = [];
+  const issues = new Set();
+  const remove = async (issue) => {
+    await api("DELETE", `/api/issues/${issue.id}`);
+    issues.delete(issue);
   };
+  const cleanup = async () => {
+    for (const issue of [...issues]) await remove(issue);
+    for (const project of projects) await api("DELETE", `/api/projects/${project.id}`);
+  };
+  const makeProject = async (title) => {
+    const project = await api("POST", "/api/projects", { title });
+    projects.push(project);
+    return project;
+  };
+  const make = async (title, project) => {
+    const issue = await api("POST", "/api/issues", { title, project_id: project.id });
+    issues.add(issue);
+    return issue;
+  };
+  try {
+    const aurora = await makeProject("Aurora");
+    const bluewood = await makeProject("Bluewood");
+    return {
+      aurora,
+      bluewood,
+      remove,
+      cleanup,
+      toRow: await make("Draft the launch brief", aurora), // path A: dropped on the project's row
+      toTaskRow: await make("Review the press kit", aurora), // path B: dropped on a task row
+      reduced: await make("Schedule the social posts", aurora), // reduced-motion pass
+      keep: await make("Set up the staging site", bluewood), // the row probe stays put
+      own: await make("Write the onboarding guide", bluewood), // the no-op drop
+      // The GIF passes run after the sample pass moved their sample twins, so
+      // they drag their own issues to film a real cross-project filing.
+      gifRow: await make("Book the launch venue", aurora), // filmed on the project's row
+      gifTaskRow: await make("Print the badges", aurora), // filmed on a task row
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
 }
 
 /** The drag moves at a few px per frame, and sampling can read the previous
@@ -54,16 +71,17 @@ function smoothJitter(values) {
   });
 }
 
-async function openSidebar(open, { reducedMotion = false } = {}) {
+async function openSidebar(open, fixtures, { reducedMotion = false } = {}) {
   const page = await open("/issues", { viewport, reducedMotion });
   // A dev-mode first render can take seconds to compile; the upstream
   // default of 20s is not enough on a busy machine.
-  await page.waitForSelector('[data-mc="panel-section"] a[href*="/projects/"]', { timeout: 45000 });
+  await page.waitForSelector(`[data-mc="panel-section"] a[href*="/projects/${fixtures.bluewood.id}"]`, { timeout: 45000 });
   // Disclose both projects' issue lists (the toggle flips, so only closed ones).
-  for (const name of ["Aurora", "Bluewood"]) {
+  for (const project of [fixtures.aurora, fixtures.bluewood]) {
     const toggle = page
-      .locator('[data-mc="panel-section"]')
-      .getByRole("button", { name: `Issues in ${name}` })
+      .locator(`[data-mc="panel-section"] li:has(a[href*="/projects/${project.id}"])`)
+      .last()
+      .getByRole("button", { name: `Issues in ${project.title}` })
       .first();
     if ((await toggle.count()) > 0 && (await toggle.getAttribute("aria-expanded")) === "false") {
       await toggle.click();
@@ -76,27 +94,27 @@ async function openSidebar(open, { reducedMotion = false } = {}) {
   return page;
 }
 
-async function markProbes(page, keepIdentifier) {
-  await page.evaluate((keep) => {
+async function markProbes(page, fixtures) {
+  await page.evaluate(({ keep, aurora, bluewood }) => {
     const inSidebar = (li) => li.getBoundingClientRect().x < 320;
-    const blockOf = (title) =>
+    const blockOf = (projectId) =>
       [...document.querySelectorAll("li")]
-        .filter((li) => inSidebar(li) && !li.closest("[data-sidebar-list]") && li.querySelector('a[href*="/projects/"]'))
-        .find((li) => li.querySelector('a[href*="/projects/"]')?.textContent.includes(title));
+        .filter((li) => inSidebar(li) && !li.closest("[data-sidebar-list]"))
+        .findLast((li) => li.querySelector(`a[href*="/projects/${projectId}"]`));
     const rowOf = (identifier) =>
       [...document.querySelectorAll("li")]
         .filter((li) => inSidebar(li) && li.closest("[data-sidebar-list]"))
         .find((li) => li.querySelector(`a[href*="${identifier}"]`));
     const probes = {
-      "aurora-block": blockOf("Aurora"),
-      "bluewood-block": blockOf("Bluewood"),
+      "aurora-block": blockOf(aurora),
+      "bluewood-block": blockOf(bluewood),
       "bluewood-row": rowOf(keep),
     };
     for (const [name, el] of Object.entries(probes)) {
       if (!el) throw new Error(`fixture row not rendered: ${name}`);
       el.setAttribute("data-probe", name);
     }
-  }, keepIdentifier);
+  }, { keep: fixtures.keep.identifier, aurora: fixtures.aurora.id, bluewood: fixtures.bluewood.id });
 }
 
 /** The point a drag starts from: the issue row's center, kept inside the
@@ -135,9 +153,17 @@ async function dragAndDrop(page, from, to, options) {
   await page.mouse.up();
 }
 
-export default async function sidebarIssueMove({ open, sample, record, check, checks, api }) {
+export default async function sidebarIssueMove(tools) {
+  const fixtures = await createFixtures(tools.api);
+  try {
+    await run(tools, fixtures);
+  } finally {
+    await fixtures.cleanup();
+  }
+}
+
+async function run({ open, sample, record, check, checks, api }, fixtures) {
   const { track, monotonic, animated } = checks;
-  const fixtures = await ensureFixtures(api);
   const projectOf = async (issue) => (await api("GET", `/api/issues/${issue.id}`)).project_id;
   const filed = (issue) => async () => {
     await new Promise((resolve) => setTimeout(resolve, 900)); // the move lands and the lists settle
@@ -153,8 +179,8 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
     { label: "onto the target's task row", issue: fixtures.toTaskRow, gifIssue: fixtures.gifTaskRow, to: "bluewood-row", header: false, reducedMotion: false, gif: "sidebar-issue-move-task-row" },
     { label: "reduced motion", issue: fixtures.reduced, gifIssue: null, to: "bluewood-block", header: true, reducedMotion: true, gif: null },
   ]) {
-    const page = await openSidebar(open, { reducedMotion: pass.reducedMotion });
-    await markProbes(page, fixtures.keep.identifier);
+    const page = await openSidebar(open, fixtures, { reducedMotion: pass.reducedMotion });
+    await markProbes(page, fixtures);
     const from = await issuePoint(page, pass.issue.identifier);
     const to = await probePoint(page, pass.to, { header: pass.header });
 
@@ -176,14 +202,12 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
     const y = smoothJitter(track(frames, "dragged", "y"));
     check(`${pass.label}: dragged row tracks the pointer`, animated(y, { minFrames: 5 }));
     check(`${pass.label}: dragged row never reverses`, monotonic(y));
-    check(
-      `${pass.label}: project blocks stay still`,
-      monotonic(track(frames, "auroraBlock", "y")) && monotonic(track(frames, "bluewoodBlock", "y")),
-    );
+    check(`${pass.label}: Aurora's block stays still`, monotonic(track(frames, "auroraBlock", "y")));
+    check(`${pass.label}: Bluewood's block stays still`, monotonic(track(frames, "bluewoodBlock", "y")));
 
     if (pass.gif) {
-      const gifPage = await openSidebar(open);
-      await markProbes(gifPage, fixtures.keep.identifier);
+      const gifPage = await openSidebar(open, fixtures);
+      await markProbes(gifPage, fixtures);
       const clip = await gifPage.evaluate(() => {
         const box = (probe) =>
           document.querySelector(`[data-probe="${probe}"]`)?.getBoundingClientRect().toJSON() ?? null;
@@ -209,14 +233,14 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
     // removing each pass's moved issues keeps every pass starting from the
     // same two-row Bluewood instead of pushing `keep` onto the second page.
     for (const moved of [pass.issue, pass.gifIssue]) {
-      if (moved) await api("DELETE", `/api/issues/${moved.id}`);
+      if (moved) await fixtures.remove(moved);
     }
   }
 
   // A drop back on the issue's own project is a no-op: nothing is written.
   {
-    const page = await openSidebar(open);
-    await markProbes(page, fixtures.keep.identifier);
+    const page = await openSidebar(open, fixtures);
+    await markProbes(page, fixtures);
     const from = await issuePoint(page, fixtures.own.identifier);
     const to = await probePoint(page, "bluewood-block", { header: true });
     const frames = await sample(
@@ -230,10 +254,8 @@ export default async function sidebarIssueMove({ open, sample, record, check, ch
       () => walkAndHover(page, from, to),
     );
     await page.mouse.up();
-    check(
-      "own-project drop: project blocks stay still",
-      monotonic(smoothJitter(track(frames, "auroraBlock", "y"))),
-    );
+    check("own-project drop: Aurora's block stays still", monotonic(track(frames, "auroraBlock", "y")));
+    check("own-project drop: Bluewood's block stays still", monotonic(track(frames, "bluewoodBlock", "y")));
     await new Promise((resolve) => setTimeout(resolve, 900));
     const kept = (await projectOf(fixtures.own)) === fixtures.bluewood.id;
     check(`own-project drop: ${fixtures.own.identifier} keeps its project`, {

@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { errorCode } from "@multica/core/api";
 import type { Issue, UpdateIssueRequest } from "@multica/core/types";
 import {
   findCachedIssue,
@@ -126,12 +127,6 @@ export function captureSingleIssueUndoSnapshot(
     ) {
       previousPatch.position = current.position;
     }
-    // A cross-project move can remap the status onto the target project's
-    // workflow, so the undo sends the pre-move status back with the project.
-    // Writing an unchanged status back is harmless.
-    if (hasOwn(updates, "project_id")) {
-      previousPatch.status = current.status;
-    }
   }
 
   if (Object.keys(previousPatch).length === 0) return null;
@@ -243,6 +238,7 @@ export function pushSingleIssueUndo({
   message,
   undoLabel,
   undoFailedMessage,
+  undoConflictMessage,
 }: {
   qc: QueryClient;
   wsId: string;
@@ -250,6 +246,8 @@ export function pushSingleIssueUndo({
   message: string;
   undoLabel: string;
   undoFailedMessage: string;
+  /** Shown when the snapshot pins `expected_revision` and the issue has changed since. */
+  undoConflictMessage?: string;
 }): string {
   return pushWorkspaceUndo({
     workspaceId: wsId,
@@ -260,6 +258,10 @@ export function pushSingleIssueUndo({
       await revertSingleIssue(qc, wsId, snapshot.issueId, snapshot.previousPatch);
     },
     onError: (err) => {
+      if (undoConflictMessage && errorCode(err) === "revision_conflict") {
+        toast.error(undoConflictMessage);
+        return;
+      }
       toast.error(
         err instanceof Error && err.message ? err.message : undoFailedMessage,
       );

@@ -104,27 +104,20 @@ describe("issue-undo", () => {
     });
   });
 
-  // A cross-project move can remap the status onto the target project's
-  // workflow; the undo must send the pre-move status back with the project,
-  // even though the move request itself only changes the project.
-  it("captures the pre-move status for a cross-project move", () => {
-    const qc = new QueryClient();
-    const issue = makeIssue({ project_id: "proj-1", status: "todo" });
+  // Boards grouped by project send `project_id` with every reorder. Undoing one
+  // must not write the status back: someone may have changed it since.
+  it("leaves the status out of a reorder that names the issue's own project", () => {
+    const issue = makeIssue({ project_id: "proj-1", status: "todo", position: 1 });
     qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
 
     const moveSnap = captureSingleIssueUndoSnapshot(
       qc,
       WS,
       issue.id,
-      { project_id: "proj-2" },
+      { project_id: "proj-1", position: 2 },
       { isMove: true },
     );
-    expect(moveSnap).toEqual({
-      issueId: issue.id,
-      identifier: "MUL-1",
-      kind: "move",
-      previousPatch: { project_id: "proj-1", status: "todo" },
-    });
+    expect(moveSnap?.previousPatch).toEqual({ position: 1 });
   });
 
   it("survives caller unmount and reverts single issue update with suppress_run: true", async () => {
