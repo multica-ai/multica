@@ -15,6 +15,8 @@ const completed: IssueUnread = {
   issue_id: "issue-1",
   outcome: "completed",
   agent_id: "agent-1",
+  task_id: "task-1",
+  comment_id: "comment-1",
   created_at: "2026-10-31T10:00:00Z",
 };
 
@@ -25,6 +27,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 beforeEach(() => {
   client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
 });
 
 afterEach(() => {
@@ -34,18 +37,24 @@ afterEach(() => {
 
 describe("useMarkIssueReadWhileViewing", () => {
   it("does not resubmit when the write fails and the mark rolls back", async () => {
-    client.setQueryData(issueUnreadKeys.all("ws-1"), [completed]);
-    vi.mocked(api.listIssueUnread).mockResolvedValue([completed]);
-    vi.mocked(api.markIssueRead).mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      throw Object.assign(new Error("forbidden"), { status: 403 });
-    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      client.setQueryData(issueUnreadKeys.all("ws-1"), [completed]);
+      vi.mocked(api.listIssueUnread).mockResolvedValue([completed]);
+      vi.mocked(api.markIssueRead).mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        throw Object.assign(new Error("forbidden"), { status: 403 });
+      });
 
-    renderHook(() => useMarkIssueReadWhileViewing("ws-1", "issue-1"), { wrapper });
-    await waitFor(() => expect(api.markIssueRead).toHaveBeenCalled());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+      renderHook(() => useMarkIssueReadWhileViewing("ws-1", "issue-1"), { wrapper });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
 
-    expect(api.markIssueRead).toHaveBeenCalledTimes(1);
+      expect(api.markIssueRead).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("clears a newer mark that arrives while the issue stays open", async () => {

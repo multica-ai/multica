@@ -1,41 +1,11 @@
 /**
- * Shared message composer used by both the issue-comment thread and the
- * chat tab. Two visual states:
+ * Shared message composer for issue comments and chat.
  *
- *   collapsed → pill button (configurable label / icon). Minimal vertical
- *               footprint so the list above gets the full screen.
- *   expanded  → optional reply chip → chip row (@ + image + file) →
- *               plain TextInput → toolbar (`@ 📷 📎 ──── [➤ or Stop]`).
- *
- * Mentions / images / files all live in the chip row OUTSIDE the text
- * input. The input itself is a plain RN `<TextInput multiline>` — no
- * controlled selection, no inline overlays. On submit the composer
- * prepends mention markdown links to the typed text and attaches
- * `attachmentIds`. Server-side mention regex
- * (`server/internal/util/mention.go:16`) parses them as if they were
- * inline.
- *
- * Mention picker is a formSheet route, pushed via `mentionPickerPath`.
- * That route writes selections into `useMentionDraftStore`; this composer
- * reads from the same store.
- *
- * Why a shared component:
- *   - Comment and chat composers want byte-identical UI / interaction.
- *   - Chat-specific differences are slim: controlled draft text (parent
- *     owns the value for cross-session persistence), Stop button during
- *     agent execution. Both addressed via optional props.
- *
- * What this component does NOT own:
- *   - The submit action — `onSubmit` is the caller's escape hatch (it
- *     wires `useCreateComment` on the comment side, the chat send burst
- *     on the chat side).
- *   - Reply target lifecycle — comment passes in `replyTarget` +
- *     `onClearReplyTarget` from its store; chat doesn't.
- *   - Stop visual / animation — chat passes a `renderStop()` slot when
- *     `isSending` is true.
- *
- * Cleanup: mention draft store cleared on unmount so navigating away
- * from comment-A's draft doesn't leak `@张三` into comment-B's composer.
+ * Mentions, images, and files live in a chip row outside the plain multiline
+ * `<TextInput>` (no inline overlays); on submit, mention markdown links are
+ * prepended so the server mention parser (`server/internal/util/mention.go`)
+ * handles them uniformly. Clears `useMentionDraftStore` on unmount so drafts
+ * do not leak across screens.
  */
 import {
   useCallback,
@@ -44,7 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Keyboard, Pressable, TextInput, View } from "react-native";
+import { ActionSheetIOS, Alert, Keyboard, Pressable, TextInput, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -55,6 +25,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { api, MAX_FILE_SIZE } from "@/data/api";
 import { useMentionDraftStore } from "@/data/stores/mention-draft-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
+import { composerActions, type RunningReplyMode } from "@/lib/composer-actions";
 import { stripMarkdown } from "@/lib/strip-markdown";
 import { THEME } from "@/lib/theme";
 import { continuousCorners } from "@/lib/radius";
@@ -66,6 +37,7 @@ import {
   type MentionChip,
 } from "@/components/issue/composer-attachment-row";
 import { useT } from "@/lib/i18n";
+import { isStorageLimitReached } from "@/lib/upload-error";
 
 export interface MessageComposerReplyTarget {
   actorName: string;
@@ -81,6 +53,8 @@ interface Props {
     content: string;
     attachmentIds: string[];
     mentions: MentionChip[];
+    /** True when submitted through `queueAction` instead of Send. */
+    queue: boolean;
   }) => Promise<void>;
 
   /** Push target for the `@` button. The picker route reads /
@@ -117,6 +91,24 @@ interface Props {
    *  this to show a Stop affordance while the agent is running. */
   isSending?: boolean;
   renderStop?: () => ReactNode;
+  /** While `isSending`, still accept typed content. Send takes the action
+   *  slot whenever there is content to send; Stop stays reachable for an
+   *  empty composer or an upload in flight (same slot rule as web chat). */
+  allowSubmitWhileSending?: boolean;
+  /** Server-confirmed steering capability for the running turn. */
+  canSteerWhileSending?: boolean;
+  /** User preference for default send behavior while running. */
+  defaultReplyMode?: RunningReplyMode;
+  /** Long-pressing Send while `isSending` with content offers this one
+   *  message in the other running-reply mode (queue or steer). */
+  queueAction?: {
+    queueAccessibilityLabel: string;
+    steerAccessibilityLabel: string;
+    /** Action-sheet labels for the long-press alternative. */
+    queueLabel: string;
+    steerLabel: string;
+    cancelLabel: string;
+  };
 
   /** Hard-disable. Used when chat has no usable agent. The pill shows
    *  `disabledReason` instead of `pillLabel`, and the pill is
@@ -170,6 +162,10 @@ export function MessageComposer({
   expandTrigger,
   isSending = false,
   renderStop,
+  allowSubmitWhileSending = false,
+  canSteerWhileSending,
+  defaultReplyMode = "steer",
+  queueAction,
   disabled = false,
   disabledReason,
   manageKeyboard = true,
@@ -232,13 +228,18 @@ export function MessageComposer({
     return () => cancelAnimationFrame(frame);
   }, [expanded, triggerSeen, disabled]);
 
-  const hasInFlightUpload = attachments.some((a) => a.status === "uploading");
-  const canSend =
-    !disabled &&
-    !isSending &&
-    !submitting &&
-    !hasInFlightUpload &&
-    (text.trim().length > 0 || mentions.length > 0);
+  const { canSend, showStop, offersAlternate, primaryQueues, alternateQueues } = composerActions({
+    isSending,
+    allowSubmitWhileSending,
+    canSteerWhileSending,
+    defaultReplyMode,
+    hasStop: !!renderStop,
+    hasQueueAction: !!queueAction,
+    hasContent: text.trim().length > 0 || mentions.length > 0,
+    hasInFlightUpload: attachments.some((a) => a.status === "uploading"),
+    submitting,
+    disabled,
+  });
 
   const expand = useCallback(() => {
     if (disabled) return;
@@ -251,7 +252,7 @@ export function MessageComposer({
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [disabled, onClearReplyTarget]);
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = useCallback(async (queue: boolean) => {
     if (!canSend) return;
     const textSnap = text;
     const mentionsSnap = mentions;
@@ -283,6 +284,7 @@ export function MessageComposer({
         content,
         attachmentIds: activeIds,
         mentions: mentionsSnap,
+        queue,
       });
       // Success → fully exit composing mode. Explicit triple-step
       // because a missing blur leaves the keyboard up; missing
@@ -310,6 +312,26 @@ export function MessageComposer({
     onSubmit,
   ]);
 
+  // Send's long-press: this one message in the other mode. A native action
+  // sheet rather than a second button, so the composer looks the same as
+  // when idle and the default mode stays one tap away.
+  const showAlternate = useCallback(() => {
+    if (!offersAlternate || !queueAction || !canSend) return;
+    Haptics.selectionAsync().catch(() => {});
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        options: [
+          alternateQueues ? queueAction.queueLabel : queueAction.steerLabel,
+          queueAction.cancelLabel,
+        ],
+        cancelButtonIndex: 1,
+      },
+      (index) => {
+        if (index === 0) void handleSubmit(alternateQueues);
+      },
+    );
+  }, [offersAlternate, queueAction, canSend, alternateQueues, handleSubmit]);
+
   /** Streams a picked asset to /api/upload-file, updating the matching
    *  thumbnail's status as it goes. Pulled out so retry can call it
    *  again without re-opening the picker. */
@@ -334,8 +356,11 @@ export function MessageComposer({
           ),
         );
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : t("common:states.error");
+        const message = isStorageLimitReached(err)
+          ? t("editor:upload.storage_full_title")
+          : err instanceof Error
+            ? err.message
+            : t("common:states.error");
         setAttachments((prev) =>
           prev.map((it) =>
             it.localId === localId
@@ -465,6 +490,14 @@ export function MessageComposer({
     }, 80);
   }, [text, attachments.length, mentions.length, onClearReplyTarget]);
 
+  // One-line preview of a draft kept while collapsed (a picked suggestion,
+  // or a stored draft after remount). Whitespace runs, including newlines,
+  // collapse to single spaces so a draft that starts with a blank line
+  // still shows its text.
+  const draftPreview = disabled ? "" : text.trim().replace(/\s+/g, " ");
+  const pillText =
+    disabled && disabledReason ? disabledReason : resolvedPillLabel;
+
   const pillContent = (
     <View
       className="border-t border-border bg-background px-3 pt-2"
@@ -474,7 +507,8 @@ export function MessageComposer({
         onPress={expand}
         disabled={disabled}
         accessibilityRole="button"
-        accessibilityLabel={pillLabel}
+        accessibilityLabel={pillText}
+        accessibilityValue={draftPreview ? { text: draftPreview } : undefined}
         accessibilityState={{ disabled }}
         className="flex-row items-center gap-2 h-11 px-4 rounded-full bg-secondary active:opacity-80"
       >
@@ -483,9 +517,18 @@ export function MessageComposer({
           size={18}
           color={theme.mutedForeground}
         />
-        <Text className="text-base text-muted-foreground">
-          {disabled && disabledReason ? disabledReason : resolvedPillLabel}
-        </Text>
+        {draftPreview ? (
+          <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
+            {draftPreview}
+          </Text>
+        ) : (
+          <Text
+            className="flex-1 text-base text-muted-foreground"
+            numberOfLines={1}
+          >
+            {pillText}
+          </Text>
+        )}
       </Pressable>
     </View>
   );
@@ -589,20 +632,40 @@ export function MessageComposer({
             className="h-8 w-8"
           />
           <View className="flex-1" />
-          {isSending && renderStop ? (
+          {showStop && renderStop ? (
             renderStop()
           ) : (
             <IconButton
-              name="arrow-up"
-              iconSize={18}
+              name={primaryQueues ? "time-outline" : "arrow-up"}
+              iconSize={primaryQueues ? 19 : 18}
               color={theme.primaryForeground}
               variant="default"
-              onPress={handleSubmit}
+              onPress={() => void handleSubmit(primaryQueues)}
+              onLongPress={offersAlternate ? showAlternate : undefined}
               disabled={!canSend}
               hitSlop={12}
               className="h-8 w-8 rounded-full"
-              accessibilityLabel={t("composer.send")}
+              accessibilityLabel={
+                primaryQueues && queueAction
+                  ? queueAction.queueAccessibilityLabel
+                  : isSending && allowSubmitWhileSending && queueAction
+                    ? queueAction.steerAccessibilityLabel
+                    : t("composer.send")
+              }
               accessibilityState={{ disabled: !canSend }}
+              accessibilityActions={
+                offersAlternate && queueAction
+                  ? [{
+                      name: "longpress",
+                      label: alternateQueues
+                        ? queueAction.queueLabel
+                        : queueAction.steerLabel,
+                    }]
+                  : undefined
+              }
+              onAccessibilityAction={(event) => {
+                if (event.nativeEvent.actionName === "longpress") showAlternate();
+              }}
             />
           )}
         </View>

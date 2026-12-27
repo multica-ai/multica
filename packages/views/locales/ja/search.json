@@ -6,6 +6,7 @@
   "breadcrumb_aria": "現在のメニュー",
   "groups": {
     "pages": "ページ",
+    "views": "ビュー",
     "commands": "コマンド",
     "members": "メンバー",
     "agents": "エージェント",
@@ -15,6 +16,8 @@
     "autopilots": "オートパイロット",
     "chats": "チャット",
     "skills": "スキル",
+    "docs": "ドキュメント",
+    "settings": "設定",
     "cancelled": "キャンセル済み",
     "recent": "最近の項目",
     "workspaces": "ワークスペース",
@@ -33,16 +36,20 @@
   },
   "commands": {
     "current_theme_aria": "現在のテーマ",
+    "current_mode_aria": "現在のモード",
     "new_issue": "新規タスク",
     "new_project": "新規プロジェクト",
     "new_autopilot": "新規オートパイロット",
     "chat_with_agent": "エージェントとチャット",
     "change_theme": "テーマを切り替え...",
+    "cycle_page_width": "ページ幅を切り替え",
     "send_feedback": "フィードバックを送信",
     "copy_issue_link": "タスクのリンクをコピー",
     "copy_identifier": "識別子をコピー ({{identifier}})",
     "fold_all_comments": "すべてのコメントを折りたたむ",
-    "unfold_all_comments": "すべてのコメントを展開"
+    "unfold_all_comments": "すべてのコメントを展開",
+    "switch_to_classic_layout": "クラシックレイアウトに切り替え",
+    "switch_to_new_layout": "新しいレイアウトに切り替え"
   },
   "issue": {
     "change_status": "ステータスを変更...",
@@ -70,7 +77,7 @@
     "copy_link": "プロジェクトのリンクをコピー"
   },
   "agent": {
-    "chat": "{{name}} とチャット",
+    "chat": "{{name}} と新しいチャット",
     "assign_issue": "タスクを {{name}} に割り当て...",
     "new_issue": "{{name}} 用の新規タスク",
     "pin_in_chat": "チャットにピン留め",
@@ -86,7 +93,8 @@
     "archive": "アーカイブ",
     "mark_unread": "未読にする",
     "mark_all_read": "インボックスをすべて既読にする",
-    "archive_all_read": "既読のインボックス項目をすべてアーカイブ"
+    "archive_all_read": "既読のインボックス項目をすべてアーカイブ",
+    "mark_done_archive": "完了にしてアーカイブ"
   },
   "chat": {
     "link_project": "プロジェクトに関連付け...",
@@ -103,7 +111,6 @@
     "project": "プロジェクト",
     "parent": "親タスク",
     "quick_actions": "クイックアクション",
-    "theme": "テーマ",
     "project_status": "プロジェクトのステータス",
     "no_project": "プロジェクトなし",
     "current": "現在"
@@ -111,7 +118,8 @@
   "theme": {
     "light": "ライト",
     "dark": "ダーク",
-    "system": "システム"
+    "system": "システム",
+    "browse_store": "テーマストアを見る..."
   },
   "toast": {
     "link_copied": "リンクをコピーしました",
@@ -122,9 +130,14 @@
     "unsubscribed": "購読を解除しました",
     "label_added": "ラベル {{name}} を追加しました",
     "label_removed": "ラベル {{name}} を削除しました",
-    "label_failed": "一部のタスクにラベル {{name}} を追加できませんでした",
     "update_failed": "更新に失敗しました",
     "assigned": "{{identifier}} を {{name}} に割り当てました"
+  },
+  "search_status": {
+    "comments_incomplete": "コメントの検索が完了しなかったため、表示されていないタスクがあるかもしれません。",
+    "no_title_matches": "タイトルと説明に一致するものはありません。コメントの検索は完了していません。",
+    "failed": "検索が完了しませんでした。",
+    "retry": "再試行"
   },
   "empty": {
     "no_results": "結果が見つかりません。",
@@ -133,18 +146,12 @@
     "type_to_find_people": "入力してメンバーとエージェントを検索"
   },
   "delegate": {
-    "heading": "エージェントに依頼",
-    "create_and_assign": "タスクを作成して {{name}} に割り当て",
-    "squad": "スクワッド",
-    "context_aria": "添付するコンテキスト",
-    "parent": "{{identifier}} の配下",
-    "pick_crumb": "選択",
-    "pick_another": "別のエージェントやスクワッドに依頼...",
-    "detected": "指示として認識"
+    "row": "エージェントに依頼：「{{prompt}}」",
+    "hint": "エージェントで作成"
   },
   "best": {
     "assign": "{{subject}} を {{name}} に割り当て",
-    "chat": "{{name}} とチャット",
+    "chat": "{{name}} と新しいチャット",
     "new_issue_in": "{{name}} にタスクを作成"
   },
   "types": {
@@ -153,14 +160,15 @@
     "agent": "エージェント",
     "autopilot": "オートパイロット",
     "squad": "スクワッド",
-    "member": "メンバー"
+    "member": "メンバー",
+    "doc": "ドキュメント",
+    "chat": "チャット",
+    "view": "ビュー"
   },
   "footer": {
     "navigate": "選択",
     "select": "実行",
     "open_in_new_tab": "新しいタブで開く",
-    "delegate": "作成して {{name}} に依頼",
-    "search_instead": "キーワードとして検索",
     "back": "戻る",
     "prefix_commands": "コマンド",
     "prefix_issues": "タスク",
@@ -168,5 +176,6 @@
   },
   "trigger": {
     "label": "検索..."
-  }
+  },
+  "untitled_doc": "無題"
 }

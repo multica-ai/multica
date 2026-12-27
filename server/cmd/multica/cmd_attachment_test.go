@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,8 +11,49 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
 )
+
+func TestRunAttachmentDownloadInterruptedBodyPreservesTarget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/attachments/att-interrupted":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"filename": "report.txt", "download_url": "/download",
+			})
+		case "/download":
+			w.Header().Set("Content-Length", "71")
+			_, _ = io.WriteString(w, "payload")
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	setCLITestServerEnv(t, srv.URL)
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+	outputDir := t.TempDir()
+	dest := filepath.Join(outputDir, "report.txt")
+	if err := os.WriteFile(dest, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newAttachmentDownloadTestCmd()
+	_ = cmd.Flags().Set("output-dir", outputDir)
+	out, err := captureStdout(t, func() error {
+		return runAttachmentDownload(cmd, []string{"att-interrupted"})
+	})
+	if !errors.Is(err, io.ErrUnexpectedEOF) || cli.ExitCodeFor(err) != cli.ExitNetwork {
+		t.Fatalf("expected network error preserving unexpected EOF, got %v (exit %d)", err, cli.ExitCodeFor(err))
+	}
+	if !strings.HasPrefix(err.Error(), "download file: ") || out != "" {
+		t.Errorf("error context or failure output changed: err=%v stdout=%q", err, out)
+	}
+	data, readErr := os.ReadFile(dest)
+	if readErr != nil || string(data) != "original" {
+		t.Fatalf("target changed after interrupted download: data=%q err=%v", data, readErr)
+	}
+}
 
 func newAttachmentDownloadTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "download"}
@@ -315,5 +358,61 @@ func TestRunAttachmentDownloadRequiresDownloadURL(t *testing.T) {
 	cmd := newAttachmentDownloadTestCmd()
 	if err := runAttachmentDownload(cmd, []string{"att-no-url"}); err == nil || !strings.Contains(err.Error(), "no download URL") {
 		t.Fatalf("runAttachmentDownload error = %v, want missing download URL", err)
+	}
+}
+
+func TestRunAttachmentDownloadChecksCompleteness(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		size    any
+		body    string
+		wantErr bool
+	}{
+		{"short", 200, 10, "abcd", true},
+		{"long", 200, "3", "abcd", true},
+		{"zero mismatch", 200, 0, "abcd", true},
+		{"partial", 206, nil, "abcd", true},
+		{"no content", 204, nil, "", true},
+		{"empty", 200, 0, "", false},
+		{"unknown size", 200, nil, "abcd", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/download" {
+					w.WriteHeader(tc.status)
+					if tc.body != "" {
+						_, _ = io.WriteString(w, tc.body)
+					}
+					return
+				}
+				att := map[string]any{"filename": "report.txt", "download_url": "/download"}
+				if tc.size != nil {
+					att["size_bytes"] = tc.size
+				}
+				_ = json.NewEncoder(w).Encode(att)
+			}))
+			defer srv.Close()
+			setCLITestServerEnv(t, srv.URL)
+			t.Setenv("MULTICA_TOKEN", "mat_test-token")
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "report.txt")
+			if err := os.WriteFile(dest, []byte("original"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := newAttachmentDownloadTestCmd()
+			_ = cmd.Flags().Set("output-dir", dir)
+			out, err := captureStdout(t, func() error { return runAttachmentDownload(cmd, []string{"att"}) })
+			if (err != nil) != tc.wantErr || (tc.wantErr && out != "") {
+				t.Errorf("err=%v stdout=%q", err, out)
+			}
+			want := tc.body
+			if tc.wantErr {
+				want = "original"
+			}
+			if got, err := os.ReadFile(dest); err != nil || string(got) != want {
+				t.Errorf("target=%q err=%v, want %q", got, err, want)
+			}
+		})
 	}
 }

@@ -3,7 +3,7 @@
  * Wire shape mirrors `LarkInstallationResponse` in
  * `server/internal/handler/lark.go`. New fields the backend adds in the
  * future MUST default to optional so older desktop builds keep parsing
- * the response — see CLAUDE.md → API Response Compatibility. */
+ * the response. */
 export interface LarkInstallation {
   id: string;
   workspace_id: string;
@@ -16,8 +16,7 @@ export interface LarkInstallation {
   /** Which Lark cloud the bot lives on: "feishu" (mainland) or "lark"
    * (international). Auto-detected at install time. Optional so an older
    * desktop build parsing a newer server — or a newer build hitting a
-   * server that predates the field — defaults to Feishu in the UI
-   * (see CLAUDE.md → API Response Compatibility). */
+   * server that predates the field — defaults to Feishu in the UI. */
   region?: "feishu" | "lark" | string;
   /** First valid message observed for this binding; absence means no recorded proof. */
   first_message_received_at?: string | null;

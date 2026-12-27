@@ -50,9 +50,44 @@ Desktop saves tabs per workspace. For example, if you open three issues in works
 
 <DesktopTabsDemo />
 
-A given resource opens only once in the current workspace. Tabs can be reordered, pinned, and closed, and each keeps its own forward/back history and scroll position. Pinned tabs sit at the left end and have no close button; unpin a tab to close it. Opening another page from a pinned tab opens a new tab, and the pinned tab stays where it is. Clicking or pasting an app link for this deployment opens it directly in a tab instead of jumping to the browser.
+By default, navigating to a resource opens it only once in the current workspace; explicitly choosing **Open in new tab** from a doc menu or a doc tab's context menu creates and activates a new tab for that doc (while **Open in new window** focuses an existing standalone window for the same doc). Tabs can be reordered, pinned, and closed, and each keeps its own forward/back history and scroll position. Pinned tabs sit at the left end and have no close button; unpin a tab to close it. Opening another page from a pinned tab opens a new tab, and the pinned tab stays where it is. Clicking or pasting an app link for this deployment opens it directly in a tab instead of jumping to the browser. Use `⌘T` (`Ctrl+T`) to open a new tab, `⇧⌘T` (`Ctrl+Shift+T`) to reopen the last closed tab in the current workspace, and `⇧⌘N` (`Ctrl+Shift+N`) to open a new workspace window; the native application menu exposes these actions along with navigation, settings, updates, and the local daemon monitor.
+
+By default, use **+** or **New Tab** to start an issue. Each tab keeps its own draft, including attachments. Select **Add title** to name it yourself. Creating the issue opens it in the same tab. To keep writing issues with the same project, status and assignee, enable **Create another** under **…**.
+
+To open **All issues** instead, go to **Settings → Preferences → Issues → New tabs open**. This applies to the next new tab in any workspace on this device. Open drafts stay intact.
+
+Switching between Board, List, Table, Swimlane, and Gantt in a tab also keeps each view's latest scroll position, including the board's horizontal position and scrolling within its columns.
 
 Logging out clears every tab saved on the machine, so the next person to sign in never sees pages left behind by the previous account.
+
+## Opening links in Desktop
+
+When you open a shared Multica link to an issue, chat session, project, or doc from outside the browser (for example, from an IM app), the web page automatically hands it off to Multica Desktop—preserving comment anchors—if you have used a compatible Desktop version on the same OS within the last 30 days. The web page still loads normally with an **Opening in Desktop** card in the bottom-right corner where you can retry or choose **Don't open automatically**.
+
+- **Turn automatic handoff on or off**: Open **Settings → Preferences** in the web app and toggle **Automatically open links in Desktop** (stored per browser and kept across sign-outs).
+- **Open manually anytime**: Every issue, chat, project, and doc page also includes **Open in Desktop** in its **⋯** menu.
+- **Not signed in on the web**: On a desktop browser, the sign-in page shows an **Open in Desktop** link so you can jump straight into the desktop app without signing in to the web first; once confirmed, future links hand off automatically for 30 days. Signing in on the web instead returns to the linked page without jumping away.
+- **Browsers without silent protocol fallback**: On Safari, Firefox, and in-app browsers such as Feishu/Lark, the first external link shows an **Open in Desktop?** card in the bottom-right corner instead of launching immediately; clicking **Open in Desktop** confirms that browser so future links hand off automatically (signing in to Desktop from that browser also confirms it), and **Don't ask again** turns off automatic handoff for that browser.
+
+## Voice input
+
+Desktop can transcribe speech into chat, comments, replies, and descriptions when creating issues on your computer. Voice input is **off by default** and isn't available in the web app.
+
+1. Open **Settings → Voice input** and turn on **Voice input**.
+2. Download a speech model for the languages you use. Downloads need an internet connection; transcription runs locally once the model is installed. If the page reports that on-device transcription is unavailable, this build has no usable speech engine on your computer.
+3. Allow microphone access when prompted. You can choose and test the microphone on the same settings page.
+
+The default **Tap or hold** mode offers two ways to dictate: click the mic to start, then click the checkmark to insert the text; or hold the mic while speaking and release it to insert. Inserting leaves the text in the editor for you to review. In chat and comments, the send button in the recording bar, or `Enter` while that bar is recording, transcribes and sends. `Esc` cancels.
+
+The voice shortcut is **unassigned by default**. Set it under **Settings → Shortcuts**; it works while a supported editor is visible, even without focus. You can also choose tap-only or hold-only activation under **Voice input**.
+
+### Recordings and history
+
+Audio is transcribed on this computer without being uploaded for transcription. Text you send is submitted as an ordinary chat message or comment.
+
+Recordings and transcripts are kept locally for **30 days by default**. Under **Settings → Voice input → History**, you can play recordings, copy text, retry transcription, delete entries, or clear everything. **Keep history** offers no retention, 1 day, 7 days, 30 days, or forever.
+
+Turning off **Voice input** hides the mic and disables its shortcut. It does not delete recordings already saved; history remains accessible on the same page.
 
 ## Built-in daemon
 
@@ -66,9 +101,21 @@ It never reads or overwrites the default profile you use in the terminal. If you
 
 You can check runtime status and logs in Desktop's settings. If a tool isn't detected, first confirm it runs in a regular terminal and is logged in, then restart Desktop's daemon.
 
+Desktop also shows a local daemon icon in the macOS menu bar and in the Windows and Linux system tray. On macOS, the active local run count beside the icon is off by default and can be enabled in **Settings → Daemon**; clicking the menu bar icon opens a native macOS menu with live active task details (identifier, title, agent, provider, click-to-open), a **Recent Runs** submenu, quick shortcuts (Open Multica, New Issue, unread Inbox count when present, New Workspace Window), direct access to live daemon logs and settings, and start/restart/stop controls (with a native confirmation prompt while runs are active). On Windows and Linux, clicking the tray icon brings Multica forward and right-clicking opens the tray menu with active local runs and daemon controls (respecting externally managed daemons such as WSL2).
+
+Desktop asks before quitting. On Windows and Linux this includes closing the last window. By default the daemon keeps working in the background. With **Auto-stop on quit** enabled, quitting interrupts active runs and pauses environment management, though services may keep running. When this device is idle, you can choose **Don’t ask when idle** to skip future idle prompts. Active runs, active environments and unknown activity always trigger confirmation and defer automatic installation on Windows.
+
+### Local storage
+
+Open **Settings → Storage** to inspect disk space used by local workspaces on this device and the automatic cleanup quota. Click **Free up space** to preview what the [daemon cleanup rules](/daemon-runtimes#cleanup) would remove. Active runs are skipped, but expired directories can still contain uncommitted changes or unpushed commits. Save that work before confirming.
+
+Under **Local workspaces**, switch between **All** and **Cleanable** to inspect directories, reveal them in your file manager, or delete them individually. Deleting a directory with pending changes or unknown Git state requires extra confirmation. When the local daemon is stopped, the panel still shows read-only usage and asks you to start the daemon before cleaning.
+
 ## Updating Desktop
 
-Auto-update is on by default. The app checks for and downloads new versions in the background; once a download finishes you can restart to install immediately or let it install on the next quit. Under **Settings → Updates** you can turn off automatic checks or check for new versions manually.
+Auto-update is on by default. The app checks for and downloads new versions in the background; once a download finishes, Desktop shows an update card once per version in the bottom-right corner of the active window during a quiet moment (with **Restart now**, **Later**, and **See changelog**). Choosing **Later**, closing it, or clicking outside (in wide windows) folds the update into the indicator at the bottom of the app rail across open windows (in narrow windows, inside the navigation drawer's rail with a green dot on the sidebar toggle) so you can click it to reopen the prompt beside the icon anytime, or let the update install on the next quit. Under **Settings → Updates** you can turn off automatic checks, check for new versions manually, or click **Restart now** directly when a download is ready.
+
+If a manual check or download fails, Settings shows a short message and a **Retry** button. You can keep using the current version while retrying.
 
 Updates are distributed per OS and CPU architecture:
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -41,6 +42,49 @@ type validatedRuntimeProbe struct {
 	ProviderSummary []byte
 	OnlineCount     pgtype.Int4
 	OfflineCount    pgtype.Int4
+}
+
+type recentDesktopClient struct {
+	OS           string    `json:"os"`
+	Version      string    `json:"version"`
+	LastActiveAt time.Time `json:"last_active_at"`
+}
+
+type recentDesktopClientsResponse struct {
+	Clients []recentDesktopClient `json:"clients"`
+}
+
+// ListRecentDesktopClients returns the current user's most recently active
+// desktop client per OS from the last 30 days. Used by the web app when an
+// external link arrives to decide whether to hand off to Multica Desktop.
+func (h *Handler) ListRecentDesktopClients(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	userUUID, ok := parseUUIDOrBadRequest(w, userID, "user id")
+	if !ok {
+		return
+	}
+
+	rows, err := h.Queries.ListRecentDesktopClientUsage(r.Context(), userUUID)
+	if err != nil {
+		slog.Error("failed to list recent desktop clients", "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to load recent desktop clients")
+		return
+	}
+
+	clients := make([]recentDesktopClient, 0, len(rows))
+	for _, row := range rows {
+		clients = append(clients, recentDesktopClient{
+			OS:           row.Os,
+			Version:      row.ClientVersion,
+			LastActiveAt: row.LastActiveAt.Time.UTC(),
+		})
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, recentDesktopClientsResponse{Clients: clients})
 }
 
 // UpsertClientUsage records at most one row per user, client installation, and

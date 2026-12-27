@@ -1,10 +1,11 @@
 import * as React from 'react'
 import { codeToHtml, bundledLanguages, type BundledLanguage } from 'shiki'
-import { Copy, Check } from "@multica/ui/icons"
 import { useTranslation } from "react-i18next"
+import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon"
 import { Button } from "@multica/ui/components/ui/button"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@multica/ui/components/ui/tooltip"
 import { cn } from '@multica/ui/lib/utils'
+import { useScrollFade } from '@multica/ui/hooks/use-scroll-fade'
 import { copyText } from '../lib/clipboard'
 import {
   CODE_LIGATURE_CLASS,
@@ -71,6 +72,8 @@ export function CodeBlock({
   const [highlighted, setHighlighted] = React.useState<string | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
   const [copied, setCopied] = React.useState(false)
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const scrollFadeStyle = useScrollFade(scrollRef, 24, 'horizontal')
 
   // Resolve language alias - keep as string to allow 'text' fallback
   const langLower = language.toLowerCase()
@@ -196,11 +199,7 @@ export function CodeBlock({
                 className="opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-foreground"
                 aria-label={t(($) => $.copy_code)}
               >
-                {copied ? (
-                  <Check className="size-3.5 text-success" />
-                ) : (
-                  <Copy className="size-3.5" />
-                )}
+                <CopyCheckIcon copied={copied} />
               </Button>
             }
           />
@@ -209,7 +208,7 @@ export function CodeBlock({
       </div>
 
       {/* Code content */}
-      <div className="p-3 overflow-x-auto">
+      <div ref={scrollRef} style={scrollFadeStyle} className="p-3 overflow-x-auto">
         {isLoading || !highlighted ? (
           <pre className={cn('font-mono text-body whitespace-pre-wrap break-all', CODE_LIGATURE_CLASS)}>
             <code className={cn('font-mono', CODE_LIGATURE_CLASS)}>{code}</code>

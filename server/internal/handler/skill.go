@@ -13,13 +13,16 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	skillpkg "github.com/multica-ai/multica/server/internal/skill"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -42,6 +45,15 @@ func sanitizeNullBytes(s string) string {
 	return util.SanitizeTextForPostgres(s)
 }
 
+// sanitizeNullBytesPtr is sanitizeNullBytes for an optional request field.
+func sanitizeNullBytesPtr(s *string) *string {
+	if s == nil {
+		return nil
+	}
+	clean := sanitizeNullBytes(*s)
+	return &clean
+}
+
 // --- Response structs ---
 
 type SkillResponse struct {
@@ -51,9 +63,14 @@ type SkillResponse struct {
 	Description string  `json:"description"`
 	Content     string  `json:"content"`
 	Config      any     `json:"config"`
+	Revision    int64   `json:"revision"`
 	CreatedBy   *string `json:"created_by"`
 	CreatedAt   string  `json:"created_at"`
 	UpdatedAt   string  `json:"updated_at"`
+	// Visibility is who may view the skill: "workspace" or "members"
+	// (VisibleTo, the creator and workspace owners/admins).
+	Visibility string   `json:"visibility"`
+	VisibleTo  []string `json:"visible_to"`
 }
 
 // SkillSummaryResponse is the list-endpoint shape: everything SkillResponse
@@ -62,14 +79,19 @@ type SkillResponse struct {
 // links (GH multica-ai/multica#2174). Detail endpoints still return the full
 // SkillResponse with content.
 type SkillSummaryResponse struct {
-	ID          string  `json:"id"`
-	WorkspaceID string  `json:"workspace_id"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	Config      any     `json:"config"`
-	CreatedBy   *string `json:"created_by"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
+	ID          string   `json:"id"`
+	WorkspaceID string   `json:"workspace_id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Config      any      `json:"config"`
+	CreatedBy   *string  `json:"created_by"`
+	CreatedAt   string   `json:"created_at"`
+	UpdatedAt   string   `json:"updated_at"`
+	Visibility  string   `json:"visibility"`
+	VisibleTo   []string `json:"visible_to"`
+	// Restricted is set on agent-scoped responses for a skill the viewer may
+	// not open; such a summary carries only its id, name and enabled flag.
+	Restricted bool `json:"restricted,omitempty"`
 	// Enabled is only populated for agent-scoped skill responses. Workspace
 	// skill lists describe the skill itself, so they omit assignment state.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -90,6 +112,12 @@ type AgentSkillSummary struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Enabled     bool   `json:"enabled"`
+	// Restricted marks a skill the viewer may not open: only its name is
+	// shown, so whoever manages the agent can still see and remove it.
+	Restricted bool `json:"restricted,omitempty"`
+	// membersOnly marks a skill only specific members may view; a
+	// workspace-wide broadcast shows it as restricted to everyone.
+	membersOnly bool
 }
 
 type SkillFileResponse struct {
@@ -142,6 +170,7 @@ type SkillWithFilesResponse struct {
 // how large the skill is and which part of it is large.
 type SkillWithFileMetadataResponse struct {
 	SkillSummaryResponse
+	Revision int64 `json:"revision"`
 	// ContentSize / ContentHash describe the SKILL.md body that `content`
 	// would have carried.
 	ContentSize int64                       `json:"content_size"`
@@ -178,9 +207,12 @@ func skillToResponse(s db.Skill) SkillResponse {
 		Description: s.Description,
 		Content:     s.Content,
 		Config:      decodeSkillConfig(s.Config),
+		Revision:    s.Revision,
 		CreatedBy:   uuidToPtr(s.CreatedBy),
 		CreatedAt:   timestampToString(s.CreatedAt),
 		UpdatedAt:   timestampToString(s.UpdatedAt),
+		Visibility:  s.Visibility,
+		VisibleTo:   skillVisibleToStrings(s.CreatedBy, s.VisibleTo),
 	}
 }
 
@@ -229,6 +261,7 @@ func skillSummaryToResponse(
 	config []byte,
 	createdBy pgtype.UUID,
 	createdAt, updatedAt pgtype.Timestamptz,
+	visibility string, visibleTo []pgtype.UUID,
 ) SkillSummaryResponse {
 	return SkillSummaryResponse{
 		ID:          uuidToString(id),
@@ -239,6 +272,8 @@ func skillSummaryToResponse(
 		CreatedBy:   uuidToPtr(createdBy),
 		CreatedAt:   timestampToString(createdAt),
 		UpdatedAt:   timestampToString(updatedAt),
+		Visibility:  visibility,
+		VisibleTo:   skillVisibleToStrings(createdBy, visibleTo),
 	}
 }
 
@@ -281,6 +316,9 @@ type CreateSkillRequest struct {
 	Content     string                   `json:"content"`
 	Config      any                      `json:"config"`
 	Files       []CreateSkillFileRequest `json:"files,omitempty"`
+	// Visibility and VisibleTo are optional; omitted is the whole workspace.
+	Visibility *string  `json:"visibility,omitempty"`
+	VisibleTo  []string `json:"visible_to,omitempty"`
 }
 
 type CreateSkillFileRequest struct {
@@ -294,6 +332,19 @@ type UpdateSkillRequest struct {
 	Content     *string                  `json:"content"`
 	Config      any                      `json:"config"`
 	Files       []CreateSkillFileRequest `json:"files,omitempty"`
+	// BaseRevision is the skill revision the client edited; the write is
+	// refused with 409 if anyone saved since. Optional: omitted keeps
+	// last-write-wins for clients that predate skill revisions.
+	BaseRevision *int64 `json:"base_revision,omitempty"`
+	// Visibility "workspace" clears VisibleTo. VisibleTo alone replaces the
+	// list of a skill that is already "members".
+	Visibility *string   `json:"visibility,omitempty"`
+	VisibleTo  *[]string `json:"visible_to,omitempty"`
+}
+
+type UpsertSkillFileRequest struct {
+	CreateSkillFileRequest
+	BaseRevision *int64 `json:"base_revision,omitempty"`
 }
 
 type SetAgentSkillsRequest struct {
@@ -331,6 +382,9 @@ func (h *Handler) loadSkillForUser(w http.ResponseWriter, r *http.Request, id st
 		writeError(w, http.StatusNotFound, "skill not found")
 		return skill, false
 	}
+	if !h.requireSkillVisible(w, r, skill) {
+		return db.Skill{}, false
+	}
 	return skill, true
 }
 
@@ -340,10 +394,21 @@ func (h *Handler) ListSkills(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID := parseUUID(workspaceID)
 
-	skills, err := h.Queries.ListSkillSummariesByWorkspace(r.Context(), wsUUID)
+	rows, err := h.Queries.ListSkillSummariesByWorkspace(r.Context(), wsUUID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list skills")
 		return
+	}
+	viewer, err := h.skillViewerFor(r, wsUUID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list skills")
+		return
+	}
+	skills := make([]db.ListSkillSummariesByWorkspaceRow, 0, len(rows))
+	for _, s := range rows {
+		if viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
+			skills = append(skills, s)
+		}
 	}
 
 	ids := make([]pgtype.UUID, len(skills))
@@ -356,7 +421,7 @@ func (h *Handler) ListSkills(w http.ResponseWriter, r *http.Request) {
 	for i, s := range skills {
 		resp[i] = skillSummaryToResponse(
 			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
-			s.CreatedBy, s.CreatedAt, s.UpdatedAt,
+			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo,
 		)
 		// Own a non-nil slice so JSON is `labels: []` (not `null`/omitted).
 		// append(nil, xs...) keeps a nil header when xs is empty.
@@ -508,7 +573,9 @@ func (h *Handler) writeSkillMetadata(w http.ResponseWriter, r *http.Request, ski
 		SkillSummaryResponse: skillSummaryToResponse(
 			skill.ID, skill.WorkspaceID, skill.Name, skill.Description,
 			skill.Config, skill.CreatedBy, skill.CreatedAt, skill.UpdatedAt,
+			skill.Visibility, skill.VisibleTo,
 		),
+		Revision:    skill.Revision,
 		ContentSize: int64(len(skill.Content)),
 		ContentHash: contentHash(skill.Content),
 		Files:       fileResps,
@@ -545,6 +612,18 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := validateSkillWriteBudget(req.Content, req.Files); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	access, ok := h.resolveNewSkillAccess(w, r, workspaceUUID, creatorUUID, req.Visibility, req.VisibleTo)
+	if !ok {
+		return
+	}
+	admission, ok := h.admitNewSkillAccess(w, r, workspaceUUID, access)
+	if !ok {
+		return
+	}
 
 	resp, err := h.createSkillWithFiles(r.Context(), skillCreateInput{
 		WorkspaceID: workspaceUUID,
@@ -554,6 +633,7 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 		Content:     req.Content,
 		Config:      req.Config,
 		Files:       req.Files,
+		Access:      access,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -564,8 +644,9 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create skill")
 		return
 	}
+	admission.admitted(r.Context())
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-	h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+	h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -578,7 +659,7 @@ func (h *Handler) canManageSkill(w http.ResponseWriter, r *http.Request, skill d
 		return false
 	}
 	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	isSkillCreator := skill.CreatedBy.Valid && uuidToString(skill.CreatedBy) == requestUserID(r)
+	isSkillCreator := h.requestIsUser(r, skill.CreatedBy)
 	if !isAdmin && !isSkillCreator {
 		writeError(w, http.StatusForbidden, "only the skill creator can manage this skill")
 		return false
@@ -593,6 +674,41 @@ func (h *Handler) canManageSkill(w http.ResponseWriter, r *http.Request, skill d
 // edit it in-app instead. See MUL-2701 / MUL-2800.
 func canOverwriteSkillByLocalImport(userID string, skill db.Skill) bool {
 	return skill.CreatedBy.Valid && uuidToString(skill.CreatedBy) == userID
+}
+
+// validSkillBaseRevision rejects a base_revision no skill can have. Revisions
+// start at 1, so 0 is a client bug (an unset field sent anyway), not "skip
+// the check".
+func validSkillBaseRevision(w http.ResponseWriter, base *int64) bool {
+	if base != nil && *base <= 0 {
+		writeError(w, http.StatusBadRequest, "base_revision must be a positive revision from GET /api/skills/{id}")
+		return false
+	}
+	return true
+}
+
+// checkSkillBaseRevision must run inside the write transaction, before the
+// write. It locks the skill row and answers 409 when the caller named the
+// revision it edited and someone has saved since. With no base revision it is
+// a no-op, so clients that predate skill revisions keep last-write-wins.
+func checkSkillBaseRevision(w http.ResponseWriter, r *http.Request, qtx *db.Queries, skillID pgtype.UUID, base *int64) bool {
+	if base == nil {
+		return true
+	}
+	current, err := qtx.LockSkillForVersioning(r.Context(), skillID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "skill not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to load skill")
+		}
+		return false
+	}
+	if current.Revision != *base {
+		writeRevisionConflict(w, "skill", current.ID, *base, current.Revision)
+		return false
+	}
+	return true
 }
 
 func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
@@ -610,12 +726,37 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	if req.Name != nil && *req.Name == "" {
+		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
 
 	for _, f := range req.Files {
 		if !validateFilePath(f.Path) {
 			writeError(w, http.StatusBadRequest, "invalid file path: "+f.Path)
 			return
 		}
+	}
+	if !validSkillBaseRevision(w, req.BaseRevision) {
+		return
+	}
+	accessChange := req.Visibility != nil || req.VisibleTo != nil
+	if req.Visibility != nil && !parseSkillVisibility(w, *req.Visibility) {
+		return
+	}
+	var requestedVisibleTo []pgtype.UUID
+	if req.VisibleTo != nil {
+		if requestedVisibleTo, ok = parseSkillVisibleTo(w, *req.VisibleTo); !ok {
+			return
+		}
+	}
+	// Read the release switch and the paid feature before the skill row is
+	// locked; whether the write adds is decided against the locked row.
+	released := true
+	var feature paidFeature
+	if skillAccessRequestMayAdd(req) {
+		released = h.skillAccessReleased(r.Context())
+		feature = h.paidFeature(r.Context(), skill.WorkspaceID, entitlement.FeatureSkillAccessMembers)
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -627,8 +768,54 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
+	if !checkSkillBaseRevision(w, r, qtx, skill.ID, req.BaseRevision) {
+		return
+	}
+	if err := ensureSkillVersionBaseline(r.Context(), qtx, skill.ID); err != nil {
+		slog.Warn("skill version baseline failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
+		return
+	}
+
+	var admission featureAdmission
+	if accessChange {
+		locked, err := qtx.LockSkillForVersioning(r.Context(), skill.ID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "skill not found")
+			} else {
+				writeError(w, http.StatusInternalServerError, "failed to load skill")
+			}
+			return
+		}
+		before := skillAccessOf(locked)
+		after, ok := resolveSkillAccessChange(w, r, qtx, locked, req.Visibility, requestedVisibleTo, req.VisibleTo != nil)
+		if !ok {
+			return
+		}
+		if skillAccessAdds(before, after) {
+			if !released {
+				writeSkillAccessDisabled(w)
+				return
+			}
+			if admission, ok = feature.addition(r.Context(), skillAccessOperation(before)); !ok {
+				writeFeatureLocked(w, entitlement.FeatureSkillAccessMembers)
+				return
+			}
+		}
+		if before.Visibility != after.Visibility || !slices.Equal(before.VisibleTo, after.VisibleTo) {
+			if _, err := qtx.UpdateSkillAccess(r.Context(), db.UpdateSkillAccessParams{
+				ID: skill.ID, Visibility: after.Visibility, VisibleTo: after.VisibleTo,
+			}); err != nil {
+				slog.Warn("update skill access failed", append(logger.RequestAttrs(r), "error", err)...)
+				writeError(w, http.StatusInternalServerError, "failed to update skill")
+				return
+			}
+		}
+	}
+
 	params := db.UpdateSkillParams{
-		ID: parseUUID(id),
+		ID: skill.ID,
 	}
 	if req.Name != nil {
 		params.Name = pgtype.Text{String: sanitizeNullBytes(*req.Name), Valid: true}
@@ -681,17 +868,39 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 			fileResps = append(fileResps, skillFileToResponse(sf))
 		}
 	} else {
-		files, _ := qtx.ListSkillFiles(r.Context(), skill.ID)
+		files, err := qtx.ListSkillFiles(r.Context(), skill.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list skill files")
+			return
+		}
 		fileResps = make([]SkillFileResponse, len(files))
 		for i, f := range files {
 			fileResps[i] = skillFileToResponse(f)
 		}
+	}
+	if req.Content != nil || req.Files != nil {
+		if err := validateSkillResponseBudget(SkillWithFilesResponse{
+			SkillResponse: skillToResponse(skill), Files: fileResps,
+		}); err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
+	}
+
+	if _, err := recordSkillVersion(r.Context(), qtx, skill.ID, skillVersionRecord{
+		Source:    skillVersionSourceUpdate,
+		CreatedBy: parseUUID(requestUserID(r)),
+	}); err != nil {
+		slog.Warn("record skill version failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to update skill")
+		return
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit")
 		return
 	}
+	admission.admitted(r.Context())
 
 	resp := SkillWithFilesResponse{
 		SkillResponse: skillToResponse(skill),
@@ -699,8 +908,50 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	wsID := h.resolveWorkspaceID(r)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
-	h.publish(protocol.EventSkillUpdated, wsID, actorType, actorID, map[string]any{"skill": resp})
+	h.publishSkillChanged(protocol.EventSkillUpdated, wsID, actorType, actorID, resp.SkillResponse)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// skillAccessRequestMayAdd reports whether an update could add to
+// skill_access_members: only one that asks for members visibility or names
+// someone. Other requests skip reading the feature.
+func skillAccessRequestMayAdd(req UpdateSkillRequest) bool {
+	return (req.Visibility != nil && *req.Visibility == skillVisibilityMembers) ||
+		(req.VisibleTo != nil && len(*req.VisibleTo) > 0)
+}
+
+// resolveSkillAccessChange applies an update's visibility and visible_to to
+// the locked skill. "workspace" clears the list. "members" keeps the list of
+// a skill that already has that visibility and starts an empty one
+// otherwise; a visible_to in the request replaces it. visible_to alone is
+// only valid on a skill that is already "members".
+func resolveSkillAccessChange(w http.ResponseWriter, r *http.Request, qtx *db.Queries, locked db.Skill, visibility *string, visibleTo []pgtype.UUID, hasVisibleTo bool) (skillAccess, bool) {
+	before := skillAccessOf(locked)
+	after := before
+	after.VisibleTo = append([]pgtype.UUID{}, before.VisibleTo...)
+	if visibility != nil {
+		if *visibility == skillVisibilityWorkspace {
+			after.Visibility = skillVisibilityWorkspace
+			after.VisibleTo = []pgtype.UUID{}
+			return after, true
+		}
+		if !before.restricted() {
+			after.VisibleTo = []pgtype.UUID{}
+		}
+		after.Visibility = skillVisibilityMembers
+	} else if !before.restricted() {
+		writeError(w, http.StatusBadRequest, `visible_to requires visibility "members"`)
+		return skillAccess{}, false
+	}
+	if hasVisibleTo {
+		normalized, err := normalizeSkillVisibleTo(r.Context(), qtx, locked.WorkspaceID, locked.CreatedBy, visibleTo)
+		if err != nil {
+			writeSkillVisibleToError(w, err)
+			return skillAccess{}, false
+		}
+		after.VisibleTo = normalized
+	}
+	return after, true
 }
 
 func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
@@ -724,10 +975,7 @@ func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to remove skill label assignments")
 		return
 	}
-	if err := qtx.DeleteSkill(r.Context(), db.DeleteSkillParams{
-		ID:          skill.ID,
-		WorkspaceID: skill.WorkspaceID,
-	}); err != nil {
+	if err := deleteSkillRows(r.Context(), qtx, skill.ID, skill.WorkspaceID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete skill")
 		return
 	}
@@ -740,11 +988,24 @@ func (h *Handler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// deleteSkillRows deletes a skill and, in a statement after it, the files and
+// agent assignments no foreign key removes any more (MUL-11572).
+func deleteSkillRows(ctx context.Context, qtx *db.Queries, skillID, workspaceID pgtype.UUID) error {
+	if err := qtx.DeleteSkill(ctx, db.DeleteSkillParams{ID: skillID, WorkspaceID: workspaceID}); err != nil {
+		return err
+	}
+	return qtx.DeleteSkillDependents(ctx, []pgtype.UUID{skillID})
+}
+
 // --- Skill import ---
 
 type ImportSkillRequest struct {
 	URL        string `json:"url"`
 	OnConflict string `json:"on_conflict,omitempty"`
+	// Visibility and VisibleTo apply to a skill the import creates; an
+	// overwrite keeps the existing skill's access.
+	Visibility *string  `json:"visibility,omitempty"`
+	VisibleTo  []string `json:"visible_to,omitempty"`
 }
 
 const (
@@ -799,6 +1060,45 @@ var errImportCapExceeded = errors.New("import cap exceeded")
 // safely but should be retried, so it maps to a retryable HTTP status rather
 // than a permanent error.
 var errImportSourceUnavailable = errors.New("import source temporarily unavailable")
+
+// importInputError marks a skill import failure caused by the user-supplied URL
+// (e.g. malformed source URL, non-existent branch/ref, or missing SKILL.md at
+// the root of a multi-skill repository) rather than an upstream outage.
+// Wrapping with a dedicated type preserves the exact user-facing error message
+// without prepending a sentinel prefix.
+type importInputError struct {
+	err error
+}
+
+func (e *importInputError) Error() string { return e.err.Error() }
+func (e *importInputError) Unwrap() error { return e.err }
+
+func wrapImportInputError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &importInputError{err: err}
+}
+
+func isImportInputError(err error) bool {
+	var target *importInputError
+	return errors.As(err, &target)
+}
+
+// rawFileHTTPError records a non-200 HTTP status returned by fetchRawFile while
+// keeping the exact "HTTP <status>" message format.
+type rawFileHTTPError struct {
+	statusCode int
+}
+
+func (e *rawFileHTTPError) Error() string {
+	return fmt.Sprintf("HTTP %d", e.statusCode)
+}
+
+func isRawFileNotFound(err error) bool {
+	var statusErr *rawFileHTTPError
+	return errors.As(err, &statusErr) && statusErr.statusCode == http.StatusNotFound
+}
 
 // isCapError reports whether err is (or wraps) errImportCapExceeded.
 func isCapError(err error) bool {
@@ -958,7 +1258,8 @@ func detectImportSource(raw string) (importSource, string, error) {
 	}
 
 	normalized := raw
-	if !strings.HasPrefix(normalized, "http://") && !strings.HasPrefix(normalized, "https://") {
+	lowerURL := strings.ToLower(normalized)
+	if !strings.HasPrefix(lowerURL, "http://") && !strings.HasPrefix(lowerURL, "https://") {
 		normalized = "https://" + normalized
 	}
 
@@ -1080,7 +1381,7 @@ func fetchClawHubInstallCount(httpClient *http.Client, slug string) (int64, bool
 func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	slug, err := parseClawHubSlug(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 
 	apiBase := clawHubAPIBase
@@ -1097,7 +1398,7 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 	defer skillResp.Body.Close()
 
 	if skillResp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("skill not found on ClawHub: %s", slug)
+		return nil, wrapImportInputError(fmt.Errorf("skill not found on ClawHub: %s", slug))
 	}
 	if skillResp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ClawHub returned status %d", skillResp.StatusCode)
@@ -1124,17 +1425,22 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 		if verr != nil {
 			return nil, verr
 		}
+		// Without the version's file list SKILL.md can never be found, so a
+		// failed lookup is an upstream failure, not a missing skill.
 		vResp, err := httpClient.Do(vReq)
-		if err == nil {
-			defer vResp.Body.Close()
-			if vResp.StatusCode == http.StatusOK {
-				var vDetail clawhubVersionDetailResponse
-				if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err == nil {
-					for _, f := range vDetail.Version.Files {
-						filePaths = append(filePaths, f.Path)
-					}
-				}
-			}
+		if err != nil {
+			return nil, fmt.Errorf("clawhub import: fetching version %s of %s: %w", latestVersion, slug, err)
+		}
+		defer vResp.Body.Close()
+		if vResp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ClawHub returned status %d for version %s of %s", vResp.StatusCode, latestVersion, slug)
+		}
+		var vDetail clawhubVersionDetailResponse
+		if err := json.NewDecoder(vResp.Body).Decode(&vDetail); err != nil {
+			return nil, fmt.Errorf("failed to parse ClawHub version response")
+		}
+		for _, f := range vDetail.Version.Files {
+			filePaths = append(filePaths, f.Path)
 		}
 	}
 
@@ -1174,7 +1480,7 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 	}
 
 	if result.content == "" {
-		return nil, fmt.Errorf("clawhub import: SKILL.md is empty or missing for %s", slug)
+		return nil, wrapImportInputError(fmt.Errorf("clawhub import: SKILL.md is empty or missing for %s", slug))
 	}
 
 	return result, nil
@@ -1199,7 +1505,7 @@ func parseSkillsShParts(raw string) (owner, repo, skillName string, err error) {
 func fetchFromSkillsSh(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	owner, repo, skillName, err := parseSkillsShParts(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 
 	// A skills.sh URL maps onto a GitHub repository. Both skill-directory
@@ -1393,6 +1699,14 @@ func resolveSkillDirFromTree(ctx context.Context, httpClient *http.Client, owner
 		// root is never eligible here — the collision fix stays intact.
 		if dir, body, ok := acceptConventionalSkillDir(ctx, httpClient, rawPrefix, skillName, skillPaths, true); ok {
 			return dir, body, nil
+		}
+		// The complete tree proved a conventional SKILL.md exists, so reaching
+		// here means its raw fetch failed: an upstream failure, not a missing
+		// skill.
+		for _, candidate := range conventionalSkillMdPaths(skillName) {
+			if slices.Contains(skillPaths, candidate) {
+				return "", nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s)", candidate, owner, repo, defaultBranch)
+			}
 		}
 		return "", nil, skillMdNotFoundError(owner, repo, skillName)
 	}
@@ -1960,8 +2274,8 @@ func resolveGitHubRefAndPath(ctx context.Context, httpClient *http.Client, spec 
 			"owner", spec.owner, "repo", spec.repo, "tried", tried)
 		return nil
 	}
-	return fmt.Errorf("could not resolve ref in github.com/%s/%s URL — tried: %s. Make sure the branch, tag, or commit exists and that the URL is the canonical /tree/{ref}/{path} or /blob/{ref}/{path}/SKILL.md form",
-		spec.owner, spec.repo, strings.Join(tried, ", "))
+	return wrapImportInputError(fmt.Errorf("could not resolve ref in github.com/%s/%s URL — tried: %s. Make sure the branch, tag, or commit exists and that the URL is the canonical /tree/{ref}/{path} or /blob/{ref}/{path}/SKILL.md form",
+		spec.owner, spec.repo, strings.Join(tried, ", ")))
 }
 
 // githubRefExists returns true when GitHub recognizes ref as a branch, tag,
@@ -2001,7 +2315,7 @@ func githubRefExists(ctx context.Context, httpClient *http.Client, owner, repo, 
 func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string) (*importedSkill, error) {
 	spec, err := parseGitHubURL(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, wrapImportInputError(err)
 	}
 	if len(spec.refSegments) > 0 {
 		// Disambiguate slash-bearing refs (release/v2 etc.) against the API
@@ -2022,12 +2336,16 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 	}
 	skillMdBody, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillMdPath))
 	if err != nil {
-		if spec.skillDir == "" {
-			return nil, fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
-				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref)
+		if !isRawFileNotFound(err) {
+			return nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s): %w",
+				skillMdPath, spec.owner, spec.repo, spec.ref, err)
 		}
-		return nil, fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
-			skillMdPath, spec.owner, spec.repo, spec.ref, err)
+		if spec.skillDir == "" {
+			return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at the root of %s/%s@%s. For multi-skill repositories, point to a specific directory using github.com/%s/%s/tree/%s/<skill-dir>",
+				spec.owner, spec.repo, spec.ref, spec.owner, spec.repo, spec.ref))
+		}
+		return nil, wrapImportInputError(fmt.Errorf("SKILL.md not found at %s in %s/%s@%s: %w",
+			skillMdPath, spec.owner, spec.repo, spec.ref, err))
 	}
 
 	name, description := skillpkg.ParseSkillFrontmatter(string(skillMdBody))
@@ -2092,7 +2410,7 @@ func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &rawFileHTTPError{statusCode: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImportFileSize+1))
 	if err != nil {
@@ -2164,29 +2482,31 @@ func skillDirFromSkillFilePath(path string) string {
 }
 
 func skillMdNotFoundError(owner, repo, skillName string) error {
-	return fmt.Errorf("SKILL.md not found in repository %s/%s for skill %s", owner, repo, skillName)
+	return wrapImportInputError(fmt.Errorf("SKILL.md not found in repository %s/%s for skill %s", owner, repo, skillName))
 }
 
 func skillImportConflictReason() string {
 	return "a skill with this name already exists; use --on-conflict overwrite to replace it or --on-conflict rename to import a copy"
 }
 
-func (h *Handler) createImportedSkillWithName(ctx context.Context, workspaceID, creatorID pgtype.UUID, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest) (SkillWithFilesResponse, error) {
+func (h *Handler) createImportedSkillWithName(ctx context.Context, workspaceID, creatorID pgtype.UUID, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, access skillAccess) (SkillWithFilesResponse, error) {
 	return h.createSkillWithFiles(ctx, skillCreateInput{
-		WorkspaceID: workspaceID,
-		CreatorID:   creatorID,
-		Name:        name,
-		Description: imported.description,
-		Content:     imported.content,
-		Config:      config,
-		Files:       files,
+		VersionSource: skillVersionSourceImport,
+		WorkspaceID:   workspaceID,
+		CreatorID:     creatorID,
+		Name:          name,
+		Description:   imported.description,
+		Content:       imported.content,
+		Config:        config,
+		Files:         files,
+		Access:        access,
 	})
 }
 
-func (h *Handler) createRenamedImportedSkill(ctx context.Context, workspaceID, creatorID pgtype.UUID, baseName string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest) (SkillWithFilesResponse, error) {
+func (h *Handler) createRenamedImportedSkill(ctx context.Context, workspaceID, creatorID pgtype.UUID, baseName string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, access skillAccess) (SkillWithFilesResponse, error) {
 	for suffix := 2; suffix < maxImportRenameAttempts+2; suffix++ {
 		candidate := fmt.Sprintf("%s-%d", baseName, suffix)
-		resp, err := h.createImportedSkillWithName(ctx, workspaceID, creatorID, candidate, imported, config, files)
+		resp, err := h.createImportedSkillWithName(ctx, workspaceID, creatorID, candidate, imported, config, files, access)
 		if err == nil {
 			return resp, nil
 		}
@@ -2210,7 +2530,7 @@ func skillImportOverwriteFailure(err error) (int, string) {
 	}
 }
 
-func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Request, strategy string, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID string, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, existing db.Skill) {
+func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Request, strategy string, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID string, name string, imported *importedSkill, config map[string]any, files []CreateSkillFileRequest, existing db.Skill, access skillAccess) {
 	existingInfo := existingSkillIdentity(existing, creatorID)
 	switch strategy {
 	case importOnConflictSkip:
@@ -2220,7 +2540,7 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			ExistingSkill: &existingInfo,
 		})
 	case importOnConflictOverwrite:
-		if !canOverwriteSkillByLocalImport(creatorID, existing) {
+		if !canOverwriteSkillByLocalImport(creatorID, existing) || !h.requestIsUser(r, existing.CreatedBy) {
 			writeJSON(w, http.StatusForbidden, SkillImportResult{
 				Status:        "failed",
 				Reason:        "only the skill creator can overwrite this skill",
@@ -2251,10 +2571,14 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-		h.publish(protocol.EventSkillUpdated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+		h.publishSkillChanged(protocol.EventSkillUpdated, workspaceID, actorType, actorID, resp.SkillResponse)
 		writeJSON(w, http.StatusOK, SkillImportResult{Status: "updated", Skill: &resp})
 	case importOnConflictRename:
-		resp, err := h.createRenamedImportedSkill(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files)
+		admission, ok := h.admitNewSkillAccess(w, r, workspaceUUID, access)
+		if !ok {
+			return
+		}
+		resp, err := h.createRenamedImportedSkill(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access)
 		if err != nil {
 			slog.Warn("create renamed skill failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeJSON(w, http.StatusInternalServerError, SkillImportResult{
@@ -2264,8 +2588,9 @@ func (h *Handler) resolveImportSkillConflict(w http.ResponseWriter, r *http.Requ
 			})
 			return
 		}
+		admission.admitted(r.Context())
 		actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-		h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+		h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
 		writeJSON(w, http.StatusCreated, SkillImportResult{
 			Status:        "created",
 			Reason:        "renamed to avoid an existing skill",
@@ -2318,6 +2643,10 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 	if strategy == "" {
 		strategy = importOnConflictFail
 	}
+	access, ok := h.resolveNewSkillAccess(w, r, workspaceUUID, creatorUUID, req.Visibility, req.VisibleTo)
+	if !ok {
+		return
+	}
 
 	source, normalized, err := detectImportSource(req.URL)
 	if err != nil {
@@ -2345,12 +2674,12 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 		imported, err = fetchFromGitHub(ctx, httpClient, normalized)
 	}
 	if err != nil {
-		status, msg := importFetchErrorResponse(ctx, err)
+		status, msg := importSkillErrorResponse(ctx, err)
 		writeError(w, status, msg)
 		return
 	}
 
-	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, structuredResult, imported)
+	h.finishSkillImport(w, r, workspaceID, workspaceUUID, creatorUUID, creatorID, strategy, structuredResult, imported, access)
 }
 
 // importFetchTimeout bounds the total time spent fetching a skill's files from
@@ -2358,6 +2687,21 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 // timeout so a slow or oversized source surfaces as a readable API error rather
 // than a proxy 504.
 const importFetchTimeout = 45 * time.Second
+
+// importSkillErrorResponse maps a fetch failure during POST /api/skills/import
+// onto an HTTP status and message. Unlike RefreshSkill (which keeps 502 when a
+// previously imported upstream disappears), a new URL import that fails due to
+// invalid URL syntax, an unresolved ref, or a missing SKILL.md is a client
+// input error (422 Unprocessable Entity) rather than a 502 Bad Gateway. Using
+// 422 also prevents reverse proxies and CDNs (such as Cloudflare) from
+// intercepting 502 responses and stripping the actionable JSON error message.
+func importSkillErrorResponse(ctx context.Context, err error) (int, string) {
+	status, msg := importFetchErrorResponse(ctx, err)
+	if status == http.StatusBadGateway && isImportInputError(err) {
+		return http.StatusUnprocessableEntity, msg
+	}
+	return status, msg
+}
 
 // importFetchErrorResponse maps a fetch failure onto an HTTP status and message.
 // Cap violations become 413 (the skill is too large to import), an exhausted
@@ -2397,7 +2741,7 @@ func importedSkillFileRequests(imported *importedSkill) []CreateSkillFileRequest
 // the extracted files onto CreateSkillFileRequest, records provenance into
 // config.origin, and creates the skill, routing same-name collisions through
 // the on_conflict strategy.
-func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID, strategy string, structuredResult bool, imported *importedSkill) {
+func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, workspaceID string, workspaceUUID, creatorUUID pgtype.UUID, creatorID, strategy string, structuredResult bool, imported *importedSkill, access skillAccess) {
 	files := importedSkillFileRequests(imported)
 
 	// Persist provenance into skill.config.origin so list/detail UI can show
@@ -2417,17 +2761,21 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 			})
 			return
 		} else if found {
-			h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing)
+			h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing, access)
 			return
 		}
 	}
 
-	resp, err := h.createImportedSkillWithName(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files)
+	admission, ok := h.admitNewSkillAccess(w, r, workspaceUUID, access)
+	if !ok {
+		return
+	}
+	resp, err := h.createImportedSkillWithName(r.Context(), workspaceUUID, creatorUUID, name, imported, config, files, access)
 	if err != nil {
 		if isUniqueViolation(err) {
 			if structuredResult {
 				if existing, found, lerr := h.lookupSkillByName(r.Context(), workspaceUUID, name); lerr == nil && found {
-					h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing)
+					h.resolveImportSkillConflict(w, r, strategy, workspaceID, workspaceUUID, creatorUUID, creatorID, name, imported, config, files, existing, access)
 					return
 				}
 			}
@@ -2442,8 +2790,9 @@ func (h *Handler) finishSkillImport(w http.ResponseWriter, r *http.Request, work
 		writeError(w, http.StatusInternalServerError, "failed to create skill")
 		return
 	}
+	admission.admitted(r.Context())
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
-	h.publish(protocol.EventSkillCreated, workspaceID, actorType, actorID, map[string]any{"skill": resp})
+	h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
 	if structuredResult {
 		writeJSON(w, http.StatusCreated, SkillImportResult{Status: "created", Skill: &resp})
 		return
@@ -2501,7 +2850,7 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req CreateSkillFileRequest
+	var req UpsertSkillFileRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -2515,6 +2864,13 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "SKILL.md is reserved for the primary skill content")
 		return
 	}
+	if err := validateSkillWriteBudget("", []CreateSkillFileRequest{req.CreateSkillFileRequest}); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	if !validSkillBaseRevision(w, req.BaseRevision) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -2524,6 +2880,17 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if !checkSkillBaseRevision(w, r, qtx, skill.ID, req.BaseRevision) {
+		return
+	}
+	// The baseline runs before TouchSkill: it locks the skill row (the same
+	// lock TouchSkill and UpdateSkill take, so lock order is unchanged) and
+	// stamps a pre-versioning skill's baseline with its real updated_at.
+	if err := ensureSkillVersionBaseline(r.Context(), qtx, skill.ID); err != nil {
+		slog.Warn("skill version baseline failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
+		return
+	}
 	// Touch the parent first so its row lock is taken before the file write,
 	// in the same order UpdateSkill takes them.
 	skill, err = qtx.TouchSkill(r.Context(), db.TouchSkillParams{
@@ -2553,12 +2920,24 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list skill files")
 		return
 	}
+	if err := validateSkillResponseBudget(resp); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	if _, err := recordSkillVersion(r.Context(), qtx, skill.ID, skillVersionRecord{
+		Source:    skillVersionSourceUpdate,
+		CreatedBy: parseUUID(requestUserID(r)),
+	}); err != nil {
+		slog.Warn("record skill version failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to upsert skill file")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit")
 		return
 	}
 
-	h.publishSkillFilesChanged(r, resp)
+	h.publishSkillFilesChanged(r, resp.SkillResponse)
 	writeJSON(w, http.StatusOK, skillFileToResponse(sf))
 }
 
@@ -2584,6 +2963,19 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "skill file not found")
 		return
 	}
+	// DELETE carries no body, so the precondition travels as a query param.
+	var baseRevision *int64
+	if raw := strings.TrimSpace(r.URL.Query().Get("base_revision")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid base_revision")
+			return
+		}
+		baseRevision = &n
+	}
+	if !validSkillBaseRevision(w, baseRevision) {
+		return
+	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
@@ -2593,6 +2985,14 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	if !checkSkillBaseRevision(w, r, qtx, skill.ID, baseRevision) {
+		return
+	}
+	if err := ensureSkillVersionBaseline(r.Context(), qtx, skill.ID); err != nil {
+		slog.Warn("skill version baseline failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete skill file")
+		return
+	}
 	skill, err = qtx.TouchSkill(r.Context(), db.TouchSkillParams{
 		ID:          skill.ID,
 		WorkspaceID: skill.WorkspaceID,
@@ -2609,9 +3009,12 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to delete skill file")
 		return
 	}
-	resp, err := skillWithFilesInTx(r.Context(), qtx, skill)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list skill files")
+	if _, err := recordSkillVersion(r.Context(), qtx, skill.ID, skillVersionRecord{
+		Source:    skillVersionSourceUpdate,
+		CreatedBy: parseUUID(requestUserID(r)),
+	}); err != nil {
+		slog.Warn("record skill version failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to delete skill file")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
@@ -2619,12 +3022,13 @@ func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.publishSkillFilesChanged(r, resp)
+	h.publishSkillFilesChanged(r, skillToResponse(skill))
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// skillWithFilesInTx builds the skill:updated payload from reads inside the
-// writing transaction, so the event carries exactly the state it committed.
+// skillWithFilesInTx reads the skill and all supporting files inside the
+// writing transaction so callers such as UpsertSkillFile can enforce the
+// aggregate size budget before committing.
 func skillWithFilesInTx(ctx context.Context, qtx *db.Queries, skill db.Skill) (SkillWithFilesResponse, error) {
 	files, err := qtx.ListSkillFiles(ctx, skill.ID)
 	if err != nil {
@@ -2640,16 +3044,72 @@ func skillWithFilesInTx(ctx context.Context, qtx *db.Queries, skill db.Skill) (S
 	}, nil
 }
 
+func skillSummaryFromResponse(resp SkillResponse) SkillSummaryResponse {
+	return SkillSummaryResponse{
+		ID:          resp.ID,
+		WorkspaceID: resp.WorkspaceID,
+		Name:        resp.Name,
+		Description: resp.Description,
+		Config:      resp.Config,
+		CreatedBy:   resp.CreatedBy,
+		CreatedAt:   resp.CreatedAt,
+		UpdatedAt:   resp.UpdatedAt,
+		Visibility:  resp.Visibility,
+		VisibleTo:   resp.VisibleTo,
+	}
+}
+
+// skillRealtimePayload builds the slim payload for skill:created and
+// skill:updated broadcasts. Clients treat these events as invalidation triggers
+// and fetch full skill content and supporting files on demand, so omitting
+// SKILL.md bodies and file contents avoids inflating Redis Stream relay frames
+// and workspace WebSocket fan-out.
+func skillRealtimePayload(resp SkillResponse) map[string]any {
+	return map[string]any{
+		"skill_id": resp.ID,
+		"skill":    skillSummaryFromResponse(resp),
+	}
+}
+
 // publishSkillFilesChanged announces a supporting-file write the same way
 // UpdateSkill announces an edit: a file change is a change to the skill, and
 // clients holding the skill (detail page, agent skill lists) must refetch it.
-func (h *Handler) publishSkillFilesChanged(r *http.Request, resp SkillWithFilesResponse) {
+func (h *Handler) publishSkillFilesChanged(r *http.Request, resp SkillResponse) {
 	wsID := h.resolveWorkspaceID(r)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
-	h.publish(protocol.EventSkillUpdated, wsID, actorType, actorID, map[string]any{"skill": resp})
+	h.publishSkillChanged(protocol.EventSkillUpdated, wsID, actorType, actorID, resp)
 }
 
 // --- Agent-Skill junction ---
+
+// agentSkillSummaries lists an agent's skills (enabled or not) as viewer
+// sees them: a skill viewer may not open keeps only its id, name and enabled
+// flag, marked restricted.
+func agentSkillSummaries(rows []db.ListAgentSkillSummariesRow, viewer skillViewer) []SkillSummaryResponse {
+	resp := make([]SkillSummaryResponse, 0, len(rows))
+	for _, s := range rows {
+		enabled := s.Enabled
+		if !viewer.canViewSkill(skillAccessOfSummary(s.ID, s.CreatedBy, s.Visibility, s.VisibleTo)) {
+			resp = append(resp, SkillSummaryResponse{
+				ID:          uuidToString(s.ID),
+				WorkspaceID: uuidToString(s.WorkspaceID),
+				Name:        s.Name,
+				Visibility:  s.Visibility,
+				VisibleTo:   []string{},
+				Restricted:  true,
+				Enabled:     &enabled,
+			})
+			continue
+		}
+		summary := skillSummaryToResponse(
+			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
+			s.CreatedBy, s.CreatedAt, s.UpdatedAt, s.Visibility, s.VisibleTo,
+		)
+		summary.Enabled = &enabled
+		resp = append(resp, summary)
+	}
+	return resp
+}
 
 func (h *Handler) ListAgentSkills(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
@@ -2663,18 +3123,17 @@ func (h *Handler) ListAgentSkills(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to list agent skills")
 		return
 	}
-
-	resp := make([]SkillSummaryResponse, len(skills))
-	for i, s := range skills {
-		resp[i] = skillSummaryToResponse(
-			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
-			s.CreatedBy, s.CreatedAt, s.UpdatedAt,
-		)
-		resp[i].Enabled = &s.Enabled
+	viewer, err := h.skillViewerFor(r, agent.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent skills")
+		return
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, agentSkillSummaries(skills, viewer))
 }
 
+// SetAgentSkills replaces the agent's skills with the requested set. A skill
+// the caller cannot see may stay only if it is already bound. Skills that are
+// in both the old and new set keep their binding, including a disabled state.
 func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -2694,7 +3153,12 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs) {
+	viewer, err := h.skillViewerFor(r, agent.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
+		return
+	}
+	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs, viewer) {
 		return
 	}
 	if len(skillUUIDs) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{skills: len(skillUUIDs)}) {
@@ -2710,8 +3174,11 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 
 	qtx := h.Queries.WithTx(tx)
 
-	if err := qtx.RemoveAllAgentSkills(r.Context(), agent.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to clear agent skills")
+	if err := qtx.RemoveAgentSkillsNotIn(r.Context(), db.RemoveAgentSkillsNotInParams{
+		AgentID:      agent.ID,
+		KeepSkillIds: skillUUIDs,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to remove agent skills")
 		return
 	}
 
@@ -2731,7 +3198,7 @@ func (h *Handler) SetAgentSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeUpdatedAgentSkills(w, r, agent)
+	h.writeUpdatedAgentSkills(w, r, agent, viewer)
 }
 
 func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
@@ -2753,7 +3220,12 @@ func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs) {
+	viewer, err := h.skillViewerFor(r, agent.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
+		return
+	}
+	if !h.validateAgentSkillIDsInWorkspace(w, r, agent, skillUUIDs, viewer) {
 		return
 	}
 	if len(skillUUIDs) > 0 && h.rejectQoderOverrides(w, r, agent, qoderOverrides{skills: len(skillUUIDs)}) {
@@ -2784,7 +3256,7 @@ func (h *Handler) AddAgentSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeUpdatedAgentSkills(w, r, agent)
+	h.writeUpdatedAgentSkills(w, r, agent, viewer)
 }
 
 func (h *Handler) SetAgentSkillEnabled(w http.ResponseWriter, r *http.Request) {
@@ -2808,6 +3280,13 @@ func (h *Handler) SetAgentSkillEnabled(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "enabled is required")
 		return
 	}
+	viewer, err := h.skillViewerFor(r, agent.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
+		return
+	}
+	// Toggling an existing binding is allowed whether or not the caller can
+	// see the skill: it changes only what their agent loads.
 	rows, err := h.Queries.SetAgentSkillEnabled(r.Context(), db.SetAgentSkillEnabledParams{
 		AgentID: agent.ID,
 		SkillID: skillID,
@@ -2822,9 +3301,11 @@ func (h *Handler) SetAgentSkillEnabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeUpdatedAgentSkills(w, r, agent)
+	h.writeUpdatedAgentSkills(w, r, agent, viewer)
 }
 
+// RemoveAgentSkill unbinds a skill. It works for a skill the caller cannot
+// see, so an agent manager can always take a skill off their agent.
 func (h *Handler) RemoveAgentSkill(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)
@@ -2838,6 +3319,11 @@ func (h *Handler) RemoveAgentSkill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	viewer, err := h.skillViewerFor(r, agent.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve skill access")
+		return
+	}
 	if err := h.Queries.RemoveAgentSkill(r.Context(), db.RemoveAgentSkillParams{
 		AgentID: agent.ID,
 		SkillID: skillID,
@@ -2845,10 +3331,18 @@ func (h *Handler) RemoveAgentSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to remove agent skill")
 		return
 	}
-	h.writeUpdatedAgentSkills(w, r, agent)
+	h.writeUpdatedAgentSkills(w, r, agent, viewer)
 }
 
-func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *http.Request, agent db.Agent, skillUUIDs []pgtype.UUID) bool {
+// validateAgentSkillIDsInWorkspace answers 404 for a requested skill outside
+// the agent's workspace, or one the caller cannot see that is not already
+// bound to the agent: a caller can keep such a binding but not create one.
+func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *http.Request, agent db.Agent, skillUUIDs []pgtype.UUID, viewer skillViewer) bool {
+	boundIDs, err := h.Queries.ListAgentSkillIDs(r.Context(), agent.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent skills")
+		return false
+	}
 	seen := map[string]struct{}{}
 	for _, skillID := range skillUUIDs {
 		key := uuidToString(skillID)
@@ -2856,10 +3350,11 @@ func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *htt
 			continue
 		}
 		seen[key] = struct{}{}
-		if _, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
+		skill, err := h.Queries.GetSkillInWorkspace(r.Context(), db.GetSkillInWorkspaceParams{
 			ID:          skillID,
 			WorkspaceID: agent.WorkspaceID,
-		}); err != nil {
+		})
+		if err != nil || !(viewer.canViewSkill(skillAccessOf(skill)) || slices.Contains(boundIDs, skillID)) {
 			writeError(w, http.StatusNotFound, "skill not found")
 			return false
 		}
@@ -2867,22 +3362,19 @@ func (h *Handler) validateAgentSkillIDsInWorkspace(w http.ResponseWriter, r *htt
 	return true
 }
 
-func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request, agent db.Agent) {
+// writeUpdatedAgentSkills answers with the agent's skills as viewer sees them
+// and tells the workspace the agent changed. The broadcast shows every
+// members-only skill as restricted.
+func (h *Handler) writeUpdatedAgentSkills(w http.ResponseWriter, r *http.Request, agent db.Agent, viewer skillViewer) {
 	skills, err := h.Queries.ListAgentSkillSummaries(r.Context(), agent.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agent skills")
 		return
 	}
 
-	resp := make([]SkillSummaryResponse, len(skills))
-	for i, s := range skills {
-		resp[i] = skillSummaryToResponse(
-			s.ID, s.WorkspaceID, s.Name, s.Description, s.Config,
-			s.CreatedBy, s.CreatedAt, s.UpdatedAt,
-		)
-		resp[i].Enabled = &s.Enabled
-	}
+	resp := agentSkillSummaries(skills, viewer)
+	public := agentSkillSummaries(skills, skillViewer{})
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(agent.WorkspaceID))
-	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID), "skills": resp})
+	h.publish(protocol.EventAgentStatus, uuidToString(agent.WorkspaceID), actorType, actorID, map[string]any{"agent_id": uuidToString(agent.ID), "skills": public})
 	writeJSON(w, http.StatusOK, resp)
 }

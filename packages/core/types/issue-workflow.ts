@@ -10,6 +10,8 @@
  * none use the workspace's Default workflow.
  */
 
+import type { IssueStatusIcon } from "./issue-status";
+
 export type IssueWorkflowHandlerType =
   | "none"
   | "agent"
@@ -33,6 +35,12 @@ export interface IssueWorkflowStep {
   next_status_key?: string;
   /** Status to send the issue back to when it needs changes. */
   back_status_key?: string;
+  /**
+   * The handler picks where the issue goes next from the instructions, which
+   * may reference statuses as `{{status:<key>}}`; no next or back status is
+   * set and nothing defaults to the next column. Agent and squad steps only.
+   */
+  route_by_instructions?: boolean;
 }
 
 export interface IssueWorkflow {
@@ -61,6 +69,8 @@ export interface NewWorkflowStatus {
   name: string;
   category?: string;
   color?: string;
+  /** Presentation-only; empty/absent keeps the category default. */
+  icon?: IssueStatusIcon | "";
 }
 
 /** A column of a workflow write: an existing status or a new one, with its handoff. */
@@ -146,4 +156,5 @@ export interface SetWorkflowHandoffRequest {
   instructions?: string;
   next_status_key?: string;
   back_status_key?: string;
+  route_by_instructions?: boolean;
 }

@@ -1,14 +1,15 @@
 "use client";
 
-import { Server } from "@multica/ui/icons";
+import { FileQuestion } from "@multica/ui/icons";
+import { buttonVariants } from "@multica/ui/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import type { AgentRuntime } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
-import { cn } from "@multica/ui/lib/utils";
 import { CollectionPageState } from "../../layout/collection-page";
+import { AppLink } from "../../navigation";
 import { OBJECT_PAGE_BODY, ObjectPage } from "../../layout/object-page";
 import { RuntimeDetail } from "./runtime-detail";
 import { buildRuntimeMachines } from "./runtime-machines";
@@ -34,11 +35,12 @@ export function RuntimeSettingsPage({
   if (isLoading) {
     return (
       <ObjectPage
+        type="runtime"
         layoutId="multica_runtime_detail_layout"
         segments={segments}
         leaf={<Skeleton className="h-4 w-40" />}
       >
-        <div className={cn(OBJECT_PAGE_BODY, "space-y-8")}>
+        <div className={OBJECT_PAGE_BODY}>
           <div className="flex items-center gap-3">
             <Skeleton className="size-12 rounded-xl" />
             <div className="flex-1 space-y-2">
@@ -60,6 +62,7 @@ export function RuntimeSettingsPage({
   if (!target) {
     return (
       <ObjectPage
+        type="runtime"
         layoutId="multica_runtime_detail_layout"
         segments={segments}
         leaf={
@@ -69,9 +72,17 @@ export function RuntimeSettingsPage({
         }
       >
         <CollectionPageState
-          icon={Server}
+          icon={FileQuestion}
           title={t(($) => $.detail_page.not_found_title)}
           description={t(($) => $.detail_page.not_found_hint)}
+          actions={
+            <AppLink
+              href={paths.runtimes()}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              {t(($) => $.detail.all_runtimes)}
+            </AppLink>
+          }
         />
       </ObjectPage>
     );

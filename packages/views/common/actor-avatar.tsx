@@ -12,6 +12,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { AgentProfileCard } from "../agents/components/agent-profile-card";
 import { AgentLivePeekCard } from "../agents/components/agent-live-peek-card";
 import { MemberProfileCard } from "../members/member-profile-card";
@@ -73,8 +74,10 @@ interface ActorAvatarProps {
    */
   hoverCardVariant?: AgentHoverCardVariant;
   /**
-   * Make the avatar click through to the actor page. Defaults on for members
-   * and agents, while picker/menu controls keep their own click behavior.
+   * Make the avatar click through to the actor page. Defaults on for members,
+   * agents, and squads, while picker/menu controls keep their own click
+   * behavior. Disabled until workspace membership resolves to a non-guest role,
+   * since guests cannot open actor directory pages.
    */
   profileLink?: boolean;
 }
@@ -82,7 +85,7 @@ interface ActorAvatarProps {
 const FOCUSABLE_ANCESTOR_SELECTOR =
   'a[href], button:not([disabled]), [role="button"]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])';
 const PROFILE_LINK_CONTROL_SELECTOR =
-  'button, [role^="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="popover-trigger"]';
+  'button, [role^="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-trigger="popover"]';
 
 export function ActorAvatar({
   actorType,
@@ -103,6 +106,9 @@ export function ActorAvatar({
     getActorAvatarUrl,
     hasActor,
   } = useActorName();
+  const ws = useCurrentWorkspace();
+  const { role } = useCurrentMember(ws?.id ?? "");
+  const canOpenProfile = role !== null && role !== "guest";
   const paths = useWorkspacePaths();
   const resolvedName = name ?? getActorName(actorType, actorId);
   const resolvedAvatarUrl =
@@ -140,6 +146,7 @@ export function ActorAvatar({
   const profileAvailable =
     !profileRequiresDirectoryEntry || hasActor(actorType, actorId) !== false;
   const shouldLinkToProfile =
+    canOpenProfile &&
     profileAvailable &&
     (profileLink ??
       (actorType === "member" ||

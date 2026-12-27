@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { IssueStatus, IssuePriority, ProjectStatus, PropertyFilterValue } from "../../types";
+import type { WorkspaceIssueActorKind } from "../surface/scope";
 import { PROJECT_STATUS_ORDER } from "../../projects/config";
 import { createWorkspaceAwareStorage, registerForWorkspaceRehydration } from "../../platform/workspace-storage";
 import { defaultStorage } from "../../platform/storage";
@@ -22,6 +23,9 @@ import {
   type IssueRelationFilter,
   type NegatableFilterDimension,
 } from "./filter-tree";
+import { sanitizeIssueDateFilter, type IssueDateFilter } from "./date-filter";
+
+export type { IssueDateField, IssueDateFilter, IssueDatePreset } from "./date-filter";
 
 export {
   DUE_DATE_FILTERS,
@@ -46,6 +50,7 @@ export type IssueGrouping =
   | "assignee"
   | "project"
   | `property:${string}`;
+export type ListGrouping = "status" | "none";
 export type SwimlaneGrouping = "parent" | "project" | "assignee";
 /**
  * Sort key. `property:<definitionId>` is resolved server-side against the
@@ -63,7 +68,6 @@ export type SortField =
   | "title"
   | `property:${string}`;
 export type SortDirection = "asc" | "desc";
-export type IssueDateField = "created_at" | "updated_at";
 
 export type TableSystemColumnKey =
   | "title"
@@ -78,6 +82,7 @@ export type TableSystemColumnKey =
   | "created_at"
   | "updated_at"
   | "child_progress"
+  | "pull_requests"
   | "creator";
 export type TableColumnKey = TableSystemColumnKey | `property:${string}`;
 export interface TableColumnConfig {
@@ -105,6 +110,7 @@ export const TABLE_SYSTEM_COLUMNS: readonly TableSystemColumnKey[] = [
   "created_at",
   "updated_at",
   "child_progress",
+  "pull_requests",
   "creator",
 ];
 
@@ -117,12 +123,6 @@ export const DEFAULT_TABLE_COLUMNS: readonly TableColumnConfig[] = [
   { key: "labels", width: 220 },
 ];
 
-export interface IssueDateFilter {
-  field: IssueDateField;
-  from: string;
-  to: string;
-}
-
 export const SWIMLANE_GROUPINGS: SwimlaneGrouping[] = ["parent", "project", "assignee"];
 
 export interface CardProperties {
@@ -134,6 +134,7 @@ export interface CardProperties {
   project: boolean;
   childProgress: boolean;
   labels: boolean;
+  pullRequests: boolean;
 }
 
 export interface ActorFilterValue {
@@ -144,6 +145,7 @@ export interface ActorFilterValue {
 /** The query-defining filter fields as one value — what a saved view fixes,
  *  and what resets restore. */
 export interface FilterSnapshot {
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   priorityFilters: IssuePriority[];
   assigneeFilters: ActorFilterValue[];
@@ -160,10 +162,17 @@ export interface FilterSnapshot {
   advancedFilter: AdvancedFilterGroup | null;
   /** Only issues an agent is running on right now. */
   agentRunningFilter: boolean;
+  /** Only issues without running or queued agent work. */
+  agentIdleFilter: boolean;
+  /** Only issues with an agent result the viewer has not seen yet. */
+  unreadFilter: boolean;
+  /** Created/updated date condition, outside advanced mode like the agent
+   *  flags. */
+  dateFilter: IssueDateFilter | null;
 }
 
-/** Filter-bar chip dimensions. Date is excluded: `dateFilter` lives outside
- *  the persisted slice and clears through `setDateFilter(null)`. */
+/** Filter-bar chip dimensions. Date is excluded: its chip clears through
+ *  `setDateFilter`. */
 export type FilterDimension = NegatableFilterDimension | `property:${string}`;
 
 /** Whether a negatable dimension has anything selected. */
@@ -241,6 +250,7 @@ export const CARD_PROPERTY_OPTIONS: { key: keyof CardProperties; label: string }
   { key: "project", label: "Project" },
   { key: "labels", label: "Labels" },
   { key: "childProgress", label: "Sub-issue progress" },
+  { key: "pullRequests", label: "Pull requests" },
 ];
 
 export const DEFAULT_CARD_PROPERTIES: Readonly<CardProperties> = {
@@ -252,6 +262,7 @@ export const DEFAULT_CARD_PROPERTIES: Readonly<CardProperties> = {
   project: true,
   childProgress: true,
   labels: false,
+  pullRequests: false,
 };
 
 export const DEFAULT_HIDDEN_STATUSES: readonly IssueStatus[] = [
@@ -272,10 +283,11 @@ export function cardPropertyOptionsForView(viewMode: ViewMode) {
 }
 
 export function sortOptionsForView(
-  _viewMode: ViewMode,
+  viewMode: ViewMode,
   grouping: IssueGrouping,
+  listGrouping: ListGrouping = "status",
 ) {
-  if (grouping !== "status") {
+  if (grouping !== "status" || (viewMode === "list" && listGrouping !== "status")) {
     return SORT_OPTIONS.filter((option) => option.value !== "position");
   }
   return SORT_OPTIONS;
@@ -283,24 +295,33 @@ export function sortOptionsForView(
 
 /**
  * Manual order is one shared `issue.position` sequence per status column. It
- * has no honest meaning while another grouping is active: reordering an
- * assignee/project column would otherwise rewrite the status board behind the
- * user's back. Keep this invariant at every store boundary (actions and
- * persisted-state hydration), not only in the display menu.
+ * has no honest meaning while another grouping is active — or in an ungrouped
+ * list where rows from different statuses interleave: reordering there would
+ * otherwise rewrite the status board behind the user's back. Keep this
+ * invariant at every store boundary (actions and persisted-state hydration),
+ * not only in the display menu.
  */
 export function normalizeSortForGrouping(
   grouping: IssueGrouping,
   sortBy: SortField,
   sortDirection: SortDirection,
+  viewMode: ViewMode = "board",
+  listGrouping: ListGrouping = "status",
 ): Pick<IssueViewState, "sortBy" | "sortDirection"> {
-  return grouping !== "status" && sortBy === "position"
-    ? { sortBy: "created_at", sortDirection: "desc" }
+  const disallowed =
+    grouping !== "status" || (viewMode === "list" && listGrouping !== "status");
+  return disallowed && sortBy === "position"
+    ? { sortBy: "updated_at", sortDirection: "desc" }
     : { sortBy, sortDirection };
 }
 
 export interface IssueViewState {
   viewMode: ViewMode;
   grouping: IssueGrouping;
+  listGrouping: ListGrouping;
+  /** Coarse assignee-type filter ("all" | "members" | "agents") on workspace
+   *  and project surfaces. Saved views persist this in `scope_variant`. */
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   priorityFilters: IssuePriority[];
   assigneeFilters: ActorFilterValue[];
@@ -345,6 +366,10 @@ export interface IssueViewState {
   // agent task in `running` status. Saved into views and persisted like the
   // other filters.
   agentRunningFilter: boolean;
+  agentIdleFilter: boolean;
+  // When true, the list only shows the viewer's unread issues (the sidebar's
+  // unread dot). Saved into views; resolved per viewer.
+  unreadFilter: boolean;
   sortBy: SortField;
   sortDirection: SortDirection;
   /** Last explicit direction per field, so switching fields is reversible. */
@@ -390,6 +415,8 @@ export interface IssueViewState {
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
   setGrouping: (grouping: IssueGrouping) => void;
+  setListGrouping: (listGrouping: ListGrouping) => void;
+  setAssigneeTypeFilter: (value: WorkspaceIssueActorKind) => void;
   toggleStatusFilter: (status: IssueStatus) => void;
   togglePriorityFilter: (priority: IssuePriority) => void;
   toggleAssigneeFilter: (value: ActorFilterValue) => void;
@@ -416,6 +443,8 @@ export interface IssueViewState {
    *  something simple mode cannot say (`simpleFromAdvancedFilter`). */
   exitAdvancedFilter: () => void;
   toggleAgentRunningFilter: () => void;
+  toggleAgentIdleFilter: () => void;
+  toggleUnreadFilter: () => void;
   hideStatus: (status: IssueStatus) => void;
   showStatus: (status: IssueStatus) => void;
   clearFilters: () => void;
@@ -450,6 +479,8 @@ export interface IssueViewState {
 export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): IssueViewState => ({
   viewMode: "board",
   grouping: "status",
+  listGrouping: "status",
+  assigneeTypeFilter: "all",
   statusFilters: [],
   priorityFilters: [],
   assigneeFilters: [],
@@ -466,9 +497,11 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   advancedFilter: null,
   dateFilter: null,
   agentRunningFilter: false,
-  sortBy: "created_at",
+  agentIdleFilter: false,
+  unreadFilter: false,
+  sortBy: "updated_at",
   sortDirection: "desc",
-  sortDirections: { created_at: "desc" },
+  sortDirections: { updated_at: "desc" },
   cardProperties: { ...DEFAULT_CARD_PROPERTIES },
   cardPropertyIds: [],
   showSubIssues: true,
@@ -493,6 +526,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         state.grouping,
         state.sortBy,
         state.sortDirection,
+        mode,
+        state.listGrouping,
       ),
     })),
   setGanttZoom: (zoom) => set({ ganttZoom: zoom }),
@@ -505,8 +540,22 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         grouping,
         state.sortBy,
         state.sortDirection,
+        state.viewMode,
+        state.listGrouping,
       ),
     })),
+  setListGrouping: (listGrouping) =>
+    set((state) => ({
+      listGrouping,
+      ...normalizeSortForGrouping(
+        state.grouping,
+        state.sortBy,
+        state.sortDirection,
+        state.viewMode,
+        listGrouping,
+      ),
+    })),
+  setAssigneeTypeFilter: (assigneeTypeFilter) => set({ assigneeTypeFilter }),
   toggleStatusFilter: (status) =>
     set((state) => ({
       statusFilters: state.statusFilters.includes(status)
@@ -624,7 +673,11 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
       return simple ? { ...simple, advancedFilter: null } : state;
     }),
   toggleAgentRunningFilter: () =>
-    set((state) => ({ agentRunningFilter: !state.agentRunningFilter })),
+    set((state) => ({ agentRunningFilter: !state.agentRunningFilter, agentIdleFilter: false })),
+  toggleAgentIdleFilter: () =>
+    set((state) => ({ agentIdleFilter: !state.agentIdleFilter, agentRunningFilter: false })),
+  toggleUnreadFilter: () =>
+    set((state) => ({ unreadFilter: !state.unreadFilter })),
   hideStatus: (status) =>
     set((state) =>
       state.hiddenStatuses.includes(status)
@@ -637,6 +690,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
     })),
   clearFilters: () =>
     set({
+      assigneeTypeFilter: "all",
       statusFilters: [],
       priorityFilters: [],
       assigneeFilters: [],
@@ -653,6 +707,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
       advancedFilter: null,
       dateFilter: null,
       agentRunningFilter: false,
+      agentIdleFilter: false,
+      unreadFilter: false,
     }),
   resetFiltersTo: (snapshot) => set({ ...snapshot }),
   clearFilterDimension: (dimension) =>
@@ -692,6 +748,8 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
         state.grouping,
         field,
         state.sortDirections[field] ?? defaultSortDirection(field),
+        state.viewMode,
+        state.listGrouping,
       );
       return {
         ...next,
@@ -795,10 +853,10 @@ export const viewStorePersistOptions = (name: string) => ({
   name,
   storage: createJSONStorage(() => createWorkspaceAwareStorage(defaultStorage)),
   partialize: (state: IssueViewState) => ({
-    // `dateFilter` is intentionally not persisted: relative presets such
-    // as Today would otherwise become stale after a calendar-day rollover.
     viewMode: state.viewMode,
     grouping: state.grouping,
+    listGrouping: state.listGrouping,
+    assigneeTypeFilter: state.assigneeTypeFilter,
     statusFilters: state.statusFilters,
     priorityFilters: state.priorityFilters,
     assigneeFilters: state.assigneeFilters,
@@ -814,6 +872,9 @@ export const viewStorePersistOptions = (name: string) => ({
     propertyFilters: state.propertyFilters,
     advancedFilter: state.advancedFilter,
     agentRunningFilter: state.agentRunningFilter,
+    agentIdleFilter: state.agentIdleFilter,
+    unreadFilter: state.unreadFilter,
+    dateFilter: state.dateFilter,
     sortBy: state.sortBy,
     sortDirection: state.sortDirection,
     sortDirections: state.sortDirections,
@@ -899,7 +960,17 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
   const merged = {
     ...current,
     ...p,
+    listGrouping:
+      p.listGrouping === "none" || p.listGrouping === "status"
+        ? p.listGrouping
+        : current.listGrouping,
     hiddenStatuses: statusesFromStorage(p.hiddenStatuses ?? legacy?.hiddenStatusCategories, current.hiddenStatuses, p.hiddenStatuses === undefined),
+    assigneeTypeFilter:
+      p.assigneeTypeFilter === "members" ||
+      p.assigneeTypeFilter === "agents" ||
+      p.assigneeTypeFilter === "all"
+        ? p.assigneeTypeFilter
+        : current.assigneeTypeFilter,
     listCollapsedStatuses: statusesFromStorage(p.listCollapsedStatuses, current.listCollapsedStatuses, p.hiddenStatuses === undefined),
     cardProperties: {
       ...current.cardProperties,
@@ -951,6 +1022,14 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
     agentRunningFilter: p.agentRunningFilter === undefined
       ? current.agentRunningFilter
       : p.agentRunningFilter === true,
+    agentIdleFilter: (p.agentRunningFilter ?? current.agentRunningFilter) !== true &&
+      (p.agentIdleFilter === undefined ? current.agentIdleFilter : p.agentIdleFilter === true),
+    unreadFilter: p.unreadFilter === undefined
+      ? current.unreadFilter
+      : p.unreadFilter === true,
+    dateFilter: p.dateFilter === undefined
+      ? current.dateFilter
+      : sanitizeIssueDateFilter(p.dateFilter),
     negatedFilters: Array.isArray(p.negatedFilters)
       ? [...new Set(p.negatedFilters.filter((dimension): dimension is NegatableFilterDimension =>
           (NEGATABLE_FILTER_DIMENSIONS as readonly unknown[]).includes(dimension),
@@ -969,6 +1048,8 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
       merged.grouping,
       merged.sortBy,
       merged.sortDirection,
+      merged.viewMode,
+      merged.listGrouping,
     ),
   };
 }
@@ -980,6 +1061,16 @@ export function createIssueViewStore(persistKey: string): StoreApi<IssueViewStat
   );
   registerForWorkspaceRehydration(() => store.persist.rehydrate());
   return store;
+}
+
+/** Factory: creates an ephemeral (non-persisted) vanilla StoreApi with initial overrides. */
+export function createScopedIssueViewStore(
+  overrides?: Partial<IssueViewState>,
+): StoreApi<IssueViewState> {
+  return createStore<IssueViewState>()((set) => ({
+    ...viewStoreSlice(set),
+    ...overrides,
+  }));
 }
 
 /** Global singleton for the /issues page. */

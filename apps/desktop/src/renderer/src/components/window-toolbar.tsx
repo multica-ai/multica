@@ -29,15 +29,15 @@ import {
 import { ActionShortcutKeycaps } from "@multica/views/common/shortcut-keycaps";
 import { useT } from "@multica/views/i18n";
 import { useTabHistory } from "@/hooks/use-tab-history";
+import {
+  TRAFFIC_LIGHT_CLEARANCE,
+  WINDOW_TOOLBAR_CLEARANCE,
+  useWindowChrome,
+} from "@/hooks/use-window-chrome";
 import { browsingHistoryKeyForUrl } from "@/stores/tab-store";
+import { useUpdatePromptSafe } from "./update-notification";
 
-// Controls sit left-aligned just past the macOS traffic lights, which end
-// around x=76 with trafficLightPosition { x: 16 }. The clearance covers that
-// inset plus Back, Forward and the panel toggle (3 × 28px, 2 × 8px gaps) and
-// a 12px trailing pad. It spans the rail and the start of the tab bar, which
-// pads itself past it.
-const TRAFFIC_LIGHT_CLEARANCE = 88;
-export const WINDOW_TOOLBAR_CLEARANCE = 200;
+export { TRAFFIC_LIGHT_CLEARANCE, WINDOW_TOOLBAR_CLEARANCE };
 const LONG_PRESS_DURATION_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 8;
 const MAX_HISTORY_MENU_ITEMS = 30;
@@ -161,23 +161,26 @@ function HistoryMenuItem({
   const { visual, title } = useTabPresentation(url, fallbackTitle);
 
   return (
-    <DropdownMenuItem
-      className="h-8 min-w-0 gap-2 px-2"
-      onClick={onSelect}
-    >
-      <ResourceLeadingVisual visual={visual} />
-      <TruncatedTooltip content={title}>
+    <TruncatedTooltip content={title}>
+      <DropdownMenuItem
+        className="h-8 min-w-0 gap-2 px-2"
+        onClick={onSelect}
+      >
+        <ResourceLeadingVisual visual={visual} />
         <span className="min-w-0 flex-1 truncate">
           {title}
         </span>
-      </TruncatedTooltip>
-    </DropdownMenuItem>
+      </DropdownMenuItem>
+    </TruncatedTooltip>
   );
 }
 
-export function WindowToolbar() {
+export function WindowHistoryButtons({
+  gapClassName = "gap-2",
+}: {
+  gapClassName?: string;
+} = {}) {
   const { t } = useT("layout");
-  const shell = useAppShell();
   const {
     canGoBack,
     canGoForward,
@@ -240,7 +243,7 @@ export function WindowToolbar() {
       ? t(($) => $.window.forward_history)
       : t(($) => $.window.back_history);
   const navButtonClassName =
-    "flex size-7 items-center justify-center rounded-md text-faint-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-30 motion-reduce:transition-none";
+    "flex size-7 items-center justify-center rounded-md text-faint-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-30 motion-reduce:transition-none [-webkit-app-region:no-drag]";
 
   const selectHistoryIndex = useCallback(
     (index: number) => {
@@ -251,23 +254,12 @@ export function WindowToolbar() {
   );
 
   return (
-    <div
-      data-slot="window-toolbar"
-      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3"
-      style={
-        {
-          WebkitAppRegion: "drag",
-          width: WINDOW_TOOLBAR_CLEARANCE,
-          paddingLeft: TRAFFIC_LIGHT_CLEARANCE,
-        } as React.CSSProperties
-      }
-    >
+    <>
       <div
-        className="flex items-center gap-2"
+        className={`flex items-center ${gapClassName}`}
         style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
       >
         <Tooltip
-          // Stays shut while a history menu is open over the same button.
           open={tooltip === "back" && menu === null}
           onOpenChange={(open) => setTooltip(open ? "back" : null)}
         >
@@ -357,19 +349,6 @@ export function WindowToolbar() {
             <span className="text-muted-foreground">{t(($) => $.window.hold_for_history)}</span>
           </TooltipContent>
         </Tooltip>
-        <SidebarTrigger
-          className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
-          onClick={
-            shell
-              ? (event) => {
-                  event.preventDefault();
-                  shell.toggleNav();
-                }
-              : undefined
-          }
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-        />
       </div>
 
       <DropdownMenu
@@ -403,6 +382,56 @@ export function WindowToolbar() {
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+    </>
+  );
+}
+
+export function WindowToolbar() {
+  const shell = useAppShell();
+  const { toolbarLeadingInset, toolbarWidth } = useWindowChrome();
+  const { isDeferred: hasDeferredUpdate } = useUpdatePromptSafe();
+
+  return (
+    <div
+      data-slot="window-toolbar"
+      data-mc="window-toolbar"
+      className="fixed left-0 top-0 z-30 flex h-10 shrink-0 items-center pr-3 transition-[padding-left,width] duration-150 ease-ui-out motion-reduce:transition-none"
+      style={
+        {
+          WebkitAppRegion: "drag",
+          width: toolbarWidth,
+          paddingLeft: toolbarLeadingInset,
+        } as React.CSSProperties
+      }
+    >
+      <div
+        className="flex items-center gap-2"
+        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+      >
+        <WindowHistoryButtons />
+        <span className="relative inline-flex">
+          <SidebarTrigger
+            className="size-7 text-faint-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
+            onClick={
+              shell
+                ? (event) => {
+                    event.preventDefault();
+                    shell.toggleNav();
+                  }
+                : undefined
+            }
+            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          />
+          {hasDeferredUpdate && (
+            <span
+              aria-hidden="true"
+              data-slot="compact-update-ready-dot"
+              className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-success ring-2 ring-app-shell md:hidden"
+            />
+          )}
+        </span>
+      </div>
     </div>
   );
 }

@@ -23,12 +23,25 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 60 * 1000, // 1 minute
       gcTime: 10 * 60 * 1000, // 10 minutes
-      retry: 1,
+      // A 429 says when to come back; asking again at once only spends more
+      // of the same rate limit.
+      retry: (failureCount, error) =>
+        (error as { status?: number } | null)?.status !== 429 && failureCount < 1,
       refetchOnWindowFocus: true, // honored via focusManager bridge below
     },
     mutations: {
       retry: false,
     },
+  },
+});
+
+// Keep the previous inbox result on overload or a rate limit and let the next
+// event or refresh fetch again, without changing other queries' retries. The
+// inbox screen shows a load error with a retry when nothing has loaded yet.
+queryClient.setQueryDefaults(["inbox"], {
+  retry: (failureCount, error) => {
+    const status = (error as { status?: number } | null)?.status;
+    return status !== 503 && status !== 429 && failureCount < 1;
   },
 });
 

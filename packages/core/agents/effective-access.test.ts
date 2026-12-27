@@ -3,6 +3,7 @@ import type { AgentInvocationTarget } from "../types";
 import {
   effectiveAccessScope,
   isAccessChangeReady,
+  usesInvocationMembers,
 } from "./effective-access";
 
 function ws(): AgentInvocationTarget {
@@ -63,26 +64,31 @@ describe("isAccessChangeReady", () => {
   });
 
   it("public_to with workspace target only is ready", () => {
-    expect(
-      isAccessChangeReady({
-        permission_mode: "public_to",
-        invocation_targets: [ws()],
-      }),
-    ).toBe(true);
+    for (const target of [ws(), { target_type: "workspace", target_id: "" }]) {
+      expect(isAccessChangeReady({ permission_mode: "public_to", invocation_targets: [target] })).toBe(true);
+    }
   });
 
   it("public_to with member target is ready", () => {
-    expect(
-      isAccessChangeReady({
-        permission_mode: "public_to",
-        invocation_targets: [member("u-1")],
-      }),
-    ).toBe(true);
+    for (const id of ["u-1", "user-1"]) {
+      expect(isAccessChangeReady({ permission_mode: "public_to", invocation_targets: [member(id)] })).toBe(true);
+    }
   });
 
   it("public_to with zero targets is NOT ready", () => {
     expect(
       isAccessChangeReady({ permission_mode: "public_to", invocation_targets: [] }),
     ).toBe(false);
+  });
+});
+
+describe("usesInvocationMembers", () => {
+  it("is true only for public_to with member or team targets and no workspace target", () => {
+    expect(usesInvocationMembers("public_to", [member("u1")])).toBe(true);
+    expect(usesInvocationMembers("public_to", [team("t1")])).toBe(true);
+    expect(usesInvocationMembers("public_to", [ws(), member("u1")])).toBe(false);
+    expect(usesInvocationMembers("public_to", [])).toBe(false);
+    expect(usesInvocationMembers("public_to", undefined)).toBe(false);
+    expect(usesInvocationMembers("private", [member("u1")])).toBe(false);
   });
 });

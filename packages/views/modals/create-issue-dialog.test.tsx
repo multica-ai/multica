@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-const mockSetLastMode = vi.hoisted(() => vi.fn());
 const mockBeginIsolatedDraft = vi.hoisted(() => vi.fn());
 const mockEndIsolatedDraft = vi.hoisted(() => vi.fn());
+const mockSetDraft = vi.hoisted(() => vi.fn());
 const mockRefetchSourceContext = vi.hoisted(() => vi.fn());
 
 vi.mock("@tanstack/react-query", () => ({
@@ -33,13 +33,15 @@ vi.mock("@multica/core/issues/stores/draft-store", () => ({
     getState: () => ({
       beginIsolatedDraft: mockBeginIsolatedDraft,
       endIsolatedDraft: mockEndIsolatedDraft,
+      setDraft: mockSetDraft,
     }),
   },
 }));
 
+const mockSetExpanded = vi.hoisted(() => vi.fn());
 const mockCreateModeStore = {
-  lastMode: "agent" as "agent" | "manual",
-  setLastMode: mockSetLastMode,
+  expanded: false,
+  setExpanded: mockSetExpanded,
 };
 
 vi.mock("@multica/core/issues/stores/create-mode-store", () => ({
@@ -65,106 +67,124 @@ vi.mock("@multica/ui/components/ui/dialog", () => ({
   ),
 }));
 
-vi.mock("./quick-create-issue", () => ({
-  AgentCreatePanel: ({
-    data,
-    onSwitchMode,
-  }: {
-    data?: Record<string, unknown> | null;
-    onSwitchMode?: (carry?: Record<string, unknown> | null) => void;
-  }) => (
-    <div>
-      agent panel · {String(data?.anchor_comment_id ?? "ordinary")} · {data?.source_context_expanded ? "expanded" : "collapsed"}
-      <button type="button" onClick={() => onSwitchMode?.({ parent_issue_id: data?.parent_issue_id })}>
-        switch manual
-      </button>
-      <button
-        type="button"
-        onClick={() => (data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined)?.(!data?.source_context_expanded)}
-      >
-        toggle source context
-      </button>
-    </div>
-  ),
-}));
-
 vi.mock("./create-issue", () => ({
-  ManualCreatePanel: ({
+  CreateIssuePanel: ({
     data,
-    onSwitchMode,
+    isExpanded,
+    setIsExpanded,
   }: {
     data?: Record<string, unknown> | null;
-    onSwitchMode?: (carry?: Record<string, unknown> | null) => void;
+    isExpanded?: boolean;
+    setIsExpanded?: (v: boolean) => void;
   }) => (
     <div>
-      manual panel · {String(data?.anchor_comment_id ?? "ordinary")} · {data?.source_context_expanded ? "expanded" : "collapsed"}
-      <button type="button" onClick={() => onSwitchMode?.({ parent_issue_id: data?.parent_issue_id })}>
-        switch agent
+      <button type="button" onClick={() => setIsExpanded?.(!isExpanded)}>
+        toggle size
       </button>
+      panel · {String(data?.anchor_comment_id ?? "ordinary")} ·{" "}
+      {data?.source_context_expanded ? "expanded" : "collapsed"}
+      <span data-testid="panel-assignee">
+        {data?.assignee_type ? `${String(data.assignee_type)}:${String(data.assignee_id)}` : "none"}
+      </span>
+      <span data-testid="panel-desc">{String(data?.initial_description ?? "")}</span>
       <button
         type="button"
-        onClick={() => (data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined)?.(!data?.source_context_expanded)}
+        onClick={() =>
+          (data?.source_context_on_expanded_change as ((expanded: boolean) => void) | undefined)?.(
+            !data?.source_context_expanded,
+          )
+        }
       >
         toggle source context
       </button>
     </div>
   ),
-  manualDialogContentClass: () => "manual-dialog-class",
+  createIssueDialogContentClass: (isExpanded: boolean) =>
+    `unified-dialog-class ${isExpanded ? "unified-expanded" : "unified-compact"}`,
 }));
 
-// `cn` is deliberately NOT mocked here: the whole point of these assertions is
-// that tailwind-merge keeps the phone cap and the `sm:` width as two separate
-// groups instead of collapsing them into one max-width.
 import { CreateIssueDialog } from "./create-issue-dialog";
 
 function contentClass() {
   return screen.getByTestId("dialog-content").className;
 }
 
-describe("CreateIssueDialog sizing", () => {
+describe("CreateIssueDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCreateModeStore.expanded = false;
   });
 
-  it("leaves ordinary create outside the isolated source-context path", () => {
-    render(
-      <CreateIssueDialog
-        onClose={vi.fn()}
-        initialMode="agent"
-        data={{ parent_issue_id: "ordinary-parent" }}
-      />,
-    );
+  it("opens at the size the dialog was last left at", () => {
+    mockCreateModeStore.expanded = true;
+    render(<CreateIssueDialog onClose={vi.fn()} />);
+    expect(contentClass()).toContain("unified-expanded");
 
-    expect(screen.getByText(/agent panel · ordinary/)).toBeInTheDocument();
-    expect(mockBeginIsolatedDraft).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "switch manual" }));
-    expect(screen.getByText(/manual panel · ordinary/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "toggle size" }));
+    expect(mockSetExpanded).toHaveBeenCalledWith(false);
   });
 
-  it("isolates source-context drafts and preserves source identity across mode switches", () => {
+  it("opens compact when the dialog was last left compact", () => {
+    render(<CreateIssueDialog onClose={vi.fn()} />);
+    expect(contentClass()).toContain("unified-compact");
+
+    fireEvent.click(screen.getByRole("button", { name: "toggle size" }));
+    expect(mockSetExpanded).toHaveBeenCalledWith(true);
+  });
+
+  it("normalizes legacy agent_id, squad_id, and prompt payloads and isolates prompt-seeded sessions", () => {
     const view = render(
       <CreateIssueDialog
         onClose={vi.fn()}
-        initialMode="agent"
+        data={{ agent_id: "agent-1", prompt: "Fix login contrast" }}
+      />,
+    );
+    expect(mockBeginIsolatedDraft).toHaveBeenCalledTimes(1);
+    expect(mockSetDraft).toHaveBeenCalledWith({ description: "Fix login contrast" });
+    expect(screen.getByTestId("panel-assignee")).toHaveTextContent("agent:agent-1");
+    expect(screen.getByTestId("panel-desc")).toHaveTextContent("Fix login contrast");
+    view.unmount();
+    expect(mockEndIsolatedDraft).toHaveBeenCalledTimes(1);
+
+    render(<CreateIssueDialog onClose={vi.fn()} data={{ squad_id: "squad-9" }} />);
+    expect(screen.getByTestId("panel-assignee")).toHaveTextContent("squad:squad-9");
+  });
+
+  it("seeds isolated drafts with title, description, and attachments", () => {
+    const view = render(
+      <CreateIssueDialog
+        onClose={vi.fn()}
+        data={{
+          isolated_draft: true,
+          initial_title: "Recovered",
+          prompt: "Recovered body",
+        }}
+      />,
+    );
+    expect(mockBeginIsolatedDraft).toHaveBeenCalledTimes(1);
+    expect(mockSetDraft).toHaveBeenCalledWith({
+      title: "Recovered",
+      description: "Recovered body",
+    });
+    view.unmount();
+    expect(mockEndIsolatedDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates source-context drafts and expands dialog height on preview toggle", () => {
+    const view = render(
+      <CreateIssueDialog
+        onClose={vi.fn()}
         data={{ anchor_comment_id: "comment-source", parent_issue_id: "parent-source" }}
       />,
     );
 
     expect(mockBeginIsolatedDraft).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/agent panel · comment-source/)).toBeInTheDocument();
-    expect(contentClass()).toContain("!h-96");
-    expect(contentClass()).toContain("sm:!max-w-xl");
+    expect(screen.getByText(/panel · comment-source · collapsed/)).toBeInTheDocument();
+    expect(contentClass()).toContain("unified-compact");
+
     fireEvent.click(screen.getByRole("button", { name: "toggle source context" }));
-    expect(screen.getByText(/agent panel · comment-source · expanded/)).toBeInTheDocument();
+    expect(screen.getByText(/panel · comment-source · expanded/)).toBeInTheDocument();
     expect(contentClass()).toContain("!h-5/6");
-    expect(contentClass()).toContain("sm:!max-w-2xl");
-    expect(contentClass()).not.toContain("!h-96");
-    fireEvent.click(screen.getByRole("button", { name: "switch manual" }));
-    expect(screen.getByText(/manual panel · comment-source · expanded/)).toBeInTheDocument();
-    expect(contentClass()).toContain("manual-dialog-class");
-    expect(contentClass()).toContain("!h-5/6");
-    fireEvent.click(screen.getByRole("button", { name: "switch agent" }));
-    expect(screen.getByText(/agent panel · comment-source/)).toBeInTheDocument();
 
     view.unmount();
     expect(mockEndIsolatedDraft).toHaveBeenCalledTimes(1);

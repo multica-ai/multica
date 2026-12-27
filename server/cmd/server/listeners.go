@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -35,7 +37,10 @@ import (
 // inherits the same cost silently. Keeping the list declarative puts the
 // internal/external payload boundary in one reviewable place.
 var internalOnlyPayloadKeys = map[string][]string{
-	protocol.EventIssueUpdated: {"prev_description", "prev_title"},
+	// The live-session keys feed activity folding and mention dedup.
+	// prev_duplicate_of_identifier names a deleted original for the activity
+	// log, which can no longer look it up or tell who could see it.
+	protocol.EventIssueUpdated: {"prev_description", "prev_title", "description_live_editors", "description_seen_mentions", "prev_duplicate_of_identifier", "prev_project_id", "prev_stage", "blockers_added", "blockers_removed"},
 	// task:failed error text is consumed synchronously by channel outbounds.
 	// It may contain provider/runtime detail that belongs in the originating
 	// chat transcript, not in the workspace-wide realtime fanout.
@@ -67,6 +72,38 @@ func projectOutbound(eventType string, payload any) any {
 	return projected
 }
 
+// An outboundEvent belongs to one synchronous fanout. Resolve both the
+// audience and any redactions from the exact frame the listener encoded.
+// Most events don't need either lookup, so decode only on first use.
+type outboundEvent struct {
+	events.Event
+	frame  []byte
+	parsed *outboundPayload
+}
+
+type outboundPayload struct {
+	top   map[string]json.RawMessage
+	issue map[string]json.RawMessage
+}
+
+func (e *outboundEvent) payload() (*outboundPayload, error) {
+	if e.parsed == nil {
+		var wire struct {
+			Payload map[string]json.RawMessage `json:"payload"`
+		}
+		// frame is produced by json.Marshal. A non-object payload carries
+		// no named references, just as a null or absent payload does.
+		if err := json.Unmarshal(e.frame, &wire); err != nil {
+			if _, nonObject := err.(*json.UnmarshalTypeError); !nonObject {
+				return nil, err
+			}
+			wire.Payload = nil
+		}
+		e.parsed = &outboundPayload{top: wire.Payload, issue: jsonObject(wire.Payload["issue"])}
+	}
+	return e.parsed, nil
+}
+
 // isChatPrivateEvent reports whether e carries chat session content that only
 // the session's creator may receive. Every chat:* event qualifies, including
 // ones added later. Of the task events only task:message does: it streams the
@@ -85,6 +122,11 @@ func isChatPrivateEvent(e events.Event) bool {
 // MemberPrivateUserID is dropped instead of reaching the workspace.
 var memberPrivateEvents = map[string]bool{
 	protocol.EventIssueViewPreferenceChanged: true,
+	protocol.EventPinCreated:                 true,
+	protocol.EventPinDeleted:                 true,
+	protocol.EventPinReordered:               true,
+	protocol.EventProjectAccessRevoked:       true,
+	protocol.EventTaskOwnerCompleted:         true,
 }
 
 // registerListeners wires up event bus listeners for WS broadcasting.
@@ -98,19 +140,44 @@ var memberPrivateEvents = map[string]bool{
 // for a Redis-backed relay or a feature-flagged dual-write implementation
 // without touching any of the event listeners below. This is Phase 0 of the
 // horizontal-scaling plan tracked in MUL-1138.
-func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
+//
+// audience, when given, narrows events about private projects (MUL-8472) to
+// their members; see privateProjectAudience.
+func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...privateProjectAudience) {
+	var projectAudience privateProjectAudience
+	if len(audience) > 0 {
+		projectAudience = audience[0]
+	}
+
 	// Personal events should NOT be broadcast to the whole workspace.
 	personalEvents := map[string]bool{
-		protocol.EventInboxNew:           true,
-		protocol.EventInboxRead:          true,
-		protocol.EventInboxArchived:      true,
-		protocol.EventInboxUnarchived:    true,
-		protocol.EventInboxBatchRead:     true,
-		protocol.EventInboxBatchArchived: true,
-		protocol.EventInvitationCreated:  true,
-		protocol.EventInvitationRevoked:  true,
-		protocol.EventIssueUnreadChanged: true,
+		protocol.EventProjectChatActivity: true,
+		protocol.EventInboxNew:            true,
+		protocol.EventInboxRead:           true,
+		protocol.EventInboxUnread:         true,
+		protocol.EventInboxArchived:       true,
+		protocol.EventInboxUnarchived:     true,
+		protocol.EventInboxDeleted:        true,
+		protocol.EventInboxBatchRead:      true,
+		protocol.EventInboxBatchArchived:  true,
+		protocol.EventInboxSnoozed:        true,
+		protocol.EventInboxUnsnoozed:      true,
+		protocol.EventInvitationCreated:   true,
+		protocol.EventInvitationRevoked:   true,
+		protocol.EventIssueUnreadChanged:  true,
+		protocol.EventAccountDeleted:      true,
 	}
+
+	// account:deleted — closes every realtime connection of the deleted
+	// account on every node (the relay carries user-scope frames to all of
+	// them; see realtime.Hub.fanoutUser).
+	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
+		if e.ActorID == "" {
+			return
+		}
+		realtime.M.RecordEvent(e.Type)
+		b.SendToUser(e.ActorID, realtime.AccountDeletedFrame(e.ActorID))
+	})
 
 	// Helper: marshal event and send to a specific user.
 	sendToRecipient := func(b realtime.Broadcaster, e events.Event, recipientID string) {
@@ -139,12 +206,29 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
 		sendToRecipient(b, e, recipientID)
 	})
 
-	// inbox:read, inbox:archived, inbox:unarchived, inbox:batch-read,
+	// inbox:snoozed — a snooze names its recipient at the top level; a row
+	// written into a snooze carries it on the nested item, like inbox:new.
+	bus.Subscribe(protocol.EventInboxSnoozed, func(e events.Event) {
+		payload, ok := e.Payload.(map[string]any)
+		if !ok {
+			return
+		}
+		recipientID, _ := payload["recipient_id"].(string)
+		if item, ok := payload["item"].(map[string]any); ok && recipientID == "" {
+			recipientID, _ = item["recipient_id"].(string)
+		}
+		sendToRecipient(b, e, recipientID)
+	})
+
+	// inbox:read, inbox:unread, inbox:archived, inbox:unarchived, inbox:batch-read,
 	// inbox:batch-archived, issue_unread:changed — extract recipient from
 	// top-level payload
 	for _, eventType := range []string{
-		protocol.EventInboxRead, protocol.EventInboxArchived, protocol.EventInboxUnarchived,
+		protocol.EventInboxRead, protocol.EventInboxUnread,
+		protocol.EventInboxArchived, protocol.EventInboxUnarchived,
+		protocol.EventInboxDeleted,
 		protocol.EventInboxBatchRead, protocol.EventInboxBatchArchived,
+		protocol.EventInboxUnsnoozed,
 		protocol.EventIssueUnreadChanged,
 	} {
 		bus.Subscribe(eventType, func(e events.Event) {
@@ -259,6 +343,11 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
 			return
 		}
 
+		if payload, ok := restrictedToolMessage(e); ok {
+			sendRestrictedToolMessage(b, e, payload, projectAudience)
+			return
+		}
+
 		// A chat session is creator-private: its events and its tasks'
 		// transcript go only to the creator's connections bound to the
 		// session's workspace. Not the whole user scope: a connection to
@@ -271,6 +360,9 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
 			if e.ChatSessionOwnerID == "" || e.WorkspaceID == "" {
 				slog.Warn("realtime: dropping chat event without session owner",
 					"event_type", e.Type, "chat_session_id", e.ChatSessionID, "task_id", e.TaskID)
+				return
+			}
+			if !chatOwnerMayReceive(projectAudience, e) {
 				return
 			}
 			data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
@@ -295,32 +387,77 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster) {
 			return
 		}
 
+		out := &outboundEvent{Event: e, frame: data}
 		if e.MemberPrivateUserID != "" || memberPrivateEvents[e.Type] {
 			if e.MemberPrivateUserID == "" || e.WorkspaceID == "" {
 				slog.Warn("realtime: dropping member-private event without recipient", "event_type", e.Type)
 				return
+			}
+			// Issue-scoped member-private events must also respect private-project
+			// read access so a creator/requester who lost project membership cannot
+			// receive completion signals for a private issue.
+			if e.Type == protocol.EventTaskOwnerCompleted && projectAudience != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
+				recipients, private, err := projectAudience.Audience(ctx, out)
+				cancel()
+				if err != nil {
+					logAudienceFailure(e, err)
+					return
+				}
+				if private && !slices.Contains(recipients, e.MemberPrivateUserID) {
+					return
+				}
 			}
 			realtime.M.RecordEvent(e.Type)
 			b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, e.MemberPrivateUserID), data)
 			return
 		}
 
-		// Phase 1 (MUL-1138): the per-resource scope routing for high-frequency
-		// task/chat events is intentionally NOT enabled yet. The server-side
-		// pieces — Hub.subscribe/unsubscribe protocol, ScopeAuthorizer, Redis
-		// Streams relay — have all landed, but the client (WSClient + the
-		// per-page chat/task hooks) does not yet send `subscribe` frames or
-		// replay subscriptions on reconnect. Routing these events through
-		// `BroadcastToScope("task"|"chat", ...)` today would silently drop
-		// every chat/task message on the floor, breaking the live chat
-		// timeline, chat unread badges, and pending-task UI.
-		//
-		// Until the client lands its scope-subscription PR, task events stay
-		// on workspace fanout, except chat-task transcripts, which take the
-		// creator-only user-scope route above. The `Event.TaskID` /
-		// `Event.ChatSessionID` hints are still populated by producers so
-		// that flipping the switch later is a one-line change here. See
-		// review on PR #1429 for context.
+		if projectAudience != nil && e.WorkspaceID != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
+			recipients, private, err := projectAudience.Audience(ctx, out)
+			var refReaders map[string]map[string]bool
+			if err == nil {
+				refReaders, err = projectAudience.IssueRefReaders(ctx, out)
+			}
+			moved := len(refReaders) > 0 && duplicateMarkMoved(out)
+			perReader := moved && anyRefReader(refReaders)
+			if err == nil && perReader && !private {
+				recipients, err = projectAudience.Members(ctx, e.WorkspaceID)
+			}
+			cancel()
+			if err != nil {
+				logAudienceFailure(e, err)
+				return
+			}
+			if perReader {
+				realtime.M.RecordEvent(e.Type)
+				sendPerReader(b, out, recipients, refReaders)
+				return
+			}
+			if len(refReaders) > 0 {
+				if data, err = strippedFrame(out, !moved, func(id string) bool { return refReaders[id] != nil }); err != nil {
+					slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
+					return
+				}
+			}
+			if private {
+				realtime.M.RecordEvent(e.Type)
+				for _, userID := range recipients {
+					b.BroadcastToScope(realtime.ScopeWorkspaceMember, realtime.WorkspaceMemberScopeID(e.WorkspaceID, userID), data)
+				}
+				return
+			}
+		}
+
+		// Task events stay on workspace fanout, except chat-task transcripts,
+		// which take the creator-only user-scope route above. Clients that
+		// connect with task_messages=subscribed send `subscribe` frames for
+		// the runs they show, and the hub narrows an issue run's task:message
+		// to those subscribers at delivery (MUL-11279), so this route still
+		// decides who may receive a frame and the subscription only decides
+		// whether a client wants it. Clients that never subscribe keep the
+		// full fanout.
 
 		if e.WorkspaceID != "" {
 			realtime.M.RecordEvent(e.Type)

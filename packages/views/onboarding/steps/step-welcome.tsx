@@ -5,7 +5,7 @@ import { useState } from "react";
 import { ArrowRight, Download, Loader2 } from "@multica/ui/icons";
 import { Button, buttonVariants } from "@multica/ui/components/ui/button";
 import { MulticaWordmark } from "@multica/ui/components/common/multica-wordmark";
-import { MulticaArcade } from "@multica/ui/components/common/multica-graphics";
+import { MulticaStarRow } from "@multica/ui/components/common/multica-graphics";
 import { cn } from "@multica/ui/lib/utils";
 import { DragStrip } from "@multica/views/platform";
 import { STATUS_CONFIG } from "@multica/core/issues/config";
@@ -82,7 +82,7 @@ export function StepWelcome({
             <MulticaWordmark
               writeDelayMs={200}
               title={t(($) => $.welcome.wordmark)}
-              className="h-8 self-start text-foreground"
+              className="h-[35px] self-start text-foreground"
             />
 
             <h1 className="text-balance font-serif text-5xl font-medium leading-[1.04] tracking-tight sm:text-6xl">
@@ -129,7 +129,7 @@ export function StepWelcome({
                     disabled={pending !== null}
                   >
                     {pending === "next" && (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                     )}
                     {t(($) => $.welcome.continue_on_web)}
                     <ArrowRight className="h-4 w-4" />
@@ -142,7 +142,7 @@ export function StepWelcome({
                   disabled={pending !== null}
                 >
                   {pending === "next" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                   )}
                   {t(($) => $.welcome.start_exploring)}
                   <ArrowRight className="h-4 w-4" />
@@ -156,7 +156,7 @@ export function StepWelcome({
                   disabled={pending !== null}
                 >
                   {pending === "skip" && (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                   )}
                   {t(($) => $.welcome.skip_existing)}
                 </Button>
@@ -173,12 +173,9 @@ export function StepWelcome({
           centers the mock cards vertically, mirroring the left
           column's copy-center layout. */}
       <div className="relative hidden border-l bg-muted/40 lg:flex lg:flex-1 lg:flex-col lg:overflow-hidden">
-        <MulticaArcade
+        <MulticaStarRow
           count={9}
-          legs={120}
-          rise="center"
-          delay={0.5}
-          className="pointer-events-none absolute -bottom-6 left-1/2 w-[130%] -translate-x-1/2 text-muted"
+          className="pointer-events-none absolute -bottom-10 left-1/2 w-[130%] -translate-x-1/2 text-muted"
         />
         <DragStrip />
         <div className="relative flex flex-1 flex-col items-center justify-center gap-7 px-8 py-8">
@@ -311,12 +308,12 @@ function MockActivityCard({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card px-4 py-3.5 shadow-sm",
+        "rounded-lg border bg-card px-4 py-3 shadow-surface",
         // Decorative hover: lift, straighten, deeper shadow. Cards aren't
         // clickable — this is ambient polish so the illustration feels like
         // real app UI rather than a flat screenshot.
-        "transition-all duration-200 ease-out will-change-transform",
-        "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-md",
+        "transition-all duration-200 ease-ui-out will-change-transform motion-reduce:transition-none",
+        "hover:-translate-y-0.5 hover:rotate-0 hover:shadow-menu",
         className,
       )}
     >
@@ -332,7 +329,7 @@ function MockActivityCard({
         </span>
       </div>
 
-      <p className="mt-2.5 text-body leading-snug text-foreground">
+      <p className="mt-3 text-body leading-snug text-foreground">
         {content}
       </p>
 
@@ -379,13 +376,17 @@ function StatusFooter({
   return (
     <div className="mt-3 flex items-center gap-2 text-caption">
       <span
-        className={cn("flex items-center gap-1.5 font-medium", cfg.iconColor)}
+        className={cn(
+          "flex items-center gap-1.5 font-medium",
+          // The started mark is too light for text; the icon sets its own colour.
+          category === "started" ? "text-warning" : cfg.iconColor,
+        )}
       >
         <StatusIcon
           status={status}
           className={cn(
             "h-3.5 w-3.5",
-            status === "in_progress" && "animate-pulse",
+            status === "in_progress" && "animate-pulse motion-reduce:animate-none",
           )}
         />
         {t(($) => $.status[status])}

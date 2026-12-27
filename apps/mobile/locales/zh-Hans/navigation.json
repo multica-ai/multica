@@ -17,7 +17,7 @@
     "projects": "项目",
     "settings": "设置",
     "profile": "个人资料",
-    "notifications": "收件箱",
+    "notifications": "通知",
     "search": "搜索",
     "issue": "任务",
     "project": "项目",
@@ -25,14 +25,11 @@
     "mention": "提及",
     "agents": "智能体",
     "pinned": "已固定",
-    "switch_workspace": "切换工作区",
     "new_issue": "新建任务",
     "new_project": "新建项目",
     "edit_issue": "编辑任务",
     "edit_project": "编辑项目",
-    "runs": "运行",
     "execution_record": "执行记录",
-    "add_resource": "添加资源",
     "recent": "最近"
   }
 }

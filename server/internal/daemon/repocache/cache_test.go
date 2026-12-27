@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,25 @@ func testLogger() *slog.Logger {
 	return slog.Default()
 }
 
+// clearGitConfigEnv unsets env-scoped git config inherited from the host
+// (daemon-managed tasks start with GIT_CONFIG_COUNT already set) and restores
+// it when the test ends.
+func clearGitConfigEnv(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if key == "GIT_CONFIG_COUNT" ||
+			strings.HasPrefix(key, "GIT_CONFIG_KEY_") ||
+			strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
+			t.Setenv(key, "")
+			os.Unsetenv(key)
+		}
+	}
+}
+
 func TestGitEnv(t *testing.T) {
-	t.Parallel()
+	// Not parallel: clearGitConfigEnv mutates process-wide env.
+	clearGitConfigEnv(t)
 	env := gitEnv()
 
 	// Must contain GIT_TERMINAL_PROMPT=0.
@@ -71,6 +89,9 @@ func TestGitEnv(t *testing.T) {
 			}
 		}
 		return false
+	}
+	if !envHas(env, "GIT_CONFIG_COUNT=1") {
+		t.Error("gitEnv() must include GIT_CONFIG_COUNT=1 (no pre-existing config)")
 	}
 	if !envHas(env, "GIT_CONFIG_KEY_0=safe.directory") {
 		t.Error("gitEnv() must include GIT_CONFIG_KEY_0=safe.directory (no pre-existing config)")
@@ -378,7 +399,7 @@ func TestCreateWorktreeContextCancelsRunningGitProcessTree(t *testing.T) {
 	}
 }
 
-func TestBareDirName(t *testing.T) {
+func TestLegacyBareDirName(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		input, want string
@@ -397,8 +418,8 @@ func TestBareDirName(t *testing.T) {
 		{"", "repo.git"},
 	}
 	for _, tt := range tests {
-		if got := bareDirName(tt.input); got != tt.want {
-			t.Errorf("bareDirName(%q) = %q, want %q", tt.input, got, tt.want)
+		if got := legacyBareDirName(tt.input); got != tt.want {
+			t.Errorf("legacyBareDirName(%q) = %q, want %q", tt.input, got, tt.want)
 		}
 	}
 }
@@ -1148,6 +1169,9 @@ func TestLocalCloneArgsOnlyDisablesHardlinksOnWindows(t *testing.T) {
 			args := localCloneArgs(tt.goos, barePath, checkoutPath)
 			got := false
 			for _, arg := range args {
+				if arg == "--local" || arg == "-l" {
+					t.Fatalf("localCloneArgs(%q) must not force %q, which makes cross-filesystem hardlink fallback fail (args: %v)", tt.goos, arg, args)
+				}
 				if arg == "--no-hardlinks" {
 					got = true
 				}
@@ -1736,7 +1760,7 @@ func TestEnsureRemoteTrackingLayoutMigratesLegacyCache(t *testing.T) {
 
 // TestCreateWorktreePathCollisionDoesNotLeakBranch verifies the secondary bug
 // fix: when the worktree path already exists as a non-worktree (e.g. a plain
-// directory), createWorktree must fail cleanly without leaking a branch into
+// directory), createWorktreeContext must fail cleanly without leaking a branch into
 // the bare repo. Previously the "already exists" retry logic would
 // misclassify path collisions as branch collisions and create a second
 // timestamp-suffixed branch before hitting the same path error.
@@ -1780,6 +1804,160 @@ func TestCreateWorktreePathCollisionDoesNotLeakBranch(t *testing.T) {
 	}
 	if leaked := strings.TrimSpace(string(out)); leaked != "" {
 		t.Errorf("branch leaked into bare repo after path-collision failure:\n%s", leaked)
+	}
+}
+
+func worktreeRegistration(t *testing.T, worktreePath string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(worktreePath, ".git"))
+	if err != nil {
+		t.Fatalf("read .git file: %v", err)
+	}
+	return strings.TrimSpace(strings.TrimPrefix(string(data), "gitdir:"))
+}
+
+// A checkout whose registration git dropped, and later gave to another
+// checkout with the same directory name, makes `git status` read the other
+// checkout's index. CreateWorktree must replace it instead of failing on every
+// retry, and must leave the other checkout working.
+func TestCreateWorktreeReplacesCheckoutWhoseRegistrationWasReused(t *testing.T) {
+	t.Parallel()
+	sourceRepo := createTestRepo(t)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	checkout := func(workDir, taskID string) (*WorktreeResult, error) {
+		return cache.CreateWorktree(WorktreeParams{
+			WorkspaceID: "ws-1",
+			RepoURL:     sourceRepo,
+			WorkDir:     workDir,
+			AgentName:   "agent",
+			TaskID:      taskID,
+		})
+	}
+
+	orphanWorkDir := t.TempDir()
+	orphan, err := checkout(orphanWorkDir, "a1111111-0000-0000-0000-00000000000a")
+	if err != nil {
+		t.Fatalf("first checkout failed: %v", err)
+	}
+	registration := worktreeRegistration(t, orphan.Path)
+	if err := os.RemoveAll(registration); err != nil {
+		t.Fatal(err)
+	}
+	other, err := checkout(t.TempDir(), "b2222222-0000-0000-0000-00000000000b")
+	if err != nil {
+		t.Fatalf("other checkout failed: %v", err)
+	}
+	if got := worktreeRegistration(t, other.Path); got != registration {
+		t.Fatalf("git did not reuse the registration: got %s, want %s", got, registration)
+	}
+
+	result, err := checkout(orphanWorkDir, "c3333333-0000-0000-0000-00000000000c")
+	if err != nil {
+		t.Fatalf("checkout over the orphaned tree failed: %v", err)
+	}
+	if got := currentBranchName(t, result.Path); got != result.BranchName {
+		t.Errorf("replaced checkout is on %q, want %q", got, result.BranchName)
+	}
+	if got := currentBranchName(t, other.Path); got != other.BranchName {
+		t.Errorf("other checkout is on %q, want %q", got, other.BranchName)
+	}
+	moved, err := filepath.Glob(orphan.Path + ".orphaned-*")
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("orphaned tree not moved aside: %v, %v", moved, err)
+	}
+	if _, err := os.Stat(filepath.Join(moved[0], ".git")); !os.IsNotExist(err) {
+		t.Errorf("moved-aside tree still has a .git file pointing at the reused registration: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(moved[0], ".git.orphaned")); err != nil {
+		t.Errorf("moved-aside tree lost its .git contents: %v", err)
+	}
+}
+
+// Two repos with the same basename have separate bare caches and locks, so a
+// checkout from one can land on the path the other just failed to create.
+// Cleanup for one cache must not delete a tree registered in the other.
+func TestRemovePartialWorktreeKeepsCheckoutOfAnotherCache(t *testing.T) {
+	t.Parallel()
+	repoA, repoB := createTestRepo(t), createTestRepo(t)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: repoA}, {URL: repoB}}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	other, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     repoB,
+		WorkDir:     t.TempDir(),
+		AgentName:   "agent",
+		TaskID:      "e5555555-0000-0000-0000-00000000000e",
+	})
+	if err != nil {
+		t.Fatalf("checkout failed: %v", err)
+	}
+
+	removePartialWorktree(cache.Lookup("ws-1", repoA), other.Path)
+
+	if got := currentBranchName(t, other.Path); got != other.BranchName {
+		t.Errorf("other cache's checkout is on %q, want %q", got, other.BranchName)
+	}
+}
+
+// A `git worktree add` cancelled before it returns must not leave its tree or
+// registration behind; the next checkout then starts clean. The slow
+// post-checkout hook runs after git has written both, so this covers cleanup
+// after a cancelled add rather than a half-written tree.
+func TestCreateWorktreeContextRemovesPartialCheckoutWhenCancelled(t *testing.T) {
+	t.Parallel()
+	sourceRepo := createTestRepo(t)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	barePath := cache.Lookup("ws-1", sourceRepo)
+	hook := filepath.Join(barePath, "hooks", "post-checkout")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workDir := t.TempDir()
+	params := WorktreeParams{
+		WorkspaceID: "ws-1",
+		RepoURL:     sourceRepo,
+		WorkDir:     workDir,
+		AgentName:   "agent",
+		TaskID:      "d4444444-0000-0000-0000-000000000000",
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := cache.CreateWorktreeContext(ctx, params); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CreateWorktreeContext error = %v, want deadline exceeded", err)
+	}
+	worktreePath := filepath.Join(workDir, repoNameFromURL(sourceRepo))
+	if _, err := os.Stat(worktreePath); !os.IsNotExist(err) {
+		t.Fatalf("partial checkout left at %s, stat error = %v", worktreePath, err)
+	}
+	out, err := exec.Command("git", "-C", barePath, "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		t.Fatalf("worktree list failed: %v", err)
+	}
+	if strings.Contains(string(out), worktreePath) {
+		t.Fatalf("registration for the partial checkout survived:\n%s", out)
+	}
+
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	result, err := cache.CreateWorktree(params)
+	if err != nil {
+		t.Fatalf("checkout after cancellation failed: %v", err)
+	}
+	if got := currentBranchName(t, result.Path); got != result.BranchName {
+		t.Errorf("checkout is on %q, want %q", got, result.BranchName)
 	}
 }
 
@@ -2877,5 +3055,182 @@ func TestReconcileCoAuthoredByHookInCheckoutIgnoresLinkedWorktree(t *testing.T) 
 	// untouched by the per-checkout path.
 	if _, err := os.Stat(filepath.Join(cache.Lookup("ws-1", sourceRepo), "hooks", "prepare-commit-msg")); err != nil {
 		t.Errorf("per-checkout reconcile disturbed the bare cache's hook: %v", err)
+	}
+}
+
+func TestCreateWorktreeReusedCheckoutRefreshesForCachedCommit(t *testing.T) {
+	t.Parallel()
+	repo := createTestRepo(t)
+	initial := gitHead(t, repo)
+	cache := New(t.TempDir(), testLogger())
+	if err := cache.Sync("ws", []RepoInfo{{URL: repo}}); err != nil {
+		t.Fatal(err)
+	}
+
+	workDir := t.TempDir()
+	first, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws",
+		RepoURL:     repo,
+		WorkDir:     workDir,
+		AgentName:   "tester",
+		TaskID:      "11111111-1111-1111-1111-111111111111",
+	})
+	if err != nil {
+		t.Fatalf("initial checkout failed: %v", err)
+	}
+	// Make a commit on the task branch and push it to origin, then remove the
+	// remote-tracking ref from the shared bare cache (some Git versions update
+	// refs/remotes/origin/* opportunistically when pushing to origin's URL).
+	// This deterministically simulates an external push that the bare cache has
+	// not fetched yet.
+	addEmptyCommit(t, first.Path, "pushed-work")
+	pushedSHA := gitHead(t, first.Path)
+	if err := runGitContext(t.Context(), "-C", first.Path, "push", repo, "HEAD:refs/heads/pushed-work"); err != nil {
+		t.Fatalf("push to origin failed: %v", err)
+	}
+	barePath := cache.BarePath("ws", repo)
+	_ = runGitContext(t.Context(), "-C", barePath, "update-ref", "-d", "refs/remotes/origin/pushed-work")
+	if gitRefExistsContext(t.Context(), barePath, "refs/remotes/origin/pushed-work") {
+		t.Fatal("expected bare cache remote-tracking refs to be stale before reused checkout")
+	}
+
+	// Reusing the workdir with a cached 40-char commit SHA must still refresh
+	// remote-tracking refs so countUnpushedCommits sees the pushed work and
+	// switches cleanly instead of falsely reporting KeptLocalWork.
+	second, err := cache.CreateWorktree(WorktreeParams{
+		WorkspaceID: "ws",
+		RepoURL:     repo,
+		WorkDir:     workDir,
+		Ref:         initial,
+		AgentName:   "tester",
+		TaskID:      "22222222-2222-2222-2222-222222222222",
+	})
+	if err != nil {
+		t.Fatalf("reused checkout failed: %v", err)
+	}
+	if second.RefreshSkipped {
+		t.Fatal("RefreshSkipped = true on a reused checkout; must refresh remote-tracking refs")
+	}
+	if got := gitRefCommit(t, barePath, "refs/remotes/origin/pushed-work"); got != pushedSHA {
+		t.Fatalf("bare refs/remotes/origin/pushed-work = %q, want %s after reused checkout refresh", got, pushedSHA)
+	}
+	if second.Kept != "" {
+		t.Fatalf("expected clean pushed checkout to switch to requested commit, got Kept=%q (unpushed=%d)", second.Kept, second.UnpushedCommits)
+	}
+	if got := gitHead(t, second.Path); got != initial {
+		t.Fatalf("HEAD = %s, want %s (prior pushed=%s)", got, initial, pushedSHA)
+	}
+}
+
+func BenchmarkRefreshForCheckoutCachedCommit(b *testing.B) {
+	repo := b.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main", repo},
+		{"-C", repo, "config", "user.email", "bench@test.local"},
+		{"-C", repo, "config", "user.name", "bench"},
+		{"-C", repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "init"},
+	} {
+		if out, err := runGitCombinedOutputContext(b.Context(), args...); err != nil {
+			b.Fatalf("git %v: %s: %v", args, out, err)
+		}
+	}
+	out, err := runGitOutputContext(b.Context(), "-C", repo, "rev-parse", "HEAD")
+	if err != nil {
+		b.Fatal(err)
+	}
+	head := strings.TrimSpace(string(out))
+	cache := New(b.TempDir(), testLogger())
+	if err := cache.Sync("ws", []RepoInfo{{URL: repo}}); err != nil {
+		b.Fatal(err)
+	}
+	bare := cache.BarePath("ws", repo)
+	b.Run("cached_sha_skip", func(b *testing.B) {
+		for range b.N {
+			if skipped, err := refreshForCheckoutContext(b.Context(), bare, head, true); err != nil || !skipped {
+				b.Fatalf("skipped=%v err=%v", skipped, err)
+			}
+		}
+	})
+	b.Run("full_fetch", func(b *testing.B) {
+		for range b.N {
+			if skipped, err := refreshForCheckoutContext(b.Context(), bare, head, false); err != nil || skipped {
+				b.Fatalf("skipped=%v err=%v", skipped, err)
+			}
+		}
+	})
+}
+
+func TestGitEnvForcesCMessagesOnly(t *testing.T) {
+	tests := []struct {
+		name      string
+		set       map[string]string
+		wantCType string
+		windows   bool // variable names are case-insensitive only on Windows
+	}{
+		{
+			name:      "LC_ALL set",
+			set:       map[string]string{"LC_ALL": "pt_BR.UTF-8", "LANG": "en_US.UTF-8", "LC_CTYPE": "C"},
+			wantCType: "pt_BR.UTF-8",
+		},
+		{
+			name:      "LC_ALL empty",
+			set:       map[string]string{"LC_ALL": "", "LANG": "zh_CN.UTF-8"},
+			wantCType: "zh_CN.UTF-8",
+		},
+		{
+			name:      "LC_CTYPE set",
+			set:       map[string]string{"LANG": "zh_CN.UTF-8", "LC_CTYPE": "en_US.UTF-8"},
+			wantCType: "en_US.UTF-8",
+		},
+		{
+			name:      "mixed-case names",
+			set:       map[string]string{"Lc_All": "zh_CN.UTF-8", "Lc_Ctype": "C", "Lc_Messages": "zh_CN.UTF-8"},
+			wantCType: "zh_CN.UTF-8",
+			windows:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.windows && runtime.GOOS != "windows" {
+				t.Skip("Windows-only")
+			}
+			for _, name := range []string{"LC_ALL", "LANG", "LC_CTYPE", "LC_MESSAGES"} {
+				t.Setenv(name, "") // restores the host value when the test ends
+				os.Unsetenv(name)
+			}
+			t.Setenv("LC_TERMINAL", "keep")
+			for name, value := range tt.set {
+				t.Setenv(name, value)
+			}
+
+			// Environ is what the git process receives, after os/exec has
+			// dropped duplicate names.
+			env := map[string]string{}
+			for _, entry := range newGitCommandContext(context.Background(), "version").Environ() {
+				name, value, _ := strings.Cut(entry, "=")
+				if runtime.GOOS == "windows" {
+					name = strings.ToUpper(name)
+				}
+				env[name] = value
+			}
+			// An empty locale variable counts as unset.
+			resolve := func(category string) string {
+				for _, name := range []string{"LC_ALL", category, "LANG"} {
+					if env[name] != "" {
+						return env[name]
+					}
+				}
+				return ""
+			}
+			if got := resolve("LC_MESSAGES"); got != "C" {
+				t.Errorf("effective LC_MESSAGES = %q, want C", got)
+			}
+			if got := resolve("LC_CTYPE"); got != tt.wantCType {
+				t.Errorf("effective LC_CTYPE = %q, want %q", got, tt.wantCType)
+			}
+			if got := env["LC_TERMINAL"]; got != "keep" {
+				t.Errorf("LC_TERMINAL = %q, want it unchanged", got)
+			}
+		})
 	}
 }

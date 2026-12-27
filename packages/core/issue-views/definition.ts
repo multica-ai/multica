@@ -16,6 +16,7 @@ import {
   sanitizeAdvancedFilter,
   simpleFromAdvancedFilter,
 } from "../issues/stores/filter-tree";
+import { actorKindForViewVariant } from "../issues/surface/scope";
 
 /** What a saved view stores: its filters, and the display it opens with. */
 export interface IssueViewDefinition {
@@ -41,11 +42,15 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
       propertyFilters: state.propertyFilters,
       advancedFilter: pruneAdvancedFilter(state.advancedFilter),
       agentRunningFilter: state.agentRunningFilter,
+      agentIdleFilter: state.agentIdleFilter,
+      unreadFilter: state.unreadFilter,
+      dateFilter: state.dateFilter,
     },
     display: {
       showSubIssues: state.showSubIssues,
       viewMode: state.viewMode,
       grouping: state.grouping,
+      listGrouping: state.listGrouping,
       sortBy: state.sortBy,
       sortDirection: state.sortDirection,
       cardProperties: state.cardProperties,
@@ -128,7 +133,7 @@ export function sameFilterMeaning(
  * view saves: its values, or its "is" / "is not".
  */
 export function modifiedFilterDimensions(
-  view: Pick<IssueView, "query" | "display">,
+  view: Pick<IssueView, "query" | "display"> & Partial<Pick<IssueView, "scope_variant">>,
   state: IssueViewState,
 ): Set<string> {
   const seed = filterMeaning(issueViewSeedDefinition(view).query);
@@ -136,6 +141,9 @@ export function modifiedFilterDimensions(
   const seedNegated = new Set(seed.negatedFilters as NegatableFilterDimension[]);
   const liveNegated = new Set(live.negatedFilters as NegatableFilterDimension[]);
   const modified = new Set<string>();
+  if (actorKindForViewVariant(view.scope_variant) !== state.assigneeTypeFilter) {
+    modified.add("assigneeType");
+  }
   for (const dimension of NEGATABLE_FILTER_DIMENSIONS) {
     const fields = DIMENSION_FIELDS[dimension];
     const changed =
@@ -151,19 +159,40 @@ export function modifiedFilterDimensions(
     }
   }
   if (seed.advancedFilter !== live.advancedFilter) modified.add("advanced");
-  if (seed.agentRunningFilter !== live.agentRunningFilter) modified.add("agentRunning");
+  if (seed.agentRunningFilter !== live.agentRunningFilter || seed.agentIdleFilter !== live.agentIdleFilter) modified.add("agentRunning");
+  if (seed.unreadFilter !== live.unreadFilter) modified.add("unread");
+  if (stableStringify(seed.dateFilter) !== stableStringify(live.dateFilter)) modified.add("date");
   return modified;
+}
+
+/**
+ * A view that saves nothing of its own: no narrower scope, no conditions, the
+ * default display. It shows exactly what its page shows, so it is waiting to
+ * be defined.
+ */
+export function isIssueViewUndefined(
+  view: Pick<IssueView, "query" | "display" | "scope_variant">,
+): boolean {
+  if (view.scope_variant && view.scope_variant !== "any") return false;
+  const seed = issueViewSeedDefinition(view);
+  const blank = issueViewSeedDefinition({ query: {}, display: {} });
+  return (
+    sameFilterMeaning(seed.query, blank.query) &&
+    stableStringify(seed.display) === stableStringify(blank.display)
+  );
 }
 
 /** Whether the live state drifted from what the view saves. */
 export function isIssueViewModified(
-  view: Pick<IssueView, "query" | "display">,
+  view: Pick<IssueView, "query" | "display"> & Partial<Pick<IssueView, "scope_variant">>,
   state: IssueViewState,
 ): { filters: boolean; display: boolean } {
   const seed = issueViewSeedDefinition(view);
   const live = issueViewDefinitionFromState(state);
   return {
-    filters: !sameFilterMeaning(seed.query, live.query),
+    filters:
+      actorKindForViewVariant(view.scope_variant) !== state.assigneeTypeFilter ||
+      !sameFilterMeaning(seed.query, live.query),
     display: stableStringify(seed.display) !== stableStringify(live.display),
   };
 }

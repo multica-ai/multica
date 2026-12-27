@@ -6,14 +6,13 @@
     "sign_out_message": "You'll need to sign in again to use Multica on this device.",
     "workspace": "Workspace",
     "workspaces": "Workspaces",
-    "notifications_subtitle": "Where notifications go, system notifications",
+    "notifications_subtitle": "Inbox and system alerts",
     "load_failed": "Failed to load workspaces"
   },
   "profile": {
     "title": "Profile",
     "name": "Name",
     "email": "Email",
-    "save": "Save profile",
     "saving": "Saving..."
   },
   "appearance": {
@@ -27,18 +26,17 @@
     "title": "Language",
     "system": "System",
     "english": "English",
-    "chinese_simplified": "Simplified Chinese",
-    "chinese_traditional": "Traditional Chinese"
+    "chinese_simplified": "简体中文",
+    "chinese_traditional": "繁體中文"
   },
   "notifications": {
-    "title": "Inbox",
+    "title": "Notifications",
     "issues": "Issues",
     "inbox": "Inbox",
     "chat": "Chat",
     "mentions": "Mentions",
     "assignments": "Assignments",
-    "status_changes": "Status changes",
-    "saved": "Notification settings saved"
+    "status_changes": "Status changes"
   },
   "workspace": {
     "switch": "Switch workspace",
@@ -46,9 +44,9 @@
     "empty": "No workspaces yet"
   },
   "avatar": {
-    "take": "Take Photo",
-    "library": "Choose from Library",
-    "remove": "Remove Photo",
+    "take": "Take photo",
+    "library": "Choose from library",
+    "remove": "Remove photo",
     "change_hint": "Tap to change photo",
     "permission_title": "Permission needed",
     "permission_message": "Camera access is required to take a photo.",
@@ -66,61 +64,39 @@
   },
   "email_fixed": "Email is set at sign-up and can't be changed here.",
   "groups": {
+    "assignments": "Assignments",
+    "assignments_description": "Assigned or unassigned.",
+    "status_changes": "Status changes",
+    "comments": "Comments",
+    "comments_description": "New comments on issues you're subscribed to.",
+    "squad_handoffs": "Include squad handoffs",
+    "squad_handoffs_description": "Comments a squad's leader and agents pass work to each other with. @mentions of you, failed agent runs and the report a squad finishes with still arrive.",
+    "mentions": "Mentions",
+    "mentions_description": "When someone @mentions you, including @all and @squad.",
+    "reactions": "Reactions",
+    "reactions_description": "When someone reacts to an issue you created or a comment you wrote.",
+    "updates": "Priority & due date",
+    "updates_description": "When priority or due date changes on issues you follow.",
+    "new_issues": "New issues",
+    "new_issues_description": "When an issue is created in a project you subscribe to.",
+    "agent_activity": "Agent activity",
+    "agent_activity_description": "When an agent run fails, or an app action an agent asked to run is blocked or expires.",
+    "inbox_notifications": "Inbox notifications",
     "system": "System",
     "system_notifications": "System notifications",
-    "system_description": "Account changes, security alerts, product updates."
+    "chat_replies": "Include chat replies"
   },
-  "routing": {
-    "title": "Routing",
-    "description": "Changes apply to new notifications.",
-    "reset": "Restore defaults",
-    "routes": {
-      "action": {
-        "label": "Needs action",
-        "description": "Counts as unread"
-      },
-      "activity": {
-        "label": "Activity",
-        "description": "Recorded quietly, never unread"
-      },
-      "muted": {
-        "label": "Off",
-        "description": "Not in the Inbox; still visible on the issue"
-      }
+  "preferences": {
+    "title": "Preferences",
+    "auto_fold_agent_handoffs": {
+      "title": "Fold internal squad handoffs",
+      "hint": "Collapse intermediate agent-to-agent handoffs in issue timelines."
     },
-    "kinds": {
-      "assigned": {
-        "label": "Assigned to me",
-        "description": "When an issue is assigned to you"
-      },
-      "mentions": {
-        "label": "Mentions",
-        "description": "When someone @mentions you, including @all and @squad"
-      },
-      "member_comments": {
-        "label": "Member comments",
-        "description": "When a member comments on an issue you follow"
-      },
-      "agent_failures": {
-        "label": "Agent errors",
-        "description": "When an agent run fails or is blocked and needs you"
-      },
-      "status_changes": {
-        "label": "Status changes",
-        "description": "When an issue you follow changes status"
-      },
-      "assignee_changes": {
-        "label": "Assignee changes",
-        "description": "When an issue changes assignee, or you are unassigned"
-      },
-      "updates": {
-        "label": "Priority and dates",
-        "description": "When priority, start date, or due date changes"
-      },
-      "agent_comments": {
-        "label": "Agent comments",
-        "description": "When an agent replies on an issue you follow"
-      }
+    "running_agent_reply": {
+      "title": "When replying to a running agent",
+      "steer": "Add to current run",
+      "after_run": "Start after this run",
+      "hint": "Sets the default only. You can still pick the other mode before sending."
     }
   }
 }

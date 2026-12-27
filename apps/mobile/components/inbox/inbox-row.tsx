@@ -5,14 +5,12 @@
  * — the swipe and the press behaviour live in the wrapper.
  *
  * Visual structure mirrors web's InboxListItem
- * (packages/views/inbox/components/inbox-list-item.tsx). Per
- * apps/mobile/CLAUDE.md "Visual alignment is baseline":
+ * (packages/views/inbox/components/inbox-list-item.tsx):
  *   - Right column stacks vertically: status icon on top row, time on bottom.
  *   - Secondary line uses the type-aware `InboxDetailLabel`, not raw body.
  */
 import { Pressable, View } from "react-native";
 import type { InboxItem } from "@multica/core/types";
-import { isInboxItemUnread } from "@multica/core/inbox/section";
 import { Text } from "@/components/ui/text";
 import { ActorAvatar } from "@/components/ui/actor-avatar";
 import { StatusIcon } from "@/components/ui/status-icon";
@@ -28,7 +26,7 @@ interface Props {
 }
 
 export function InboxRow({ item, onPress }: Props) {
-  const isUnread = isInboxItemUnread(item);
+  const isUnread = !item.read;
   const { categoryOf, colorOf, iconOf } = useIssueStatuses();
   const displayTitle = getInboxDisplayTitle(item);
   const actorType = item.actor_type ?? item.recipient_type;

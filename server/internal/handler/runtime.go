@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentconfig"
+	"github.com/multica-ai/multica/server/internal/entitlement"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -64,6 +65,7 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
+	normalizeRuntimeCLIToolsMetadata(metadata, time.Now())
 
 	return AgentRuntimeResponse{
 		ID:                 uuidToString(rt.ID),
@@ -235,9 +237,10 @@ func (h *Handler) GetRuntimeUsageByAgent(w http.ResponseWriter, r *http.Request)
 	}
 
 	// No date bucketing — tz only sets the cutoff boundary so "last 30
-	// days" means 30 of the viewer's days.
+	// days" means 30 of the viewer's days. Without a date column the client
+	// cannot trim the extra day, so the window closes here.
 	viewTZ := h.resolveViewingTZ(r)
-	since := parseSinceParamInTZ(r, 30, viewTZ)
+	since := parseExactSinceParamInTZ(r, 30, viewTZ)
 
 	rows, err := h.Queries.ListRuntimeUsageByAgent(r.Context(), db.ListRuntimeUsageByAgentParams{
 		RuntimeID: rt.ID,
@@ -348,14 +351,9 @@ func (h *Handler) GetRuntimeUsageByHour(w http.ResponseWriter, r *http.Request) 
 //
 // The cutoff yields N+1 calendar buckets (today-days … today inclusive).
 // The extra day versus a naive "-(days-1)" is deliberate headroom, not an
-// off-by-one:
-//   - Runtime detail's sliceWindow filters `date >= today-days` (closed) and
-//     its prior-window delta reaches back to today-2*days, so the today-days
-//     bucket MUST exist or the oldest bar / KPI delta silently loses data.
-//   - The workspace dashboard re-filters client-side with -(days-1); the one
-//     extra day the backend returns is trimmed there — harmless.
-//
-// Do not "tighten" this to -(days-1): it would break the runtime detail page.
+// off-by-one: date-bucketed clients (runtime detail's sliceWindow, the
+// workspace dashboard) trim to -(days-1) themselves. Responses without a date
+// column cannot be trimmed and should use parseExactSinceParamInTZ instead.
 func sinceFromDays(now time.Time, days int, loc *time.Location) time.Time {
 	local := now.In(loc)
 	startOfToday := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
@@ -368,27 +366,45 @@ func sinceFromDays(now time.Time, days int, loc *time.Location) time.Time {
 // bucket + N prior full days). If tzName is empty or unparseable, falls back
 // to UTC — never returns an error so handlers stay simple.
 func parseSinceParamInTZ(r *http.Request, defaultDays int, tzName string) pgtype.Timestamptz {
-	return parseDaysCutoff(r, defaultDays, tzName, 0)
+	return parseDaysCutoff(r, defaultDays, tzName, 0, maxDaysParam)
 }
 
 // parseExactSinceParamInTZ is parseSinceParamInTZ without the extra day of
 // headroom: `days=N` yields exactly N calendar buckets (today's partial
-// bucket + N-1 prior full days), which is the window the workspace dashboard
-// actually displays.
+// bucket + N-1 prior full days), which is the window the runtime detail page
+// and workspace dashboard actually display.
 //
-// The N+1 cutoff exists so date-bucketed series can reach one bucket further
-// back than they render (runtime detail's prior-window delta needs it), and
-// the dashboard trims the surplus client-side with `-(days-1)`. A response
-// with NO date dimension cannot be trimmed that way, so an aggregate served
-// off the N+1 cutoff silently covers one more day than the chart beside it.
-// Endpoints whose rows carry no date use this variant instead.
+// Date-bucketed clients trim the surplus client-side with `-(days-1)`. A
+// response with NO date dimension cannot be trimmed that way, so an aggregate
+// served off the N+1 cutoff silently covers one more day than the chart beside
+// it. Endpoints whose rows carry no date should use this variant instead.
 func parseExactSinceParamInTZ(r *http.Request, defaultDays int, tzName string) pgtype.Timestamptz {
-	return parseDaysCutoff(r, defaultDays, tzName, 1)
+	return parseDaysCutoff(r, defaultDays, tzName, 1, maxDaysParam)
 }
 
-// parseDaysCutoff is the shared body of the two cutoff parsers. `trimDays`
-// pulls the cutoff forward, so 0 keeps the N+1 headroom and 1 closes the
-// window to exactly N calendar days.
+// maxDaysParam is the largest `days` the runtime usage endpoints accept.
+const maxDaysParam = 365
+
+// parseDaysParam reads `?days=N`. A missing, malformed, non-positive or
+// larger-than-maxDays value falls back to defaultDays rather than erroring.
+func parseDaysParam(r *http.Request, defaultDays, maxDays int) int {
+	if d := r.URL.Query().Get("days"); d != "" {
+		if parsed, err := strconv.Atoi(d); err == nil && parsed > 0 && parsed <= maxDays {
+			return parsed
+		}
+	}
+	return defaultDays
+}
+
+// loadViewingLocation resolves an IANA zone name, falling back to UTC.
+func loadViewingLocation(tzName string) *time.Location {
+	loc, err := time.LoadLocation(tzName)
+	if err != nil || loc == nil {
+		return time.UTC
+	}
+	return loc
+}
+
 // dayWindowNow is the clock every `days=N` cutoff reads.
 //
 // A variable so a test can pin it. Without one, a fixture and the cutoff that
@@ -399,22 +415,18 @@ func parseExactSinceParamInTZ(r *http.Request, defaultDays int, tzName string) p
 // wrote is excluded. Production always reads the real clock.
 var dayWindowNow = time.Now
 
+// parseDaysCutoff is the shared body of the two cutoff parsers. `trimDays`
+// pulls the cutoff forward, so 0 keeps the N+1 headroom and 1 closes the
+// window to exactly N calendar days.
 func parseDaysCutoff(
 	r *http.Request,
 	defaultDays int,
 	tzName string,
 	trimDays int,
+	maxDays int,
 ) pgtype.Timestamptz {
-	days := defaultDays
-	if d := r.URL.Query().Get("days"); d != "" {
-		if parsed, err := strconv.Atoi(d); err == nil && parsed > 0 && parsed <= 365 {
-			days = parsed
-		}
-	}
-	loc, err := time.LoadLocation(tzName)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
+	days := parseDaysParam(r, defaultDays, maxDays)
+	loc := loadViewingLocation(tzName)
 	// Guard the floor: days is already >= 1 here, and trimming a 1-day
 	// window by one would put the cutoff at start-of-today+0 — still correct
 	// ("today only"), which is exactly what days=1 means.
@@ -518,22 +530,12 @@ const maxRuntimeCustomNameLen = 100
 // `visibility` carries the narrower owner-only gate on top (MUL-6126).
 func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	rt, member, ok := h.loadRuntimeForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
 		return
 	}
-
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-
-	member, ok := h.requireWorkspaceMember(w, r, uuidToString(rt.WorkspaceID), "runtime not found")
-	if !ok {
-		return
-	}
-	if !canEditRuntime(member, rt) {
+	runtimeUUID := rt.ID
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only edit your own runtimes")
 		return
 	}
@@ -564,6 +566,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.MaxConcurrentTasks != nil {
+		var err error
 		req.maxConcurrentTasks, err = parseRuntimeMaxConcurrentTasks(req.MaxConcurrentTasks)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -574,12 +577,20 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	changed := false
 
 	if req.Visibility != nil || req.SharedWith != nil {
-		updated, plan, didChange, err := h.updateRuntimeAccessIfNoDependencies(r.Context(), rt, member, req)
+		// Read the paid feature before the runtime row is locked; the addition
+		// itself is decided against the locked row.
+		var sharing paidFeature
+		if runtimeShareRequestMayAdd(req) {
+			sharing = h.paidFeature(r.Context(), rt.WorkspaceID, entitlement.FeatureRuntimeMemberSharing)
+		}
+		updated, plan, didChange, admission, err := h.updateRuntimeAccessIfNoDependencies(r.Context(), rt, member, h.requestIsUser(r, member.UserID), req, sharing)
 		if err != nil {
 			if writeRuntimeRevocationBusy(w, err) {
 				return
 			}
-			if errors.Is(err, errRuntimeOwnerChanged) {
+			if errors.Is(err, errRuntimeFeatureLocked) {
+				writeFeatureLocked(w, entitlement.FeatureRuntimeMemberSharing)
+			} else if errors.Is(err, errRuntimeOwnerChanged) {
 				writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 			} else if errors.Is(err, errRuntimeManagedByConnection) {
 				writeJSON(w, http.StatusConflict, map[string]any{"error": "the Qoder runtime is always shared with the workspace", "code": "runtime_managed_by_connection"})
@@ -595,6 +606,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, h.runtimeWorkspaceAccessRevocationResponse(plan, "runtime_has_nonowner_dependents"))
 			return
 		}
+		admission.admitted(r.Context())
 		rt = updated
 		changed = didChange
 	}
@@ -706,11 +718,11 @@ func (h *Handler) updateRuntimeMaxConcurrentTasks(ctx context.Context, runtimeID
 	return updated, nil
 }
 
-func canEditRuntime(member db.Member, rt db.AgentRuntime) bool {
+func (h *Handler) canEditRuntime(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
-	return rt.OwnerID.Valid && uuidToString(rt.OwnerID) == uuidToString(member.UserID)
+	return rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID)
 }
 
 // getAgentRuntime reads one agent_runtime row by id and attributes the read to
@@ -770,34 +782,47 @@ func (p runtimeWorkspaceAccessRevocationPlan) hasDependencies() bool {
 // A non-empty plan is deliberately returned without committing. The caller
 // turns it into the same confirmation response used by the disruptive path;
 // the confirmed endpoint will take a fresh locked snapshot before revoking.
-func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db.AgentRuntime, member db.Member, req UpdateAgentRuntimeRequest) (db.AgentRuntime, runtimeWorkspaceAccessRevocationPlan, bool, error) {
+//
+// sharing is runtime_member_sharing read before the lock. An addition is
+// decided against the locked row, after the owner check; an admitted one is
+// returned for the caller to record once committed. actsAsMember is whether
+// the request acts as member alone (requestIsUser); an agent run another
+// person triggered never changes its runtime owner's consent.
+func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db.AgentRuntime, member db.Member, actsAsMember bool, req UpdateAgentRuntimeRequest, sharing paidFeature) (db.AgentRuntime, runtimeWorkspaceAccessRevocationPlan, bool, featureAdmission, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, fmt.Errorf("begin transaction: %w", err)
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
 	lockedRuntime, err := qtx.LockAgentRuntimeForAccessChange(ctx, rt.ID)
 	if err != nil {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, fmt.Errorf("lock runtime: %w", err)
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("lock runtime: %w", err)
 	}
 	next, err := resolveRuntimeAccess(ctx, qtx, lockedRuntime, req)
 	if err != nil {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, err
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, err
 	}
 	if sameRuntimeAccess(lockedRuntime, next) {
-		return lockedRuntime, runtimeWorkspaceAccessRevocationPlan{}, false, nil
+		return lockedRuntime, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, nil
 	}
-	if !canSetRuntimeVisibility(member, lockedRuntime) {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, errRuntimeOwnerChanged
+	if !actsAsMember || !lockedRuntime.OwnerID.Valid || lockedRuntime.OwnerID != member.UserID {
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeOwnerChanged
 	}
 	managed, err := h.qoderManagesRuntime(ctx, lockedRuntime)
 	if err != nil {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, err
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, err
 	}
 	if managed {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, errRuntimeManagedByConnection
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeManagedByConnection
+	}
+	var admission featureAdmission
+	if runtimeMemberSharingAdds(lockedRuntime, next) {
+		var ok bool
+		if admission, ok = sharing.addition(ctx, runtimeSharingOpAddMembers); !ok {
+			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, errRuntimeFeatureLocked
+		}
 	}
 
 	if runtimeAccessNarrows(lockedRuntime, next) {
@@ -807,7 +832,7 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 			SharedWith:     next.SharedWith,
 		})
 		if err != nil {
-			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, fmt.Errorf("list non-owner agents: %w", err)
+			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("list non-owner agents: %w", err)
 		}
 		tasks, err := qtx.ListNonOwnerActiveTasksByRuntime(ctx, db.ListNonOwnerActiveTasksByRuntimeParams{
 			RuntimeID:      lockedRuntime.ID,
@@ -815,11 +840,11 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 			SharedWith:     next.SharedWith,
 		})
 		if err != nil {
-			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, fmt.Errorf("list non-owner tasks: %w", err)
+			return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("list non-owner tasks: %w", err)
 		}
 		plan := runtimeWorkspaceAccessRevocationPlan{Agents: agents, Tasks: tasks}
 		if plan.hasDependencies() {
-			return lockedRuntime, plan, false, nil
+			return lockedRuntime, plan, false, featureAdmission{}, nil
 		}
 	}
 
@@ -829,12 +854,12 @@ func (h *Handler) updateRuntimeAccessIfNoDependencies(ctx context.Context, rt db
 		SharedWith: next.SharedWith,
 	})
 	if err != nil {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, fmt.Errorf("update runtime visibility: %w", err)
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("update runtime visibility: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, fmt.Errorf("commit transaction: %w", err)
+		return db.AgentRuntime{}, runtimeWorkspaceAccessRevocationPlan{}, false, featureAdmission{}, fmt.Errorf("commit transaction: %w", err)
 	}
-	return updated, runtimeWorkspaceAccessRevocationPlan{}, true, nil
+	return updated, runtimeWorkspaceAccessRevocationPlan{}, true, admission, nil
 }
 
 // runtimeWorkspaceAccessRevocationResponse is returned for both the initial
@@ -865,6 +890,44 @@ func (h *Handler) runtimeWorkspaceAccessRevocationResponse(plan runtimeWorkspace
 	}
 }
 
+// loadRuntimeForRequest parses runtimeID and delegates to
+// loadRuntimeByUUIDForRequest.
+func (h *Handler) loadRuntimeForRequest(w http.ResponseWriter, r *http.Request, source, runtimeID string) (db.AgentRuntime, db.Member, bool) {
+	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	if !ok {
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+	return h.loadRuntimeByUUIDForRequest(w, r, source, runtimeUUID)
+}
+
+// loadRuntimeByUUIDForRequest loads a runtime by ID and authorizes the caller
+// in the runtime's workspace. When the request is already scoped to a
+// workspace by middleware (ctxWorkspaceID) or by a task token
+// (requireWorkspaceMember), a runtime belonging to any other workspace answers
+// 404 so cross-workspace runtime IDs are neither reachable nor enumerable.
+func (h *Handler) loadRuntimeByUUIDForRequest(w http.ResponseWriter, r *http.Request, source string, runtimeUUID pgtype.UUID) (db.AgentRuntime, db.Member, bool) {
+	rt, err := h.getAgentRuntime(r.Context(), source, runtimeUUID)
+	if err != nil {
+		if writeQueryCancellation(w, r, err) {
+			return db.AgentRuntime{}, db.Member{}, false
+		}
+		writeError(w, http.StatusNotFound, "runtime not found")
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+
+	wsID := uuidToString(rt.WorkspaceID)
+	if reqWS := ctxWorkspaceID(r.Context()); reqWS != "" && reqWS != wsID {
+		writeError(w, http.StatusNotFound, "runtime not found")
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+
+	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
+	if !ok {
+		return db.AgentRuntime{}, db.Member{}, false
+	}
+	return rt, member, true
+}
+
 // requireRuntimeReadAccess protects runtime data and machine-triggering
 // capabilities. Governance access is deliberately separate: workspace owners
 // and admins may list, rename, or delete another member's private runtime,
@@ -877,22 +940,12 @@ func (h *Handler) runtimeWorkspaceAccessRevocationResponse(plan runtimeWorkspace
 // several 500ms browser poll loops, and counting them together would hide the
 // polling the metric exists to measure.
 func (h *Handler) requireRuntimeReadAccess(w http.ResponseWriter, r *http.Request, source, runtimeID string) (db.AgentRuntime, db.Member, bool) {
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	rt, member, ok := h.loadRuntimeForRequest(w, r, source, runtimeID)
 	if !ok {
 		return db.AgentRuntime{}, db.Member{}, false
 	}
-
-	rt, err := h.getAgentRuntime(r.Context(), source, runtimeUUID)
-	if err != nil {
+	if !h.canUseRuntimeForAgent(r, member, rt) {
 		writeError(w, http.StatusNotFound, "runtime not found")
-		return db.AgentRuntime{}, db.Member{}, false
-	}
-
-	member, ok := h.requireWorkspaceMember(w, r, uuidToString(rt.WorkspaceID), "runtime not found")
-	if !ok || !canUseRuntimeForAgent(member, rt) {
-		if ok {
-			writeError(w, http.StatusNotFound, "runtime not found")
-		}
 		return db.AgentRuntime{}, db.Member{}, false
 	}
 
@@ -906,11 +959,11 @@ func (h *Handler) requireRuntimeReadAccess(w http.ResponseWriter, r *http.Reques
 // The profile row itself — not just "one exists" — is what the caller needs:
 // the refusal it writes names the profile, so the user can tell which shared
 // definition they would be reaching for if they followed the old advice.
-func (h *Handler) runtimeLiveProfile(ctx context.Context, rt db.AgentRuntime) (db.RuntimeProfile, bool, error) {
+func runtimeLiveProfile(ctx context.Context, q *db.Queries, rt db.AgentRuntime) (db.RuntimeProfile, bool, error) {
 	if !rt.ProfileID.Valid {
 		return db.RuntimeProfile{}, false, nil
 	}
-	profile, err := h.Queries.GetRuntimeProfileForWorkspace(ctx, db.GetRuntimeProfileForWorkspaceParams{
+	profile, err := q.GetRuntimeProfileForWorkspace(ctx, db.GetRuntimeProfileForWorkspaceParams{
 		ID:          rt.ProfileID,
 		WorkspaceID: rt.WorkspaceID,
 	})
@@ -923,77 +976,86 @@ func (h *Handler) runtimeLiveProfile(ctx context.Context, rt db.AgentRuntime) (d
 	return profile, true, nil
 }
 
-// profileInstanceDeleteRefusal explains why this one runtime row cannot be
-// deleted on its own, and — the part that matters — what the user should
-// actually do instead.
-//
-// The previous wording said only "delete its runtime profile instead", which
-// is actively harmful advice for the case that produces this error most often
-// (GH #8456, #6671): a retired machine's leftover row inside a profile that
-// other, healthy machines still use. Following it means reaching for a
-// workspace-wide delete that takes those machines' runtimes with it, and that
-// a bound agent will refuse anyway. So the refusal now leads with the outcome
-// the user wants — an offline row is reclaimed automatically — and states the
-// blast radius of the profile delete rather than recommending it.
-//
-// blockers are the non-archived user agents bound to rt, matching the predicate
-// retention GC applies; known is false when that read failed. They decide two
-// things. Whether the promise of automatic cleanup is one this server can keep
-// at all — GC skips a runtime that still has a bound agent — and, when it is
-// not, which of those blockers the user can actually do anything about. Mika is
-// a user-kind agent that can be neither archived nor moved, so "reassign or
-// archive them" is not a universal instruction here either.
-func profileInstanceDeleteRefusal(rt db.AgentRuntime, profile db.RuntimeProfile, blockers profileInstanceBlockers) map[string]any {
+// writeProfileInstanceDeleteRefusal explains why one instance of a live custom
+// runtime profile was not removed, and what would remove it. cascade reports
+// which request was refused: a confirmed cascade (or a CLI --cascade preflight)
+// is never available for these instances, while the strict delete retires the
+// instance once it is offline and drained. The strict path passes its
+// transaction so the guidance describes the state that actually blocked it.
+func writeProfileInstanceDeleteRefusal(w http.ResponseWriter, ctx context.Context, q *db.Queries, rt db.AgentRuntime, profile db.RuntimeProfile, cascade bool) {
+	blockers := profileInstanceRefusalBlockers(ctx, q, rt.ID)
 	known := blockers.known
 	ttlDays := service.OfflineRuntimeTTLDays()
+	keepsLegacyAnchor := !profile.DaemonID.Valid && profile.CreatedBy.Valid && profile.CreatedBy == rt.OwnerID
 	name := rt.Name
 	if rt.CustomName.Valid && strings.TrimSpace(rt.CustomName.String) != "" {
 		name = rt.CustomName.String
 	}
+	retireCmd := "multica runtime delete " + uuidToString(rt.ID)
 
-	lead := fmt.Sprintf(
-		"cannot delete %q on its own: it is registered from the custom runtime profile %q.",
-		name, profile.DisplayName,
-	)
+	var lead string
+	if cascade {
+		lead = fmt.Sprintf(
+			"cascade deletion is unavailable for %q: it is registered from the custom runtime profile %q, so its agents are never unbound and its tasks never cancelled through it.",
+			name, profile.DisplayName,
+		)
+	} else {
+		lead = fmt.Sprintf(
+			"cannot delete %q yet: it is registered from the custom runtime profile %q.",
+			name, profile.DisplayName,
+		)
+	}
 	scope := "Deleting the profile instead would remove this runtime on every machine that registered it, not just this one."
+	whenDrained := fmt.Sprintf(
+		"Once it is offline with no active agents and no unfinished tasks, a workspace owner or admin can retire it with %s. Automatic cleanup waits for the same conditions, then removes it after %d days offline.",
+		retireCmd, ttlDays,
+	)
+	blocked := known && (len(blockers.agents) > 0 || blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0)
 
 	parts := []string{lead}
 	switch {
-	case rt.Status == "online":
-		parts = append(parts, fmt.Sprintf(
-			"It is still online, so its daemon would register it again. Stop that daemon first; Multica then removes the runtime automatically after %d days offline, once no agent is bound to it and nothing is still running on it.",
-			ttlDays,
-		))
-	case !known:
-		// Blocker set unavailable; promise only what holds regardless of it.
-		parts = append(parts, fmt.Sprintf(
-			"It is offline, and Multica removes offline runtimes automatically after %d days, once no agent is bound to them and nothing is still running on them.",
-			ttlDays,
-		))
-	case len(blockers.agents) > 0 || blockers.undrainedTasks > 0:
-		// GC needs BOTH gone. Naming only the agents would send a user who
-		// clears them straight back here a week later, still waiting on a task
-		// nothing told them about — a deferred run left behind when its agent
-		// was rebound elsewhere is the ordinary way this happens.
-		var holds []string
-		if n := len(blockers.agents); n > 0 {
-			holds = append(holds, fmt.Sprintf("%d agent(s) are still bound to it", n))
+	case keepsLegacyAnchor:
+		parts = append(parts, "Edit this custom runtime and choose the machine that should keep it. Unused copies on other machines are removed when the binding is saved; move or archive their agents and finish pending tasks first. Until then, this legacy instance is kept so the machine can reconnect.")
+	case rt.Status == "online" || blocked || !known:
+		// State and blockers are reported independently: an online runtime
+		// can be held by agents and tasks too, and the user has to clear all
+		// of it before either retirement or automatic cleanup can happen.
+		if rt.Status == "online" {
+			parts = append(parts, "It is still online, so its daemon would register it again. Stop that daemon first.")
 		}
-		if n := blockers.undrainedTasks; n > 0 {
-			holds = append(holds, fmt.Sprintf("%d unfinished task(s) belong to it or to agents bound to it", n))
+		if blocked {
+			// Name every blocker. Naming only the agents would send a user who
+			// clears them straight back here, still waiting on a task nothing
+			// told them about — a deferred run left behind when its agent was
+			// rebound elsewhere is the ordinary way this happens.
+			var holds []string
+			if n := len(blockers.agents); n > 0 {
+				holds = append(holds, fmt.Sprintf("%d agent(s) are still bound to it", n))
+			}
+			if n := blockers.undrainedTasks; n > 0 {
+				holds = append(holds, fmt.Sprintf("%d unfinished task(s) belong to it or to agents bound to it", n))
+			}
+			if n := blockers.systemTasksElsewhere; n > 0 {
+				holds = append(holds, fmt.Sprintf("%d unfinished task(s) of its built-in agents are pinned to another runtime", n))
+			}
+			parts = append(parts, fmt.Sprintf("It is held in place because %s.", strings.Join(holds, " and ")))
+			parts = append(parts, blockingAgentRemedies(blockingAgentClassesFromAgents(blockers.agents), blockingAgentScopeInstance)...)
+			if blockers.undrainedTasks > 0 || blockers.systemTasksElsewhere > 0 {
+				parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
+			}
 		}
+		parts = append(parts, whenDrained)
+	case cascade:
 		parts = append(parts, fmt.Sprintf(
-			"It is offline, but %s, which holds it in place; Multica removes the runtime automatically after %d days offline once that is cleared.",
-			strings.Join(holds, " and "), ttlDays,
+			"It is offline with nothing holding it, so a workspace owner or admin can retire it now with %s (without --cascade). Otherwise Multica removes it automatically after %d days offline.",
+			retireCmd, ttlDays,
 		))
-		parts = append(parts, blockingAgentRemedies(blockingAgentClassesFromAgents(blockers.agents), blockingAgentScopeInstance)...)
-		if blockers.undrainedTasks > 0 {
-			parts = append(parts, "Let those tasks finish, or cancel them — one can be running on a different machine if its agent was moved there.")
-		}
 	default:
+		// The strict delete saw a blocker that is gone by the time this
+		// guidance re-read the state, for example a task that just finished.
 		parts = append(parts, fmt.Sprintf(
-			"It is offline with no agents bound and nothing still running on it, so Multica removes it automatically after %d days offline — this row will be reclaimed without any action from you.",
-			ttlDays,
+			"It was busy when Multica checked it and nothing holds it now, so run %s again.",
+			retireCmd,
 		))
 	}
 	parts = append(parts, scope)
@@ -1012,11 +1074,15 @@ func profileInstanceDeleteRefusal(rt db.AgentRuntime, profile db.RuntimeProfile,
 		"last_seen_at":            timestampToPtr(rt.LastSeenAt),
 		"auto_cleanup_after_days": ttlDays,
 	}
+	if keepsLegacyAnchor {
+		resp["auto_cleanup_after_days"] = 0
+		resp["requires_machine_binding"] = true
+	}
 	if known {
 		resp["active_agent_count"] = len(blockers.agents)
-		resp["undrained_task_count"] = blockers.undrainedTasks
+		resp["undrained_task_count"] = blockers.undrainedTasks + blockers.systemTasksElsewhere
 	}
-	return resp
+	writeJSON(w, http.StatusConflict, resp)
 }
 
 // profileInstanceBlockers is everything retention GC checks before it will
@@ -1028,7 +1094,11 @@ func profileInstanceDeleteRefusal(rt db.AgentRuntime, profile db.RuntimeProfile,
 type profileInstanceBlockers struct {
 	agents         []db.Agent
 	undrainedTasks int64
-	known          bool
+	// systemTasksElsewhere counts unfinished runs of this runtime's system
+	// agents pinned to another runtime. GC does not count them, but retirement
+	// refuses on them (LockRuntimeRetirementTasks), so the guidance must too.
+	systemTasksElsewhere int64
+	known                bool
 }
 
 // profileInstanceRefusalBlockers reads what would stop retention GC from
@@ -1038,8 +1108,8 @@ type profileInstanceBlockers struct {
 //
 // Already bounded — a single runtime's bound agents, unlike a profile's, are
 // capped by what one machine can host.
-func (h *Handler) profileInstanceRefusalBlockers(ctx context.Context, runtimeID pgtype.UUID) profileInstanceBlockers {
-	agents, err := h.Queries.ListActiveAgentsByRuntime(ctx, runtimeID)
+func profileInstanceRefusalBlockers(ctx context.Context, q *db.Queries, runtimeID pgtype.UUID) profileInstanceBlockers {
+	agents, err := q.ListActiveAgentsByRuntime(ctx, runtimeID)
 	if err != nil {
 		slog.Warn("profile instance refusal: active agent lookup failed",
 			"runtime_id", uuidToString(runtimeID), "error", err)
@@ -1052,13 +1122,13 @@ func (h *Handler) profileInstanceRefusalBlockers(ctx context.Context, runtimeID 
 	// different machine — an agent moved away leaves its deferred run behind —
 	// so a check scoped to this runtime's own rows reports a row as reclaimable
 	// that the sweeper will pass over every hour.
-	agentIDs, err := h.Queries.ListUserAgentIDsByRuntime(ctx, runtimeID)
+	agentIDs, err := q.ListUserAgentIDsByRuntime(ctx, runtimeID)
 	if err != nil {
 		slog.Warn("profile instance refusal: bound agent id lookup failed",
 			"runtime_id", uuidToString(runtimeID), "error", err)
 		return profileInstanceBlockers{}
 	}
-	tasks, err := h.Queries.CountUndrainedTasksByRuntimeOrAgent(ctx, db.CountUndrainedTasksByRuntimeOrAgentParams{
+	tasks, err := q.CountUndrainedTasksByRuntimeOrAgent(ctx, db.CountUndrainedTasksByRuntimeOrAgentParams{
 		RuntimeIds: []pgtype.UUID{runtimeID},
 		AgentIds:   agentIDs,
 	})
@@ -1067,15 +1137,34 @@ func (h *Handler) profileInstanceRefusalBlockers(ctx context.Context, runtimeID 
 			"runtime_id", uuidToString(runtimeID), "error", err)
 		return profileInstanceBlockers{}
 	}
-	return profileInstanceBlockers{agents: agents, undrainedTasks: tasks, known: true}
+	elsewhere, err := q.CountUnfinishedSystemAgentTasksElsewhere(ctx, runtimeID)
+	if err != nil {
+		slog.Warn("profile instance refusal: system task lookup failed",
+			"runtime_id", uuidToString(runtimeID), "error", err)
+		return profileInstanceBlockers{}
+	}
+	return profileInstanceBlockers{agents: agents, undrainedTasks: tasks, systemTasksElsewhere: elsewhere, known: true}
 }
 
 // canUseRuntimeForAgent checks runtime-owner consent after workspace membership.
 // Private runtimes admit their owner and SharedWith recipients; public runtimes
 // admit every workspace member. Workspace roles never override this decision.
-// An ownerless runtime cannot mint task tokens and remains unusable.
-func canUseRuntimeForAgent(member db.Member, rt db.AgentRuntime) bool {
-	return service.RuntimeAllowsUser(rt, member.UserID)
+// An ownerless runtime cannot mint task tokens and remains unusable. An agent
+// run acting as its runtime owner needs the consent of every person behind it.
+func (h *Handler) canUseRuntimeForAgent(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
+	if !service.RuntimeAllowsUser(rt, member.UserID) {
+		return false
+	}
+	run, ok := h.taskRun(r)
+	if !ok || run.RuntimeOwnerID != member.UserID {
+		return true
+	}
+	for _, person := range run.People() {
+		if !service.RuntimeAllowsUser(rt, person) {
+			return false
+		}
+	}
+	return true
 }
 
 // canSetRuntimeVisibility reports whether a member may flip this runtime
@@ -1085,8 +1174,8 @@ func canUseRuntimeForAgent(member db.Member, rt db.AgentRuntime) bool {
 // canUseRuntimeForAgent removed. Admins keep canEditRuntime for the
 // organisational actions — rename, delete — that do not hand anyone else's
 // credentials out.
-func canSetRuntimeVisibility(member db.Member, rt db.AgentRuntime) bool {
-	return rt.OwnerID.Valid && uuidToString(rt.OwnerID) == uuidToString(member.UserID)
+func (h *Handler) canSetRuntimeVisibility(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
+	return rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID)
 }
 
 type revokeRuntimeWorkspaceAccessRequest struct {
@@ -1132,19 +1221,21 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
+	rt, member, ok := h.loadRuntimeByUUIDForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
 	if !ok {
 		return
 	}
-	if !canSetRuntimeVisibility(member, rt) {
+	wsID := uuidToString(rt.WorkspaceID)
+	if !h.canSetRuntimeVisibility(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 		return
+	}
+
+	// Read the paid feature before the runtime row is locked; the addition
+	// itself is decided against the locked row.
+	var sharing paidFeature
+	if len(sharedWithIDs) > 0 {
+		sharing = h.paidFeature(r.Context(), rt.WorkspaceID, entitlement.FeatureRuntimeMemberSharing)
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -1162,7 +1253,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
 		return
 	}
-	if !canSetRuntimeVisibility(member, lockedRuntime) {
+	if !h.canSetRuntimeVisibility(r, member, lockedRuntime) {
 		writeError(w, http.StatusForbidden, "only the runtime owner can change its visibility")
 		return
 	}
@@ -1188,6 +1279,13 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 			"code":  "runtime_access_revocation_not_required",
 		})
 		return
+	}
+	var admission featureAdmission
+	if runtimeMemberSharingAdds(lockedRuntime, next) {
+		if admission, ok = sharing.addition(r.Context(), runtimeSharingOpAddMembers); !ok {
+			writeFeatureLocked(w, entitlement.FeatureRuntimeMemberSharing)
+			return
+		}
 	}
 
 	plan, err := lockRuntimeRevocationPlan(r.Context(), qtx, next)
@@ -1216,6 +1314,7 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to commit runtime privacy change")
 		return
 	}
+	admission.admitted(r.Context())
 
 	h.PublishRuntimeTeardown(r.Context(), result, wsID, "member", uuidToString(member.UserID), "update", true)
 	for _, taskID := range readyChats {
@@ -1299,6 +1398,15 @@ func (h *Handler) PublishRuntimeTeardown(ctx context.Context, res service.Runtim
 		// no longer resolvable from the task row. It is this workspace.
 		h.TaskService.BroadcastCancelledTasks(ctx, wsID, res.CancelledTasks)
 	}
+	// The system agents' conversations were deleted with them through the
+	// same cleanup as a chat delete, so finish it the same way.
+	if chats := res.DeletedChats; len(chats.Cancelled) > 0 && h.TaskService != nil {
+		h.TaskService.BroadcastCancelledTasks(ctx, wsID, chats.Cancelled, chats.ReactionTargets)
+	}
+	if h.ConnectedApps != nil && len(res.DeletedChats.CancelledAppRequests) > 0 {
+		h.ConnectedApps.RequestsCancelled(ctx, res.DeletedChats.CancelledAppRequests...)
+	}
+	h.deleteS3Objects(ctx, res.DeletedChats.AttachmentURLs)
 	for _, a := range res.UnboundAgents {
 		// agent:status is the generic "this agent changed" broadcast the agent
 		// update path already uses; subscribers refresh the row and see
@@ -1326,27 +1434,29 @@ func (h *Handler) publishRuntimeTeardown(ctx context.Context, res service.Runtim
 	h.PublishRuntimeTeardown(ctx, res, wsID, "member", userID, "delete", true)
 }
 
+// The caller already holds the exclusive runtime lock, fencing new bindings
+// and task ownership. Existing writers may hold a dependent row before they
+// need that runtime, so acquire those rows without waiting before teardown.
+func lockProfileInstanceForRetirement(ctx context.Context, q *db.Queries, rt db.AgentRuntime, member db.Member) (db.RuntimeProfile, error) {
+	profile, err := q.LockProfileForInstanceRetirement(ctx, db.LockProfileForInstanceRetirementParams{
+		ProfileID: rt.ProfileID, WorkspaceID: rt.WorkspaceID, UserID: member.UserID,
+	})
+	if err != nil {
+		return profile, err
+	}
+	return profile, service.LockRuntimeDependenciesNoWait(ctx, q, rt.ID)
+}
+
 func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	runtimeID := chi.URLParam(r, "runtimeId")
-	runtimeUUID, ok := parseUUIDOrBadRequest(w, runtimeID, "runtime_id")
+	rt, member, ok := h.loadRuntimeForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeID)
 	if !ok {
 		return
 	}
-
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-
 	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
-	if !ok {
-		return
-	}
 
 	// Permission: owner/admin can delete any runtime; members can only delete their own.
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
@@ -1355,40 +1465,53 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := uuidToString(member.UserID)
 
-	profile, hasLiveProfile, err := h.runtimeLiveProfile(r.Context(), rt)
+	profile, hasLiveProfile, err := runtimeLiveProfile(r.Context(), h.Queries, rt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime profile")
 		return
 	}
 	if hasLiveProfile {
-		blockers := h.profileInstanceRefusalBlockers(r.Context(), rt.ID)
-		writeJSON(w, http.StatusConflict, profileInstanceDeleteRefusal(rt, profile, blockers))
-		return
-	}
-	if rt.ProfileID.Valid {
-		slog.Warn("deleting orphaned profile-backed runtime instance",
-			"runtime_id", uuidToString(rt.ID),
-			"profile_id", uuidToString(rt.ProfileID),
-			"workspace_id", wsID,
-			"deleted_by", userID)
-	}
+		cascade := r.URL.Query().Get("cascade_preflight") == "true"
+		if rt.Status != "offline" || cascade {
+			writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile, cascade)
+			return
+		}
+		// Retirement is a workspace-admin action, like deleting the profile:
+		// a task or daemon credential must not borrow its owner's role.
+		if isMachineCredentialActor(r) {
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+			return
+		}
+		if !roleAllowed(member.Role, "owner", "admin") {
+			writeError(w, http.StatusForbidden, "only workspace owners and admins can retire a custom runtime instance")
+			return
+		}
+	} else {
+		if rt.ProfileID.Valid {
+			slog.Warn("deleting orphaned profile-backed runtime instance",
+				"runtime_id", uuidToString(rt.ID),
+				"profile_id", uuidToString(rt.ProfileID),
+				"workspace_id", wsID,
+				"deleted_by", userID)
+		}
 
-	// Check if any active (non-archived) agents are bound to this runtime.
-	// Surface them on the 409 so the dialog can render the cascade plan
-	// directly from this response — saves a second round-trip when the
-	// user clicked Delete from a stale list page.
-	activeAgents, err := h.Queries.ListActiveAgentsByRuntime(r.Context(), rt.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
-		return
-	}
-	// Refuse before any teardown-side effects while active agents are still
-	// bound. The user confirms the plan through
-	// POST /runtimes/:id/unbind-agents-and-delete, which reuses the same
-	// teardown once the confirmed set is verified.
-	if len(activeAgents) > 0 {
-		writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
-		return
+		// Check if any active (non-archived) agents are bound to this runtime.
+		// Surface them on the 409 so the dialog can render the cascade plan
+		// directly from this response — saves a second round-trip when the
+		// user clicked Delete from a stale list page.
+		activeAgents, err := h.Queries.ListActiveAgentsByRuntime(r.Context(), rt.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			return
+		}
+		// Refuse before any teardown-side effects while active agents are still
+		// bound. The user confirms the plan through
+		// POST /runtimes/:id/unbind-agents-and-delete, which reuses the same
+		// teardown once the confirmed set is verified.
+		if len(activeAgents) > 0 {
+			writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
+			return
+		}
 	}
 
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -1402,31 +1525,83 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	// Revalidate under the runtime row lock. Agent/task inserts take a
 	// KEY SHARE lock through their runtime FK, so no active agent can appear
 	// after this check and then be silently unbound by the teardown.
-	if _, err := qtx.LockAgentRuntime(r.Context(), rt.ID); err != nil {
+	locked, err := qtx.LockAgentRuntime(r.Context(), rt.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Another delete or the sweeper removed it after the preflight.
+			writeError(w, http.StatusNotFound, "runtime not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to lock runtime")
 		return
 	}
-	if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), rt.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+	if locked.WorkspaceID != rt.WorkspaceID || locked.ProfileID != rt.ProfileID || locked.OwnerID != rt.OwnerID || locked.Provider != rt.Provider {
+		writeError(w, http.StatusConflict, "runtime registration changed. Refresh and retry")
 		return
 	}
-	activeAgents, err = qtx.ListActiveAgentsByRuntimeForUpdate(r.Context(), rt.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
-		return
-	}
-	if len(activeAgents) > 0 {
-		writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
-		return
+	if hasLiveProfile {
+		profile, err = lockProfileInstanceForRetirement(r.Context(), qtx, locked, member)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusConflict, "runtime profile or workspace permissions changed. Refresh and retry")
+			} else if errors.Is(err, service.ErrRuntimeNotDrained) {
+				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
+			} else if isRetryableLockFailure(err) {
+				writeError(w, http.StatusConflict, "retry when runtime work is idle")
+			} else {
+				slog.Error("lock profile instance for retirement", "runtime_id", runtimeID, "error", err)
+				writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			}
+			return
+		}
+		eligible, err := qtx.IsAgentRuntimeEligibleForGC(r.Context(), db.IsAgentRuntimeEligibleForGCParams{
+			ID: locked.ID, SkipRetentionPeriod: true,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check runtime eligibility")
+			return
+		}
+		if !eligible {
+			writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
+			return
+		}
+	} else {
+		if locked.ProfileID.Valid {
+			_, nowLive, err := runtimeLiveProfile(r.Context(), qtx, locked)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to check runtime profile")
+				return
+			}
+			if nowLive {
+				writeError(w, http.StatusConflict, "runtime profile changed. Refresh and retry")
+				return
+			}
+		}
+		if _, err := qtx.ListUserAgentsByRuntimeForUpdate(r.Context(), rt.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock runtime dependencies")
+			return
+		}
+		activeAgents, err := qtx.ListActiveAgentsByRuntimeForUpdate(r.Context(), rt.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check runtime dependencies")
+			return
+		}
+		if len(activeAgents) > 0 {
+			writeJSON(w, http.StatusConflict, h.runtimeHasActiveAgentsResponse(activeAgents))
+			return
+		}
 	}
 
-	// Same teardown the confirmed path runs: unbind the runtime's agents and
-	// their task history, cancel what was still active, remove only the system
-	// agents. There is no active agent here by definition, but archived ones and
-	// their history can still be bound to this runtime.
-	teardown, err := service.TeardownRuntime(r.Context(), qtx, rt.ID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
+	teardown, err := service.TeardownRuntime(r.Context(), qtx, locked.ID, service.RuntimeTeardownOptions{
+		CancelNonTerminalTasks:   !hasLiveProfile,
+		KeepBuilderConversations: hasLiveProfile,
+	})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
+			if hasLiveProfile {
+				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
+				return
+			}
 			slog.Error("runtime delete aborted: tasks not drained",
 				"runtime_id", uuidToString(rt.ID), "error", err)
 			writeJSON(w, http.StatusConflict, map[string]any{
@@ -1449,7 +1624,8 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := qtx.DeleteAgentRuntime(r.Context(), rt.ID); err != nil {
+	if err := service.DeleteAgentRuntime(r.Context(), qtx, rt.ID); err != nil {
+		slog.Error("runtime delete failed", "runtime_id", uuidToString(rt.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
 	}
@@ -1487,7 +1663,9 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) runtimeHasActiveAgentsResponse(agents []db.Agent) map[string]any {
 	resp := make([]AgentResponse, len(agents))
 	for i, a := range agents {
-		resp[i] = h.agentToResponse(a)
+		// Owning a runtime does not grant access to a teammate's agent
+		// secrets; the dialog only needs the agents' identity.
+		resp[i] = broadcastAgentResponse(h.agentToResponse(a))
 	}
 	return map[string]any{
 		"error":         "cannot delete runtime: it has active agents bound to it. Reassign them or confirm unbinding them first.",
@@ -1556,18 +1734,12 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rt, err := h.getAgentRuntime(r.Context(), obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "runtime not found")
-		return
-	}
-
-	wsID := uuidToString(rt.WorkspaceID)
-	member, ok := h.requireWorkspaceMember(w, r, wsID, "runtime not found")
+	rt, member, ok := h.loadRuntimeByUUIDForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, runtimeUUID)
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	wsID := uuidToString(rt.WorkspaceID)
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "you can only delete your own runtimes")
 		return
 	}
@@ -1576,14 +1748,13 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	}
 	userID := uuidToString(member.UserID)
 
-	profile, hasLiveProfile, err := h.runtimeLiveProfile(r.Context(), rt)
+	profile, hasLiveProfile, err := runtimeLiveProfile(r.Context(), h.Queries, rt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to check runtime profile")
 		return
 	}
 	if hasLiveProfile {
-		blockers := h.profileInstanceRefusalBlockers(r.Context(), rt.ID)
-		writeJSON(w, http.StatusConflict, profileInstanceDeleteRefusal(rt, profile, blockers))
+		writeProfileInstanceDeleteRefusal(w, r.Context(), h.Queries, rt, profile, true)
 		return
 	}
 	if rt.ProfileID.Valid {
@@ -1663,7 +1834,8 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	}
 
 	// Finally delete the runtime row itself.
-	if err := qtx.DeleteAgentRuntime(r.Context(), rt.ID); err != nil {
+	if err := service.DeleteAgentRuntime(r.Context(), qtx, rt.ID); err != nil {
+		slog.Error("runtime delete failed", "runtime_id", uuidToString(rt.ID), "error", err)
 		writeError(w, http.StatusInternalServerError, "failed to delete runtime")
 		return
 	}

@@ -1,4 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
+import { findBlockCodeRanges } from "@multica/ui/markdown/linkify";
 
 /**
  * Above this source size, ContentEditor parses markdown in chunks instead of in
@@ -41,17 +42,36 @@ export function parseMarkdownChunked(
   const chunks: string[] = [];
   let current: string[] = [];
   let currentLen = 0;
-  let inFence = false;
+  const codeRanges = findBlockCodeRanges(markdown);
+  let rangeIndex = 0;
+  let offset = 0;
+  let detailsDepth = 0;
 
   for (const line of lines) {
-    // Track fenced code blocks so a cut never lands inside one.
-    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+    // Use the same fence boundaries as link preprocessing; shorter or mixed
+    // literal fences inside a code block must not create chunk boundaries.
+    while (codeRanges[rangeIndex] && offset >= codeRanges[rangeIndex]!.end) {
+      rangeIndex += 1;
+    }
+    const range = codeRanges[rangeIndex];
+    const inFence = range !== undefined && offset >= range.start;
+    offset += line.length + 1;
     current.push(line);
     currentLen += line.length + 1;
 
-    // Cut only at a paragraph boundary (blank line) outside a fence, once the
-    // accumulated chunk is large enough.
-    if (currentLen >= chunkSize && !inFence && line.trim() === "") {
+    if (!inFence) {
+      for (const match of line.matchAll(/<(\/?)details(?:\s[^>]*)?>/gi)) {
+        if (match[1] === "/") {
+          detailsDepth = Math.max(0, detailsDepth - 1);
+        } else {
+          detailsDepth += 1;
+        }
+      }
+    }
+
+    // Cut only at a paragraph boundary (blank line) outside a fence and outside
+    // `<details>` blocks, once the accumulated chunk is large enough.
+    if (currentLen >= chunkSize && !inFence && detailsDepth === 0 && line.trim() === "") {
       chunks.push(current.join("\n"));
       current = [];
       currentLen = 0;

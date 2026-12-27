@@ -42,6 +42,15 @@ func TestWorkspaceNotFoundFinalResponse(t *testing.T) {
 		{"get", func() error { return c.GetJSON(ctx, "/api/issues/synthetic", &out) }},
 		{"get_headers", func() error { _, e := c.GetJSONWithHeaders(ctx, "/api/issues/synthetic", &out); return e }},
 		{"post", func() error { return c.PostJSON(ctx, "/api/issues", nil, &out) }},
+		{"get_request_headers", func() error {
+			_, e := c.GetJSONWithRequestHeaders(ctx, "/api/issues/synthetic", map[string]string{"Idempotency-Key": "fixture"}, &out)
+			return e
+		}},
+		{"post_headers", func() error {
+			_, e := c.PostJSONWithHeaders(ctx, "/api/issues", nil, map[string]string{"Idempotency-Key": "fixture"}, &out)
+			return e
+		}},
+		{"post_raw", func() error { _, _, e := c.PostJSONRaw(ctx, "/api/squads/synthetic/export", nil); return e }},
 		{"put", func() error { return c.PutJSON(ctx, "/api/issues/synthetic", nil, &out) }},
 		{"patch", func() error { return c.PatchJSON(ctx, "/api/issues/synthetic", nil, &out) }},
 		{"delete", func() error { return c.DeleteJSON(ctx, "/api/issues/synthetic") }},
@@ -71,6 +80,9 @@ func TestWorkspaceNotFoundFinalResponse(t *testing.T) {
 				{"same_origin_account", api.URL + "/api/user/me?final=1", false, 2, 0},
 				{"same_origin_download", api.URL + "/api/attachments/synthetic/download?final=1", false, 2, 0},
 				{"same_origin_metadata", api.URL + "/api/attachments/synthetic/download-metadata?final=1", false, 2, 0},
+				{"same_origin_thumbnail", api.URL + "/api/attachments/synthetic/thumbnail?final=1", false, 2, 0},
+				{"same_origin_original", api.URL + "/api/attachments/synthetic/original?final=1", false, 2, 0},
+				{"same_origin_content", api.URL + "/api/attachments/synthetic/content?final=1", true, 2, 0},
 				{"same_origin_workspace", api.URL + "/api/issues/missing?final=1", true, 2, 0},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -91,7 +103,7 @@ func TestWorkspaceNotFoundFinalResponse(t *testing.T) {
 		})
 	}
 	target = ""
-	for _, path := range []string{"/api/attachments/synthetic/download", "/api/attachments/synthetic/download-metadata", "/api/attachments/synthetic/signed-download"} {
+	for _, path := range []string{"/api/attachments/synthetic/download", "/api/attachments/synthetic/download-metadata", "/api/attachments/synthetic/signed-download", "/api/attachments/synthetic/thumbnail", "/api/attachments/synthetic/original"} {
 		for _, prefix := range []string{"", api.URL} {
 			_, err := c.DownloadFile(ctx, prefix+path)
 			if got := FormatError(err, false); strings.Contains(got, "server=") {

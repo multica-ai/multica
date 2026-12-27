@@ -1,16 +1,18 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CircleHelp,
+  FileText,
   Hash,
   MessageSquare,
   Workflow,
   X,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
+import { Virtuoso, type ListProps } from "react-virtuoso";
 import {
   Tooltip,
   TooltipContent,
@@ -19,8 +21,9 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
-import { useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
-import type { Agent, AgentTask, Issue } from "@multica/core/types";
+import { Spinner } from "@multica/ui/components/ui/spinner";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import type { Agent, AgentTask } from "@multica/core/types";
 import {
   agentTaskSnapshotOptions,
   agentTasksOptions,
@@ -29,10 +32,12 @@ import {
 } from "@multica/core/agents";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { issueDetailOptions } from "@multica/core/issues/queries";
 import { AppLink } from "../../../navigation";
-import { TranscriptButton } from "../../../common/task-transcript";
+import { TranscriptButton, type TimelineItem } from "../../../common/task-transcript";
+import { useIsCoarsePointer } from "@multica/ui/hooks/use-mobile";
+import { VirtuosoSeed } from "../../../common/virtuoso-seed";
 import { AttributionBadge } from "../../../issues/components/attribution-badge";
 import {
   ObjectSection,
@@ -47,6 +52,27 @@ import { useT, useTimeAgo } from "../../../i18n";
 // Reveal cached rows in small batches and fetch another page only on demand.
 const RECENT_INITIAL = 10;
 const RECENT_PAGE = 20;
+const RECENT_ROW_HEIGHT = 41;
+const RECENT_SCROLL_SEEK = {
+  enter: (velocity: number) => Math.abs(velocity) > 2000,
+  exit: (velocity: number) => Math.abs(velocity) < 300,
+};
+const RecentWorkList = forwardRef<HTMLDivElement, ListProps>(function RecentWorkList(
+  { children, style, "data-testid": testId },
+  ref,
+) {
+  return (
+    <div ref={ref} style={style} data-testid={testId} className="divide-y">
+      {children}
+    </div>
+  );
+});
+const RECENT_LIST_COMPONENTS = {
+  List: RecentWorkList,
+  ScrollSeekPlaceholder: RecentWorkScrollPlaceholder,
+};
+const recentTaskKey = (_index: number, task: AgentTask) => task.id;
+
 // Placeholder rows shown while the lazily-loaded per-agent task list is
 // still in flight, so first paint is a skeleton rather than the "nothing
 // finished yet" empty state (which reads as a wrong answer).
@@ -65,14 +91,18 @@ const TOUCH_ACTION_CLASS = "[@media(hover:none)]:p-2";
 export function AgentWorkSections({
   agent,
   onViewAll,
+  scrollParent,
+  children,
 }: {
+  children?: ReactNode;
   agent: Agent;
+  scrollParent: HTMLElement | null;
   /** Opens every issue assigned to this agent. */
   onViewAll: () => void;
 }) {
   const wsId = useWorkspaceId();
 
-  const { data: snapshot = [] } = useQuery(agentTaskSnapshotOptions(wsId));
+  const { data: snapshot = [], isLoading: snapshotLoading } = useQuery(agentTaskSnapshotOptions(wsId));
   // `isLoading` (pending + fetching, no cached data) is true only on the
   // very first fetch. Once this cache is hydrated the section opens
   // straight into data with no skeleton flash.
@@ -153,40 +183,18 @@ export function AgentWorkSections({
   );
   const hasMoreRecent = recentTasksAll.length > recentTasks.length || hasNextPage;
 
-  // Resolve issue identifiers + titles for any task we'll render. Going
-  // through `issueDetailOptions` is the same lookup the rest of the app
-  // uses, so the cache is shared and we don't pay for a duplicate request.
-  const displayedTasks = useMemo(
-    () => [...activeTasks, ...recentTasks],
-    [activeTasks, recentTasks],
-  );
-  const issueIds = useMemo(
-    () =>
-      Array.from(
-        new Set(displayedTasks.map((t) => t.issue_id).filter((id) => id !== "")),
-      ),
-    [displayedTasks],
-  );
-  const issueQueries = useQueries({
-    queries: issueIds.map((id) => issueDetailOptions(wsId, id)),
-  });
-  const issueMap = useMemo(() => {
-    const m = new Map<string, Issue>();
-    issueQueries.forEach((q, i) => {
-      const id = issueIds[i]!;
-      if (q.data) m.set(id, q.data);
-    });
-    return m;
-  }, [issueQueries, issueIds]);
-
   return (
     <>
-      <NowSection tasks={activeTasks} issueMap={issueMap} agent={agent} />
+      {snapshotLoading ? (
+        <Skeleton className="h-14 w-full rounded-lg" />
+      ) : (
+        <NowSection tasks={activeTasks} agent={agent} />
+      )}
       <RecentWorkSection
         tasks={recentTasks}
         weekRuns={activityLoading ? null : weekRuns}
         hasMore={hasMoreRecent}
-        loading={isLoadingRecent}
+        loading={isLoadingRecent || snapshotLoading}
         fetchingMore={isFetchingNextPage}
         fetchMoreFailed={isFetchNextPageError}
         onShowMore={() => {
@@ -201,9 +209,10 @@ export function AgentWorkSections({
           }
         }}
         onViewAll={onViewAll}
-        issueMap={issueMap}
+        scrollParent={scrollParent}
         agent={agent}
       />
+      {!snapshotLoading && !isLoadingRecent && children}
     </>
   );
 }
@@ -318,11 +327,9 @@ export function SuccessRate({
 
 function NowSection({
   tasks,
-  issueMap,
   agent,
 }: {
   tasks: AgentTask[];
-  issueMap: Map<string, Issue>;
   agent: Agent;
 }) {
   const { t } = useT("agents");
@@ -342,7 +349,7 @@ function NowSection({
       ) : (
         <ObjectSectionCard>
           {tasks.map((task) => (
-            <LiveTaskRow key={task.id} task={task} issueMap={issueMap} agent={agent} />
+            <LiveTaskRow key={task.id} task={task} agent={agent} />
           ))}
         </ObjectSectionCard>
       )}
@@ -359,9 +366,10 @@ function RecentWorkSection({
   fetchingMore,
   fetchMoreFailed,
   onViewAll,
-  issueMap,
   agent,
+  scrollParent,
 }: {
+  scrollParent: HTMLElement | null;
   tasks: AgentTask[];
   /** Runs in the last 7 days; `null` until the activity window has loaded. */
   weekRuns: number | null;
@@ -371,10 +379,25 @@ function RecentWorkSection({
   fetchingMore: boolean;
   fetchMoreFailed: boolean;
   onViewAll: () => void;
-  issueMap: Map<string, Issue>;
   agent: Agent;
 }) {
   const { t } = useT("agents");
+  const [transcript, setTranscript] = useState<{
+    task: AgentTask;
+    items: TimelineItem[];
+    fromKeyboard: boolean;
+  } | null>(null);
+  const openTranscript = useCallback((task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => {
+    setTranscript({ task, items, fromKeyboard });
+  }, []);
+  const closeTranscript = useCallback((open: boolean) => {
+    if (!open) setTranscript(null);
+  }, []);
+  // The larger touch targets make the actual row 30px + 16px padding.
+  const rowHeight = useIsCoarsePointer() ? 46 : RECENT_ROW_HEIGHT;
+  const renderRow = useCallback((_index: number, task: AgentTask) => (
+    <RecentTaskRow task={task} agentName={agent.name} onOpenTranscript={openTranscript} />
+  ), [agent.name, openTranscript]);
   return (
     <ObjectSection
       title={t(($) => $.tab_body.activity.section_recent)}
@@ -399,10 +422,39 @@ function RecentWorkSection({
         )
       ) : (
         <ObjectSectionCard>
-          {tasks.map((task) => (
-            <RecentTaskRow key={task.id} task={task} issueMap={issueMap} agent={agent} />
-          ))}
+          {scrollParent ? (
+            <Virtuoso
+              data={tasks}
+              customScrollParent={scrollParent}
+              defaultItemHeight={rowHeight}
+              initialItemCount={Math.min(RECENT_INITIAL, tasks.length)}
+              increaseViewportBy={200}
+              components={RECENT_LIST_COMPONENTS}
+              scrollSeekConfiguration={RECENT_SCROLL_SEEK}
+              computeItemKey={recentTaskKey}
+              itemContent={renderRow}
+            />
+          ) : (
+            <VirtuosoSeed
+              data={tasks}
+              count={RECENT_INITIAL}
+              estimatedItemHeight={rowHeight}
+              computeItemKey={recentTaskKey}
+              itemContent={renderRow}
+            />
+          )}
         </ObjectSectionCard>
+      )}
+      {transcript && (
+        <TranscriptButton
+          task={transcript.task}
+          agentName={agent.name}
+          items={transcript.items}
+          renderButton={false}
+          open
+          finalFocus={transcript.fromKeyboard}
+          onOpenChange={closeTranscript}
+        />
       )}
       {!loading && hasMore && (
         <Button
@@ -418,6 +470,16 @@ function RecentWorkSection({
         </Button>
       )}
     </ObjectSection>
+  );
+}
+
+function RecentWorkScrollPlaceholder({ height }: { height: number }) {
+  return (
+    <div style={{ height }} aria-hidden="true" className="flex items-center gap-3 px-3">
+      <div className="size-4 shrink-0 rounded-full bg-muted" />
+      <div className="h-3 w-3/5 rounded-xs bg-muted" />
+      <div className="ml-auto h-3 w-24 rounded-xs bg-muted" />
+    </div>
   );
 }
 
@@ -448,11 +510,16 @@ type AgentsT = ReturnType<typeof useT<"agents">>["t"];
 type TimeAgoFn = (dateStr: string) => string;
 
 /** What every task row shows, whichever section it sits in. */
-function useTaskRowModel(task: AgentTask, issueMap: Map<string, Issue>) {
+function useTaskRowModel(task: AgentTask) {
   const { t } = useT("agents");
   const cfg = taskStatusConfig[task.status] ?? taskStatusConfig.queued!;
+  const paths = useWorkspacePaths();
   const hasIssue = task.issue_id !== "";
-  const issue = hasIssue ? issueMap.get(task.issue_id) : undefined;
+  const wsId = useWorkspaceId();
+  const { data: issue, isLoading: issueLoading } = useQuery({
+    ...issueDetailOptions(wsId, task.issue_id),
+    enabled: hasIssue,
+  });
   const isTerminalStatus =
     task.status === "completed" ||
     task.status === "failed" ||
@@ -466,7 +533,9 @@ function useTaskRowModel(task: AgentTask, issueMap: Map<string, Issue>) {
         ? t(($) => $.tab_body.activity.source_chat_session)
         : task.autopilot_run_id
           ? t(($) => $.tab_body.activity.source_autopilot_run)
-          : t(($) => $.tab_body.activity.source_untracked)
+          : task.doc_id
+            ? t(($) => $.tab_body.activity.source_doc_comment)
+            : t(($) => $.tab_body.activity.source_untracked)
     : null;
   const SourceIcon = hasIssue
     ? Hash
@@ -474,14 +543,18 @@ function useTaskRowModel(task: AgentTask, issueMap: Map<string, Issue>) {
       ? MessageSquare
       : task.autopilot_run_id
         ? Workflow
-        : CircleHelp;
+        : task.doc_id
+          ? FileText
+          : CircleHelp;
   const sourceLabel = hasIssue
     ? t(($) => $.tab_body.activity.source_issue)
     : task.chat_session_id
       ? t(($) => $.tab_body.activity.source_chat)
       : task.autopilot_run_id
         ? t(($) => $.tab_body.activity.source_autopilot)
-        : t(($) => $.tab_body.activity.source_untracked);
+        : task.doc_id
+          ? t(($) => $.tab_body.activity.source_doc)
+          : t(($) => $.tab_body.activity.source_untracked);
   const title =
     issue?.title ??
     (hasIssue
@@ -498,10 +571,16 @@ function useTaskRowModel(task: AgentTask, issueMap: Map<string, Issue>) {
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
   const statusLabel = cancellationActorLabel(task, t) ?? taskStatusLabel(task.status, t);
+  const issuePath = paths.issueDetail(issueRouteRef({ id: task.issue_id, identifier: issue?.identifier || task.issue_identifier }));
+  // A wakeup run carries the thread its reply belongs in as
+  // `trigger_comment_id`; that comment did not start the run, so open the issue.
+  const triggerCommentId = task.wakeup_id ? undefined : task.trigger_comment_id;
   return {
     cfg,
     hasIssue,
     issue,
+    issueLoading,
+    issueHref: triggerCommentId ? `${issuePath}#comment-${triggerCommentId}` : issuePath,
     title,
     SourceIcon,
     sourceLabel,
@@ -537,13 +616,12 @@ function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
   );
 }
 
-function OpenIssueIconLink({ issueId }: { issueId: string }) {
+function OpenIssueIconLink({ href }: { href: string }) {
   const { t } = useT("agents");
-  const paths = useWorkspacePaths();
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<AppLink href={paths.issueDetail(issueId)} />}
+        render={<AppLink href={href} />}
         aria-label={t(($) => $.tab_body.activity.open_issue_aria)}
         className={`flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground ${TOUCH_ACTION_CLASS}`}
       >
@@ -564,19 +642,16 @@ const HOVER_ACTIONS_CLASS =
 /** A run in progress: what it is working on, for how long, and a way in. */
 function LiveTaskRow({
   task,
-  issueMap,
   agent,
 }: {
   task: AgentTask;
-  issueMap: Map<string, Issue>;
   agent: Agent;
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const paths = useWorkspacePaths();
   const [cancelling, setCancelling] = useState(false);
-  const { cfg, hasIssue, issue, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
-    useTaskRowModel(task, issueMap);
+  const { cfg, hasIssue, issue, issueHref, title, SourceIcon, sourceLabel, sourceFallback, statusLabel } =
+    useTaskRowModel(task);
   const Icon = cfg.icon;
   const isRunning = task.status === "running";
   // Queued tasks have no messages yet — hiding the transcript button avoids
@@ -602,27 +677,28 @@ function LiveTaskRow({
   };
 
   return (
-    <div className="group flex items-center gap-3 px-3 py-2.5">
+    <div className="group flex items-center gap-3 p-3">
       <span
         className={cn(
           "flex size-8 shrink-0 items-center justify-center rounded-md",
           isRunning ? "bg-brand/10" : "bg-muted",
         )}
       >
-        <Icon
-          className={cn(
-            "size-4",
-            cfg.color,
-            isRunning && "animate-spin motion-reduce:animate-none",
-          )}
-          aria-hidden="true"
-        />
+        {isRunning ? (
+          <Spinner
+            icon={Icon}
+            aria-hidden="true"
+            className={cn("size-4 motion-reduce:animate-none", cfg.color)}
+          />
+        ) : (
+          <Icon className={cn("size-4", cfg.color)} aria-hidden="true" />
+        )}
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
           <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
-          <span className={cn("shrink-0", issue && "font-mono")}>
-            {issue?.identifier ?? sourceFallback ?? sourceLabel}
+          <span className={cn("shrink-0", (issue || task.issue_identifier) && "font-mono")}>
+            {issue?.identifier ?? (task.issue_identifier || sourceFallback) ?? sourceLabel}
           </span>
           <span aria-hidden="true">·</span>
           <span className={cn("truncate", cfg.color)}>{statusLabel}</span>
@@ -669,7 +745,7 @@ function LiveTaskRow({
         <Button
           variant="outline"
           size="sm"
-          render={<AppLink href={paths.issueDetail(task.issue_id)} />}
+          render={<AppLink href={issueHref} />}
           nativeButton={false}
         >
           {t(($) => $.sections.open)}
@@ -680,19 +756,19 @@ function LiveTaskRow({
 }
 
 /** A finished run on one line: outcome, what it was, and when. */
-function RecentTaskRow({
+const RecentTaskRow = memo(function RecentTaskRow({
   task,
-  issueMap,
-  agent,
+  agentName,
+  onOpenTranscript,
 }: {
   task: AgentTask;
-  issueMap: Map<string, Issue>;
-  agent: Agent;
+  agentName: string;
+  onOpenTranscript: (task: AgentTask, items: TimelineItem[], fromKeyboard: boolean) => void;
 }) {
   const { t } = useT("agents");
   const timeAgo = useTimeAgo();
-  const { cfg, hasIssue, issue, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
-    useTaskRowModel(task, issueMap);
+  const { cfg, hasIssue, issue, issueLoading, issueHref, title, SourceIcon, sourceLabel, failureLabel, statusLabel } =
+    useTaskRowModel(task);
   const Icon = cfg.icon;
 
   let durationText: string | null = null;
@@ -704,22 +780,29 @@ function RecentTaskRow({
   }
 
   return (
-    <div className="group flex min-h-10 items-center gap-3 px-3 py-2 transition-colors hover:bg-accent/40">
+    <div className="group flex min-h-10 items-center gap-2 px-3 py-2 transition-colors sm:gap-3 hover:bg-accent/40">
       <Icon className={cn("size-4 shrink-0", cfg.color)} aria-hidden="true" />
-      {issue ? (
+      {issue || task.issue_identifier ? (
         <span className="shrink-0 font-mono text-caption text-muted-foreground">
-          {issue.identifier}
+          {issue?.identifier ?? task.issue_identifier}
         </span>
       ) : (
         <SourceIcon className="size-3 shrink-0 text-faint-foreground" aria-label={sourceLabel} />
       )}
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <TaskTitle task={task} title={title} />
+        {issueLoading ? (
+          <Skeleton className="h-3.5 w-3/5" />
+        ) : (
+          <TaskTitle task={task} title={title} />
+        )}
         {/* The localized reason is the whole user-facing explanation here;
             the raw `task.error` (untranslated, with absolute paths, #7411)
             lives in the transcript's Run details instead. */}
         {failureLabel && (
-          <span className="hidden shrink-0 text-caption text-destructive sm:inline">
+          <span
+            className="hidden min-w-0 max-w-[50%] truncate text-caption text-destructive sm:inline"
+            title={failureLabel}
+          >
             {failureLabel}
           </span>
         )}
@@ -740,18 +823,19 @@ function RecentTaskRow({
         )}
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
-        {hasIssue && <OpenIssueIconLink issueId={task.issue_id} />}
+        {hasIssue && <OpenIssueIconLink href={issueHref} />}
         <TranscriptButton
           task={task}
-          agentName={agent.name}
+          agentName={agentName}
           isLive={false}
+          onOpenTranscript={(items, fromKeyboard) => onOpenTranscript(task, items, fromKeyboard)}
           title={t(($) => $.tab_body.activity.transcript_tooltip)}
           className={TOUCH_ACTION_CLASS}
         />
       </div>
     </div>
   );
-}
+});
 
 function Sep() {
   // mx-1 puts visible whitespace around the dot; without it inline JSX

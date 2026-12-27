@@ -55,6 +55,12 @@ export interface GitHubInstallation {
    * Optional because older backends and minimum-visibility deployments may
    * omit it; the UI renders the "connected by" line only when present. */
   connected_by?: string;
+  /** Canonical GitHub App permission names missing or below the recommended
+   * level for the workspace's active Git identity mode. Omitted when complete. */
+  missing_permissions?: string[];
+  /** Direct GitHub settings URL to review/approve missing permissions.
+   * Admin-only and omitted when `missing_permissions` is empty. */
+  permissions_url?: string;
 }
 
 /** Why a PR is on an issue: linked by hand, or matched in its title / branch.
@@ -89,10 +95,23 @@ export interface PRAutoComplete {
   target_status?: string;
 }
 
+/** Why PRs cannot link to the workspace's issues: no GitHub App or Git host
+ * is connected, or GitHub auto-linking is off in workspace settings. Unknown
+ * future reasons are kept as strings. */
+export type PRAutoLinkReason = "no_integration" | "disabled" | "local_gh_only" | (string & {});
+
+export interface PRAutoLink {
+  active: boolean;
+  /** Set only when `active` is false. */
+  reason?: PRAutoLinkReason;
+}
+
 export interface IssuePullRequestsResponse {
   pull_requests: GitHubPullRequest[];
   /** Absent on older backends. */
   auto_complete: PRAutoComplete | null;
+  /** Absent on older backends. */
+  auto_link?: PRAutoLink | null;
 }
 
 export interface GitHubPullRequest {
@@ -157,6 +176,26 @@ export interface GitHubPullRequest {
   changed_files?: number;
 }
 
+/** One issue -> PR link as issue cards, list rows and table cells render it.
+ * The CI / merge snapshot stays on the issue's own PR list. */
+export interface IssuePullRequestSummary {
+  issue_id: string;
+  id: string;
+  provider: string;
+  repo_owner: string;
+  repo_name: string;
+  number: number;
+  title: string;
+  /** Unknown future states are kept as strings; chips fall back to "open". */
+  state: GitHubPullRequestState | (string & {});
+  html_url: string;
+}
+
+export interface IssuePullRequestSummariesResponse {
+  /** Newest first. */
+  pull_requests: IssuePullRequestSummary[];
+}
+
 export interface ListGitHubInstallationsResponse {
   installations: GitHubInstallation[];
   /** Whether the deployment has GitHub App credentials configured. When false, the Connect button is hidden / disabled. */
@@ -172,6 +211,7 @@ export interface ListGitHubInstallationsResponse {
 }
 
 export interface GitHubConnectResponse {
+  connection_id?: string;
   /** The GitHub App install URL the browser should open. Empty when `configured` is false. */
   url?: string;
   configured: boolean;
@@ -189,6 +229,7 @@ export interface GitHubRepository {
 }
 
 export interface ListGitHubRepositoriesResponse {
+  repository_selection?: "all" | "selected" | "unknown";
   repositories: GitHubRepository[];
   total_count: number;
   next_page: number | null;

@@ -72,7 +72,7 @@ function renderPicker(props: Partial<React.ComponentProps<typeof RuntimePicker>>
 }
 
 function trigger(container: HTMLElement): HTMLButtonElement {
-  const element = container.querySelector<HTMLButtonElement>('[data-slot="popover-trigger"]');
+  const element = container.querySelector<HTMLButtonElement>('[data-trigger="popover"]');
   if (!element) throw new Error("runtime picker trigger not rendered");
   return element;
 }
@@ -81,8 +81,16 @@ describe("RuntimePicker (creation studio)", () => {
   beforeEach(() => cleanup());
   afterEach(() => cleanup());
 
-  it("opens the runtime list on click", () => {
-    const { container } = renderPicker();
+  it("truncates long runtime names and opens the list on click", () => {
+    // Same flex-row truncation contract as ModelDropdown: the label needs
+    // min-w-0 or it overflows the picker when names grow long.
+    const longName = `Claude (${"very-long-host-name-".repeat(12)}.local)`;
+    const runtimes = [makeRuntime({ id: "rt-long", name: longName })];
+    const { container } = renderPicker({ runtimes, selectedRuntimeId: "rt-long" });
+    const label = trigger(container).querySelector("span.truncate");
+    expect(label?.textContent).toBe(longName);
+    expect(label?.className).toContain("min-w-0");
+
     fireEvent.click(trigger(container));
     expect(trigger(container).getAttribute("aria-expanded")).toBe("true");
   });
@@ -111,7 +119,7 @@ describe("RuntimePicker (creation studio)", () => {
       disabled: true,
     });
     const filters = [...container.querySelectorAll("button")].filter(
-      (button) => button.getAttribute("data-slot") !== "popover-trigger",
+      (button) => button.getAttribute("data-trigger") !== "popover",
     );
     expect(filters.length).toBeGreaterThan(0);
     for (const button of filters) {

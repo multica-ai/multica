@@ -3,6 +3,8 @@ import { ApiError, clientErrorMessage, errorCode } from "@multica/core/api";
 export type CallbackError =
   | {
       kind:
+        | "invalid_cli_callback"
+        | "invalid_state"
         | "missing_code"
         | "access_denied"
         | "login_failed"
@@ -10,7 +12,8 @@ export type CallbackError =
         | "signup_prohibited"
         | "email_not_allowed"
         | "google_account_no_email"
-        | "oauth_code_invalid";
+        | "oauth_code_invalid"
+        | "two_factor_expired";
     }
   | { kind: "raw"; text: string };
 

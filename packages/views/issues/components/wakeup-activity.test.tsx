@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import type { TimelineEntry } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { RESOURCES } from "../../test/i18n";
+import { getTestResources } from "../../test/i18n";
 import { useT } from "../../i18n";
 import { useWakeupText } from "./wakeup-presentation";
 import { formatWakeupActivity, wakeupActivityChip } from "./wakeup-activity";
@@ -21,7 +21,7 @@ const reply = { id: "w", kind: "event", mode: "once", event_types: ["comment.cre
 function helpers() {
   const { result } = renderHook(() => ({ t: useT("issues").t, text: useWakeupText() }), {
     wrapper: ({ children }) => (
-      <I18nProvider locale="zh-Hans" resources={RESOURCES}>
+      <I18nProvider locale="zh-Hans" resources={getTestResources("zh-Hans")}>
         {children}
       </I18nProvider>
     ),
@@ -34,7 +34,7 @@ describe("wakeup timeline entries", () => {
     const { t, text } = helpers();
     const read = (e: TimelineEntry) => formatWakeupActivity(e, t, text, getActorName);
     expect(read(entry("wakeup_created", { wakeup: reply }, { actor_type: "agent", actor_id: "a" }))).toBe(
-      "添加了唤醒：当此任务有新评论时（由 Jiayuan 触发）唤醒 Emacs",
+      "添加了唤醒：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
     expect(read(entry("wakeup_triggered", { wakeup: { ...reply, condition: { type: "pull_request", event: "checks_finished" } } }))).toBe(
       "当关联 PR 的 CI 结束时，唤醒了 Emacs",
@@ -45,20 +45,39 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { wakeup: reply, events: ["wakeup.manual"], actor_type: "member", actor_id: "u" }))).toBe(
       "Jiayuan 立即唤醒了 Emacs",
     );
+    expect(read(entry("wakeup_triggered", { rule: "blockers_done", target_type: "agent", target_id: "a", outcome: "woke" }))).toBe(
+      "等待的任务已结束，唤醒了 Emacs",
+    );
     expect(read(entry("wakeup_triggered", { rule: "child_done", stage: 1, total: 2, target_type: "agent", target_id: "a", outcome: "woke" }))).toBe(
       "第 1 阶段的 2 个子任务已全部结束，唤醒了 Emacs",
     );
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified" }))).toBe(
       "3 个子任务已全部结束，已通知 Jiayuan",
     );
+    expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified", reason: "invocation_not_allowed" }))).toBe(
+      "3 个子任务已全部结束，未唤醒智能体，已通知 Jiayuan",
+    );
+    const delivered = { rule: "child_done", timing: "delivered", target_type: "agent", target_id: "a", outcome: "woke" };
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 3, undelivered: 0 }))).toBe("3 个子任务已全部交付，唤醒了 Emacs");
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 3, undelivered: 1 }))).toBe(
+      "3 个子任务已停下，其中 1 个没有交付，唤醒了 Emacs",
+    );
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 1, undelivered: 0 }))).toBe("子任务已交付，唤醒了 Emacs");
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 1, undelivered: 1 }))).toBe("子任务已停下，但没有交付，唤醒了 Emacs");
+    expect(read(entry("wakeup_instruction_updated", { rule: "child_done" }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "修改了唤醒指令",
+    );
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "agent", target_id: "a", outcome: "merged" }))).toBe(
       "3 个子任务已全部结束，并入了 Emacs 待开始的运行",
     );
     expect(read(entry("wakeup_triggered", { rule: "child_done", stage: 2, total: 1, outcome: "none" }))).toBe(
-      "第 2 阶段的 1 个子任务已全部结束",
+      "第 2 阶段的子任务已结束",
     );
     expect(read(entry("wakeup_triggered", { rule: "child_done", stage: 1, total: 2, target_type: "agent", target_id: "a", outcome: "acknowledged" }))).toBe(
       "第 1 阶段的 2 个子任务已全部结束，Emacs 正在处理，未重复唤醒",
+    );
+    expect(read(entry("wakeup_triggered", { rule: "child_done", total: 1, target_type: "agent", target_id: "a", outcome: "none", reason: "project_access_blocked" }))).toBe(
+      "子任务已结束，因无项目访问权限未唤醒 Emacs",
     );
     expect(read(entry("wakeup_triggered", { wakeup: reply, outcome: "merged" }))).toBe(
       "当此任务有新评论时（由 Jiayuan 触发），并入了 Emacs 待开始的运行",
@@ -70,6 +89,15 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_paused", { wakeup: reply, reason: "loop" }))).toBe("已暂停：与其他唤醒规则互相触发");
     expect(read(entry("wakeup_checkin", { wakeup: reply, note: "进度 72%" }, { actor_type: "agent", actor_id: "g", coalesced_count: 3 }))).toBe(
       "静默检查 3 次 · 最近一次：进度 72%",
+    );
+    expect(read(entry("wakeup_disabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "停用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_enabled", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "启用了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
+    );
+    expect(read(entry("wakeup_deleted", { wakeup: reply }, { actor_type: "member", actor_id: "u" }))).toBe(
+      "删除了唤醒规则：当此任务有新评论时（由 Jiayuan 触发） · 唤醒 Emacs",
     );
   });
 
@@ -88,6 +116,10 @@ describe("wakeup timeline entries", () => {
     expect(chip(entry("wakeup_triggered", { rule: "child_done" }))).toBe("系统规则");
     expect(chip(entry("wakeup_triggered", { wakeup: reply }))).toBe("Jiayuan 创建");
     expect(chip(entry("wakeup_triggered", { wakeup: { ...reply, created_by_agent_id: "a" } }))).toBe("Emacs 创建");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化" }))).toBe("当此任务有新评论时（由 Jiayuan 触发）");
+    expect(chip(entry("wakeup_checkin", { wakeup: reply, note: "无变化", triggered_by_type: "member", triggered_by_id: "u" }))).toBe(
+      "Jiayuan 立即唤醒 · 当此任务有新评论时（由 Jiayuan 触发）",
+    );
     expect(chip(entry("wakeup_created", { wakeup: reply }))).toBeNull();
   });
 

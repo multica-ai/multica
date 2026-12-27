@@ -13,10 +13,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -314,13 +314,19 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //
 //  1. High absolute per-IP ceiling plus a non-consuming check for prior
 //     bad-credential debt (both before DB I/O).
-//  2. Token lookup. ErrNoRows → 404; other DB errors → 500.
+//  2. Token lookup. ErrNoRows → 404; other DB errors → 500. A trigger whose
+//     dispatch queue is full → 429 before the body is read or any row is
+//     written.
 //  3. Read raw body (capped). Oversized → 413.
 //  4. Normalize JSON envelope. Invalid → 400 (no persistence — there is no
 //     dedupe identifier we can trust from an unparsable body).
 //  5. Extract dedupe key from headers per provider.
 //  6. Verify signature (or `not_required` when no secret is configured).
-//  7. INSERT webhook_delivery row (status=queued). On dedupe collision (23505
+//     A request that passes the signature, state and event-filter checks
+//     books the trigger's next dispatch slot here; a full queue → 429 with
+//     nothing written.
+//  7. INSERT webhook_delivery row (status=queued, available_at = the booked
+//     slot). On dedupe collision (23505
 //     against `(trigger_id, dedupe_key)`) treat as duplicate: bump
 //     attempt_count on the existing row and return its delivery_id +
 //     autopilot_run_id with 200.
@@ -328,7 +334,8 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //     delivery → rejected, return 401.
 //  9. If trigger disabled / autopilot paused / archived: UPDATE delivery →
 //     ignored, return 200.
-//  10. Create or reuse the delivery's idempotent run, persist the compatible
+//  10. Event filter scope → ignored.
+//  11. Create or reuse the delivery's idempotent run, persist the compatible
 //     200 accepted/skipped acknowledgement, and wake the database-leased
 //     worker. The worker re-checks state/filter scope, dispatches idempotently,
 //     and bumps last_fired_at.
@@ -342,7 +349,7 @@ func selectedHeadersJSON(headers http.Header) []byte {
 //   - 401 {"status":"rejected",  "delivery_id", "reason":"..."}    — signature failure
 //   - 404 {"error":"webhook not found"}                            — unknown token
 //   - 413 {"error":"payload too large"}                            — body exceeded cap
-//   - 429 {"error":"rate limit exceeded"}                          — IP safety/debt gate
+//   - 429 {"error":"rate limit exceeded"}                          — IP safety/debt gate, or trigger queue full
 //   - 500 {"error":"..."}                                          — internal failure
 func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
@@ -383,6 +390,13 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	}
 
 	middleware.SetWebhookTriggerID(r, uuidToString(trigRow.ID))
+
+	// A trigger that already has MaxDelay of deliveries queued is refused
+	// here, so a sender flooding one trigger costs no Postgres writes.
+	if slot := h.webhookDispatchSlot(r.Context(), trigRow.ID, false); slot.Full {
+		writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
+		return
+	}
 
 	// 3. Body size cap + JSON validation. http.MaxBytesReader stops the read
 	//    mid-stream once the cap is exceeded so an oversized payload is
@@ -446,6 +460,22 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	dedupeKey, dedupeSource := extractDedupeKey(provider, r.Header)
 	sigStatus := verifyWebhookSignatureForProvider(provider, trigRow.SigningSecret.String, r.Header, body)
 
+	// Book the dispatch slot before the INSERT, so the row is written with
+	// its final available_at and no worker can claim it early. Only requests
+	// that steps 8-10 would admit consume the trigger's budget (MUL-4502:
+	// valid deliveries queue, they are not refused while the queue has room).
+	inactiveReason := webhookInactiveReason(trigRow.Enabled, autopilot.Status)
+	scope := evaluateWebhookTriggerScope(trigRow.EventFilters, envelope)
+	var slot WebhookDispatchSlot
+	if sigStatus != sigStatusInvalid && sigStatus != sigStatusMissing &&
+		inactiveReason == "" && scope.Allowed {
+		slot = h.webhookDispatchSlot(r.Context(), trigRow.ID, true)
+		if slot.Full {
+			writeWebhookQueueFull(w, slot.RetryAfter, h.Metrics)
+			return
+		}
+	}
+
 	// 7. Persist (INSERT delivery). Dedupe collision → bump existing row.
 	delivery, dup, err := h.persistInboundDelivery(r, persistDeliveryInput{
 		WorkspaceID:     autopilot.WorkspaceID,
@@ -459,6 +489,7 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		ContentType:     envelope.Request.ContentType,
 		RawBody:         body,
 		SelectedHeaders: selectedHeadersJSON(r.Header),
+		Delay:           slot.Delay,
 	})
 	if err != nil {
 		slog.Error("webhook: persist delivery failed",
@@ -527,21 +558,9 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	//     200 so the sender's webhook-retry machinery doesn't keep hammering
 	//     us; the "ignored" status + delivery row makes the no-op visible if
 	//     the operator inspects the delivery log.
-	if !trigRow.Enabled {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "trigger_disabled"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "trigger_disabled")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status == "archived" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_archived"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_archived")
-		writeJSON(w, http.StatusOK, respBody)
-		return
-	}
-	if autopilot.Status != "active" {
-		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": "autopilot_paused"}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "autopilot_paused")
+	if inactiveReason != "" {
+		respBody := map[string]any{"status": "ignored", "delivery_id": uuidToString(delivery.ID), "reason": inactiveReason}
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, inactiveReason)
 		writeJSON(w, http.StatusOK, respBody)
 		return
 	}
@@ -549,14 +568,14 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 	// 10. Event filter scope → ignored. If the trigger declares a concrete
 	//     event_filters list and the incoming event is outside that scope,
 	//     record an ignored delivery without creating an expensive run/task.
-	if !webhookEventAllowedByTriggerScope(trigRow.EventFilters, envelope) {
+	if !scope.Allowed {
 		respBody := map[string]any{
 			"status":      "ignored",
 			"delivery_id": uuidToString(delivery.ID),
-			"reason":      "event_filtered",
+			"reason":      scope.ReasonCode,
 			"event":       envelope.Event,
 		}
-		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, "event_filtered")
+		h.finaliseDeliveryTerminal(r, delivery.ID, deliveryStatusIgnored, http.StatusOK, respBody, scope.storedError(), scope.ReasonCode)
 		writeJSON(w, http.StatusOK, respBody)
 		return
 	}
@@ -589,7 +608,7 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 			"delivery_id", uuidToString(delivery.ID),
 			"error", err,
 		)
-		if h.WebhookDeliveryWorker != nil {
+		if slot.Delay <= 0 && h.WebhookDeliveryWorker != nil {
 			h.WebhookDeliveryWorker.Notify()
 		}
 		writeError(w, http.StatusInternalServerError, "failed to admit autopilot")
@@ -624,24 +643,70 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 			"error", err,
 		)
 	}
-	if h.WebhookDeliveryWorker != nil {
+	// A delayed delivery waits for the worker's poll once its slot is due.
+	if slot.Delay <= 0 && h.WebhookDeliveryWorker != nil {
 		h.WebhookDeliveryWorker.Notify()
 	}
 	writeJSON(w, http.StatusOK, respBody)
 }
 
+// webhookInactiveReason says why a trigger or its autopilot accepts no webhook
+// work, or "" when it does. Ingress applies it to new requests and the worker
+// to queued deliveries, so both stop on the same states.
+func webhookInactiveReason(triggerEnabled bool, autopilotStatus string) string {
+	switch {
+	case !triggerEnabled:
+		return "trigger_disabled"
+	case autopilotStatus == "archived":
+		return "autopilot_archived"
+	case autopilotStatus != "active":
+		return "autopilot_paused"
+	}
+	return ""
+}
+
 // ── Event filter helpers ────────────────────────────────────────────────────
 
-// WebhookEventFilter declares one event and an optional list of actions.
-// A nil/empty Actions means "any action" for this event.
+// WebhookEventFilter declares one event, an optional list of actions and
+// optional payload conditions. A nil/empty Actions means "any action" for
+// this event; every condition must hold for the filter to match.
 type WebhookEventFilter struct {
-	Event   string   `json:"event"`
-	Actions []string `json:"actions,omitempty"`
+	Event      string                    `json:"event"`
+	Actions    []string                  `json:"actions,omitempty"`
+	Conditions []WebhookPayloadCondition `json:"conditions,omitempty"`
 }
+
+// WebhookPayloadCondition tests one field of the event payload. Path is a
+// dot-separated walk through objects; numeric segments index arrays and "*"
+// matches any element.
+type WebhookPayloadCondition struct {
+	Path       string `json:"path"`
+	Op         string `json:"op"`
+	Value      any    `json:"value,omitempty"`
+	Values     []any  `json:"values,omitempty"`
+	IgnoreCase bool   `json:"ignore_case,omitempty"`
+}
+
+const (
+	payloadOpEquals    = "equals"
+	payloadOpNotEquals = "not_equals"
+	payloadOpContains  = "contains"
+	payloadOpIn        = "in"
+	payloadOpExists    = "exists"
+)
+
+const webhookPathWildcard = "*"
+
+// Payload condition limits bound rule evaluation before run admission.
+const (
+	maxWebhookPayloadConditions          = 20
+	maxWebhookPayloadConditionPathLength = 256
+	maxWebhookPayloadConditionValues     = 100
+)
 
 // validateWebhookEventFilters enforces the contract at the HTTP boundary so
 // that malformed shapes never reach the database. The matcher (read path)
-// trusts whatever is stored — see webhookEventAllowedByTriggerScope.
+// also fails closed on malformed stored conditions.
 func validateWebhookEventFilters(filters []WebhookEventFilter) error {
 	for i, f := range filters {
 		if strings.TrimSpace(f.Event) == "" {
@@ -652,8 +717,67 @@ func validateWebhookEventFilters(filters []WebhookEventFilter) error {
 				return fmt.Errorf("event_filters[%d].actions[%d] must not be empty", i, j)
 			}
 		}
+		if len(f.Conditions) > maxWebhookPayloadConditions {
+			return fmt.Errorf("event_filters[%d].conditions must not exceed %d entries", i, maxWebhookPayloadConditions)
+		}
+		for j, c := range f.Conditions {
+			if err := validateWebhookPayloadCondition(c); err != nil {
+				return fmt.Errorf("event_filters[%d].conditions[%d]: %w", i, j, err)
+			}
+		}
 	}
 	return nil
+}
+
+func validateWebhookPayloadCondition(c WebhookPayloadCondition) error {
+	if strings.TrimSpace(c.Path) == "" {
+		return errors.New("path must not be empty")
+	}
+	if utf8.RuneCountInString(c.Path) > maxWebhookPayloadConditionPathLength {
+		return fmt.Errorf("path must not exceed %d characters", maxWebhookPayloadConditionPathLength)
+	}
+	for _, seg := range strings.Split(c.Path, ".") {
+		if seg == "" {
+			return errors.New("path must not contain empty segments")
+		}
+	}
+	switch c.Op {
+	case payloadOpEquals, payloadOpNotEquals:
+		if !isScalarConditionValue(c.Value) {
+			return errors.New("value must be a string, number or boolean")
+		}
+	case payloadOpContains:
+		if s, ok := c.Value.(string); !ok || s == "" {
+			return errors.New("value must be a non-empty string")
+		}
+	case payloadOpIn:
+		if len(c.Values) == 0 {
+			return errors.New("values must not be empty")
+		}
+		if len(c.Values) > maxWebhookPayloadConditionValues {
+			return fmt.Errorf("values must not exceed %d entries", maxWebhookPayloadConditionValues)
+		}
+		for _, v := range c.Values {
+			if !isScalarConditionValue(v) {
+				return errors.New("values must be strings, numbers or booleans")
+			}
+		}
+	case payloadOpExists:
+		if c.Value != nil || len(c.Values) > 0 {
+			return errors.New("exists takes no value")
+		}
+	default:
+		return fmt.Errorf("op must be one of %s, %s, %s, %s, %s", payloadOpEquals, payloadOpNotEquals, payloadOpContains, payloadOpIn, payloadOpExists)
+	}
+	return nil
+}
+
+func isScalarConditionValue(v any) bool {
+	switch v.(type) {
+	case string, float64, bool:
+		return true
+	}
+	return false
 }
 
 // encodeWebhookEventFilters returns the JSONB bytes to persist for a CREATE.
@@ -678,12 +802,11 @@ func encodeWebhookEventFiltersAlways(filters []WebhookEventFilter) ([]byte, erro
 	return json.Marshal(filters)
 }
 
-// webhookEventAllowedByTriggerScope returns true when the trigger has no
-// filters (NULL / empty) or when the incoming envelope matches at least one
-// declared filter.
-func webhookEventAllowedByTriggerScope(eventFilters []byte, envelope WebhookEnvelope) bool {
+// evaluateWebhookTriggerScope records the first failing condition from the
+// first event/action-compatible row, unless a later row accepts the delivery.
+func evaluateWebhookTriggerScope(eventFilters []byte, envelope WebhookEnvelope) webhookFilterDecision {
 	if len(eventFilters) == 0 {
-		return true
+		return webhookFilterDecision{Allowed: true}
 	}
 	var filters []WebhookEventFilter
 	if err := json.Unmarshal(eventFilters, &filters); err != nil {
@@ -693,26 +816,48 @@ func webhookEventAllowedByTriggerScope(eventFilters []byte, envelope WebhookEnve
 		// "only allow X" policy is worse than dropping events until an
 		// operator notices.
 		slog.Warn("webhook: malformed event_filters, denying", "error", err)
-		return false
+		return webhookFilterDecision{ReasonCode: "event_filtered"}
 	}
 	if len(filters) == 0 {
-		return true
+		return webhookFilterDecision{Allowed: true}
 	}
 	_, eventName, eventAction := splitWebhookEvent(envelope.Event)
 	actionCandidates := webhookActionCandidates(eventAction, envelope.EventPayload)
-	for _, f := range filters {
+	var payload any
+	payloadDecoded := false
+	decision := webhookFilterDecision{ReasonCode: "event_filtered"}
+	for filterIndex, f := range filters {
 		if f.Event != eventName {
 			continue
 		}
-		if len(f.Actions) == 0 {
-			return true
+		if !webhookActionAllowed(f.Actions, actionCandidates) {
+			continue
 		}
-		for _, action := range actionCandidates {
-			for _, allowed := range f.Actions {
-				if action == allowed {
-					return true
-				}
+		if len(f.Conditions) == 0 {
+			return webhookFilterDecision{Allowed: true}
+		}
+		if len(f.Conditions) > maxWebhookPayloadConditions {
+			decision.ReasonCode = "payload_filtered"
+			continue
+		}
+		if !payloadDecoded {
+			// Undecodable payloads leave payload nil, so every condition
+			// fails and the filter denies.
+			_ = json.Unmarshal(envelope.EventPayload, &payload)
+			payloadDecoded = true
+		}
+		var failure *WebhookPayloadConditionFailure
+		for conditionIndex, c := range f.Conditions {
+			if validateWebhookPayloadCondition(c) != nil || !webhookPayloadConditionHolds(c, payload) {
+				failure = newWebhookPayloadConditionFailure(c, payload, filterIndex, conditionIndex)
+				break
 			}
+		}
+		if failure == nil {
+			return webhookFilterDecision{Allowed: true}
+		}
+		if decision.Failure == nil {
+			decision = webhookFilterDecision{ReasonCode: "payload_filtered", Failure: failure}
 		}
 		// Intentionally do NOT return false here: the UI allows several
 		// filters that share the same event name (e.g. two workflow_run
@@ -721,7 +866,7 @@ func webhookEventAllowedByTriggerScope(eventFilters []byte, envelope WebhookEnve
 		// the others depending on iteration order — see PR #3231 review.
 		// Keep scanning so any later filter still gets its chance.
 	}
-	return false
+	return decision
 }
 
 // splitWebhookEvent splits a normalized event like "github.workflow_run.completed"
@@ -752,7 +897,9 @@ func isKnownProvider(prefix string) bool {
 }
 
 // webhookActionCandidates extracts possible action values from the event
-// action suffix and from well-known payload fields.
+// action suffix and from well-known payload fields. It checks both the
+// top-level payload (GitHub-style) and the object_attributes nested object
+// (GitLab-style) so that action filtering works across providers.
 func webhookActionCandidates(eventAction string, payload json.RawMessage) []string {
 	seen := map[string]struct{}{}
 	add := func(v string) {
@@ -765,9 +912,30 @@ func webhookActionCandidates(eventAction string, payload json.RawMessage) []stri
 	add(eventAction)
 	var obj map[string]any
 	if err := json.Unmarshal(payload, &obj); err == nil {
+		// Top-level fields (GitHub-style: {"action": "opened", ...}).
 		for _, key := range []string{"action", "state", "conclusion", "status"} {
 			if v, ok := obj[key].(string); ok {
 				add(v)
+			}
+		}
+		// Nested object_attributes (GitLab-style:
+		// {"object_attributes": {"action": "open", "state": "opened", ...}}).
+		if attrs, ok := obj["object_attributes"].(map[string]any); ok {
+			for _, key := range []string{"action", "state"} {
+				if v, ok := attrs[key].(string); ok {
+					add(v)
+				}
+			}
+			// Pipeline status is separate from MR/Issue actions and states.
+			if obj["object_kind"] == "pipeline" {
+				if status, ok := attrs["status"].(string); ok {
+					add(status)
+				}
+			}
+		}
+		if obj["object_kind"] == "build" {
+			if status, ok := obj["build_status"].(string); ok {
+				add(status)
 			}
 		}
 	}
@@ -776,6 +944,130 @@ func webhookActionCandidates(eventAction string, payload json.RawMessage) []stri
 		out = append(out, v)
 	}
 	return out
+}
+
+func webhookActionAllowed(allowed, candidates []string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	for _, action := range candidates {
+		for _, a := range allowed {
+			if action == a {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// webhookPayloadConditionHolds resolves the path to every value it reaches
+// (a "*" segment fans out over array elements). equals, contains, in and
+// exists hold when any value matches; not_equals holds when none does. A
+// missing path never matches. An empty wildcard expansion satisfies
+// not_equals; exists ignores JSON nulls.
+func webhookPayloadConditionHolds(c WebhookPayloadCondition, payload any) bool {
+	values, found := resolveWebhookPayloadPath(payload, strings.Split(c.Path, "."))
+	if !found {
+		return false
+	}
+	if c.Op == payloadOpNotEquals {
+		for _, got := range values {
+			if webhookConditionValuesEqual(got, c.Value, c.IgnoreCase) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, got := range values {
+		if webhookConditionValueMatches(c, got) {
+			return true
+		}
+	}
+	return false
+}
+
+func webhookConditionValueMatches(c WebhookPayloadCondition, got any) bool {
+	switch c.Op {
+	case payloadOpExists:
+		return got != nil
+	case payloadOpEquals:
+		return webhookConditionValuesEqual(got, c.Value, c.IgnoreCase)
+	case payloadOpContains:
+		s, ok := got.(string)
+		want, wantOK := c.Value.(string)
+		if !ok || !wantOK {
+			return false
+		}
+		if c.IgnoreCase {
+			return strings.Contains(strings.ToLower(s), strings.ToLower(want))
+		}
+		return strings.Contains(s, want)
+	case payloadOpIn:
+		for _, v := range c.Values {
+			if webhookConditionValuesEqual(got, v, c.IgnoreCase) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// resolveWebhookPayloadPath walks objects by key and arrays by index or
+// "*". Each payload node is visited at most once per path, so the work is
+// bounded by the body size cap.
+func resolveWebhookPayloadPath(node any, segs []string) ([]any, bool) {
+	if len(segs) == 0 {
+		return []any{node}, true
+	}
+	seg, rest := segs[0], segs[1:]
+	switch n := node.(type) {
+	case map[string]any:
+		next, ok := n[seg]
+		if !ok {
+			return nil, false
+		}
+		return resolveWebhookPayloadPath(next, rest)
+	case []any:
+		if seg == webhookPathWildcard {
+			var out []any
+			found := len(n) == 0
+			for _, el := range n {
+				values, resolved := resolveWebhookPayloadPath(el, rest)
+				out = append(out, values...)
+				found = found || resolved
+			}
+			return out, found
+		}
+		idx, err := strconv.Atoi(seg)
+		if err != nil || idx < 0 || idx >= len(n) {
+			return nil, false
+		}
+		return resolveWebhookPayloadPath(n[idx], rest)
+	}
+	return nil, false
+}
+
+// webhookConditionValuesEqual compares JSON-decoded scalars. Mismatched
+// types never compare equal, so "false" does not match false.
+func webhookConditionValuesEqual(got, want any, ignoreCase bool) bool {
+	switch w := want.(type) {
+	case string:
+		g, ok := got.(string)
+		if !ok {
+			return false
+		}
+		if ignoreCase {
+			return strings.EqualFold(g, w)
+		}
+		return g == w
+	case float64:
+		g, ok := got.(float64)
+		return ok && g == w
+	case bool:
+		g, ok := got.(bool)
+		return ok && g == w
+	}
+	return false
 }
 
 // ── Persistence helpers ─────────────────────────────────────────────────────
@@ -792,6 +1084,7 @@ type persistDeliveryInput struct {
 	ContentType     string
 	RawBody         []byte
 	SelectedHeaders []byte
+	Delay           time.Duration // reserved dispatch delay; zero dispatches now
 }
 
 // persistInboundDelivery INSERTs a fresh `queued` delivery, returning (row,
@@ -810,6 +1103,7 @@ func (h *Handler) persistInboundDelivery(r *http.Request, in persistDeliveryInpu
 		Status:          deliveryStatusQueued,
 		SelectedHeaders: in.SelectedHeaders,
 		RawBody:         in.RawBody,
+		AvailableAt:     webhookDispatchAt(in.Delay),
 	}
 	if in.DedupeKey != "" {
 		params.DedupeKey = pgtype.Text{String: in.DedupeKey, Valid: true}
@@ -882,34 +1176,6 @@ func (h *Handler) finaliseDeliveryTerminal(
 	h.Metrics.RecordWebhookDelivery(h.deliveryProvider(r.Context(), id), status)
 }
 
-// finaliseDeliveryWithRun records a delivery that produced (or was admission-
-// skipped to) an autopilot_run. Same response-capture as the terminal path.
-func (h *Handler) finaliseDeliveryWithRun(
-	r *http.Request,
-	id pgtype.UUID,
-	status string,
-	runID pgtype.UUID,
-	httpStatus int,
-	responseBody any,
-) {
-	bodyJSON, _ := json.Marshal(responseBody)
-	params := db.UpdateWebhookDeliveryDispatchedParams{
-		ID:             id,
-		Status:         status,
-		AutopilotRunID: runID,
-		ResponseStatus: pgtype.Int4{Int32: int32(httpStatus), Valid: true},
-		ResponseBody:   pgtype.Text{String: string(bodyJSON), Valid: true},
-	}
-	if _, err := h.Queries.UpdateWebhookDeliveryDispatched(r.Context(), params); err != nil {
-		slog.Warn("webhook: finalise with run failed",
-			"delivery_id", uuidToString(id),
-			"run_id", uuidToString(runID),
-			"error", err,
-		)
-	}
-	h.Metrics.RecordWebhookDelivery(h.deliveryProvider(r.Context(), id), status)
-}
-
 // deliveryProvider best-effort reads the provider for a delivery id so the
 // webhook delivery metric carries useful provenance. On lookup failure we
 // fall back to "generic" — the metric must always be incremented exactly
@@ -935,76 +1201,50 @@ func writeWebhookRateLimit(w http.ResponseWriter, r *http.Request, limiter Webho
 			retryAfter = retry
 		}
 	}
-	seconds := int64((retryAfter + time.Second - 1) / time.Second)
-	if seconds < 1 {
-		seconds = 1
-	}
-	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	setRetryAfterHeader(w, retryAfter)
 	metrics.RecordWebhookRateLimited(gate)
 	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 }
 
-// clientIPForRateLimit returns the IP used as a rate-limit bucket key.
-//
-// Default behaviour: use the host portion of r.RemoteAddr. Forwarded
-// headers (X-Forwarded-For, X-Real-IP) are IGNORED unless the operator
-// has explicitly opted in via MULTICA_TRUSTED_PROXIES — and even then
-// only when r.RemoteAddr is itself inside one of the listed CIDRs.
+func writeWebhookQueueFull(w http.ResponseWriter, retryAfter time.Duration, metrics *obsmetrics.BusinessMetrics) {
+	setRetryAfterHeader(w, retryAfter)
+	metrics.RecordWebhookRateLimited("trigger_queue")
+	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+}
+
+// setRetryAfterHeader rounds up to whole seconds, at least one.
+func setRetryAfterHeader(w http.ResponseWriter, retryAfter time.Duration) {
+	seconds := max(int64((retryAfter+time.Second-1)/time.Second), 1)
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+}
+
+// webhookDispatchSlot checks (or, with reserve, books) the trigger's next
+// dispatch slot. A nil scheduler means no pacing.
+func (h *Handler) webhookDispatchSlot(ctx context.Context, triggerID pgtype.UUID, reserve bool) WebhookDispatchSlot {
+	if h.WebhookDispatchScheduler == nil {
+		return WebhookDispatchSlot{}
+	}
+	key := uuidToString(triggerID)
+	if reserve {
+		return h.WebhookDispatchScheduler.Reserve(ctx, key)
+	}
+	return h.WebhookDispatchScheduler.Check(ctx, key)
+}
+
+// webhookDispatchAt is the available_at for a reserved delay; NULL (now)
+// when the delivery may dispatch immediately.
+func webhookDispatchAt(delay time.Duration) pgtype.Timestamptz {
+	if delay <= 0 {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
+}
+
+// clientIPForRateLimit returns the IP used as a rate-limit bucket key: the
+// caller's exact address. Forwarding headers count only when the connection
+// came from a MULTICA_TRUSTED_PROXIES address, and X-Forwarded-For is read
+// from the right so a client-written leading entry cannot choose the key
+// (see middleware.ResolveClientIP).
 func (h *Handler) clientIPForRateLimit(r *http.Request) string {
-	remoteIP := remoteAddrHost(r.RemoteAddr)
-	if len(h.cfg.TrustedProxies) == 0 {
-		return remoteIP
-	}
-	remoteAddr, ok := parseNetIPAddr(remoteIP)
-	if !ok || !addrInPrefixes(remoteAddr, h.cfg.TrustedProxies) {
-		// Source isn't a trusted proxy — headers can't be believed.
-		return remoteIP
-	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i >= 0 {
-			return strings.TrimSpace(xff[:i])
-		}
-		return strings.TrimSpace(xff)
-	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
-	}
-	return remoteIP
-}
-
-func remoteAddrHost(remote string) string {
-	if remote == "" {
-		return ""
-	}
-	if strings.HasPrefix(remote, "[") {
-		if end := strings.IndexByte(remote, ']'); end > 0 {
-			return remote[1:end]
-		}
-	}
-	if i := strings.LastIndexByte(remote, ':'); i >= 0 && !strings.Contains(remote, "]") {
-		if strings.Count(remote, ":") == 1 {
-			return remote[:i]
-		}
-	}
-	return remote
-}
-
-func parseNetIPAddr(s string) (netip.Addr, bool) {
-	if s == "" {
-		return netip.Addr{}, false
-	}
-	addr, err := netip.ParseAddr(s)
-	if err != nil {
-		return netip.Addr{}, false
-	}
-	return addr.Unmap(), true
-}
-
-func addrInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
-	for _, p := range prefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return middleware.ClientIP(r, h.cfg.TrustedProxies)
 }

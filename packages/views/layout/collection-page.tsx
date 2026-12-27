@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import {
   ChevronDown,
   Filter,
@@ -200,7 +204,7 @@ export function CollectionFilterButton({
       <Filter className="size-4" />
       {count > 0 ? (
         <span className="rounded-sm bg-brand/10 px-1 text-caption font-medium tabular-nums text-brand">
-          {count}
+          <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} />
         </span>
       ) : null}
     </IconButton>
@@ -247,11 +251,18 @@ export function CollectionSearch({
   label,
 }: CollectionSearchProps) {
   const { t } = useT("layout");
+  const reduceMotion = useReducedMotion();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const focusTriggerOnCloseRef = useRef(false);
   const expanded = open || value !== "";
+  const mountedExpandedRef = useRef(expanded);
+  const animateExpand = !reduceMotion && !mountedExpandedRef.current;
+
+  useEffect(() => {
+    mountedExpandedRef.current = false;
+  }, []);
 
   // Only opening focuses the field: a query restored on return must not take
   // focus from the list, whose j/k keys need it on the page.
@@ -306,54 +317,61 @@ export function CollectionSearch({
       )}
     >
       {expanded ? (
-        <InputGroup
-          className="h-7 w-full"
-          onFocus={() => setOpen(true)}
-          onBlur={(event) => {
-            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-            // Switching windows blurs too but keeps the element active; the
-            // field should still be open on return.
-            if (document.activeElement === event.target) return;
-            setOpen(false);
-          }}
+        <motion.div
+          className="w-full min-w-0"
+          initial={animateExpand ? { opacity: 0.4, width: 28 } : false}
+          animate={{ opacity: 1, width: "100%" }}
+          transition={{ duration: animateExpand ? UI_MOTION_DURATION.fast : 0, ease: UI_EASE_OUT }}
         >
-          <InputGroupAddon>
-            <Search aria-hidden="true" className="size-3.5" />
-          </InputGroupAddon>
-          <InputGroupInput
-            ref={inputRef}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || isImeComposing(event)) return;
-              event.preventDefault();
-              close();
-              event.currentTarget.blur();
+          <InputGroup
+            className="h-7 w-full"
+            onFocus={() => setOpen(true)}
+            onBlur={(event) => {
+              if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+              // Switching windows blurs too but keeps the element active; the
+              // field should still be open on return.
+              if (document.activeElement === event.target) return;
+              setOpen(false);
             }}
-            aria-label={label}
-            aria-keyshortcuts="/"
-            placeholder={label}
-            autoComplete="off"
-            spellCheck={false}
-            className="h-full"
-          />
-          {value ? (
-            <InputGroupAddon align="inline-end">
-              <IconButton
-                size="icon-xs"
-                tooltipSide="bottom"
-                label={t(($) => $.collection.clear_search)}
-                className="text-muted-foreground"
-                onClick={() => {
-                  focusTriggerOnCloseRef.current = true;
-                  close();
-                }}
-              >
-                <X />
-              </IconButton>
+          >
+            <InputGroupAddon>
+              <Search aria-hidden="true" className="size-3.5" />
             </InputGroupAddon>
-          ) : null}
-        </InputGroup>
+            <InputGroupInput
+              ref={inputRef}
+              value={value}
+              onChange={(event) => onChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || isImeComposing(event)) return;
+                event.preventDefault();
+                close();
+                event.currentTarget.blur();
+              }}
+              aria-label={label}
+              aria-keyshortcuts="/"
+              placeholder={label}
+              autoComplete="off"
+              spellCheck={false}
+              className="h-full"
+            />
+            {value ? (
+              <InputGroupAddon align="inline-end">
+                <IconButton
+                  size="icon-xs"
+                  tooltipSide="bottom"
+                  label={t(($) => $.collection.clear_search)}
+                  className="text-muted-foreground"
+                  onClick={() => {
+                    focusTriggerOnCloseRef.current = true;
+                    close();
+                  }}
+                >
+                  <X />
+                </IconButton>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+        </motion.div>
       ) : (
         <IconButton
           label={label}
@@ -417,53 +435,126 @@ interface CollectionPageStateProps {
   icon: IconComponent;
   title: ReactNode;
   description?: ReactNode;
+  /** One solid button at most: on an empty page it is the page's one action. */
   actions?: ReactNode;
+  /** Below the actions: a quiet link, or content such as starter templates. */
+  children?: ReactNode;
   tone?: PageStateTone;
+  /**
+   * `compact` is for rows hidden by filters or search inside a list that still
+   * shows its header; `default` is for a page with nothing to show.
+   */
+  size?: "default" | "compact";
   role?: "alert" | "status";
   className?: string;
 }
 
 const stateToneClass: Record<PageStateTone, string> = {
   muted: "text-muted-foreground",
-  destructive: "text-destructive",
-  warning: "text-warning",
+  destructive: "bg-destructive/10 text-destructive",
+  warning: "bg-warning/15 text-warning",
 };
 
-/** Shared centered state for collection empty, error and not-found views. */
+/**
+ * The centered state of a page or list with nothing to show: a first-run
+ * empty collection, rows hidden by filters, a missing object or a load error.
+ * A first run says what the collection is for and offers to create one; the
+ * others always offer a way out (clear, go back, retry).
+ */
 export function CollectionPageState({
   icon: Icon,
   title,
   description,
   actions,
+  children,
   tone = "muted",
+  size = "default",
   role,
   className,
 }: CollectionPageStateProps) {
+  const compact = size === "compact";
   return (
     <Empty
       role={role}
-      className={cn("rounded-none border-0 px-6 py-16", className)}
+      className={cn(
+        "rounded-none border-0 px-6",
+        compact ? "gap-3 py-12" : "py-16",
+        className,
+      )}
     >
-      <EmptyHeader>
+      <EmptyHeader className={compact ? "gap-0.5" : "gap-1"}>
         <EmptyMedia
           variant="icon"
           className={cn(
-            "size-12 rounded-full [&_svg]:size-6",
+            "rounded-full",
+            compact ? "mb-3 size-10 [&_svg]:size-5" : "mb-3 size-12 [&_svg]:size-6",
             stateToneClass[tone],
           )}
         >
           <Icon aria-hidden="true" />
         </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyTitle className={compact ? undefined : "text-title-sm font-semibold"}>
+          {title}
+        </EmptyTitle>
         {description ? (
-          <EmptyDescription className="max-w-md">{description}</EmptyDescription>
+          <EmptyDescription className={cn("max-w-md", compact && "text-label")}>
+            {description}
+          </EmptyDescription>
         ) : null}
       </EmptyHeader>
       {actions ? (
-        <EmptyContent className="mt-1 flex-row justify-center">
+        <EmptyContent className={cn("flex-row flex-wrap justify-center gap-2", !compact && "mt-1")}>
           {actions}
         </EmptyContent>
       ) : null}
+      {children}
     </Empty>
+  );
+}
+
+/**
+ * A list whose filters or search hide every row. It never offers to create:
+ * the rows exist, they are only hidden, so its one action clears what hides
+ * them.
+ */
+export function CollectionNoMatches({
+  title,
+  description,
+  onReset,
+  hasFilters = false,
+  hasSearch = false,
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  /** Clears the filters and search; omit when neither is on. */
+  onReset?: () => void;
+  hasFilters?: boolean;
+  hasSearch?: boolean;
+  children?: ReactNode;
+}) {
+  const { t } = useT("layout");
+  const resetLabel =
+    hasFilters && hasSearch
+      ? t(($) => $.collection.clear_filters_and_search)
+      : hasSearch
+        ? t(($) => $.collection.clear_search)
+        : t(($) => $.collection.clear_filters);
+  return (
+    <CollectionPageState
+      size="compact"
+      icon={Search}
+      title={title}
+      description={description}
+      actions={
+        onReset && (hasFilters || hasSearch) ? (
+          <Button type="button" variant="outline" size="sm" onClick={onReset}>
+            {resetLabel}
+          </Button>
+        ) : null
+      }
+    >
+      {children}
+    </CollectionPageState>
   );
 }

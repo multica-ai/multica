@@ -840,6 +840,7 @@ func TestHermesTerminalEnvPassthrough(t *testing.T) {
 		"MULTICA_AUTOPILOT_RUN_ID", "MULTICA_AUTOPILOT_ID",
 		"MULTICA_QUICK_CREATE_TASK_ID", "MULTICA_QUICK_CREATE_ATTACHMENT_IDS",
 		"MULTICA_QUICK_CREATE_DEFAULT_ASSIGNEE_TYPE", "MULTICA_QUICK_CREATE_DEFAULT_ASSIGNEE_ID",
+		"MULTICA_CA_BUNDLE",
 	}
 	for _, tc := range []struct {
 		name, config string
@@ -1033,6 +1034,22 @@ func TestHermesTerminalConfigFailurePreservesDerivedSettings(t *testing.T) {
 		original, err := os.ReadFile(sourceConfig)
 		if err != nil || string(original) != config {
 			t.Fatalf("shared config changed: %v", err)
+		}
+	}
+}
+
+func TestHermesProfileName(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), ".hermes")
+	for home, want := range map[string]string{
+		root: "",
+		filepath.Join(root, "profiles", "code-reviewer"): "code-reviewer",
+		filepath.Join(root, "profiles", "Not A Profile"): "",
+		filepath.Join(root, "other", "code-reviewer"):    "",
+		"": "",
+	} {
+		if got := HermesProfileName(home); got != want {
+			t.Errorf("HermesProfileName(%q) = %q, want %q", home, got, want)
 		}
 	}
 }

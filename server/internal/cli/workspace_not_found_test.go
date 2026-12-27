@@ -114,7 +114,11 @@ func TestWorkspaceNotFoundScopeAndErrorContract(t *testing.T) {
 			if tc.status == 404 && ExitCodeFor(err) != 4 {
 				t.Errorf("exit code changed")
 			}
-			if got := FormatError(WithUserMessage("command-specific guidance", err), false); got != "command-specific guidance" {
+			wantCustom := "command-specific guidance"
+			if tc.status == 401 || tc.status == 403 {
+				wantCustom += fmt.Sprintf(" (HTTP %d, request_id=%s)", tc.status, he.requestID)
+			}
+			if got := FormatError(WithUserMessage("command-specific guidance", err), false); got != wantCustom {
 				t.Errorf("custom message changed: %s", got)
 			}
 			if got := FormatError(err, true); !strings.Contains(got, err.Error()) {

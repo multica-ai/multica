@@ -1,13 +1,13 @@
 "use client";
 
-import { Archive, ArchiveRestore, Check, CircleDot, ExternalLink } from "@multica/ui/icons";
-import { inboxItemSection } from "@multica/core/inbox/queries";
+import { Archive, ArchiveRestore, BellOff, Check, CheckCircle2, CircleDot, ExternalLink, Trash2 } from "@multica/ui/icons";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import type { RowActionItem } from "../../common/row-actions-menu";
 import { useIntentNavigate } from "../../navigation";
 import { useT } from "../../i18n";
 import type { InboxView } from "./inbox-view";
+import { inboxIssueRef } from "./inbox-display";
 
 /** Row-level actions the menus invoke, all keyed by inbox item id. */
 export interface InboxRowActions {
@@ -18,6 +18,26 @@ export interface InboxRowActions {
    * reversal-of-the-current-view the row's inline button performs.
    */
   onAction: (id: string) => void;
+  onDelete: (id: string) => void;
+  /**
+   * Mark as done & archive, offered in the main list on non-terminal issue rows
+   * when the viewer can edit issues.
+   */
+  onMarkDone?: (id: string) => void;
+  canMarkDone?: (item: InboxItem) => boolean;
+  /**
+   * Unsubscribe & archive, offered in the main list on rows `canUnsubscribe`
+   * accepts (issues that are not the viewer's own).
+   */
+  onUnsubscribeArchive?: (id: string) => void;
+  canUnsubscribe?: (item: InboxItem) => boolean;
+}
+
+export interface InboxRowMenuOptions {
+  /** Kept after leaving the live Inbox, so its live actions are gone. */
+  settled?: boolean;
+  /** Where the row's own modified click leads. Defaults to the issue's page. */
+  issueHref?: string;
 }
 
 /**
@@ -34,6 +54,7 @@ export function useInboxItemActions(
   item: InboxItem,
   view: InboxView,
   actions: InboxRowActions | null,
+  options?: InboxRowMenuOptions,
 ): RowActionItem[][] {
   const { t } = useT("inbox");
   // Null-safe slug (not useWorkspacePaths, which throws): keeps the menus
@@ -43,9 +64,10 @@ export function useInboxItemActions(
   if (!actions) return [];
 
   const issueHref =
-    slug && item.issue_id
-      ? paths.workspace(slug).issueDetail(item.issue_id)
-      : null;
+    options?.issueHref ??
+    (slug && item.issue_id
+      ? paths.workspace(slug).issueDetail(inboxIssueRef(item, item.issue_id))
+      : null);
   const isArchivedView = view === "archived";
 
   const groups: RowActionItem[][] = [];
@@ -64,12 +86,18 @@ export function useInboxItemActions(
     ]);
   }
 
+  // A settled row is kept in place only while its open issue stays selected
+  // after leaving the live Inbox. Preserve issue navigation ("Open in new tab")
+  // while hiding non-applicable live notification actions.
+  if (options?.settled) {
+    return groups;
+  }
+
   // The read toggle is main-view only. Archived rows deliberately render as
   // read (archiving preserves `read` so a restore can bring the real state
   // back) and the unread count excludes archived items — so a toggle here
-  // would report success and change nothing on screen. Activity is never
-  // unread at all, so it has no toggle either.
-  if (!isArchivedView && inboxItemSection(item) === "action") {
+  // would report success and change nothing on screen.
+  if (!isArchivedView) {
     groups.push([
       item.read === true
         ? {
@@ -88,6 +116,16 @@ export function useInboxItemActions(
   }
 
   groups.push([
+    ...(!isArchivedView && actions.onMarkDone && actions.canMarkDone?.(item)
+      ? [
+          {
+            key: "mark-done-archive",
+            label: t(($) => $.context_menu.mark_done_archive),
+            icon: <CheckCircle2 className="h-4 w-4 text-success" />,
+            onSelect: () => actions.onMarkDone?.(item.id),
+          },
+        ]
+      : []),
     {
       key: "archive-toggle",
       label: isArchivedView
@@ -99,6 +137,26 @@ export function useInboxItemActions(
         <Archive className="h-4 w-4" />
       ),
       onSelect: () => actions.onAction(item.id),
+    },
+    ...(!isArchivedView && actions.onUnsubscribeArchive && actions.canUnsubscribe?.(item)
+      ? [
+          {
+            key: "unsubscribe-archive",
+            label: t(($) => $.context_menu.unsubscribe_archive),
+            icon: <BellOff className="h-4 w-4" />,
+            onSelect: () => actions.onUnsubscribeArchive?.(item.id),
+          },
+        ]
+      : []),
+  ]);
+
+  groups.push([
+    {
+      key: "delete",
+      label: t(($) => $.context_menu.delete),
+      icon: <Trash2 className="h-4 w-4" />,
+      danger: true,
+      onSelect: () => actions.onDelete(item.id),
     },
   ]);
 

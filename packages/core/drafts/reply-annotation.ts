@@ -36,6 +36,13 @@ export function hasReplyIntent(content: string, annotations: readonly ReplyAnnot
   return !!content.trim() || annotations.some((a) => !!a.note.trim());
 }
 
+/** Whole-paragraph selections can include surrounding line breaks. Strip
+ * blank lines only for display and publication: the original quote anchors
+ * the draft to its source, and the first line may contain indented code. */
+export function trimQuoteBlankLines(quote: string): string {
+  return quote.replace(/^\s*[\r\n]|[\r\n]\s*$/g, "");
+}
+
 /** Escape visible text, including literal mention:// links in code samples.
  * The server scans raw Markdown for mentions even inside quotes and fences.
  * Entity-encoding punctuation keeps snapshots inert without changing their
@@ -61,13 +68,21 @@ export function composeAnnotatedReply(content: string, annotations: readonly Rep
   const command = body.match(/^\/note(?=\s|$)/i)?.[0];
   const reply = command ? body.slice(command.length).trim() : body;
   const quotes = saved.map((a) =>
-    a.quote.split(/\r?\n/).map((line) => `> ${quoteText(line)}`).join("\n") +
+    trimQuoteBlankLines(a.quote).split(/\r?\n/).map((line) => `> ${quoteText(line)}`).join("\n") +
       `\n\n${a.note.trim()}`,
   );
   // Markdown collapses extra newlines. A blank paragraph keeps one visible
   // empty line between annotations.
   const sections = [quotes.join("\n\n&nbsp;\n\n"), reply].filter(Boolean).join("\n\n---\n\n");
   return command ? `${command}\n\n${sections}` : sections;
+}
+
+/** A selection's instruction is the comment body, including any /note command. */
+export function composeSelectionReply(annotation: ReplyAnnotation, instruction: string): string {
+  const text = instruction.trim();
+  const command = text.match(/^\/note(?=\s|$)/i)?.[0];
+  const note = command ? text.slice(command.length).trim() : text;
+  return note ? composeAnnotatedReply(command ?? "", [{ ...annotation, note }]) : "";
 }
 
 /** Relocate only an unambiguous quote with matching context after source edits. */

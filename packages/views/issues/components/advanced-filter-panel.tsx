@@ -57,6 +57,7 @@ import {
 } from "@multica/core/issues/stores/filter-operators";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isImeComposing } from "@multica/core/utils";
 import { propertyListOptions } from "@multica/core/properties";
 import { memberListOptions } from "@multica/core/workspace/queries";
 import {
@@ -81,8 +82,14 @@ import {
 } from "./filter-field-options";
 
 /** Navigation keys move into the list; everything else stays in the input
- *  instead of feeding the menu's typeahead. */
+ *  instead of feeding the menu's typeahead. While an IME is composing, every
+ *  key stays in the input: Escape would close the menu and arrows would leave
+ *  the candidate list. */
 export function stopMenuSearchKeys(event: React.KeyboardEvent) {
+  if (isImeComposing(event)) {
+    event.stopPropagation();
+    return;
+  }
   if (["Escape", "Tab", "ArrowDown", "ArrowUp"].includes(event.key)) return;
   event.stopPropagation();
 }
@@ -92,7 +99,7 @@ type Catalog = (field: NegatableFilterDimension) => FilterValueOption[];
 const CONNECTOR_CLASS = "flex h-7 w-14 shrink-0 items-center text-caption text-muted-foreground";
 const ROW_SELECT_CLASS = "h-7 rounded-md text-caption";
 const VALUE_TRIGGER_CLASS =
-  "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input px-2 text-left text-caption outline-none hover:bg-accent/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30";
+  "flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input px-2 text-left text-caption outline-none hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30";
 
 interface FieldOption {
   field: AdvancedFilterField;
@@ -302,7 +309,7 @@ function TypedValueInput({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
-        if (event.key === "Enter") commit();
+        if (event.key === "Enter" && !isImeComposing(event)) commit();
       }}
       className="h-7 min-w-0 flex-1 rounded-md px-2 text-caption md:text-caption"
     />

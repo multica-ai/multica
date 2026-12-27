@@ -87,10 +87,11 @@ func IsFixed(key string) bool {
 }
 
 // AcceptsHandoff reports whether entering the status can hand an issue off.
-// Parking, finishing and cancelling an issue never reassign it.
+// Finishing and cancelling an issue never reassign it. Parked statuses are
+// rejected against the workspace catalog in Validate.
 func AcceptsHandoff(key string) bool {
 	switch key {
-	case issuestatus.Backlog, issuestatus.Done, issuestatus.Cancelled:
+	case issuestatus.Done, issuestatus.Cancelled:
 		return false
 	}
 	return true
@@ -139,17 +140,6 @@ func keysOf(steps []Step) []string {
 	return keys
 }
 
-// MiddleKeys returns the workflow's own steps, without the fixed statuses.
-func MiddleKeys(keys []string) []string {
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
-		if !IsFixed(key) {
-			out = append(out, key)
-		}
-	}
-	return out
-}
-
 // BuiltInDefaultKeys is Default before a workspace stores its own.
 func BuiltInDefaultKeys() []string {
 	return ArrangeKeys([]string{issuestatus.Backlog, issuestatus.InProgress, issuestatus.InReview, issuestatus.Blocked})
@@ -169,6 +159,10 @@ type Step struct {
 	Instructions  string  `json:"instructions"`
 	NextStatusKey string  `json:"next_status_key,omitempty"`
 	BackStatusKey string  `json:"back_status_key,omitempty"`
+	// RouteByInstructions leaves where the issue goes next to the handler,
+	// reading the step's instructions: the step names no next or send-back
+	// status, and nothing defaults to the next column (MUL-11131).
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 // Definition is a decoded workflow.
@@ -188,6 +182,12 @@ func (s Step) HandsOff() bool {
 	return false
 }
 
+// RoutesWork reports whether the step's handler runs and so picks where the
+// issue goes next: an agent, or a squad's leader.
+func (s Step) RoutesWork() bool {
+	return s.Handler.Type == HandlerAgent || s.Handler.Type == HandlerSquad
+}
+
 // storedStep is a step as the workflow row stores it; a step without a
 // handoff is just its status key.
 type storedStep struct {
@@ -196,6 +196,8 @@ type storedStep struct {
 	Instructions  string   `json:"instructions,omitempty"`
 	NextStatusKey string   `json:"next_status_key,omitempty"`
 	BackStatusKey string   `json:"back_status_key,omitempty"`
+	// RouteByInstructions is stored only with a handoff that runs an agent.
+	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
 }
 
 // Decode parses a stored workflow row.
@@ -220,11 +222,12 @@ func DecodeSteps(raw []byte) ([]Step, error) {
 	steps := make([]Step, len(stored))
 	for i, s := range stored {
 		steps[i] = Step{
-			StatusKey:     s.StatusKey,
-			Handler:       Handler{Type: HandlerNone},
-			Instructions:  s.Instructions,
-			NextStatusKey: s.NextStatusKey,
-			BackStatusKey: s.BackStatusKey,
+			StatusKey:           s.StatusKey,
+			Handler:             Handler{Type: HandlerNone},
+			Instructions:        s.Instructions,
+			NextStatusKey:       s.NextStatusKey,
+			BackStatusKey:       s.BackStatusKey,
+			RouteByInstructions: s.RouteByInstructions,
 		}
 		if s.Handler != nil && s.Handler.Type != "" {
 			steps[i].Handler = *s.Handler
@@ -251,6 +254,7 @@ func EncodeSteps(steps []Step) ([]byte, error) {
 			h := s.Handler
 			stored[i].Handler = &h
 			stored[i].Instructions = s.Instructions
+			stored[i].RouteByInstructions = s.RouteByInstructions
 		}
 	}
 	return json.Marshal(stored)
@@ -309,8 +313,18 @@ func (d Definition) HandsOffAnywhere() bool {
 }
 
 // NextStatus is where a step's handler moves the issue when done: the step's
-// own choice, or else the next status on the board that is not blocked.
+// own choice, or else the next status on the board that is not blocked. A
+// step that routes by its instructions names none.
 func (d Definition) NextStatus(key string) string {
+	return d.nextStatus(key, nil)
+}
+
+// nextStatus is NextStatus that also passes over closed statuses on the
+// board: custom statuses sit before blocked / done / cancelled, so a custom
+// closed one such as wont_fix would otherwise be where finished work goes
+// (MUL-9913). effective resolves a key to its canonical behavior; nil leaves
+// every key as itself. A step's own choice is kept as configured.
+func (d Definition) nextStatus(key string, effective func(string) string) string {
 	step, ok := d.Step(key)
 	if !ok {
 		return ""
@@ -318,17 +332,27 @@ func (d Definition) NextStatus(key string) string {
 	if step.NextStatusKey != "" {
 		return step.NextStatusKey
 	}
+	if step.RouteByInstructions && step.RoutesWork() {
+		return ""
+	}
 	for i, s := range d.Steps {
 		if s.StatusKey != key {
 			continue
 		}
 		for _, next := range d.Steps[i+1:] {
-			if next.StatusKey != issuestatus.Blocked {
+			if next.StatusKey != issuestatus.Blocked && effectiveOf(effective, next.StatusKey) != issuestatus.Cancelled {
 				return next.StatusKey
 			}
 		}
 	}
 	return ""
+}
+
+func effectiveOf(effective func(string) string, key string) string {
+	if effective == nil {
+		return key
+	}
+	return effective(key)
 }
 
 // handlerlessSpan is the stretch of work an assignee owns from a step that
@@ -353,8 +377,9 @@ type handlerlessSpan struct {
 // issue there. Otherwise it reaches the end of the board, and delivering sets
 // the last status before done other than in_progress, leaving done to a
 // human as without a workflow; only when no such status exists does it set
-// what follows (done).
-func (d Definition) handlerlessSpan(key string) handlerlessSpan {
+// what follows (done). A custom done or closed status ends the walk the way
+// done does; effective resolves it as nextStatus does.
+func (d Definition) handlerlessSpan(key string, effective func(string) string) handlerlessSpan {
 	current, ok := d.Step(key)
 	if !ok || current.HandsOff() {
 		return handlerlessSpan{}
@@ -368,13 +393,13 @@ func (d Definition) handlerlessSpan(key string) handlerlessSpan {
 	var passed []string
 	seen := map[string]bool{key: true}
 	for at := key; ; {
-		next := d.NextStatus(at)
+		next := d.nextStatus(at, effective)
 		if next == "" || seen[next] {
 			break
 		}
 		seen[next] = true
 		step, _ := d.Step(next)
-		if step.HandsOff() || next == issuestatus.Done || next == issuestatus.Cancelled {
+		if behavior := effectiveOf(effective, next); step.HandsOff() || behavior == issuestatus.Done || behavior == issuestatus.Cancelled {
 			span.until = next
 			break
 		}
@@ -410,10 +435,11 @@ func (d Definition) handlerlessSpan(key string) handlerlessSpan {
 
 // CatalogEntry is the slice of an issue_status row validation needs.
 type CatalogEntry struct {
-	Key      string
-	Name     string
-	Category string
-	Archived bool
+	Key        string
+	Name       string
+	Category   string
+	Archived   bool
+	ParksAgent bool
 }
 
 // Normalize trims free text and handoffs and puts the steps in board order.
@@ -438,6 +464,15 @@ func invalid(format string, args ...any) error {
 // catalog. The Default workflow keeps its reserved name. Handler ids are
 // checked by the caller, which owns the workspace lookups.
 func Validate(name, description string, steps []Step, isDefault bool, catalog map[string]CatalogEntry) error {
+	return ValidateUpdate(name, description, steps, nil, isDefault, catalog)
+}
+
+// ValidateUpdate validates a workflow update against the status catalog while
+// keeping pre-existing unchanged handoffs on custom terminal statuses valid so
+// legacy workflows can still be renamed, edited on other steps, or have that
+// legacy handoff cleared. Adding or modifying any handoff on a parked or
+// terminal status is rejected.
+func ValidateUpdate(name, description string, steps, prevSteps []Step, isDefault bool, catalog map[string]CatalogEntry) error {
 	if !isDefault {
 		if name == "" || utf8.RuneCountInString(name) > MaxNameRunes {
 			return invalid("name must be 1-%d characters", MaxNameRunes)
@@ -466,13 +501,25 @@ func Validate(name, description string, steps []Step, isDefault bool, catalog ma
 		}
 		seen[key] = true
 	}
+	prevByKey := make(map[string]Step, len(prevSteps))
+	for _, p := range prevSteps {
+		prevByKey[p.StatusKey] = NormalizeHandoff(p)
+	}
 	def := Definition{Steps: steps}
 	for _, s := range steps {
-		if err := ValidateHandoff(s, def); err != nil {
+		if err := validateHandoffStep(s, def, catalog, prevByKey); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func sameHandoff(a, b Step) bool {
+	return a.Handler == b.Handler &&
+		a.Instructions == b.Instructions &&
+		a.NextStatusKey == b.NextStatusKey &&
+		a.BackStatusKey == b.BackStatusKey &&
+		a.RouteByInstructions == b.RouteByInstructions
 }
 
 // NormalizeHandoff trims a handoff and drops fields its handler type does
@@ -497,30 +544,73 @@ func NormalizeHandoff(s Step) Step {
 	}
 	s.NextStatusKey = strings.TrimSpace(s.NextStatusKey)
 	s.BackStatusKey = strings.TrimSpace(s.BackStatusKey)
+	switch {
+	case !s.RoutesWork():
+		s.RouteByInstructions = false
+	case s.RouteByInstructions:
+		// The instructions say where the work goes; a next or send-back
+		// status beside them would be a second, conflicting answer.
+		s.NextStatusKey = ""
+		s.BackStatusKey = ""
+	}
 	return s
 }
 
-// ValidateHandoff checks one normalized handoff against its workflow.
-// Handler ids are checked by the caller, which owns the workspace lookups.
+// ValidateHandoff checks one normalized handoff against its workflow without
+// catalog context. Callers that hold the workspace status catalog should call
+// ValidateHandoffWithCatalog so parked and custom terminal statuses are
+// enforced consistently across all write endpoints.
 func ValidateHandoff(s Step, def Definition) error {
+	return validateHandoffStep(s, def, nil, nil)
+}
+
+// ValidateHandoffWithCatalog checks one normalized handoff against both its
+// workflow and the workspace status catalog. Clearing an existing handoff
+// (HandlerNone) is always allowed; setting a handoff on a parked or terminal
+// status is rejected.
+func ValidateHandoffWithCatalog(s Step, def Definition, catalog map[string]CatalogEntry) error {
+	return validateHandoffStep(s, def, catalog, nil)
+}
+
+func validateHandoffStep(s Step, def Definition, catalog map[string]CatalogEntry, prevByKey map[string]Step) error {
 	if !def.Has(s.StatusKey) {
 		return invalid("status %q is not part of this workflow", s.StatusKey)
 	}
 	switch s.Handler.Type {
 	case HandlerNone, HandlerProjectLead:
-	case HandlerAgent, HandlerMember:
+	case HandlerAgent, HandlerSquad, HandlerMember:
 		if s.Handler.ID == "" {
 			return invalid("choose a %s to hand off to", s.Handler.Type)
 		}
-	case HandlerSquad, HandlerCreator:
-		// A squad routes work itself, so a handoff to one would compete with
-		// its own assignment. (MUL-7420)
-		return invalid("hand off to an agent, a member or the project lead")
+	case HandlerCreator:
+		return invalid("hand off to an agent, a squad, a member or the project lead")
 	default:
 		return invalid("unknown handler type %q", s.Handler.Type)
 	}
-	if s.HandsOff() && !AcceptsHandoff(s.StatusKey) {
-		return invalid("issues entering %q cannot be handed off", s.StatusKey)
+	if s.HandsOff() {
+		if !AcceptsHandoff(s.StatusKey) {
+			return invalid("issues entering %q cannot be handed off", s.StatusKey)
+		}
+		if catalog != nil {
+			entry, ok := catalog[s.StatusKey]
+			isCustomTerminal := ok && !issuestatus.IsBuiltIn(s.StatusKey) &&
+				(entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed)
+			if isCustomTerminal {
+				// Preserve legacy unchanged custom-terminal handoffs on whole-workflow
+				// updates so admins can still rename workflows or clear them, while
+				// blocking any newly added or modified handoff on a terminal status.
+				prev, existed := prevByKey[s.StatusKey]
+				if !(existed && prev.HandsOff() && sameHandoff(prev, s)) {
+					return invalid("issues entering %q cannot be handed off", s.StatusKey)
+				}
+			} else if ok && (entry.Category == issuestatus.CategoryDone || entry.Category == issuestatus.CategoryClosed) {
+				return invalid("issues entering %q cannot be handed off", s.StatusKey)
+			}
+			parked := (ok && entry.ParksAgent) || (!ok && s.StatusKey == issuestatus.Backlog)
+			if parked {
+				return invalid("parked status %q cannot have a workflow handoff; enable auto-start for it first", s.StatusKey)
+			}
+		}
 	}
 	if utf8.RuneCountInString(s.Instructions) > MaxInstructionsRunes {
 		return invalid("instructions must be at most %d characters", MaxInstructionsRunes)
@@ -528,6 +618,13 @@ func ValidateHandoff(s Step, def Definition) error {
 	for _, ref := range []string{s.NextStatusKey, s.BackStatusKey} {
 		if ref != "" && (ref == s.StatusKey || !def.Has(ref)) {
 			return invalid("%q is not another status of this workflow", ref)
+		}
+	}
+	// A reference to a status the workflow does not list would send the
+	// agent somewhere it cannot go; the editor marks it for the author to fix.
+	for _, ref := range StepRefs(s.Instructions) {
+		if !def.Has(ref) {
+			return invalid("the instructions of %q reference %q, which is not a status of this workflow", s.StatusKey, ref)
 		}
 	}
 	return nil
@@ -732,8 +829,22 @@ type BriefInput struct {
 	ProjectName     string
 	StatusKey       string
 	IssueIdentifier string
+	// BoundStep is the task's effective step when its binding must be respected.
+	// A different StatusKey renders a continuation brief without status moves.
+	// Empty preserves the normal handoff, preview and unbound-run brief.
+	BoundStep string
+	// MovedBy names whoever last changed the status, when known.
+	MovedBy string
 	// StatusName resolves a catalog key to its display name.
 	StatusName func(key string) string
+	// EffectiveStatus resolves a catalog key to its canonical behavior. With
+	// no resolver, the key itself determines the behavior.
+	EffectiveStatus func(key string) string
+	// StatusCategory resolves a catalog key to its lifecycle category, and
+	// StatusDescription to the catalog's description of a custom status. The
+	// status map names both; without a resolver a custom status shows neither.
+	StatusCategory    func(key string) string
+	StatusDescription func(key string) string
 	// HandlerName describes who a step hands off to, e.g. "Sentinel" or
 	// "Lin (project lead)". Empty means the step does not hand off.
 	HandlerName func(step Step) string
@@ -753,44 +864,43 @@ type BriefInput struct {
 	// the zero value — also what the editor and timeline show — leaves these
 	// lines out rather than forbid what nothing asks for (MUL-8145).
 	LegacyRuntimeRules bool
+	// StepCommands renders the per-step command list — Step done, Needs
+	// changes — for a daemon whose runtime brief still points at those
+	// commands (one without protocol.DaemonCapabilityWorkflowStatusMapV1).
+	// The zero value renders the status map, whose rules the runtime brief
+	// states (MUL-9913). LegacyRuntimeRules implies the command list.
+	StepCommands bool
 }
 
 // Brief renders what an agent reads about the issue's project workflow: the
 // workflow's statuses, who each step hands off to, and — for the assignee —
-// the current step's instructions and the commands for the next move. The
-// runtime brief points at this block instead of stating built-in status rules;
-// for an older daemon that still states them, LegacyRuntimeRules adds the
-// lines that override them.
+// the current step's instructions. A current daemon gets the status map
+// (statusMapBrief) and states the rules for choosing from it; StepCommands
+// renders the per-step commands an older daemon's runtime brief points at
+// instead, and LegacyRuntimeRules adds the lines that override the built-in
+// rules a still older one states.
 //
 // It is the one rendering of a workflow for agents: the claim carries it into
 // every run's prompt, and the editor and timeline show the same text. Names
 // and instructions are user-authored, so control characters are dropped and
 // names are kept to one line.
 func Brief(in BriefInput) string {
+	if !in.StepCommands && !in.LegacyRuntimeRules {
+		return statusMapBrief(in)
+	}
 	step, _ := in.Workflow.Step(in.StatusKey)
-	name := func(key string) string {
-		if in.StatusName == nil {
-			return key
-		}
-		if n := briefLine(in.StatusName(key)); n != "" {
-			return n
-		}
-		return key
-	}
+	stepMoved := in.BoundStep != "" && in.BoundStep != in.StatusKey
+	terminal := in.atTerminal()
+	// Nothing on the board follows a terminal status, so its only moves are
+	// the ones its author configured (MUL-9746).
+	terminalMoves := terminal && (step.NextStatusKey != "" || step.BackStatusKey != "")
+	name := in.statusName
 	var b strings.Builder
-	title := briefLine(in.Workflow.Name)
-	if project := briefLine(in.ProjectName); project != "" {
-		title = fmt.Sprintf("%s (%s)", title, project)
-	}
-	fmt.Fprintf(&b, "This project's workflow — %s\n", title)
+	writeBriefTitle(&b, in)
 	// Each move names who the target step hands off to, so the list needs no
 	// preamble about handoffs.
 	handsOffTo := func(key string) string {
-		target, ok := in.Workflow.Step(key)
-		if !ok || in.HandlerName == nil {
-			return ""
-		}
-		if who := briefLine(in.HandlerName(target)); who != "" {
+		if who := in.handlerOf(key); who != "" {
 			return " — hands off to " + who
 		}
 		return ""
@@ -798,23 +908,20 @@ func Brief(in BriefInput) string {
 	// An older daemon still states the built-in rules itself, so its brief
 	// keeps the per-step wording rather than add a second in_progress rule.
 	var span handlerlessSpan
-	if !in.Observer && !in.LegacyRuntimeRules {
-		span = in.Workflow.handlerlessSpan(in.StatusKey)
+	if !stepMoved && !in.Observer && !in.LegacyRuntimeRules && !terminal {
+		span = in.Workflow.handlerlessSpan(in.StatusKey, in.EffectiveStatus)
 	}
-	if in.LegacyRuntimeRules {
+	if in.LegacyRuntimeRules && !stepMoved {
 		b.WriteString("This workflow replaces the status rules in your runtime instructions: use only the status keys below")
 		if !in.Workflow.Has(issuestatus.InReview) {
 			fmt.Fprintf(&b, ", never `%s`", issuestatus.InReview)
 		}
 		b.WriteString(".\n")
 	}
-	if in.Observer {
-		assignee := "is unassigned"
-		if who := briefLine(in.AssigneeName); who != "" {
-			assignee = "is assigned to " + who
-		}
-		fmt.Fprintf(&b, "%s is at the %q step and %s. You are not its assignee: leave the status to them unless you are explicitly asked to change it.\n",
-			in.IssueIdentifier, name(in.StatusKey), assignee)
+	if stepMoved {
+		writeStepMovedIntro(&b, in)
+	} else if in.Observer {
+		writeObserverIntro(&b, in)
 	} else if span.ok {
 		// A step without a handler is a progress marker, not a stage: naming
 		// it "the step you handle" made agents split one task across columns
@@ -826,15 +933,12 @@ func Brief(in BriefInput) string {
 			b.WriteString("to finish.\n")
 		}
 	} else {
-		fmt.Fprintf(&b, "You are handling the %q step of %s.\n", name(in.StatusKey), in.IssueIdentifier)
-		if instructions := briefText(step.Instructions); instructions != "" {
-			b.WriteString("\nStep instructions:\n")
-			for _, line := range strings.Split(instructions, "\n") {
-				b.WriteString("> ")
-				b.WriteString(line)
-				b.WriteString("\n")
-			}
+		if terminal && !terminalMoves {
+			writeTerminalIntro(&b, in)
+		} else {
+			fmt.Fprintf(&b, "You are handling the %q step of %s.\n", name(in.StatusKey), in.IssueIdentifier)
 		}
+		writeStepInstructions(&b, in, step)
 	}
 	b.WriteString("\nStatuses in this workflow:\n")
 	for _, s := range in.Workflow.Steps {
@@ -853,8 +957,14 @@ func Brief(in BriefInput) string {
 		}
 		b.WriteString("\n")
 	}
+	if stepMoved {
+		return b.String()
+	}
 	if in.Observer {
 		b.WriteString("\nMoving the issue into a step that hands off reassigns it to that step's handler and starts their run.\n")
+		return b.String()
+	}
+	if terminal && !terminalMoves {
 		return b.String()
 	}
 	b.WriteString("\nYour moves:\n")
@@ -869,15 +979,22 @@ func Brief(in BriefInput) string {
 			fmt.Fprintf(&b, "Step done      → leave the issue at `%s`; `done` is set by a human\n", in.StatusKey)
 		}
 	default:
-		if next := in.Workflow.NextStatus(in.StatusKey); next != "" {
+		next := step.NextStatusKey
+		if !terminal {
+			next = in.Workflow.nextStatus(in.StatusKey, in.EffectiveStatus)
+		}
+		switch {
+		case next != "":
 			fmt.Fprintf(&b, "Step done      → multica issue status %s %s%s\n", in.IssueIdentifier, next, handsOffTo(next))
+		case !terminal && step.RouteByInstructions && step.RoutesWork():
+			fmt.Fprintf(&b, "Step done      → multica issue status %s <status>. %s\n", in.IssueIdentifier, routeByInstructionsRule)
 		}
 	}
 	if step.BackStatusKey != "" {
 		fmt.Fprintf(&b, "Needs changes  → multica issue status %s %s%s\n", in.IssueIdentifier, step.BackStatusKey, handsOffTo(step.BackStatusKey))
 	}
 	switch {
-	case in.Workflow.Has(issuestatus.Blocked):
+	case in.Workflow.Has(issuestatus.Blocked) && !terminal:
 		fmt.Fprintf(&b, "Can't proceed  → multica issue status %s blocked, then comment why\n", in.IssueIdentifier)
 	case step.BackStatusKey != "":
 		b.WriteString("Can't proceed  → comment why, then run Needs changes\n")
@@ -895,6 +1012,82 @@ func Brief(in BriefInput) string {
 	}
 	b.WriteString("When the issue enters a step you handle, you get a run automatically — do not add a wakeup for that. Wakeups for anything else (a time, a PR, another issue, a step someone else handles) are fine.\n")
 	return b.String()
+}
+
+func writeBriefTitle(b *strings.Builder, in BriefInput) {
+	title := briefLine(in.Workflow.Name)
+	if project := briefLine(in.ProjectName); project != "" {
+		title = fmt.Sprintf("%s (%s)", title, project)
+	}
+	fmt.Fprintf(b, "This project's workflow — %s\n", title)
+}
+
+func writeStepMovedIntro(b *strings.Builder, in BriefInput) {
+	mover := briefLine(in.MovedBy)
+	if mover == "" {
+		mover = "someone else"
+	}
+	fmt.Fprintf(b, "This run remains bound to %s, but %s is now at %s (last moved by %s).\n",
+		statusLabel(in.statusName(in.BoundStep), in.BoundStep), in.IssueIdentifier, statusLabel(in.statusName(in.StatusKey), in.StatusKey), mover)
+	b.WriteString("Do not change the issue's status in this run, including when starting or finishing work; this overrides the status rules in your runtime instructions. Do not retry a refused status change. Leave a comment if something needs attention. A member can review the current state and explicitly rerun the work.\n")
+}
+
+func writeObserverIntro(b *strings.Builder, in BriefInput) {
+	assignee := "is unassigned"
+	if who := briefLine(in.AssigneeName); who != "" {
+		assignee = "is assigned to " + who
+	}
+	fmt.Fprintf(b, "%s is at the %q step and %s. You are not its assignee: leave the status to them unless you are explicitly asked to change it.\n",
+		in.IssueIdentifier, in.statusName(in.StatusKey), assignee)
+}
+
+func writeTerminalIntro(b *strings.Builder, in BriefInput) {
+	fmt.Fprintf(b, "%s has reached the terminal status %s. Leave the issue at this status unless a member explicitly asks you to reopen it.\n",
+		in.IssueIdentifier, statusLabel(in.statusName(in.StatusKey), in.StatusKey))
+}
+
+func writeStepInstructions(b *strings.Builder, in BriefInput, step Step) {
+	instructions := briefText(in.resolveStepRefs(step.Instructions))
+	if instructions == "" {
+		return
+	}
+	b.WriteString("\nStep instructions:\n")
+	for _, line := range strings.Split(instructions, "\n") {
+		b.WriteString("> ")
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+}
+
+// statusName is a status's display name, or its key when it has none —
+// built-in statuses have no stored name, and their key reads on its own.
+func (in BriefInput) statusName(key string) string {
+	if in.StatusName == nil {
+		return key
+	}
+	if n := briefLine(in.StatusName(key)); n != "" {
+		return n
+	}
+	return key
+}
+
+// handlerOf names who entering key hands off to, or "" when it hands off to
+// no one.
+func (in BriefInput) handlerOf(key string) string {
+	target, ok := in.Workflow.Step(key)
+	if !ok || in.HandlerName == nil {
+		return ""
+	}
+	return briefLine(in.HandlerName(target))
+}
+
+func (in BriefInput) effective(key string) string {
+	return effectiveOf(in.EffectiveStatus, key)
+}
+
+func (in BriefInput) atTerminal() bool {
+	behavior := in.effective(in.StatusKey)
+	return behavior == issuestatus.Done || behavior == issuestatus.Cancelled
 }
 
 // briefLine keeps a user-authored name on one line of a brief: line breaks

@@ -39,6 +39,8 @@ multica skill import --file ./review-helper.skill
 
 If a skill with the same name already exists in the workspace, the import can stop, overwrite the existing content, save under a new name, or skip. Overwriting through import is limited to the skill's creator; a workspace `admin` who can edit the skill in the app still cannot overwrite it via import. To pull a newer version of a skill that is already in the workspace, use [Updating an imported skill](#updating-an-imported-skill) instead.
 
+For URL imports, `HTTPS://` and `https://` are equivalent. Repository, branch and file-path capitalization is preserved.
+
 ## Updating an imported skill
 
 A skill imported from GitHub, ClawHub, or Skills.sh keeps a reference to its source. To pull the latest version, use **Update** on the skill page (or "Update from source" in the list's row menu), or the CLI:
@@ -77,9 +79,13 @@ scripts/check.sh
 
 `SKILL.md` is a reserved path; a supporting file cannot use that name. Supporting files are delivered to the agent together with the main file.
 
+When creating or editing a skill, each file, including `SKILL.md`, must be at most 1 MiB of UTF-8 text. A skill can contain up to 512 supporting files totaling at most 8 MiB; `SKILL.md` is limited separately and does not count toward that total. An over-limit save is rejected and keeps the existing version. Split large files or reduce their size before saving.
+
 ## Attaching to an agent
 
-After creating or importing a skill, you still need to add it to specific agents: choose **Add to agent** on the skill page, or open the agent's **Skills** tab and click **Add skill**. The agent decides when to load a skill from its description.
+After creating or importing a skill, add it to specific agents so they can load it automatically: choose **Add to agent** on the skill page, or open the agent's **Skills** tab and click **Add skill**. The agent decides when to load an attached skill from its description. You can also type `$` in a chat message or issue comment to pick any workspace skill you can view and mount it for that single run without attaching it permanently (subject to both your and the run's access permissions).
+
+Select the skill from the `$` menu so the message includes its link. Typing the name as plain text won’t attach it. In issue descriptions, docs, and autopilot runbooks, skill links are references only.
 
 <SkillDemo />
 
@@ -96,13 +102,42 @@ Workspace skills are stored in Multica — a fit for skills the team maintains t
 
 Some AI coding tools also read project-level skills directly from the code repository, such as `.claude/skills/` or `.agents/skills/`. Those files stay managed by the repository; Multica does not automatically register them as workspace skills. Support depends on the tool in use — see [AI coding tools comparison](/providers).
 
-Runtime-local skills already installed on a connected computer (Claude Code and Codex) show up in the agent's **Skills** tab and can be disabled per agent. Disabling likewise requires permission to modify the agent.
+The agent’s **Skills** tab can show runtime-local skills installed on a connected computer. In Multica, per-agent disabling is available for Claude Code and Codex and requires permission to modify the agent.
 
 For Oh-My-Pi, the inherited list and runtime copies follow the runtime command's selected profile and effective skill filters. Discovery runs in an empty directory and covers user-level configuration; project settings and explicitly assigned Multica skills are separate. If OMP cannot return its skill roster, refresh reports an error.
 
+### Check skill delivery and tool calls [#skill-execution]
+
+In the issue’s execution log, open the run and select **Context receipt**. For each workspace skill, **Written to disk** means Multica wrote the complete package to the path shown. The receipt is recorded before launch, so it cannot confirm whether the runtime read or used the skill. **Not delivered** indicates a delivery failure.
+
+Tool rows show the calls the runtime reported. If OpenCode runs a skill script directly, the log may show only the shell command. Check the tool output to see what ran.
+
+## Who can see a skill [#access]
+
+A skill's **Access** is either **Everyone** in the workspace, the default, or **Specific members**. Change it in the **Access** section of the skill page, or from the CLI:
+
+```bash
+multica skill update <skill-id> --visibility members --visible-to <user-id>
+```
+
+- The skill's creator and workspace `owner`s and `admin`s always see it. Other members see a skill limited to specific members only when they are on its list; for everyone else it does not appear in the skills list or skill pickers, and a link to it shows that they don't have access.
+- Agents keep using every skill added to them. On an agent's page, members who can't see one of its skills see only its name, marked with a lock. They can't add such a skill to an agent or open it, but on an agent they manage they can turn it off or remove it. Duplicating an agent leaves out the skills you can't see.
+- An agent run can read a limited skill through the CLI when the skill is added to that agent, or when both the person who triggered the run and the agent's owner can see it.
+- A member who leaves the workspace is removed from every skill's list.
+
+The creator and workspace `owner`s and `admin`s can change Access.
+
+<Callout type="info">
+**Multica Cloud**: limiting a skill to **Specific members** requires the Business or Scale plan. Without either, existing lists keep working and you can remove members or switch the skill back to **Everyone**, but you can't add members. See [Plans and billing](/billing#business-features).
+</Callout>
+
+<Callout type="info">
+Access decides who can find and open a skill, not what an agent says about it. Anyone who can run an agent that uses the skill can ask the agent about its content, and run logs can show it. For a skill that must stay private, also limit who can run those agents and turn on **Restrict tool details** (see [Permissions and Access](/agents#permissions-and-access)).
+</Callout>
+
 ## Edit permissions
 
-Any workspace member can create or import a skill. The creator and workspace `owner`s and `admin`s can modify or delete it; other members can view and use it, but cannot overwrite its content.
+Any workspace member can create or import a skill. The creator and workspace `owner`s and `admin`s can modify or delete it; other members who can see it can use it, but cannot overwrite its content.
 
 Deletion is permanent and removes the skill from all agents at the same time.
 

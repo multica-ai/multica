@@ -50,11 +50,6 @@ func shouldEnqueueSquadLeaderOnCommentForTest(ctx context.Context, issue db.Issu
 	return triggersContainIssueAssigneeSquadLeader(triggers)
 }
 
-func shouldEnqueueSquadLeaderOnReplyForTest(ctx context.Context, issue db.Issue, content string, parent *db.Comment, authorType, authorID string) bool {
-	triggers, _ := testHandler.computeCommentAgentTriggers(ctx, issue, content, parent, authorType, authorID, commentTriggerComputeOptions{})
-	return triggersContainIssueAssigneeSquadLeader(triggers)
-}
-
 func triggersContainIssueAssigneeSquadLeader(triggers []commentAgentTrigger) bool {
 	for _, trigger := range triggers {
 		if trigger.Source == commentTriggerSourceIssueAssignee && trigger.Squad != nil {
@@ -99,7 +94,7 @@ func newSquadCommentTriggerFixture(t *testing.T) squadCommentTriggerFixture {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	var issueID string
@@ -111,7 +106,7 @@ func newSquadCommentTriggerFixture(t *testing.T) squadCommentTriggerFixture {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	issue, err := testHandler.Queries.GetIssue(ctx, util.MustParseUUID(issueID))
@@ -237,11 +232,11 @@ func TestShouldEnqueueSquadLeaderOnComment_AgentAuthoredWorkerCommentsWakeLeader
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	clearTasks := func() {
-		if _, err := testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID); err != nil {
+		if _, err := testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID); err != nil {
 			t.Fatalf("clear tasks: %v", err)
 		}
 	}
@@ -306,6 +301,31 @@ func TestShouldEnqueueSquadLeaderOnComment_AgentAuthoredWorkerCommentsWakeLeader
 			t.Fatalf("explicit mention: expected no assigned-leader fallback, got wake")
 		}
 	})
+
+	// Case 5: a worker result that @mentions a human or @all only notifies
+	// people — it must still close the loop back to the leader, while the
+	// leader's own self-trigger guard keeps holding for the same content.
+	memberMention := "[@Bob](mention://member/" + testUserID + ")"
+	for _, tc := range []struct{ name, content string }{
+		{"member mention", memberMention + " please review the PR"},
+		{"mention all", "[@all](mention://all/all) PR is up"},
+		{"member mention and all", memberMention + " [@all](mention://all/all) PR is up"},
+	} {
+		content := tc.content
+		t.Run("worker comment with "+tc.name+" wakes leader", func(t *testing.T) {
+			clearTasks()
+			if got := shouldEnqueueSquadLeaderOnCommentForTest(ctx, fx.Issue, content, "agent", fx.OtherID); !got {
+				t.Fatalf("worker comment %q: expected leader to wake, got skip", content)
+			}
+		})
+		t.Run("leader comment with "+tc.name+" does not self-trigger", func(t *testing.T) {
+			clearTasks()
+			insertLeaderTask(true, "completed")
+			if got := shouldEnqueueSquadLeaderOnCommentForTest(ctx, fx.Issue, content, "agent", fx.LeaderID); got {
+				t.Fatalf("leader self-trigger %q: expected skip, got wake", content)
+			}
+		})
+	}
 }
 
 // TestCreateComment_SquadPlainReplyToMemberParentKeepsRootMentionOwner drives the
@@ -324,7 +344,7 @@ func TestCreateComment_SquadPlainReplyToMemberParentKeepsRootMentionOwner(t *tes
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -409,7 +429,7 @@ func TestCreateComment_DualRoleAgentWorkerCommentWakesLeader(t *testing.T) {
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -461,10 +481,9 @@ func TestCreateComment_DualRoleAgentWorkerCommentWakesLeader(t *testing.T) {
 // TestCreateComment_SquadLeaderMentionTaskDoesNotSelfTriggerAssignedFallback
 // pins MUL-4024's direct-mention gap:
 //
-//   - A member explicitly @mentions the issue's assigned squad leader by agent
-//     id, which queues a generic mention task for L (is_leader_task=false,
-//     squad_id=NULL).
-//   - L posts a plain reply while running that mention task.
+//   - The issue's assigned squad leader L runs a generic task on it
+//     (is_leader_task=false, squad_id=NULL).
+//   - L posts a plain reply while running that generic task.
 //   - The assigned-squad fallback must not treat that generic mention task as a
 //     same-squad worker result and queue L again as the leader.
 func TestCreateComment_SquadLeaderMentionTaskDoesNotSelfTriggerAssignedFallback(t *testing.T) {
@@ -476,7 +495,7 @@ func TestCreateComment_SquadLeaderMentionTaskDoesNotSelfTriggerAssignedFallback(
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -519,22 +538,24 @@ func TestCreateComment_SquadLeaderMentionTaskDoesNotSelfTriggerAssignedFallback(
 		return n
 	}
 
+	// A member @mention of L on its own squad's issue now queues a leader task
+	// (#8875), so the generic task L runs here is seeded directly. The member
+	// comment only mentions a member, which routes to no agent.
 	trigger := postMemberComment(map[string]any{
-		"content": "[@Leader](mention://agent/" + fx.LeaderID + ") can you check this?",
+		"content": "[@Member](mention://member/" + testUserID + ") can you check this?",
 	})
 
+	var leaderRuntimeID string
+	if err := testPool.QueryRow(ctx, `SELECT runtime_id FROM agent WHERE id = $1`, fx.LeaderID).Scan(&leaderRuntimeID); err != nil {
+		t.Fatalf("load leader runtime: %v", err)
+	}
 	var mentionTaskID string
 	if err := testPool.QueryRow(ctx, `
-		SELECT id FROM agent_task_queue
-		WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'
-		  AND is_leader_task = FALSE AND squad_id IS NULL
-		ORDER BY created_at DESC
-		LIMIT 1
-	`, issueID, fx.LeaderID).Scan(&mentionTaskID); err != nil {
-		t.Fatalf("load leader mention task: %v", err)
-	}
-	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET status = 'running' WHERE id = $1`, mentionTaskID); err != nil {
-		t.Fatalf("mark mention task running: %v", err)
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, is_leader_task)
+		VALUES ($1, $2, $3, 'running', FALSE)
+		RETURNING id
+	`, fx.LeaderID, leaderRuntimeID, issueID).Scan(&mentionTaskID); err != nil {
+		t.Fatalf("seed generic task: %v", err)
 	}
 
 	postAgentComment(mentionTaskID, map[string]any{
@@ -561,7 +582,7 @@ func TestCreateComment_SquadLeaderThreadParentTaskDoesNotSelfTriggerAssignedFall
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -763,7 +784,7 @@ func TestCreateRetryTask_InheritsIsLeaderTask(t *testing.T) {
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	var runtimeID string
@@ -789,7 +810,7 @@ func TestCreateRetryTask_InheritsIsLeaderTask(t *testing.T) {
 				t.Fatalf("seed parent task: %v", err)
 			}
 			t.Cleanup(func() {
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1 OR parent_task_id = $1`, parentID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`id = $1 OR parent_task_id = $1`), parentID)
 			})
 
 			child, err := testHandler.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: util.MustParseUUID(parentID)})
@@ -828,7 +849,7 @@ func TestCreateComment_SquadMentionPrivateLeaderBlocksPlainMember(t *testing.T) 
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Create an issue.
@@ -841,9 +862,9 @@ func TestCreateComment_SquadMentionPrivateLeaderBlocksPlainMember(t *testing.T) 
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	// Plain member posts a comment mentioning the squad.
@@ -896,7 +917,7 @@ func TestCreateComment_SquadMentionTriggersLeader(t *testing.T) {
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID)
 	})
 
 	// Create an issue NOT assigned to the squad (assigned to nobody).
@@ -909,9 +930,9 @@ func TestCreateComment_SquadMentionTriggersLeader(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	countQueued := func(agentID string) int {

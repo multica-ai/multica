@@ -162,12 +162,16 @@ export interface IssueSourceContext {
 /**
  * An issue with an agent result the viewer has not seen yet
  * (`GET /api/issues/unread`). `outcome` is `completed` | `failed` for a run, or
- * `manual` when the viewer marked it unread; `agent_id` is null for manual.
+ * `manual` when the viewer marked it unread; `agent_id` and `task_id` are null
+ * for manual. `comment_id` is the last comment that run left on the issue, null
+ * when it left none.
  */
 export interface IssueUnread {
   issue_id: string;
   outcome: string;
   agent_id: string | null;
+  task_id: string | null;
+  comment_id: string | null;
   created_at: string;
 }
 
@@ -179,12 +183,45 @@ export interface IssueDuplicateOf {
   status: IssueStatus;
 }
 
+export interface IssueBlocker extends IssueDuplicateOf {
+ via: "manual" | "stage" | string;
+ closed: boolean;
+}
+
+export type AutopilotTriggerSource = "schedule" | "manual" | "webhook" | "api" | (string & {});
+
+/** Lightweight detail-only origin metadata for issues created by an autopilot. */
+export interface IssueAutopilotOrigin {
+  autopilot_id?: string;
+  autopilot_title?: string;
+  trigger_source?: AutopilotTriggerSource;
+  triggered_at?: string;
+  webhook_event?: string;
+}
+
+export interface IssueRunOutcome {
+  target_type: "agent" | "squad" | (string & {});
+  target_id: string;
+  status: "queued" | "coalesced" | "deferred" | "blocked" | (string & {});
+  reason_code: string;
+}
+
 export interface Issue {
+ blocked_by?: IssueBlocker[];
+ blocked_count?: number;
+ /** The issues waiting on this one. Only the detail read carries it. */
+ blocking?: IssueBlocker[];
+ /** Caller-only run dispatch outcome on create/update responses. */
+ run_outcome?: IssueRunOutcome;
   id: string;
   workspace_id: string;
   number: number;
   identifier: string;
   title: string;
+  /**
+   * Null on every row of `GET /api/issues`, which does not send it, as well as
+   * on an issue that has none. The detail read and table rows carry it.
+   */
   description: string | null;
   status: IssueStatus;
   /**
@@ -207,6 +244,7 @@ export interface Issue {
   assignee_id: string | null;
   creator_type: IssueAssigneeType;
   creator_id: string;
+  requester_id?: string | null;
   parent_issue_id: string | null;
   /**
    * The original this issue duplicates (MUL-7349): present only while the
@@ -235,6 +273,8 @@ export interface Issue {
   updated_at: string;
   /** Monotonic server revision; absent when connected to an older backend. */
   revision?: number;
+  /** Moves only when the description changes; absent on older backends. */
+  description_revision?: number;
   /**
    * Null until the server's historical activity backfill reaches this row.
    * This RFC3339 timestamp may include sub-second precision while legacy
@@ -243,4 +283,37 @@ export interface Issue {
   last_activity_at?: string | null;
   /** Present only on issue detail responses for issues created from a comment. */
   source_context?: IssueSourceContext;
+  /** Present only on issue detail responses for issues created by an autopilot. */
+  autopilot_origin?: IssueAutopilotOrigin;
+  /**
+   * Detail reads only: the size of the sub-issue list when the issue was read,
+   * for reserving its space. Not kept current, so never decide from it.
+   */
+  sub_issue_layout?: { total: number; groups: number };
+}
+
+export interface IssueTreeNode {
+  id: string;
+  workspace_id: string;
+  number: number;
+  identifier: string;
+  title: string;
+  status: IssueStatus;
+  status_category?: IssueStatusCategory;
+  status_name?: string;
+  priority: IssuePriority;
+  assignee_type: IssueAssigneeType | null;
+  assignee_id: string | null;
+  parent_issue_id: string | null;
+  project_id: string | null;
+  stage: number | null;
+}
+
+export interface IssueTreeResponse {
+  root_id: string;
+  current_id: string;
+  nodes: IssueTreeNode[];
+  truncated: boolean;
+  truncated_reason?: string;
+  max_depth?: number;
 }

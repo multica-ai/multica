@@ -694,27 +694,62 @@ func TestSupervisorDoesNotRestartOnUnchangedRow(t *testing.T) {
 	}
 }
 
-func TestSupervisorBacksOffOnBuildError(t *testing.T) {
+// A build failure is permanent for the row's current config (an
+// undecryptable credential fails identically on every attempt), so the
+// supervisor must not loop on it: it builds once, gives the lease back, and
+// waits for the row to change. Re-installing (new config, new fingerprint)
+// builds again.
+func TestSupervisorParksOnBuildErrorUntilReinstall(t *testing.T) {
 	q := newFakeStore()
 	instID := uuidFromString(t, "77777777-7777-7777-7777-777777777777")
-	q.installations = []Installation{activeInst(instID, "fp1")}
+	broken := activeInst(instID, "fp-broken")
+	broken.Config = []byte(`{"sealed":"unreadable"}`)
+	q.installations = []Installation{broken}
 
 	fc := &fakeChannel{typ: channel.TypeFeishu}
 	var builds int32
-	reg := fakeRegistry(fc, &builds, errors.New("boom"))
+	reg := channel.NewRegistry()
+	reg.Register(channel.TypeFeishu, func(cfg channel.Config) (channel.Channel, error) {
+		atomic.AddInt32(&builds, 1)
+		if bytes.Contains(cfg.Raw, []byte("unreadable")) {
+			return nil, errors.New("decrypt app token: cipher: message authentication failed")
+		}
+		return fc, nil
+	})
 
 	sup := NewSupervisor(q, q, reg, nil, fastConfig())
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	defer func() {
+		cancel()
+		sup.Wait()
+	}()
 	go sup.Run(ctx)
 
-	// It keeps retrying (building) under backoff, and releases the lease
-	// between attempts so it never wedges holding the lease.
-	if !waitFor(400*time.Millisecond, func() bool { return atomic.LoadInt32(&builds) >= 2 }) {
-		t.Fatalf("expected repeated build attempts under backoff; builds=%d", atomic.LoadInt32(&builds))
+	if !waitFor(300*time.Millisecond, func() bool { return atomic.LoadInt32(&builds) == 1 }) {
+		t.Fatalf("channel build never attempted")
+	}
+	// The lease is released so another replica can take the row over.
+	if !waitFor(300*time.Millisecond, func() bool {
+		_, held := q.leaseHolder(instID)
+		return !held
+	}) {
+		t.Fatalf("lease still held after a failed build")
+	}
+	// Many sweeps and backoff windows later, the same row is not rebuilt.
+	time.Sleep(200 * time.Millisecond)
+	if got := atomic.LoadInt32(&builds); got != 1 {
+		t.Fatalf("expected one build attempt for an unchanged broken row, got %d", got)
 	}
 	if fc.Connects() != 0 {
 		t.Fatalf("channel should never connect when build fails; connects=%d", fc.Connects())
+	}
+
+	// Re-install: the config (and so the fingerprint) changes.
+	q.mu.Lock()
+	q.installations[0] = activeInst(instID, "fp-reinstalled")
+	q.mu.Unlock()
+	if !waitFor(500*time.Millisecond, func() bool { return fc.Connects() >= 1 }) {
+		t.Fatalf("re-installed row never connected; builds=%d", atomic.LoadInt32(&builds))
 	}
 }
 

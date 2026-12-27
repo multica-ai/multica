@@ -34,6 +34,8 @@ import { AgentAccessDemo } from "@/components/demos/agent-access-demo";
 
 一个运行时可以承载多个智能体；一个智能体也可以先后完成多次运行。运行时离线时，智能体的身份和历史仍在，但新的运行需要等待运行时恢复。
 
+同一任务上的后续运行会尝试接着智能体之前的会话继续。如果想抛开旧会话重试某次运行，或想了解新会话能读到哪些文件，见[用全新会话重跑](/tasks#fresh-rerun)。
+
 ## 参与工作的方式
 
 - **负责任务**：把智能体设为负责人，运行入队后开始处理。
@@ -52,10 +54,12 @@ import { AgentAccessDemo } from "@/components/demos/agent-access-demo";
 | Access | 谁可以运行 |
 |---|---|
 | **仅自己**（Only me） | 只有智能体 owner。 |
-| **整个工作区**（Entire workspace） | 工作区中的所有成员。 |
+| **整个工作区**（Entire workspace） | 角色为 `owner`、`admin` 或 `member` 的成员。 |
 | **指定成员**（Specific people） | 智能体 owner 和指定的成员。 |
 
-新建智能体默认使用 **仅自己**。下面的演示从"仅自己"开始，依次切到另外两档，同时列出每位成员在负责人选择器和 @提及菜单里看到的结果。
+新建智能体默认使用 **仅自己**。在 Multica Cloud 上，**指定成员**需要 Business 或 Scale 套餐；没有这两个套餐时，已有名单照常生效，也可以从中移除成员，但不能选择**指定成员**或往名单里加人。见[套餐与计费](/billing#business-features)。
+
+下面的演示从"仅自己"开始，依次切到另外两档，同时列出每位成员在负责人选择器和 @提及菜单里看到的结果。
 
 <AgentAccessDemo />
 
@@ -70,6 +74,9 @@ import { AgentAccessDemo } from "@/components/demos/agent-access-demo";
 | 在智能体列表和选择器中看到它 | 智能体 owner、工作区 `owner` 和 `admin`，以及 Access 授权的成员 |
 | 修改配置 | 智能体 owner、工作区 `owner` 和 `admin` |
 | 修改 Access | 只有智能体 owner |
+| 修改**限制查看工具详情** | 智能体 owner、工作区 `owner` 和 `admin`（仅限真人成员） |
+
+如果希望团队成员能运行某个智能体，但不暴露其运行日志中的工具输入与输出，可在智能体详情页的 **设置 → 访问权限 → 运行日志** 中开启 **限制查看工具详情**。开启后，服务端会对除智能体 owner 和工作区 `owner`、`admin` 之外的所有访问者（包括其他成员以及使用机器凭据的智能体或脚本）移除工具输入与输出（标记为 `details_hidden: true`）；其他人仍能看到调用了哪些工具、各自耗时以及智能体的思考和回复。只有具备管理权限的真人成员可以切换此开关，智能体和机器凭据不能修改。
 
 环境变量和 MCP 等可能包含凭据的配置有更严格的读取规则，见[创建和配置智能体](/agents-create#环境变量与凭据)。
 
@@ -92,9 +99,12 @@ import { AgentAccessDemo } from "@/components/demos/agent-access-demo";
 
 智能体 owner 和工作区 `owner`、`admin` 都可以归档或恢复智能体。
 
+归档会释放智能体的名称，新智能体可以使用同名。恢复时如果已有未归档的智能体使用了这个名称，需要先重命名其中一个。
+
 ## 接下来
 
 - [创建和配置智能体](/agents-create) — 自己填写配置，或让 AI 帮你写草稿。
 - [Skills](/skills) — 给智能体添加可复用的方法和资料。
 - [小队](/squads) — 让队长根据任务选择合适的成员。
 - [守护进程与运行时](/daemon-runtimes) — 了解智能体实际在哪里执行。
+- [团队共享智能体池](/team-agent-pool) — 面向整个团队的 Access、运行时共享、小队和审查交接。

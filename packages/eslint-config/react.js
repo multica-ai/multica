@@ -1,6 +1,8 @@
 import baseConfig from "./base.js";
 import reactPlugin from "eslint-plugin-react";
 import reactHooksPlugin from "eslint-plugin-react-hooks";
+import a11yPlugin from "./icon-button-name.js";
+import imePlugin from "./ime-composition-guard.js";
 
 /** @type {import("eslint").Linter.Config[]} */
 export default [
@@ -8,15 +10,24 @@ export default [
   // React rules (JSX only)
   {
     files: ["**/*.{jsx,tsx}"],
-    plugins: { react: reactPlugin },
+    plugins: { react: reactPlugin, "multica-a11y": a11yPlugin, "multica-ime": imePlugin },
     rules: {
       ...reactPlugin.configs.recommended.rules,
       ...reactPlugin.configs["jsx-runtime"].rules,
       "react/prop-types": "off",
       "react/no-unknown-property": "off",
+      "multica-a11y/icon-button-name": "error",
     },
     settings: {
       react: { version: "detect" },
+    },
+  },
+  // Test doubles stand in for real fields and may handle keys freely.
+  {
+    files: ["**/*.{jsx,tsx}"],
+    ignores: ["**/*.test.{jsx,tsx}", "**/test/**"],
+    rules: {
+      "multica-ime/composition-guard": "error",
     },
   },
   // React Hooks rules apply to .ts files too — hooks (useEffect, useCallback,

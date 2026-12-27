@@ -191,7 +191,7 @@ func TestDashboardEndpoints(t *testing.T) {
 			)
 			RETURNING id
 		`, testWorkspaceID, testUserID, pid).Scan(&id)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, id) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, id) })
 		return id
 	}
 	projectIssueID := mkIssue(true)
@@ -215,7 +215,7 @@ func TestDashboardEndpoints(t *testing.T) {
 			INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
 			VALUES ($1, 'claude', 'claude-3-5-sonnet', $2, 0, now())
 		`, taskID, tokens)
-		t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+		t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	}
 
 	mkTaskWithUsage(projectIssueID, "completed", 1000)
@@ -449,11 +449,11 @@ func TestDashboardUsageDailyBucketsByViewerTimezone(t *testing.T) {
 			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, event_count
 		)
 		VALUES (
-			((CURRENT_DATE - 2)::timestamp + interval '4 hours') AT TIME ZONE 'UTC',
+			(((now() AT TIME ZONE 'UTC')::date - 2)::timestamp + interval '4 hours') AT TIME ZONE 'UTC',
 			$1, $2, $3, NULL, 'tz-bucket-test', 'tz-bucket-model',
 			999, 0, 0, 0, 1
 		)
-		ON CONFLICT ON CONSTRAINT uq_task_usage_hourly_key DO UPDATE
+		ON CONFLICT (bucket_hour, workspace_id, runtime_id, agent_id, project_id, squad_id, provider, model) DO UPDATE
 			SET input_tokens = EXCLUDED.input_tokens
 		RETURNING bucket_hour
 	`, testWorkspaceID, runtimeID, agentID).Scan(&bucketHour)
@@ -520,7 +520,7 @@ func TestDashboardRunTimeDailyBucketsByViewerTimezone(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// completed_at at 04:00 UTC two days ago — still the prior evening in LA.
 	// started_at 10 minutes earlier so the run has a non-zero duration.
@@ -530,13 +530,13 @@ func TestDashboardRunTimeDailyBucketsByViewerTimezone(t *testing.T) {
 		INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, started_at, completed_at, created_at)
 		VALUES (
 			$1, $2, $3, 'completed',
-			((CURRENT_DATE - 2)::timestamp + interval '3 hours 50 minutes') AT TIME ZONE 'UTC',
-			((CURRENT_DATE - 2)::timestamp + interval '4 hours') AT TIME ZONE 'UTC',
+			(((now() AT TIME ZONE 'UTC')::date - 2)::timestamp + interval '3 hours 50 minutes') AT TIME ZONE 'UTC',
+			(((now() AT TIME ZONE 'UTC')::date - 2)::timestamp + interval '4 hours') AT TIME ZONE 'UTC',
 			now()
 		)
 		RETURNING id, completed_at
 	`, agentID, issueID, runtimeID).Scan(&taskID, &completedAt)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	utcDate := completedAt.UTC().Format("2006-01-02")
 	laLoc, err := time.LoadLocation("America/Los_Angeles")
@@ -610,7 +610,7 @@ func TestDashboardRunTimeCountsCancelledRuns(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// Baseline before inserting, so a shared fixture DB with pre-existing
 	// rows can't make the deltas below pass or fail spuriously.
@@ -701,13 +701,13 @@ func TestRollupTaskUsageHourlyIdempotentAndWatermark(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	dbfx.QueryRow(t, `
 		INSERT INTO agent_task_queue (agent_id, issue_id, runtime_id, status, created_at)
 		VALUES ($1, $2, $3, 'completed', now() - interval '20 minutes') RETURNING id
 	`, agentID, issueID, runtimeID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 
 	dbfx.Exec(t, `
 		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
@@ -794,7 +794,7 @@ func TestRollupTaskUsageHourlyReassignBetweenRuntimes(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	usageAt := time.Date(2021, 3, 14, 1, 0, 0, 0, time.UTC)
 	taskID := dbfx.Task(t, agentID, testutil.Cols{
@@ -899,7 +899,7 @@ func TestRollupTaskUsageHourlyWorkspaceMismatch(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	usageAt := time.Date(2021, 9, 9, 1, 0, 0, 0, time.UTC)
 	taskID := dbfx.Task(t, foreignAgentID, testutil.Cols{
@@ -966,7 +966,7 @@ func TestDashboardRollupReattributesOnProjectChange(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID, projectA).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	taskID := dbfx.Task(t, agentID, testutil.Cols{
 		"issue_id":   issueID,
@@ -1073,7 +1073,7 @@ func TestDashboardRollupClearsOnIssueDelete(t *testing.T) {
 	// Delete the issue. Cascade removes atq + task_usage. The issue
 	// BEFORE DELETE trigger should have enqueued the project bucket
 	// before the cascade started.
-	dbfx.Exec(t, `DELETE FROM issue WHERE id = $1`, issueID)
+	dbfx.Exec(t, testutil.DeleteIssueByID, issueID)
 
 	dbfx.Exec(t, `
 		SELECT rollup_task_usage_hourly_window('1970-01-01'::timestamptz, now() + interval '1 hour')
@@ -1143,7 +1143,7 @@ func TestDashboardRollupReattributesOnLinkTaskToIssue(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID, projectID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// Mirror LinkTaskToIssue's UPDATE shape.
 	dbfx.Exec(t, `
@@ -1171,18 +1171,18 @@ func TestDashboardRollupReattributesOnLinkTaskToIssue(t *testing.T) {
 	}
 }
 
-// TestPruneTaskUsageHourlyDirty covers the dirty-queue TTL. Both the RFC
-// (§7.1) and the rollup-pipeline migration call this THE most-easily-missed correctness
-// requirement of the hourly pipeline: without the prune, a row that escapes
-// the per-tick drain (crash mid-tick, worker paused during an incident)
-// pins its bucket's recompute forever and the queue grows unbounded.
+// TestPruneTaskUsageHourlyDirty covers the dirty-queue TTL helper. The rollup
+// tick no longer calls it (MUL-11713): it deleted queue rows whose hours had
+// not been recomputed. A queue row now leaves the queue only with its hour's
+// recompute; internal/scheduler's TestRollupTaskUsageHourlyKeepsAgedQueueRows
+// covers that.
 func TestPruneTaskUsageHourlyDirty(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	// This test calls rollup_task_usage_hourly(), which advances the shared
-	// watermark as a side effect; serialise so it does not perturb another
-	// package's rollup test (MUL-3980).
+	// The prune deletes every aged queue row in the database, including the
+	// backdated ones another package's rollup test is draining; serialise with
+	// those tests (MUL-3980).
 	lockRollupSingleton(t)
 	ctx := context.Background()
 
@@ -1233,14 +1233,6 @@ func TestPruneTaskUsageHourlyDirty(t *testing.T) {
 	dbfx.Exec(t, `SELECT prune_task_usage_hourly_dirty(interval '12 hours')`)
 	if got := countModel("fresh-row"); got != 0 {
 		t.Errorf("12h-retention prune: expected fresh row deleted, still %d present", got)
-	}
-
-	// The cron entry folds the prune in so operators do
-	// not need a second scheduled job. A single tick must drop a stale row.
-	seed("cron-fold-row", "9 days")
-	dbfx.Exec(t, `SELECT rollup_task_usage_hourly()`)
-	if got := countModel("cron-fold-row"); got != 0 {
-		t.Errorf("cron entry did not fold in the prune: stale row still present (%d)", got)
 	}
 }
 
@@ -1339,7 +1331,7 @@ func TestDashboardUsageDailyCrossMidnightFullPipeline(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	taskID := dbfx.Task(t, agentID, testutil.Cols{
 		"issue_id":   issueID,
@@ -1351,14 +1343,15 @@ func TestDashboardUsageDailyCrossMidnightFullPipeline(t *testing.T) {
 	// Raw task_usage at 00:30 UTC two days ago — genuinely near UTC
 	// midnight. 00:30 UTC is still the PRIOR evening (~16:30/17:30) in
 	// America/Los_Angeles (UTC-7/-8), so the UTC viewer and the LA viewer
-	// must see this row under different calendar days. Using CURRENT_DATE
-	// keeps the row inside the days=10 window without a fixed-date drift.
+	// must see this row under different calendar days. Anchoring on today's
+	// UTC date keeps the row inside the days=10 window without a fixed-date
+	// drift.
 	var usageAt time.Time
 	dbfx.QueryRow(t, `
 		INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, created_at)
 		VALUES (
 			$1, 'claude', 'cross-midnight-model', 8888, 0,
-			((CURRENT_DATE - 2)::timestamp + interval '30 minutes') AT TIME ZONE 'UTC'
+			(((now() AT TIME ZONE 'UTC')::date - 2)::timestamp + interval '30 minutes') AT TIME ZONE 'UTC'
 		)
 		RETURNING created_at
 	`, taskID).Scan(&usageAt)
@@ -1438,7 +1431,7 @@ func TestRollupTaskUsageHourlyConvergesOnTaskUsageDelete(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	taskID := dbfx.Task(t, agentID, testutil.Cols{
 		"issue_id":   issueID,
@@ -1518,7 +1511,7 @@ func TestDashboardFailuresCountNeverStartedTasks(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// Same window-safe fixture as TestDashboardEndpoints: the by-agent case
 	// below runs on the exact start-of-day cutoff and filters on
@@ -1634,17 +1627,19 @@ func TestDashboardFailuresByAgentUsesExactWindow(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// One failure at noon YESTERDAY (UTC). days=1 means "today", so neither
 	// endpoint may count it. Noon avoids the midnight edge in either
-	// direction.
+	// direction. Fixtures in this file derive dates from now() in UTC, not
+	// CURRENT_DATE, which follows the session timezone and is already UTC
+	// tomorrow on a UTC+8 server between 00:00 and 08:00 local.
 	dbfx.Task(t, agentID, testutil.Cols{
 		"issue_id":       issueID,
 		"runtime_id":     runtimeID,
 		"status":         "failed",
-		"started_at":     testutil.Raw("((CURRENT_DATE - 1)::timestamp + interval '11 hours') AT TIME ZONE 'UTC'"),
-		"completed_at":   testutil.Raw("((CURRENT_DATE - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC'"),
+		"started_at":     testutil.Raw("(((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '11 hours') AT TIME ZONE 'UTC'"),
+		"completed_at":   testutil.Raw("(((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC'"),
 		"failure_reason": "timeout",
 		"created_at":     testutil.Raw("now()"),
 	})
@@ -1720,7 +1715,7 @@ func TestDashboardPerAgentRollupsUseExactWindow(t *testing.T) {
 		        (SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	// A token bucket at noon YESTERDAY, under a provider/model pair no other
 	// fixture uses so the assertion can't be satisfied by ambient rows.
@@ -1739,11 +1734,11 @@ func TestDashboardPerAgentRollupsUseExactWindow(t *testing.T) {
 			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, event_count
 		)
 		VALUES (
-			((CURRENT_DATE - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC',
+			(((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC',
 			$1, $2, $3, NULL, $4, $5,
 			7777, 0, 0, 0, 1
 		)
-		ON CONFLICT ON CONSTRAINT uq_task_usage_hourly_key DO UPDATE
+		ON CONFLICT (bucket_hour, workspace_id, runtime_id, agent_id, project_id, squad_id, provider, model) DO UPDATE
 			SET input_tokens = EXCLUDED.input_tokens
 	`, testWorkspaceID, runtimeID, agentID, windowProvider, windowModel)
 
@@ -1754,8 +1749,8 @@ func TestDashboardPerAgentRollupsUseExactWindow(t *testing.T) {
 		"issue_id":     issueID,
 		"runtime_id":   runtimeID,
 		"status":       "completed",
-		"started_at":   testutil.Raw("((CURRENT_DATE - 1)::timestamp + interval '11 hours 45 minutes') AT TIME ZONE 'UTC'"),
-		"completed_at": testutil.Raw("((CURRENT_DATE - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC'"),
+		"started_at":   testutil.Raw("(((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '11 hours 45 minutes') AT TIME ZONE 'UTC'"),
+		"completed_at": testutil.Raw("(((now() AT TIME ZONE 'UTC')::date - 1)::timestamp + interval '12 hours') AT TIME ZONE 'UTC'"),
 		"created_at":   testutil.Raw("now()"),
 	})
 
@@ -1881,7 +1876,7 @@ func dashboardRunTimeSeconds(t *testing.T, at time.Time, loc *time.Location, que
 			(SELECT COALESCE(MAX(number), 0) + 1 FROM issue WHERE workspace_id = $1))
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&issueID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	started, completed := runFinishedToday(at, loc)
 	dbfx.Task(t, agentID, testutil.Cols{

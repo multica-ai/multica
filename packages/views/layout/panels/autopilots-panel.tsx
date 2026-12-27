@@ -37,17 +37,8 @@ const TRIGGER_ICONS: Record<string, typeof Zap> = {
 };
 
 /** Last run failed on an autopilot that is still meant to run. */
-export function isAutopilotFailing(autopilot: Autopilot): boolean {
+function isAutopilotFailing(autopilot: Autopilot): boolean {
   return autopilot.status === "active" && autopilot.last_run_status === "failed";
-}
-
-/** Workspace autopilots that need attention, for the rail badge and the panel. */
-export function useFailingAutopilots(wsId: string | undefined) {
-  const { data: autopilots = EMPTY_AUTOPILOTS } = useQuery({
-    ...autopilotListOptions(wsId ?? ""),
-    enabled: !!wsId,
-  });
-  return useMemo(() => autopilots.filter(isAutopilotFailing), [autopilots]);
 }
 
 function hasDescription(autopilot: Autopilot): boolean {
@@ -84,7 +75,7 @@ export function AutopilotsPanel() {
   const { pathname, searchParams, push } = useNavigation();
   const wsId = useCurrentWorkspace()?.id;
   const setScope = useAutopilotsViewStore((s) => s.setScope);
-  const { data: autopilots = EMPTY_AUTOPILOTS } = useQuery({
+  const { data: autopilots = EMPTY_AUTOPILOTS, isLoading } = useQuery({
     ...autopilotListOptions(wsId ?? ""),
     enabled: !!wsId,
   });
@@ -153,7 +144,7 @@ export function AutopilotsPanel() {
           </PanelSection>
         )}
 
-        <PanelSection label={t(($) => $.panels.autopilots.templates)}>
+        {!isLoading && <PanelSection label={t(($) => $.panels.autopilots.templates)}>
           <PanelList>
             {AUTOPILOT_TEMPLATES.slice(0, PANEL_TEMPLATE_LIMIT).map((template) => {
               const Icon = template.icon;
@@ -169,7 +160,7 @@ export function AutopilotsPanel() {
               );
             })}
           </PanelList>
-        </PanelSection>
+        </PanelSection>}
       </PanelBody>
     </>
   );

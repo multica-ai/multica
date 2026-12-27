@@ -1,8 +1,14 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { SidebarTrigger, useSidebarSafe } from "@multica/ui/components/ui/sidebar";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
+import {
+  useWindowTitleBar,
+  WINDOW_TITLE_BAR_CLASS,
+  windowTitleBarStyle,
+} from "../platform/window-title-bar";
 import { useAppShell } from "./app-shell-context";
 
 /**
@@ -15,7 +21,7 @@ import { useAppShell } from "./app-shell-context";
  * anywhere that edge matters instead of writing the class again; a page that
  * spells its own gutter is the bug coming back.
  */
-export const PAGE_GUTTER = "px-4";
+export const PAGE_GUTTER = "px-[var(--page-padding-x,var(--space-md,1rem))]";
 
 /**
  * The centred column a detail page reads inside: `runtimes`, and the agent and
@@ -39,16 +45,6 @@ export const PAGE_GUTTER = "px-4";
 export const PAGE_RAIL = "mx-auto w-full max-w-[1440px]";
 
 /**
- * The filter/actions row directly under a `PageHeader`: same height and
- * gutter so the two read as one chrome block. Shared for the same reason as
- * `PAGE_GUTTER` — the toolbars drifted when each page spelled its own row.
- */
-export const PAGE_TOOLBAR = cn(
-  "flex h-12 shrink-0 items-center justify-between gap-2",
-  PAGE_GUTTER,
-);
-
-/**
  * The way back to the nav wherever it is not a permanent column: a sheet below
  * the compact breakpoint and, in the app shell, a collapsed space panel.
  *
@@ -67,43 +63,78 @@ export const PAGE_TOOLBAR = cn(
 export function CollapsedNavTrigger() {
   const sidebar = useSidebarSafe();
   const shell = useAppShell();
+  const v1Enabled = shell?.v1Enabled ?? false;
   if (!sidebar || sidebar.hasExternalTrigger) return null;
-  // In the app shell the rail is always on screen from `md` up, so the
-  // trigger only has a job there while the space panel or list column is
-  // collapsed. The `md:hidden` gate is CSS so the compact case is right
-  // before hydration.
+  // Under Multica 1.0 the single outer V1Sidebar collapses into a compact icon
+  // rail (>= 901px) that keeps its own SidebarTrigger on screen, so page
+  // headers only need a fallback trigger below the compact breakpoint.
   const collapsed = shell
     ? shell.hasPanel
       ? sidebar.state === "collapsed"
       : shell.listCollapsed
     : false;
-  const className = shell ? (collapsed ? undefined : "md:hidden") : "lg:hidden";
+  const className = v1Enabled
+    ? "min-[901px]:hidden"
+    : shell
+      ? collapsed
+        ? undefined
+        : "md:hidden"
+      : "lg:hidden";
   return (
     <SidebarTrigger
       className={className}
       shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
       onClick={
-        shell
+        v1Enabled
           ? (event) => {
               event.preventDefault();
-              shell.toggleNav();
+              sidebar.toggleSidebar();
             }
-          : undefined
+          : shell
+            ? (event) => {
+                event.preventDefault();
+                shell.toggleNav();
+              }
+            : undefined
       }
     />
   );
 }
 
+/**
+ * What a page's top row needs when the window has no title bar of its own
+ * (see `WindowTitleBarProvider`): the drag region, and a leading inset past
+ * the native window controls. Empty everywhere else.
+ *
+ * `PageHeader` applies it itself. A surface that draws its own header-shaped
+ * row in that slot (a loading or error state standing in for the page) spreads
+ * it too, and renders the row even when it has nothing to put in it, so the
+ * window stays draggable whichever state is on screen.
+ */
+export function usePageHeaderTitleBar(): {
+  active: boolean;
+  className?: string;
+  style?: CSSProperties;
+} {
+  const titleBar = useWindowTitleBar();
+  if (!titleBar) return { active: false };
+  return {
+    active: true,
+    className: WINDOW_TITLE_BAR_CLASS,
+    style: windowTitleBarStyle(titleBar),
+  };
+}
+
 interface PageHeaderProps {
   children: React.ReactNode;
   /**
-   * Replaces the mobile sidebar trigger at the far left.
+   * Replaces the mobile sidebar trigger at the far left; `false` leaves the
+   * slot empty.
    *
-   * For a surface a phone reaches by drilling in rather than by navigating —
-   * the inbox's issue detail — "go back" is the leading affordance that
-   * matters, and the sidebar is still one step away behind it. Rendering both
-   * would spend two of the header's 48px on navigation chrome and leave the
-   * title nothing to truncate into.
+   * Replacing it takes the nav away from a phone on this screen, so only a
+   * surface whose own chrome still reaches the nav should. A drill-in detail
+   * is not one: a "back to the list" here locks the reader out of the nav
+   * sheet, which is where the Inbox's list lives (MUL-10233).
    */
   leading?: React.ReactNode;
   className?: string;
@@ -128,13 +159,17 @@ interface PageHeaderProps {
  * every page, and the toolbar beneath the header reads the same constant.
  */
 export function PageHeader({ children, leading, className }: PageHeaderProps) {
+  const titleBar = usePageHeaderTitleBar();
   return (
     <header
+      data-mc="page-header"
       className={cn(
         "flex h-12 shrink-0 items-center gap-2 border-b",
         className,
         PAGE_GUTTER,
+        titleBar.className,
       )}
+      style={titleBar.style}
     >
       {leading ?? <CollapsedNavTrigger />}
       {children}

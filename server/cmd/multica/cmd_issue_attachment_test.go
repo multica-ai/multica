@@ -29,6 +29,9 @@ func TestIssueAttachmentArgvProcess(t *testing.T) {
 	if separator < 0 {
 		t.Fatal("missing CLI argv")
 	}
+	// The argv names fixture files relative to the directory the parent ran
+	// this process in.
+	t.Chdir(testLaunchDir)
 	// TestMain clears task credentials before tests run. Set only synthetic
 	// credentials here, after that isolation, and let TestMain clean up normally.
 	t.Setenv("MULTICA_SERVER_URL", os.Getenv("MULTICA_TEST_ATTACHMENT_SERVER"))
@@ -78,6 +81,7 @@ func TestIssueAttachmentLiteralArgv(t *testing.T) {
 				{name: "URL skipped", flags: []string{"--attachment", "https://example.invalid/a,b", "--attachment", "first.txt"}, want: []string{"first.txt"}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					if runtime.GOOS == "windows" && strings.Contains(strings.Join(tc.flags, ""), `"`) {
 						t.Skip("Windows filenames cannot contain double quotes")
 					}

@@ -30,6 +30,7 @@ export const AppLink = forwardRef<HTMLAnchorElement, AppLinkProps>(
       onClick,
       onAuxClick,
       onMouseEnter,
+      onMouseLeave,
       onFocus,
       target,
       newTabTitle,
@@ -128,13 +129,18 @@ export const AppLink = forwardRef<HTMLAnchorElement, AppLinkProps>(
 
     const handleMouseEnter = (e: React.MouseEvent<HTMLAnchorElement>) => {
       prefetch?.(href);
-      prefetchData?.(href);
+      prefetchData?.prefetch(href, "hover");
       onMouseEnter?.(e);
+    };
+
+    const handleMouseLeave = (e: React.MouseEvent<HTMLAnchorElement>) => {
+      prefetchData?.cancel();
+      onMouseLeave?.(e);
     };
 
     const handleFocus = (e: React.FocusEvent<HTMLAnchorElement>) => {
       prefetch?.(href);
-      prefetchData?.(href);
+      prefetchData?.prefetch(href, "focus");
       onFocus?.(e);
     };
 
@@ -143,17 +149,18 @@ export const AppLink = forwardRef<HTMLAnchorElement, AppLinkProps>(
         ref={ref}
         href={anchorHref}
         target={target}
-        // Referrer is same-origin noise here and noopener hygiene applies
-        // even though the destination is our own app.
-        rel={target === "_blank" ? "noopener noreferrer" : undefined}
+        // Keep same-origin referrer so in-app new tabs are not mistaken for
+        // external links by Desktop auto-handoff; keep noopener hygiene.
+        rel={target === "_blank" ? "noopener" : undefined}
         // Spread props first so that the navigation handlers below cannot be
         // silently overridden by a caller passing
-        // onClick/onAuxClick/onMouseEnter/onFocus through {...rest}. AppLink
-        // owns these four events.
+        // onClick/onAuxClick/onMouseEnter/onMouseLeave/onFocus through
+        // {...rest}. AppLink owns these five events.
         {...props}
         onClick={handleClick}
         onAuxClick={handleAuxClick}
         onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
         onFocus={handleFocus}
       >
         {children}

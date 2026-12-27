@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -75,7 +76,12 @@ var runtimeDeleteCmd = &cobra.Command{
 	Long: "Delete a runtime registration from the workspace.\n\n" +
 		"By default this refuses when active agents are still bound to the runtime. " +
 		"Pass --cascade to unbind those agents, cancel their queued or active runs, and delete the runtime. " +
-		"Unbound agents keep their configuration, chats and run history; bind them to another runtime to run them again.",
+		"Unbound agents keep their configuration, chats and run history; bind them to another runtime to run them again.\n\n" +
+		"Only a human workspace owner or admin can retire an instance of an existing custom runtime profile. " +
+		"It must be offline with no active agents or unfinished runs. Omit --cascade. " +
+		"Retiring that single instance keeps the profile and its other instances, and keeps unfinished Agent Builder conversations on it for their creators to move to another runtime.\n\n" +
+		"For a legacy profile with no machine selected, the profile creator's instance cannot be retired this way. " +
+		"Edit the profile to choose the machine that should keep it: saving removes copies on other machines and deletes their unfinished Agent Builder conversations, so creators should move those conversations to another runtime first.",
 	Args: exactArgs(1),
 	RunE: runRuntimeDelete,
 }
@@ -236,27 +242,31 @@ func runRuntimeDelete(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
-	err = client.DeleteJSON(ctx, "/api/runtimes/"+runtimeID)
-	if err == nil {
+	deletePath := "/api/runtimes/" + runtimeID
+	cascade, _ := cmd.Flags().GetBool("cascade")
+	if cascade {
+		deletePath += "?cascade_preflight=true"
+	}
+
+	var conflict runtimeDeleteConflictPayload
+	hadConflict := false
+	err = client.DeleteJSONWithConflict(ctx, deletePath, func(body io.Reader) error {
+		hadConflict = true
+		return readRuntimeDeleteConflict(body, &conflict)
+	})
+	if err != nil {
+		if hadConflict {
+			return err
+		}
+		return fmt.Errorf("delete runtime: %w", err)
+	}
+	if !hadConflict {
 		return printRuntimeDeleteResult(cmd, map[string]any{
 			"id":      runtimeID,
 			"deleted": true,
 		})
 	}
 
-	conflict, ok := runtimeDeleteConflict(err)
-	if !ok {
-		// Any other 409 is a deliberate, already-explained refusal — most often
-		// a profile-backed instance that cannot be deleted on its own. Show the
-		// server's guidance instead of a raw HTTP wrapper; --cascade cannot get
-		// past these, so there is nothing more for this command to try.
-		if _, msg, isConflict := serverConflictMessage(err); isConflict {
-			return errors.New(msg)
-		}
-		return fmt.Errorf("delete runtime: %w", err)
-	}
-
-	cascade, _ := cmd.Flags().GetBool("cascade")
 	if !cascade {
 		return fmt.Errorf(
 			"delete runtime: runtime has active agents bound to it (%s); rebind them to another runtime first, or rerun with --cascade to unbind them and delete the runtime (the agents and their history are kept)",
@@ -269,6 +279,18 @@ func runRuntimeDelete(cmd *cobra.Command, args []string) error {
 	}
 	var result map[string]any
 	if err := client.PostJSON(ctx, "/api/runtimes/"+runtimeID+"/unbind-agents-and-delete", body, &result); err != nil {
+		var httpErr *cli.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusConflict {
+			// A changed plan includes fresh agent instructions. Do not retain
+			// that body in the error chain, even for --debug output.
+			var refusal struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal([]byte(httpErr.Body), &refusal) == nil && refusal.Error != "" {
+				return fmt.Errorf("cascade delete runtime: %s", refusal.Error)
+			}
+			return errors.New("cascade delete runtime: server refused confirmation; recheck active-agent bindings and retry")
+		}
 		return fmt.Errorf("cascade delete runtime: %w", err)
 	}
 	result["id"] = runtimeID
@@ -354,6 +376,10 @@ func runRuntimeConcurrency(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// runtimeUpdatePollInterval spaces the status checks of `runtime update --wait`.
+// Tests shorten it.
+var runtimeUpdatePollInterval = 2 * time.Second
+
 func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -393,7 +419,7 @@ func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for update (last status: %s)", strVal(update, "status"))
-		case <-time.After(2 * time.Second):
+		case <-time.After(runtimeUpdatePollInterval):
 		}
 
 		if err := client.GetJSON(ctx, "/api/runtimes/"+args[0]+"/update/"+updateID, &update); err != nil {
@@ -403,14 +429,20 @@ func runRuntimeUpdate(cmd *cobra.Command, args []string) error {
 		status := strVal(update, "status")
 		if status == "completed" || status == "failed" || status == "timeout" {
 			output, _ := cmd.Flags().GetString("output")
+			if status != "completed" {
+				// main prints the returned error, so printing the same sentence here
+				// would show the failure twice. JSON stays on stdout for scripts.
+				if output == "json" {
+					if err := cli.PrintJSON(os.Stdout, update); err != nil {
+						return err
+					}
+				}
+				return fmt.Errorf("runtime update %s: %s", status, strVal(update, "error"))
+			}
 			if output == "json" {
 				return cli.PrintJSON(os.Stdout, update)
 			}
-			if status == "completed" {
-				fmt.Printf("Update completed: %s\n", strVal(update, "output"))
-			} else {
-				fmt.Printf("Update %s: %s\n", status, strVal(update, "error"))
-			}
+			fmt.Printf("Update completed: %s\n", strVal(update, "output"))
 			return nil
 		}
 	}
@@ -457,19 +489,29 @@ type runtimeDeleteConflictPayload struct {
 	} `json:"active_agents"`
 }
 
-func runtimeDeleteConflict(err error) (runtimeDeleteConflictPayload, bool) {
-	var httpErr *cli.HTTPError
-	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusConflict {
-		return runtimeDeleteConflictPayload{}, false
+func readRuntimeDeleteConflict(body io.Reader, payload *runtimeDeleteConflictPayload) error {
+	// This response contains full agent representations. Read the entire
+	// snapshot within a bounded budget; never confirm a truncated list.
+	const maxSnapshotBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(body, maxSnapshotBytes+1))
+	if err != nil || len(data) > maxSnapshotBytes {
+		return errors.New("delete runtime: cannot read the complete active-agent snapshot; rebind agents before retrying")
 	}
-	var payload runtimeDeleteConflictPayload
-	if json.Unmarshal([]byte(httpErr.Body), &payload) != nil {
-		return runtimeDeleteConflictPayload{}, false
+	if err := json.Unmarshal(data, payload); err != nil {
+		// An invalid response can still contain agent instructions. Do not
+		// print it as plain text or confirm a partial snapshot.
+		return errors.New("delete runtime: invalid conflict response; no agents were unbound")
 	}
-	if payload.Code != "runtime_has_active_agents" || len(payload.ActiveAgents) == 0 {
-		return runtimeDeleteConflictPayload{}, false
+	if payload.Code != "runtime_has_active_agents" {
+		if payload.Error != "" {
+			return errors.New(payload.Error)
+		}
+		return errors.New("delete runtime: server refused the request without an explanation")
 	}
-	return payload, true
+	if len(payload.ActiveAgents) == 0 || len(payload.AgentIDs()) != len(payload.ActiveAgents) {
+		return errors.New("delete runtime: incomplete active-agent snapshot; no agents were unbound")
+	}
+	return nil
 }
 
 func (p runtimeDeleteConflictPayload) AgentIDs() []string {

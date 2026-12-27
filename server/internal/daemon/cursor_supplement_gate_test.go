@@ -12,7 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
-func TestCursorSupplementHookCommandOnlyForManagedWorkdirs(t *testing.T) {
+func TestCursorSupplementHookCommandOnlyForDaemonOwnedWorkdirs(t *testing.T) {
 	originalResolveSelfExecutable := resolveSelfExecutable
 	t.Cleanup(func() { resolveSelfExecutable = originalResolveSelfExecutable })
 	resolveSelfExecutable = func() (string, error) { return "/usr/local/bin/multica", nil }
@@ -30,13 +30,24 @@ func TestCursorSupplementHookCommandOnlyForManagedWorkdirs(t *testing.T) {
 	}
 
 	for name, env := range map[string]*execenv.Environment{
-		"nil env":         nil,
-		"local directory": {WorkDir: "/Users/me/project", LocalDirectory: true},
-		"local worktree":  {WorkDir: "/Users/me/project-wt", LocalWorktree: &execenv.LocalWorktree{}},
+		"nil env":                 nil,
+		"local directory":         {WorkDir: "/Users/me/project", LocalDirectory: true},
+		"worktree without a path": {WorkDir: "/Users/me/project-wt", LocalWorktree: &execenv.LocalWorktree{}},
+		"worktree subdirectory": {
+			WorkDir:       filepath.Join(workdir, "pkg"),
+			LocalWorktree: &execenv.LocalWorktree{Path: workdir, WorkDir: filepath.Join(workdir, "pkg")},
+		},
 	} {
 		if _, ok := cursorSupplementHookCommand(env); ok {
 			t.Fatalf("%s: cursor steering offered", name)
 		}
+	}
+
+	// A local worktree is a disposable checkout the daemon owns; run from its
+	// root, it can carry the hooks file like a managed workdir.
+	worktreeRoot := &execenv.Environment{WorkDir: workdir, LocalWorktree: &execenv.LocalWorktree{Path: workdir, WorkDir: workdir}}
+	if _, ok := cursorSupplementHookCommand(worktreeRoot); !ok {
+		t.Fatal("cursor steering refused at the local worktree root")
 	}
 
 	resolveSelfExecutable = func() (string, error) { return "", errors.New("unresolvable") }

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -36,7 +38,7 @@ func createWebhookTestAgent(t *testing.T, name string) string {
 		t.Fatalf("create agent: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	return agentID
 }
@@ -54,7 +56,7 @@ func createWebhookTestAutopilot(t *testing.T, agentID, status, mode string) stri
 		t.Fatalf("create autopilot: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM autopilot WHERE id = $1`, apID)
+		testPool.Exec(context.Background(), testutil.DeleteAutopilotByID, apID)
 	})
 	return apID
 }
@@ -211,6 +213,61 @@ func TestWebhookHandler_AllowsDeclaredEvent(t *testing.T) {
 	}
 }
 
+func TestWebhookHandler_PayloadConditionsGateRuns(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookConditions Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerWithFilters(t, apID, []WebhookEventFilter{{
+		Event:   "issues",
+		Actions: []string{"labeled"},
+		Conditions: []WebhookPayloadCondition{
+			{Path: "label.name", Op: payloadOpEquals, Value: "agent"},
+			{Path: "sender.type", Op: payloadOpNotEquals, Value: "Bot"},
+		},
+	}})
+	if len(trig.EventFilters) != 1 || len(trig.EventFilters[0].Conditions) != 2 {
+		t.Fatalf("conditions should round-trip on create, got %#v", trig.EventFilters)
+	}
+	headers := map[string]string{"X-GitHub-Event": "issues"}
+
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{
+		"action": "labeled", "label": map[string]any{"name": "bug"}, "sender": map[string]any{"type": "User"},
+	}, headers)
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if w.Code != http.StatusOK || resp["status"] != "ignored" || resp["reason"] != "payload_filtered" {
+		t.Fatalf("expected ignored/payload_filtered, got %d %#v", w.Code, resp)
+	}
+
+	w = postWebhook(t, *trig.WebhookToken, map[string]any{
+		"action": "labeled", "label": map[string]any{"name": "agent"}, "sender": map[string]any{"type": "User"},
+	}, headers)
+	delivery := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t, w))
+	if delivery.Status != deliveryStatusDispatched || !delivery.AutopilotRunID.Valid {
+		t.Fatalf("expected worker dispatch, got status=%s run=%v", delivery.Status, delivery.AutopilotRunID.Valid)
+	}
+}
+
+func TestCreateAutopilotTrigger_RejectsInvalidPayloadCondition(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "ConditionInvalid Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+
+	w := httptest.NewRecorder()
+	req := newRequest("POST", "/api/autopilots/"+apID+"/triggers", map[string]any{
+		"kind": "webhook",
+		"event_filters": []map[string]any{{
+			"event":      "issues",
+			"conditions": []map[string]any{{"path": "label.name", "op": "matches", "value": "agent"}},
+		}},
+	})
+	req = withURLParam(req, "id", apID)
+	testHandler.CreateAutopilotTrigger(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on unknown op, got %d body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestWebhookHandler_EmptyFiltersAllowsAll(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WebhookEmptyFilter Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
@@ -324,7 +381,7 @@ func TestUpdateWebhookTrigger_ExplicitEmptyArrayClearsFilters(t *testing.T) {
 		Event:        "github.something_else.opened",
 		EventPayload: json.RawMessage(`{"action":"opened"}`),
 	}
-	if !webhookEventAllowedByTriggerScope(row.EventFilters, env) {
+	if !evaluateWebhookTriggerScope(row.EventFilters, env).Allowed {
 		t.Fatal("after clear, matcher should allow all events")
 	}
 }
@@ -720,7 +777,7 @@ func TestWebhookHandler_ActiveSkippedRunReturnsLegacyContract(t *testing.T) {
 		t.Fatalf("create offline runtime: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE id = $1`, offlineRuntimeID)
+		testPool.Exec(context.Background(), testutil.DeleteRuntimeByID, offlineRuntimeID)
 	})
 
 	agentID := createWebhookTestAgent(t, "WebhookSkipped Agent")
@@ -783,21 +840,112 @@ func TestWebhookHandler_GitHubHeaderInferredEvent(t *testing.T) {
 	}
 }
 
+// useWebhookDispatchSchedule swaps in an in-memory scheduler for one test.
+func useWebhookDispatchSchedule(t *testing.T, cfg WebhookDispatchSchedule) {
+	t.Helper()
+	prev := testHandler.WebhookDispatchScheduler
+	testHandler.WebhookDispatchScheduler = NewMemoryWebhookDispatchScheduler(cfg)
+	t.Cleanup(func() { testHandler.WebhookDispatchScheduler = prev })
+}
+
+func requireDeliveryAvailableIn(t *testing.T, deliveryID string, want time.Duration) db.WebhookDelivery {
+	t.Helper()
+	delivery, err := testHandler.Queries.GetWebhookDelivery(context.Background(), parseUUID(deliveryID))
+	if err != nil {
+		t.Fatalf("load delivery: %v", err)
+	}
+	got := time.Until(delivery.AvailableAt.Time)
+	if got > want+time.Second || got < want-10*time.Second {
+		t.Fatalf("delivery %s available in %v, want ~%v", deliveryID, got, want)
+	}
+	return delivery
+}
+
 func TestWebhookHandler_ValidBurstPersistsWithoutHTTP429(t *testing.T) {
 	agentID := createWebhookTestAgent(t, "WebhookRate Agent")
 	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
 	trig := createWebhookTriggerViaHandler(t, apID)
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 2, Window: time.Minute, MaxDelay: 5 * time.Minute})
 
-	prev := testHandler.WebhookRateLimiter
-	testHandler.WebhookRateLimiter = NewMemoryWebhookRateLimiter(WebhookRateLimit{Limit: 2, Window: 60_000_000_000})
-	t.Cleanup(func() { testHandler.WebhookRateLimiter = prev })
-
-	for i := 0; i < 3; i++ {
-		w := postWebhook(t, *trig.WebhookToken, map[string]any{"i": i}, nil)
-		requireAcceptedWebhookResponse(t, w)
+	ids := make([]string, 3)
+	for i := range ids {
+		ids[i] = requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"i": i}, nil))
 	}
 	if got := len(listDeliveries(t, apID)); got != 3 {
 		t.Fatalf("all valid burst deliveries must be persisted, got %d", got)
+	}
+	// The burst of two dispatches now; the third waits for its slot.
+	requireDeliveryAvailableIn(t, ids[1], 0)
+	requireDeliveryAvailableIn(t, ids[2], 30*time.Second)
+}
+
+func TestWebhookHandler_FullTriggerQueueReturns429WithoutPersisting(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookQueueFull Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	// One slot now, one a minute later, then the queue is full.
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 1, Window: time.Minute, MaxDelay: time.Minute})
+
+	requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+	second := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 2}, nil))
+	requireDeliveryAvailableIn(t, second, time.Minute)
+
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{"n": 3}, nil)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("full queue: got %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	if got := len(listDeliveries(t, apID)); got != 2 {
+		t.Fatalf("a full queue must not persist the delivery, got %d rows", got)
+	}
+}
+
+func TestWebhookHandler_FilteredEventsDoNotConsumeDispatchSlots(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookQueueFilter Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerWithFilters(t, apID, []WebhookEventFilter{{Event: "workflow_run", Actions: []string{"completed"}}})
+	// Exactly one slot.
+	useWebhookDispatchSchedule(t, WebhookDispatchSchedule{Limit: 1, Window: time.Minute})
+	github := map[string]string{"X-GitHub-Event": "workflow_run"}
+
+	filtered := postWebhook(t, *trig.WebhookToken, map[string]any{"action": "in_progress"}, github)
+	if filtered.Code != http.StatusOK || !strings.Contains(filtered.Body.String(), "event_filtered") {
+		t.Fatalf("filtered event: %d %s", filtered.Code, filtered.Body.String())
+	}
+	requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"action": "completed"}, github))
+	if w := postWebhook(t, *trig.WebhookToken, map[string]any{"action": "completed"}, github); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("second matching event should find the queue full: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// raceFullScheduler passes the pre-body check but has no slot left at
+// reservation time, as when concurrent requests take the last slot.
+type raceFullScheduler struct{}
+
+func (raceFullScheduler) Check(context.Context, string) WebhookDispatchSlot {
+	return WebhookDispatchSlot{}
+}
+
+func (raceFullScheduler) Reserve(context.Context, string) WebhookDispatchSlot {
+	return WebhookDispatchSlot{Full: true, RetryAfter: time.Second}
+}
+
+func TestWebhookHandler_QueueFilledAfterCheckWritesNothing(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookQueueRace Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	prev := testHandler.WebhookDispatchScheduler
+	testHandler.WebhookDispatchScheduler = raceFullScheduler{}
+	t.Cleanup(func() { testHandler.WebhookDispatchScheduler = prev })
+
+	w := postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, map[string]string{"Idempotency-Key": "queue-race"})
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("got %d Retry-After=%q body=%s", w.Code, w.Header().Get("Retry-After"), w.Body.String())
+	}
+	// The slot is reserved before the INSERT, so a refused delivery never
+	// exists as a claimable queued row a worker could dispatch before the
+	// 429 goes out.
+	if deliveries := listDeliveries(t, apID); len(deliveries) != 0 {
+		t.Fatalf("a refused delivery must not be persisted: %#v", deliveries)
 	}
 }
 
@@ -1045,6 +1193,29 @@ func TestUpdateAutopilotTrigger_AcceptsEnabledAndLabelOnWebhookKind(t *testing.T
 	}
 }
 
+// A null trigger_payload in the response alone cannot tell whether the
+// database sent the full webhook body to the handler.
+type runListProjection struct {
+	db.DBTX
+	sawResult, sawPayload bool
+}
+
+func (d *runListProjection) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	rows, err := d.DBTX.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	for _, field := range rows.FieldDescriptions() {
+		switch field.Name {
+		case "trigger_payload":
+			d.sawPayload = true
+		case "result":
+			d.sawResult = true
+		}
+	}
+	return rows, nil
+}
+
 func TestGetAutopilotRun_ReturnsFullPayload(t *testing.T) {
 	// List endpoint omits trigger_payload; the new GET /runs/{runId}
 	// endpoint must return it intact.
@@ -1059,17 +1230,25 @@ func TestGetAutopilotRun_ReturnsFullPayload(t *testing.T) {
 	}, nil)
 	delivery := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t, post))
 	runID := uuidToString(delivery.AutopilotRunID)
+	dbfx.Exec(t, `UPDATE autopilot_run SET result = '{"summary":"list result"}' WHERE id = $1`, runID)
 
 	// LIST: trigger_payload should be omitted (slim response).
 	wList := httptest.NewRecorder()
 	reqList := newRequest("GET", "/api/autopilots/"+apID+"/runs", nil)
 	reqList = withURLParam(reqList, "id", apID)
-	testHandler.ListAutopilotRuns(wList, reqList)
+	projection := &runListProjection{DBTX: testPool}
+	h := *testHandler
+	h.Queries = db.New(projection)
+	h.ListAutopilotRuns(wList, reqList)
+	if projection.sawPayload || !projection.sawResult {
+		t.Errorf("run list fetched trigger_payload=%v, result=%v, want false, true", projection.sawPayload, projection.sawResult)
+	}
 	if wList.Code != http.StatusOK {
 		t.Fatalf("list: expected 200, got %d body=%s", wList.Code, wList.Body.String())
 	}
-	if strings.Contains(wList.Body.String(), `"answer":42`) {
-		t.Fatalf("list response should NOT carry trigger_payload, body=%s", wList.Body.String())
+	if !strings.Contains(wList.Body.String(), `"trigger_payload":null`) ||
+		!strings.Contains(wList.Body.String(), `"result":{"summary":"list result"}`) {
+		t.Fatalf("expected a null trigger payload and the run result, got %s", wList.Body.String())
 	}
 
 	// DETAIL: trigger_payload should be present.
@@ -1094,3 +1273,40 @@ func TestGetAutopilotRun_ReturnsFullPayload(t *testing.T) {
 // Queries interface to drive deterministically. We pin the behaviour
 // via code review rather than a brittle race test. See PR #2348 review
 // item under "Test coverage gaps."
+
+// workerDuringReserveScheduler drains the worker queue inside Reserve,
+// standing in for a worker that polls while ingress books the slot, then
+// hands out a slot an hour away.
+type workerDuringReserveScheduler struct{ t *testing.T }
+
+func (workerDuringReserveScheduler) Check(context.Context, string) WebhookDispatchSlot {
+	return WebhookDispatchSlot{}
+}
+
+func (s workerDuringReserveScheduler) Reserve(ctx context.Context, _ string) WebhookDispatchSlot {
+	for range 20 {
+		worked, err := testHandler.WebhookDeliveryWorker.ProcessNext(ctx)
+		if err != nil {
+			s.t.Errorf("worker during reserve: %v", err)
+		}
+		if !worked {
+			break
+		}
+	}
+	return WebhookDispatchSlot{Delay: time.Hour}
+}
+
+func TestWebhookHandler_DelayedDeliveryIsNotClaimableBeforeItsSlot(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookSlotRace Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+	prev := testHandler.WebhookDispatchScheduler
+	testHandler.WebhookDispatchScheduler = workerDuringReserveScheduler{t: t}
+	t.Cleanup(func() { testHandler.WebhookDispatchScheduler = prev })
+
+	id := requireAcceptedWebhookResponse(t, postWebhook(t, *trig.WebhookToken, map[string]any{"n": 1}, nil))
+	delivery := requireDeliveryAvailableIn(t, id, time.Hour)
+	if delivery.Status != deliveryStatusQueued || delivery.DispatchAttempts != 0 {
+		t.Fatalf("delayed delivery was dispatched before its slot: status=%s attempts=%d", delivery.Status, delivery.DispatchAttempts)
+	}
+}

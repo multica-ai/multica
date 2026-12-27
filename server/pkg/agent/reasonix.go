@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,8 +214,7 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 1024*1024), 10*1024*1024)
+		scanner := newAgentStreamScanner(stdout)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
@@ -224,7 +222,15 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 			}
 			c.handleLine(line)
 		}
-		c.closeAllPending(fmt.Errorf("reasonix process exited"))
+		if scanErr := scanner.Err(); scanErr != nil {
+			// The run terminal state is unknown once the scanner stops: surface
+			// the transport fault instead of a generic exit. Close the read pipe
+			// first so a runtime still writing an oversized event cannot block.
+			_ = stdout.Close()
+			c.closeAllPending(fmt.Errorf("reasonix stdout scan failed: %w", scanErr))
+		} else {
+			c.closeAllPending(fmt.Errorf("reasonix process exited"))
+		}
 	}()
 
 	// Drive the ACP session lifecycle in a goroutine.
@@ -234,13 +240,15 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
 		finalStatus := "completed"
 		var finalError string
+		// promptStopReason is the session/prompt stopReason, judged by
+		// failACPRunOnStopReason once every more specific outcome check ran.
+		var promptStopReason string
 		var sessionID string
 		// Set when the ACP runtime refuses the session we asked to
 		// resume. Only that is curable by starting a fresh session, so
@@ -267,7 +275,8 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		// advertise. See the matching comment in hermes.go for the why —
 		// shipping an http/sse entry to a stdio-only runtime tanks the
 		// whole session/new.
-		mcpServers = filterACPMcpServersByCapability(mcpServers, extractACPMcpCapabilities(initResult), "reasonix", b.cfg)
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "reasonix", b.cfg)
 
 		// 2. Create or resume a session.
 		cwd := opts.Cwd
@@ -402,7 +411,7 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		_, err = c.request(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": prompt},
+				{"type": "text", "text": prompt + mcpDropNotice},
 			},
 		})
 		if err != nil {
@@ -426,17 +435,10 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		} else {
 			select {
 			case pr := <-promptDone:
-				switch pr.stopReason {
-				case "end_turn":
-				case "cancelled":
+				promptStopReason = pr.stopReason
+				if pr.stopReason == "cancelled" {
 					finalStatus = "aborted"
 					finalError = "reasonix cancelled the prompt"
-				case "error":
-					finalStatus = "failed"
-					finalError = "reasonix ended the prompt with stopReason=error"
-				default:
-					finalStatus = "failed"
-					finalError = fmt.Sprintf("reasonix returned unsupported stopReason %q", pr.stopReason)
 				}
 				c.mergeUsage(pr.usage)
 			default:
@@ -469,6 +471,9 @@ func (b *reasonixBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		// deliverable, so a give-up turn that lands before a tool call
 		// stays visible.
 		finalStatus, finalError = promoteACPResultOnProviderError(finalStatus, finalError, providerErrorOutput, providerErr)
+		// session/prompt also answers successfully for a refused or capped turn;
+		// fail it here unless a more specific check above already explained it.
+		finalStatus, finalError = failACPRunOnStopReason("reasonix", finalStatus, finalError, promptStopReason)
 		if question, ok := blockedQuestion.Load().(string); ok && question != "" {
 			switch finalStatus {
 			case "completed", "failed":

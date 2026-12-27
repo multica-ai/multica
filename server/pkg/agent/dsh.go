@@ -267,8 +267,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 	}
 	if err := writeFrame(command); err != nil {
 		signalProcessGroup(cmd, syscall.SIGKILL)
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		_ = waitOwnedProcessTree(cmd)
 		cancel()
 		return nil, fmt.Errorf("send dsh execute command: %w", err)
 	}
@@ -324,9 +323,8 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		if scanErr != nil {
 			_ = stdout.Close()
 		}
-		exitErr := cmd.Wait()
+		exitErr := waitOwnedProcessTree(cmd)
 		close(procDone)
-		releaseProcessGroup(cmd)
 
 		result := state.result
 		if result == nil {
@@ -464,8 +462,7 @@ func discoverDshModels(ctx context.Context, runtimeCmd Command) ([]Model, error)
 		}
 	}
 	scanErr := scanner.Err()
-	exitErr := cmd.Wait()
-	releaseProcessGroup(cmd)
+	exitErr := waitOwnedProcessTree(cmd)
 	if scanErr != nil {
 		return nil, scanErr
 	}

@@ -12,40 +12,63 @@ import (
 )
 
 const listIssueUnread = `-- name: ListIssueUnread :many
-SELECT issue_id, outcome, agent_id, created_at
-FROM issue_unread
-WHERE workspace_id = $1
-  AND user_id = $2
+SELECT u.issue_id, u.outcome, u.agent_id, u.task_id, u.created_at, run_comment.id AS comment_id
+FROM issue_unread u
+LEFT JOIN LATERAL (
+  SELECT c.id
+  FROM comment c
+  WHERE u.task_id IS NOT NULL
+    AND c.issue_id = u.issue_id
+    AND c.source_task_id = u.task_id
+    AND c.deleted_at IS NULL
+  ORDER BY c.created_at DESC, c.id DESC
+  LIMIT 1
+) run_comment ON true
+WHERE u.workspace_id = $1
+  AND u.user_id = $2
+  -- MUL-8472: private projects the caller cannot see.
+  AND ($3::uuid[] IS NULL OR NOT EXISTS (
+    SELECT 1 FROM issue hidden_issue
+    WHERE hidden_issue.id = u.issue_id
+      AND COALESCE(hidden_issue.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])
+  ))
   AND (
-    $3::timestamptz IS NULL
-    OR (created_at, issue_id) < ($3::timestamptz, $4::uuid)
+    $4::timestamptz IS NULL
+    OR (u.created_at, u.issue_id) < ($4::timestamptz, $5::uuid)
   )
-ORDER BY created_at DESC, issue_id DESC
-LIMIT $5
+ORDER BY u.created_at DESC, u.issue_id DESC
+LIMIT $6
 `
 
 type ListIssueUnreadParams struct {
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	UserID          pgtype.UUID        `json:"user_id"`
-	BeforeCreatedAt pgtype.Timestamptz `json:"before_created_at"`
-	BeforeIssueID   pgtype.UUID        `json:"before_issue_id"`
-	PageLimit       int32              `json:"page_limit"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	UserID           pgtype.UUID        `json:"user_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	BeforeCreatedAt  pgtype.Timestamptz `json:"before_created_at"`
+	BeforeIssueID    pgtype.UUID        `json:"before_issue_id"`
+	PageLimit        int32              `json:"page_limit"`
 }
 
 type ListIssueUnreadRow struct {
 	IssueID   pgtype.UUID        `json:"issue_id"`
 	Outcome   string             `json:"outcome"`
 	AgentID   pgtype.UUID        `json:"agent_id"`
+	TaskID    pgtype.UUID        `json:"task_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	CommentID pgtype.UUID        `json:"comment_id"`
 }
 
 // One page of the caller's unread issues in one workspace, newest first. Pages
 // continue strictly after the (created_at, issue_id) of the previous page's
 // last row, so every row is reachable however many there are.
+// comment_id is the last live comment the unread run posted on this issue: where
+// opening the issue from the sidebar lands. A manual marker has no run.
+// Guard the inner scan so it can skip the entire comment history in that case.
 func (q *Queries) ListIssueUnread(ctx context.Context, arg ListIssueUnreadParams) ([]ListIssueUnreadRow, error) {
 	rows, err := q.db.Query(ctx, listIssueUnread,
 		arg.WorkspaceID,
 		arg.UserID,
+		arg.HiddenProjectIds,
 		arg.BeforeCreatedAt,
 		arg.BeforeIssueID,
 		arg.PageLimit,
@@ -61,7 +84,9 @@ func (q *Queries) ListIssueUnread(ctx context.Context, arg ListIssueUnreadParams
 			&i.IssueID,
 			&i.Outcome,
 			&i.AgentID,
+			&i.TaskID,
 			&i.CreatedAt,
+			&i.CommentID,
 		); err != nil {
 			return nil, err
 		}
@@ -90,6 +115,77 @@ func (q *Queries) MarkIssueRead(ctx context.Context, arg MarkIssueReadParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const markIssueUnreadForSelectedSubscribers = `-- name: MarkIssueUnreadForSelectedSubscribers :many
+INSERT INTO issue_unread (workspace_id, user_id, issue_id, outcome, agent_id, task_id, created_at)
+SELECT i.workspace_id, s.user_id, i.id, $1::text, $2::uuid, $3::uuid, now()
+FROM issue i
+JOIN issue_subscriber s
+  ON s.issue_id = i.id
+ AND s.user_type = 'member'
+ AND s.unsubscribed_at IS NULL
+ AND s.reason <> 'delegated'
+JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = s.user_id
+LEFT JOIN notification_preference np
+  ON np.workspace_id = i.workspace_id AND np.user_id = s.user_id
+WHERE i.id = $4
+  AND (
+      s.user_id = ANY($5::uuid[])
+      OR ($6::boolean AND np.preferences->>'squad_handoffs' = 'all')
+  )
+ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
+SET outcome = EXCLUDED.outcome,
+    agent_id = EXCLUDED.agent_id,
+    task_id = EXCLUDED.task_id,
+    created_at = EXCLUDED.created_at
+RETURNING workspace_id, user_id
+`
+
+type MarkIssueUnreadForSelectedSubscribersParams struct {
+	Outcome              string        `json:"outcome"`
+	AgentID              pgtype.UUID   `json:"agent_id"`
+	TaskID               pgtype.UUID   `json:"task_id"`
+	IssueID              pgtype.UUID   `json:"issue_id"`
+	TargetUserIds        []pgtype.UUID `json:"target_user_ids"`
+	IncludeLiveFollowers bool          `json:"include_live_followers"`
+}
+
+type MarkIssueUnreadForSelectedSubscribersRow struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
+// Marks an issue unread only for explicitly targeted active member subscribers
+// (e.g. directed @member mentions or an addressed agent_question) and
+// subscribers who opted into verbose squad_handoffs ("all"), unless
+// @include_live_followers is false. Quiet bystanders stay undisturbed
+// (MUL-11687).
+func (q *Queries) MarkIssueUnreadForSelectedSubscribers(ctx context.Context, arg MarkIssueUnreadForSelectedSubscribersParams) ([]MarkIssueUnreadForSelectedSubscribersRow, error) {
+	rows, err := q.db.Query(ctx, markIssueUnreadForSelectedSubscribers,
+		arg.Outcome,
+		arg.AgentID,
+		arg.TaskID,
+		arg.IssueID,
+		arg.TargetUserIds,
+		arg.IncludeLiveFollowers,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkIssueUnreadForSelectedSubscribersRow{}
+	for rows.Next() {
+		var i MarkIssueUnreadForSelectedSubscribersRow
+		if err := rows.Scan(&i.WorkspaceID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markIssueUnreadForSubscribers = `-- name: MarkIssueUnreadForSubscribers :many

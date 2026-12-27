@@ -88,7 +88,7 @@ func workspaceAPIPath(path string, hasWorkspace bool) bool {
 	// describe workspace routing, even when it stays on the API origin.
 	if parts[0] == "attachments" && len(parts) == 3 {
 		switch parts[2] {
-		case "download", "download-metadata", "signed-download":
+		case "download", "download-metadata", "signed-download", "thumbnail", "original":
 			return false
 		}
 	}
