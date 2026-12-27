@@ -67,19 +67,12 @@
     "working_title": "작업 중",
     "needs_me_caught_up": "확인이 필요한 항목이 없습니다",
     "needs_me_caught_up_hint": "질문, 멘션, 실패가 생기면 여기에 표시됩니다",
-    "working_display_settings": "표시 설정",
     "working_settings_title": "작업 중 보기",
     "notifications_title": "알림",
     "working_compact_label": "간결하게 보기",
-    "working_compact_hint": "한 줄 표시로 더 많은 작업 확인",
     "working_workspace_label": "전체 워크스페이스 표시",
-    "working_workspace_hint": "구독하지 않은 팀의 실행 중 이슈 포함",
     "working_sidebar_label": "사이드바에 개수 표시",
-    "working_sidebar_hint": "사이드바 받은 편지함 옆에 실행 중 개수 표시",
-    "working_scope_all_badge": "전체",
-    "working_workspace_others": "워크스페이스 기타",
-    "working_collapse_aria": "섹션 접기",
-    "working_expand_aria": "섹션 펼치기"
+    "working_unsubscribed": "미구독"
   },
   "detail": {
     "select_prompt": "자세히 볼 알림을 선택하세요",

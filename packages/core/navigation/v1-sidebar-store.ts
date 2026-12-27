@@ -104,7 +104,7 @@ export interface V1WorkspaceSidebarPrefs {
   issuesCollapsed: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf is manually collapsed. */
   inboxWorkingCollapsed: boolean;
-  /** Whether the "Workspace others" subgroup inside the Working shelf is manually collapsed. */
+  /** Whether the unsubscribed subgroup inside the Working shelf is manually collapsed. */
   inboxWorkingOthersCollapsed: boolean;
   /** Needs me and Updates share a density, independent of Working. */
   inboxNotificationsCompact: boolean;

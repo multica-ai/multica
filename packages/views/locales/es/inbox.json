@@ -69,19 +69,12 @@
     "working_title": "En curso",
     "needs_me_caught_up": "Nada pendiente por tu parte",
     "needs_me_caught_up_hint": "Aquí aparecen las preguntas, menciones y fallos",
-    "working_display_settings": "Ajustes de vista",
     "working_settings_title": "Vista en curso",
     "notifications_title": "Notificaciones",
     "working_compact_label": "Vista compacta",
-    "working_compact_hint": "Filas de una línea para ver más tareas",
     "working_workspace_label": "Mostrar todo el espacio",
-    "working_workspace_hint": "Incluir asuntos activos del equipo sin suscripción",
     "working_sidebar_label": "Mostrar contador en la barra lateral",
-    "working_sidebar_hint": "Mostrar las tareas en curso junto a la bandeja de entrada",
-    "working_scope_all_badge": "Todo",
-    "working_workspace_others": "Otros del espacio",
-    "working_collapse_aria": "Contraer sección",
-    "working_expand_aria": "Expandir sección"
+    "working_unsubscribed": "Sin suscripción"
   },
   "detail": {
     "select_prompt": "Selecciona una notificación para ver los detalles",

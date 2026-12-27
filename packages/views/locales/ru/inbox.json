@@ -73,19 +73,12 @@
     "working_title": "В работе",
     "needs_me_caught_up": "Нет задач, ожидающих вас",
     "needs_me_caught_up_hint": "Здесь появятся вопросы, упоминания и сбои",
-    "working_display_settings": "Настройки отображения",
     "working_settings_title": "Вид в работе",
     "notifications_title": "Уведомления",
     "working_compact_label": "Компактный вид",
-    "working_compact_hint": "Одна строка на задачу для большего обзора",
     "working_workspace_label": "Показать всё пространство",
-    "working_workspace_hint": "Включить активные задачи команды без подписки",
     "working_sidebar_label": "Показывать счётчик в боковой панели",
-    "working_sidebar_hint": "Отображать число запущенных задач рядом со Входящими",
-    "working_scope_all_badge": "Все",
-    "working_workspace_others": "Остальные в пространстве",
-    "working_collapse_aria": "Свернуть раздел",
-    "working_expand_aria": "Развернуть раздел"
+    "working_unsubscribed": "Без подписки"
   },
   "detail": {
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",

@@ -1927,7 +1927,7 @@ describe("InboxPage", () => {
     listData.tasks = [];
   });
 
-  it("shares effective Workspace others visibility between J/K shortcuts and the list when folded, auto-expanded by deep-link, or manually re-collapsed", () => {
+  it("shares effective Unsubscribed visibility between J/K shortcuts and the list when folded, auto-expanded by deep-link, or manually re-collapsed", () => {
     const setupData = () => {
       reset();
       layout.width = DESKTOP;
@@ -2008,7 +2008,7 @@ describe("InboxPage", () => {
       second.unmount();
 
       // 3. Deep-linked to Teammate B while persisted collapsed: auto-expands so K steps back to A,
-      //    then K steps to personal row and re-folds Workspace others so J skips hidden rows again.
+      //    then K steps to personal row and re-folds Unsubscribed so J skips hidden rows again.
       setupData();
       searchParams = new URLSearchParams("issue=issue-other-b");
       const third = render(
@@ -2031,6 +2031,29 @@ describe("InboxPage", () => {
       fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
       expect(replace).not.toHaveBeenCalled();
       third.unmount();
+
+      // A deep link into a collapsed, unsubscribed-only shelf temporarily
+      // reveals both entries. After manual collapse J must skip the second.
+      setupData();
+      listData.active = [];
+      listData.tasks = listData.tasks.slice(1);
+      listData.v1Prefs = { inboxWorkingScope: "workspace", inboxWorkingCollapsed: true };
+      searchParams = new URLSearchParams("issue=issue-other-a");
+      const single = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      const toggle = single.container.querySelector('[data-slot="v1-inbox-working-toggle"]')!;
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      replace.mockClear();
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalled();
+      single.unmount();
     } finally {
       listData.v1Prefs = undefined;
       listData.tasks = [];
