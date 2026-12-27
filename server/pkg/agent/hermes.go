@@ -839,7 +839,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				finalError = fmt.Sprintf("hermes could not switch to model %q: %v", opts.Model, err)
 				if setupFailureWithholdsSessionID(opts) {
 					sessionID = ""
-				} else if isACPSessionNotFound(err) {
+				} else if isHermesSessionNotFound(err) {
 					// On a resumed session with a model override, the dead
 					// session surfaces here instead of at session/prompt.
 					// Same fix as the prompt path below: clear the id so
@@ -938,7 +938,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			} else {
 				finalStatus = "failed"
 				finalError = fmt.Sprintf("hermes session/prompt failed: %v", err)
-				if opts.ResumeSessionID != "" && isACPSessionNotFound(err) {
+				if opts.ResumeSessionID != "" && isHermesSessionNotFound(err) {
 					// The agent no longer knows the session we resumed.
 					// Hermes echoes the requested id back from
 					// session/resume even when the session is gone, so
@@ -1827,8 +1827,26 @@ func isACPSessionNotFound(err error) bool {
 	if !isACPSessionErrorCode(rpcErr.Code) {
 		return false
 	}
-	return acpSessionNotFoundWording(strings.ToLower(rpcErr.Message+" "+rpcErr.Data)) ||
-		acpSessionNotFoundData(rpcErr.Data)
+	return acpSessionNotFoundWording(strings.ToLower(rpcErr.Message + " " + rpcErr.Data))
+}
+
+// isHermesSessionNotFound is Hermes's session-rejection predicate: the shared
+// wording check plus Hermes's structured data={"details":"not_found"} frame.
+// The structured half stays Hermes-only because `details` is a generic error
+// field; matching it in the package-wide helper would treat an unrelated
+// missing resource as a lost session for every ACP backend.
+func isHermesSessionNotFound(err error) bool {
+	if isACPSessionNotFound(err) {
+		return true
+	}
+	var rpcErr *acpRPCError
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	if !isACPSessionErrorCode(rpcErr.Code) {
+		return false
+	}
+	return acpSessionNotFoundData(rpcErr.Data)
 }
 
 // acpSessionNotFoundWording is the wording half of isACPSessionNotFound, split

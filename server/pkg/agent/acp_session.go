@@ -67,8 +67,27 @@ func isACPResumeRejected(err error) bool {
 	// literals, so "unknown session capability requested" would otherwise be
 	// answered true before the scrub ever ran.
 	text = acpSessionRequestComplaintRe.ReplaceAllString(text, " ")
-	return acpSessionNotFoundWording(text) || acpSessionUnusableRe.MatchString(text) ||
-		acpSessionNotFoundData(rpcErr.Data)
+	return acpSessionNotFoundWording(text) || acpSessionUnusableRe.MatchString(text)
+}
+
+// isACPResumeRejectedByBackend widens isACPResumeRejected with the structured
+// frames a specific runtime uses for a lost session. Hermes Agent reports
+// data={"details":"not_found"} at session/resume; `details` is a generic error
+// field, so matching it for every ACP backend could retire a healthy session
+// on an unrelated missing resource (model, MCP server, cwd). Keep the
+// structured match scoped to the backend that actually emits it.
+func isACPResumeRejectedByBackend(backend string, err error) bool {
+	if isACPResumeRejected(err) {
+		return true
+	}
+	if backend != "hermes" {
+		return false
+	}
+	var rpcErr *acpRPCError
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	return acpSessionNotFoundData(rpcErr.Data)
 }
 
 // acpSessionUnusableRe matches a runtime saying the session id itself is no
@@ -157,7 +176,7 @@ func classifyACPResumeFailure(runCtx context.Context, backend, rpc string, err e
 		return "aborted", "execution cancelled", false
 	}
 	errText = fmt.Sprintf("%s %s failed: %v", backend, rpc, err)
-	if !isACPResumeRejected(err) {
+	if !isACPResumeRejectedByBackend(backend, err) {
 		return "failed", errText, false
 	}
 	if logger != nil {

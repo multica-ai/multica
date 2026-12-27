@@ -3293,29 +3293,11 @@ func TestIsACPSessionNotFound(t *testing.T) {
 			want: false,
 		},
 		{
-			// Hermes Agent reports a lost session at session/resume and
-			// session/prompt as a structured details code with no "session
-			// not found" wording anywhere in message or data (GH #10071,
-			// GH #10081). Without this shape matched, the dead id is never
-			// cleared and every later turn resumes it again.
-			name: "hermes structured not_found details at prompt",
+			// The generic helper must not treat a generic structured "not found"
+			// as a lost session; only Hermes's backend-scoped predicate may.
+			name: "structured details are not the shared helper's call",
 			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
-			want: true,
-		},
-		{
-			name: "hermes structured not_found details at resume",
-			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
-			want: true,
-		},
-		{
-			name: "structured details that do not mean a lost session",
-			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"details":"upstream_timeout"}`},
 			want: false,
-		},
-		{
-			name: "structured details alongside an unrelated field",
-			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"sessionId":"ses_abc","details":"not_found"}`},
-			want: true,
 		},
 		{
 			name: "kimi session not found as invalid_params data",
@@ -3351,6 +3333,59 @@ func TestIsACPSessionNotFound(t *testing.T) {
 			t.Parallel()
 			if got := isACPSessionNotFound(tc.err); got != tc.want {
 				t.Errorf("isACPSessionNotFound(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestIsHermesSessionNotFoundStructuredData pins the Hermes-only structured
+// frame from GH #10071 / GH #10081. It is deliberately not folded into
+// isACPSessionNotFound: `details` is a generic error field shared with every
+// other ACP backend and unrelated failures.
+func TestIsHermesSessionNotFoundStructuredData(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "structured not_found details at prompt",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
+			want: true,
+		},
+		{
+			name: "structured not_found details at resume",
+			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
+			want: true,
+		},
+		{
+			name: "structured details that do not mean a lost session",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"details":"upstream_timeout"}`},
+			want: false,
+		},
+		{
+			name: "structured details alongside an unrelated field",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Internal error", Data: `{"sessionId":"ses_abc","details":"not_found"}`},
+			want: true,
+		},
+		{
+			name: "structured details under an unrelated code",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32601, Message: "Internal error", Data: `{"details":"not_found"}`},
+			want: false,
+		},
+		{
+			name: "shared wording still matches",
+			err:  &acpRPCError{Method: "session/prompt", Code: -32603, Message: "Session not found"},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isHermesSessionNotFound(tc.err); got != tc.want {
+				t.Errorf("isHermesSessionNotFound(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
 	}

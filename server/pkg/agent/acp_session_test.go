@@ -194,12 +194,12 @@ func TestIsACPResumeRejected(t *testing.T) {
 			want: true,
 		},
 		{
-			// Hermes Agent rejects a resumed id with code=-32603 and
-			// data={"details":"not_found"}; neither message nor data carries
-			// the wording the phrase predicates know (GH #10071).
-			name: "hermes structured not_found details at resume",
+			// The structured match is backend-scoped; the shared predicate must
+			// not discard a session on a generic details field (see
+			// TestIsACPResumeRejectedByBackendHermesStructuredData).
+			name: "structured details are not the shared predicate's call",
 			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
-			want: true,
+			want: false,
 		},
 		{
 			name: "structured details that do not mean a lost session",
@@ -212,6 +212,35 @@ func TestIsACPResumeRejected(t *testing.T) {
 			t.Parallel()
 			if got := isACPResumeRejected(tc.err); got != tc.want {
 				t.Errorf("isACPResumeRejected(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestIsACPResumeRejectedByBackendHermesStructuredData pins the Hermes-only
+// structured frame from GH #10071 and proves other ACP backends do not adopt
+// it: `details` is a generic error field, so a missing model, MCP server or
+// cwd could otherwise retire a healthy conversation pointer.
+func TestIsACPResumeRejectedByBackendHermesStructuredData(t *testing.T) {
+	t.Parallel()
+
+	structured := &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`}
+	cases := []struct {
+		name    string
+		backend string
+		err     error
+		want    bool
+	}{
+		{"hermes structured not_found", "hermes", structured, true},
+		{"qoder structured not_found stays rejected only by wording", "qoder", structured, false},
+		{"hermes structured timeout", "hermes", &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"upstream_timeout"}`}, false},
+		{"hermes wording rejection", "hermes", &acpRPCError{Method: "session/resume", Code: -32602, Message: "Invalid session identifier"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isACPResumeRejectedByBackend(tc.backend, tc.err); got != tc.want {
+				t.Errorf("isACPResumeRejectedByBackend(%q, %v) = %v, want %v", tc.backend, tc.err, got, tc.want)
 			}
 		})
 	}
