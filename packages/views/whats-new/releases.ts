@@ -1,7 +1,8 @@
-import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
+import { SkillIcon } from "../skills/lib/skill-icon";
 import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
@@ -327,7 +328,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
       },
       {
         id: "skill-trigger",
-        icon: Sparkles,
+        icon: SkillIcon,
         hero: SKILL_TRIGGER_HERO,
         copy: {
           en: {
@@ -1826,7 +1827,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
       },
       {
         id: "agent-made-themes",
-        icon: Sparkles,
+        icon: Palette,
         action: { kind: "route", to: (p) => `${p.settings()}?tab=appearance` },
         copy: {
           en: {

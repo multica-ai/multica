@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Sparkles } from "@multica/ui/icons";
 import { capturePaywallSeen } from "@multica/core/billing";
 import type { PaidFeature } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -43,11 +42,10 @@ export function PaidFeatureUpgradeBadge({
       <PopoverTrigger
         aria-label={t(($) => $.paid_feature.badge_label)}
         className={cn(
-          "inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-brand/10 px-1.5 text-caption font-medium text-brand transition-colors hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "inline-flex h-5 shrink-0 items-center rounded-md bg-brand/10 px-1.5 text-caption font-medium text-brand transition-colors hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
       >
-        <Sparkles className="size-3" aria-hidden="true" />
         {t(($) => $.paid_feature.business)}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 gap-2 p-3">

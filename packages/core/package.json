@@ -201,6 +201,7 @@
     "./layout-tour": "./layout-tour/index.ts",
     "./star-prompt": "./star-prompt/index.ts",
     "./paths": "./paths/index.ts",
+    "./paths/route-icons": "./paths/route-icons.ts",
     "./hooks": "./hooks.tsx",
     "./hooks/*": "./hooks/*.ts",
     "./query-client": "./query-client.ts",
