@@ -61,8 +61,10 @@ const piExitPipeDrainGrace = 250 * time.Millisecond
 // defaultPiSettledExitGrace is how long Pi may take to exit after a settled
 // run. Pi then waits for extension session_shutdown handlers, MCP servers and
 // credential writes without a limit of its own, and in print mode anything an
-// extension leaves open keeps the process alive.
-const defaultPiSettledExitGrace = 10 * time.Second
+// extension leaves open keeps the process alive. The grace must outlast an
+// OAuth refresh, which Pi allows 15 seconds per request: stopping Pi after the
+// server rotated a refresh token but before Pi saved it signs the user out.
+const defaultPiSettledExitGrace = 30 * time.Second
 
 // piTurnErrorGuard owns the only timer associated with a pending Pi turn
 // error. The stream goroutine records protocol activity; the timer callback
@@ -712,6 +714,8 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// Track the latest explicit stop reason without arming the error guard:
 		// Pi and OMP may compact and continue after a truncated turn.
 		var lastStopReason string
+		// settled and settledAborted describe the latest agent_settled.
+		var settled, settledAborted bool
 		usage := make(map[string]TokenUsage)
 
 		// Pi message_update events can be large (they embed the full message
@@ -756,15 +760,24 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 
 			switch evt.Type {
 			case "agent_settled":
+				settled, settledAborted = true, evt.Aborted
 				settledExit.arm()
-				if rpcMode && evt.Aborted && finalStatus == "completed" {
-					finalStatus = "aborted"
-					finalError = "pi execution aborted"
+
+			// Print mode finishes a run that an extension queued from its
+			// agent_settled handler, and may compact before starting it. RPC mode
+			// has already closed stdin, so its first settlement is final.
+			case "compaction_start":
+				if !rpcMode {
+					settledExit.disarm()
+				}
+			case "compaction_end":
+				// No run has to follow a compaction, so wait for the exit again.
+				if settled {
+					settledExit.arm()
 				}
 			case "agent_start":
-				// Print mode finishes a run that an extension starts from its
-				// agent_settled handler. RPC mode has already closed stdin.
 				if !rpcMode {
+					settled, settledAborted = false, false
 					settledExit.disarm()
 				}
 				trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
@@ -900,6 +913,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// rather than after process cleanup and Wait.
 		if rpcMode {
 			supplements.stop()
+		}
+		if settledAborted && finalStatus == "completed" {
+			finalStatus = "aborted"
+			finalError = label + " execution aborted"
 		}
 		scanErr := scanner.Err()
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
