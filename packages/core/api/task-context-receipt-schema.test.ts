@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { TaskContextReceiptResponseSchema } from "./schemas";
 
@@ -34,5 +35,27 @@ describe("TaskContextReceiptResponseSchema", () => {
     expect(parsed.receipt?.mcp_servers).toEqual([]);
     expect(parsed.receipt?.sources).toEqual([]);
     expect(parsed.receipt?.resumed_session).toBe(false);
+  });
+
+  it.each(["discovered", "not_discovered", "future_discovery_state", undefined])(
+    "preserves optional discovery evidence %s without upgrading load",
+    (discovery) => {
+      const parsed = TaskContextReceiptResponseSchema.parse({ receipt: {
+        runtime: "codex",
+        sources: [{ kind: "skill", name: "review", bytes: 10, delivery: "file", load: "unverified", discovery }],
+      } });
+      expect(parsed.receipt?.sources[0]?.discovery).toBe(discovery);
+      expect(parsed.receipt?.sources[0]?.load).toBe("unverified");
+    },
+  );
+
+  it("drops malformed discovery evidence while retaining the source", () => {
+    const parsed = TaskContextReceiptResponseSchema.parse({ receipt: {
+      runtime: "codex",
+      sources: [{ kind: "skill", load: "unverified", discovery: { body: "not metadata" } }],
+    } });
+    expect(parsed.receipt?.sources).toHaveLength(1);
+    expect(parsed.receipt?.sources[0]?.discovery).toBeUndefined();
+    expect(parsed.receipt?.sources[0]?.load).toBe("unverified");
   });
 });

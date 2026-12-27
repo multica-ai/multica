@@ -309,3 +309,54 @@ func TestContextReceiptUsesMaterializedSkill(t *testing.T) {
 		t.Errorf("skill fingerprint = %q, want the materialized package fingerprint", source.SHA256)
 	}
 }
+
+func TestContextReceiptCodexDiscoveryDoesNotClaimBodyLoading(t *testing.T) {
+	home := t.TempDir()
+	in := contextReceiptInput{
+		Provider: "codex", RuntimeVersion: "codex-cli 0.170.0", CodexHome: home,
+		Skills: []execenv.SkillReceipt{
+			{Name: "found", Available: true},
+			{Name: "shadowed", Available: true},
+			{Name: "renamed", Available: true},
+			{Name: "missing"},
+		},
+	}
+	initial := buildContextReceipt(in)
+	if got := receiptSource(t, initial, ReceiptKindSkill, "found"); got.Discovery != "" || got.Load != ReceiptLoadUnverified {
+		t.Fatalf("unobserved skill: %+v", got)
+	}
+	in.CodexSkillPaths = map[string]string{
+		filepath.Join(home, "skills", "found", "SKILL.md"):   "found",
+		filepath.Join(t.TempDir(), "shadowed", "SKILL.md"):   "shadowed",
+		filepath.Join(home, "skills", "renamed", "SKILL.md"): "different-name",
+		filepath.Join(home, "skills", "missing", "SKILL.md"): "missing",
+	}
+	observed := buildContextReceipt(in)
+	for name, want := range map[string]string{"found": "discovered", "shadowed": "not_discovered", "renamed": "not_discovered", "missing": ""} {
+		source := receiptSource(t, observed, ReceiptKindSkill, name)
+		if source.Discovery != want {
+			t.Errorf("skill %s discovery = %q, want %q", name, source.Discovery, want)
+		}
+		if name != "missing" && (source.Load != ReceiptLoadUnverified || source.Delivery != ReceiptDeliveryFile || source.VerifiedVersion != "") {
+			t.Errorf("catalog evidence changed loading or file delivery: %+v", source)
+		}
+	}
+	for _, custom := range []bool{false, true} {
+		in.CustomRuntime = custom
+		if !custom {
+			in.Provider = "claude"
+		} else {
+			in.Provider = "codex"
+		}
+		if source := receiptSource(t, buildContextReceipt(in), ReceiptKindSkill, "found"); source.Discovery != "" {
+			t.Errorf("non-Codex/custom runtime claimed discovery: %+v", source)
+		}
+	}
+	wire, err := json.Marshal(observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), home) {
+		t.Fatalf("receipt leaked the absolute Codex home: %s", wire)
+	}
+}

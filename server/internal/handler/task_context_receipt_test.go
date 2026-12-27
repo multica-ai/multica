@@ -123,10 +123,36 @@ func TestTaskContextReceipt_RejectsMalformed(t *testing.T) {
 	negative["sources"] = []map[string]any{{"kind": "skill", "bytes": -1, "delivery": "file", "load": "unverified"}}
 	reportContextReceipt(t, taskID, negative).Want(http.StatusBadRequest)
 
+	longDiscovery := sampleContextReceipt()
+	longDiscovery["sources"] = []map[string]any{{"kind": "skill", "bytes": 1, "load": "unverified", "discovery": strings.Repeat("x", maxContextReceiptString+1)}}
+	reportContextReceipt(t, taskID, longDiscovery).Want(http.StatusBadRequest)
+
 	reportContextReceipt(t, taskID, nil).Want(http.StatusBadRequest)
 
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_context_receipt WHERE task_id = $1`, taskID); n != 0 {
 		t.Fatalf("rejected receipts stored %d rows", n)
+	}
+}
+
+func TestTaskContextReceipt_SkillDiscoveryRoundTrip(t *testing.T) {
+	_, taskID := contextReceiptFixture(t, "discovery")
+	for _, discovery := range []string{"discovered", "not_discovered", "future_discovery_state", ""} {
+		receipt := sampleContextReceipt()
+		receipt["runtime"] = "codex"
+		receipt["runtime_version"] = "0.170.0"
+		receipt["sources"] = []map[string]any{{
+			"kind": "skill", "name": "review", "bytes": 1, "delivery": "file",
+			"load": "unverified", "discovery": discovery,
+		}}
+		reportContextReceipt(t, taskID, receipt).Want(http.StatusNoContent)
+		var got contextReceiptResponse
+		getContextReceipt(t, taskID, testUserID).Want(http.StatusOK).JSON(&got)
+		if got.Receipt == nil || len(got.Receipt.Sources) != 1 {
+			t.Fatalf("receipt = %+v", got.Receipt)
+		}
+		if source := got.Receipt.Sources[0]; source.Discovery != discovery || source.Load != "unverified" {
+			t.Fatalf("discovery must survive storage separately from load: %+v", source)
+		}
 	}
 }
 
