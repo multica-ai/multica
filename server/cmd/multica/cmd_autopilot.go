@@ -70,6 +70,13 @@ var autopilotRunsCmd = &cobra.Command{
 	RunE:  runAutopilotRuns,
 }
 
+var autopilotRunCmd = &cobra.Command{
+	Use:   "run <autopilot-id> <run-id>",
+	Short: "Show one autopilot run, including its full trigger payload",
+	Args:  exactArgs(2),
+	RunE:  runAutopilotRun,
+}
+
 var autopilotDeliveriesCmd = &cobra.Command{
 	Use:   "deliveries <id>",
 	Short: "List webhook deliveries for an autopilot, including ones that created no run",
@@ -120,6 +127,7 @@ func init() {
 	autopilotCmd.AddCommand(autopilotDeleteCmd)
 	autopilotCmd.AddCommand(autopilotTriggerCmd)
 	autopilotCmd.AddCommand(autopilotRunsCmd)
+	autopilotCmd.AddCommand(autopilotRunCmd)
 	autopilotCmd.AddCommand(autopilotDeliveriesCmd)
 	autopilotCmd.AddCommand(autopilotTriggerAddCmd)
 	autopilotCmd.AddCommand(autopilotTriggerListCmd)
@@ -172,6 +180,9 @@ func init() {
 	autopilotRunsCmd.Flags().Int("limit", 20, "Max number of runs to return")
 	autopilotRunsCmd.Flags().Int("offset", 0, "Pagination offset")
 	autopilotRunsCmd.Flags().String("output", "table", "Output format: table or json")
+
+	// run
+	autopilotRunCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// deliveries
 	autopilotDeliveriesCmd.Flags().Int("limit", 20, "Max number of deliveries to return (server caps at 100)")
@@ -684,6 +695,40 @@ func autopilotWriteRequestError(action string, err error) error {
 // than be reported as a successful trigger.
 func autopilotRunStarted(status string) bool {
 	return status == "issue_created" || status == "running"
+}
+
+func runAutopilotRun(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	autopilotRef, err := resolveAutopilotID(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve autopilot: %w", err)
+	}
+	path := "/api/autopilots/" + autopilotRef.ID + "/runs/" + url.PathEscape(args[1])
+	var run map[string]any
+	if err := client.GetJSON(ctx, path, &run); err != nil {
+		return fmt.Errorf("get run: %w", err)
+	}
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, run)
+	}
+	headers := []string{"ID", "SOURCE", "STATUS", "ISSUE", "TRIGGERED_AT", "COMPLETED_AT"}
+	cli.PrintTable(os.Stdout, headers, [][]string{{
+		strVal(run, "id"),
+		strVal(run, "source"),
+		strVal(run, "status"),
+		strVal(run, "issue_id"),
+		strVal(run, "triggered_at"),
+		strVal(run, "completed_at"),
+	}})
+	return nil
 }
 
 func runAutopilotRuns(cmd *cobra.Command, args []string) error {

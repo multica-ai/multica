@@ -1636,3 +1636,48 @@ func TestRunAutopilotDeliveriesShowsIgnoredReason(t *testing.T) {
 		t.Fatalf("json output dropped payload_condition_failure:\n%s", out)
 	}
 }
+
+func newAutopilotRunTestCmd(output string) *cobra.Command {
+	cmd := &cobra.Command{Use: "run"}
+	cmd.Flags().String("output", output, "")
+	return cmd
+}
+
+// TestRunAutopilotRunPrintsFullTriggerPayload covers the CLI fetch path that
+// the bounded run-only prompt points agents at (GH #8532).
+func TestRunAutopilotRunPrintsFullTriggerPayload(t *testing.T) {
+	const autopilotID = "11111111-1111-1111-1111-111111111111"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/autopilots/"+autopilotID+"/runs/run-1" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":              "run-1",
+			"autopilot_id":    autopilotID,
+			"source":          "webhook",
+			"status":          "completed",
+			"trigger_payload": map[string]any{"big": strings.Repeat("x", 64)},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	out, err := captureStdout(t, func() error {
+		return runAutopilotRun(newAutopilotRunTestCmd("json"), []string{autopilotID, "run-1"})
+	})
+	if err != nil {
+		t.Fatalf("runAutopilotRun: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("json output invalid: %v\n%s", err, out)
+	}
+	if got["id"] != "run-1" || got["trigger_payload"] == nil {
+		t.Fatalf("run output missing id or trigger_payload:\n%s", out)
+	}
+}

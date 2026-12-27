@@ -1214,9 +1214,9 @@ func TestBuildPromptAutopilotRunOnly(t *testing.T) {
 	// runtime brief used to render the same set, which both broke its own
 	// no-per-run-values contract and left two hand-maintained copies to drift
 	// (MUL-6984); execenv.TestAutopilotBriefByteIdenticalAcrossRunScopedFields
-	// pins the brief's side of that split. The payload is rendered whole:
-	// ingress already caps a webhook body at 256 KiB, and truncating at the
-	// only rendering would drop input no CLI can fetch back.
+	// pins the brief's side of that split. Small payloads are rendered whole;
+	// oversized ones keep head and tail previews with an `autopilot run`
+	// pointer (GH #8532).
 	for _, want := range []string{
 		"run-only mode",
 		"Autopilot run ID: run-1",
