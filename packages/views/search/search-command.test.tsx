@@ -1239,18 +1239,51 @@ describe("SearchCommand", () => {
       expect(renderedValues().every((v) => v.startsWith("status:"))).toBe(true);
     });
 
-    it("selects the first row of a submenu opened with an empty query, and the root's on the way back", async () => {
+    it("selects the current status row of a submenu opened with an empty query, and the root's first row on the way back", async () => {
       const user = userEvent.setup();
       renderSearch();
       await rowText("Change status...");
       await user.keyboard("{Enter}");
 
       expect(screen.getByRole("navigation", { name: "Current menu" })).toHaveTextContent("MUL-42Change status");
-      expect(selectedValue()).toBe(renderedValues()[0]);
+      // The check sits on the issue's current status (todo), so the highlight
+      // starts there, not on the first row (backlog).
+      expect(selectedValue()).toBe("status:todo");
+      expect(renderedValues()[0]).not.toBe("status:todo");
 
       await user.keyboard("{ArrowDown}{Backspace}");
       expect(await screen.findByPlaceholderText(PLACEHOLDER)).toBeInTheDocument();
       expect(selectedValue()).toBe(renderedValues()[0]);
+    });
+
+    it("starts on the current status so ArrowDown measures the real distance to the target", async () => {
+      const user = userEvent.setup();
+      for (const token of registered.splice(0)) useCommandBarContextStore.getState().unregister(token);
+      const reviewing = makeIssue({ id: "issue-9", identifier: "MUL-9", status: "in_review" });
+      registerContext({ kind: "issue", issue: reviewing });
+
+      renderSearch();
+      await rowText("Change status...");
+      await user.keyboard("{Enter}");
+
+      expect(screen.getByRole("navigation", { name: "Current menu" })).toHaveTextContent("MUL-9Change status");
+      expect(selectedValue()).toBe("status:in_review");
+      // In review → blocked → done: two Downs reach Done from where the issue is.
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(selectedValue()).toBe("status:done");
+    });
+
+    it("falls back to the first match once a query filters the submenu", async () => {
+      const user = userEvent.setup();
+      renderSearch();
+      await rowText("Change status...");
+      await user.keyboard("{Enter}");
+      expect(selectedValue()).toBe("status:todo");
+
+      // The submenu's own page input (its placeholder is "Filter..."), not the
+      // root search box left behind under the breadcrumb.
+      await user.type(screen.getByPlaceholderText("Filter..."), "don");
+      expect(selectedValue()).toBe("status:done");
     });
 
     it("ranks the issue's command first when its name is typed", async () => {

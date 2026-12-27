@@ -128,6 +128,14 @@ export function IssueStatusPage({ target, query }: { target: IssueTarget; query:
           data-type="option"
           key={option.key}
           value={`status:${option.key}`}
+          // With no query typed, the row the check sits on — the issues'
+          // current status — opens selected: the highlight then matches the
+          // check, and ArrowDown/Up measure the real distance to the target
+          // (In review → ↓↓ reaches Done). A query falls back to the first
+          // match, the palette-wide rule.
+          {...(!query.trim() && option.key === current
+            ? { "data-initial-select": "true" }
+            : {})}
           onSelect={() => select(option.key)}
           className={ROW_CLASS}
         >

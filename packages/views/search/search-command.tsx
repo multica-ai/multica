@@ -246,6 +246,13 @@ const PALETTE_NAV_DURATION = 0.14;
 const PALETTE_PREFETCH_DEBOUNCE_MS = 80;
 const ENABLED_ITEM = '[cmdk-item=""]:not([aria-disabled="true"])';
 const AUTO_SELECT_ITEM = '[cmdk-item=""]:not([aria-disabled="true"]):not([data-no-auto-select="true"])';
+/**
+ * A row a page nominates as the opening selection (e.g. the issue's current
+ * status on its Change status page): the check already sits there, so the
+ * highlight should too and both arrows measure a real distance. Wins over the
+ * first row; absent (or filtered out by a query), the first row is picked.
+ */
+const INITIAL_SELECT_ITEM = `${AUTO_SELECT_ITEM}[data-initial-select="true"]`;
 const NO_AUTO_SELECT_SENTINEL = "__palette_no_selection__";
 
 /** Keys cmdk moves the selection on: arrows, and ⌃N/⌃J/⌃P/⌃K. */
@@ -384,7 +391,10 @@ function PaletteFrame({
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!active || !list || selectionMovedRef.current) return;
-    const first = list.querySelector(AUTO_SELECT_ITEM);
+    // A page's nominated row (the issue's current status) wins over the top
+    // row so the opening selection matches the row the check already sits on.
+    const first =
+      list.querySelector(INITIAL_SELECT_ITEM) ?? list.querySelector(AUTO_SELECT_ITEM);
     if (first) {
       const value = first.getAttribute("data-value");
       if (!value || value === selected) return;
