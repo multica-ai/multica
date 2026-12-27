@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestPeriodicSweepStopsWithItsContext(t *testing.T) {
@@ -1342,6 +1343,122 @@ func TestExpireStaleQueuedTasksRespectsBatchLimit(t *testing.T) {
 	}
 	if remaining != 3 {
 		t.Fatalf("expected 3 queued tasks remaining after batched sweep, got %d", remaining)
+	}
+}
+
+// setupExpiredQueuedBacklog queues n tasks, each on its own in_progress issue,
+// behind the integration agent's runtime, which has been offline just as long.
+// The returned grace is far beyond any other fixture's age, so a sweep using it
+// expires only these tasks.
+func setupExpiredQueuedBacklog(t *testing.T, n int) (issueIDs []string, grace time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	const age = 11 * 365 * 24 * time.Hour
+
+	var agentID, runtimeID string
+	if err := testPool.QueryRow(ctx, `
+		SELECT a.id, a.runtime_id FROM agent a
+		JOIN member m ON m.workspace_id = a.workspace_id
+		JOIN "user" u ON u.id = m.user_id
+		WHERE u.email = $1
+		LIMIT 1
+	`, integrationTestEmail).Scan(&agentID, &runtimeID); err != nil {
+		t.Fatalf("failed to find test agent: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = ANY($1::uuid[])`), issueIDs)
+		testPool.Exec(ctx, testutil.DeleteIssuesWhere(`id = ANY($1::uuid[])`), issueIDs)
+	})
+	for i := range n {
+		var issueID string
+		if err := testPool.QueryRow(ctx, `
+			WITH bumped AS (
+				UPDATE workspace SET issue_counter = issue_counter + 1
+				WHERE id = $1 RETURNING issue_counter
+			)
+			INSERT INTO issue (workspace_id, title, status, priority, creator_type, creator_id, assignee_type, assignee_id, number)
+			SELECT $1, 'Queued expiry sweep test', 'in_progress', 'none', 'member', m.user_id, 'agent', $2, (SELECT issue_counter FROM bumped)
+			FROM member m WHERE m.workspace_id = $1 LIMIT 1
+			RETURNING id
+		`, testWorkspaceID, agentID).Scan(&issueID); err != nil {
+			t.Fatalf("failed to create issue %d: %v", i, err)
+		}
+		issueIDs = append(issueIDs, issueID)
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, created_at)
+			VALUES ($1, $2, $3, 'queued', 0, now() - make_interval(secs => $4))
+		`, agentID, runtimeID, issueID, age.Seconds()); err != nil {
+			t.Fatalf("failed to insert backlog task %d: %v", i, err)
+		}
+	}
+	ageOutAgentRuntime(t, agentID, age)
+	return issueIDs, age - 365*24*time.Hour
+}
+
+// TestSweepExpiredQueuedTasksDrainsFullBatches: one replica now does the work
+// every replica used to share, so a run keeps going while batches come back
+// full, up to queuedExpireMaxBatches; the next run takes what is left.
+func TestSweepExpiredQueuedTasksDrainsFullBatches(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	const batchSize = 2
+	const perRun = batchSize * queuedExpireMaxBatches
+	issueIDs, grace := setupExpiredQueuedBacklog(t, perRun+1)
+	taskSvc := service.NewTaskService(db.New(testPool), testPool, nil, events.New())
+
+	for run, want := range []int{perRun, 1, 0} {
+		expired, err := sweepExpiredQueuedTasks(t.Context(), taskSvc, grace, batchSize)
+		if err != nil {
+			t.Fatalf("run %d: %v", run+1, err)
+		}
+		if expired != want {
+			t.Fatalf("run %d expired %d tasks, want %d", run+1, expired, want)
+		}
+	}
+
+	var failed int
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT COUNT(*) FROM agent_task_queue
+		WHERE issue_id = ANY($1::uuid[]) AND status = 'failed' AND failure_reason = 'queued_expired'
+	`, issueIDs).Scan(&failed); err != nil {
+		t.Fatalf("count expired tasks: %v", err)
+	}
+	if failed != len(issueIDs) {
+		t.Fatalf("expired tasks = %d, want %d", failed, len(issueIDs))
+	}
+}
+
+// TestSweepExpiredQueuedTasksFinishesFollowUpAfterTimeout: the scheduler bounds
+// each run with a timeout. Once a batch is committed no later run sees it, so a
+// timeout during its follow-up must not leave issues stuck in_progress.
+func TestSweepExpiredQueuedTasksFinishesFollowUpAfterTimeout(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	issueIDs, grace := setupExpiredQueuedBacklog(t, 3)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	bus := events.New()
+	bus.Subscribe(protocol.EventTaskFailed, func(events.Event) { cancel() })
+	taskSvc := service.NewTaskService(db.New(testPool), testPool, nil, bus)
+
+	if _, err := sweepExpiredQueuedTasks(ctx, taskSvc, grace, 10); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the run was never cancelled; the test proves nothing")
+	}
+
+	var reset int
+	if err := testPool.QueryRow(t.Context(), `
+		SELECT COUNT(*) FROM issue WHERE id = ANY($1::uuid[]) AND status = 'todo'
+	`, issueIDs).Scan(&reset); err != nil {
+		t.Fatalf("count reset issues: %v", err)
+	}
+	if reset != len(issueIDs) {
+		t.Fatalf("issues reset to todo = %d, want %d", reset, len(issueIDs))
 	}
 }
 

@@ -160,13 +160,14 @@ describe("RichContent link routing", () => {
     );
   });
 
-  it("keeps an attachment download URL on the app origin external", () => {
+  it("opens a same-origin non-UUID attachment link externally without intercepting it", () => {
     const download = `${APP_ORIGIN}/api/attachments/abc/download`;
     renderContent(`[report.pdf](${download})`);
 
     screen.getByText("report.pdf").click();
 
     expect(navigatedPaths).toEqual([]);
+    expect(downloadAttachmentSpy).not.toHaveBeenCalled();
     expect(openSpy).toHaveBeenCalledWith(
       download,
       "_blank",
@@ -299,16 +300,6 @@ describe("RichContent link routing", () => {
 
     expect(getAttachmentForDownload).not.toHaveBeenCalled();
     expect(openSpy).toHaveBeenCalledWith(other, "_blank", "noopener,noreferrer");
-  });
-
-  it("does not intercept a non-UUID /api/attachments link", () => {
-    const download = `${APP_ORIGIN}/api/attachments/abc/download`;
-    renderContent(`[report.pdf](${download})`);
-
-    screen.getByText("report.pdf").click();
-
-    expect(downloadAttachmentSpy).not.toHaveBeenCalled();
-    expect(openSpy).toHaveBeenCalledWith(download, "_blank", "noopener,noreferrer");
   });
 
   it("keeps another deployment's attachment URL on the external link path", () => {
