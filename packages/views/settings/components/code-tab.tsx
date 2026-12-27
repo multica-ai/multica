@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowUpRight, ExternalLink, Link2, MoreHorizontal, Pause, Play, Sparkles, Unplug } from "@multica/ui/icons";
+import { ArrowUpRight, ExternalLink, Link2, MoreHorizontal, Pause, Play, Unplug } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Switch } from "@multica/ui/components/ui/switch";
@@ -476,17 +476,11 @@ export function CodeTab() {
           </div>
           {connected && flags.agentGitIdentityMode === "host" && isManager ? (
             <div className="flex flex-col gap-3 bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-start gap-2">
-                <Sparkles
-                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <div className="min-w-0 text-caption leading-5 text-muted-foreground">
-                  <span className="font-medium text-foreground">
-                    {t(($) => $.code.agent_git_identity.upgrade_title)}
-                  </span>{" "}
-                  — {t(($) => $.code.agent_git_identity.upgrade_description)}
-                </div>
+              <div className="min-w-0 text-caption leading-5 text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {t(($) => $.code.agent_git_identity.upgrade_title)}
+                </span>{" "}
+                — {t(($) => $.code.agent_git_identity.upgrade_description)}
               </div>
               <Button
                 variant="outline"

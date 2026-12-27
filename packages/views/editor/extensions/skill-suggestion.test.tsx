@@ -114,6 +114,7 @@ describe("SkillPickerList modes", () => {
       </I18nWrapper>,
     );
     expect(screen.getByText(enEditor.skill_picker.group_workspace)).toBeInTheDocument();
+    expect(screen.getByRole("button").querySelector(".icon-book-open-text")).toBeInTheDocument();
   });
 
   it("labels unbound workspace skills as reference only in reference mode", () => {
