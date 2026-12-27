@@ -692,6 +692,7 @@ func boundCommentForPrompt(issueID, commentID, threadID, content string, budget 
 		return content
 	}
 	if keepBudget <= 0 {
+		*budget = 0
 		return commentPromptOmittedMarker(issueID, commentID, threadID, len(content))
 	}
 	headBudget := min(keepBudget/2, commentPromptHeadBytes)
@@ -702,9 +703,15 @@ func boundCommentForPrompt(issueID, commentID, threadID, content string, budget 
 		*budget -= rendered
 		return content
 	}
-	*budget -= commentPromptRenderedLen(head) + commentPromptRenderedLen(tail)
 	omitted := len(content) - len(head) - len(tail)
 	marker := commentPromptOmittedMarker(issueID, commentID, threadID, omitted)
+	// Charge the marker and both previews to the budget: emitters that keep
+	// producing markers after the budget is spent would otherwise grow the
+	// prompt without bound when a claim carries hundreds of coalesced comments.
+	*budget -= commentPromptRenderedLen(head) + commentPromptRenderedLen(tail) + commentPromptRenderedLen(marker)
+	if *budget < 0 {
+		*budget = 0
+	}
 	switch {
 	case head == "" && tail == "":
 		return marker
@@ -722,7 +729,7 @@ func commentPromptOmittedMarker(issueID, commentID, threadID string, omitted int
 	if ref == "" {
 		ref = commentID
 	}
-	return fmt.Sprintf("[comment %s: %d bytes omitted; read the full text with `multica issue comment list %s --thread %s --compact --output json`]", commentID, omitted, issueID, ref)
+	return fmt.Sprintf("[comment %s: %d bytes omitted; read the full text with `multica issue comment list %s --thread %s --full --compact --output json`]", commentID, omitted, issueID, ref)
 }
 
 // commentPromptRenderedLen is the size the comment text occupies after the
@@ -849,6 +856,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// the ids.
 		if len(task.CoalescedComments) > 0 {
 			editedCoalesced := 0
+			budgetOmittedBodies := 0
 			fmt.Fprintf(&b, "This run also covers %d earlier comment(s) posted before it started — you must read and address them too, not just the one above. They may be in different threads, so each is reproduced here with its own thread:\n\n", len(task.CoalescedComments))
 			for _, cc := range task.CoalescedComments {
 				authorLabel := "A user"
@@ -881,8 +889,19 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 					b.WriteString(" — current version]")
 				}
 				b.WriteString(":\n")
+				if commentBudget <= 0 {
+					// The budget is spent; keep the comment identity above but
+					// skip its body. One consolidated pointer below replaces
+					// per-comment markers so hundreds of folded comments cannot
+					// grow the prompt without bound.
+					budgetOmittedBodies++
+					continue
+				}
 				content := boundCommentForPrompt(task.IssueID, cc.ID, cc.ThreadID, cc.Content, &commentBudget)
 				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(content), "\n", "\n  > "))
+			}
+			if budgetOmittedBodies > 0 {
+				fmt.Fprintf(&b, "\nBodies of %d earlier comment(s) above were omitted to keep this prompt bounded; read any of them with `multica issue comment list %s --thread <thread-id> --full --compact --output json` using the thread id shown above.\n", budgetOmittedBodies, task.IssueID)
 			}
 			if editedCoalesced > 0 {
 				leadIn := ""

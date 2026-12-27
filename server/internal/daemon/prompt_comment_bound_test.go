@@ -45,7 +45,7 @@ func TestBuildCommentPromptBoundsLongTriggerComment(t *testing.T) {
 	for _, want := range []string{
 		"comment comment-trigger:",
 		"bytes omitted",
-		"multica issue comment list issue-1 --thread thread-root --compact --output json",
+		"multica issue comment list issue-1 --thread thread-root --full --compact --output json",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt missing %q", want)
@@ -84,8 +84,11 @@ func TestBuildCommentPromptBoundsLongCoalescedComments(t *testing.T) {
 	if len(prompt) > commentPromptBudgetBytes+8<<10 {
 		t.Errorf("prompt = %d bytes, want it bounded near the %d-byte comment budget", len(prompt), commentPromptBudgetBytes)
 	}
-	if want := "multica issue comment list issue-1 --thread t5 --compact --output json"; !strings.Contains(prompt, want) {
-		t.Errorf("prompt missing pointer for the last folded comment: %q", want)
+	if !strings.Contains(prompt, "Bodies of") {
+		t.Errorf("prompt missing the consolidated omitted-bodies note")
+	}
+	if want := "multica issue comment list issue-1 --thread <thread-id> --full --compact --output json"; !strings.Contains(prompt, want) {
+		t.Errorf("prompt missing consolidated pointer %q", want)
 	}
 }
 

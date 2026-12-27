@@ -235,8 +235,9 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 	// memberSkillTexts already found in it, so each comment is rewritten
 	// exactly once.
 	user := make([]string, 0, len(texts))
+	userBudget := commentPromptBudgetBytes
 	next := 0
-	rewritten := func(content string) string {
+	rewritten := func(content, commentID, threadID string) string {
 		var matches []slashSkillMatch
 		if next < len(texts) {
 			matches = texts[next].matches
@@ -249,6 +250,10 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 			if len(user) == 0 {
 				message = strings.TrimSpace(nativeCommandArguments(content, matches, selected, invocation.Skills[0].Name))
 			}
+			// Claude's native command carries this argument text separately
+			// from the bounded prompt quote; bound it with the same helper so
+			// the full comment body cannot bypass the prompt budget here.
+			message = boundCommentForPrompt(task.IssueID, commentID, threadID, message, &userBudget)
 			user = append(user, message)
 		}
 		return text
@@ -259,11 +264,11 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 	task.CoalescedComments = append([]CoalescedCommentData(nil), task.CoalescedComments...)
 	for i, cc := range task.CoalescedComments {
 		if cc.AuthorType == "member" && cc.Content != "" {
-			task.CoalescedComments[i].Content = rewritten(cc.Content)
+			task.CoalescedComments[i].Content = rewritten(cc.Content, cc.ID, cc.ThreadID)
 		}
 	}
 	if task.TriggerAuthorType == "member" && task.TriggerCommentContent != "" {
-		content := rewritten(task.TriggerCommentContent)
+		content := rewritten(task.TriggerCommentContent, task.TriggerCommentID, task.TriggerThreadID)
 		if strings.TrimSpace(content) == "" {
 			// A pure skill-capsule comment strips to nothing. The comment
 			// prompt treats an empty trigger body as "server could not fetch

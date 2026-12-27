@@ -399,6 +399,27 @@ func TestBuildRuntimePromptIssuePureCapsuleAlone(t *testing.T) {
 	}
 }
 
+// TestBuildRuntimePromptIssueBoundsClaudeUserMessage pins that the prompt
+// bound also covers the argument text Claude's native slash-command block
+// carries, which is built separately from the quoted comment.
+func TestBuildRuntimePromptIssueBoundsClaudeUserMessage(t *testing.T) {
+	dirs := issueSkillDirs(t)
+	long := strings.Repeat("log line\n", 12000)
+	task := issueSkillTask("[/review](slash://skill/one) " + long)
+	_, invocation := buildRuntimePrompt(task, "claude", dirs)
+	if invocation == nil {
+		t.Fatal("selection missing")
+	}
+	if len(invocation.UserMessage) > commentPromptBudgetBytes+2<<10 {
+		t.Fatalf("UserMessage = %d bytes, want it bounded near %d", len(invocation.UserMessage), commentPromptBudgetBytes)
+	}
+	for _, want := range []string{"bytes omitted", "multica issue comment list issue-1 --thread", "--full --compact --output json"} {
+		if !strings.Contains(invocation.UserMessage, want) {
+			t.Errorf("UserMessage missing %q", want)
+		}
+	}
+}
+
 func TestMemberSkillTextsChatGateUnchanged(t *testing.T) {
 	// A chat task on an issue-less run keeps exactly one member text; an
 	// issue task never consults ChatSkillMessage even when a stale server
