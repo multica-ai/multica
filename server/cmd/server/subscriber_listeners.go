@@ -200,8 +200,9 @@ func subscribeDelegatedHuman(bus *events.Bus, pool *pgxpool.Pool, queries *db.Qu
 	// never resolve someone from another tenant (the MUL-4252 guard the comment
 	// chain already applies).
 	facts, err := queries.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
-		OriginTaskID: issue.OriginID,
-		WorkspaceID:  parseUUID(workspaceID),
+		OriginTaskID:   issue.OriginID,
+		WorkspaceID:    parseUUID(workspaceID),
+		ThroughWakeups: true,
 	})
 	if err != nil {
 		// A missing origin task is normal (cancelled/reaped run), not an error
@@ -212,10 +213,11 @@ func subscribeDelegatedHuman(bus *events.Bus, pool *pgxpool.Pool, queries *db.Qu
 	}
 
 	human, reason, ok := attribution.DelegatedSubscriber(attribution.SubscriptionFacts{
-		CreatorType:      issue.CreatorType,
-		OriginType:       issue.OriginType.String,
-		OriginOriginator: facts.OriginatorUserID,
-		OriginRootSource: attribution.Source(facts.RootSource.String),
+		CreatorType:            issue.CreatorType,
+		OriginType:             issue.OriginType.String,
+		OriginOriginator:       facts.OriginatorUserID,
+		OriginRootSource:       attribution.Source(facts.RootSource.String),
+		OriginRootMemberWakeup: facts.RootMemberWakeup,
 	})
 	if !ok {
 		return

@@ -187,6 +187,79 @@ func TestDelegatedSubscribe_UnattributedOriginSubscribesNobody(t *testing.T) {
 	}
 }
 
+// createWakeupTaskInChain inserts a run started by an issue wakeup. A
+// member-registered wakeup carries trigger_owner + issue_wakeup evidence with
+// no delegated_from_task_id; one registered by the member's own run points at
+// that run.
+func createWakeupTaskInChain(t *testing.T, agentID, runtimeID string, originator, delegatedFrom pgtype.UUID, wakeupSystem string) pgtype.UUID {
+	t.Helper()
+	context := `{"wakeup_id":"00000000-0000-0000-0000-000000000001"}`
+	if wakeupSystem != "" {
+		context = `{"wakeup_id":"00000000-0000-0000-0000-000000000001","wakeup_system":"` + wakeupSystem + `"}`
+	}
+	return util.MustParseUUID(workspaceFixture(t).Task(t, agentID, testutil.Cols{
+		"runtime_id":             runtimeID,
+		"originator_user_id":     originator,
+		"accountable_user_id":    originator,
+		"originator_source":      "trigger_owner",
+		"trigger_evidence_kind":  "issue_wakeup",
+		"delegated_from_task_id": delegatedFrom,
+		"context":                context,
+	}))
+}
+
+// TestDelegatedSubscribe_HumanWakeupSubscribesOriginator is GH #13319: a
+// sub-issue filed inside a wakeup run a member triggered must subscribe that
+// member, while an autopilot-originated or platform wakeup chain still must
+// not.
+func TestDelegatedSubscribe_HumanWakeupSubscribesOriginator(t *testing.T) {
+	queries := db.New(testPool)
+	bus := events.New()
+	registerSubscriberListeners(bus, testPool)
+
+	agentID, runtimeID := firstFixtureAgent(t)
+	human := util.MustParseUUID(testUserID)
+	memberRoot := createAgentTaskInChain(t, agentID, runtimeID, human, "direct_human", pgtype.UUID{})
+	autopilotRoot := createAgentTaskInChain(t, agentID, runtimeID, human, "trigger_owner", pgtype.UUID{})
+
+	for _, tc := range []struct {
+		name   string
+		origin func() pgtype.UUID
+		want   bool
+	}{
+		{
+			name:   "member-registered wakeup",
+			origin: func() pgtype.UUID { return createWakeupTaskInChain(t, agentID, runtimeID, human, pgtype.UUID{}, "") },
+			want:   true,
+		},
+		{
+			name:   "wakeup registered by the member's run",
+			origin: func() pgtype.UUID { return createWakeupTaskInChain(t, agentID, runtimeID, human, memberRoot, "") },
+			want:   true,
+		},
+		{
+			name:   "wakeup registered by an autopilot's run",
+			origin: func() pgtype.UUID { return createWakeupTaskInChain(t, agentID, runtimeID, human, autopilotRoot, "") },
+			want:   false,
+		},
+		{
+			name: "platform wakeup rule",
+			origin: func() pgtype.UUID {
+				return createWakeupTaskInChain(t, agentID, runtimeID, human, pgtype.UUID{}, "child_done")
+			},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issueID := createAgentOriginIssue(t, agentID, "agent_create", tc.origin(), pgtype.UUID{})
+			publishAgentIssueCreated(bus, issueID, agentID)
+			if got := isSubscribed(t, queries, issueID, "member", testUserID); got != tc.want {
+				t.Fatalf("subscribed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestDelegatedSubscribe_ArmedTriggerRunSubscribesNobody is MUL-7051 as the user
 // met it: an autopilot fires on its schedule, its agent files issues all day,
 // and the member who armed the trigger months ago is subscribed to every one.

@@ -125,6 +125,29 @@ func TestDelegatedSubscriber_ArmedTriggerChainSubscribesNobody(t *testing.T) {
 	}
 }
 
+// TestDelegatedSubscriber_MemberWakeupInheritsHuman covers GH #13319: a run
+// started by an issue wakeup a member registered is labelled trigger_owner
+// like an autopilot's, but the member asked for it. Issues filed inside that
+// run inherit the member's visibility instead of silently notifying nobody.
+func TestDelegatedSubscriber_MemberWakeupInheritsHuman(t *testing.T) {
+	got, reason, ok := DelegatedSubscriber(SubscriptionFacts{
+		CreatorType:            "agent",
+		OriginType:             "agent_create",
+		OriginOriginator:       human,
+		OriginRootSource:       SourceTriggerOwner,
+		OriginRootMemberWakeup: true,
+	})
+	if !ok {
+		t.Fatal("a member-registered wakeup chain must subscribe the member")
+	}
+	if got != human {
+		t.Fatalf("subscriber = %v, want %v", got, human)
+	}
+	if reason != "delegated" {
+		t.Fatalf("reason = %q, want delegated", reason)
+	}
+}
+
 // TestDelegatedSubscriber_UnknownRootIsInert is the origin-vocabulary guard
 // (TestDelegatedSubscriber_UnknownOriginIsInert) applied to the other open
 // vocabulary this rule now reads. MUL-7051 happened because a new root source

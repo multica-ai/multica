@@ -490,23 +490,31 @@ type SubscriptionFacts struct {
 	// created_by principal's authorization, so the two cases became
 	// indistinguishable by value. See DelegatedSubscriber.
 	OriginRootSource Source
+
+	// OriginRootMemberWakeup is true when that chain root is an issue wakeup a
+	// member registered themselves. Such a run is labelled trigger_owner like an
+	// autopilot's, but a person asked for it (MUL-11905), so the issues it files
+	// inherit the member's visibility just like one from a direct human run.
+	OriginRootMemberWakeup bool
 }
 
 // DelegatedSubscriber resolves a directly requesting human for subscription.
 // Use the originator copied through delegation, but require proof that the chain
-// began with SourceDirectHuman. A schedule/webhook's authorization principal is
-// not a request to receive notifications. Unproven roots, degraded attribution,
-// and autopilot-origin issues receive no inferred subscription.
+// began with SourceDirectHuman or a wakeup a member registered themselves. A
+// schedule/webhook's authorization principal is not a request to receive
+// notifications. Unproven roots, degraded attribution, and autopilot-origin
+// issues receive no inferred subscription.
 //
 // Quick-create keeps the creator tier; agent-created work uses the reduced
-// delegated tier. Lineage lookup is bounded to 32 hops; exceeding it leaves the
-// root unproven and subscribes nobody. New root-source kinds require an explicit
-// decision before they can opt people into notifications.
+// delegated tier. Lineage lookup is bounded (32 hops, or 1000 when it follows
+// registered wakeups); exceeding it leaves the root unproven and subscribes
+// nobody. New root-source kinds require an explicit decision before they can
+// opt people into notifications.
 func DelegatedSubscriber(f SubscriptionFacts) (pgtype.UUID, string, bool) {
 	if f.CreatorType != "agent" || !f.OriginOriginator.Valid {
 		return pgtype.UUID{}, "", false
 	}
-	if f.OriginRootSource != SourceDirectHuman {
+	if f.OriginRootSource != SourceDirectHuman && !f.OriginRootMemberWakeup {
 		return pgtype.UUID{}, "", false
 	}
 	switch f.OriginType {
