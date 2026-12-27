@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -662,6 +663,113 @@ func buildQuickCreatePrompt(task Task) string {
 	return b.String()
 }
 
+// A comment-triggered prompt embeds comment bodies, and a comment holds up to
+// 65,536 characters while a claim may carry several coalesced comments (up to
+// 512 KiB). Long bodies are bounded rather than dropped: the opening and the
+// closing text both survive — the request often comes after a pasted log — and
+// a pointer names the comment so the agent can fetch the full text through the
+// CLI only when it needs it (GH #4754).
+const (
+	commentPromptBudgetBytes = 64 << 10
+	commentPromptHeadBytes   = 8 << 10
+	commentPromptTailBytes   = 8 << 10
+	// commentPromptInlineLimit is measured in rendered bytes (head + tail).
+	commentPromptInlineLimit = commentPromptHeadBytes + commentPromptTailBytes
+)
+
+// boundCommentForPrompt returns content within budget bytes, keeping a head and
+// tail preview plus a fetch pointer when it does not fit. budget is decremented
+// by the rendered size kept (including the 4 bytes per newline the coalesced
+// list adds when it indents each line).
+func boundCommentForPrompt(issueID, commentID, threadID, content string, budget *int) string {
+	if content == "" {
+		return content
+	}
+	rendered := commentPromptRenderedLen(content)
+	keepBudget := min(commentPromptInlineLimit, *budget)
+	if rendered <= keepBudget {
+		*budget -= rendered
+		return content
+	}
+	if keepBudget <= 0 {
+		return commentPromptOmittedMarker(issueID, commentID, threadID, len(content))
+	}
+	headBudget := min(keepBudget/2, commentPromptHeadBytes)
+	tailBudget := min(keepBudget-headBudget, commentPromptTailBytes)
+	head := commentPromptPrefixRendered(content, headBudget)
+	tail := commentPromptSuffixRendered(content, tailBudget)
+	if len(head)+len(tail) >= len(content) {
+		*budget -= rendered
+		return content
+	}
+	*budget -= commentPromptRenderedLen(head) + commentPromptRenderedLen(tail)
+	omitted := len(content) - len(head) - len(tail)
+	marker := commentPromptOmittedMarker(issueID, commentID, threadID, omitted)
+	switch {
+	case head == "" && tail == "":
+		return marker
+	case head == "":
+		return marker + "\n\n" + tail
+	case tail == "":
+		return head + "\n\n" + marker
+	default:
+		return head + "\n\n" + marker + "\n\n" + tail
+	}
+}
+
+func commentPromptOmittedMarker(issueID, commentID, threadID string, omitted int) string {
+	ref := threadID
+	if ref == "" {
+		ref = commentID
+	}
+	return fmt.Sprintf("[comment %s: %d bytes omitted; read the full text with `multica issue comment list %s --thread %s --compact --output json`]", commentID, omitted, issueID, ref)
+}
+
+// commentPromptRenderedLen is the size the comment text occupies after the
+// coalesced list prefixes every newline with "  > ".
+func commentPromptRenderedLen(s string) int {
+	return len(s) + 4*strings.Count(s, "\n")
+}
+
+// commentPromptPrefixRendered returns the longest prefix whose rendered size is
+// at most max bytes, cut on a rune boundary.
+func commentPromptPrefixRendered(s string, max int) string {
+	used := 0
+	for i := 0; i < len(s); {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		cost := size
+		if s[i] == '\n' {
+			cost += 4
+		}
+		if used+cost > max {
+			return s[:i]
+		}
+		used += cost
+		i += size
+	}
+	return s
+}
+
+// commentPromptSuffixRendered returns the longest suffix whose rendered size is
+// at most max bytes, cut on a rune boundary.
+func commentPromptSuffixRendered(s string, max int) string {
+	used := 0
+	for end := len(s); end > 0; {
+		_, size := utf8.DecodeLastRuneInString(s[:end])
+		start := end - size
+		cost := size
+		if s[start] == '\n' {
+			cost += 4
+		}
+		if used+cost > max {
+			return s[end:]
+		}
+		used += cost
+		end = start
+	}
+	return s
+}
+
 // buildCommentPrompt constructs a prompt for comment-triggered tasks.
 // The triggering comment content is embedded directly so the agent cannot
 // miss it, even when stale output files exist in a reused workdir.
@@ -725,6 +833,8 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		if quote == "" {
 			quote = "(explicit skill selection only — the selected link was consumed by the skill invocation)"
 		}
+		commentBudget := commentPromptBudgetBytes
+		quote = boundCommentForPrompt(task.IssueID, task.TriggerCommentID, task.TriggerThreadID, quote, &commentBudget)
 		fmt.Fprintf(&b, "> %s\n\n", quote)
 		if editedSinceResume {
 			b.WriteString(buildEditedTriggerNote(task, !hasEditedCoalesced))
@@ -771,7 +881,8 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 					b.WriteString(" — current version]")
 				}
 				b.WriteString(":\n")
-				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
+				content := boundCommentForPrompt(task.IssueID, cc.ID, cc.ThreadID, cc.Content, &commentBudget)
+				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(content), "\n", "\n  > "))
 			}
 			if editedCoalesced > 0 {
 				leadIn := ""
