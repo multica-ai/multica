@@ -260,6 +260,30 @@ func TestDelegatedSubscribe_HumanWakeupSubscribesOriginator(t *testing.T) {
 	}
 }
 
+// TestDelegatedSubscribe_HumanWakeupChainCanCross32Hops pins the reason
+// through_wakeups raises the walk limit: an agent that re-arms its own wakeup
+// adds one hop per wake, so its chain legitimately exceeds 32 within days.
+// Plain delegation chains keep the 32-hop limit asserted above.
+func TestDelegatedSubscribe_HumanWakeupChainCanCross32Hops(t *testing.T) {
+	queries := db.New(testPool)
+	bus := events.New()
+	registerSubscriberListeners(bus, testPool)
+
+	agentID, runtimeID := firstFixtureAgent(t)
+	human := util.MustParseUUID(testUserID)
+	origin := createAgentTaskInChain(t, agentID, runtimeID, human, "direct_human", pgtype.UUID{})
+	for range 40 {
+		origin = createWakeupTaskInChain(t, agentID, runtimeID, human, origin, "")
+	}
+	issueID := createAgentOriginIssue(t, agentID, "agent_create", origin, pgtype.UUID{})
+
+	publishAgentIssueCreated(bus, issueID, agentID)
+
+	if !isSubscribed(t, queries, issueID, "member", testUserID) {
+		t.Fatal("a member-rooted wakeup chain longer than 32 hops must still subscribe the member")
+	}
+}
+
 // TestDelegatedSubscribe_ArmedTriggerRunSubscribesNobody is MUL-7051 as the user
 // met it: an autopilot fires on its schedule, its agent files issues all day,
 // and the member who armed the trigger months ago is subscribed to every one.

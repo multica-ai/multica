@@ -176,6 +176,7 @@ WITH RECURSIVE lineage AS (
            (atq.originator_source = 'trigger_owner'
             AND atq.trigger_evidence_kind = 'issue_wakeup'
             AND atq.context->>'wakeup_system' IS NULL) AS registered_wakeup,
+           false AS crossed_wakeup,
            0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
@@ -188,6 +189,7 @@ WITH RECURSIVE lineage AS (
            (parent.originator_source = 'trigger_owner'
             AND parent.trigger_evidence_kind = 'issue_wakeup'
             AND parent.context->>'wakeup_system' IS NULL),
+           child.crossed_wakeup OR ($3::bool AND child.registered_wakeup),
            child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
@@ -195,7 +197,7 @@ WITH RECURSIVE lineage AS (
     WHERE (child.originator_source IN ('delegation', 'comment_source')
            OR ($3::bool AND child.registered_wakeup))
       AND parent_agent.workspace_id = $2
-      AND child.depth < CASE WHEN $3::bool THEN 1000 ELSE 32 END
+      AND child.depth < CASE WHEN child.crossed_wakeup OR ($3::bool AND child.registered_wakeup) THEN 1000 ELSE 32 END
 ),
 chain_root AS (
     SELECT originator_source, registered_wakeup, delegated_from_task_id
@@ -269,7 +271,10 @@ type GetDelegatedSubscriptionFactsRow struct {
 // provenance: on an autopilot's issue that is a real trigger_owner, told apart
 // only by context.wakeup_system.
 // An agent that sets its next wakeup every time it wakes adds a hop per wake, so
-// hourly polling outgrows 32 within two days; this walk stops at 1000 instead.
+// hourly polling outgrows 32 within two days; once the walk has crossed a
+// registered wakeup hop it may go to 1000 instead. A plain delegation chain
+// keeps the 32-hop product limit, so passing through_wakeups never silently
+// widens a chain that never touched a wakeup.
 func (q *Queries) GetDelegatedSubscriptionFacts(ctx context.Context, arg GetDelegatedSubscriptionFactsParams) (GetDelegatedSubscriptionFactsRow, error) {
 	row := q.db.QueryRow(ctx, getDelegatedSubscriptionFacts, arg.OriginTaskID, arg.WorkspaceID, arg.ThroughWakeups)
 	var i GetDelegatedSubscriptionFactsRow
