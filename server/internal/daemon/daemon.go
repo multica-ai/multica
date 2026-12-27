@@ -2388,6 +2388,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		// without it an operator cannot read the tool budget actually in effect.
 		"tool_watchdog", d.cfg.AgentToolWatchdog,
 		"opencode_idle_watchdog", d.cfg.OpenCodeIdleWatchdog,
+		"claude_first_output_watchdog", d.cfg.ClaudeFirstOutputTimeout,
 		// Derived from the watchdog budget too (Codex's own timer is not
 		// tool-aware), so it needs the same treatment as tool_watchdog: without
 		// it the effective Codex budget is invisible until a timeout fires.
@@ -11270,6 +11271,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if provider == "opencode" || provider == "codearts" {
 		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
 	}
+	var firstOutputTimeout time.Duration
+	if provider == "claude" {
+		firstOutputTimeout = d.cfg.ClaudeFirstOutputTimeout
+	}
 	execOpts := agent.ExecOptions{
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
@@ -11281,6 +11286,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Timeout:                    d.cfg.AgentTimeout,
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
 		FirstTurnNoProgressTimeout: d.cfg.CodexFirstTurnNoProgressTimeout,
+		FirstOutputTimeout:         firstOutputTimeout,
 		IdleWatchdogTimeout:        idleWatchdogTimeout,
 		HandshakeTimeout:           d.cfg.CodexHandshakeTimeout,
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
@@ -12431,6 +12437,19 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		taskLog.Debug("idle watchdog armed", "window", idleWindow)
 		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, session.SleepActivity, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
 	}
+	// Status heartbeats keep the generic idle watchdog fed, so a run whose
+	// model never answers can sit at "running" for the whole 2h window (GH
+	// #13024). A separate budget watches only for the first real model output;
+	// once output arrives it exits and the generic watchdog owns liveness.
+	// The global zero still disables it along with the rest of the suite.
+	firstOutputReady := make(chan struct{})
+	var firstOutputOnce sync.Once
+	markFirstOutput := func() { firstOutputOnce.Do(func() { close(firstOutputReady) }) }
+	var firstOutputWatchdogFired atomic.Bool
+	if idleWindow > 0 && opts.FirstOutputTimeout > 0 {
+		taskLog.Debug("first-output watchdog armed", "window", opts.FirstOutputTimeout)
+		go d.runFirstOutputWatchdog(watchdogCtx, opts.FirstOutputTimeout, firstOutputReady, &firstOutputWatchdogFired, agentCancel, taskLog)
+	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
 	// message batch, so the result hand-off below can wait for the transcript
@@ -12606,6 +12625,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				if isTaskOutputReceived(msg) {
 					phaseRecorder.Mark(taskPhaseFirstOutputReceived)
 					outputObserver.markOutput()
+					markFirstOutput()
 				}
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
@@ -12837,6 +12857,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			Error:  "Runtime did not confirm process cleanup; background processes may still be running. Check them before manually rerunning this task.",
 		}, toolCount.Load(), nil
 	}
+	watchdogFired := func() bool { return idleWatchdogFired.Load() || firstOutputWatchdogFired.Load() }
+	watchdogReason := func() string {
+		if firstOutputWatchdogFired.Load() {
+			return firstOutputWatchdogReason(opts.FirstOutputTimeout)
+		}
+		return idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+	}
 
 	select {
 	case result, ok := <-session.Result:
@@ -12849,7 +12876,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// terminalObserved outranks a watchdog that fired anyway: if the backend
 		// had already read its authoritative result, this is the real outcome and
 		// re-tagging it would report a completed run as a hang.
-		if idleWatchdogFired.Load() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
+		if watchdogFired() && !terminalObserved() && result.Status != "cleanup_unconfirmed" {
 			// The backend's wait goroutine (e.g. claude.go) translates the
 			// SIGKILL we delivered via agentCancel into Status="aborted".
 			// Re-tag it as "idle_watchdog" so runTask routes the
@@ -12857,7 +12884,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			// generic "agent_error" bucket the aborted path falls into.
 			result.Status = "idle_watchdog"
 			if result.Error == "" {
-				result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+				result.Error = watchdogReason()
 			}
 		}
 		return result, toolCount.Load(), nil
@@ -12871,7 +12898,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		// context.Canceled. Check this BEFORE the generic cancelled/timeout
 		// classifiers so a watchdog-induced stop isn't misreported as a
 		// server cancellation.
-		if idleWatchdogFired.Load() {
+		if watchdogFired() {
 			// For a backend that publishes a terminal boundary, enter the
 			// hand-off without asking terminalObserved first. Reading a flag and
 			// then acting on it is exactly the window this branch kept losing:
@@ -12898,7 +12925,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// dedicated liveness failure_reason.
 				result.Status = "idle_watchdog"
 				if result.Error == "" {
-					result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+					result.Error = watchdogReason()
 				}
 				return result, toolCount.Load(), nil
 			}
@@ -12907,7 +12934,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 			return agent.Result{
 				Status: "idle_watchdog",
-				Error:  idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load())),
+				Error:  watchdogReason(),
 			}, toolCount.Load(), nil
 		}
 		// Distinguish external cancellation (e.g. server-initiated cancel
@@ -12964,6 +12991,34 @@ const terminalResultHandoffBudget = 30 * time.Second
 // drain-timeout branch in executeAndDrain emit identical wording.
 func idleWatchdogReason(window time.Duration) string {
 	return fmt.Sprintf("agent produced no new messages for %s and message queue was empty; force-stopped by idle watchdog", window)
+}
+
+// firstOutputWatchdogReason formats the explanation surfaced on a run that the
+// first-output watchdog force-stopped.
+func firstOutputWatchdogReason(window time.Duration) string {
+	return fmt.Sprintf("agent produced no model output within %s; force-stopped by first-output watchdog", window)
+}
+
+// runFirstOutputWatchdog force-stops a run that has produced no model output
+// within window. Status heartbeats deliberately do not satisfy it: Claude Code
+// emits one for every system event, so a model service that stops answering
+// still looks alive to the generic no-message watchdog (GH #13024). Once the
+// first text, thinking, tool-use, tool-result or error message arrives the
+// watchdog returns and the generic idle watchdog owns liveness.
+func (d *Daemon) runFirstOutputWatchdog(ctx context.Context, window time.Duration, firstOutput <-chan struct{}, fired *atomic.Bool, cancel context.CancelFunc, taskLog *slog.Logger) {
+	timer := time.NewTimer(window)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-firstOutput:
+		return
+	case <-timer.C:
+		taskLog.Warn("first-output watchdog firing: no model output",
+			"window", window.String())
+		fired.Store(true)
+		cancel()
+	}
 }
 
 // idleWatchdogTickInterval picks how often the idle watchdog re-checks the

@@ -44,6 +44,13 @@ const (
 	// missing first model token and a stalled response stream. The generic
 	// AgentIdleWatchdog remains the global enable/disable switch.
 	DefaultOpenCodeIdleWatchdog = 10 * time.Minute
+	// DefaultClaudeFirstOutputTimeout bounds how long a Claude Code run may go
+	// without any model output before the daemon force-stops it. Claude Code
+	// emits a status heartbeat for every system event, so the generic
+	// no-message watchdog never sees silence when the model service stops
+	// answering (GH #13024). Status heartbeats do not count as output; once
+	// the first output arrives the generic watchdog takes over.
+	DefaultClaudeFirstOutputTimeout = 10 * time.Minute
 	// DefaultAgentIdleWatchdog is the per-task safety net that force-stops a
 	// run when the backend has emitted no message for this long AND its
 	// message queue is empty. Backends like Claude Code can hang indefinitely
@@ -202,6 +209,7 @@ type Config struct {
 	CodexTurnInterruptTimeout   time.Duration
 	CodexThreadHandshakeTimeout time.Duration
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
+	ClaudeFirstOutputTimeout    time.Duration // force-stop a Claude run that has produced no model output yet; status heartbeats do not count (0 = disabled)
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
 	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
 	ClaudeArgs                  []string
@@ -411,6 +419,13 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// cannot extend the global bound, and the global zero still disables the
 	// whole mechanism.
 	openCodeIdleWatchdog, err := durationFromEnv("MULTICA_OPENCODE_IDLE_WATCHDOG", DefaultOpenCodeIdleWatchdog)
+	if err != nil {
+		return Config{}, err
+	}
+	// MULTICA_CLAUDE_FIRST_OUTPUT_TIMEOUT bounds a Claude Code run that has
+	// produced no model output yet. Zero disables this budget; the global
+	// MULTICA_AGENT_IDLE_WATCHDOG=0 still disables the whole watchdog suite.
+	claudeFirstOutputTimeout, err := durationFromEnv("MULTICA_CLAUDE_FIRST_OUTPUT_TIMEOUT", DefaultClaudeFirstOutputTimeout)
 	if err != nil {
 		return Config{}, err
 	}
@@ -787,6 +802,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
+		ClaudeFirstOutputTimeout:        claudeFirstOutputTimeout,
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
 		ClaudeArgs:                      claudeArgs,

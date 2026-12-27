@@ -72,6 +72,14 @@ type ExecOptions struct {
 	// daemon-wide zero still disables the watchdog entirely, and an in-flight
 	// tool continues to use the separate tool watchdog budget.
 	IdleWatchdogTimeout time.Duration
+	// FirstOutputTimeout bounds how long a run may go before any model output
+	// (text, thinking, tool use, tool result or error) arrives. Status
+	// heartbeats do not count: Claude Code emits one for every system event, so
+	// a model service that stops answering would otherwise keep the generic
+	// idle watchdog satisfied (GH #13024). Zero disables this budget; the
+	// daemon-wide MULTICA_AGENT_IDLE_WATCHDOG=0 disables it as well. Currently
+	// set for the claude backend.
+	FirstOutputTimeout time.Duration
 	// HandshakeTimeout bounds startup RPCs for providers with a long-lived
 	// protocol transport, including Codex app-server and Claude SDK hooks;
 	// zero uses the provider default rather than disabling the bound.

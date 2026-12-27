@@ -1012,6 +1012,46 @@ func TestLoadConfig_OpenCodeIdleWatchdog(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_ClaudeFirstOutputTimeout(t *testing.T) {
+	stageFakeAgent(t)
+	t.Setenv("MULTICA_CLAUDE_FIRST_OUTPUT_TIMEOUT", "")
+
+	cfg, err := LoadConfig(Overrides{
+		ServerURL:      "http://localhost:8080",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig with default: %v", err)
+	}
+	if cfg.ClaudeFirstOutputTimeout != DefaultClaudeFirstOutputTimeout {
+		t.Fatalf("ClaudeFirstOutputTimeout = %s, want default %s", cfg.ClaudeFirstOutputTimeout, DefaultClaudeFirstOutputTimeout)
+	}
+
+	t.Setenv("MULTICA_CLAUDE_FIRST_OUTPUT_TIMEOUT", "7m")
+	cfg, err = LoadConfig(Overrides{
+		ServerURL:      "http://localhost:8080",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig with env: %v", err)
+	}
+	if cfg.ClaudeFirstOutputTimeout != 7*time.Minute {
+		t.Fatalf("ClaudeFirstOutputTimeout = %s, want 7m from env", cfg.ClaudeFirstOutputTimeout)
+	}
+
+	t.Setenv("MULTICA_CLAUDE_FIRST_OUTPUT_TIMEOUT", "0")
+	cfg, err = LoadConfig(Overrides{
+		ServerURL:      "http://localhost:8080",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig with zero env: %v", err)
+	}
+	if cfg.ClaudeFirstOutputTimeout != 0 {
+		t.Fatalf("ClaudeFirstOutputTimeout = %s, want zero from env", cfg.ClaudeFirstOutputTimeout)
+	}
+}
+
 // TestLoadConfig_AutoUpdateDefault_CloudOn confirms the symmetric case: a
 // daemon pointed at Multica's hosted cloud keeps the historical opt-in
 // auto-update default. We pass the WSS form of the URL to also exercise that
