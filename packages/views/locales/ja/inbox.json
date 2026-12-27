@@ -72,7 +72,9 @@
     "working_compact_label": "コンパクト表示",
     "working_workspace_label": "ワークスペース全体を表示",
     "working_sidebar_label": "サイドバーに件数を表示",
-    "working_unsubscribed": "未購読"
+    "working_all": "すべて",
+    "working_personal": "自分関連",
+    "working_personal_empty": "自分に関連する実行中のタスクはありません"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",

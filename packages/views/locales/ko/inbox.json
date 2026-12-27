@@ -72,7 +72,9 @@
     "working_compact_label": "간결하게 보기",
     "working_workspace_label": "전체 워크스페이스 표시",
     "working_sidebar_label": "사이드바에 개수 표시",
-    "working_unsubscribed": "미구독"
+    "working_all": "전체",
+    "working_personal": "나와 관련됨",
+    "working_personal_empty": "나와 관련된 실행 중인 작업이 없습니다"
   },
   "detail": {
     "select_prompt": "자세히 볼 알림을 선택하세요",

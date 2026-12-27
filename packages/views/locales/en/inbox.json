@@ -74,7 +74,9 @@
     "working_compact_label": "Compact view",
     "working_workspace_label": "Show all workspace",
     "working_sidebar_label": "Show count in sidebar",
-    "working_unsubscribed": "Unsubscribed"
+    "working_all": "All",
+    "working_personal": "Personal",
+    "working_personal_empty": "No personal issues running"
   },
   "detail": {
     "select_prompt": "Select a notification to view details",

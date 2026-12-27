@@ -74,7 +74,9 @@
     "working_compact_label": "Visualização compacta",
     "working_workspace_label": "Mostrar todo o espaço",
     "working_sidebar_label": "Mostrar contador na barra lateral",
-    "working_unsubscribed": "Sem inscrição"
+    "working_all": "Todas",
+    "working_personal": "Pessoais",
+    "working_personal_empty": "Nenhuma tarefa pessoal em andamento"
   },
   "detail": {
     "select_prompt": "Selecione uma notificação para ver os detalhes",

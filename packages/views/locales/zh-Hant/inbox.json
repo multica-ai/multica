@@ -72,7 +72,9 @@
     "working_compact_label": "精簡檢視",
     "working_workspace_label": "顯示整個工作區",
     "working_sidebar_label": "在側欄顯示執行中數量",
-    "working_unsubscribed": "未訂閱"
+    "working_all": "全部",
+    "working_personal": "與我相關",
+    "working_personal_empty": "暫無與你相關的執行中任務"
   },
   "detail": {
     "select_prompt": "選擇一條通知檢視詳情",

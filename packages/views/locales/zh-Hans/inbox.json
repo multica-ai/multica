@@ -72,7 +72,9 @@
     "working_compact_label": "紧凑视图",
     "working_workspace_label": "显示整个工作区",
     "working_sidebar_label": "在侧栏显示运行中数量",
-    "working_unsubscribed": "未订阅"
+    "working_all": "全部",
+    "working_personal": "与我相关",
+    "working_personal_empty": "暂无与你相关的运行中任务"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",

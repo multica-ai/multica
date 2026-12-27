@@ -139,8 +139,6 @@ export function useV1SidebarActions(
         commit((prev) => computeSectionCollapsed(prev, section, collapsed)),
       setInboxWorkingCollapsed: (collapsed: boolean) =>
         commit((prev) => computeSetInboxWorkingCollapsed(prev, collapsed)),
-      expandInboxWorkingWithOthers: () =>
-        commit((prev) => ({ ...prev, inboxWorkingCollapsed: false, inboxWorkingOthersCollapsed: false })),
       setInboxWorkingOthersCollapsed: (collapsed: boolean) =>
         commit((prev) => computeSetInboxWorkingOthersCollapsed(prev, collapsed)),
       setInboxNotificationsCompact: (compact: boolean) =>

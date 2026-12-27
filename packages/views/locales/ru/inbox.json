@@ -78,7 +78,9 @@
     "working_compact_label": "Компактный вид",
     "working_workspace_label": "Показать всё пространство",
     "working_sidebar_label": "Показывать счётчик в боковой панели",
-    "working_unsubscribed": "Без подписки"
+    "working_all": "Все",
+    "working_personal": "Личные",
+    "working_personal_empty": "Нет личных задач в работе"
   },
   "detail": {
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",

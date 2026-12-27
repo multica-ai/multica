@@ -74,7 +74,9 @@
     "working_compact_label": "Vue compacte",
     "working_workspace_label": "Tout l'espace de travail",
     "working_sidebar_label": "Afficher le compteur dans la barre latérale",
-    "working_unsubscribed": "Non suivies"
+    "working_all": "Toutes",
+    "working_personal": "Perso",
+    "working_personal_empty": "Aucune tâche personnelle en cours"
   },
   "detail": {
     "select_prompt": "Sélectionnez une notification pour afficher les détails",

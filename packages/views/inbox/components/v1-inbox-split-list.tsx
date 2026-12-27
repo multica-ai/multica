@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -11,11 +12,6 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import { Check, ChevronRight } from "@multica/ui/icons";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@multica/ui/components/ui/collapsible";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
@@ -28,6 +24,7 @@ import { PanelDisclosure } from "../../layout/panel-nav";
 import { issueRouteRef, paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
+import { SegmentedToggle } from "../../common/segmented-toggle";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useOptionalNavigation } from "../../navigation";
 import { IssueAgentActivityIndicator } from "../../issues/components/issue-agent-activity-indicator";
@@ -446,7 +443,6 @@ export function useV1WorkingShelf({
           workspaceEntries: workingEntries.slice(firstOther),
         };
   }, [workingEntries]);
-  const onlyOthers = mineEntries.length === 0 && workspaceEntries.length > 0;
   const shelf = useAutoExpand(
     selectedKey,
     workingEntries.some((entry) => entry.key === selectedKey),
@@ -458,34 +454,28 @@ export function useV1WorkingShelf({
     workspaceEntries.some((entry) => entry.key === selectedKey),
     isHydrating,
   );
-  const workspaceOthersOpen = !prefs.inboxWorkingOthersCollapsed || others.expanded;
-  const workingOpen =
-    (!prefs.inboxWorkingCollapsed || shelf.expanded) && (!onlyOthers || workspaceOthersOpen);
+  // The former subgroup preference now filters the list, independently of
+  // whether the shelf is open. Deep links reveal a hidden issue temporarily.
+  const personalOnly = prefs.inboxWorkingOthersCollapsed && !others.expanded;
+  const workingOpen = !prefs.inboxWorkingCollapsed || shelf.expanded;
   return {
     workingEntries,
     mineEntries,
     workspaceEntries,
-    onlyOthers,
+    personalOnly,
     workingOpen,
-    workspaceOthersOpen,
     workingOnlyFilter,
     isHydrating,
     workingCompact: prefs.inboxWorkingCompact,
     inboxNotificationsCompact: prefs.inboxNotificationsCompact,
-    visibleEntries: !workingOpen ? NO_WORKING_ENTRIES : workspaceOthersOpen ? workingEntries : mineEntries,
+    visibleEntries: !workingOpen ? NO_WORKING_ENTRIES : personalOnly ? mineEntries : workingEntries,
     onOpenChange(open: boolean) {
       shelf.clear();
-      // The single trigger must also reopen a previously folded subgroup.
-      if (open && onlyOthers) {
-        others.clear();
-        actions.expandInboxWorkingWithOthers();
-      } else {
-        actions.setInboxWorkingCollapsed(!open);
-      }
+      actions.setInboxWorkingCollapsed(!open);
     },
-    onOthersOpenChange(open: boolean) {
+    onFilterChange(filter: "all" | "personal") {
       others.clear();
-      actions.setInboxWorkingOthersCollapsed(!open);
+      actions.setInboxWorkingOthersCollapsed(filter === "personal");
     },
   };
 }
@@ -534,16 +524,16 @@ export function V1InboxSplitList({
     mineEntries,
     workspaceEntries,
     visibleEntries,
-    onlyOthers,
+    personalOnly,
     workingOpen,
-    workspaceOthersOpen,
     workingOnlyFilter,
     isHydrating,
     workingCompact,
     inboxNotificationsCompact,
   } = working;
+  const workingPanelId = useId();
   const workingTitle = t(($) => $.list.working_title);
-  const unsubscribed = t(($) => $.list.working_unsubscribed);
+  const showFilters = scope === "workspace";
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<InboxListHandle>(null);
@@ -822,48 +812,54 @@ export function V1InboxSplitList({
                   : "max-h-[45%] shrink-0",
             )}
           >
-            <Collapsible
-              open={workingOpen}
-              onOpenChange={working.onOpenChange}
-              render={<section aria-label={workingTitle} />}
+            <section
+              aria-label={workingTitle}
               data-slot="v1-inbox-working"
               data-working-density={workingCompact ? "compact" : "standard"}
               data-working-scope={scope}
               className="flex min-h-0 flex-1 flex-col"
             >
-              <div className="relative h-9 shrink-0 overflow-hidden">
+              <div className="relative flex h-9 shrink-0 items-center gap-1 pr-3 pl-3.5">
                 <V1CollapsedWorkingPulse pulseToken={motionState.collapsedPulseToken} />
-                <CollapsibleTrigger
+                <button
+                  type="button"
+                  aria-expanded={workingOpen}
+                  aria-controls={workingOpen ? workingPanelId : undefined}
+                  onClick={() => working.onOpenChange(!workingOpen)}
                   data-slot="v1-inbox-working-toggle"
-                  aria-label={`${workingTitle} ${workingEntries.length}${onlyOthers ? ` · ${unsubscribed}` : ""}`}
-                  className="relative flex h-full w-full cursor-pointer items-center gap-1.5 pr-3.5 pl-4 text-left text-micro font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/50 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  aria-label={showFilters ? workingTitle : `${workingTitle} ${workingEntries.length}`}
+                  className="relative flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-micro font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
                 >
-                  <span className="shrink-0 text-info">{workingTitle}</span>
-                  <NumberFlow
-                    value={workingEntries.length}
-                    format={{ maximumFractionDigits: 0 }}
-                    className="shrink-0 tabular-nums text-faint-foreground"
-                  />
-                  {onlyOthers && (
-                    <TruncatedTooltip content={unsubscribed}>
-                      <span className="min-w-0 truncate font-normal">·&nbsp; {unsubscribed}</span>
-                    </TruncatedTooltip>
-                  )}
                   <ChevronRight
                     aria-hidden="true"
                     className={cn(
-                      "ml-auto size-3 shrink-0 text-faint-foreground transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
+                      "size-3 shrink-0 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
                       workingOpen && "rotate-90",
                     )}
                   />
-                </CollapsibleTrigger>
+                  <TruncatedTooltip content={workingTitle}>
+                    <span className="truncate text-info">{workingTitle}</span>
+                  </TruncatedTooltip>
+                  {!showFilters && (
+                    <NumberFlow value={workingEntries.length} className="shrink-0 tabular-nums" />
+                  )}
+                </button>
+                {showFilters && (
+                  <SegmentedToggle
+                    value={personalOnly ? "personal" : "all"}
+                    onChange={working.onFilterChange}
+                    buttonClassName="cursor-pointer px-1.5 py-0.5 text-micro whitespace-nowrap tabular-nums"
+                    options={[
+                      ["all", `${t(($) => $.list.working_all)} ${workingEntries.length}`],
+                      ["personal", `${t(($) => $.list.working_personal)} ${mineEntries.length}`],
+                    ]}
+                  />
+                )}
               </div>
 
-              <CollapsibleContent
-                data-slot="v1-inbox-working-content"
-                className="min-h-0 shrink data-settled:flex data-settled:flex-col"
-              >
+              <PanelDisclosure open={workingOpen} id={workingPanelId} className="flex min-h-0 flex-col">
                 <div
+                  data-slot="v1-inbox-working-content"
                   ref={workingScrollRef}
                   className="min-h-0 overflow-x-hidden overflow-y-auto scrollbar-gutter-panel px-1 pb-1.5"
                 >
@@ -873,43 +869,26 @@ export function V1InboxSplitList({
                     </AnimatePresence>
                   </div>
 
+                  <PanelDisclosure open={personalOnly && !isHydrating && mineEntries.length === 0}>
+                    <p className="px-2 py-2 text-caption text-muted-foreground">
+                      {t(($) => $.list.working_personal_empty)}
+                    </p>
+                  </PanelDisclosure>
                   {workspaceEntries.length > 0 && (
-                    <Collapsible
-                      open={workspaceOthersOpen}
-                      onOpenChange={working.onOthersOpenChange}
-                      data-slot="v1-inbox-working-others"
-                    >
-                      <PanelDisclosure open={!onlyOthers}>
-                        <CollapsibleTrigger
-                          data-slot="v1-inbox-working-workspace-divider"
-                          aria-label={`${unsubscribed} ${workspaceEntries.length}`}
-                          className="group mt-1.5 mb-0.5 flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-micro font-medium tabular-nums text-muted-foreground transition-colors outline-none hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-                        >
-                          <TruncatedTooltip content={unsubscribed}>
-                            <span className="min-w-0 truncate">{unsubscribed}</span>
-                          </TruncatedTooltip>
-                          <span className="text-faint-foreground">{workspaceEntries.length}</span>
-                          <ChevronRight
-                            aria-hidden="true"
-                            className={cn(
-                              "size-3 shrink-0 text-faint-foreground transition-transform duration-200 ease-ui-out group-hover:text-muted-foreground motion-reduce:transition-none",
-                              workspaceOthersOpen && "rotate-90",
-                            )}
-                          />
-                        </CollapsibleTrigger>
+                    <PanelDisclosure open={!personalOnly}>
+                      <PanelDisclosure open={mineEntries.length > 0}>
+                        <div className="mx-2 my-1 h-px bg-border" />
                       </PanelDisclosure>
-                      <CollapsibleContent data-slot="v1-inbox-working-others-content">
-                        <div className={workingCompact ? "space-y-0.5" : undefined}>
-                          <AnimatePresence initial={false}>
-                            {workspaceEntries.map(renderWorkingEntry)}
-                          </AnimatePresence>
-                        </div>
-                      </CollapsibleContent>
-                    </Collapsible>
+                      <div className={workingCompact ? "space-y-0.5" : undefined}>
+                        <AnimatePresence initial={false}>
+                          {workspaceEntries.map(renderWorkingEntry)}
+                        </AnimatePresence>
+                      </div>
+                    </PanelDisclosure>
                   )}
                 </div>
-              </CollapsibleContent>
-            </Collapsible>
+              </PanelDisclosure>
+            </section>
           </V1WorkingShelfPresence>
         )}
       </AnimatePresence>
