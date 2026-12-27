@@ -12883,7 +12883,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			// disposition through a dedicated failure_reason, not the
 			// generic "agent_error" bucket the aborted path falls into.
 			result.Status = "idle_watchdog"
-			if result.Error == "" {
+			if result.Error == "" || (firstOutputWatchdogFired.Load() && result.Error == "execution cancelled") {
 				result.Error = watchdogReason()
 			}
 		}
@@ -12924,7 +12924,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// Re-tag it so runTask routes the disposition through the
 				// dedicated liveness failure_reason.
 				result.Status = "idle_watchdog"
-				if result.Error == "" {
+				if result.Error == "" || (firstOutputWatchdogFired.Load() && result.Error == "execution cancelled") {
 					result.Error = watchdogReason()
 				}
 				return result, toolCount.Load(), nil
@@ -13006,18 +13006,44 @@ func firstOutputWatchdogReason(window time.Duration) string {
 // first text, thinking, tool-use, tool-result or error message arrives the
 // watchdog returns and the generic idle watchdog owns liveness.
 func (d *Daemon) runFirstOutputWatchdog(ctx context.Context, window time.Duration, firstOutput <-chan struct{}, fired *atomic.Bool, cancel context.CancelFunc, taskLog *slog.Logger) {
-	timer := time.NewTimer(window)
+	d.runFirstOutputWatchdogWithClock(ctx, window, firstOutput, fired, cancel, taskLog, awakeclock.Now)
+}
+
+// runFirstOutputWatchdogWithClock is runFirstOutputWatchdog with the awake
+// clock injected, matching runIdleWatchdogWithClock. A host suspend must not
+// charge the first-output budget (GitHub #9024): the wait is measured on
+// awake time, so a laptop that sleeps during the first minutes resumes with
+// its budget intact instead of cancelling a healthy run on wake.
+func (d *Daemon) runFirstOutputWatchdogWithClock(ctx context.Context, window time.Duration, firstOutput <-chan struct{}, fired *atomic.Bool, cancel context.CancelFunc, taskLog *slog.Logger, awakeNow func() time.Duration) {
+	start := awakeNow()
+	interval := idleWatchdogTickInterval(window)
+	timer := time.NewTimer(interval)
 	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return
-	case <-firstOutput:
-		return
-	case <-timer.C:
-		taskLog.Warn("first-output watchdog firing: no model output",
-			"window", window.String())
-		fired.Store(true)
-		cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-firstOutput:
+			return
+		case <-timer.C:
+			elapsed := awakeNow() - start
+			if elapsed < window {
+				delay := min(window-elapsed, interval)
+				if delay <= 0 {
+					delay = time.Nanosecond
+				}
+				timer.Reset(delay)
+				continue
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			taskLog.Warn("first-output watchdog firing: no model output",
+				"window", window.String())
+			fired.Store(true)
+			cancel()
+			return
+		}
 	}
 }
 

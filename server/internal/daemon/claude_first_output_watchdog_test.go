@@ -119,6 +119,39 @@ func TestExecuteAndDrainFirstOutputWatchdogDisabledWithGlobalOff(t *testing.T) {
 	}
 }
 
+func TestRunFirstOutputWatchdogIgnoresHostSuspend(t *testing.T) {
+	t.Parallel()
+
+	var awake atomic.Int64
+	var fired atomic.Bool
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstOutput := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&Daemon{}).runFirstOutputWatchdogWithClock(ctx, 30*time.Millisecond, firstOutput, &fired, cancel, slog.Default(),
+			func() time.Duration { return time.Duration(awake.Load()) })
+	}()
+
+	// Real time passes while the awake clock stands still, as during a host
+	// suspend: the budget must not be spent.
+	time.Sleep(80 * time.Millisecond)
+	if fired.Load() {
+		t.Fatal("first-output watchdog fired while the awake clock was suspended")
+	}
+
+	awake.Store(int64(time.Minute))
+	deadline := time.Now().Add(2 * time.Second)
+	for !fired.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !fired.Load() {
+		t.Fatal("first-output watchdog did not fire after awake time advanced")
+	}
+	<-done
+}
+
 func TestRunFirstOutputWatchdogStopsOnContextCancel(t *testing.T) {
 	t.Parallel()
 
