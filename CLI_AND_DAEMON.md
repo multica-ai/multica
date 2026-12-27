@@ -1046,10 +1046,15 @@ design — same flag, different scope:
 Cursor flags are rejected with `--thread` without `--tail`, and with
 `--since` outside `--recent` or `--thread --tail` (including default
 `--since` and `--roots-only --since`) so they cannot silently no-op.
-The server emits the cursor headers (`X-Multica-Next-Before` /
+For the default list, `--roots-only`, and `--thread <id> --tail N`, the
+server emits the cursor headers (`X-Multica-Next-Before` /
 `X-Multica-Next-Before-Id`) only when an older page actually exists —
 exact-boundary pages (e.g. `--tail 3` on a thread with exactly 3
 replies) intentionally return no cursor so callers stop paginating.
+Under `--recent N`, the server emits `Next thread cursor` whenever a
+page is full (`N` threads), even if no older threads remain, so callers
+should accept an empty trailing page (`[]`) with no cursor as the end of
+the list.
 Because default-list pages also include ancestor comments needed to keep
 reply chains connected, deduplicate by `id` when paging across pages.
 When a response cap omits older comments or a deep reply chain hits the
