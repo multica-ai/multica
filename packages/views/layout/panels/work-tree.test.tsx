@@ -36,7 +36,7 @@ import { toast } from "sonner";
 import { PanelBody } from "../panel-nav";
 import { ProjectsSection, useIssueInTree } from "./work-tree";
 
-const apiMock = vi.hoisted(() => ({ putIssueViewPreference: vi.fn(), updateIssue: vi.fn() }));
+const apiMock = vi.hoisted(() => ({ putIssueViewPreference: vi.fn(), updateIssue: vi.fn(), getIssue: vi.fn() }));
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: apiMock,
@@ -655,11 +655,15 @@ describe("ProjectsSection", () => {
         });
       });
 
-      it("restores the status the target workflow remapped", async () => {
-        await moveAndUndo({ status: "backlog" });
+      // The server puts an issue that changes column on top of it unless the
+      // write names a position, equal numbers in both columns included.
+      it("restores the status the target workflow remapped, and the place in its column", async () => {
+        dragIssueState.issue = { ...dragIssue("p2"), position: 3 };
+        await moveAndUndo({ status: "backlog", position: 3 });
         expect(apiMock.updateIssue).toHaveBeenCalledExactlyOnceWith("i7", {
           project_id: "p2",
           status: "todo",
+          position: 3,
           expected_revision: 5,
           suppress_run: true,
         });
@@ -695,6 +699,71 @@ describe("ProjectsSection", () => {
         expect(error).toHaveBeenCalledExactlyOnceWith(
           "The issue or comment changed. The latest version was refreshed; compare it before saving again.",
         );
+      });
+    });
+
+    describe("when the issue changed before the drop", () => {
+      const conflict = () =>
+        new ApiError("resource changed since it was loaded", 409, "Conflict", { code: "revision_conflict" });
+      const drop = async () => {
+        const qc = renderSection(PROJECTS, {}, []);
+        const spy = measureBlocks();
+        await dragFromTo(150, 250);
+        spy.mockRestore();
+        return qc;
+      };
+
+      beforeEach(() => {
+        workspaceUndoStack.clear();
+        workflowState.workflows = [];
+        apiMock.updateIssue.mockReset().mockResolvedValue({ ...dragIssue("p2"), revision: 8 });
+        apiMock.getIssue.mockReset();
+        dragIssueState.issue = { ...dragIssue("p2"), revision: 4 };
+      });
+
+      afterEach(() => workspaceUndoStack.clear());
+
+      // Revision 5 assigned the issue. Moving it from the revision-4 row would
+      // read that assignment as the move's own and undo would clear it.
+      it("refuses the move when someone reassigned it", async () => {
+        const error = vi.spyOn(toast, "error");
+        const assigned = { ...dragIssue("p2"), assignee_type: "member" as const, assignee_id: "user-2", revision: 5 };
+        updateIssueMutate.mockRejectedValue(conflict());
+        apiMock.getIssue.mockResolvedValue(assigned);
+        await drop();
+        await waitFor(() =>
+          expect(error).toHaveBeenCalledExactlyOnceWith(
+            "The issue or comment changed. The latest version was refreshed; compare it before saving again.",
+          ),
+        );
+        expect(updateIssueMutate).toHaveBeenCalledExactlyOnceWith({
+          id: "i7",
+          project_id: "p3",
+          expected_revision: 4,
+        });
+        expect(workspaceUndoStack.hasUndo("ws-1")).toBe(false);
+      });
+
+      // A comment advances the revision too, and sidebar rows do not follow it.
+      it("moves it when only something like a comment was added", async () => {
+        const error = vi.spyOn(toast, "error");
+        updateIssueMutate
+          .mockRejectedValueOnce(conflict())
+          .mockResolvedValueOnce({ ...dragIssue("p3"), revision: 7 });
+        apiMock.getIssue.mockResolvedValue({ ...dragIssue("p2"), revision: 6 });
+        await drop();
+        await waitFor(() => expect(workspaceUndoStack.hasUndo("ws-1")).toBe(true));
+        expect(updateIssueMutate).toHaveBeenCalledTimes(2);
+        expect(updateIssueMutate).toHaveBeenLastCalledWith({ id: "i7", project_id: "p3", expected_revision: 6 });
+        expect(error).not.toHaveBeenCalled();
+        await act(async () => {
+          await workspaceUndoStack.undoLatest("ws-1");
+        });
+        expect(apiMock.updateIssue).toHaveBeenCalledExactlyOnceWith("i7", {
+          project_id: "p2",
+          expected_revision: 7,
+          suppress_run: true,
+        });
       });
     });
 

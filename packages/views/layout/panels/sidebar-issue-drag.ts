@@ -3,9 +3,10 @@
 import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { errorCode } from "@multica/core/api";
+import { api, errorCode } from "@multica/core/api";
 import { NO_PROJECT_ORDER_ID } from "@multica/core/issues/sidebar-list";
 import { useUpdateIssue, type UpdateIssueMutationInput } from "@multica/core/issues/mutations";
+import { issueKeys } from "@multica/core/issues/queries";
 import { findCachedIssue } from "@multica/core/issues/undo";
 import {
   projectMoveMayHandOff,
@@ -79,20 +80,26 @@ export interface SidebarIssueHandoff {
   cancel: () => void;
 }
 
+const sameAssignee = (a: Issue, b: Issue) =>
+  (a.assignee_type ?? null) === (b.assignee_type ?? null) && (a.assignee_id ?? null) === (b.assignee_id ?? null);
+
 /**
  * What undoing a project move writes. The request names only the project, but
  * the server may also remap the status onto the target's workflow and a
  * confirmed handoff reassigns the issue, so the patch compares the issue with
- * what the move returned and restores just what changed. Pinning the returned
+ * what the move returned and restores just what changed. `before` must be the
+ * revision the move was written on, or someone else's edit in between would
+ * read as the move's own. Pinning the returned
  * revision refuses the undo once anyone has edited the issue since.
  */
 function projectMoveUndoPatch(before: Issue, moved: Issue): UpdateIssueRequest {
   const patch: UpdateIssueRequest = { project_id: before.project_id ?? null };
-  if (moved.status !== before.status) patch.status = before.status;
-  if (
-    (moved.assignee_type ?? null) !== (before.assignee_type ?? null) ||
-    (moved.assignee_id ?? null) !== (before.assignee_id ?? null)
-  ) {
+  if (moved.status !== before.status) {
+    patch.status = before.status;
+    // Without a position the server puts the issue on top of its old column.
+    patch.position = before.position;
+  }
+  if (!sameAssignee(before, moved)) {
     patch.assignee_type = before.assignee_type ?? null;
     patch.assignee_id = before.assignee_id ?? null;
   }
@@ -129,12 +136,34 @@ export function useMoveIssueToProject(wsId: string, projects: readonly Project[]
         ...(options.enterWorkflowStep ? { enter_workflow_step: true } : {}),
         ...(options.stopPreviousRuns ? { stop_previous_assignee_runs: true } : {}),
       };
-      // Read before the optimistic write replaces the cached project.
-      const before = findCachedIssue(qc, wsId, issue.id) ?? issue;
-      void updateIssue
-        .mutateAsync(input)
+      const send = async (before: Issue) => ({
+        before,
+        moved: await updateIssue.mutateAsync({
+          ...input,
+          ...(before.revision !== undefined ? { expected_revision: before.revision } : {}),
+        }),
+      });
+      const write = async () => {
+        // Read before the optimistic write replaces the cached project.
+        const cached = findCachedIssue(qc, wsId, issue.id) ?? issue;
+        try {
+          return await send(cached);
+        } catch (err) {
+          if (errorCode(err) !== "revision_conflict") throw err;
+          // Comments and labels advance the revision too, and sidebar rows do
+          // not follow those. Only a change to what the move acts on refuses it.
+          const current = await api.getIssue(issue.id);
+          const unchanged =
+            (current.project_id ?? null) === (cached.project_id ?? null) &&
+            current.status === cached.status &&
+            sameAssignee(current, cached);
+          if (!unchanged) throw err;
+          return send(current);
+        }
+      };
+      void write()
         .then(
-          (moved) => {
+          ({ before, moved }) => {
             pushSingleIssueUndo({
               qc,
               wsId,
@@ -151,8 +180,11 @@ export function useMoveIssueToProject(wsId: string, projects: readonly Project[]
             });
           },
           (err: unknown) => {
+            const conflict = errorCode(err) === "revision_conflict";
+            // A failed update refreshes the other issue lists, not the sidebar's.
+            if (conflict) void qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
             toast.error(
-              errorCode(err) === "revision_conflict"
+              conflict
                 ? tIssues(($) => $.revision.conflict)
                 : err instanceof Error && err.message
                   ? err.message
