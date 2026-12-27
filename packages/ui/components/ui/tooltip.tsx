@@ -106,13 +106,14 @@ function TooltipContent({
   // is still in the page theme. A theme's --tooltip-foreground is never
   // declared by `.dark`, so it reaches the text from either mode.
   //
-  // An instant tooltip zeroes its animation's duration instead of removing the
-  // animation. The delay group marks a tooltip instant while its exit may still
-  // be playing, and Base UI 1.3 unmounts a closing popup only once its
-  // animations finish: a removed animation never finishes, so the popup would
-  // stay on screen after the pointer has left. `duration-100` would also give
-  // every property a transition (scrollbar-color among them) that the unmount
-  // waits on, so transitions are off.
+  // Instant phase (`data-[instant]:duration-0!`) zeroes the transition duration
+  // instead of stripping transitions (`transition-none`). Base UI 1.3 sets
+  // `data-instant="delay"` both when opening in the delay group's instant phase
+  // and on frame 0 of closing when an adjacent tooltip takes over (`REASONS.none`),
+  // so adjacent rail/toolbar tooltips hand off cleanly in 0ms without two
+  // tooltips overlapping on screen, while normal hover enter/exit runs the
+  // scoped interruptible 100ms `opacity,scale,translate` transition (avoiding
+  // stray property transitions such as `scrollbar-color`).
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Positioner
@@ -126,7 +127,7 @@ function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
-            "dark z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-tooltip bg-(--tooltip-fill) px-2.5 py-1 text-caption text-tooltip-foreground shadow-(--tooltip-elevation) transition-none duration-100 ease-ui-out has-data-[slot=kbd]:pr-1.5 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-[instant]:animation-duration-0! motion-reduce:animate-none!",
+            "dark z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) items-center gap-1.5 rounded-tooltip bg-(--tooltip-fill) px-2.5 py-1 text-caption text-tooltip-foreground shadow-(--tooltip-elevation) transition-[opacity,scale,translate] duration-100 ease-ui-out data-ending-style:ease-ui-in has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm data-starting-style:opacity-0 data-starting-style:scale-95 data-ending-style:opacity-0 data-ending-style:scale-95 data-[side=bottom]:data-starting-style:-translate-y-1 data-[side=bottom]:data-ending-style:-translate-y-1 data-[side=top]:data-starting-style:translate-y-1 data-[side=top]:data-ending-style:translate-y-1 data-[side=left]:data-starting-style:translate-x-1 data-[side=left]:data-ending-style:translate-x-1 data-[side=right]:data-starting-style:-translate-x-1 data-[side=right]:data-ending-style:-translate-x-1 data-[side=inline-start]:data-starting-style:translate-x-1 data-[side=inline-start]:data-ending-style:translate-x-1 data-[side=inline-end]:data-starting-style:-translate-x-1 data-[side=inline-end]:data-ending-style:-translate-x-1 data-[instant]:duration-0! motion-reduce:transition-none",
             className
           )}
           {...props}

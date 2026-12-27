@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -541,8 +542,16 @@ const (
 
 var errStartClaimRejected = errors.New("task start claim rejected")
 
-func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...string) (bool, error) {
-	var negotiated bool
+// startTaskResult is what the server's start response tells the daemon about
+// the run. Older servers omit both fields.
+type startTaskResult struct {
+	SupplementNegotiated bool
+	// ProgressPublished means the server announced the launch itself.
+	ProgressPublished bool
+}
+
+func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...string) (startTaskResult, error) {
+	var started startTaskResult
 	var decodeResponse responseDecoder = func(r io.Reader) error {
 		data, err := io.ReadAll(io.LimitReader(r, maxStartTaskResponseBytes+1))
 		if err != nil {
@@ -554,6 +563,7 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 		var response struct {
 			SupplementCapability     string `json:"supplement_capability"`
 			ProcessCleanupCapability string `json:"process_cleanup_capability"`
+			StartProgressPublished   bool   `json:"start_progress_published"`
 		}
 		// Empty acknowledgements start the task without negotiating supplements.
 		// Invalid JSON fails without retrying; transport read failures can retry.
@@ -562,7 +572,10 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 				return fmt.Errorf("%w: task start: %w", errInvalidResponseBody, err)
 			}
 		}
-		negotiated = response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1
+		started = startTaskResult{
+			SupplementNegotiated: response.SupplementCapability == protocol.DaemonCapabilityTaskSupplementV1,
+			ProgressPublished:    response.StartProgressPublished,
+		}
 		if slices.Contains(capabilities, protocol.DaemonCapabilityMuseAppProcessCleanupV1) && response.ProcessCleanupCapability != protocol.DaemonCapabilityMuseAppProcessCleanupV1 {
 			return fmt.Errorf("%w: Muse app requires server support for remote execution cleanup; upgrade the Multica server before using this runtime", errInvalidResponseBody)
 		}
@@ -571,11 +584,13 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	path := fmt.Sprintf("/api/daemon/tasks/%s/start", task.ID)
 	if !task.StartClaimSupported {
 		// Old servers have no safe replay contract. Preserve one attempt.
-		err := c.postJSON(ctx, path, map[string]any{"capabilities": capabilities}, decodeResponse)
-		return err == nil && negotiated, err
+		if err := c.postJSON(ctx, path, map[string]any{"capabilities": capabilities}, decodeResponse); err != nil {
+			return startTaskResult{}, err
+		}
+		return started, nil
 	}
 	if task.RuntimeID == "" || task.DispatchedAt == "" {
-		return false, fmt.Errorf("start task: claim is missing runtime_id or dispatched_at")
+		return startTaskResult{}, fmt.Errorf("start task: claim is missing runtime_id or dispatched_at")
 	}
 	ctx, cancel := context.WithTimeout(ctx, startTaskTimeout)
 	defer cancel()
@@ -586,9 +601,12 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	}, decodeResponse, startTaskRetrySchedule)
 	var reqErr *requestError
 	if errors.As(err, &reqErr) && reqErr.StatusCode == http.StatusConflict {
-		return false, fmt.Errorf("%w: %w", errStartClaimRejected, err)
+		return startTaskResult{}, fmt.Errorf("%w: %w", errStartClaimRejected, err)
 	}
-	return err == nil && negotiated, err
+	if err != nil {
+		return startTaskResult{}, err
+	}
+	return started, nil
 }
 
 // MarkTaskWaitingLocalDirectory parks a freshly-dispatched task in the
@@ -1121,8 +1139,9 @@ func (c *Client) RenewToken(ctx context.Context) (*RenewTokenResponse, error) {
 
 // ListWorkspaces fetches the minimal workspace membership set used by the
 // daemon. New servers expose a daemon-specific endpoint with ETag support;
-// when an installed daemon talks to an older server, the first 404 switches
-// this process to the legacy full-workspace endpoint for compatibility.
+// when an installed daemon talks to an older server, the first 404 that the
+// legacy full-workspace endpoint can stand in for switches this process to it.
+// A proxy without a backend answers 404 to both, which must not switch it.
 func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 	c.workspaceMu.Lock()
 	defer c.workspaceMu.Unlock()
@@ -1152,11 +1171,15 @@ func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 
 	if resp.StatusCode == http.StatusNotFound {
 		_, _ = io.Copy(io.Discard, resp.Body)
+		workspaces, err := c.listLegacyWorkspaces(ctx)
+		if err != nil {
+			return nil, err
+		}
 		c.legacyWorkspaceEndpointEnabled = true
 		c.workspaceETag = ""
 		c.workspaceCache = nil
 		c.workspaceCacheValid = false
-		return c.listLegacyWorkspaces(ctx)
+		return workspaces, nil
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		if !c.workspaceCacheValid {
@@ -1595,6 +1618,100 @@ func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, 
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// SyncGitHubPRCheckRun mirrors one check run or commit status inside a
+// daemon-synced local GitHub PR snapshot.
+type SyncGitHubPRCheckRun struct {
+	Name            string `json:"name"`
+	Status          string `json:"status"`
+	Conclusion      string `json:"conclusion,omitempty"`
+	DetailsURL      string `json:"details_url,omitempty"`
+	IsStatusContext bool   `json:"is_status_context,omitempty"`
+}
+
+// SyncGitHubPRItem mirrors POST /api/daemon/workspaces/{workspaceId}/github/sync-prs.
+type SyncGitHubPRItem struct {
+	RepoOwner         string                 `json:"repo_owner"`
+	RepoName          string                 `json:"repo_name"`
+	Number            int32                  `json:"number"`
+	Title             string                 `json:"title"`
+	Body              string                 `json:"body,omitempty"`
+	State             string                 `json:"state"`
+	Draft             bool                   `json:"draft,omitempty"`
+	Merged            bool                   `json:"merged,omitempty"`
+	HTMLURL           string                 `json:"html_url"`
+	Branch            string                 `json:"branch,omitempty"`
+	AuthorLogin       string                 `json:"author_login,omitempty"`
+	AuthorAvatarURL   string                 `json:"author_avatar_url,omitempty"`
+	CreatedAt         string                 `json:"created_at,omitempty"`
+	UpdatedAt         string                 `json:"updated_at,omitempty"`
+	MergedAt          string                 `json:"merged_at,omitempty"`
+	ClosedAt          string                 `json:"closed_at,omitempty"`
+	HeadSHA           string                 `json:"head_sha,omitempty"`
+	Additions         int32                  `json:"additions,omitempty"`
+	Deletions         int32                  `json:"deletions,omitempty"`
+	ChangedFiles      int32                  `json:"changed_files,omitempty"`
+	Mergeable         string                 `json:"mergeable,omitempty"`
+	MergeStateStatus  string                 `json:"merge_state_status,omitempty"`
+	ChecksRollupState string                 `json:"checks_rollup_state,omitempty"`
+	CheckRuns         []SyncGitHubPRCheckRun `json:"check_runs,omitempty"`
+}
+
+// LocalGitHubPRItem mirrors GET /api/daemon/workspaces/{workspaceId}/github/local-prs.
+type LocalGitHubPRItem struct {
+	RepoOwner string `json:"repo_owner"`
+	RepoName  string `json:"repo_name"`
+	Number    int32  `json:"number"`
+	HeadSHA   string `json:"head_sha,omitempty"`
+}
+
+func (c *Client) ListDaemonLocalGitHubPRs(ctx context.Context, workspaceID, afterOwner, afterRepo string, afterNumber int32, limit int) ([]LocalGitHubPRItem, error) {
+	var resp struct {
+		PullRequests []LocalGitHubPRItem `json:"pull_requests"`
+	}
+	q := url.Values{}
+	if afterOwner != "" {
+		q.Set("after_owner", afterOwner)
+	}
+	if afterRepo != "" {
+		q.Set("after_repo", afterRepo)
+	}
+	if afterNumber > 0 {
+		q.Set("after_number", strconv.Itoa(int(afterNumber)))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := fmt.Sprintf("/api/daemon/workspaces/%s/github/local-prs", workspaceID)
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.getJSON(ctx, path, &resp)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return resp.PullRequests, nil
+}
+
+func (c *Client) SyncDaemonGitHubPRs(ctx context.Context, workspaceID string, items []SyncGitHubPRItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	body := map[string]any{"pull_requests": items}
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/sync-prs", workspaceID), body, nil)
+	if err != nil {
+		var reqErr *requestError
+		if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // RuntimeProfile mirrors the server's workspace custom runtime profile

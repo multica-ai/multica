@@ -18,19 +18,28 @@ import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-st
 import { issueUnreadTarget, useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { Issue, IssueUnread, IssueWakeupSummaryRow } from "@multica/core/types";
+import type { Issue, IssueUnread, IssueWaitingSummaryRow, IssueWakeupSummaryRow } from "@multica/core/types";
 import { AppLink, useWarmRoute } from "../../navigation";
 import { AgentAvatarStack } from "../../agents/components/agent-avatar-stack";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { StatusPicker } from "../../issues/components/pickers/status-picker";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useIssueActions } from "../../issues/actions/use-issue-actions";
-import { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup } from "../../issues/surface/use-issue-agent-state";
+import { type IssueAgentState, type IssueWaitingWakeup, useIssueAgentState, useIssueWaitingWakeup } from "../../issues/surface/use-issue-agent-state";
 import { useWakeupText } from "../../issues/components/wakeup-presentation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { DeferredPopup } from "../../common/deferred-popup";
 import { useT, useTimeAgo } from "../../i18n";
-import { PANEL_ROW_CLASS, panelRowAnchor, panelRowStateClass, usePanelDisclosureSettled } from "../panel-nav";
+import {
+  PANEL_ROW_CLASS,
+  PanelStickyCollapse,
+  keepCollapsedTargetInView,
+  panelRowAnchor,
+  panelRowStateClass,
+  usePanelDisclosureSettled,
+  usePanelScrollRef,
+} from "../panel-nav";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 
 /** A working agent's issue title: dimmer at rest and a wider highlight than
  *  the default shimmer, so the sweep reads at sidebar size. */
@@ -66,7 +75,7 @@ interface TreeRowProps extends React.ComponentProps<"div"> {
 // A step below the selected row: no fill, so it marks the place without
 // competing with a lit row.
 const TREE_ROW_LOCATED_CLASS =
-  "data-located:font-medium data-located:text-foreground data-located:[&_svg_.icon-body]:fill-current data-located:[&_svg_.icon-body]:[fill-opacity:0.2]";
+  "data-located:font-medium data-located:text-foreground";
 
 function treeRowKeyHandler(expanded: boolean, onExpandedChange: ((expanded: boolean) => void) | undefined) {
   return (event: React.KeyboardEvent) => {
@@ -123,7 +132,7 @@ export const TreeToggleRow = forwardRef<HTMLButtonElement, TreeToggleRowProps>(f
         <ChevronRight
           aria-hidden
           className={cn(
-            "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-150 ease-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
+            "absolute size-3.5 text-muted-foreground opacity-0 transition-transform duration-200 ease-ui-out group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 motion-reduce:transition-none [@media(pointer:coarse)]:opacity-100",
             expanded && "rotate-90",
           )}
         />
@@ -214,7 +223,7 @@ export const TreeRow = forwardRef<HTMLAnchorElement, TreeRowProps>(function Tree
           >
             <ChevronRight
               className={cn(
-                "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                "size-3.5 transition-transform duration-200 ease-ui-out motion-reduce:transition-none",
                 expanded && "rotate-90",
               )}
             />
@@ -365,6 +374,19 @@ export function SidebarIssueList({
     (s) => !!activeIssueId && s.locate?.source === source && s.locate.issueId === activeIssueId,
   );
   const settled = usePanelDisclosureSettled();
+  const listRef = useRef<HTMLUListElement>(null);
+  const scrollRef = usePanelScrollRef();
+  const collapseRestoreRef = useRef(false);
+
+  // Restore once the first page itself renders: with a cold cache,
+  // `keepPreviousData` keeps the expanded rows on screen until it arrives,
+  // and measuring then would scroll against the old, longer list.
+  const showingFirstPage = limit === SIDEBAR_FIRST_PAGE && !query.isPlaceholderData;
+  useLayoutEffect(() => {
+    if (!collapseRestoreRef.current || !showingFirstPage) return;
+    collapseRestoreRef.current = false;
+    keepCollapsedTargetInView(scrollRef?.current ?? null, listRef.current);
+  }, [showingFirstPage, scrollRef]);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowLeft") return;
@@ -378,7 +400,7 @@ export function SidebarIssueList({
   // child icons on the parent's label column: 1px border + 9px + the child
   // row's 8px reaches the parent row's 12px + 16px icon + 10px gap.
   return (
-    <ul id={id} data-sidebar-list={source} className="mb-2 ml-5 border-l border-surface-border pl-[9px]">
+    <ul ref={listRef} id={id} data-sidebar-list={source} className="mb-2 ml-5 border-l border-surface-border pl-[9px]">
       {params === undefined && paramsError ? (
         <li className="flex h-[26px] items-center gap-2 px-2 text-caption text-faint-foreground">
           <span className="min-w-0 truncate">{t(($) => $.panels.work.project_issues_error)}</span>
@@ -442,12 +464,20 @@ export function SidebarIssueList({
           ) : (
             limit > SIDEBAR_FIRST_PAGE &&
             listed.length > SIDEBAR_FIRST_PAGE && (
-              <li>
-                <button type="button" className={tailClass} onKeyDown={onKeyDown} onClick={() => setLimit(SIDEBAR_FIRST_PAGE)}>
+              <PanelStickyCollapse active as="li" bleed="tree">
+                <button
+                  type="button"
+                  className={tailClass}
+                  onKeyDown={onKeyDown}
+                  onClick={() => {
+                    collapseRestoreRef.current = true;
+                    setLimit(SIDEBAR_FIRST_PAGE);
+                  }}
+                >
                   <ChevronUp className="size-3.5" />
                   {t(($) => $.panels.work.show_less)}
                 </button>
-              </li>
+              </PanelStickyCollapse>
             )
           )}
         </>
@@ -458,12 +488,24 @@ export function SidebarIssueList({
 
 export { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup };
 
-/** An issue waiting on an active one-shot continuation wakeup (e.g. waiting
- *  for CI) stays in a quiet working/waiting state instead of lighting the
- *  unread dot (MUL-10815). */
-export function IssueWaitingBadge({ wsId, wakeup }: { wsId?: string; wakeup: IssueWakeupSummaryRow }) {
+/** What an issue waits for while no agent runs on it: an active one-shot
+ *  continuation wakeup (e.g. waiting for CI). Quieter than the unread dot. */
+export function IssueWaitingBadge({
+  wsId,
+  wakeup,
+}: {
+  wsId?: string;
+  wakeup: IssueWaitingSummaryRow | IssueWakeupSummaryRow;
+}) {
+  const { t } = useT("issues");
   const text = useWakeupText(wsId);
-  const label = text.waiting(wakeup);
+  const waitingSource = "waiting_source" in wakeup ? wakeup.waiting_source : "self";
+  const label =
+    waitingSource === "blockers_done"
+      ? t(($) => $.wakeups.wait.blockers_done)
+      : waitingSource === "child_done" && !wakeup.condition
+        ? t(($) => $.wakeups.wait.children_all)
+        : text.waiting(wakeup);
   const Icon = wakeup.kind === "event" ? Bell : Clock3;
   return (
     <Tooltip>
@@ -589,9 +631,8 @@ export function unreadIssueHref(href: string, unread: IssueUnread | null): strin
   return target ? `${href}#comment-${target}` : href;
 }
 
-/** An agent result the viewer has not seen yet. It takes the avatar's place
- *  once the run ends, so the two never show together. */
-export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
+/** An agent result the viewer has not seen yet. */
+function IssueUnreadDot({ unread, v1 }: { unread: IssueUnread; v1: boolean }) {
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
@@ -605,8 +646,12 @@ export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span role="img" aria-label={label} className="flex size-4 shrink-0 items-center justify-center">
-            <span className="size-2 rounded-full bg-brand" />
+          <span
+            role="img"
+            aria-label={label}
+            className={v1 ? cn(V1_UNREAD_DOT_SLOT_CLASS, "h-4") : "flex size-4 shrink-0 items-center justify-center"}
+          >
+            <span className={cn("rounded-full bg-brand", v1 ? "size-1.5" : "size-2")} />
           </span>
         }
       />
@@ -615,8 +660,40 @@ export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
   );
 }
 
+/** The right edge of an issue row: who works on the issue or else what it waits
+ *  for, then a dot for an unread result. One request can have its result while
+ *  another still runs or waits, so the dot never replaces them. */
+export function IssueRowSignals({
+  wsId,
+  agents,
+  waitingWakeup,
+  unread,
+  v1 = false,
+  className,
+}: {
+  wsId: string;
+  agents: IssueAgentState;
+  waitingWakeup: IssueWaitingWakeup | null;
+  unread: IssueUnread | null;
+  /** Sizes the dot to match the other rows of the Multica 1.0 sidebar. */
+  v1?: boolean;
+  className?: string;
+}) {
+  if (!agents && !waitingWakeup && !unread) return null;
+  return (
+    <span className={cn("flex shrink-0 items-center gap-1", className)}>
+      {agents ? (
+        <IssueAgentBadge agents={agents} />
+      ) : (
+        waitingWakeup && <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
+      )}
+      {unread && <IssueUnreadDot unread={unread} v1={v1} />}
+    </span>
+  );
+}
+
 /** The title shimmers while an agent runs on the issue; queued agents show
- *  dimmed. Once the run ends, an unread result shows a dot and a brighter title. */
+ *  dimmed. An unread result brightens the title. */
 const SidebarIssueRow = memo(function SidebarIssueRow({
   wsId,
   issue,
@@ -640,9 +717,8 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
   onKeyDown: (event: React.KeyboardEvent) => void;
 }) {
   const agents = useIssueAgentState(wsId, issue.id);
-  const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
   const unread = useIssueUnread(wsId, issue.id);
-  const inFlight = Boolean(agents || waitingWakeup);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
   const rowRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!locating) return;
@@ -674,17 +750,18 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
         >
           <ShimmerText
             active={!!agents?.running}
-            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, !inFlight && unread && "text-foreground")}
+            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, unread && "text-foreground")}
           >
             {issue.title}
           </ShimmerText>
-          {agents ? (
-            <IssueAgentBadge agents={agents} />
-          ) : waitingWakeup ? (
-            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
-          ) : (
-            unread && <IssueUnreadDot unread={unread} />
-          )}
+          {/* Above the link's stretched ::after, or their tooltips never open. */}
+          <IssueRowSignals
+            wsId={wsId}
+            agents={agents}
+            waitingWakeup={waitingWakeup}
+            unread={unread}
+            className="relative z-10"
+          />
         </AppLink>
       </div>
     </IssueActionsContextMenu>

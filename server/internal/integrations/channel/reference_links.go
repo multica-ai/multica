@@ -38,12 +38,10 @@ func LinkReferences(content string, resolve func(kind, reference string) string)
 	return ApplyReferenceLinks(content, 0, ReferenceLinks(content, resolve))
 }
 
-// ReferenceLink replaces content[Start:End] with Text. URL is the web address
-// the replacement links to, empty when it only drops a broadcast mention's
-// markup.
+// ReferenceLink replaces content[Start:End] with Text.
 type ReferenceLink struct {
 	Start, End int
-	Text, URL  string
+	Text       string
 	// NodeStart and NodeEnd span the whole Markdown reference the replacement
 	// belongs to: a link label and its destination, or a bare identifier.
 	NodeStart, NodeEnd int
@@ -65,11 +63,11 @@ func ReferenceLinks(content string, resolve func(kind, reference string) string)
 	for _, edit := range referenceEdits(content) {
 		link := ReferenceLink{Start: edit.start, End: edit.end, Text: edit.prefix, NodeStart: edit.nodeStart, NodeEnd: edit.nodeEnd}
 		if edit.kind != "all" || edit.reference != "all" {
-			link.URL = resolve(edit.kind, edit.reference)
-			if link.URL == "" {
+			url := resolve(edit.kind, edit.reference)
+			if url == "" {
 				continue
 			}
-			link.Text = edit.prefix + link.URL + edit.suffix
+			link.Text = edit.prefix + url + edit.suffix
 		}
 		links = append(links, link)
 	}
@@ -97,98 +95,6 @@ func ApplyReferenceLinks(part string, offset int, links []ReferenceLink) string 
 	}
 	out.WriteString(part[last:])
 	return out.String()
-}
-
-// WebURL is a web address written in Markdown outside code: a link or image
-// target, an autolink, or a bare URL in prose. Start and End span its source:
-// the whole link for a link or image, the address itself otherwise.
-type WebURL struct {
-	Start, End int
-	URL        string
-}
-
-var bareWebURL = regexp.MustCompile(`(?i)(?:https?://|www\.)[^\s\p{Z}<>]+`)
-
-// WebURLs lists the web addresses in content in source order. Code spans and
-// code blocks are skipped; schemes match in any case.
-func WebURLs(content string) []WebURL {
-	if !strings.Contains(strings.ToLower(content), "http") && !strings.Contains(strings.ToLower(content), "www.") {
-		return nil
-	}
-	source := []byte(content)
-	doc := referenceParser().Parse(text.NewReader(source))
-	var urls []WebURL
-	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-		switch n := node.(type) {
-		case *ast.Link:
-			addWebDestination(&urls, n, string(n.Destination))
-			return ast.WalkSkipChildren, nil
-		case *ast.Image:
-			addWebDestination(&urls, n, string(n.Destination))
-			return ast.WalkSkipChildren, nil
-		case *ast.AutoLink:
-			if n.AutoLinkType == ast.AutoLinkURL {
-				addWebDestination(&urls, n, string(n.URL(source)))
-			}
-			return ast.WalkSkipChildren, nil
-		case *ast.CodeSpan, *ast.CodeBlock, *ast.FencedCodeBlock, *ast.RawHTML, *ast.HTMLBlock:
-			return ast.WalkSkipChildren, nil
-		case *ast.Text:
-			segment := source[n.Segment.Start:n.Segment.Stop]
-			for _, match := range bareWebURL.FindAllIndex(segment, -1) {
-				url := trimBareURL(string(segment[match[0]:match[1]]))
-				start := n.Segment.Start + match[0]
-				urls = append(urls, WebURL{Start: start, End: start + len(url), URL: url})
-			}
-		}
-		return ast.WalkContinue, nil
-	})
-	sort.SliceStable(urls, func(i, j int) bool { return urls[i].Start < urls[j].Start })
-	return urls
-}
-
-func addWebDestination(urls *[]WebURL, node ast.Node, destination string) {
-	lower := strings.ToLower(destination)
-	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
-		return
-	}
-	start, _ := node.AttributeString("source_start")
-	end, _ := node.AttributeString("source_end")
-	if start, ok := start.(int); ok {
-		if end, ok := end.(int); ok && start < end {
-			*urls = append(*urls, WebURL{Start: start, End: end, URL: destination})
-		}
-	}
-}
-
-// trimBareURL drops the punctuation that ends the sentence around a bare URL.
-// A closing bracket stays when the URL opened it, as in a wiki address.
-func trimBareURL(url string) string {
-	for url != "" {
-		last := url[len(url)-1]
-		var open byte
-		switch last {
-		case '.', ',', ';', ':', '!', '?', '\'', '"':
-			url = url[:len(url)-1]
-			continue
-		case ')':
-			open = '('
-		case ']':
-			open = '['
-		case '}':
-			open = '{'
-		default:
-			return url
-		}
-		if strings.Count(url, string(open)) >= strings.Count(url, string(last)) {
-			return url
-		}
-		url = url[:len(url)-1]
-	}
-	return url
 }
 
 func referenceParser() parser.Parser {

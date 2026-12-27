@@ -152,7 +152,7 @@ func TestSkillWriteEndpointsAcceptMaximumImportBudget(t *testing.T) {
 				testutil.Call(t, testHandler.CreateSkill, newRequest(http.MethodPost, "/api/skills", CreateSkillRequest{
 					Name: "maximum-import-budget", Content: content, Files: files,
 				})).Want(http.StatusCreated).JSON(&skill)
-				dbfx.Cleanup(t, `DELETE FROM skill WHERE id = $1`, skill.ID)
+				dbfx.Cleanup(t, testutil.DeleteSkillByID, skill.ID)
 				dbfx.Cleanup(t, `DELETE FROM skill_file WHERE skill_id = $1`, skill.ID)
 			} else {
 				skill.ID = insertHandlerTestSkill(t, "maximum-import-budget", content)

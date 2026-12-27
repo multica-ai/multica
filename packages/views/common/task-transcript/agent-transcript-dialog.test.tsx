@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { AgentRuntime, AgentTask } from "@multica/core/types/agent";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { useTranscriptViewStore } from "@multica/core/agents/stores";
 import { renderWithI18n } from "../../test/i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
@@ -77,15 +78,54 @@ vi.mock("../actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="actor-avatar" />,
 }));
 
-vi.mock("@multica/ui/components/ui/dialog", () => ({
-  Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
-    open ? <>{children}</> : null,
-  DialogContent: ({ children }: { children: ReactNode }) => (
-    <div role="dialog">{children}</div>
-  ),
-  DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
-  SafeAreaLayer: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
+vi.mock("@multica/ui/components/ui/dialog", async () => {
+  const React = await import("react");
+  const DialogCtx = React.createContext<{
+    onOpenChange?: (
+      open: boolean,
+      details: { reason: string; cancel: () => void; event: Event },
+    ) => void;
+  }>({});
+  return {
+    Dialog: ({
+      open,
+      onOpenChange,
+      children,
+    }: {
+      open: boolean;
+      onOpenChange?: (
+        open: boolean,
+        details: { reason: string; cancel: () => void; event: Event },
+      ) => void;
+      children: ReactNode;
+    }) =>
+      open ? <DialogCtx.Provider value={{ onOpenChange }}>{children}</DialogCtx.Provider> : null,
+    DialogContent: ({ children }: { children: ReactNode }) => {
+      const { onOpenChange } = React.useContext(DialogCtx);
+      return (
+        <div
+          role="dialog"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            let cancelled = false;
+            onOpenChange?.(false, {
+              reason: "escape-key",
+              cancel: () => {
+                cancelled = true;
+              },
+              event: e.nativeEvent,
+            });
+            if (cancelled) e.preventDefault();
+          }}
+        >
+          {children}
+        </div>
+      );
+    },
+    DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
+    SafeAreaLayer: ({ children }: { children: ReactNode }) => <>{children}</>,
+  };
+});
 
 vi.mock("@multica/ui/components/ui/dropdown-menu", async () => {
   const React = await import("react");
@@ -250,6 +290,7 @@ function renderDialog(
     task?: AgentTask;
     isLive?: boolean;
     locale?: SupportedLocale;
+    onOpenChange?: (open: boolean) => void;
     onTranscriptPurged?: () => void;
     steers?: readonly DeliveredSteer[];
   } = {},
@@ -257,7 +298,7 @@ function renderDialog(
   return renderWithClient(
     <AgentTranscriptDialog
       open
-      onOpenChange={vi.fn()}
+      onOpenChange={options.onOpenChange ?? vi.fn()}
       task={options.task ?? baseTask}
       items={dialogItems}
       steers={options.steers ?? []}
@@ -277,6 +318,7 @@ beforeEach(() => {
   vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
   vi.mocked(api.purgeTaskTranscript).mockReset();
+  useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
   useTranscriptViewStore.setState({
     sortDirection: "chronological",
     selectedFilterKeys: [],
@@ -285,6 +327,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
 });
 
 // Match a body's raw text: the default matcher collapses newlines.
@@ -294,53 +337,48 @@ function codeBlock(text: string) {
 
 describe("AgentTranscriptDialog", () => {
   it.each([
-    { type: "text", label: "Agent", icon: ".icon-bot" },
     { type: "thinking", label: "Thinking", icon: ".icon-brain" },
     { type: "error", label: "Error", icon: ".icon-circle-alert" },
-  ] as const)("labels a $type step correctly when opened from the timeline", ({ type, label, icon }) => {
+  ] as const)("opens inline details with the right label and icon for a $type step", ({ type, label, icon }) => {
     renderDialog([
       { seq: 1, type, content: "Final delivered reply", created_at: baseTask.started_at! },
     ]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Model 1m 00s" }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
 
-    const inspector = screen.getByRole("complementary");
-    expect(within(inspector).getByRole("heading", { name: label })).toBeInTheDocument();
-    expect(inspector.querySelector(icon)).not.toBeNull();
-    expect(inspector).toHaveTextContent("Final delivered reply");
-    if (type === "text") {
-      expect(within(inspector).queryByText("Error")).not.toBeInTheDocument();
-      expect(inspector.querySelector(".text-destructive, .bg-destructive")).toBeNull();
-    }
+    const details = screen.getByRole("region", { name: label });
+    expect(within(details).getByRole("heading", { name: label })).toBeInTheDocument();
+    expect(details.querySelector(icon)).not.toBeNull();
+    expect(details).toHaveTextContent("Final delivered reply");
   });
 
-  it("shows what was asked, whole, under the header", () => {
-    // The lists that open this dialog cut the ask to one line; here it wraps.
+  it("shows what was asked in the header and in full inside Run details", async () => {
     const ask = "Merge the three split-out sub-issues back into this PR &amp; ship conditions, history and runaway protection together";
+    const expected = "Merge the three split-out sub-issues back into this PR & ship conditions, history and runaway protection together";
     renderDialog(items, { task: { ...baseTask, trigger_comment_id: "comment-1", trigger_summary: ask } });
 
+    expect(screen.getByText(expected)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Run details" }));
     expect(screen.getByText("Trigger")).toBeInTheDocument();
-    expect(
-      screen.getByText("Merge the three split-out sub-issues back into this PR & ship conditions, history and runaway protection together"),
-    ).toBeInTheDocument();
+    expect(screen.getAllByText(expected).length).toBeGreaterThanOrEqual(2);
   });
 
   it.each([
-    { locale: "en", label: "Agent", model: "Model" },
-    { locale: "zh-Hans", label: "智能体", model: "模型" },
-    { locale: "ja", label: "エージェント", model: "モデル" },
-    { locale: "ko", label: "에이전트", model: "모델" },
-    { locale: "fr", label: "Agent", model: "Modèle" },
-  ] as const)("localizes the text step inspector in $locale", ({ locale, label, model }) => {
+    { locale: "en", label: "Thinking" },
+    { locale: "zh-Hans", label: "思考" },
+    { locale: "ja", label: "思考" },
+    { locale: "ko", label: "사고" },
+    { locale: "fr", label: "Réflexion" },
+  ] as const)("localizes inline step details in $locale", ({ locale, label }) => {
     renderDialog([
-      { seq: 1, type: "text", content: "Final delivered reply", created_at: baseTask.started_at! },
+      { seq: 1, type: "thinking", content: "Inspecting the state machine", created_at: baseTask.started_at! },
     ], { locale });
 
-    fireEvent.click(screen.getByRole("button", { name: `${model} 1m 00s` }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
 
-    const inspector = screen.getByRole("complementary");
-    expect(within(inspector).getByRole("heading", { name: label })).toBeInTheDocument();
-    expect(inspector.firstElementChild).toHaveTextContent(label);
+    const details = screen.getByRole("region", { name: label });
+    expect(within(details).getByRole("heading", { name: label })).toBeInTheDocument();
+    expect(details).toHaveTextContent("Inspecting the state machine");
   });
 
   it("has no trigger row for a run with no snapshot", () => {
@@ -348,7 +386,7 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.queryByText("Trigger")).not.toBeInTheDocument();
   });
 
-  it("opens the matching result and duration for parallel same-tool calls", () => {
+  it("opens the matching result and duration for parallel same-tool calls", async () => {
     const at = (seconds: number) =>
       new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
     renderDialog([
@@ -357,8 +395,8 @@ describe("AgentTranscriptDialog", () => {
       { seq: 3, type: "tool_result", tool: "Bash", callId: "B", output: "B finished", created_at: at(3) },
       { seq: 4, type: "tool_result", tool: "Bash", callId: "A", output: "A finished", created_at: at(10) },
     ]);
-    const slow = screen.getByRole("button", { name: /slow-A/ });
-    const fast = screen.getByRole("button", { name: /fast-B/ });
+    const slow = screen.getByRole("button", { name: /^Bash.*slow-A/ });
+    const fast = screen.getByRole("button", { name: /^Bash.*fast-B/ });
     expect(slow).toHaveTextContent("10s");
     expect(fast).toHaveTextContent("2.0s");
     fireEvent.click(slow);
@@ -366,7 +404,9 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.queryByText("B finished", { selector: "pre" })).not.toBeInTheDocument();
     fireEvent.click(fast);
     expect(screen.getByText("B finished", { selector: "pre" })).toBeInTheDocument();
-    expect(screen.queryByText("A finished", { selector: "pre" })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("A finished", { selector: "pre" })).not.toBeInTheDocument(),
+    );
   });
 
   it("waits for live events from Antigravity", async () => {
@@ -548,7 +588,7 @@ describe("AgentTranscriptDialog", () => {
       },
     ]);
 
-    expect(screen.getByText("<0.1s")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Bash.*README\.md/ })).toHaveTextContent("<0.1s");
     expect(screen.queryByText("0.0s")).not.toBeInTheDocument();
   });
 
@@ -570,12 +610,12 @@ describe("AgentTranscriptDialog", () => {
       },
     ]);
 
-    const unknownDuration = screen.getByText("—");
+    const row = screen.getByRole("button", { name: /Exact duration is unavailable\./ });
+    const unknownDuration = within(row).getByText("—");
     expect(unknownDuration).toHaveAttribute("aria-hidden", "true");
     expect(unknownDuration.parentElement).toHaveAttribute("title", "Exact duration is unavailable.");
     expect(unknownDuration.parentElement).not.toHaveAttribute("aria-label");
     expect(screen.getByText("Exact duration is unavailable.")).toHaveClass("sr-only");
-    const row = screen.getByRole("button", { name: /Exact duration is unavailable\./ });
     fireEvent.click(row);
     expect(screen.getAllByText("Exact duration is unavailable.")).toHaveLength(2);
     expect(screen.queryByText("0.0s")).not.toBeInTheDocument();
@@ -659,15 +699,15 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.getByText("+1:00:05")).toHaveStyle({ width: "8ch" });
   });
 
-  it("lines an expanded group's border up with the rail through a shared offset column", () => {
+  it("renders expanded group members on the shared waterfall grid and opens inline details beneath the clicked child", () => {
     renderDialog(
       [
         { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/a.ts" }, created_at: "2026-06-08T08:00:30Z" },
-        { seq: 2, type: "tool_result", tool: "Read", output: "a" },
-        { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/b.ts" } },
-        { seq: 4, type: "tool_result", tool: "Read", output: "b" },
-        { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/c.ts" } },
-        { seq: 6, type: "tool_result", tool: "Read", output: "c" },
+        { seq: 2, type: "tool_result", tool: "Read", output: "a content", created_at: "2026-06-08T08:00:31Z" },
+        { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/b.ts" }, created_at: "2026-06-08T08:00:32Z" },
+        { seq: 4, type: "tool_result", tool: "Read", output: "b content", created_at: "2026-06-08T08:00:34Z" },
+        { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/c.ts" }, created_at: "2026-06-08T08:00:35Z" },
+        { seq: 6, type: "tool_result", tool: "Read", output: "c content", created_at: "2026-06-08T08:00:36Z" },
         { seq: 7, type: "text", content: "Done", created_at: "2026-06-11T09:12:05Z" },
       ],
       { task: { ...baseTask, completed_at: "2026-06-11T09:12:10Z" } },
@@ -675,12 +715,11 @@ describe("AgentTranscriptDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /\/a\.ts.*3 calls/ }));
 
-    // The expanded list sits beside a blank cell of the same width as the
-    // row's offset, so its border falls where the rail does.
-    const border = screen.getByText("/b.ts").closest(".border-l")!;
-    const spacer = border.previousElementSibling as HTMLElement;
-    expect(spacer).toHaveTextContent("");
-    expect(spacer).toHaveStyle({ width: "9ch" });
+    const childRow = screen.getByRole("button", { name: /^Read.*\/b\.ts/ });
+    expect(within(childRow).getByText("+00:32")).toHaveStyle({ width: "9ch" });
+    fireEvent.click(childRow);
+    const details = screen.getByRole("region", { name: "Read" });
+    expect(details).toHaveTextContent("b content");
   });
 
   it("narrows the list to steps matching the search", () => {
@@ -695,14 +734,14 @@ describe("AgentTranscriptDialog", () => {
     expect(screen.getByText("1 of 3 steps")).toBeInTheDocument();
   });
 
-  it("hides the timeline when steps have no timestamps", () => {
-    renderDialog();
+  it("hides the waterfall axis and model/tool breakdown when steps have no timestamps", () => {
+    const { container } = renderDialog();
 
-    expect(screen.queryByText("Model")).not.toBeInTheDocument();
-    expect(screen.queryByText("Tools")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Model .* · Tools /)).not.toBeInTheDocument();
+    expect(container.querySelector("[data-waterfall-axis]")).toBeNull();
   });
 
-  it.each([{ count: 1, seconds: 20 }, { count: 8, seconds: 30 }, { count: 8, seconds: 320 }])("shows the timeline for $count steps over $seconds seconds", ({ count, seconds }) => {
+  it.each([{ count: 1, seconds: 20 }, { count: 8, seconds: 30 }, { count: 8, seconds: 320 }])("shows the waterfall axis and model/tool summary for $count steps over $seconds seconds", ({ count, seconds }) => {
     const at = (seconds: number) =>
       new Date(Date.parse("2026-06-08T08:00:00Z") + seconds * 1000).toISOString();
     const longRun: TimelineItem[] = [];
@@ -714,12 +753,189 @@ describe("AgentTranscriptDialog", () => {
       );
     }
 
-    renderDialog(longRun, {
+    const { container } = renderDialog(longRun, {
       task: { ...baseTask, started_at: at(0), completed_at: at(seconds) },
     });
 
-    expect(screen.getByText("Model")).toBeInTheDocument();
-    expect(screen.getByText("Tools")).toBeInTheDocument();
+    expect(screen.getByText(/Model .* · Tools /)).toBeInTheDocument();
+    expect(container.querySelector("[data-waterfall-axis]")).not.toBeNull();
+  });
+
+  it("jumps from the Slowest step summary button into a folded group and opens its inline details", () => {
+    const at = (seconds: number) =>
+      new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/fast-1.ts" }, created_at: at(0) },
+      { seq: 2, type: "tool_result", tool: "Read", output: "fast 1", created_at: at(1) },
+      { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/slowest.ts" }, created_at: at(2) },
+      { seq: 4, type: "tool_result", tool: "Read", output: "slowest body", created_at: at(18) },
+      { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/fast-2.ts" }, created_at: at(19) },
+      { seq: 6, type: "tool_result", tool: "Read", output: "fast 2", created_at: at(20) },
+    ]);
+
+    expect(screen.queryByText("/slowest.ts")).not.toBeInTheDocument();
+
+    const jumpBtn = screen.getByRole("button", { name: /Jump to slowest step: Read · \/slowest\.ts/ });
+    fireEvent.click(jumpBtn);
+
+    expect(screen.getByText("/slowest.ts")).toBeInTheDocument();
+    const details = screen.getByRole("region", { name: "Read" });
+    expect(details).toHaveTextContent("slowest body");
+    expect(screen.getByText("Slowest")).toBeInTheDocument();
+  });
+
+  it("counts an in-flight tool call in the summary using the same live window as the waterfall", () => {
+    const startMs = Date.parse("2026-06-08T08:00:00.000Z");
+    const at = (seconds: number) => new Date(startMs + seconds * 1000).toISOString();
+    vi.useFakeTimers();
+    vi.setSystemTime(startMs + 30_000);
+    try {
+      renderDialog(
+        [{ seq: 1, type: "tool_use", tool: "Bash", input: { command: "pnpm test" }, created_at: at(5) }],
+        { task: { ...liveTask, started_at: at(0), usage: [] }, isLive: true },
+      );
+
+      expect(screen.getByText("Model 5s · Tools 25s")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("expands the currently displayed filtered group when jumping to the slowest step, clears filters when hidden, and re-locates on repeated clicks", () => {
+    const at = (seconds: number) =>
+      new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
+    const scrollIntoView = vi.fn();
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      renderDialog([
+        { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/other.ts" }, created_at: at(0) },
+        { seq: 2, type: "tool_result", tool: "Read", output: "other", created_at: at(1) },
+        { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/match-1.ts" }, created_at: at(2) },
+        { seq: 4, type: "tool_result", tool: "Read", output: "m1", created_at: at(3) },
+        { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/match-2.ts" }, created_at: at(4) },
+        { seq: 6, type: "tool_result", tool: "Read", output: "m2", created_at: at(5) },
+        { seq: 7, type: "tool_use", tool: "Read", input: { file_path: "/match-slowest.ts" }, created_at: at(6) },
+        { seq: 8, type: "tool_result", tool: "Read", output: "slowest body", created_at: at(26) },
+      ]);
+
+      const search = screen.getByLabelText("Search this run...");
+      const jumpBtn = screen.getByRole("button", {
+        name: /Jump to slowest step: Read · \/match-slowest\.ts/,
+      });
+
+      // Search matches the last 3 Reads, creating a filtered group keyed at seq 3 (not seq 1).
+      fireEvent.change(search, { target: { value: "match-" } });
+      expect(screen.queryByText("/match-slowest.ts")).not.toBeInTheDocument();
+
+      fireEvent.click(jumpBtn);
+
+      expect(search).toHaveValue("match-");
+      expect(screen.getByRole("region", { name: "Read" })).toHaveTextContent("slowest body");
+      const targetRowBtn = screen.getByRole("button", { name: /^Read.*\/match-slowest\.ts/ });
+      expect(document.activeElement).toBe(targetRowBtn);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      // Re-clicking when already expanded still scrolls and re-focuses the target child row.
+      search.focus();
+      expect(document.activeElement).toBe(search);
+      fireEvent.click(jumpBtn);
+      expect(document.activeElement).toBe(targetRowBtn);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+
+      // When search hides the slowest step, jumping clears the search, expands the unfiltered group, and opens details.
+      fireEvent.change(search, { target: { value: "other.ts" } });
+      expect(screen.queryByText("slowest body")).not.toBeInTheDocument();
+      fireEvent.click(jumpBtn);
+      expect(search).toHaveValue("");
+      expect(screen.getByRole("region", { name: "Read" })).toHaveTextContent("slowest body");
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /^Read.*\/match-slowest\.ts/ }),
+      );
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
+
+  it("collapses inline step details on first Escape with focus on the row button, then closes the dialog on second Escape", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderDialog(
+      [
+        { seq: 1, type: "tool_use", tool: "Bash", input: { command: "echo hi" } },
+        { seq: 2, type: "tool_result", tool: "Bash", output: "hi" },
+      ],
+      { onOpenChange },
+    );
+
+    const rowBtn = screen.getByRole("button", { name: /^Bash.*echo hi/ });
+    await user.click(rowBtn);
+    expect(document.activeElement).toBe(rowBtn);
+    expect(screen.getByRole("region", { name: "Bash" })).toBeInTheDocument();
+
+    // First Escape collapses details and keeps the dialog open.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(rowBtn);
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Bash" })).not.toBeInTheDocument(),
+    );
+
+    // Second Escape closes the dialog itself.
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("shows initiator and trigger source inside Run details even when trigger_summary is present", async () => {
+    const user = userEvent.setup();
+    renderDialog(items, {
+      task: {
+        ...baseTask,
+        trigger_comment_id: "comment-1",
+        trigger_summary: "Fix the failing CI check",
+        attribution: {
+          initiator: { id: "user-1", name: "Jiayuan", email: "j@example.com" },
+          source: "comment_source",
+          precise: true,
+        },
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Run details" }));
+
+    expect(screen.getByText("Triggered by")).toBeInTheDocument();
+    expect(screen.getByText("Jiayuan")).toBeInTheDocument();
+    expect(screen.getByText("Source")).toBeInTheDocument();
+    expect(screen.getByText("From a comment")).toBeInTheDocument();
+    expect(screen.getByText("Trigger")).toBeInTheDocument();
+  });
+
+  it("collapses step details and folded groups synchronously in one frame under reduced motion", () => {
+    useAppearanceStore.setState({ ...DEFAULT_APPEARANCE, reduceMotion: true });
+    const at = (seconds: number) =>
+      new Date(Date.parse(baseTask.started_at!) + seconds * 1000).toISOString();
+    renderDialog([
+      { seq: 1, type: "tool_use", tool: "Read", input: { file_path: "/a.ts" }, created_at: at(0) },
+      { seq: 2, type: "tool_result", tool: "Read", output: "a", created_at: at(1) },
+      { seq: 3, type: "tool_use", tool: "Read", input: { file_path: "/b.ts" }, created_at: at(2) },
+      { seq: 4, type: "tool_result", tool: "Read", output: "b", created_at: at(3) },
+      { seq: 5, type: "tool_use", tool: "Read", input: { file_path: "/c.ts" }, created_at: at(4) },
+      { seq: 6, type: "tool_result", tool: "Read", output: "c", created_at: at(5) },
+    ]);
+
+    const groupBtn = screen.getByRole("button", { name: /^Read.*\/a\.ts/ });
+    fireEvent.click(groupBtn);
+    const childBtn = screen.getByRole("button", { name: /^Read.*\/b\.ts/ });
+    fireEvent.click(childBtn);
+    expect(screen.getByRole("region", { name: "Read" })).toBeInTheDocument();
+
+    // Closing details unmounts immediately without waiting for exit animation.
+    fireEvent.click(childBtn);
+    expect(screen.queryByRole("region", { name: "Read" })).not.toBeInTheDocument();
+
+    // Collapsing the group also unmounts immediately.
+    fireEvent.click(groupBtn);
+    expect(screen.queryByRole("button", { name: /^Read.*\/b\.ts/ })).not.toBeInTheDocument();
   });
 
   it("copies RFC 3339 timestamps before event labels", async () => {
@@ -894,8 +1110,8 @@ describe("AgentTranscriptDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Write/ }));
 
-    // The outcome row reports "+2" as well, so scope this to the inspector.
-    expect(within(screen.getByRole("complementary")).getByText("+2")).toBeInTheDocument();
+    // The inline outcome summary reports "+2" as well, so scope this to the inline details.
+    expect(within(screen.getByRole("region", { name: "Write" })).getByText("+2")).toBeInTheDocument();
     // Plain content: no per-line + gutter and no diff tinting.
     const pre = container.querySelector("pre");
     expect(pre?.textContent).toBe("alpha\nbeta");

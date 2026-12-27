@@ -55,7 +55,7 @@ func TestCommentDeliveryUnusableTargetIsNotStarted(t *testing.T) {
 			issueID := dbfx.Issue(t, "unusable target", testutil.Cols{"status": "in_progress", "assignee_type": "agent", "assignee_id": agent})
 			commentID := dbfx.Comment(t, issueID, "Here is the answer")
 			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 			issue, err := testHandler.Queries.GetIssue(t.Context(), parseUUID(issueID))
 			if err != nil {
 				t.Fatal(err)

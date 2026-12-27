@@ -26,8 +26,8 @@ test("calendar lazy loading in issue details, custom properties and date-range f
     await page.getByRole("button", { name: "No due date", exact: true }).click();
     await expect(page.getByRole("grid")).toBeHidden();
 
-    await sidebar.getByRole("button", { name: "Add property", exact: true }).click();
-    await page.getByTestId("add-property-popover").getByRole("button", { name: "Review date", exact: true }).click();
+    await sidebar.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Review date", exact: true }).click();
     await expect(page.getByRole("grid")).toBeVisible();
     const today = await page.evaluate(() => new Date().toLocaleDateString());
     await page.locator(`button[data-day="${today}"]`).click();

@@ -201,7 +201,7 @@ func TestCreateIssueHonorsStatusParksAgentAndSuppressRun(t *testing.T) {
 		t.Fatalf("decode parked issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(parkedIssue.ID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(parkedIssue.ID))
 	})
 	if parkedIssue.RunOutcome == nil || parkedIssue.RunOutcome.ReasonCode != "deferred" {
 		t.Fatalf("expected deferred run_outcome for parked create, got %+v", parkedIssue.RunOutcome)
@@ -240,7 +240,7 @@ func TestCreateIssueHonorsStatusParksAgentAndSuppressRun(t *testing.T) {
 		t.Fatalf("decode auto issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(autoIssue.ID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(autoIssue.ID))
 	})
 	if autoIssue.RunOutcome == nil || autoIssue.RunOutcome.Status != DispatchQueued {
 		t.Fatalf("expected queued run_outcome for auto-start backlog create, got %+v", autoIssue.RunOutcome)
@@ -264,7 +264,7 @@ func TestCreateIssueHonorsStatusParksAgentAndSuppressRun(t *testing.T) {
 		t.Fatalf("decode suppressed issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(suppressedIssue.ID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(suppressedIssue.ID))
 	})
 	if suppressedIssue.RunOutcome == nil || suppressedIssue.RunOutcome.Status != DispatchDeferred || suppressedIssue.RunOutcome.ReasonCode != ReasonRunSuppressed {
 		t.Fatalf("expected deferred/suppressed run_outcome when suppress_run=true, got %+v", suppressedIssue.RunOutcome)
@@ -449,10 +449,10 @@ func TestTerminalStatusesNeverTriggerAgentOrSquadRuns(t *testing.T) {
 		t.Fatalf("insert squad: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, parseUUID(squadID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, parseUUID(runtimeID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteTasksWhere(`agent_id = $1`), parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteSquadByID, parseUUID(squadID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteAgentByID, parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteRuntimeByID, parseUUID(runtimeID))
 	})
 
 	createTerminal := func(name, category string) string {
@@ -532,7 +532,7 @@ func TestTerminalStatusesNeverTriggerAgentOrSquadRuns(t *testing.T) {
 					t.Fatalf("decode created: %v", err)
 				}
 				t.Cleanup(func() {
-					_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(created.ID))
+					_, _ = testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(created.ID))
 				})
 				var tasks int
 				if err := testPool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_task_queue WHERE issue_id = $1`, parseUUID(created.ID)).Scan(&tasks); err != nil {
@@ -557,7 +557,7 @@ func TestTerminalStatusesNeverTriggerAgentOrSquadRuns(t *testing.T) {
 					t.Fatalf("decode unassigned: %v", err)
 				}
 				t.Cleanup(func() {
-					_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(unassigned.ID))
+					_, _ = testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(unassigned.ID))
 				})
 
 				prevAssignReq := newRequest(http.MethodPost, "/api/issues/preview-trigger", map[string]any{
@@ -621,9 +621,9 @@ func createParksTestAgent(t *testing.T) string {
 		t.Fatalf("insert agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, parseUUID(agentID))
-		_, _ = testPool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, parseUUID(runtimeID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteTasksWhere(`agent_id = $1`), parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteAgentByID, parseUUID(agentID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteRuntimeByID, parseUUID(runtimeID))
 	})
 	return agentID
 }
@@ -681,7 +681,7 @@ func TestUnconfiguredBacklogStaysParkedAndTogglesLikeAnExplicitOne(t *testing.T)
 		t.Fatalf("decode issue: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, parseUUID(issue.ID))
+		_, _ = testPool.Exec(ctx, testutil.DeleteIssueByID, parseUUID(issue.ID))
 	})
 	if issue.RunOutcome == nil || issue.RunOutcome.ReasonCode != "deferred" {
 		t.Fatalf("expected deferred run_outcome in unconfigured backlog, got %+v", issue.RunOutcome)

@@ -257,6 +257,8 @@ kubectl -n multica create secret generic multica-secrets \
 
 Leave optional values empty for now — you can fill them in later (see [Step 5 — Log In](#step-5--log-in)).
 
+To run more than one backend replica (`backend.replicas` above `1`), also add `--from-literal=REDIS_URL="redis://:<password>@<redis-host>:6379/0"`. Every replica must share one Redis so realtime updates reach users on every pod. Without a valid `REDIS_URL`, the backend refuses to start.
+
 ### Step 4 — Install the chart
 
 ```bash
@@ -401,6 +403,13 @@ helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
   -n multica \
   -f my-values.yaml
 ```
+
+> **Running `backend.replicas` above `1`?** Backend pods now refuse to start unless `multica-secrets` holds a valid `REDIS_URL`. Without one, each replica kept its own in-memory realtime hub, so users connected to one pod missed updates made through the others. The backend Deployment uses `strategy: Recreate`, so upgrading such an install without `REDIS_URL` stops every backend pod. Before you upgrade, add `REDIS_URL` or set `backend.replicas` to `1`:
+>
+> ```bash
+> kubectl -n multica patch secret multica-secrets --type=merge \
+>   -p '{"stringData":{"REDIS_URL":"redis://:<password>@<redis-host>:6379/0"}}'
+> ```
 
 To roll back if an upgrade goes sideways:
 

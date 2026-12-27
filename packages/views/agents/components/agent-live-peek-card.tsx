@@ -15,6 +15,7 @@ import {
 import { issueDetailOptions } from "@multica/core/issues";
 import type { AgentTask } from "@multica/core/types";
 import { AlertTriangle } from "@multica/ui/icons";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { AppLink } from "../../navigation";
 import { useT, useTimeAgo } from "../../i18n";
 import { availabilityConfig, workloadConfig } from "../presence";
@@ -231,13 +232,10 @@ function LastActivityRow({
             // clean "what's on the plate now" reading (working/queued/idle),
             // matching the project's deliberate split between current and
             // historical state.
-            <span
-              className="inline-flex items-center gap-0.5 rounded-xs bg-warning/10 px-1 py-0.5 text-micro font-medium text-warning"
-              title={failedLabel}
-            >
+            <Badge variant="warning" size="sm" title={failedLabel}>
               <AlertTriangle className="h-2.5 w-2.5" />
               {failedLabel}
-            </span>
+            </Badge>
           )}
         </span>
       ) : (

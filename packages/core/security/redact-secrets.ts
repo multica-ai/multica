@@ -34,8 +34,35 @@ const patterns: { re: RegExp; replacement: string }[] = [
   { re: /\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, replacement: "[REDACTED JWT]" },
   // Bearer tokens
   { re: /\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, replacement: "Bearer [REDACTED]" },
-  // Connection strings with embedded passwords
-  { re: /(?:postgres|mysql|mongodb|redis|amqp)(?:ql)?:\/\/[^:\s]+:[^@\s]+@/gi, replacement: "[REDACTED CONNECTION STRING]@" },
+  // Connection strings with embedded passwords, with or without a user name, as
+  // the server matches them. Keep the two halves of the password disjoint (up to
+  // the first "/", then from it): overlapping, they backtrack for seconds on a
+  // long line.
+  { re: /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^:/\s]*:(?:[^@/\s]+(?:\/[^@?#\s]*)?|\/[^@?#\s]*)@/gi, replacement: "[REDACTED CONNECTION STRING]@" },
+  // npm access tokens (npm_ + 36 letters and digits). npm_* environment
+  // variable names such as npm_config_registry are left alone. Runs after the
+  // connection-string rule and keeps short JSON control escapes, as the server does.
+  // The placeholder has no spaces so a token glued inside an assigned value
+  // stays covered as one value by the credential-assignment rule below.
+  { re: /(?:\b|(\\[bfnrt]))npm_[0-9A-Za-z]{36}\b/g, replacement: "$1[REDACTED_NPM_TOKEN]" },
+  // Hugging Face user access tokens (hf_ + 34 letters, or 40 for some token
+  // types). Runs after the connection-string rule and keeps short JSON control
+  // escapes, as the server does.
+  { re: /(?:\b|(\\[bfnrt]))hf_(?:[A-Za-z0-9]{34}|[A-Za-z0-9]{40})\b/g, replacement: "$1[REDACTED_HUGGING_FACE_TOKEN]" },
+  // xAI API keys (xai- + 80 letters, digits and underscores). Runs after the
+  // connection-string rule and keeps short JSON control escapes, as the server
+  // does.
+  { re: /(?:\b|(\\[bfnrt]))xai-[0-9A-Za-z_]{80}\b/g, replacement: "$1[REDACTED_XAI_API_KEY]" },
+  // DigitalOcean personal access, OAuth access and OAuth refresh tokens
+  // (dop_v1_ / doo_v1_ / dor_v1_ + 64 lowercase hex characters). Runs after the
+  // connection-string rule and keeps short JSON control escapes, as the server
+  // does.
+  { re: /(?:\b|(\\[bfnrt]))do[por]_v1_[0-9a-f]{64}\b/g, replacement: "$1[REDACTED_DIGITALOCEAN_TOKEN]" },
+  // Shopify access tokens (shpat_ / shpca_ / shppa_ / shpua_), refresh tokens
+  // (shprt_) and shared secrets (shpss_), each followed by 32 hex characters.
+  // Runs after the connection-string rule and keeps short JSON control escapes,
+  // as the server does.
+  { re: /(?:\b|(\\[bfnrt]))shp(?:at|ca|pa|ua|rt|ss)_[0-9a-fA-F]{32}\b/g, replacement: "$1[REDACTED_SHOPIFY_TOKEN]" },
 ];
 
 // Apply after specific rules and recognize complete markers from the server.
@@ -45,7 +72,7 @@ const patterns: { re: RegExp; replacement: string }[] = [
 const anyCase = (s: string) => s.replace(/[A-Z]/g, (c) => `[${c}${c.toLowerCase()}]`);
 const credentialAssignment = new RegExp(
   String.raw`(\b[A-Za-z0-9_]*(?:${anyCase("API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD|DB_URL|REDIS_URL|PASSWORD|TOKEN")})\s*[=:]\s*)` +
-    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN)?\])(\S*)|\S+)`,
+    String.raw`(?:(["']?)(\[REDACTED(?: (?:API KEY|AWS KEY|AWS SECRET|BASE64 SECRET|CONNECTION STRING|CREDENTIAL|DEPTH LIMIT|GITHUB TOKEN|GITLAB TOKEN|GOOGLE API KEY|JWT|PRIVATE KEY|SLACK TOKEN|STRIPE KEY|URL CREDENTIALS)|_MULTICA_TOKEN|_HUGGING_FACE_TOKEN|_NPM_TOKEN|_XAI_API_KEY|_DIGITALOCEAN_TOKEN|_SHOPIFY_TOKEN)?\])(\S*)|\S+)`,
   "g",
 );
 

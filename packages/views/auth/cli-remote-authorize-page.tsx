@@ -151,7 +151,7 @@ export function CliRemoteAuthorizePage({
         <CardContent className="flex flex-col gap-4 pt-2">
           {code ? (
             <>
-              <div className="flex items-center gap-2 rounded-lg border border-surface-border bg-muted px-3 py-2.5">
+              <div className="flex items-center gap-2 rounded-lg border border-surface-border bg-muted p-3">
                 <code
                   data-testid="cli-remote-code"
                   className="min-w-0 flex-1 select-all break-all font-mono text-body font-medium text-foreground"
@@ -178,7 +178,7 @@ export function CliRemoteAuthorizePage({
             </>
           ) : (
             <>
-              <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5 text-caption text-foreground">
+              <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-caption text-foreground">
                 <AlertTriangle
                   className="mt-0.5 size-3.5 shrink-0 text-warning"
                   aria-hidden="true"

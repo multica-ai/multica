@@ -266,7 +266,7 @@ func TestIssueTableWorkingAgentsFacetFollowsSurfaceScopeAndFilters(t *testing.T)
 			t.Fatalf("insert issue %q: %v", title, err)
 		}
 		t.Cleanup(func() {
-			testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+			testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 		})
 		return issueID
 	}
@@ -397,7 +397,7 @@ func TestIssueTableWorkingAgentsFacetHidesInaccessibleAgents(t *testing.T) {
 		t.Fatalf("insert issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	createHandlerTestTaskForAgentOnIssue(t, privateAgentID, issueID)
 

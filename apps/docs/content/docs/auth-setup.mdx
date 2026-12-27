@@ -8,6 +8,8 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 Multica signs users in with email verification codes by default; Google OAuth can be added on top. Signup restrictions only decide whether new accounts can be created — existing users can keep signing in unless you also configure an instance-wide access allowlist with `ACCESS_ALLOWED_EMAILS`.
 
+People can also protect their own account with a passkey or an authenticator app; see [Two-step verification](/two-step-verification).
+
 ## Email verification codes
 
 After the user enters an email address, Multica sends a 6-digit verification code (at most one code per 60 seconds per email; requesting a new code invalidates earlier unused ones). The code is valid for 10 minutes and allows up to 5 verification attempts; 10 consecutive failed attempts across codes lock verification for that email for 15 minutes. Codes are stored as HMAC-SHA256 digests bound to the email (`MULTICA_VERIFICATION_CODE_SECRET`, or derived from `JWT_SECRET` when unset). Once the code verifies, the browser receives a sign-in cookie.
@@ -73,7 +75,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 ### Behavior without an email service
 
-The server still starts, but verification codes and invitation links are only written to the log; no email is sent. This mode is only suitable for local development.
+The server still starts, but verification codes and invitation links are written to the log; no email is sent. This mode is only suitable for local development. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 
 The startup log states whether the current mode is `Resend API`, `SMTP relay`, or `DEV mode`.
 

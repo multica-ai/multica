@@ -1287,6 +1287,45 @@ func (q *Queries) ListAppToolClassOverrides(ctx context.Context, arg ListAppTool
 	return items, nil
 }
 
+const listAppToolClassOverridesForRun = `-- name: ListAppToolClassOverridesForRun :many
+SELECT workspace_id, toolkit_slug, tool_slug, action_class, updated_by, updated_at FROM app_tool_class_override
+WHERE workspace_id = $1
+  AND toolkit_slug = ANY($2::text[])
+`
+
+type ListAppToolClassOverridesForRunParams struct {
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	ToolkitSlugs []string    `json:"toolkit_slugs"`
+}
+
+// Every tool classification override applicable to a run's apps in one query.
+func (q *Queries) ListAppToolClassOverridesForRun(ctx context.Context, arg ListAppToolClassOverridesForRunParams) ([]AppToolClassOverride, error) {
+	rows, err := q.db.Query(ctx, listAppToolClassOverridesForRun, arg.WorkspaceID, arg.ToolkitSlugs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AppToolClassOverride{}
+	for rows.Next() {
+		var i AppToolClassOverride
+		if err := rows.Scan(
+			&i.WorkspaceID,
+			&i.ToolkitSlug,
+			&i.ToolSlug,
+			&i.ActionClass,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDecidedAppActionRequestsForChatSession = `-- name: ListDecidedAppActionRequestsForChatSession :many
 SELECT id, workspace_id, kind, status, task_id, agent_id, issue_id, chat_session_id, approver_user_id, account_scope, toolkit_slug, tool_slug, action_class, arguments, summary, approved_arguments, result, error, reason, expires_at, reminded_at, decided_by, decided_at, created_at, updated_at FROM app_action_request
 WHERE workspace_id = $1 AND chat_session_id = $2 AND status <> 'pending'

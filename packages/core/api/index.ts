@@ -16,10 +16,18 @@ export type {
   SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,
+  RecentDesktopClient,
+  RecentDesktopClientsResponse,
 } from "./client";
 export { parseWithFallback, setSchemaLogger } from "./schema";
+export type { ProjectChatActivity } from "./schemas";
 export type { ParseOptions } from "./schema";
-export { DuplicateIssueErrorBodySchema, parseAccountDeletionBlockers, parseAccountDeletionChanged } from "./schemas";
+export {
+  DuplicateIssueErrorBodySchema,
+  parseAccountDeletionBlockers,
+  parseAccountDeletionChanged,
+  parseTwoFactorRequired,
+} from "./schemas";
 export type { RuntimeRestart, DuplicateIssueErrorBody } from "./schemas";
 export { WSClient } from "./ws-client";
 export { setApiRequestObserver } from "./request-observer";

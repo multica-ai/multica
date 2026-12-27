@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as pinyinModule from "../search/pinyin";
 import type { SearchIndexComment, SearchIndexIssue, SearchIndexProject } from "../types";
 import {
   SearchIndexEngine,
@@ -503,5 +504,239 @@ describe("text budget accounting", () => {
     expect(engine.textBytes).toBe(1 + 2);
     engine.clear();
     expect(engine.textBytes).toBe(0);
+  });
+});
+
+describe("SearchIndexEngine lightweight title/identifier search (MUL-11685)", () => {
+  it("skips comments and descriptions in searchIssuesLite and scope=title, eliminating comment noise", () => {
+    const titleHit = issue({ number: 11685, identifier: "MUL-11685", title: "优化搜索性能" });
+    const descOnly = issue({ number: 10001, identifier: "MUL-10001", title: "无关标题", description: "这里提到搜索和 Lambda" });
+    const commentOnly = issue({ number: 10002, identifier: "MUL-10002", title: "另一个无关标题" });
+    const engine = engineWith(
+      [descOnly, commentOnly, titleHit],
+      [comment(commentOnly.id, "评论里提到了搜索和 Lambda", "2026-01-01T00:00:00Z")],
+    );
+
+    const lite = engine.searchIssuesLite({ q: "搜索", include_closed: true });
+    expect(lite.map((item) => item.id)).toEqual([titleHit.id]);
+    expect(lite[0]).toMatchObject({
+      id: titleHit.id,
+      identifier: "MUL-11685",
+      number: 11685,
+      title: "优化搜索性能",
+      status: "todo",
+      match_source: "title",
+    });
+
+    // scope: "title" on searchIssues shares the same comment/description exclusion.
+    expect(engine.searchIssues({ q: "搜索", scope: "title", include_closed: true }).map((h) => h.id)).toEqual([
+      titleHit.id,
+    ]);
+    // Full-text Cmd+K search still finds all three.
+    expect(engine.searchIssues({ q: "搜索", include_closed: true })).toHaveLength(3);
+  });
+
+  it("supports partial identifiers and cached pinyin in searchIssuesLite and searchProjectsLite", () => {
+    const i1 = issue({ number: 11685, identifier: "MUL-11685", title: "优化 comment 中 @ 搜索性能" });
+    const i2 = issue({ number: 1168, identifier: "MUL-1168", title: "历史任务" });
+    const p1 = project({ title: "搜索与索引引擎", icon: "🔎", description: "不该命中 descOnly" });
+    const p2 = project({ title: "其他项目", description: "描述里含搜索" });
+    const engine = engineWith([i1, i2]);
+    engine.upsertProject(p1);
+    engine.upsertProject(p2);
+
+    // Partial identifier prefix matches MUL-11685 while exact MUL-1168 ranks first.
+    expect(engine.searchIssuesLite({ q: "MUL-1168", include_closed: true }).map((i) => i.identifier)).toEqual([
+      "MUL-1168",
+      "MUL-11685",
+    ]);
+    // Pinyin matches full Chinese title in worker RAM.
+    expect(engine.searchIssuesLite({ q: "sousuo", include_closed: true }).map((i) => i.identifier)).toEqual([
+      "MUL-11685",
+    ]);
+    // Project lite search matches title + pinyin and skips description-only matches.
+    expect(engine.searchProjectsLite({ q: "搜索", include_closed: true, include_archived: true }).map((p) => p.id)).toEqual([
+      p1.id,
+    ]);
+    expect(engine.searchProjectsLite({ q: "suoyin", include_closed: true, include_archived: true })).toEqual([
+      expect.objectContaining({ id: p1.id, title: "搜索与索引引擎", icon: "🔎", match_source: "title" }),
+    ]);
+  });
+
+  it("carries relational filter fields on SearchIssueLite directly from RAM", () => {
+    const duplicateOf = {
+      id: "orig-1",
+      identifier: "MUL-1",
+      title: "Original issue",
+      status: "todo" as const,
+    };
+    const childDup = issue({
+      number: 202,
+      identifier: "MUL-202",
+      title: "Search picker candidate",
+      project_id: "proj-42",
+      parent_issue_id: "parent-9",
+      duplicate_of: duplicateOf,
+    });
+    const engine = engineWith([childDup]);
+    const hits = engine.searchIssuesLite({ q: "picker", include_closed: true });
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      id: childDup.id,
+      project_id: "proj-42",
+      parent_issue_id: "parent-9",
+      duplicate_of: duplicateOf,
+    });
+  });
+
+  it("prepares pinyin incrementally on upsert, reuses on unchanged title, and does zero recomputes across >16,384 unique Chinese titles", () => {
+    const engine = new SearchIndexEngine();
+    const COUNT = 17_000;
+    for (let i = 1; i <= COUNT; i++) {
+      const title =
+        i === COUNT
+          ? `搜索性能极速索引任务 ${i}`
+          : `工作区任务模块排期记录 ${i}`;
+      engine.upsertIssue(
+        issue({
+          id: `large-${i}`,
+          number: i,
+          identifier: `MUL-${i}`,
+          title,
+        }),
+      );
+    }
+
+    const spy = vi.spyOn(pinyinModule, "buildPinyinEntry");
+    try {
+      // Cold first query + consecutive typing queries across 17,000 unique titles:
+      // zero pinyin conversions during search (no cache-cap thrashing).
+      for (const q of ["s", "ss", "ssx", "ssxn", "ssxn"]) {
+        const hits = engine.searchIssuesLite({ q, limit: 15, include_closed: true });
+        expect(hits.some((h) => h.id === `large-${COUNT}`)).toBe(true);
+      }
+      expect(spy).toHaveBeenCalledTimes(0);
+
+      // Re-upserting with unchanged title (e.g. status change) reuses stored pinyin.
+      engine.upsertIssue(
+        issue({
+          id: `large-${COUNT}`,
+          number: COUNT,
+          identifier: `MUL-${COUNT}`,
+          title: `搜索性能极速索引任务 ${COUNT}`,
+          status: "in_progress",
+        }),
+      );
+      expect(spy).toHaveBeenCalledTimes(0);
+
+      // Updating the title recomputes once and updates matches; deleting recycles the entry.
+      engine.upsertIssue(
+        issue({
+          id: `large-${COUNT}`,
+          number: COUNT,
+          identifier: `MUL-${COUNT}`,
+          title: "全新中文索引目标",
+        }),
+      );
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(engine.searchIssuesLite({ q: "qxzw", include_closed: true }).map((h) => h.id)).toEqual([
+        `large-${COUNT}`,
+      ]);
+      expect(engine.searchIssuesLite({ q: "ssxn", include_closed: true })).toEqual([]);
+
+      engine.deleteIssues([`large-${COUNT}`]);
+      expect(engine.searchIssuesLite({ q: "qxzw", include_closed: true })).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stratifies active ahead of done/completed and cancelled BEFORE TopK limit in lite search, keeping direct hits exempt", () => {
+    const recentDoneIssues = Array.from({ length: 20 }, (_, i) =>
+      issue({
+        id: `done-${i}`,
+        number: 500 + i,
+        identifier: `MUL-${500 + i}`,
+        title: `AI completed task ${i}`,
+        status: "done",
+        status_category: "done",
+        last_activity_at: "2026-12-20T12:00:00Z",
+        updated_at: "2026-12-20T12:00:00Z",
+      }),
+    );
+    const olderActiveIssue = issue({
+      id: "active-old",
+      number: 12,
+      identifier: "MUL-12",
+      title: "AI older active todo",
+      status: "todo",
+      status_category: "unstarted",
+      last_activity_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    const cancelledIssue = issue({
+      id: "cancelled-new",
+      number: 600,
+      identifier: "MUL-600",
+      title: "AI cancelled task",
+      status: "cancelled",
+      status_category: "closed",
+      last_activity_at: "2026-12-21T00:00:00Z",
+      updated_at: "2026-12-21T00:00:00Z",
+    });
+
+    const engine = engineWith([...recentDoneIssues, olderActiveIssue, cancelledIssue]);
+    const issueHits = engine.searchIssuesLite(
+      { q: "AI", limit: 20, include_closed: true },
+      Date.parse("2026-12-21T00:00:00Z"),
+    );
+    expect(issueHits).toHaveLength(20);
+    // Older active todo MUST rank first instead of being crowded out by 20 recent done issues.
+    expect(issueHits[0]!.id).toBe("active-old");
+    expect(issueHits.some((h) => h.id === "cancelled-new")).toBe(false);
+
+    // Direct hit on a done/cancelled issue stays exempt at index 0.
+    const directDone = engine.searchIssuesLite({ q: "MUL-500", limit: 5, include_closed: true });
+    expect(directDone[0]!.id).toBe("done-0");
+    const directCancelled = engine.searchIssuesLite({ q: "MUL-600", limit: 5, include_closed: true });
+    expect(directCancelled[0]!.id).toBe("cancelled-new");
+
+    // Same lifecycle stratification for searchProjectsLite: 8 recent completed projects
+    // must never crowd out an older active project under limit=8.
+    for (let i = 0; i < 8; i++) {
+      engine.upsertProject(
+        project({
+          id: `proj-done-${i}`,
+          title: `AI Completed Project ${i}`,
+          status: "completed",
+          updated_at: "2026-12-20T12:00:00Z",
+        }),
+      );
+    }
+    engine.upsertProject(
+      project({
+        id: "proj-active-old",
+        title: "AI Active Roadmap",
+        status: "in_progress",
+        updated_at: "2026-01-01T00:00:00Z",
+      }),
+    );
+    const projectHits = engine.searchProjectsLite({
+      q: "AI",
+      limit: 8,
+      include_closed: true,
+      include_archived: true,
+    });
+    expect(projectHits).toHaveLength(8);
+    expect(projectHits[0]!.id).toBe("proj-active-old");
+
+    // Direct title hit on a completed project stays exempt at index 0.
+    const directProj = engine.searchProjectsLite({
+      q: "AI Completed Project 0",
+      limit: 8,
+      include_closed: true,
+      include_archived: true,
+    });
+    expect(directProj[0]!.id).toBe("proj-done-0");
   });
 });

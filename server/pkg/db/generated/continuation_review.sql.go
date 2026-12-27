@@ -17,7 +17,7 @@ SET review_watch = 'forward', created_by = $1, filter_agent_id = $2,
  instruction = $3, max_fires = $4, expires_at = NULL,
  enabled = paused_reason IS NULL, updated_at = clock_timestamp()
 WHERE id = $5
-RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch
 `
 
 type AdoptCanonicalForwardRuleParams struct {
@@ -78,6 +78,7 @@ func (q *Queries) AdoptCanonicalForwardRule(ctx context.Context, arg AdoptCanoni
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
@@ -89,7 +90,7 @@ SET review_watch = 'mirror', created_by = $1, agent_id = $2,
  instruction = $3, max_fires = $4, expires_at = NULL,
  enabled = paused_reason IS NULL, updated_at = clock_timestamp()
 WHERE id = $5
-RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch
 `
 
 type AdoptCanonicalMirrorRuleParams struct {
@@ -147,6 +148,7 @@ func (q *Queries) AdoptCanonicalMirrorRule(ctx context.Context, arg AdoptCanonic
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
@@ -158,7 +160,7 @@ INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, inst
 VALUES ($1, $2, $3, $4, $5, $6, 'event', 'continuous',
  $7, $8, $9, $10, 'forward')
 ON CONFLICT (issue_id) WHERE review_watch='forward' DO NOTHING
-RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch
 `
 
 type CreateReviewForwardRuleParams struct {
@@ -231,6 +233,7 @@ func (q *Queries) CreateReviewForwardRule(ctx context.Context, arg CreateReviewF
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
@@ -242,7 +245,7 @@ INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, created_by, inst
 VALUES ($1, $2, $3, $4, $5, $6, 'event', 'continuous',
  $7, 'agent', $8, $9, $10, 'mirror')
 ON CONFLICT (issue_id) WHERE review_watch='mirror' DO NOTHING
-RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch
 `
 
 type CreateReviewMirrorRuleParams struct {
@@ -310,6 +313,7 @@ func (q *Queries) CreateReviewMirrorRule(ctx context.Context, arg CreateReviewMi
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
@@ -330,7 +334,7 @@ func (q *Queries) DeleteReviewWatchPair(ctx context.Context, issueID pgtype.UUID
 }
 
 const findCanonicalForwardRule = `-- name: FindCanonicalForwardRule :one
-SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch FROM issue_wakeup
+SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch FROM issue_wakeup
 WHERE issue_id = $1 AND review_watch IS NULL
   AND kind = 'event' AND mode = 'continuous'
   AND event_types @> ARRAY['task.completed','task.failed']::text[]
@@ -395,13 +399,14 @@ func (q *Queries) FindCanonicalForwardRule(ctx context.Context, arg FindCanonica
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
 }
 
 const findCanonicalMirrorRule = `-- name: FindCanonicalMirrorRule :one
-SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch FROM issue_wakeup
+SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch FROM issue_wakeup
 WHERE issue_id = $1 AND review_watch IS NULL
   AND kind = 'event' AND mode = 'continuous'
   AND event_types @> ARRAY['comment.created']::text[]
@@ -463,13 +468,14 @@ func (q *Queries) FindCanonicalMirrorRule(ctx context.Context, arg FindCanonical
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
 }
 
 const getReviewWatchRule = `-- name: GetReviewWatchRule :one
-SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch FROM issue_wakeup WHERE issue_id = $1 AND review_watch = $2
+SELECT id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch FROM issue_wakeup WHERE issue_id = $1 AND review_watch = $2
 `
 
 type GetReviewWatchRuleParams struct {
@@ -518,6 +524,7 @@ func (q *Queries) GetReviewWatchRule(ctx context.Context, arg GetReviewWatchRule
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
@@ -530,7 +537,7 @@ SET agent_id = $1, created_by = $2, filter_agent_id = $3,
  enabled = paused_reason IS NULL,
  disabled_at = CASE WHEN paused_reason IS NULL THEN NULL ELSE disabled_at END
 WHERE issue_id = $5 AND review_watch = 'forward'
-RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch
 `
 
 type UpdateReviewForwardRuleParams struct {
@@ -592,6 +599,7 @@ func (q *Queries) UpdateReviewForwardRule(ctx context.Context, arg UpdateReviewF
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err
@@ -604,7 +612,7 @@ SET agent_id = $1, created_by = $2, filter_actor_id = $3,
  enabled = paused_reason IS NULL,
  disabled_at = CASE WHEN paused_reason IS NULL THEN NULL ELSE disabled_at END
 WHERE issue_id = $5 AND review_watch = 'mirror'
-RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, review_watch
+RETURNING id, workspace_id, issue_id, agent_id, created_by, source_task_id, parent_comment_id, instruction, kind, mode, event_types, filter_agent_id, filter_task_id, interval_seconds, cron_expression, timezone, next_fire_at, enabled, disabled_at, revision, last_task_id, last_error, created_at, updated_at, filter_actor_type, filter_actor_id, expires_at, expiry_seconds, on_timeout, timed_out_at, system_rule, customized_at, condition, condition_state, max_fires, fire_count, paused_reason, instruction_updated_by, review_watch
 `
 
 type UpdateReviewMirrorRuleParams struct {
@@ -662,6 +670,7 @@ func (q *Queries) UpdateReviewMirrorRule(ctx context.Context, arg UpdateReviewMi
 		&i.MaxFires,
 		&i.FireCount,
 		&i.PausedReason,
+		&i.InstructionUpdatedBy,
 		&i.ReviewWatch,
 	)
 	return i, err

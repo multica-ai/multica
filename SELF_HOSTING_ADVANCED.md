@@ -263,7 +263,7 @@ Docs work without it: every edit saves through the API. The `collab` service add
 | `COLLAB_INTERNAL_URL` | backend | Where the backend reaches collab. Compose derives `http://collab:8095` from `COLLAB_SECRET`; set it only when collab runs elsewhere. Live editing is off whenever this or `COLLAB_SECRET` is empty. |
 | `COLLAB_CALLBACK_ADDR` | backend | Listen address of the backend's collab callbacks, where collab loads and stores docs (default `:8096`). It is separate from the public port so that no reverse proxy or published port reaches it: anyone who can call it with the secret reads and writes every workspace's docs. The public port answers these paths with 403. |
 | `MULTICA_API_URL` | collab | Where collab reaches those callbacks. Compose sets `http://backend:8096`. |
-| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | Live editing WebSockets one client IP may hold open through `/collab` (default 100; one per tab). Uses the same `RATE_LIMIT_TRUSTED_PROXIES` as the rate limiters to find the client IP behind a proxy. |
+| `COLLAB_MAX_SOCKETS_PER_CLIENT` | backend | Live editing WebSockets one client IP may hold open through `/collab` (default 100; one per tab). Uses `MULTICA_TRUSTED_PROXIES` to find the client IP behind a proxy. |
 | `COLLAB_MAX_CONNECTIONS_PER_ACTOR`, `COLLAB_MAX_DOCUMENTS_PER_WORKSPACE` | collab | Live connections one person or agent may hold (default 100), and docs one workspace may keep open at once (default 500). Past either, new joins fall back to saving through the API. |
 | `COLLAB_MAX_HEAP_RATIO` | collab | Share of the Node heap limit past which collab loads no further docs (default 0.8). Set the heap limit below the container's memory limit with `NODE_OPTIONS=--max-old-space-size=<MB>`. |
 | `COLLAB_MAX_MESSAGE_BYTES` | collab | Largest WebSocket message accepted, before authentication too (default 8 MiB). |
@@ -648,10 +648,16 @@ Use the auth block in the single-domain example on the app host. This keeps
 `GET /auth/callback` on the frontend. If the browser calls the API domain
 directly, the API proxy already forwards those requests to the backend.
 
-Set `RATE_LIMIT_TRUSTED_PROXIES` on the backend to a comma-separated list
+Set `MULTICA_TRUSTED_PROXIES` on the backend to a comma-separated list
 of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
 replace client-supplied forwarding headers with the verified client address.
 If there are multiple proxies, verify each trusted hop in the chain.
+
+Every trusted proxy must write plain IP addresses to `X-Forwarded-For`, without
+a port. The backend reads the chain from right to left and stops at the first
+entry that is blank or not an IP address, such as `203.0.113.50:4711` or
+`unknown`. It then limits by the connecting proxy's address, so clients behind
+that proxy share a limit.
 
 For a container deployment, check the proxy's peer IP as seen by the backend.
 Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // createImportTargetSkillWithConfig is createImportTargetSkill with an explicit
@@ -33,7 +35,7 @@ func createImportTargetSkillWithConfig(t *testing.T, name, ownerID, configJSON s
 		}
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM skill WHERE id = $1`, skillID)
+		testPool.Exec(context.Background(), testutil.DeleteSkillByID, skillID)
 	})
 	return skillID
 }

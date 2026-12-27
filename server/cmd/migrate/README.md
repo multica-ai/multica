@@ -570,3 +570,349 @@ WHERE contype = 'f'
 
 The down migrations leave the keys dropped. Application rollback is
 compatible: no code path relies on these keys.
+
+## Drop the legacy foreign keys to chat sessions, comments and other small aggregates
+
+Migrations 966–981 drop the 16 legacy foreign keys that point at
+`chat_session`, `chat_message`, `comment`, `project`, `skill` and `member`
+(MUL-11576), one key each. Every path that deletes one of these parents
+already clears its children in code, and every child write locks its parent
+itself (MUL-11572, MUL-11573, MUL-11575). Deploy these migrations only after a
+release with that code is fully rolled out.
+
+Each `DROP CONSTRAINT` is catalog-only, but it takes ACCESS EXCLUSIVE on both
+the referencing and the referenced table, and `agent_task_queue`,
+`attachment`, `chat_message`, `comment` and `issue` are read on almost every
+request. The migrations wait at most two seconds for each lock and fail
+otherwise; the next backend start retries them. Locked tables queue traffic
+while a migration waits, so on a busy database run the same statements by hand
+in a low-traffic window before deploying. Run each transaction on its own, in
+this order, and repeat one whose lock wait times out. Do not merge
+transactions: one that already holds a hot table would block every query on it
+while it waits for the next table's lock, and can deadlock with a query that
+reads the two tables in the other order. Once they have all run, each
+migration finds no key to drop and no longer locks the parent; it still
+briefly locks its own table.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE chat_message DROP CONSTRAINT IF EXISTS chat_message_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_chat_session_binding DROP CONSTRAINT IF EXISTS lark_chat_session_binding_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_outbound_card_message DROP CONSTRAINT IF EXISTS lark_outbound_card_message_chat_session_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_chat_message_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_trigger_comment_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_comment_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment DROP CONSTRAINT IF EXISTS comment_parent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment_reaction DROP CONSTRAINT IF EXISTS comment_reaction_comment_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot DROP CONSTRAINT IF EXISTS autopilot_project_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue DROP CONSTRAINT IF EXISTS issue_project_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE project_resource DROP CONSTRAINT IF EXISTS project_resource_project_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_skill DROP CONSTRAINT IF EXISTS agent_skill_skill_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE skill_file DROP CONSTRAINT IF EXISTS skill_file_skill_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_user_binding DROP CONSTRAINT IF EXISTS lark_user_binding_member_fk;
+COMMIT;
+```
+
+This query then returns no rows, and migrations 966–981 become no-ops:
+
+```sql
+SELECT conrelid::regclass AS table_name, conname
+FROM pg_constraint
+WHERE contype = 'f'
+  AND conname IN (
+    'agent_task_queue_chat_session_id_fkey', 'attachment_chat_session_id_fkey',
+    'chat_message_chat_session_id_fkey', 'lark_chat_session_binding_chat_session_id_fkey',
+    'lark_outbound_card_message_chat_session_id_fkey', 'attachment_chat_message_id_fkey',
+    'agent_task_queue_trigger_comment_id_fkey', 'attachment_comment_id_fkey',
+    'comment_parent_id_fkey', 'comment_reaction_comment_id_fkey',
+    'autopilot_project_id_fkey', 'issue_project_id_fkey',
+    'project_resource_project_id_fkey', 'agent_skill_skill_id_fkey',
+    'skill_file_skill_id_fkey', 'lark_user_binding_member_fk'
+  );
+```
+
+The down migrations leave the keys dropped. Application rollback to a release
+that has the cleanup code is compatible: no code path there relies on these
+keys.
+
+## Drop the last legacy foreign keys
+
+Migrations 993–1026 drop the last 39 legacy foreign keys (MUL-11577), after
+which the database has none. They point at `issue`, `agent`, `agent_runtime`,
+`agent_task_queue` and `lark_installation`, plus the five MUL-11571 kept until
+their writers were fenced (`autopilot`, `squad`, `issue_label`). Every path
+that deletes one of these parents already clears its children in code, and
+every child write locks its parent itself (MUL-11571, MUL-11573, MUL-11575;
+the Lead Agent swap's move of a queued chat task took its lock in a separate,
+earlier MUL-11577 change). Deploy these migrations only after a release with
+all of that code is fully rolled out.
+
+Each `DROP CONSTRAINT` is catalog-only, but it takes ACCESS EXCLUSIVE on both
+the referencing and the referenced table, and `issue`, `agent`,
+`agent_runtime`, `agent_task_queue`, `comment` and `task_message` are read on
+almost every request. Each migration drops the keys of one referencing table
+to one parent; only 993 groups five cold Lark tables that nothing writes. The
+migrations wait at most two seconds for each lock and fail otherwise; the next
+backend start retries them. Locked tables queue traffic while a migration
+waits, so on a busy database run the same statements by hand in a low-traffic
+window before deploying. Run each transaction on its own, in this order, and
+repeat one whose lock wait times out. The nine that lock `agent_task_queue`
+(999–1007) come one after another, so that window can be kept short; the
+twelve that lock `issue` (1001, 1008–1018) are the next largest group. Do not
+merge transactions: one that already holds a hot table would block every
+query on it while it waits for the next table's lock, and can deadlock with a
+query that reads the two tables in the other order. Once they have all run,
+each migration finds no key to drop and no longer locks the parent; it still
+briefly locks its own table.
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_binding_token DROP CONSTRAINT IF EXISTS lark_binding_token_installation_id_fkey;
+ALTER TABLE lark_chat_session_binding DROP CONSTRAINT IF EXISTS lark_chat_session_binding_installation_id_fkey;
+ALTER TABLE lark_inbound_audit DROP CONSTRAINT IF EXISTS lark_inbound_audit_installation_id_fkey;
+ALTER TABLE lark_inbound_message_dedup DROP CONSTRAINT IF EXISTS lark_inbound_message_dedup_installation_id_fkey;
+ALTER TABLE lark_user_binding DROP CONSTRAINT IF EXISTS lark_user_binding_installation_fk;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot_run DROP CONSTRAINT IF EXISTS autopilot_run_autopilot_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot_trigger DROP CONSTRAINT IF EXISTS autopilot_trigger_autopilot_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE webhook_delivery DROP CONSTRAINT IF EXISTS webhook_delivery_autopilot_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE squad_member DROP CONSTRAINT IF EXISTS squad_member_squad_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_to_label DROP CONSTRAINT IF EXISTS issue_to_label_label_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_parent_task_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_agent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_task_queue DROP CONSTRAINT IF EXISTS agent_task_queue_runtime_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot_run DROP CONSTRAINT IF EXISTS autopilot_run_task_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_outbound_card_message DROP CONSTRAINT IF EXISTS lark_outbound_card_message_task_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE task_message DROP CONSTRAINT IF EXISTS task_message_task_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE task_token DROP CONSTRAINT IF EXISTS task_token_task_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE task_usage DROP CONSTRAINT IF EXISTS task_usage_task_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE activity_log DROP CONSTRAINT IF EXISTS activity_log_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE attachment DROP CONSTRAINT IF EXISTS attachment_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE autopilot_run DROP CONSTRAINT IF EXISTS autopilot_run_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE comment DROP CONSTRAINT IF EXISTS comment_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE inbox_item DROP CONSTRAINT IF EXISTS inbox_item_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue DROP CONSTRAINT IF EXISTS issue_parent_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_dependency DROP CONSTRAINT IF EXISTS issue_dependency_issue_id_fkey;
+ALTER TABLE issue_dependency DROP CONSTRAINT IF EXISTS issue_dependency_depends_on_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_pull_request DROP CONSTRAINT IF EXISTS issue_pull_request_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_reaction DROP CONSTRAINT IF EXISTS issue_reaction_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_subscriber DROP CONSTRAINT IF EXISTS issue_subscriber_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE issue_to_label DROP CONSTRAINT IF EXISTS issue_to_label_issue_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent_skill DROP CONSTRAINT IF EXISTS agent_skill_agent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE chat_session DROP CONSTRAINT IF EXISTS chat_session_agent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE daemon_connection DROP CONSTRAINT IF EXISTS daemon_connection_agent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE lark_installation DROP CONSTRAINT IF EXISTS lark_installation_agent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE squad DROP CONSTRAINT IF EXISTS squad_leader_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE task_token DROP CONSTRAINT IF EXISTS task_token_agent_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE agent DROP CONSTRAINT IF EXISTS agent_runtime_id_fkey;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+ALTER TABLE chat_session DROP CONSTRAINT IF EXISTS chat_session_runtime_id_fkey;
+COMMIT;
+```
+
+This query then returns no rows, and migrations 993–1026 become no-ops:
+
+```sql
+SELECT conrelid::regclass AS table_name, conname
+FROM pg_constraint
+WHERE contype = 'f';
+```
+
+The down migrations leave the keys dropped. Application rollback to a release
+that has the cleanup code is compatible: no code path there relies on these
+keys.

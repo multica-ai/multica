@@ -19,14 +19,25 @@ describe("TooltipContent", () => {
     return (popup?.getAttribute("class") ?? "").split(/\s+/);
   }
 
-  it("ends an instant tooltip's animation instead of removing it", () => {
+  it("zeroes transition duration on instant tooltips instead of removing transitions", () => {
     const classes = popupClasses();
-    expect(classes).toContain("data-[instant]:animation-duration-0!");
+    expect(classes).toContain("data-[instant]:duration-0!");
+    expect(classes.filter((c) => c.startsWith("data-[instant]:transition-"))).toEqual([]);
     expect(classes.filter((c) => c.startsWith("data-[instant]:animate-"))).toEqual([]);
   });
 
-  it("has no CSS transitions for the unmount to wait on", () => {
-    expect(popupClasses()).toContain("transition-none");
+  it("uses interruptible scoped starting/ending transitions without stray property transitions", () => {
+    const classes = popupClasses();
+    expect(classes).toContain("transition-[opacity,scale,translate]");
+    expect(classes).toContain("duration-100");
+    expect(classes).toContain("ease-ui-out");
+    expect(classes).toContain("data-starting-style:opacity-0");
+    expect(classes).toContain("data-starting-style:scale-95");
+    expect(classes).toContain("data-ending-style:opacity-0");
+    expect(classes).toContain("data-ending-style:scale-95");
+    expect(classes).toContain("motion-reduce:transition-none");
+    expect(classes).not.toContain("animate-in");
+    expect(classes).not.toContain("animate-out");
   });
 
   it("disables hoverable popup by default so dense vertical triggers stay reachable", () => {

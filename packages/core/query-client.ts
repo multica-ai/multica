@@ -1,5 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { inboxQueryRetry, inboxQueryRetryDelay } from "./inbox/retry";
+import { trackOutdatedIssueQueries } from "./issues/outdated-child-lists";
+import { isProjectRefused } from "./projects/retry";
 import { setWorkspaceSlugLookup } from "./paths/workspace-slugs";
 import { workspaceKeys } from "./workspace/queries";
 import type { Workspace } from "./types";
@@ -36,6 +38,13 @@ export function createQueryClient(): QueryClient {
     retry: inboxQueryRetry,
     retryDelay: (failureCount, error) => inboxQueryRetryDelay(failureCount, error),
   });
+  // A refused project stays refused a second later. Asking again only delays
+  // the "not found" page, and a retry failing for another reason would hide
+  // the refusal behind an error that looks temporary.
+  client.setQueryDefaults(["projects"], {
+    retry: (failureCount, error) => !isProjectRefused(error) && defaultQueryRetry(failureCount, error),
+  });
+  trackOutdatedIssueQueries(client);
   return client;
 }
 

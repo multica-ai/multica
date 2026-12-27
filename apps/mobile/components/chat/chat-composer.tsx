@@ -11,8 +11,9 @@
  *     `onStop()` cancels the in-flight task.
  *   - **Send during a reply**: when the server accepts follow-ups
  *     (`allowSendWhileSending`), typed content swaps Stop for Send, which
- *     asks to add the message to the running reply, plus a Queue action
- *     for the next turn. Mirrors web's ChatInput action slot.
+ *     follows the device default (add to the running reply unless changed
+ *     in Settings). Long-pressing Send offers the other mode for that one
+ *     message. Mirrors web's ChatInput action slot and context menu.
  *   - **Mention picker mode=chat**: chat is user ↔ single agent so
  *     @member / @agent / @squad / @all are noise + would notify the
  *     wrong people. Picker route honors `?mode=chat` and surfaces only
@@ -150,6 +151,9 @@ export function ChatComposer({
       queueAction={{
         queueAccessibilityLabel: t("composer.queue"),
         steerAccessibilityLabel: t("composer.steer"),
+        queueLabel: t("composer.after_run"),
+        steerLabel: t("composer.steer"),
+        cancelLabel: t("common:actions.cancel"),
       }}
       manageKeyboard={false}
     />

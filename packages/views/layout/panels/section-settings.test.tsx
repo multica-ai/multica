@@ -122,6 +122,22 @@ describe("PinnedSectionSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(useSidebarTreeStore.getState().pinnedLimit).toBe(5);
   });
+
+  it("matches V1 sidebar section action styling when rendered with variant='v1' without altering panel default", () => {
+    const { unmount } = render(<PinnedSectionSettings />);
+    const panelBtn = screen.getByRole("button", { name: "Pinned display" });
+    expect(panelBtn.className).toContain("text-muted-foreground");
+    expect(panelBtn.querySelector("svg")?.getAttribute("class")).toContain("size-3.5");
+    unmount();
+
+    render(<PinnedSectionSettings variant="v1" />);
+    const v1Btn = screen.getByRole("button", { name: "Pinned display" });
+    expect(v1Btn.className).toContain("text-faint-foreground");
+    expect(v1Btn.className).toContain("hover:bg-sidebar-accent");
+    expect(v1Btn.className).toContain("data-popup-open:bg-sidebar-accent");
+    expect(v1Btn.querySelector("svg")?.getAttribute("class")).toContain("size-3");
+    expect(v1Btn.querySelector("svg")?.getAttribute("class")).not.toContain("size-3.5");
+  });
 });
 
 describe("ViewsSectionSettings", () => {

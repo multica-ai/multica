@@ -640,7 +640,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		waitOnce.Do(func() {
 			go func() {
 				defer close(waitDone)
-				_ = cmd.Wait()
+				_ = waitOwnedProcessLeader(cmd)
 			}()
 		})
 		<-waitDone
@@ -918,7 +918,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
+				{"type": "text", "text": hermesTurnTextWithFallback(prompt, opts.FreshFallbackPrompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -1292,9 +1292,13 @@ type hermesClient struct {
 	terminalCtx     context.Context
 	terminalCwd     string
 	terminalEnv     []string
-	terminalMu      sync.Mutex
-	terminals       map[string]*acpTerminal
-	nextTerminalID  int
+	// terminalOwner is the runtime the terminals run for. Its run scope
+	// covers them, so the session's end stops a terminal the agent never
+	// released, and whatever a terminal left behind.
+	terminalOwner  *exec.Cmd
+	terminalMu     sync.Mutex
+	terminals      map[string]*acpTerminal
+	nextTerminalID int
 }
 
 // pendingToolCall buffers state for a tool call while its arguments
@@ -2815,8 +2819,16 @@ func extractACPProvenanceSessionID(result json.RawMessage) string {
 // the daemon's own prompt already carries it, so a turn can never pay for the
 // paragraph twice.
 func hermesTurnText(prompt string, resumeExpected, resumeLanded bool, notice string) string {
+	return hermesTurnTextWithFallback(prompt, "", resumeExpected, resumeLanded, notice)
+}
+
+func hermesTurnTextWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumeLanded bool, notice string) string {
 	if resumeExpected && !resumeLanded {
-		return notice + prompt
+		base := prompt
+		if freshFallbackPrompt != "" {
+			base = freshFallbackPrompt
+		}
+		return notice + base
 	}
 	return prompt
 }

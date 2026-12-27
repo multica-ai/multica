@@ -398,6 +398,7 @@ export interface ProcessActivityBlockProps extends ProcessRowRenderContext {
   wakeupText: ReturnType<typeof useWakeupText>;
   events: readonly ProcessEvent[];
   isTrailing: boolean;
+  preserveExpanded?: boolean;
   manuallyExpanded: boolean;
   manuallyCollapsed: boolean;
   showOlder: boolean;
@@ -415,6 +416,7 @@ export function ProcessActivityBlock({
   wakeupText,
   events,
   isTrailing,
+  preserveExpanded = false,
   manuallyExpanded,
   manuallyCollapsed,
   showOlder,
@@ -434,6 +436,7 @@ export function ProcessActivityBlock({
   const display = resolveProcessGroupDisplay({
     events,
     isTrailing,
+    preserveExpanded,
     manuallyExpanded,
     manuallyCollapsed,
     showOlder,
@@ -511,11 +514,60 @@ export function ProcessActivityBlock({
   };
 
   const showSpine = display.visibleEvents.length >= 2;
-  const indentList = display.showHeader && display.expanded;
+  const indentList = display.showHeader;
+
+  const eventBody = (
+    <>
+      {display.hiddenOlderCount > 0 && (
+        <button
+          type="button"
+          onClick={onToggleShowOlder}
+          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
+          <span>{t(($) => $.activity.show_more_activities, { count: display.hiddenOlderCount })}</span>
+        </button>
+      )}
+
+      {display.visibleEvents.length > 0 && (
+        <div
+          className={cn(
+            "relative flex flex-col gap-2",
+            indentList && "ml-4",
+            showSpine &&
+              "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
+          )}
+        >
+          {display.visibleEvents.map((event) => (
+            <ProcessEventRow
+              key={event.kind === "quiet-run" ? event.run.task.id : event.entry.id}
+              event={event}
+              wakeupText={wakeupText}
+              ctx={{
+                highlightedId,
+                getActorName,
+                resolveStatusLabel,
+                resolveStatusCategory,
+                resolveStatusColor,
+                resolveStatusIcon,
+                t,
+                timeAgo,
+                locale,
+                requesterName,
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
 
   return (
     <div
-      className={cn("pb-3 px-4 max-md:px-3", display.expanded && "flex flex-col gap-2")}
+      className={cn(
+        "pb-3 px-4 max-md:px-3",
+        !display.showHeader && display.expanded && "flex flex-col gap-2",
+      )}
       data-process-group
       data-quiet-run-fold={summary.allQuietRuns ? "" : undefined}
     >
@@ -542,46 +594,12 @@ export function ProcessActivityBlock({
         </button>
       )}
 
-      {display.expanded && display.hiddenOlderCount > 0 && (
-        <button
-          type="button"
-          onClick={onToggleShowOlder}
-          className="-mx-2 flex w-fit max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-md px-2 py-0.5 text-label text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronRight className="h-3 w-3 shrink-0 text-faint-foreground" />
-          <span>{t(($) => $.activity.show_more_activities, { count: display.hiddenOlderCount })}</span>
-        </button>
-      )}
-
-      {display.expanded && display.visibleEvents.length > 0 && (
-        <div
-          className={cn(
-            "relative flex flex-col gap-2.5",
-            indentList && "ml-4",
-            showSpine &&
-              "before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border",
-          )}
-        >
-          {display.visibleEvents.map((event) => (
-            <ProcessEventRow
-              key={event.kind === "quiet-run" ? event.run.task.id : event.entry.id}
-              event={event}
-              wakeupText={wakeupText}
-              ctx={{
-                highlightedId,
-                getActorName,
-                resolveStatusLabel,
-                resolveStatusCategory,
-                resolveStatusColor,
-                resolveStatusIcon,
-                t,
-                timeAgo,
-                locale,
-                requesterName,
-              }}
-            />
-          ))}
-        </div>
+      {display.showHeader ? (
+        <PanelDisclosure open={display.expanded}>
+          <div className="flex flex-col gap-2 pt-2">{eventBody}</div>
+        </PanelDisclosure>
+      ) : (
+        display.expanded && eventBody
       )}
     </div>
   );
@@ -665,7 +683,7 @@ export function ActivityStreamItem({
         className={cn(
           "relative flex flex-col before:pointer-events-none before:absolute before:left-[7.5px] before:w-px before:bg-surface-border",
           first ? "before:top-2.5" : "before:top-0",
-          last ? "before:bottom-2.5" : "pb-2.5 before:bottom-0",
+          last ? "before:bottom-2.5" : "pb-3 before:bottom-0",
         )}
       >
         {row.kind === "event" ? (
@@ -734,7 +752,7 @@ function QuietRunStretch({
         </span>
       </button>
       <PanelDisclosure open={expanded}>
-        <div className="relative ml-4 flex flex-col gap-2.5 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
+        <div className="relative ml-4 flex flex-col gap-2 before:pointer-events-none before:absolute before:left-[7.5px] before:top-2.5 before:bottom-2.5 before:w-px before:bg-surface-border">
           {row.runs.map((run) => (
             <InlineCommentRun
               key={run.task.id}

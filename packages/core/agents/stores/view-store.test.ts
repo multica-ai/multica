@@ -75,7 +75,7 @@ describe("useAgentsViewStore", () => {
     expect(useAgentsViewStore.getState().scope).toBe("mine");
   });
 
-  it("resets to 'mine' when switching to a workspace with no persisted value", async () => {
+  it("resets to no choice when switching to a workspace with no persisted value", async () => {
     localStorage.setItem(
       "multica_agents_view:acme",
       JSON.stringify({ state: { scope: "all" }, version: 0 }),
@@ -89,7 +89,7 @@ describe("useAgentsViewStore", () => {
     setCurrentWorkspace("beta", "ws_b");
     await flush();
     await flush();
-    expect(useAgentsViewStore.getState().scope).toBe("mine");
+    expect(useAgentsViewStore.getState().scope).toBeNull();
     expect(localStorage.getItem("multica_agents_view:acme")).not.toBeNull();
   });
 

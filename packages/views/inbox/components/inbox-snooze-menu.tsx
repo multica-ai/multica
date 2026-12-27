@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
 import { isImeComposing } from "@multica/core/utils";
-import { CalendarDays, Clock, CornerDownLeft, Undo2, X } from "@multica/ui/icons";
+import { CalendarDays, Clock, Undo2, X } from "@multica/ui/icons";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,10 +12,12 @@ import { dropdownPrimitives, type MenuPrimitives } from "../../common/menu-primi
 import { useT } from "../../i18n";
 import { openSnoozeDialog, useSnoozeChoices } from "./use-snooze-choices";
 
-export const SNOOZE_MENU_CLASS = "w-80 max-w-[calc(100vw-1rem)]";
+export const SNOOZE_MENU_CLASS = "w-88 max-w-[calc(100vw-1rem)]";
 
 const SNOOZE_ROW_CLASS =
-  "relative flex w-full cursor-default items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors outline-hidden select-none hover:bg-menu-item-hover hover:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0";
+  "relative flex w-full cursor-default items-center gap-2 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors outline-hidden select-none active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0";
+
+const SNOOZE_ROW_ACTIVE_CLASS = "bg-menu-item-hover text-menu-item-hover-foreground";
 
 interface SnoozeActions {
   onSnooze: (until: Date) => void;
@@ -105,6 +107,23 @@ export function SnoozeMenuItems({
   const activeIndex = rawIndex >= actions.length ? defaultIndex : rawIndex;
 
   const setActiveIndex = (index: number) => setNavState({ query, index });
+
+  // Track the last pointer position so only genuine pointer movement reclaims
+  // highlight from keyboard navigation, while never painting a second CSS :hover
+  // background alongside the active Enter target.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerRowHandlers = (itemIdx: number) => ({
+    onMouseEnter: (event: ReactMouseEvent) => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      setActiveIndex(itemIdx);
+    },
+    onMouseMove: (event: ReactMouseEvent) => {
+      const last = lastPointerRef.current;
+      if (last && last.x === event.clientX && last.y === event.clientY) return;
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      if (activeIndex !== itemIdx) setActiveIndex(itemIdx);
+    },
+  });
 
   const runAction = (action: MenuAction) => {
     if (action.kind === "snooze") {
@@ -222,9 +241,9 @@ export function SnoozeMenuItems({
             role="menuitem"
             tabIndex={-1}
             aria-live={index === 0 ? "polite" : undefined}
-            className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
             onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={() => setActiveIndex(itemIdx)}
+            {...pointerRowHandlers(itemIdx)}
             onClick={() => runAction(action)}
           >
             <Clock className="size-3.5 shrink-0 text-brand" />
@@ -236,7 +255,6 @@ export function SnoozeMenuItems({
                 </span>
               )}
             </span>
-            {isActive && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
           </button>
         );
       })}
@@ -261,13 +279,13 @@ export function SnoozeMenuItems({
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
-                className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+                className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActiveIndex(itemIdx)}
+                {...pointerRowHandlers(itemIdx)}
                 onClick={() => runAction(action)}
               >
                 <X className="size-3.5" />
-                {t(($) => $.snooze.cancel)}
+                <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.cancel)}</span>
               </button>
             );
           })()}
@@ -280,13 +298,13 @@ export function SnoozeMenuItems({
                 type="button"
                 role="menuitem"
                 tabIndex={-1}
-                className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+                className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActiveIndex(itemIdx)}
+                {...pointerRowHandlers(itemIdx)}
                 onClick={() => runAction(action)}
               >
                 <Undo2 className="size-3.5" />
-                {t(($) => $.snooze.unsnooze)}
+                <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.unsnooze)}</span>
               </button>
             );
           })()}
@@ -304,17 +322,16 @@ export function SnoozeMenuItems({
             type="button"
             role="menuitem"
             tabIndex={-1}
-            className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
             onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={() => setActiveIndex(itemIdx)}
+            {...pointerRowHandlers(itemIdx)}
             onClick={() => runAction(action)}
           >
             <Clock className="size-3.5 text-muted-foreground" />
-            <span className="min-w-0 flex-1">{label}</span>
+            <span className="min-w-0 flex-1 truncate">{label}</span>
             <span className="shrink-0 text-caption whitespace-nowrap text-muted-foreground tabular-nums">
               {hint}
             </span>
-            {isActive && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
           </button>
         );
       })}
@@ -327,14 +344,13 @@ export function SnoozeMenuItems({
             type="button"
             role="menuitem"
             tabIndex={-1}
-            className={`${SNOOZE_ROW_CLASS}${isActive ? " bg-surface-hover" : ""}`}
+            className={`${SNOOZE_ROW_CLASS}${isActive ? ` ${SNOOZE_ROW_ACTIVE_CLASS}` : ""}`}
             onMouseDown={(event) => event.preventDefault()}
-            onMouseEnter={() => setActiveIndex(itemIdx)}
+            {...pointerRowHandlers(itemIdx)}
             onClick={() => runAction(action)}
           >
             <CalendarDays className="size-3.5 text-muted-foreground" />
-            <span className="min-w-0 flex-1">{t(($) => $.snooze.pick_time)}</span>
-            {isActive && <CornerDownLeft className="ml-auto size-3.5 shrink-0 text-muted-foreground" />}
+            <span className="min-w-0 flex-1 truncate">{t(($) => $.snooze.pick_time)}</span>
           </button>
         );
       })()}
