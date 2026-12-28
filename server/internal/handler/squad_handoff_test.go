@@ -190,6 +190,43 @@ func TestBlockedIssueSquadMemberReportsWakeLeader(t *testing.T) {
 		})
 	}
 
+	t.Run("leader mode/running report overlaps blocker release", func(t *testing.T) {
+		f, blocker := blockedSquad(t, service.SquadHandoffModeLeader)
+		report := postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": "Subtask finished"})
+		code, leaderTask, _ := claimTaskForTest(t, f.leaderRuntime)
+		if code != http.StatusOK || leaderTask == nil || !leaderTask.IsLeaderTask ||
+			leaderTask.TriggerCommentID == nil || *leaderTask.TriggerCommentID != report.ID {
+			t.Fatalf("leader did not receive report %s (claim status %d, task %+v)", report.ID, code, leaderTask)
+		}
+		startRun(t, leaderTask.ID)
+
+		// Prerequisite finishes and scheduler ticks BEFORE the leader's report run ends.
+		updateIssueForTest(t, blocker, map[string]any{"status": "done"}).Want(http.StatusOK)
+		runWakeupTick(t)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND squad_id=$3 AND is_leader_task=true AND context->>'wakeup_system'='blockers_done' AND status='queued'`, f.issueID, f.leaderID, f.squadID); n != 1 {
+			t.Fatalf("tick while leader report task running queued %d blockers_done runs, want 1", n)
+		}
+
+		// Finish the leader's report run, then tick again.
+		if w := completeTaskViaHandler(t, leaderTask.ID, ""); w.Code != http.StatusOK {
+			t.Fatalf("complete leader report run: %d %s", w.Code, w.Body.String())
+		}
+		runWakeupTick(t)
+		if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+			t.Fatal(err)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, f.issueID, f.leaderID); n != 1 {
+			t.Fatalf("total blockers_done leader runs = %d, want 1", n)
+		}
+		if commentCoveredByAnyActiveTask(t, f.issueID, f.leaderID, report.ID) {
+			t.Fatal("blocker release replayed the already-delivered report")
+		}
+		code, wakeupTask, _ := claimTaskForTest(t, f.leaderRuntime)
+		if code != http.StatusOK || wakeupTask == nil || !wakeupTask.IsLeaderTask || wakeupTask.TriggerCommentID != nil || !strings.Contains(wakeupTask.HandoffNote, service.BlockersDoneInstruction) {
+			t.Fatalf("claimed blockers_done leader task = (status %d, task %+v), want BlockersDoneInstruction with no trigger comment", code, wakeupTask)
+		}
+	})
+
 	t.Run("direct mode fallback", func(t *testing.T) {
 		f, _ := blockedSquad(t, service.SquadHandoffModeDirect)
 		f.postAsMemberA(t, "Done: ready for leader review")

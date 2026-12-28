@@ -1,14 +1,18 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // A comment routed to an issue's assignee or assigned squad runs immediately
@@ -141,6 +145,173 @@ func TestCommentOnBlockedIssueRunsImmediately(t *testing.T) {
 		runWakeupTick(t)
 		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, issue.ID, agent); n != 1 {
 			t.Fatalf("pending blocker release queued %d runs after comment run completed, want 1", n)
+		}
+	})
+
+	// When the last blocker finishes and the scheduler ticks while a comment
+	// run is already active (running), the scheduler must not swallow the
+	// blockers_done release as acknowledged. It queues one follow-up behind
+	// the running comment task and delivers the start instruction once without
+	// replaying the comment.
+	t.Run("running comment task overlaps blocker release", func(t *testing.T) {
+		runtime := dbfx.Runtime(t, "blocked running comment overlap runtime")
+		agent := dbfx.Agent(t, "blocked running comment overlap agent", runtime)
+		prerequisite := blockerTestIssue(t, map[string]any{"status": "todo"})
+		issue := blockerTestIssue(t, map[string]any{
+			"status":        "todo",
+			"blocked_by":    []string{prerequisite.ID},
+			"assignee_type": "agent",
+			"assignee_id":   agent,
+		})
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issue.ID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issue.ID)
+
+		var created CommentResponse
+		postCommentForTest(t, issue.ID, "Can you answer this while we wait?").Want(http.StatusCreated).JSON(&created)
+		code, commentTask, _ := claimTaskForTest(t, runtime)
+		if code != http.StatusOK || commentTask == nil || commentTask.TriggerCommentID == nil || *commentTask.TriggerCommentID != created.ID {
+			t.Fatalf("claim comment task: status=%d task=%+v", code, commentTask)
+		}
+		startRun(t, commentTask.ID)
+
+		// Another person finishes the prerequisite while the comment task is still running.
+		updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
+
+		// First tick runs BEFORE the comment task completes.
+		runWakeupTick(t)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done' AND status='queued'`, issue.ID, agent); n != 1 {
+			t.Fatalf("tick while comment task running queued %d blockers_done runs, want 1", n)
+		}
+		// Serialization holds the blockers_done task until the comment task completes.
+		if code, next, _ := claimTaskForTest(t, runtime); code != http.StatusNoContent && next != nil {
+			t.Fatalf("claimed task %s concurrently with running comment task", next.ID)
+		}
+
+		// Finish the comment task, then tick again.
+		if w := completeTaskViaHandler(t, commentTask.ID, ""); w.Code != http.StatusOK {
+			t.Fatalf("complete comment task: %d %s", w.Code, w.Body.String())
+		}
+		runWakeupTick(t)
+		if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+			t.Fatal(err)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, issue.ID, agent); n != 1 {
+			t.Fatalf("total blockers_done runs = %d, want 1", n)
+		}
+		if commentCoveredByAnyActiveTask(t, issue.ID, agent, created.ID) {
+			t.Fatal("blocker release replayed the already-delivered comment")
+		}
+		code, wakeupTask, _ := claimTaskForTest(t, runtime)
+		if code != http.StatusOK || wakeupTask == nil || wakeupTask.TriggerCommentID != nil || !strings.Contains(wakeupTask.HandoffNote, service.BlockersDoneInstruction) {
+			t.Fatalf("claimed blockers_done task = (status %d, task %+v), want BlockersDoneInstruction with no trigger comment", code, wakeupTask)
+		}
+	})
+
+	// When the scheduler ticks while a comment task is still queued (not yet
+	// claimed), hasWaitingRun preserves the blockers_done receipt instead of
+	// acknowledging it. If the daemon claims without joined-wakeups-v1 and the
+	// comment task completes, the next tick starts blockers_done once.
+	t.Run("queued comment task overlaps blocker release without join", func(t *testing.T) {
+		runtime := dbfx.Runtime(t, "blocked queued comment no-join runtime")
+		agent := dbfx.Agent(t, "blocked queued comment no-join agent", runtime)
+		prerequisite := blockerTestIssue(t, map[string]any{"status": "todo"})
+		issue := blockerTestIssue(t, map[string]any{
+			"status":        "todo",
+			"blocked_by":    []string{prerequisite.ID},
+			"assignee_type": "agent",
+			"assignee_id":   agent,
+		})
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issue.ID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issue.ID)
+
+		var created CommentResponse
+		postCommentForTest(t, issue.ID, "Quick question before start").Want(http.StatusCreated).JSON(&created)
+		updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
+
+		// First tick while comment task is still queued keeps the receipt pending.
+		runWakeupTick(t)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, issue.ID, agent); n != 0 {
+			t.Fatalf("tick while comment task queued created %d separate blockers_done runs, want 0 (receipt should wait for claim)", n)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM issue_wakeup_receipt r JOIN issue_wakeup w ON w.id=r.wakeup_id WHERE w.issue_id=$1 AND w.system_rule='blockers_done' AND r.processed_at IS NULL`, issue.ID); n != 1 {
+			t.Fatalf("pending blockers_done receipts while comment queued = %d, want 1", n)
+		}
+
+		// Claim WITHOUT joined-wakeups-v1, run, and complete the comment task.
+		code, commentTask, _ := claimTaskForTest(t, runtime)
+		if code != http.StatusOK || commentTask == nil || commentTask.TriggerCommentID == nil || *commentTask.TriggerCommentID != created.ID {
+			t.Fatalf("claim comment task: status=%d task=%+v", code, commentTask)
+		}
+		startRun(t, commentTask.ID)
+		if w := completeTaskViaHandler(t, commentTask.ID, ""); w.Code != http.StatusOK {
+			t.Fatalf("complete comment task: %d %s", w.Code, w.Body.String())
+		}
+
+		// Second tick delivers the preserved blockers_done receipt once, without replaying the comment.
+		runWakeupTick(t)
+		if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+			t.Fatal(err)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, issue.ID, agent); n != 1 {
+			t.Fatalf("after unjoined comment completion, blockers_done runs = %d, want 1", n)
+		}
+		if commentCoveredByAnyActiveTask(t, issue.ID, agent, created.ID) {
+			t.Fatal("blocker release replayed the already-delivered comment")
+		}
+	})
+
+	// When a modern daemon claims the queued comment task with joined-wakeups-v1,
+	// JoinWaitingWakeups delivers BlockersDoneInstruction inside that run and the
+	// next tick merges the receipt without creating a duplicate run.
+	t.Run("queued comment task overlaps blocker release with join", func(t *testing.T) {
+		runtime := dbfx.Runtime(t, "blocked queued comment join runtime")
+		agent := dbfx.Agent(t, "blocked queued comment join agent", runtime)
+		prerequisite := blockerTestIssue(t, map[string]any{"status": "todo"})
+		issue := blockerTestIssue(t, map[string]any{
+			"status":        "todo",
+			"blocked_by":    []string{prerequisite.ID},
+			"assignee_type": "agent",
+			"assignee_id":   agent,
+		})
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issue.ID)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issue.ID)
+
+		var created CommentResponse
+		postCommentForTest(t, issue.ID, "Quick question before start").Want(http.StatusCreated).JSON(&created)
+		updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
+
+		runWakeupTick(t)
+
+		w := httptest.NewRecorder()
+		req := withURLParam(newOwnerDaemonRequest("POST", "/api/daemon/runtimes/"+runtime+"/tasks/claim", nil), "runtimeId", runtime)
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityJoinedWakeupsV1)
+		testHandler.ClaimTaskByRuntime(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("claim with joined capability: %d %s", w.Code, w.Body.String())
+		}
+		var claimed struct {
+			Task *AgentTaskResponse `json:"task"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &claimed); err != nil || claimed.Task == nil {
+			t.Fatalf("decode claim: err=%v task=%+v", err, claimed.Task)
+		}
+		if claimed.Task.TriggerCommentID == nil || *claimed.Task.TriggerCommentID != created.ID {
+			t.Fatalf("claimed task lost trigger comment: %+v", claimed.Task)
+		}
+		if !strings.Contains(claimed.Task.WakeupJoined, service.BlockersDoneInstruction) {
+			t.Fatalf("joined claim omitted BlockersDoneInstruction: %q", claimed.Task.WakeupJoined)
+		}
+		startRun(t, claimed.Task.ID)
+		if cw := completeTaskViaHandler(t, claimed.Task.ID, ""); cw.Code != http.StatusOK {
+			t.Fatalf("complete joined comment task: %d %s", cw.Code, cw.Body.String())
+		}
+
+		runWakeupTick(t)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, issue.ID, agent); n != 0 {
+			t.Fatalf("joined comment run still spawned %d duplicate blockers_done runs, want 0", n)
+		}
+		if outcome, taskID := lastWakeupOutcome(t, issue.ID); outcome != "merged" || taskID != claimed.Task.ID {
+			t.Fatalf("wakeup outcome = (%q, %q), want (merged, %s)", outcome, taskID, claimed.Task.ID)
 		}
 	})
 }
