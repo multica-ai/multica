@@ -14,9 +14,11 @@ vi.mock("../../common/use-app-foreground", () => ({ useAppForeground: () => true
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: "me" } }),
 }));
+const workspaceFlags = vi.hoisted(() => ({ current: { multica_v1: true } as Record<string, boolean> }));
+
 vi.mock("@multica/core/paths", async (load) => ({
   ...(await load<typeof import("@multica/core/paths")>()),
-  useCurrentWorkspace: () => ({ id: "ws", slug: "acme", feature_flags: { multica_v1: true } }),
+  useCurrentWorkspace: () => ({ id: "ws", slug: "acme", feature_flags: workspaceFlags.current }),
 }));
 
 const row = (project: string, unread_failure: boolean): ProjectChatActivity => ({
@@ -25,6 +27,8 @@ const row = (project: string, unread_failure: boolean): ProjectChatActivity => (
 });
 
 beforeEach(() => {
+  workspaceFlags.current = { multica_v1: true };
+  vi.mocked(api.projectChatActivity).mockClear();
   vi.mocked(api.projectChatActivity).mockResolvedValue([row("reply", false), row("both", true)]);
 });
 
@@ -86,4 +90,18 @@ it("only reads the matching reply after returning to chat and seeing the message
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("enables project activity dots under standalone new_project and stays idle when both flags are off", async () => {
+  workspaceFlags.current = { new_project: true, multica_v1: false };
+  const view = show(<ProjectReplyMark projectId="reply" />);
+  expect(await screen.findByRole("img", { name: "New reply from lead" })).toBeInTheDocument();
+  expect(api.projectChatActivity).toHaveBeenCalledTimes(1);
+  view.unmount();
+
+  vi.mocked(api.projectChatActivity).mockClear();
+  workspaceFlags.current = { new_project: false, multica_v1: false };
+  show(<ProjectReplyMark projectId="reply" />);
+  expect(api.projectChatActivity).not.toHaveBeenCalled();
+  expect(screen.queryByRole("img")).toBeNull();
 });

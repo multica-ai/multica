@@ -129,12 +129,50 @@ func memberHitsInvocationTargets(targets []db.AgentInvocationTarget, userID stri
 	return false
 }
 
-// memberAllowedToViewAgent is the ListAgents / aggregation filter predicate.
-// Caller supplies the agent's already-batch-loaded invocation targets so the
-// list endpoint avoids an N+1. Workspace owner/admin and the agent owner see
-// everything; a regular member sees a public_to agent only when on its
-// allow-list, and never sees other members' private agents.
-func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string) bool {
+// agentAccess is the slim projection visibility checks read. The full agent
+// row carries instructions, mcp_config and custom_env in TOAST, which these
+// request paths never use.
+type agentAccessProjection struct {
+	ID             pgtype.UUID
+	OwnerID        pgtype.UUID
+	PermissionMode string
+	Kind           string
+	ArchivedAt     pgtype.Timestamptz
+}
+
+func agentAccessFromUserRows(rows []db.ListAgentAccessRowsRow) []agentAccessProjection {
+	agents := make([]agentAccessProjection, len(rows))
+	for i, row := range rows {
+		agents[i] = agentAccessProjection{
+			ID:             row.ID,
+			OwnerID:        row.OwnerID,
+			PermissionMode: row.PermissionMode,
+			Kind:           row.Kind,
+			ArchivedAt:     row.ArchivedAt,
+		}
+	}
+	return agents
+}
+
+func agentAccessFromAnyKindRows(rows []db.ListAgentAccessRowsAnyKindRow) []agentAccessProjection {
+	agents := make([]agentAccessProjection, len(rows))
+	for i, row := range rows {
+		agents[i] = agentAccessProjection{
+			ID:             row.ID,
+			OwnerID:        row.OwnerID,
+			PermissionMode: row.PermissionMode,
+			Kind:           row.Kind,
+			ArchivedAt:     row.ArchivedAt,
+		}
+	}
+	return agents
+}
+
+// memberAllowedToViewAgentAccess is the ListAgents / aggregation filter
+// predicate over the slim access projection. Workspace owner/admin and the
+// agent owner see everything; a regular member sees a public_to agent only
+// when on its allow-list, and never sees other members' private agents.
+func memberAllowedToViewAgentAccess(agent agentAccessProjection, targets []db.AgentInvocationTarget, userID, role string) bool {
 	if roleAllowed(role, "owner", "admin") {
 		return true
 	}
@@ -145,6 +183,18 @@ func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget
 		return false
 	}
 	return memberHitsInvocationTargets(targets, userID)
+}
+
+// memberAllowedToViewAgent is the full-row wrapper used by callers that
+// already hold full agent rows (for example the ListAgents response builder).
+func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string) bool {
+	return memberAllowedToViewAgentAccess(agentAccessProjection{
+		ID:             agent.ID,
+		OwnerID:        agent.OwnerID,
+		PermissionMode: agent.PermissionMode,
+		Kind:           agent.Kind,
+		ArchivedAt:     agent.ArchivedAt,
+	}, targets, userID, role)
 }
 
 // invokeOriginatorFromRequest resolves the top-of-chain human user id for an
@@ -291,18 +341,22 @@ func (h *Handler) accessibleAgentIDs(ctx context.Context, workspaceID, actorType
 	if err != nil {
 		return nil, false
 	}
-	agents, err := h.Queries.ListAllAgents(ctx, wsUUID)
+	rows, err := h.Queries.ListAgentAccessRows(ctx, wsUUID)
 	if err != nil {
 		return nil, false
 	}
-	targetsByAgent, ok := h.loadInvocationTargetsByAgent(ctx, agents)
-	if !ok {
-		return nil, false
+	agents := agentAccessFromUserRows(rows)
+	var targetsByAgent map[string][]db.AgentInvocationTarget
+	if actorType == "member" {
+		var ok bool
+		if targetsByAgent, ok = h.loadVisibilityTargets(ctx, agents, actorID, role); !ok {
+			return nil, false
+		}
 	}
 	allowed := make(map[string]struct{}, len(agents))
 	for _, a := range agents {
 		if actorType == "member" {
-			if !memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
+			if !memberAllowedToViewAgentAccess(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
 				continue
 			}
 		}
@@ -342,17 +396,18 @@ func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType
 	if err != nil {
 		return nil, false
 	}
-	agents, err := h.Queries.ListAllAgentsAnyKind(ctx, wsUUID)
+	rows, err := h.Queries.ListAgentAccessRowsAnyKind(ctx, wsUUID)
 	if err != nil {
 		return nil, false
 	}
+	agents := agentAccessFromAnyKindRows(rows)
 
 	// Whether per-agent visibility can restrict anything for this actor at all.
 	judgeUserAgents := actorType == "member" && !roleAllowed(role, "owner", "admin")
 	var targetsByAgent map[string][]db.AgentInvocationTarget
 	if judgeUserAgents {
 		var ok bool
-		if targetsByAgent, ok = h.loadInvocationTargetsByAgent(ctx, agents); !ok {
+		if targetsByAgent, ok = h.loadVisibilityTargets(ctx, agents, actorID, role); !ok {
 			return nil, false
 		}
 	}
@@ -361,7 +416,7 @@ func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType
 	for _, a := range agents {
 		if a.Kind == "user" {
 			if !judgeUserAgents ||
-				memberAllowedToViewAgent(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
+				memberAllowedToViewAgentAccess(a, targetsByAgent[uuidToString(a.ID)], actorID, role) {
 				continue
 			}
 		}
@@ -370,15 +425,30 @@ func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType
 	return restricted, true
 }
 
-// loadInvocationTargetsByAgent batch-loads invocation targets for a set of
-// agents and buckets them by agent id string. Avoids the per-agent query the
-// list / aggregation paths would otherwise incur.
-func (h *Handler) loadInvocationTargetsByAgent(ctx context.Context, agents []db.Agent) (map[string][]db.AgentInvocationTarget, bool) {
+// loadVisibilityTargets loads invocation targets only for agents whose
+// visibility actually depends on them: a plain member (not owner/admin) and a
+// public_to agent they do not own. Everything else is decided by role,
+// ownership or permission_mode alone, so privileged callers and private agents
+// skip the target query entirely.
+func (h *Handler) loadVisibilityTargets(ctx context.Context, agents []agentAccessProjection, actorID, role string) (map[string][]db.AgentInvocationTarget, bool) {
+	if roleAllowed(role, "owner", "admin") {
+		return map[string][]db.AgentInvocationTarget{}, true
+	}
 	ids := make([]pgtype.UUID, 0, len(agents))
 	for _, a := range agents {
+		if a.Kind != "user" || uuidToString(a.OwnerID) == actorID || a.PermissionMode != "public_to" {
+			continue
+		}
 		ids = append(ids, a.ID)
 	}
-	out := make(map[string][]db.AgentInvocationTarget, len(agents))
+	return h.loadInvocationTargetsByIDs(ctx, ids)
+}
+
+// loadInvocationTargetsByIDs batch-loads invocation targets for agent ids and
+// buckets them by agent id string. Avoids the per-agent query the list /
+// aggregation paths would otherwise incur.
+func (h *Handler) loadInvocationTargetsByIDs(ctx context.Context, ids []pgtype.UUID) (map[string][]db.AgentInvocationTarget, bool) {
+	out := make(map[string][]db.AgentInvocationTarget, len(ids))
 	if len(ids) == 0 {
 		return out, true
 	}
@@ -391,6 +461,16 @@ func (h *Handler) loadInvocationTargetsByAgent(ctx context.Context, agents []db.
 		out[aid] = append(out[aid], row)
 	}
 	return out, true
+}
+
+// loadInvocationTargetsByAgent batch-loads invocation targets for a set of
+// full agent rows.
+func (h *Handler) loadInvocationTargetsByAgent(ctx context.Context, agents []db.Agent) (map[string][]db.AgentInvocationTarget, bool) {
+	ids := make([]pgtype.UUID, 0, len(agents))
+	for _, a := range agents {
+		ids = append(ids, a.ID)
+	}
+	return h.loadInvocationTargetsByIDs(ctx, ids)
 }
 
 // canEnqueueSquadLeader returns true when the given actor is allowed to

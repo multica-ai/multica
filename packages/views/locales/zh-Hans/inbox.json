@@ -79,7 +79,8 @@
     "working_scope_all_badge": "全部",
     "working_workspace_others": "工作区其他",
     "working_collapse_aria": "收起分区",
-    "working_expand_aria": "展开分区"
+    "working_expand_aria": "展开分区",
+    "open_questions_other": "{{count}} 个提问待回答"
   },
   "detail": {
     "select_prompt": "选择一条通知查看详情",

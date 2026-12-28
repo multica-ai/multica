@@ -4550,6 +4550,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
+		if cs.IsProjectMain && cs.CreatorID.Valid {
+			if owner, uerr := h.Queries.GetUser(r.Context(), cs.CreatorID); uerr == nil {
+				if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+					tag, _ := service.ResolveSupportedUILocale(lang)
+					resp.ProjectChatMemberLocale = tag
+				}
+			}
+		}
 		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced

@@ -1278,11 +1278,19 @@
     },
     "browser": {
       "label": "Notificaciones del navegador",
-      "hint": "Permite que este navegador muestre avisos para las notificaciones de la bandeja de entrada y las respuestas del chat.",
       "enable": "Activar",
-      "granted": "Este navegador puede mostrar avisos de notificación.",
       "denied": "Bloqueado por tu navegador. Activa las notificaciones para este sitio en la configuración del navegador.",
-      "enabled_badge": "Activado"
+      "insecure": "Abre este sitio con HTTPS para activar las notificaciones.",
+      "install": "En el menú Compartir, elige «Añadir a pantalla de inicio» y abre Multica desde allí para activar las notificaciones.",
+      "unsupported": "Prueba con otro navegador que admita notificaciones.",
+      "permission": "Recibe avisos mientras la página esté conectada.",
+      "online": "Solo con la página conectada. Este sitio o navegador no admite notificaciones push.",
+      "available": "Recibe avisos incluso con la página cerrada.",
+      "active": "Notificaciones push activadas. Puedes cerrar la página.",
+      "failed": "No se pudieron actualizar los ajustes. Comprueba tu conexión e inténtalo de nuevo.",
+      "start": "Activar push",
+      "stop": "Desactivar push",
+      "retry": "Reintentar"
     }
   },
   "tokens": {

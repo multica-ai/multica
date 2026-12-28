@@ -59,9 +59,9 @@ type ExecOptions struct {
 	// FirstTurnNoProgressTimeout optionally overrides the Codex first-turn
 	// no-progress ceiling — the window a turn may go without model progress
 	// after the app-server accepts turn/start before the watchdog fails it. Zero
-	// keeps the provider default and the existing behaviour where
-	// SemanticInactivityTimeout can only shrink that ceiling; a positive value
-	// sets it explicitly, upward included. This answers a different question than
+	// keeps the provider default, which gives a silent turn several windows and
+	// which SemanticInactivityTimeout can only shrink; a positive value sets a
+	// fixed ceiling, upward included. This answers a different question than
 	// SemanticInactivityTimeout ("did the process ever start producing?" vs "has
 	// a running turn gone quiet?"), so the two move independently. Currently
 	// honoured by the codex backend (GH #3262).
@@ -158,6 +158,11 @@ type ExecOptions struct {
 	CustomArgs       []string        // per-agent CLI arguments appended after ExtraArgs
 	QwenpawWorkspace string          // per-task QwenPaw workspace directory (passed as --workspace to qwenpaw acp); empty when not applicable
 	McpConfig        json.RawMessage // if non-nil, MCP server config to pass via --mcp-config
+	// InjectedMcpServers names the servers in McpConfig that Multica added to
+	// the run itself (Connected Apps, plugins) rather than the user. They act
+	// with the run's own account, so a backend whose CLI may start a same-name
+	// entry of its own must refuse the run instead. Only antigravity needs it.
+	InjectedMcpServers []string
 	// ThinkingLevel is the runtime-native reasoning/effort value (e.g.
 	// Claude's "low|medium|high|xhigh|max", Codex's "none|minimal|low|
 	// medium|high|xhigh", OpenCode's model variant names). Empty means
@@ -204,6 +209,10 @@ type ExecOptions struct {
 	// with EnableTaskSupplement, to accept additional messages; other
 	// providers ignore it.
 	SupplementHookCommand []string
+	// TraecliHookCommand is the argv of the hook that keeps TRAE subagents in
+	// the foreground (the daemon's own binary followed by
+	// TraecliHookHelperArg). Empty disables them; other providers ignore it.
+	TraecliHookCommand []string
 	// OnUsage optionally receives the backend's cumulative usage snapshot while
 	// the run is still live, keyed exactly like Result.Usage so a mid-run flush
 	// and the terminal report upsert the same (task, provider, model) rows

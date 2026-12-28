@@ -18,13 +18,14 @@ const updateIssue = vi.fn<(id: string, data: UpdateIssueRequest) => Promise<Issu
 let server: Issue;
 let page: ReturnType<typeof renderWithI18n>;
 let openPage: () => void;
+let client: QueryClient;
 
 function Page() {
   const { data } = useQuery<Issue>({ queryKey: issueKeys.detail("ws-1", "issue-1"), queryFn: async () => server, staleTime: Infinity });
   return data ? <IssueTitle issue={data} /> : null;
 }
 
-async function editTitle(text: string, shown = "Saved title") {
+async function focusTitle(shown = "Saved title") {
   if (!document.querySelector(".title-editor")) fireEvent.click(screen.getByRole("button", { name: shown }));
   const field = await waitFor(() => {
     const el = document.querySelector<HTMLElement & { editor: { commands: { setContent: (text: string) => void } } }>(".title-editor");
@@ -32,6 +33,10 @@ async function editTitle(text: string, shown = "Saved title") {
     return el!;
   });
   act(() => field.focus());
+  return field;
+}
+async function editTitle(text: string, shown?: string) {
+  const field = await focusTitle(shown);
   act(() => { field.editor.commands.setContent(text); });
   await act(async () => field.blur());
 }
@@ -43,7 +48,7 @@ beforeEach(() => {
   updateIssue.mockReset();
   for (const field of ["title", "description"] as const) setUnsavedIssueText(issueTextKey("acme", "issue-1", field), null);
   setApiInstance({ updateIssue, getIssue: vi.fn(async () => server) } as unknown as ApiClient);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryData(issueKeys.detail("ws-1", "issue-1"), ISSUE);
   openPage = () => { page = renderWithI18n(<WorkspaceSlugProvider slug="acme"><QueryClientProvider client={client}><Page /></QueryClientProvider></WorkspaceSlugProvider>); };
   openPage();
@@ -97,6 +102,16 @@ describe("IssueTitle", () => {
     await waitFor(() =>
       expect(updateIssue).toHaveBeenLastCalledWith("issue-1", expect.objectContaining({ title: "My title", title_base: "Their title" })),
     );
+  });
+
+  it("saves over a title that arrived while the field was focused but untouched", async () => {
+    updateIssue.mockImplementation(async (_id, data) => ({ ...ISSUE, title: data.title!, revision: 3 }));
+    await focusTitle();
+    server = { ...ISSUE, title: "Their title", revision: 2 };
+    act(() => { client.setQueryData(issueKeys.detail("ws-1", "issue-1"), server); });
+    await waitFor(() => expect(title()).toHaveTextContent("Their title"));
+    await editTitle("Their title, edited");
+    expect(updateIssue).toHaveBeenCalledExactlyOnceWith("issue-1", expect.objectContaining({ title: "Their title, edited", title_base: "Their title" }));
   });
 
   it("goes on from the latest title when reopened before it is saved", async () => {

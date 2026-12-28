@@ -168,7 +168,7 @@ Une exécution qui n'a pas pu enregistrer sa branche, par exemple parce qu'elle 
 </Accordion>
 <Accordion title="Rien n'est perdu en silence" id="nothing-is-silently-lost">
 
-Pendant une exécution en worktree, un fichier d'instructions du runtime suivi par Git, comme `CLAUDE.md` ou `AGENTS.md`, est marqué `skip-worktree` dans l'index privé de la tâche. Le brief injecté reste ainsi hors des commits de l'agent, sans modifier votre checkout. Les modifications intentionnelles de ce fichier restent non commitées jusqu'au rétablissement du suivi lors du nettoyage, puis suivent les règles de livraison ci-dessous. Les fichiers du runtime non suivis et les répertoires de compétences doivent toujours être exclus des commits de l'agent.
+Pendant une exécution en worktree, un fichier d'instructions du runtime suivi par Git, comme `CLAUDE.md` ou `AGENTS.md`, est marqué `skip-worktree` dans l'index privé de la tâche. Le brief injecté reste ainsi hors des commits de l'agent, sans modifier votre checkout. Les modifications intentionnelles de ce fichier restent non commitées jusqu'au rétablissement du suivi lors du nettoyage, puis suivent les règles de livraison ci-dessous. Les fichiers ajoutés par Multica que votre dépôt ne suit pas, comme un `CLAUDE.md` ou un `AGENTS.md` nouvellement créé, les compétences et les fichiers de contexte de `.multica/`, sont ignorés par les commandes git que l'agent exécute et restent donc eux aussi hors de ses commits. L'agent peut toujours commiter ses propres nouveaux fichiers dans ces répertoires. S'il écrit son propre contenu dans le fichier d'instructions créé par Multica, ce contenu suit également les règles ci-dessous. Un motif de négation dans votre `.gitignore` (comme `!CLAUDE.md`) annule cette exclusion.
 
 Rien de ce que l'agent laisse non commité n'est supprimé avec le worktree, y compris lorsque l'exécution échoue en cours de route. Sa destination dépend de ce que l'agent a fait pendant l'exécution :
 
@@ -189,7 +189,7 @@ Sa branche est supprimée plutôt que laissée comme entrée vide dans `git bran
 </Accordion>
 <Accordion title="Les branches et refs cachées qui restent dans votre dépôt" id="what-stays-in-your-repo">
 
-Le démon supprime normalement le worktree à la fin de l’exécution. Si le même agent poursuit la conversation dans le même dossier local, le démon peut recréer le worktree au même emplacement pour que la CLI reprenne la session. Il n’écrase jamais un worktree conservé pour la récupération.
+Le démon supprime normalement le worktree à la fin de l’exécution. Si un [environnement](/environments) lancé avec `multica env start` y tourne encore, le worktree reste en place jusqu’à la fin de cet environnement. Sa branche est libérée aussitôt : les exécutions suivantes poursuivent la même branche, chacune dans son propre worktree. Si le même agent poursuit la conversation dans le même dossier local, le démon peut recréer le worktree au même emplacement pour que la CLI reprenne la session. Il n’écrase jamais un worktree conservé pour la récupération.
 
 Ce qui persiste dans votre dépôt : la branche ; une ref cachée par branche sous `refs/multica/local-state/`, qui enregistre à qui elle appartient et l'état de votre répertoire lors de sa dernière reprise ; et une ref cachée sous `refs/multica/leftovers/` pour chaque exécution qui a laissé des modifications non commitées après avoir fait ses propres commits.
 

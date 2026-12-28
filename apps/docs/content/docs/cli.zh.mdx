@@ -41,6 +41,8 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+不使用 Homebrew 时，如果当前用户可以写入 `/usr/local/bin`，新安装的 CLI 会放在那里，否则放在 `~/.local/bin`，这样 CLI 不需要 `sudo` 就能自行更新。如果终端找不到 `multica`，运行脚本输出的 `export PATH` 命令，或打开新终端。要安装到其他目录，请为脚本设置 `MULTICA_BIN_DIR`，例如 `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`。重新运行脚本会在原位置升级 CLI。
+
 ## 第一次连接
 
 按连接的服务选择：

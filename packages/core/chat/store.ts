@@ -395,6 +395,16 @@ export interface ChatState {
   quickChatAgentId: string | null;
   /** Bumped by `startNewChat`; the window focuses its composer on each bump. */
   newChatRequest: number;
+  /**
+   * One-shot request to put the cursor in a chat's compose box, left by an
+   * in-app switch to that chat (a history pick, the command palette, the
+   * sidebar's Chat peek, a bottom-bar chip). The surface it names takes it
+   * once it shows that chat with its draft loaded. A later request replaces
+   * it; moving the selection anywhere else, or closing the window it is for,
+   * drops it. Never persisted, so a page load, a reload, Back/Forward or a
+   * link carries none.
+   */
+  composerFocusRequest: ComposerFocusRequest | null;
   /** Chats kept as chips in the bottom bar, newest first. */
   chatBarKept: string[];
   /** Chips closed from the bar: sessionId → the chat's activity at that moment. */
@@ -423,6 +433,10 @@ export interface ChatState {
   setQuickChatAgentId: (id: string | null) => void;
   /** Ask Multica: open the window on a new chat with the quick-chat agent and no project. */
   startNewChat: () => void;
+  /** Ask `surface` to focus its compose box once it shows `sessionId`. Replaces any earlier request. */
+  requestComposerFocus: (sessionId: string, surface: ComposerFocusSurface) => void;
+  /** Drop the request with this `id` (taken, superseded or stranded); a newer request is kept. */
+  dropComposerFocusRequest: (id: number) => void;
   /** Give a chat a chip in the bottom bar. No-op when it already has one. */
   keepChatInBar: (sessionId: string) => void;
   /** Close a chat's chip until the chat moves past `activity`. */
@@ -458,12 +472,28 @@ export interface ChatState {
   setExpanded: (expanded: boolean) => void;
 }
 
+/** Which chat surface a composer focus request is for. */
+export type ComposerFocusSurface = "page" | "window";
+
+export interface ComposerFocusRequest {
+  /** Increases with every request, so a stale drop can't clear a newer one. */
+  id: number;
+  sessionId: string;
+  surface: ComposerFocusSurface;
+}
+
 export interface ChatStoreOptions {
   storage: StorageAdapter;
 }
 
+/** Closing the window drops a request meant for it. */
+function withoutWindowFocusRequest(state: Pick<ChatState, "composerFocusRequest">) {
+  return state.composerFocusRequest?.surface === "window" ? { composerFocusRequest: null } : {};
+}
+
 export function createChatStore(options: ChatStoreOptions) {
   const { storage } = options;
+  let composerFocusRequestSeq = 0;
 
   const wsKey = (base: string) => {
     const slug = getCurrentSlug();
@@ -499,6 +529,7 @@ export function createChatStore(options: ChatStoreOptions) {
     selectedProjectId: storage.getItem(wsKey(PROJECT_STORAGE_KEY)),
     quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),
     newChatRequest: 0,
+    composerFocusRequest: null,
     chatBarKept: initialChatBar.kept,
     chatBarDismissed: initialChatBar.dismissed,
     inputDrafts: initialDraftSlots.inputDrafts,
@@ -512,13 +543,13 @@ export function createChatStore(options: ChatStoreOptions) {
     setOpen: (open) => {
       logger.debug("setOpen", { from: get().isOpen, to: open });
       storage.setItem(OPEN_KEY, String(open));
-      set({ isOpen: open });
+      set({ isOpen: open, ...(open ? {} : withoutWindowFocusRequest(get())) });
     },
     toggle: () => {
       const next = !get().isOpen;
       logger.debug("toggle", { to: next });
       storage.setItem(OPEN_KEY, String(next));
-      set({ isOpen: next });
+      set({ isOpen: next, ...(next ? {} : withoutWindowFocusRequest(get())) });
     },
     setFloatingChatEnabled: (enabled) => {
       logger.info("setFloatingChatEnabled", { to: enabled });
@@ -535,7 +566,13 @@ export function createChatStore(options: ChatStoreOptions) {
       } else {
         storage.removeItem(wsKey(SESSION_STORAGE_KEY));
       }
-      set({ activeSessionId: id });
+      // Moving the selection off a request's chat supersedes it, whether it
+      // had landed there or not: the person went somewhere else.
+      const request = get().composerFocusRequest;
+      set({
+        activeSessionId: id,
+        ...(request && request.sessionId !== id ? { composerFocusRequest: null } : {}),
+      });
     },
     setSelectedAgentId: (id) => {
       logger.info("setSelectedAgentId", { from: get().selectedAgentId, to: id });
@@ -562,6 +599,13 @@ export function createChatStore(options: ChatStoreOptions) {
       setActiveSession(null);
       setOpen(true);
       set((state) => ({ newChatRequest: state.newChatRequest + 1 }));
+    },
+    requestComposerFocus: (sessionId, surface) => {
+      composerFocusRequestSeq += 1;
+      set({ composerFocusRequest: { id: composerFocusRequestSeq, sessionId, surface } });
+    },
+    dropComposerFocusRequest: (id) => {
+      if (get().composerFocusRequest?.id === id) set({ composerFocusRequest: null });
     },
     keepChatInBar: (sessionId) => {
       const { chatBarKept, chatBarDismissed } = get();
@@ -841,6 +885,7 @@ export function createChatStore(options: ChatStoreOptions) {
     });
     store.setState({
       activeSessionId: nextSession,
+      composerFocusRequest: null,
       selectedAgentId: nextAgent,
       selectedProjectId: nextProject,
       quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),

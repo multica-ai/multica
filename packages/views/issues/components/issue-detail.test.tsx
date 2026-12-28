@@ -27,7 +27,8 @@ import type { Attachment, Issue, Label } from "@multica/core/types";
 import { configStore } from "@multica/core/config";
 import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { issueListOptions } from "@multica/core/issues/queries";
+import { issueKeys, issueListOptions } from "@multica/core/issues/queries";
+import { MAX_MARKDOWN_CHARS } from "../../rich-content/markdown-limit";
 import { onIssueLabelsChanged, onIssueUpdated } from "@multica/core/issues/ws-updaters";
 import { createQueryClient } from "@multica/core/query-client";
 import { ApiError } from "@multica/core/api/client";
@@ -1527,6 +1528,95 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Toggle right sidebar" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Issue preview" })).toBeNull());
     expect(hostGroup?.style.getPropertyValue("--preview-width")).toBe("");
+  });
+
+  it("registers zero identifier observers on huge plain-text comments and resolves bare identifiers reactively when peek opens", async () => {
+    const MENTION_A = "019d61d5-0000-7000-8000-000000000201";
+    const MENTION_B = "019d61d5-0000-7000-8000-000000000202";
+    const hugeJson = JSON.stringify(
+      Array.from({ length: 4000 }, (_, i) => ({
+        id: i,
+        identifier: `MUL-${i}`,
+        title: "Machine-sized JSON comment export for observer count regression test",
+      })),
+    );
+    expect(hugeJson.length).toBeGreaterThan(MAX_MARKDOWN_CHARS);
+
+    mockApiObj.getIssue.mockImplementation(async (id: string) => {
+      if (id === MENTION_A) return { ...mockIssue, id: MENTION_A, identifier: "MUL-201", title: "Mentioned A", description: "" };
+      if (id === MENTION_B) return { ...mockIssue, id: MENTION_B, identifier: "MUL-202", title: "Mentioned B", description: "" };
+      return {
+        ...mockIssue,
+        description: `See [MUL-201](mention://issue/${MENTION_A}) and bare MUL-202.`,
+      };
+    });
+    mockApiObj.listTimeline.mockImplementation(async (id: string) => {
+      if (id !== "issue-1") return [];
+      return [
+        {
+          ...mockTimeline[0]!,
+          id: "comment-huge-json",
+          type: "comment" as const,
+          content: hugeJson,
+        },
+      ];
+    });
+
+    function TriggerPeekButton() {
+      const peek = useIssuePeekActions();
+      return (
+        <button type="button" onClick={() => peek?.open(MENTION_A)}>
+          open mention A
+        </button>
+      );
+    }
+
+    const queryClient = createTestQueryClient();
+    // Keep seeded identifier entries alive long enough to inspect their
+    // observer count (createTestQueryClient defaults gcTime to 0, which
+    // immediately evicts zero-observer queries).
+    queryClient.setQueryDefaults([...issueKeys.all("ws-1"), "identifier"], { gcTime: 60_000 });
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={queryClient}>
+          <IssuePeekHost scopeLabel="In this issue">
+            <TriggerPeekButton />
+            <IssueDetail issueId="issue-1" defaultSidebarOpen />
+          </IssuePeekHost>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await screen.findByRole("button", { name: "Implement authentication" });
+
+    // Before opening peek, zero identifier queries exist in QueryCache.
+    const countIdentifierQueries = () =>
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: [...issueKeys.all("ws-1"), "identifier"] }).length;
+    expect(countIdentifierQueries()).toBe(0);
+
+    // Opening peek skips the huge plain-text comment and creates zero identifier observers.
+    fireEvent.click(screen.getByRole("button", { name: "open mention A" }));
+    const peekPanel = await screen.findByRole("complementary", { name: "Issue preview" });
+    expect(countIdentifierQueries()).toBe(0);
+
+    // Once RichContent resolves bare MUL-202 into cache, peek stepper updates to 1 / 2 without creating observers.
+    act(() => {
+      queryClient.setQueryData(issueKeys.identifier("ws-1", "MUL-202"), {
+        ...mockIssue,
+        id: MENTION_B,
+        identifier: "MUL-202",
+        title: "Mentioned B",
+      });
+    });
+    await waitFor(() => expect(peekPanel).toHaveTextContent("In this issue1 / 2"));
+    const cachedMul202 = queryClient.getQueryCache().find({
+      queryKey: issueKeys.identifier("ws-1", "MUL-202"),
+      exact: true,
+    });
+    expect(cachedMul202?.getObserversCount()).toBe(0);
+    expect(countIdentifierQueries()).toBe(1);
   });
 
   describe("a collapsed sidebar (MUL-12117)", () => {

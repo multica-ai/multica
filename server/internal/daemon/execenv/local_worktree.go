@@ -183,6 +183,11 @@ type LocalWorktree struct {
 	// set by the daemon after Prepare returns, so it does not cross the helper
 	// boundary. Nil removes the worktree in place, under the repository lock.
 	TrashPath func(worktreePath string) (string, error) `json:"-"`
+	// ReserveRemoval asks whether Finalize may remove the worktree, and keeps
+	// environments from starting in it until release is called. It reports false
+	// while an environment the daemon supervises runs from the worktree. Set by
+	// the daemon like TrashPath; nil always removes.
+	ReserveRemoval func(worktreePath string) (release func(), ok bool) `json:"-"`
 	// Branch is the branch created for this task, in the user's repo.
 	Branch string
 	// BaseCommit is the commit the worktree started from — this turn's baseline
@@ -551,8 +556,9 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// status` shows in the user's checkout, which is theirs, not ours. Instead
 	// the daemon runs the existing CleanupRuntimeConfig + CleanupSidecars pass
 	// over the worktree before Finalize, so the sidecars are simply gone by the
-	// time the daemon commits. ProtectRuntimeConfig separately hides tracked
-	// instruction files from commits the agent makes while the brief is present.
+	// time the daemon commits. For commits the agent makes while they are still
+	// there, ProtectRuntimeConfig hides a tracked instruction file and
+	// RuntimeFileGitExcludes covers the untracked files.
 
 	// Materialize configured gitignored dependencies/caches (`.multica/worktree.toml`
 	// or `.worktreeinclude`) from the user's gitRoot using CoW or controlled
@@ -629,6 +635,10 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 // no way back, and a warning in the daemon log is not an acceptable substitute
 // for the user's changes. The surviving worktree stays registered in the
 // user's repo, so `git worktree list` points straight at it.
+//
+// A worktree a declared environment still serves from is delivered the same
+// way but stays on disk, off its branch, until ReleaseRetainedWorktree removes
+// it after that environment ends (#11153).
 func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, error) {
 	if w == nil {
 		return LocalWorktreeOutcome{}, nil
@@ -820,18 +830,39 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 	}
 	lease.mark("commit")
 
-	var removeErr error
-	detached, removeErr = w.detachDir(logger)
-	lease.mark("detach_worktree")
-	if removeErr != nil {
-		outcome.PreservedPath = w.Path
-		return outcome, fmt.Errorf(
-			"could not remove finalized worktree for branch %s: %w; the task worktree remains at %s",
-			w.Branch, removeErr, w.Path)
+	release, removable := func() {}, true
+	if w.ReserveRemoval != nil {
+		release, removable = w.ReserveRemoval(w.Path)
+	}
+	if removable {
+		defer release()
+		var removeErr error
+		detached, removeErr = w.detachDir(logger)
+		lease.mark("detach_worktree")
+		if removeErr != nil {
+			outcome.PreservedPath = w.Path
+			return outcome, fmt.Errorf(
+				"could not remove finalized worktree for branch %s: %w; the task worktree remains at %s",
+				w.Branch, removeErr, w.Path)
+		}
+	} else {
+		retainErr := w.retain(tip, dropped)
+		lease.mark("retain_worktree")
+		if retainErr != nil {
+			outcome.PreservedPath = w.Path
+			return outcome, fmt.Errorf(
+				"could not keep the worktree of branch %s for the environment running from it: %w; the task worktree remains at %s",
+				w.Branch, retainErr, w.Path)
+		}
 	}
 
 	if dropped {
-		dropBranch(w.GitRoot, w.Branch, logger)
+		// A retained worktree keeps its path, so this branch is the only thing
+		// the conversation's next run can resume from. ReleaseRetainedWorktree
+		// drops it if that run never came.
+		if removable {
+			dropBranch(w.GitRoot, w.Branch, logger)
+		}
 		outcome.Branch = ""
 	}
 
@@ -843,6 +874,7 @@ func (w *LocalWorktree) Finalize(logger *slog.Logger) (LocalWorktreeOutcome, err
 			"leftover_ref", outcome.LeftoverRef,
 			"produced_work", producedWork,
 			"continued", w.Continued,
+			"retained_for_environment", !removable,
 		)
 	}
 	return outcome, nil
@@ -997,23 +1029,29 @@ func (w *LocalWorktree) leftoversStayOffBranch() bool {
 //
 // Returns "" and no error when `git add -A` would stage nothing beyond tip.
 func (w *LocalWorktree) saveLeftovers(tip string, logger *slog.Logger) (string, error) {
-	tree, err := stagedWorktreeTree(w.Path)
-	if err != nil {
-		return "", err
-	}
 	tipTree, err := runGitTrimmed(w.Path, "rev-parse", "--verify", tip+"^{tree}")
 	if err != nil {
 		return "", fmt.Errorf("resolve the tree of %s: %w", shortID(tip), err)
 	}
-	if tree == tipTree {
+	return w.saveChangesSince(tipTree, tip, leftoverCommitMessage, logger)
+}
+
+// saveChangesSince is saveLeftovers for everything beyond savedTree, which an
+// earlier commit or ref already holds.
+func (w *LocalWorktree) saveChangesSince(savedTree, tip string, message func(branch string, files []string) string, logger *slog.Logger) (string, error) {
+	tree, err := stagedWorktreeTree(w.Path)
+	if err != nil {
+		return "", err
+	}
+	if tree == savedTree {
 		return "", nil
 	}
-	changed, err := runGitTrimmed(w.Path, "diff", "--name-status", "--no-renames", tipTree, tree)
+	changed, err := runGitTrimmed(w.Path, "diff", "--name-status", "--no-renames", savedTree, tree)
 	if err != nil {
 		return "", fmt.Errorf("list the uncommitted changes: %w", err)
 	}
 	files := strings.Split(changed, "\n")
-	args := append(commitIdentityArgs(w.Path), "commit-tree", tree, "-p", tip, "-m", leftoverCommitMessage(w.Branch, files))
+	args := append(commitIdentityArgs(w.Path), "commit-tree", tree, "-p", tip, "-m", message(w.Branch, files))
 	commit, err := runGitTrimmed(w.Path, args...)
 	if err != nil {
 		return "", fmt.Errorf("git commit-tree: %w", err)
@@ -1035,7 +1073,7 @@ func (w *LocalWorktree) saveLeftovers(tip string, logger *slog.Logger) (string, 
 		}
 	}
 	if logger != nil {
-		logger.Info("execenv: the agent committed its own work; kept what it left uncommitted off the branch",
+		logger.Info("execenv: saved uncommitted worktree changes off the branch",
 			"branch", w.Branch, "leftover_ref", ref, "files", len(files))
 	}
 	return ref, nil
@@ -1051,14 +1089,31 @@ func leftoverCommitMessage(branch string, files []string) string {
 	b.WriteString("commit's parent is what the run delivered: `git show --stat <this commit>`\n")
 	b.WriteString("lists the changes, and `git restore --source=<this commit> -- <path>`\n")
 	b.WriteString("brings one back.\n\n")
+	writeLeftoverPaths(&b, files)
+	return b.String()
+}
+
+// lateChangesCommitMessage is leftoverCommitMessage for what changed in a
+// retained worktree after its run had delivered.
+func lateChangesCommitMessage(branch string, files []string) string {
+	var b strings.Builder
+	b.WriteString("multica: changes made after the run was delivered\n\n")
+	fmt.Fprintf(&b, "The worktree of %s was kept for an environment running from it. These\n", branch)
+	b.WriteString("changes were made there after the run had delivered the branch, and were\n")
+	b.WriteString("saved when the worktree was removed. `git restore --source=<this commit> --\n")
+	b.WriteString("<path>` brings one back.\n\n")
+	writeLeftoverPaths(&b, files)
+	return b.String()
+}
+
+func writeLeftoverPaths(b *strings.Builder, files []string) {
 	for i, file := range files {
 		if i == maxLeftoverPathsInMessage {
-			fmt.Fprintf(&b, "…and %d more\n", len(files)-i)
+			fmt.Fprintf(b, "…and %d more\n", len(files)-i)
 			break
 		}
 		b.WriteString(file + "\n")
 	}
-	return b.String()
 }
 
 // leftoverRef is where one turn's leftovers on branch are kept.

@@ -2,6 +2,7 @@
 
 import { createContext, use, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { isProjectWorkbenchEnabled } from "../feature-flags";
 import type { Workspace } from "../types";
 import { workspaceListOptions } from "../workspace/queries";
 import { paths, type WorkspacePaths } from "./paths";
@@ -69,6 +70,14 @@ export function useWorkspaceFeatureEnabled(key: string, defaultValue = false): b
   const workspace = useCurrentWorkspace();
   const value = workspace?.feature_flags?.[key];
   return typeof value === "boolean" ? value : defaultValue;
+}
+
+/**
+ * Evaluates whether the new Projects workbench is enabled for the active
+ * workspace (`new_project` standalone OR `multica_v1` full rollout).
+ */
+export function useProjectWorkbenchEnabled(): boolean {
+  return isProjectWorkbenchEnabled(useCurrentWorkspace());
 }
 
 /**

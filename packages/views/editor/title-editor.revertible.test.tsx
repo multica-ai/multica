@@ -50,6 +50,15 @@ describe("TitleEditor on a saved title", () => {
     expect(onBlur).toHaveBeenLastCalledWith("Mine", "Saved");
   });
 
+  it("names a title that arrived before any typing, which the text was then typed over", async () => {
+    const { field, type, receive, onBlur } = await setup();
+    receive("Theirs");
+    expect(field).toHaveTextContent("Theirs");
+    type("Theirs, edited");
+    act(() => field.blur());
+    expect(onBlur).toHaveBeenLastCalledWith("Theirs, edited", "Theirs");
+  });
+
   it("goes back to the newest title on Escape", async () => {
     const { field, type, receive } = await setup();
     type("Mine");
