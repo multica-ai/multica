@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ComponentProps, ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +9,9 @@ import type { InboxItem } from "@multica/core/types";
 import { RESOURCES } from "../../locales";
 import { NavigationProvider } from "../../navigation";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
-import { V1InboxSplitList } from "./v1-inbox-split-list";
+import { useV1SidebarPrefs } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
+import { V1InboxSplitList as SplitList, useV1WorkingShelf } from "./v1-inbox-split-list";
 import { InboxRowTime, InboxTimeSamples, useInboxTimeSamples, useTimeAgo } from "./inbox-row-time";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
@@ -192,6 +194,26 @@ const navAdapter = {
   getShareableUrl: (href: string) => href,
 };
 
+function V1InboxSplitList({
+  workingEntries,
+  workingOnlyFilter,
+  isHydrating,
+  ...props
+}: Omit<ComponentProps<typeof SplitList>, "working" | "scope"> &
+  Pick<Parameters<typeof useV1WorkingShelf>[0], "workingEntries" | "workingOnlyFilter" | "isHydrating">) {
+  const prefs = useV1SidebarPrefs(props.wsId);
+  const actions = useV1SidebarEdits(props.wsId);
+  const working = useV1WorkingShelf({
+    workingEntries,
+    workingOnlyFilter,
+    isHydrating,
+    selectedKey: props.selectedKey,
+    prefs,
+    actions,
+  });
+  return <SplitList {...props} working={working} scope={prefs.inboxWorkingScope} />;
+}
+
 function wrap(ui: ReactNode, qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return (
     <QueryClientProvider client={qc}>
@@ -276,6 +298,7 @@ describe("V1InboxSplitList", () => {
 
     expect(screen.getByText("Needs review")).toBeTruthy();
     expect(screen.getByText("Working")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Personal / })).toBeNull();
     expect(screen.getByText("Agent running")).toBeTruthy();
     expect(screen.getByText("Queued after auto-archive")).toBeTruthy();
     // Default density is compact single-line (Plan A).
@@ -316,7 +339,7 @@ describe("V1InboxSplitList", () => {
         "false",
       ),
     );
-    expect(screen.queryByText("Agent running")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Agent running")).toBeNull());
     reloaded.unmount();
 
     // Switching to another account u-2 on the same workspace does NOT inherit u-1's collapse
@@ -400,7 +423,7 @@ describe("V1InboxSplitList", () => {
     // Clicking the header while a Working row is selected must collapse the shelf and persist it.
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("false"));
-    expect(screen.queryByText("Agent running")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Agent running")).toBeNull());
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCollapsed).toBe(true);
 
     // Navigating to another Working row re-expands the shelf automatically.
@@ -955,7 +978,8 @@ describe("V1InboxSplitList", () => {
     }
   });
 
-  it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
+  it.each([true, false])("shows mixed entries with compact=%s and no duplicate settings", async (compact) => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingCompact: compact, inboxWorkingScope: "workspace" });
     const workingItem = makeItem({
       id: "wk-1",
       issue_id: "iss-1",
@@ -1010,30 +1034,16 @@ describe("V1InboxSplitList", () => {
       ),
     );
 
-    // Compact mode is on by default, and workspace-other entries render under the divider.
-    expect(container.querySelector("[data-time-samples]")).toBeNull();
-    expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe("compact");
-    expect(screen.getByText("Queued")).toBeTruthy();
-    expect(container.querySelector('[data-slot="v1-inbox-working-workspace-divider"]')).toHaveTextContent(
-      "Workspace others · 1",
-    );
-
-    // Open settings popover without collapsing the Working shelf
-    fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
-    expect(await screen.findByText("Working view")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Working/ }).getAttribute("aria-expanded")).toBe("true");
-
-    // Toggle Compact view OFF -> switches to standard 2-row mode and dedupes agent avatar on V1WorkingIssueRow
-    const compactSwitch = screen.getByRole("switch", { name: /Compact view/ });
-    expect(compactSwitch.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(compactSwitch);
-
-    await waitFor(() =>
-      expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe(
-        "standard",
-      ),
-    );
-    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
+    expect(screen.queryByRole("button", { name: "Display settings" })).toBeNull();
+    expect(screen.queryByText("All")).toBeNull();
+    expect(screen.getByRole("button", { name: "All 3" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Personal 2" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Working" })).toHaveAttribute("aria-expanded", "true");
+    if (compact) {
+      expect(container.querySelector("[data-time-samples]")).toBeNull();
+      expect(screen.getByText("Queued")).toBeTruthy();
+      return;
+    }
     const standardInboxRow = screen.getByTestId("working-row-iss-1");
     expect(standardInboxRow.querySelector("[data-time-samples]")).toHaveClass("text-right", "tabular-nums");
     // Standard mode renders the active agent's avatar (not the stale notification actor) and dedupes it.
@@ -1047,62 +1057,6 @@ describe("V1InboxSplitList", () => {
       expect.objectContaining({ issueId: "iss-2", dedupeActorId: "agent-2", hoverCard: false }),
     );
 
-    // Toggle Show all workspace ON -> persists workspace scope and displays the "All" badge
-    const workspaceSwitch = screen.getByRole("switch", { name: /Show all workspace/ });
-    expect(workspaceSwitch.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(workspaceSwitch);
-
-    await waitFor(() =>
-      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingScope).toBe("workspace"),
-    );
-    expect(container.querySelector('[data-slot="v1-inbox-working-scope-badge"]')).toHaveTextContent("All");
-
-    // Toggle Show count in sidebar OFF -> persists preference without hiding the Working shelf itself
-    const sidebarCountSwitch = screen.getByRole("switch", { name: /Show count in sidebar/ });
-    expect(sidebarCountSwitch.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(sidebarCountSwitch);
-
-    await waitFor(() =>
-      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingShowInSidebar).toBe(false),
-    );
-    expect(container.querySelector('[data-slot="v1-inbox-working"]')).not.toBeNull();
-  });
-
-  it("hides the Show all workspace toggle for guests while keeping Compact view", async () => {
-    const workingEntries: V1InboxWorkingEntry[] = [
-      {
-        kind: "inbox",
-        key: "iss-1",
-        issueId: "iss-1",
-        item: makeItem({ id: "wk-1", issue_id: "iss-1", title: "Shared guest issue" }),
-      },
-    ];
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      wrap(
-        <V1InboxSplitList
-          wsId="ws-1"
-          needsMeItems={[]}
-          workingEntries={workingEntries}
-          selectedKey=""
-          isGuest
-          onSelect={vi.fn()}
-          onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
-        />,
-        qc,
-      ),
-    );
-    await waitFor(() =>
-      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
-        "success",
-      ),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
-    expect(await screen.findByText("Compact view")).toBeTruthy();
-    expect(screen.queryByText("Show all workspace")).toBeNull();
-    expect(screen.queryByText("Show count in sidebar")).toBeNull();
   });
 
   it("omits action-required badges and inline archive while preserving touch row menu and top-level issue_identifier tooltip in compact mode", () => {
@@ -1246,7 +1200,8 @@ describe("V1InboxSplitList", () => {
     expect(onSelectIssue).not.toHaveBeenCalled();
   });
 
-  it("folds and unfolds Workspace others via its divider, persists preference, skips folded rows on arrow keys, and auto-expands for deep-linked selections", async () => {
+  it("shares the personal filter with arrow navigation and temporarily reveals deep links", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingScope: "workspace" });
     const onSelect = vi.fn();
     const onSelectIssue = vi.fn();
     const myItem = makeItem({ id: "wk-mine", issue_id: "iss-mine", title: "My running task" });
@@ -1297,26 +1252,27 @@ describe("V1InboxSplitList", () => {
       ),
     );
 
-    const othersTrigger = screen.getByRole("button", { name: /Workspace others · 2/ });
-    expect(othersTrigger.getAttribute("aria-expanded")).toBe("true");
+    const all = screen.getByRole("button", { name: "All 3" });
+    const personal = screen.getByRole("button", { name: "Personal 1" });
+    expect(all.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("working-row-iss-mine")).toBeTruthy();
     expect(screen.getByTestId("working-row-iss-other-1")).toBeTruthy();
 
-    // Collapse Workspace others -> personal rows stay visible, others hide, preference persists.
-    fireEvent.click(othersTrigger);
+    // Switching the filter never collapses the shelf.
+    fireEvent.click(personal);
     await waitFor(() =>
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(true),
     );
-    expect(othersTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(all.getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByTestId("working-row-iss-mine")).toBeTruthy();
-    expect(screen.queryByTestId("working-row-iss-other-1")).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId("working-row-iss-other-1")).toBeNull());
 
-    // ArrowDown from the last personal row stays put and does not jump into folded Workspace others.
+    // ArrowDown from the last personal row stays put and skips filtered rows.
     const splitList = container.querySelector('[data-slot="v1-inbox-split-list"]') as HTMLElement;
     fireEvent.keyDown(splitList, { key: "ArrowDown" });
     expect(onSelectIssue).not.toHaveBeenCalled();
 
-    // Deep-linking to a Workspace others issue temporarily auto-expands the subgroup without flipping saved pref.
+    // A deep link temporarily shows All without changing the saved filter.
     rerender(
       wrap(
         <V1InboxSplitList
@@ -1331,11 +1287,11 @@ describe("V1InboxSplitList", () => {
         qc,
       ),
     );
-    expect(othersTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(all.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("working-row-iss-other-1")).toBeTruthy();
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(true);
 
-    // Leaving the workspace-other selection folds it back to the persisted collapsed state.
+    // Leaving the workspace-other selection restores the saved filter.
     rerender(
       wrap(
         <V1InboxSplitList
@@ -1350,21 +1306,25 @@ describe("V1InboxSplitList", () => {
         qc,
       ),
     );
-    expect(othersTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByTestId("working-row-iss-other-1")).toBeNull();
+    expect(all.getAttribute("aria-pressed")).toBe("false");
+    await waitFor(() => expect(screen.queryByTestId("working-row-iss-other-1")).toBeNull());
 
-    // Manually expanding again persists inboxWorkingOthersCollapsed: false and allows ArrowDown traversal.
-    fireEvent.click(othersTrigger);
+    // Choosing All restores keyboard access to every row.
+    fireEvent.click(all);
     await waitFor(() =>
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(false),
     );
-    expect(othersTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(all.getAttribute("aria-pressed")).toBe("true");
     fireEvent.keyDown(splitList, { key: "ArrowDown" });
     expect(onSelectIssue).toHaveBeenCalledWith("iss-other-1");
   });
 
-  it("keeps Workspace others collapsible even when the user has zero personal working entries", async () => {
-    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingOthersCollapsed: true });
+  it.each([true, false])("keeps Personal selected through zero results, independent of collapse (collapsed=%s)", async (collapsed) => {
+    prefState.remoteByUserWs.set("u-1:ws-1", {
+      inboxWorkingScope: "workspace",
+      inboxWorkingCollapsed: collapsed,
+      inboxWorkingOthersCollapsed: true,
+    });
     const workingEntries: V1InboxWorkingEntry[] = [
       {
         kind: "issue",
@@ -1380,36 +1340,69 @@ describe("V1InboxSplitList", () => {
     ];
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const onSelectIssue = vi.fn();
+    const view = (entries: V1InboxWorkingEntry[], selectedKey = "") =>
       wrap(
         <V1InboxSplitList
           wsId="ws-1"
           needsMeItems={[]}
-          workingEntries={workingEntries}
-          selectedKey=""
+          workingEntries={entries}
+          selectedKey={selectedKey}
           onSelect={vi.fn()}
-          onSelectIssue={vi.fn()}
+          onSelectIssue={onSelectIssue}
           onAction={vi.fn()}
         />,
         qc,
-      ),
-    );
+      );
+    const { container, rerender } = render(view(workingEntries));
     await waitFor(() =>
       expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
         "success",
       ),
     );
 
-    const othersTrigger = screen.getByRole("button", { name: /Workspace others · 1/ });
-    expect(othersTrigger.getAttribute("aria-expanded")).toBe("false");
+    const toggle = screen.getByRole("button", { name: "Working" });
+    const personal = screen.getByRole("button", { name: "Personal 0" });
+    expect(personal).toHaveAttribute("aria-pressed", "true");
+    expect(toggle).toHaveAttribute("aria-expanded", String(!collapsed));
+    if (collapsed) fireEvent.click(toggle);
+    expect(await screen.findByText("No personal issues running")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("working-row-iss-other-only")).toBeNull());
+    const mine: V1InboxWorkingEntry = {
+      kind: "issue",
+      key: "mine",
+      issueId: "mine",
+      agentId: "agent-1",
+      issueTitle: "Just started",
+      scope: "mine",
+      status: "running",
+      createdAt: "2026-12-22T02:01:00Z",
+    };
+    rerender(view([mine, ...workingEntries]));
+    expect(personal).toHaveAccessibleName("Personal 1");
+    expect(personal).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("working-row-mine")).toBeTruthy();
     expect(screen.queryByTestId("working-row-iss-other-only")).toBeNull();
+    rerender(view(workingEntries));
+    expect(personal).toHaveAccessibleName("Personal 0");
+    expect(personal).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "false"));
+    rerender(view([mine, ...workingEntries]));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
+    expect(onSelectIssue).not.toHaveBeenCalled();
 
-    fireEvent.click(othersTrigger);
-    await waitFor(() =>
-      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(false),
-    );
+    rerender(view(workingEntries, "iss-other-only"));
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "All 1" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("working-row-iss-other-only")).toBeTruthy();
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")).toMatchObject({
+      inboxWorkingCollapsed: true,
+      inboxWorkingOthersCollapsed: true,
+    });
   });
+
   it("suppresses unread dot and live actions while preserving Open in new tab on settled Working rows", async () => {
     const settledItem = makeItem({
       id: "wk-settled-q",

@@ -137,7 +137,7 @@ import {
 import { useV1InboxPlacement } from "./use-v1-inbox-placement";
 import {
   V1InboxSplitList,
-  useV1WorkspaceOthersDisclosure,
+  useV1WorkingShelf,
 } from "./v1-inbox-split-list";
 import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
@@ -1194,19 +1194,13 @@ export function InboxPage() {
       : null,
   );
 
-  const v1WorkspaceEntryKeys = useMemo(
-    () =>
-      v1WorkingEntries
-        .filter((entry) => entry.kind === "issue" && entry.scope === "workspace")
-        .map((entry) => entry.key),
-    [v1WorkingEntries],
-  );
-  const v1WorkspaceOthers = useV1WorkspaceOthersDisclosure({
-    persistedCollapsed: v1Prefs.inboxWorkingOthersCollapsed,
+  const workingShelf = useV1WorkingShelf({
+    workingEntries: v1WorkingEntries,
     selectedKey,
-    workspaceEntryKeys: v1WorkspaceEntryKeys,
+    workingOnlyFilter: effectiveFilters.agent === "running",
     isHydrating: v1WorkingLoading,
-    onCollapsedChange: v1SidebarActions.setInboxWorkingOthersCollapsed,
+    prefs: v1Prefs,
+    actions: v1SidebarActions,
   });
 
   // J / K step through the current tab's rows without archiving or touching
@@ -1219,17 +1213,12 @@ export function InboxPage() {
       return v1WaitingEntries.map((entry) => ({ key: entry.issue_id, issueId: entry.issue_id }));
     }
     if (v1LiveSplit) {
-      const visibleWorkingEntries = v1WorkspaceOthers.open
-        ? v1WorkingEntries
-        : v1WorkingEntries.filter(
-            (entry) => !(entry.kind === "issue" && entry.scope === "workspace"),
-          );
       return [
         ...[...v1LiveSplit.needsMe, ...v1LiveSplit.updates].map((item) => ({
           key: inboxRowKey(item),
           issueId: item.issue_id,
         })),
-        ...visibleWorkingEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
+        ...workingShelf.visibleEntries.map((entry) => ({ key: entry.key, issueId: entry.issueId })),
       ];
     }
     const source = isArchivedView ? (usesPageList ? visibleItems : archivedItems) : listedItems;
@@ -1240,8 +1229,7 @@ export function InboxPage() {
     isWaitingView,
     v1WaitingEntries,
     v1LiveSplit,
-    v1WorkingEntries,
-    v1WorkspaceOthers.open,
+    workingShelf.visibleEntries,
     isArchivedView,
     usesPageList,
     visibleItems,
@@ -1588,18 +1576,14 @@ export function InboxPage() {
           wsId={wsId}
           needsMeItems={v1LiveSplit.needsMe}
           updateItems={v1LiveSplit.updates}
-          workingEntries={v1WorkingEntries}
+          working={workingShelf}
+          scope={v1WorkingScope}
           selectedKey={selectedKey}
           keptRow={pageKeptRow}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}
-          workingOnlyFilter={effectiveFilters.agent === "running"}
-          isHydrating={v1WorkingLoading}
-          isGuest={isGuest}
           motionScopeKey={v1MotionScopeKey}
-          workspaceOthersOpen={v1WorkspaceOthers.open}
-          onWorkspaceOthersOpenChange={v1WorkspaceOthers.onOpenChange}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0
               ? t(($) => $.filters.empty)

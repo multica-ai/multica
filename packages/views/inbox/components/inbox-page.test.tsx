@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { configStore } from "@multica/core/config";
@@ -1927,7 +1927,7 @@ describe("InboxPage", () => {
     listData.tasks = [];
   });
 
-  it("shares effective Workspace others visibility between J/K shortcuts and the list when folded, auto-expanded by deep-link, or manually re-collapsed", () => {
+  it("keeps J/K aligned with the personal filter, deep links and manual collapse", () => {
     const setupData = () => {
       reset();
       layout.width = DESKTOP;
@@ -1991,15 +1991,14 @@ describe("InboxPage", () => {
           </AppShellProvider>
         </SidebarProvider>,
       );
-      const dividerA = second.container.querySelector(
-        '[data-slot="v1-inbox-working-workspace-divider"]',
-      ) as HTMLElement;
-      expect(dividerA.getAttribute("aria-expanded")).toBe("true");
+      // useT is mocked to return "Inbox" for both options. Personal has one result, All has three.
+      const personalA = within(second.container).getByRole("button", { name: "Inbox 1", pressed: false });
+      expect(personalA).toHaveAttribute("aria-pressed", "false");
       fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
       expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other-b");
-      // Manually collapsing while on Teammate B hides rows and makes J/K skip hidden others.
-      fireEvent.click(dividerA);
-      expect(dividerA.getAttribute("aria-expanded")).toBe("false");
+      // Selecting Personal while on Teammate B hides rows and makes J/K skip hidden others.
+      fireEvent.click(personalA);
+      expect(personalA).toHaveAttribute("aria-pressed", "true");
       fireEvent.keyDown(document, { key: "k", code: "KeyK" });
       expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-mine");
       replace.mockClear();
@@ -2008,7 +2007,7 @@ describe("InboxPage", () => {
       second.unmount();
 
       // 3. Deep-linked to Teammate B while persisted collapsed: auto-expands so K steps back to A,
-      //    then K steps to personal row and re-folds Workspace others so J skips hidden rows again.
+      //    then K steps to personal row and restores Personal so J skips hidden rows again.
       setupData();
       searchParams = new URLSearchParams("issue=issue-other-b");
       const third = render(
@@ -2018,19 +2017,40 @@ describe("InboxPage", () => {
           </AppShellProvider>
         </SidebarProvider>,
       );
-      const dividerB = third.container.querySelector(
-        '[data-slot="v1-inbox-working-workspace-divider"]',
-      ) as HTMLElement;
-      expect(dividerB.getAttribute("aria-expanded")).toBe("true");
+      const personalB = within(third.container).getByRole("button", { name: "Inbox 1", pressed: false });
+      expect(personalB).toHaveAttribute("aria-pressed", "false");
       fireEvent.keyDown(document, { key: "k", code: "KeyK" });
       expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-other-a");
       fireEvent.keyDown(document, { key: "k", code: "KeyK" });
       expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-mine");
-      expect(dividerB.getAttribute("aria-expanded")).toBe("false");
+      expect(personalB).toHaveAttribute("aria-pressed", "true");
       replace.mockClear();
       fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
       expect(replace).not.toHaveBeenCalled();
       third.unmount();
+
+      // A deep link into a collapsed, unsubscribed-only shelf temporarily
+      // reveals both entries. After manual collapse J must skip the second.
+      setupData();
+      listData.active = [];
+      listData.tasks = listData.tasks.slice(1);
+      listData.v1Prefs = { inboxWorkingScope: "workspace", inboxWorkingCollapsed: true };
+      searchParams = new URLSearchParams("issue=issue-other-a");
+      const single = render(
+        <SidebarProvider>
+          <AppShellProvider v1Enabled>
+            <InboxPage />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+      const toggle = single.container.querySelector('[data-slot="v1-inbox-working-toggle"]')!;
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      replace.mockClear();
+      fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
+      expect(replace).not.toHaveBeenCalled();
+      single.unmount();
     } finally {
       listData.v1Prefs = undefined;
       listData.tasks = [];
@@ -2792,10 +2812,10 @@ describe("InboxPage", () => {
         return view;
       };
 
-      it("stays open on its tab when it starts waiting", () => {
+      it("stays open on its tab when it starts waiting", async () => {
         const view = readTeammatesTask();
         view.rerender(page());
-        expect(screen.queryByTestId("working-row-iss-other")).not.toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByTestId("working-row-iss-other")).not.toBeInTheDocument());
         expect(screen.getByTestId("issue-detail")).toHaveTextContent("iss-other");
         expect(tab("inbox")).toHaveAttribute("aria-selected", "true");
         expect(tab("waiting")).not.toHaveTextContent("1");
@@ -2862,7 +2882,7 @@ describe("InboxPage", () => {
     });
   });
 
-  it("keeps reading a workspace teammate's Working task after it finishes and leaves Working, until the user navigates away", () => {
+  it("keeps reading a workspace teammate's Working task after it finishes and leaves Working, until the user navigates away", async () => {
     reset();
     layout.width = DESKTOP;
     listData.v1Prefs = {
@@ -2910,7 +2930,7 @@ describe("InboxPage", () => {
       );
 
       // Left Working list removes the finished entry, while the right detail stays open without clearing or redirecting.
-      expect(screen.queryByTestId("working-row-issue-other")).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId("working-row-issue-other")).not.toBeInTheDocument());
       expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-other");
       expect(replace).not.toHaveBeenCalled();
 

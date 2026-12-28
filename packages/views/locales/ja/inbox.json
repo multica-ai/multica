@@ -67,19 +67,14 @@
     "working_title": "実行中",
     "needs_me_caught_up": "対応待ちの項目はありません",
     "needs_me_caught_up_hint": "質問、メンション、失敗があるとここに表示されます",
-    "working_display_settings": "表示設定",
     "working_settings_title": "実行中ビュー",
     "notifications_title": "通知",
     "working_compact_label": "コンパクト表示",
-    "working_compact_hint": "1行表示でより多くのタスクを一覧",
     "working_workspace_label": "ワークスペース全体を表示",
-    "working_workspace_hint": "未購読のチーム実行中タスクも含める",
     "working_sidebar_label": "サイドバーに件数を表示",
-    "working_sidebar_hint": "サイドバーの受信トレイ横に実行中件数を表示",
-    "working_scope_all_badge": "すべて",
-    "working_workspace_others": "ワークスペースのその他",
-    "working_collapse_aria": "セクションを折りたたむ",
-    "working_expand_aria": "セクションを展開"
+    "working_all": "すべて",
+    "working_personal": "自分関連",
+    "working_personal_empty": "自分に関連する実行中のタスクはありません"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",
