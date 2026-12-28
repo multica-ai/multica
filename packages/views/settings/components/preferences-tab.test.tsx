@@ -545,4 +545,17 @@ describe("PreferencesTab — Desktop auto-open (web only)", () => {
       }),
     ).toBeNull();
   });
+
+  it("keeps segmented setting options single-line inside wrapping rows", () => {
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const group = screen.getByRole("group", { name: "When replying to a running agent" });
+    expect(group).toHaveClass("w-max");
+    const buttons = Array.from(group.querySelectorAll("button"));
+    expect(buttons).toHaveLength(2);
+    for (const btn of buttons) {
+      expect(btn).toHaveClass("whitespace-nowrap");
+    }
+    const row = group.closest('[data-settings-anchor="running-agent-reply"]');
+    expect(row).toHaveClass("flex-wrap");
+  });
 });

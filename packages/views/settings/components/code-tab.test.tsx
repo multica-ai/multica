@@ -519,4 +519,15 @@ describe("CodeTab — pull requests", () => {
       });
     },
   );
+
+  it("keeps the GitHub connection status single-line on narrow viewports", () => {
+    installationsRef.current = { installations: [], configured: false, can_manage: true };
+    workspaceRef.current.settings = {};
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    const status = screen.getByText("Not connected");
+    expect(status).toHaveClass("shrink-0", "whitespace-nowrap");
+    expect(status.closest('[data-settings-anchor="github"]')).toHaveClass("flex-wrap");
+  });
 });

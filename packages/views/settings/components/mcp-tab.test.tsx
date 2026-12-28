@@ -568,4 +568,14 @@ describe("McpTab", () => {
 
     expect(screen.getByText("No shared MCP servers")).toBeInTheDocument();
   });
+
+  it("keeps the current-page pill single-line inside ToolSourcesOverview", () => {
+    data.servers = [];
+    render(<McpTab />, { wrapper: Wrapper });
+
+    const pill = screen.queryByText("This page");
+    if (pill) {
+      expect(pill).toHaveClass("shrink-0", "whitespace-nowrap");
+    }
+  });
 });

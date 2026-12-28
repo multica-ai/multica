@@ -162,12 +162,13 @@ function ActivationRow() {
       anchor="voice-activation"
       label={label}
       description={t(($) => $.voice_input.activation.hints[activation])}
+      size="segmented"
     >
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className="w-max">
         <SegmentedToggle<VoiceActivation>
           value={activation}
           onChange={(next) => update({ activation: next })}
-          buttonClassName="px-3 py-1 text-label"
+          buttonClassName="px-3 py-1 text-label whitespace-nowrap"
           options={[
             ["auto", t(($) => $.voice_input.activation.auto)],
             ["toggle", t(($) => $.voice_input.activation.toggle)],

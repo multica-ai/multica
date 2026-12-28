@@ -44,6 +44,10 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryKey: ["squads", wsId],
     queryFn: async () => [],
   }),
+  memberListOptions: (wsId: string) => ({
+    queryKey: ["members", wsId],
+    queryFn: async () => [],
+  }),
 }));
 
 vi.mock("@multica/core/projects/queries", () => ({
@@ -66,6 +70,8 @@ vi.mock("@multica/core/autopilots/mutations", () => ({
   useCreateAutopilotTrigger: () => ({ mutateAsync: mockCreateTrigger }),
   useUpdateAutopilot: () => ({ mutateAsync: mockUpdateAutopilot }),
   useUpdateAutopilotTrigger: () => ({ mutateAsync: mockUpdateTrigger }),
+  useGrantAutopilotAccess: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRevokeAutopilotAccess: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -711,5 +717,35 @@ describe("AutopilotDialog required-field feedback", () => {
     renderCreateDialog();
     expect(screen.getByTestId("project-quiet-hours")).toBeInTheDocument();
     mockV1Enabled.current = false;
+  });
+
+  it("keeps header title, Manage access trigger, and dialog actions single-line and non-shrinking", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <AutopilotDialog
+          mode="edit"
+          open
+          onOpenChange={vi.fn()}
+          autopilotId="ap-1"
+          initial={{
+            title: "Daily digest",
+            description: "Check status",
+            project_id: null,
+            assignee_type: "agent",
+            assignee_id: "agent-1",
+            execution_mode: "create_issue",
+          }}
+          triggers={[]}
+          collaborators={[]}
+          canManageAccess
+        />
+      </QueryClientProvider>,
+    );
+
+    const manageAccess = screen.getByRole("button", { name: /Manage access/i });
+    expect(manageAccess).toHaveClass("shrink-0", "whitespace-nowrap");
+    expect(manageAccess.parentElement).toHaveClass("shrink-0");
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 });

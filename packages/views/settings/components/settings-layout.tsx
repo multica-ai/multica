@@ -399,6 +399,8 @@ const SETTINGS_CONTROL_WIDTHS = {
   select: "sm:w-44",
   /** Short fixed-format codes (issue prefix). */
   code: "sm:w-36",
+  /** Multi-option segmented toggles or status+action groups that wrap as one unit when narrow. */
+  segmented: "",
   /** Unconstrained — non-input content like avatar uploads. */
   none: "sm:max-w-none",
 } as const;
@@ -424,23 +426,29 @@ export function SettingsRow({
   /** Target for search results and deep links (`?section=<anchor>`). */
   anchor?: string;
 }) {
+  const isSegmented = size === "segmented";
   return (
     <div
       {...(anchor ? { [SETTINGS_ANCHOR_ATTR]: anchor } : {})}
       className={cn(
-        "flex min-h-14 scroll-mt-6 gap-4 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected sm:justify-between sm:gap-6",
-        size ? "flex-col sm:flex-row" : "flex-row justify-between",
+        "flex min-h-14 scroll-mt-6 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected",
+        isSegmented
+          ? "flex-wrap justify-between gap-x-6 gap-y-2.5"
+          : cn(
+              "gap-4 sm:justify-between sm:gap-6",
+              size ? "flex-col sm:flex-row" : "flex-row justify-between",
+            ),
         align === "center"
-          ? size
+          ? size && !isSegmented
             ? "sm:items-center"
             : "items-center"
-          : size
+          : size && !isSegmented
             ? "sm:items-start"
             : "items-start",
         className,
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className={cn("min-w-0 flex-1", isSegmented && "basis-48")}>
         <div className="text-label font-medium leading-5 text-foreground">{label}</div>
         {description ? (
           <div className="mt-0.5 text-caption leading-4 text-muted-foreground">
@@ -450,9 +458,13 @@ export function SettingsRow({
       </div>
       <div
         className={cn(
-          "shrink-0 sm:w-auto sm:max-w-[56%]",
-          size ? "w-full" : "w-auto max-w-[56%]",
-          size ? SETTINGS_CONTROL_WIDTHS[size] : undefined,
+          isSegmented
+            ? "max-w-full shrink-0 overflow-x-auto"
+            : cn(
+                "shrink-0 sm:w-auto sm:max-w-[56%]",
+                size ? "w-full" : "w-auto max-w-[56%]",
+                size ? SETTINGS_CONTROL_WIDTHS[size] : undefined,
+              ),
         )}
       >
         {children}

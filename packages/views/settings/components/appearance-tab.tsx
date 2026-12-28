@@ -216,16 +216,16 @@ function ColorSection() {
   return (
     <SettingsSection title={t(($) => $.appearance.color.title)} anchor="color">
       <SettingsCard>
-        <SettingsRow label={modeLabel} anchor="mode">
-          <div role="group" aria-label={modeLabel}>
+        <SettingsRow label={modeLabel} anchor="mode" size="segmented">
+          <div role="group" aria-label={modeLabel} className="w-max">
             <SegmentedToggle<ModeChoice>
               value={modeValue}
               onChange={setMode}
-              buttonClassName="flex items-center gap-1.5 px-2.5 py-1 text-label"
+              buttonClassName="flex items-center gap-1.5 px-2.5 py-1 text-label whitespace-nowrap"
               options={[
-                ["light", <><Sun aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.light)}</>],
-                ["dark", <><Moon aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.dark)}</>],
-                ["system", <><Monitor aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.system)}</>],
+                ["light", <><Sun aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.light)}</>],
+                ["dark", <><Moon aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.dark)}</>],
+                ["system", <><Monitor aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.system)}</>],
               ]}
             />
           </div>
@@ -653,7 +653,7 @@ function ThemeOptionRow({
     case "select": {
       const swatches = option.choices.every((choice) => choice.swatch);
       return (
-        <SettingsRow label={label} description={description}>
+        <SettingsRow label={label} description={description} size={swatches ? undefined : "segmented"}>
           {swatches ? (
             <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
               {option.choices.map((choice) => (
@@ -667,11 +667,11 @@ function ThemeOptionRow({
               ))}
             </div>
           ) : (
-            <div role="group" aria-label={label}>
+            <div role="group" aria-label={label} className="w-max">
               <SegmentedToggle
                 value={String(value)}
                 onChange={onChange}
-                buttonClassName="px-3 py-1 text-label"
+                buttonClassName="px-3 py-1 text-label whitespace-nowrap"
                 options={option.choices.map((choice) => [choice.value, localizedText(choice.label, locale)] as const)}
               />
             </div>
@@ -861,6 +861,7 @@ function InterfaceTextSection() {
           label={sizeLabel}
           description={t(($) => $.appearance.font_size.description)}
           anchor="font-size"
+          size="text"
         >
           <FontSizeSlider
             label={sizeLabel}
@@ -891,7 +892,7 @@ function FontSizeSlider({
 }) {
   const { t } = useT("settings");
   return (
-    <div className="flex w-56 items-center gap-3">
+    <div className="flex w-full items-center gap-3 sm:w-56">
       <span aria-hidden="true" className="text-caption text-muted-foreground">
         A
       </span>
@@ -1002,6 +1003,7 @@ function ContentTextSection() {
           label={sizeLabel}
           description={t(($) => $.appearance.content_size.description)}
           anchor="content-size"
+          size="text"
         >
           <FontSizeSlider
             label={sizeLabel}
@@ -1018,12 +1020,12 @@ function ContentTextSection() {
             aria-label={followSizeLabel}
           />
         </SettingsRow>
-        <SettingsRow label={leadingLabel} anchor="content-leading">
-          <div role="group" aria-label={leadingLabel}>
+        <SettingsRow label={leadingLabel} anchor="content-leading" size="segmented">
+          <div role="group" aria-label={leadingLabel} className="w-max">
             <SegmentedToggle
               value={contentLeading}
               onChange={(next) => set({ contentLeading: next })}
-              buttonClassName="px-3 py-1 text-label"
+              buttonClassName="px-3 py-1 text-label whitespace-nowrap"
               options={CONTENT_LEADINGS.map((id) => [id, t(($) => $.appearance.content_leading[id])] as const)}
             />
           </div>
@@ -1205,12 +1207,13 @@ function LayoutSection() {
           label={widthLabel}
           description={t(($) => $.appearance.content_width.description)}
           anchor="content-width"
+          size="segmented"
         >
-          <div role="group" aria-label={widthLabel}>
+          <div role="group" aria-label={widthLabel} className="w-max">
             <SegmentedToggle
               value={contentWidth}
               onChange={(next) => set({ contentWidth: next })}
-              buttonClassName="px-3 py-1 text-label"
+              buttonClassName="px-3 py-1 text-label whitespace-nowrap"
               options={CONTENT_WIDTHS.map((id) => [id, t(($) => $.appearance.content_width[id])] as const)}
             />
           </div>
@@ -1219,12 +1222,13 @@ function LayoutSection() {
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}
           anchor="density"
+          size="segmented"
         >
-          <div role="group" aria-label={densityLabel}>
+          <div role="group" aria-label={densityLabel} className="w-max">
             <SegmentedToggle
               value={density}
               onChange={(next) => set({ density: next })}
-              buttonClassName="px-3 py-1 text-label"
+              buttonClassName="px-3 py-1 text-label whitespace-nowrap"
               options={DENSITIES.map((id) => [id, t(($) => $.appearance.density[id])] as const)}
             />
           </div>

@@ -246,12 +246,13 @@ function RunningAgentReplyRow() {
       anchor="running-agent-reply"
       label={label}
       description={t(($) => $.preferences.running_agent_reply.hint)}
+      size="segmented"
     >
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className="w-max">
         <SegmentedToggle<RunningAgentReply>
           value={value}
           onChange={setValue}
-          buttonClassName="px-2.5 py-1 text-caption"
+          buttonClassName="px-2.5 py-1 text-caption whitespace-nowrap"
           options={[
             ["steer", t(($) => $.preferences.running_agent_reply.steer)],
             ["after_run", t(($) => $.preferences.running_agent_reply.after_run)],
@@ -268,12 +269,12 @@ function CommentImageLayoutRow() {
   const setValue = useCommentComposerStore((s) => s.setImageLayout);
   const label = t(($) => $.preferences.comment_images.title);
   return (
-    <SettingsRow anchor="comment-images" label={label}>
-      <div role="group" aria-label={label}>
+    <SettingsRow anchor="comment-images" label={label} size="segmented">
+      <div role="group" aria-label={label} className="w-max">
         <SegmentedToggle<CommentImageLayout>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-caption"
+          buttonClassName="px-3 py-1 text-caption whitespace-nowrap"
           options={[
             ["thumbnails", t(($) => $.preferences.comment_images.thumbnails)],
             ["full", t(($) => $.preferences.comment_images.full)],
@@ -357,12 +358,13 @@ function IssueOpeningRow() {
       anchor="issue-opening"
       label={label}
       description={t(($) => $.issue.opening.hint)}
+      size="segmented"
     >
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className="w-max">
         <SegmentedToggle<IssueOpenMode>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-caption"
+          buttonClassName="px-3 py-1 text-caption whitespace-nowrap"
           options={[
             ["peek", t(($) => $.issue.opening.peek)],
             ["page", t(($) => $.issue.opening.page)],
@@ -379,12 +381,17 @@ function NewTabRow() {
   const setTarget = useIssueOpeningStore((s) => s.setNewTabTarget);
   const label = t(($) => $.issue.new_tab.label);
   return (
-    <SettingsRow anchor="new-tab" label={label} description={t(($) => $.issue.new_tab.hint)}>
-      <div role="group" aria-label={label}>
+    <SettingsRow
+      anchor="new-tab"
+      label={label}
+      description={t(($) => $.issue.new_tab.hint)}
+      size="segmented"
+    >
+      <div role="group" aria-label={label} className="w-max">
         <SegmentedToggle<NewTabTarget>
           value={target}
           onChange={setTarget}
-          buttonClassName="px-3 py-1 text-caption"
+          buttonClassName="px-3 py-1 text-caption whitespace-nowrap"
           options={[
             ["create", t(($) => $.issue.new_tab.create)],
             ["issues", t(($) => $.issue.new_tab.issues)],
