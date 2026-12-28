@@ -151,6 +151,7 @@ export interface InboxItem {
    * news since then, not since `created_at`. Absent on servers that do not record it.
    */
   result_at?: string | null;
+  /**
    * Whether a failed/cancelled quick-create carrying a source context can
    * still be retried in place. `false` once retried, attached, or cleaned up;
    * omitted on older servers or unrelated rows.
