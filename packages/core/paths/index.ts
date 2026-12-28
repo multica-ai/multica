@@ -48,3 +48,4 @@ export {
 } from "./hooks";
 
 export { isKnownWorkspacePath, workspaceSlugForPath } from "./workspace-slugs";
+export { PLUGIN_PAGE_ROUTE_SEGMENT, pluginPagePath } from "./plugin-page";

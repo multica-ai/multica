@@ -117,6 +117,7 @@ import { useRowMenu } from "../common/point-menu";
 import { SidebarProjectMenu } from "./sidebar-project-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
 import { DocTree } from "../docs/components/doc-tree";
+import { PluginPageSidebarSection } from "../plugins/plugin-page-sidebar-section";
 import {
   buildV1WaitingEntries,
   countV1InboxUnread,
@@ -1897,6 +1898,8 @@ function V1WorkspaceSidebarContent({
             />
           ) : null}
         </ul>
+
+        <PluginPageSidebarSection />
 
         {!layoutLoading && readySections(orderedSections, hiddenSectionSet, {
           pinned: pins.isLoading,

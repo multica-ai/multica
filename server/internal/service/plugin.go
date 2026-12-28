@@ -405,6 +405,9 @@ func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID p
 		if scheduleErr := s.reconcilePluginHookSchedules(ctx, queries, installation, manifest); scheduleErr != nil {
 			return db.PluginInstallation{}, scheduleErr
 		}
+		if extErr := s.ReconcilePluginCapabilities(ctx, tx, installation, manifest); extErr != nil {
+			return db.PluginInstallation{}, extErr
+		}
 		if commitErr := tx.Commit(ctx); commitErr != nil {
 			return db.PluginInstallation{}, &PluginError{Kind: PluginErrorUnavailable, Message: "commit install", Err: commitErr}
 		}
@@ -462,6 +465,9 @@ func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID p
 		return db.PluginInstallation{}, err
 	}
 	if err := s.reconcilePluginHookSchedules(ctx, queries, updated, manifest); err != nil {
+		return db.PluginInstallation{}, err
+	}
+	if err := s.ReconcilePluginCapabilities(ctx, tx, updated, manifest); err != nil {
 		return db.PluginInstallation{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -717,6 +723,9 @@ func (s *PluginService) SetEnabled(ctx context.Context, installation db.PluginIn
 	if err := s.setPluginHookSchedulesEnabled(ctx, queries, installation.ID, enabled); err != nil {
 		return db.PluginInstallation{}, err
 	}
+	if err := s.SetPluginAgentsEnabled(ctx, tx, installation, enabled); err != nil {
+		return db.PluginInstallation{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.PluginInstallation{}, &PluginError{Kind: PluginErrorUnavailable, Message: "commit plugin state update", Err: err}
 	}
@@ -735,6 +744,9 @@ func (s *PluginService) Uninstall(ctx context.Context, installation db.PluginIns
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	queries := s.Queries.WithTx(tx)
+	if err := s.CleanupPluginCapabilities(ctx, tx, installation); err != nil {
+		return err
+	}
 	if err := queries.DeletePluginHookSchedulesByInstallation(ctx, installation.ID); err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "delete plugin hook schedules", Err: err}
 	}

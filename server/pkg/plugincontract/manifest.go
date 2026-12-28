@@ -128,6 +128,8 @@ var fixedScopes = map[string]bool{
 	ScopeMembersRead:      true,
 	ScopeStorageUser:      true,
 	ScopeStorageWorkspace: true,
+	ScopeDataRead:         true,
+	ScopeDataWrite:        true,
 }
 
 func hasScope(scopes []string, want string) bool {
@@ -193,9 +195,11 @@ type Author struct {
 }
 
 type Contributes struct {
-	Surfaces  []Surface  `json:"surfaces,omitempty"`
-	Hooks     []Hook     `json:"hooks,omitempty"`
-	Resources []Resource `json:"resources,omitempty"`
+	Surfaces  []Surface            `json:"surfaces,omitempty"`
+	Hooks     []Hook               `json:"hooks,omitempty"`
+	Resources []Resource           `json:"resources,omitempty"`
+	Agents    []AgentContribution  `json:"agents,omitempty"`
+	Entities  []EntityContribution `json:"entities,omitempty"`
 }
 
 // Surface is a host-mounted iframe. The host owns where it appears; the plugin
@@ -565,7 +569,7 @@ func (m Manifest) validateContributions() error {
 		}
 		surfaceKeys[surface.Key] = true
 		switch surface.Type {
-		case SurfaceIssuePanel, SurfaceSidebarPanel, SurfaceModal:
+		case SurfaceIssuePanel, SurfaceSidebarPanel, SurfaceModal, SurfacePage:
 		default:
 			return fmt.Errorf("%s.type is unsupported: %q", field, surface.Type)
 		}
@@ -704,7 +708,7 @@ func (m Manifest) validateContributions() error {
 			return fmt.Errorf("%s.entry must be %q", field, want)
 		}
 	}
-	return nil
+	return ValidateExtensions(m)
 }
 
 func validateHookSchedule(field string, schedule HookSchedule) error {

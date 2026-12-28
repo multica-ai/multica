@@ -20,8 +20,17 @@ import {
   type BridgeRequest,
   type ThemeTokens,
 } from "./protocol";
+import { createPluginExtensions } from "./extensions";
 
 export type { ThemeTokens } from "./protocol";
+export type {
+  PluginAgent,
+  PluginDataList,
+  PluginDataListOptions,
+  PluginDataRecord,
+  PluginMember,
+  PluginTask,
+} from "./extensions";
 
 export interface PluginContext {
   workspace: { id: string; name: string; slug: string };
@@ -273,6 +282,10 @@ export const multica = {
       return bridge.onThemeChange(listener);
     },
   },
+
+  ...createPluginExtensions({
+    request: (method, path, body) => bridge.request(method, path, body),
+  }),
 };
 
 async function requireIssueId(): Promise<string> {

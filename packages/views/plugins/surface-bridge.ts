@@ -24,15 +24,20 @@ type BridgeRequest =
 /** Paths a surface may name. Anything else is refused before it reaches fetch. */
 const ALLOWED_PATHS: RegExp[] = [
   /^\/context$/,
-  /^\/issues\/[^/]+$/,
-  /^\/issues\/[^/]+\/comments$/,
+  /^\/issues\/[^/?#]+$/,
+  /^\/issues\/[^/?#]+\/comments$/,
   /^\/storage\/(workspace|user)$/,
-  /^\/storage\/(workspace|user)\/[^/]+$/,
+  /^\/storage\/(workspace|user)\/[^/?#]+$/,
   // A surface invoking its OWN plugin's hook: the `ui` trigger. The server
   // still checks the manifest declared it, and the installation is the one
   // this bridge was created for — a surface cannot reach another plugin's
   // hook by naming it here.
-  /^\/hooks\/[^/]+$/,
+  /^\/hooks\/[^/?#]+$/,
+  /^\/data\/[^/?#]+(?:\?[^#]*)?$/,
+  /^\/data\/[^/?#]+\/[^/?#]+$/,
+  /^\/tasks(?:\?[^#]*)?$/,
+  /^\/agents$/,
+  /^\/members$/,
 ];
 
 const MAX_RESIZE_PX = 4000;
@@ -41,11 +46,16 @@ const MAX_RESIZE_PX = 4000;
  * The path reaches fetch as part of a URL, and the URL parser normalizes it
  * first: `\` becomes `/`, `.` / `..` / `%2e` segments are resolved, `?` and `#`
  * end the path. The allowlist only holds for the path that is actually sent,
- * so a path the parser would change is refused rather than matched.
+ * so a path the parser would change is refused rather than matched. Canonical
+ * query strings are kept (the list routes take `limit`, `cursor` and filters),
+ * but fragments are refused.
  */
 function isCanonicalPath(path: string): boolean {
   try {
-    return new URL(path, "https://plugin-bridge.invalid").pathname === path;
+    const url = new URL(path, "https://plugin-bridge.invalid");
+    return `${url.pathname}${url.search}` === path
+      && !path.includes("#")
+      && !/%2f|%5c/i.test(url.pathname);
   } catch {
     return false;
   }

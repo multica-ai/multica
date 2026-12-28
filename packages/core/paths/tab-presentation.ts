@@ -228,6 +228,15 @@ export function resolveTabPresentation(
           ? { kind: "text", text: subject.filename }
           : { kind: "tab", tabKey: "attachment" },
       };
+    case "pluginPage": {
+      let title = subject.surfaceKey;
+      try {
+        title = decodeURIComponent(subject.surfaceKey);
+      } catch {
+        // Keep the raw segment on a malformed percent-encoding.
+      }
+      return { visual: { kind: "icon", icon: "Plug" }, title: { kind: "text", text: title } };
+    }
     case "inbox": {
       // The container icon never changes; only the title tracks the selection.
       const sel = subject.selectedKey ? data.inboxSelection : undefined;
