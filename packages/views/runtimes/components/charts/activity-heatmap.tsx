@@ -11,10 +11,6 @@ import { useLocale, useT } from "../../../i18n";
 const HEATMAP_WEEKS = 26;
 const CELL_SIZE = 16;
 const CELL_GAP = 3;
-// A month label starts at its column's left edge and can be wider than the
-// column (French "sept.", Russian "февр."), so the last one needs room past
-// the grid or the SVG viewport cuts it off.
-const RIGHT_GUTTER = 8;
 // Monday-first row order, matching ISO 8601 and the rest of the Weekly
 // aggregation (see #MUL-2382). Labelling alternating rows keeps the density
 // readable without tying the chart structure to one language.
@@ -208,8 +204,7 @@ export function ActivityHeatmap({
   }, [usage, pricings, tz, locale]);
 
   const labelWidth = 28;
-  const svgWidth =
-    labelWidth + HEATMAP_WEEKS * (CELL_SIZE + CELL_GAP) + RIGHT_GUTTER;
+  const svgWidth = labelWidth + HEATMAP_WEEKS * (CELL_SIZE + CELL_GAP);
   const svgHeight = 14 + 7 * (CELL_SIZE + CELL_GAP);
 
   // Vertical stack: heatmap centered up top, insights as a 4-cell stat
@@ -229,17 +224,28 @@ export function ActivityHeatmap({
             height={svgHeight}
             className="block shrink-0"
           >
-            {monthLabels.map((m) => (
-              <text
-                key={`${m.label}-${m.week}`}
-                x={labelWidth + m.week * (CELL_SIZE + CELL_GAP)}
-                y={10}
-                className="fill-muted-foreground"
-                fontSize={9}
-              >
-                {m.label}
-              </text>
-            ))}
+            {monthLabels.map((m) => {
+              // A label can be wider than its column (French "sept.", Russian
+              // "февр."). In the last column it would run past the SVG edge,
+              // so it ends at the last cell instead of starting there.
+              const isLastWeek = m.week === HEATMAP_WEEKS - 1;
+              return (
+                <text
+                  key={`${m.label}-${m.week}`}
+                  x={
+                    isLastWeek
+                      ? svgWidth - CELL_GAP
+                      : labelWidth + m.week * (CELL_SIZE + CELL_GAP)
+                  }
+                  y={10}
+                  textAnchor={isLastWeek ? "end" : undefined}
+                  className="fill-muted-foreground"
+                  fontSize={9}
+                >
+                  {m.label}
+                </text>
+              );
+            })}
             {weekdayLabels.map((label, i) =>
               LABELED_WEEKDAY_INDICES.has(i) ? (
                 <text
