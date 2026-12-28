@@ -149,10 +149,10 @@ func TestTurnedOffChildDoneRuleLeavesARequeuedRun(t *testing.T) {
 			wakeRequeue(t, f, s, waiting)
 			off := false
 			if scope == "issue" {
-				if _, err := s.UpdateChildDoneRule(ctx, issue, SystemWakeupInput{Enabled: &off}); err != nil {
+				if _, err := s.UpdateChildDoneRule(ctx, issue, parseTestUUID(t, f.UserID), SystemWakeupInput{Enabled: &off}); err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err := s.SetChildDoneDefault(ctx, parseTestUUID(t, f.WorkspaceID), &off, nil); err != nil {
+			} else if _, err := s.SetChildDoneDefault(ctx, parseTestUUID(t, f.WorkspaceID), SystemWakeupInput{Enabled: &off}); err != nil {
 				t.Fatal(err)
 			}
 			if notes := wakeClaim(t, f, s, waiting); notes != "" {

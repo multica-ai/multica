@@ -896,9 +896,15 @@ func TestCreateRepositoriesInstallationToken_RequestsGrantedPermissions(t *testi
 			want:       []map[string]string{with(map[string]string{"actions": "read", "checks": "read", "statuses": "read"})},
 		},
 		{
-			name:       "actions write passed on",
+			name:       "actions and workflows write passed on",
 			installGet: http.StatusOK,
 			granted:    with(map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"}),
+			want:       []map[string]string{with(map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"})},
+		},
+		{
+			name:       "workflows omitted when not granted",
+			installGet: http.StatusOK,
+			granted:    with(map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"}),
 			want:       []map[string]string{with(map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"})},
 		},
 		{

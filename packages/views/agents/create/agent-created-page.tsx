@@ -35,8 +35,8 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
   const squadId = navigation.searchParams.get("squad");
 
   const { data: agent, isLoading } = useQuery(agentDetailOptions(wsId, agentId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
-  const { data: squads = [] } = useQuery(squadListOptions(wsId));
+  const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(runtimeListOptions(wsId));
+  const { data: squads = [], isLoading: squadsLoading } = useQuery(squadListOptions(wsId));
   const runtime = runtimes.find((item) => item.id === agent?.runtime_id) ?? null;
   const squad = squadId ? squads.find((item) => item.id === squadId) ?? null : null;
   const name = agent?.name ?? "";
@@ -71,7 +71,7 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
             {isLoading || !agent ? (
               <Skeleton className="size-14 rounded-full" />
             ) : (
-              <span className="relative">
+              <span className="relative flex">
                 <ActorAvatar
                   actorType="agent"
                   actorId={agent.id}
@@ -90,14 +90,18 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
                 ? t(($) => $.creation_studio.done.loading)
                 : t(($) => $.creation_studio.done.title, { name })}
             </h2>
-            {runtime ? (
+            {isLoading || runtimesLoading ? (
+              <Skeleton className="mt-1.5 h-5 w-36" />
+            ) : runtime ? (
               <p className="mt-1.5 text-body text-muted-foreground">
                 {t(($) => $.creation_studio.done.runs_on, {
                   runtime: runtimeDisplayLabel(runtime),
                 })}
               </p>
             ) : null}
-            {squad ? (
+            {squadId && squadsLoading ? (
+              <Skeleton className="mt-3 h-6 w-28 rounded-full" />
+            ) : squad ? (
               <p className="mt-3 rounded-full bg-success/10 px-2.5 py-1 text-caption text-success">
                 {t(($) => $.creation_studio.done.joined_squad, { squad: squad.name })}
               </p>

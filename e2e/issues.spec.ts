@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import pg from "pg";
-import { loginAsDefault, createTestApi, preferManualCreateMode, reloadAppPage } from "./helpers";
+import { loginAsDefault, createTestApi, reloadAppPage } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 const DATABASE_URL =
@@ -134,26 +134,119 @@ test.describe("Issues", () => {
   });
 
   test("can create a new issue", async ({ page }) => {
-    await preferManualCreateMode(page);
-
     const newIssueButton = page.getByRole("button", { name: "New Issue" }).first();
     await expect(newIssueButton).toBeVisible();
     await newIssueButton.click();
 
     const title = "E2E Created " + Date.now();
-    const titleInput = page.getByRole("textbox", { name: "Issue title" });
+    const titleInput = page.getByRole("textbox", { name: /^Title\b|Issue title/i });
     await expect(titleInput).toBeVisible();
     await titleInput.fill(title);
-    await page.getByRole("button", { name: "Create Issue" }).click();
+    await page.getByRole("button", { name: "Create issue" }).click();
 
-    await expect(page.getByText("Issue created")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("Issue created", { exact: true })).toBeVisible({ timeout: 10000 });
     await expect(
-      page.getByRole("region", { name: /Notifications/ }).getByText(title),
+      page.getByRole("region", { name: /Notifications/ }).getByRole("listitem").filter({ hasText: title }),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "View issue" }).click();
     await page.waitForURL(/\/issues\/[\w-]+/);
     await expect(page.locator("text=Properties")).toBeVisible();
+  });
+
+  test("narrow issue creation keeps writing space and the footer above the keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press("c");
+    const dialog = page.getByRole("dialog");
+    const editor = dialog.locator('[contenteditable="true"]').nth(1);
+    const create = dialog.getByRole("button", { name: "Create issue" });
+    await expect(editor).toBeFocused();
+    await expect.poll(() => editor.evaluate((el) => el.clientHeight)).toBeGreaterThan(400);
+
+    // Emulate the visual viewport shrinking without resizing the layout viewport.
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, "height", { value: 432, configurable: true });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(() => create.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(432);
+    await expect(editor).toBeInViewport();
+    await expect(create).toBeInViewport();
+  });
+
+  test("narrow assignee row reveals a fourth pick without squeezing the quick picks", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const names = ["Lambda", "Emacs", "Deploy-Boy", "Reviewer"];
+    await page.route((url) => url.pathname === "/api/agents", (route) =>
+      route.fulfill({
+        json: names.map((name, index) => ({
+          id: `agent-${index}`,
+          name,
+          runtime_id: "runtime",
+          visibility: "workspace",
+          status: "idle",
+          permission_mode: "public_to",
+          invocation_targets: [{ target_type: "workspace" }],
+        })),
+      }),
+    );
+    await reloadAppPage(page);
+    await page.keyboard.press("c");
+    const dialog = page.getByRole("dialog");
+    const group = dialog.getByRole("group", { name: "Frequently assigned" });
+    const picker = dialog.getByRole("button", { name: "All members, agents, and squads" });
+    await expect(group.getByText("Deploy-Boy")).toBeVisible();
+    await picker.click();
+    await page.locator("button[data-picker-item]").getByText("Reviewer").click();
+
+    const selected = group.getByRole("button", { pressed: true });
+    await expect(selected).toContainText("Reviewer");
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    for (const name of names) {
+      const label = group.getByText(name, { exact: true });
+      expect(await label.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBe(0);
+    }
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    const arrow = await picker.boundingBox();
+    const row = await group.boundingBox();
+    expect(arrow!.y).toBeCloseTo(row!.y, 0);
+
+    await page.keyboard.press("Alt+1");
+    await expect(selected).toContainText("Lambda");
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    // Switching between two visible chips should leave the third chip in place.
+    const neighbor = group.getByText("Deploy-Boy");
+    const before = await neighbor.boundingBox();
+    await group.getByText("Emacs").click();
+    await expect(selected).toContainText("Emacs");
+    expect(await neighbor.boundingBox()).toEqual(before);
+    expect(await picker.boundingBox()).toEqual(arrow);
+  });
+
+  test("can create a new issue from description alone with auto-title", async ({ page }) => {
+    const newIssueButton = page.getByRole("button", { name: "New Issue" }).first();
+    await expect(newIssueButton).toBeVisible();
+    await newIssueButton.click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    // Description editor is focused by default when auto-title is supported.
+    const unique = Date.now();
+    const firstSentence = `Auto-title E2E ${unique} checks blank-title submission`;
+    const body = `${firstSentence}. Second sentence must stay verbatim in the saved description.`;
+    const descEditor = dialog.locator('[contenteditable="true"]').nth(1);
+    await descEditor.click();
+    await page.keyboard.type(body);
+
+    await dialog.getByRole("button", { name: "Create issue" }).click();
+
+    await expect(page.getByText("Issue created", { exact: true })).toBeVisible({ timeout: 10000 });
+    await page.getByRole("button", { name: "View issue" }).click();
+    await page.waitForURL(/\/issues\/[\w-]+/);
+    await expect(page.getByText(firstSentence).first()).toBeVisible({ timeout: 10000 });
+    await expect(
+      page.getByText("Second sentence must stay verbatim in the saved description."),
+    ).toBeVisible({ timeout: 10000 });
   });
 
   test("can navigate to issue detail page", async ({ page }) => {
@@ -184,11 +277,9 @@ test.describe("Issues", () => {
   });
 
   test("can dismiss issue creation", async ({ page }) => {
-    await preferManualCreateMode(page);
-
     await page.getByRole("button", { name: "New Issue" }).first().click();
 
-    const titleInput = page.getByRole("textbox", { name: "Issue title" });
+    const titleInput = page.getByRole("textbox", { name: /^Title\b|Issue title/i });
     await expect(titleInput).toBeVisible();
 
     await page.keyboard.press("Escape");

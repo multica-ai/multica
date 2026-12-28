@@ -60,6 +60,32 @@ func TestNormalizeServerBaseURL(t *testing.T) {
 	}
 }
 
+func TestNormalizeServerBaseURLSendsCloudWebsiteToAPI(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"https://multica.ai":     "https://api.multica.ai",
+		"https://multica.ai/":    "https://api.multica.ai",
+		"https://Multica.AI":     "https://api.multica.ai",
+		"http://multica.ai":      "https://api.multica.ai",
+		"wss://multica.ai/ws":    "https://api.multica.ai",
+		"https://www.multica.ai": "https://api.multica.ai",
+		"https://app.multica.ai": "https://api.multica.ai",
+		"https://api.multica.ai": "https://api.multica.ai",
+		// Every other deployment keeps the address it was given.
+		"https://staging.multica.ai":     "https://staging.multica.ai",
+		"https://api-preview.multica.ai": "https://api-preview.multica.ai",
+		"https://multica.example.com":    "https://multica.example.com",
+		"https://multica.ai.example.com": "https://multica.ai.example.com",
+		"https://example.com/multica.ai": "https://example.com/multica.ai",
+	} {
+		got, err := NormalizeServerBaseURL(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeServerBaseURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestTriggerRestart_BrewLinuxCellarDeleted(t *testing.T) {
 	originalIsBrewInstall := isBrewInstall
 	originalGetBrewPrefix := getBrewPrefix
@@ -7002,6 +7028,23 @@ func TestFreshSessionMayHelp(t *testing.T) {
 	const hermesAuth = "hermes provider error: \"Could not resolve authentication method. Expected either api_key or auth_token to be set. Or for one of the X-Api-Key or Authorization headers to be explicitly omitted\""
 	if !freshSessionMayHelp(hermesAuth) {
 		t.Fatalf("freshSessionMayHelp(auth-resolution error) = false; a fresh session cures this failure, it must report session-fixable")
+	}
+
+	// Claude Code sign-in expiry is provider_auth_or_access (GH #12753). A
+	// fresh session cannot renew the login, so the compatibility path must
+	// keep the session pointer rather than retry. Before the classifier fix
+	// this text was context_overflow on daemons before #12740 and
+	// agent_error.unknown afterwards, and freshSessionMayHelp returned true.
+	const claudeLoginExpiry = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if freshSessionMayHelp(claudeLoginExpiry) {
+		t.Fatalf("freshSessionMayHelp(claude login expiry) = true; auth failures must not trigger a fresh-session retry")
+	}
+	// Mixed with an explicit context overflow witness, rule 1 wins over the
+	// rule 3 auth match, as for every other auth rule, so the overflow path
+	// (a fresh session) applies.
+	mixed := claudeLoginExpiry + "\ncontext_length_exceeded"
+	if !freshSessionMayHelp(mixed) {
+		t.Fatalf("freshSessionMayHelp(expiry+context_length_exceeded) = false; explicit context overflow takes precedence over auth")
 	}
 }
 

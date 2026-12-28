@@ -226,7 +226,8 @@ func TestRunIssuePullRequestsAutoLinkOutput(t *testing.T) {
 		want     string
 		wantNone bool
 	}{
-		{name: "no integration", autoLink: map[string]any{"active": false, "reason": "no_integration"}, want: "Auto-link: inactive (no GitHub App or Git host is connected to this workspace)"},
+		{name: "no integration", autoLink: map[string]any{"active": false, "reason": "no_integration"}, want: "Auto-link: inactive (no GitHub App or Git host is connected to this workspace"},
+		{name: "local gh only", autoLink: map[string]any{"active": true, "reason": "local_gh_only"}, want: "Auto-link: active via local gh sync"},
 		{name: "turned off in settings", autoLink: map[string]any{"active": false, "reason": "disabled"}, want: "Auto-link: off in workspace settings"},
 		{name: "unknown reason from a newer server", autoLink: map[string]any{"active": false, "reason": "paused"}, want: "Auto-link: inactive (paused)."},
 		{name: "active", autoLink: map[string]any{"active": true}, wantNone: true},

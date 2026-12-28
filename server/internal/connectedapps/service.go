@@ -173,6 +173,20 @@ func New(cfg Config) (*Service, error) {
 // SetResumer installs how agents are resumed after a decision.
 func (s *Service) SetResumer(r Resumer) { s.resumer = r }
 
+// IsDisabledBuiltinApp reports whether slug names a built-in native app (such
+// as Feishu / Lark or Mobbin) that is currently off because this server does
+// not have MULTICA_APPS_SECRET_KEY configured.
+func (s *Service) IsDisabledBuiltinApp(slug string) bool {
+	if IsBuiltinCLIApp(slug) {
+		return !s.IsCLIApp(slug)
+	}
+	if IsBuiltinRemoteApp(slug) {
+		_, ok := s.RemoteApp(slug)
+		return !ok
+	}
+	return false
+}
+
 // Catalog is which apps a workspace lets its members use.
 type Catalog struct {
 	Mode string
@@ -248,6 +262,14 @@ type gatewayServer struct {
 
 type gatewayOverlay struct {
 	MCPServers map[string]gatewayServer `json:"mcpServers"`
+}
+
+// BuildTaskOverlayWithQueries scopes the app, account and policy reads to the
+// caller's transaction without changing the shared service's query handle.
+func (s *Service) BuildTaskOverlayWithQueries(ctx context.Context, q *db.Queries, originatorUserID pgtype.UUID, agent db.Agent) (runtimeapps.MCPOverlayResult, error) {
+	scoped := *s
+	scoped.q = q
+	return scoped.BuildTaskOverlay(ctx, originatorUserID, agent)
 }
 
 // BuildTaskOverlay is the enqueue-time overlay for a run of agent. It carries

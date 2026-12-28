@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -87,6 +88,9 @@ func AutoArchivesOn(prefs map[string]string, action string) bool {
 // took on it. Completing archives the same set "Archive completed" clears by
 // hand. Other recipients keep theirs: someone else acting on an issue is news
 // they have not seen yet. A later notification brings the issue back.
+//
+// arrivedBefore, when set, is when the action was taken: a notification that
+// arrived while it was still being carried out is kept.
 func ArchiveActorIssueInbox(
 	ctx context.Context,
 	queries *db.Queries,
@@ -95,6 +99,7 @@ func ArchiveActorIssueInbox(
 	issueID string,
 	actorType string,
 	actorID string,
+	arrivedBefore pgtype.Timestamptz,
 	actions ...string,
 ) {
 	if actorType != "member" || actorID == "" || issueID == "" || workspaceID == "" || len(actions) == 0 {
@@ -148,6 +153,7 @@ func ArchiveActorIssueInbox(
 		RecipientType: "member",
 		RecipientID:   actorUUID,
 		IssueID:       issueUUID,
+		ArrivedBefore: arrivedBefore,
 	})
 	if err != nil {
 		slog.Error("auto-archive actor issue inbox: query failed",

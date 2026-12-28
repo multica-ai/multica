@@ -85,6 +85,8 @@ interface BatchMenuItemsProps {
   primitives: MenuPrimitives;
   /** `more` is the toolbar's overflow menu; `context` is the right-click menu, which repeats the toolbar's own fields. */
   variant: "more" | "context";
+  /** Include Labels, Project, and Due date in the `more` menu when a compact toolbar hides those inline buttons. */
+  includeCompactOverflow?: boolean;
   issues: Issue[];
   common: CommonIssueFields;
   projectId: string | null;
@@ -110,6 +112,7 @@ interface BatchMenuItemsProps {
 export function BatchMenuItems({
   primitives: P,
   variant,
+  includeCompactOverflow = false,
   issues,
   common,
   projectId,
@@ -246,6 +249,30 @@ export function BatchMenuItems({
               </SubmenuPanel>
             </P.SubContent>
           </P.Sub>
+          <P.Sub>
+            <P.SubTrigger disabled={disabled}>
+              <Tag className="h-3.5 w-3.5" />
+              {t(($) => $.batch.labels)}
+            </P.SubTrigger>
+            <P.SubContent className="w-72 p-0">
+              <SubmenuPanel>
+                <BatchLabelPanel issues={issues} onApply={onLabels} onClose={onClose} />
+              </SubmenuPanel>
+            </P.SubContent>
+          </P.Sub>
+          <ProjectSub P={P} issues={issues} disabled={disabled} onUpdate={onUpdate} />
+          <P.Sub>
+            <P.SubTrigger disabled={disabled}>
+              <Calendar className="h-3.5 w-3.5" />
+              {t(($) => $.batch.due_date)}
+            </P.SubTrigger>
+            <P.SubContent>{dateItems("due_date")}</P.SubContent>
+          </P.Sub>
+          <P.Separator />
+        </>
+      )}
+      {variant === "more" && includeCompactOverflow && (
+        <>
           <P.Sub>
             <P.SubTrigger disabled={disabled}>
               <Tag className="h-3.5 w-3.5" />

@@ -25,7 +25,7 @@ func createIssueWithPropertyBody(t *testing.T, body map[string]any) IssueRespons
 		t.Fatalf("decode create response: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issue.ID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issue.ID)
 	})
 	return issue
 }
@@ -266,7 +266,7 @@ func TestCreateIssuePropertiesAllowsPlainWorkspaceMember(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&issue); err != nil {
 		t.Fatalf("decode create response: %v", err)
 	}
-	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issue.ID) })
+	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, issue.ID) })
 	if issue.Properties[property.ID] != "allowed" {
 		t.Fatalf("plain member property snapshot = %#v", issue.Properties)
 	}

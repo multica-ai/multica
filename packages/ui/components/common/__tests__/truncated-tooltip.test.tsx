@@ -327,7 +327,7 @@ describe("TruncatedTooltip focusable", () => {
     );
     const text = screen.getByText("Name");
     expect(node).toBe(text);
-    expect(text).toHaveClass("truncate", "rounded-md", "focus-visible:ring-3");
+    expect(text).toHaveClass("truncate", "rounded-md", "focus-visible:outline-2");
     expect(text).not.toHaveClass("rounded-sm");
   });
 });

@@ -66,6 +66,9 @@ type squadHandoffRecord struct {
 type squadHandoffPlan struct {
 	author  *squadHandoffAuthor
 	records []squadHandoffRecord
+	// guestToPerson: a guest squad's member handed the work to a person, so no
+	// agent run is expected. Guest squads keep no handoff records.
+	guestToPerson bool
 }
 
 func (p *squadHandoffPlan) add(r squadHandoffRecord) {
@@ -322,6 +325,18 @@ func (h *Handler) createSquadHandoffActivity(ctx context.Context, issue db.Issue
 			"created_at": timestampToString(activity.CreatedAt),
 		},
 	})
+}
+
+// guestMemberHandsToPerson reports whether a reply routed to a guest squad's
+// leader hands the work to a person instead: the squad is in direct handoff
+// mode, the author is one of its agent members, and the reply mentions someone.
+// Any other worker keeps returning to the leader.
+func (h *Handler) guestMemberHandsToPerson(ctx context.Context, squad *db.Squad, authorID pgtype.UUID, mentions []util.Mention) bool {
+	if squad == nil || squad.HandoffMode != service.SquadHandoffModeDirect {
+		return false
+	}
+	_, ok := firstMemberMention(mentions)
+	return ok && h.isSquadAgentMember(ctx, *squad, authorID)
 }
 
 // firstMemberMention is the human an agent comment hands the issue to.

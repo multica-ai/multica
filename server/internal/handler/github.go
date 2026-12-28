@@ -52,14 +52,16 @@ const githubAPIResponseLimit = 4 << 20
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID               string  `json:"id"`
-	WorkspaceID      string  `json:"workspace_id"`
-	InstallationID   *int64  `json:"installation_id,omitempty"`
-	AccountLogin     string  `json:"account_login"`
-	AccountType      string  `json:"account_type"`
-	AccountAvatarURL *string `json:"account_avatar_url"`
-	CreatedAt        string  `json:"created_at"`
-	ConnectedBy      string  `json:"connected_by,omitempty"`
+	ID                 string   `json:"id"`
+	WorkspaceID        string   `json:"workspace_id"`
+	InstallationID     *int64   `json:"installation_id,omitempty"`
+	AccountLogin       string   `json:"account_login"`
+	AccountType        string   `json:"account_type"`
+	AccountAvatarURL   *string  `json:"account_avatar_url"`
+	CreatedAt          string   `json:"created_at"`
+	ConnectedBy        string   `json:"connected_by,omitempty"`
+	MissingPermissions []string `json:"missing_permissions,omitempty"`
+	PermissionsURL     string   `json:"permissions_url,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -388,9 +390,22 @@ func signState(workspaceID string) (string, error) {
 	return signGitHubState(workspaceID, false)
 }
 
-func signGitHubState(workspaceID string, desktop bool) (string, error) {
+func signGitHubStateWithConnectionID(workspaceID, connectionID string) (string, error) {
 	secret := githubWebhookSecret()
 	if secret == "" {
+		return "", errors.New("github integration is not configured")
+	}
+	if workspaceID == "" || connectionID == "" || strings.Contains(connectionID, ".") {
+		return "", errors.New("invalid github state inputs")
+	}
+	payload := workspaceID + "." + connectionID
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func signGitHubState(workspaceID string, desktop bool) (string, error) {
+	if githubWebhookSecret() == "" {
 		return "", errors.New("github integration is not configured")
 	}
 	nonceBytes := make([]byte, 12)
@@ -402,10 +417,7 @@ func signGitHubState(workspaceID string, desktop bool) (string, error) {
 	if desktop {
 		nonce = "desktop-" + nonce
 	}
-	payload := workspaceID + "." + nonce
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+	return signGitHubStateWithConnectionID(workspaceID, nonce)
 }
 
 func verifyState(token string) (string, bool) {
@@ -454,15 +466,50 @@ func githubSettingsURL(frontend string) string {
 // repos. The state token binds the resulting setup callback to this workspace.
 func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
-	if _, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id"); !ok {
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok {
 		return
 	}
 	if !isGitHubConfigured() {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{Configured: false})
 		return
 	}
+	desktop := r.URL.Query().Get("desktop") == "1"
+	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
+
+	// First-time connection (0 installations bound to this workspace) starts
+	// through GitHub user OAuth by default so pre-installed Apps (#6280) bind
+	// directly without hitting GitHub's non-redirecting Configure page; if the
+	// user has no unbound installation yet, the callback redirects straight to
+	// installations/new carrying the exact same connection_id. Explicit
+	// mode=install always goes straight to installations/new (even with 0 bound
+	// installations) so an admin who already has a personal installation can
+	// install the App onto an organization first without binding personal first.
+	// Workspaces that already have an installation default to installations/new
+	// unless mode=existing is explicitly requested.
+	useExistingFlow := mode == "existing"
+	if mode == "" && h.Queries != nil {
+		if existing, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID); err == nil && len(existing) == 0 {
+			useExistingFlow = true
+		}
+	}
+	if useExistingFlow {
+		state, connID, err := signGitHubBindExistingState(workspaceID, desktop)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to sign state")
+			return
+		}
+		authURL := fmt.Sprintf(
+			"%s/login/oauth/authorize?client_id=%s&state=%s",
+			strings.TrimRight(githubOAuthBase, "/"),
+			url.QueryEscape(githubAppClientID()),
+			url.QueryEscape(state),
+		)
+		writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: authURL, Configured: true, ConnectionID: connID})
+		return
+	}
 	slug := effectiveGitHubAppSlug(r.Context())
-	state, err := signGitHubState(workspaceID, r.URL.Query().Get("desktop") == "1")
+	state, err := signGitHubState(workspaceID, desktop)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
 		return
@@ -498,19 +545,33 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
 		return
 	}
-	workspaceID, connectionID, ok := verifyGitHubState(state)
-	if !ok {
-		http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
+	if wsID, connID, ok := verifyGitHubBindExistingState(state); ok {
+		h.handleGitHubBindExistingCallback(w, r, frontend, wsID, connID, q.Get("code"))
 		return
 	}
-	if installationIDStr == "" {
-		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
-		return
-	}
-	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
-	if err != nil || installationID <= 0 {
-		http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
-		return
+	var workspaceID, connectionID string
+	var installationID int64
+	fromOAuthResume := false
+	if wsID, instID, connID, ok := verifyGitHubInstallOAuthState(state); ok {
+		workspaceID, installationID, connectionID = wsID, instID, connID
+		fromOAuthResume = true
+	} else {
+		var ok bool
+		workspaceID, connectionID, ok = verifyGitHubState(state)
+		if !ok {
+			http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
+			return
+		}
+		if installationIDStr == "" {
+			http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
+			return
+		}
+		var err error
+		installationID, err = strconv.ParseInt(installationIDStr, 10, 64)
+		if err != nil || installationID <= 0 {
+			http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
+			return
+		}
 	}
 	wsUUID, err := parseStrictUUID(workspaceID)
 	if err != nil {
@@ -536,10 +597,27 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	// Repository-selection updates may carry no OAuth code. Reuse only a
-	// binding this workspace already has, without recreating or changing it.
+	// Repository-selection updates and existing installations being bound to a
+	// second workspace (#12695) or pre-installed before clicking Connect (#6280)
+	// redirect here without an OAuth `code`. When this workspace does not yet
+	// have the binding, transparently step through GitHub user OAuth once to
+	// prove installation control instead of failing with missing_authorization.
 	if !existing {
-		if err := verifyGitHubInstallationOwnership(r.Context(), q.Get("code"), installationID); err != nil {
+		code := strings.TrimSpace(q.Get("code"))
+		if code == "" && !fromOAuthResume && githubAppClientID() != "" && githubAppClientSecret() != "" {
+			oauthState, signErr := signGitHubInstallOAuthState(workspaceID, installationID, connectionID)
+			if signErr == nil {
+				authURL := fmt.Sprintf(
+					"%s/login/oauth/authorize?client_id=%s&state=%s",
+					strings.TrimRight(githubOAuthBase, "/"),
+					url.QueryEscape(githubAppClientID()),
+					url.QueryEscape(oauthState),
+				)
+				http.Redirect(w, r, authURL, http.StatusFound)
+				return
+			}
+		}
+		if err := verifyGitHubInstallationOwnership(r.Context(), code, installationID); err != nil {
 			slog.Warn("github: refused unverified installation bind", "err", err,
 				"workspace_id", workspaceID, "installation_id", installationID)
 			http.Redirect(w, r, settingsURL+"&github_error="+githubOwnershipErrorCode(err), http.StatusFound)
@@ -751,6 +829,11 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 			resp.InstallationID = nil
 		}
 		out = append(out, resp)
+	}
+	if canManage && len(out) > 0 && isGitHubRepositoryBrowseConfigured() {
+		if ws, wsErr := h.Queries.GetWorkspace(r.Context(), wsUUID); wsErr == nil {
+			h.enrichInstallationsPermissions(r.Context(), workspaceAgentGitIdentityMode(ws.Settings), out)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"installations":                out,
@@ -1042,7 +1125,7 @@ var errGitHubAppPermissionsNotGranted = errors.New("github app installation has 
 var (
 	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
-	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "workflows": "write", "checks": "read", "statuses": "read"}
 )
 
 // installationPermissionsTimeout bounds the installation read so a slow reply
@@ -1262,7 +1345,9 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	}
 	out := make([]GitHubPullRequestResponse, 0, len(rows))
 	for _, row := range rows {
-		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled())
+		// Local gh-synced PRs (installation_id == 0) carry their own snapshots
+		// pushed by local daemons even when no GitHub App is configured.
+		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled() || row.InstallationID == 0)
 		resp.LinkSource = prLinkSource(row.LinkedByType, identifier, row.Title, row.Branch.String)
 		out = append(out, resp)
 		// Page-visit trigger (MUL-5265): if this card's snapshot is missing or
@@ -1400,7 +1485,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 		linked = append(linked, uuidToString(id))
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(pr.WorkspaceID), "system", "", map[string]any{
-		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled()),
+		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled() || pr.InstallationID == 0),
 		"linked_issue_ids": linked,
 	})
 }
@@ -1513,6 +1598,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 	}
 	switch p.Action {
 	case "deleted", "suspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		// User removed/suspended the App on GitHub — trust in this
 		// installation_id is gone entirely, so drop every workspace binding.
 		// We DELETE … RETURNING so each broadcast can be scoped to its
@@ -1537,6 +1623,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 			})
 		}
 	case "created", "new_permissions_accepted", "unsuspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		login, accountType, avatar, ok := githubInstallationAccountFromPayload(p)
 		if !ok {
 			slog.Warn("github: installation payload missing account login", "installation_id", p.Installation.ID)

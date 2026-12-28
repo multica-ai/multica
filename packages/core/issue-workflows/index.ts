@@ -21,7 +21,8 @@ export {
   workflowHandoffPreviewOptions,
   handoffStepCount,
 } from "./queries";
-export { useIssueWorkflows, useProjectWorkflow, useProjectWithWorkflow } from "./hooks";
+export { useIssueWorkflows, useIssueWorkflowPresence, useProjectWorkflow, useProjectWithWorkflow } from "./hooks";
+export type { IssueWorkflowPresence } from "./hooks";
 export {
   useCreateIssueWorkflow,
   useUpdateIssueWorkflow,

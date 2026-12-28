@@ -48,7 +48,7 @@ function computeOffset(tz: string): string {
   }
 }
 
-function cityLabel(tz: string): string {
+export function cityLabel(tz: string): string {
   if (tz === "UTC") return "UTC";
   return tz.split("/").pop()?.replace(/_/g, " ") ?? tz;
 }
@@ -105,7 +105,7 @@ export function TimezonePicker({
           className={cn(
             "flex h-8 w-full items-center gap-1.5 rounded-lg border border-input bg-transparent px-2.5 text-body transition-colors outline-none",
             "hover:bg-accent/30",
-            "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+            "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
             "disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50",
             "dark:bg-input/30",
             className,
@@ -144,7 +144,7 @@ export function TimezonePicker({
                 onChange(tz);
                 setOpen(false);
               }}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-body transition-colors hover:bg-accent"
+              className="relative flex w-full items-center gap-2 rounded-menu-item px-2 py-1.5 text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
             >
               <span className="flex size-3.5 shrink-0 items-center justify-center">
                 {isSelected && (

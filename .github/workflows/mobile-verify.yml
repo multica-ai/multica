@@ -43,6 +43,7 @@ on:
       - "pnpm-workspace.yaml"
       - "turbo.json"
       - ".github/workflows/mobile-verify.yml"
+  merge_group:
 
 # The job reads the repository and writes nothing with the job token.
 permissions:

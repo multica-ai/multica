@@ -101,7 +101,10 @@ You can [add a message to a run that is still working](/mentioning-agents#steer-
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
 | MiniMax Code | 0.7.4 |
+| OpenCode | 2.2.7 |
 | Pi | 1.4.0 |
+
+OpenCode requires the built-in ACP transport with steering support; custom commands, custom run arguments, and the forced `run` transport do not support steering.
 
 Antigravity and Cursor Agent steer through a hooks file that Multica places in the run's working directory (`.agents/hooks.json` or `.cursor/hooks.json`) and removes when the run ends. They also need a non-Windows runtime and a working directory that is either managed by the daemon or a local directory in `worktree` mode, where the hooks file is kept out of the branch the run delivers. Steering is unavailable for local directories in `in_place` mode, for a local directory that points at a subdirectory of a repository, and for a working directory that already has a hooks file of its own.
 

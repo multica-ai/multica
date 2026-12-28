@@ -185,3 +185,66 @@ func boolName(label string, v bool) string {
 	}
 	return label + "=false"
 }
+
+// A second runner sweeps the job while the first handler is still running.
+// The planning timestamp can be older than the entire lease by this point.
+func TestDelayedTickKeepsClaimAlive(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		delay       time.Duration
+		maxAttempts int
+		retry       bool
+	}{
+		{"prompt", 0, 3, false},
+		{"delayed", 6 * time.Minute, 3, false},
+		{"last_attempt", 6 * time.Minute, 1, false},
+		{"retry", 6 * time.Minute, 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pool := integrationPool(t)
+			job := newTestJobSpec(uniqueJobName(t, "delayed"))
+			job.StaleTimeout = 5 * time.Minute
+			job.MaxAttempts = tc.maxAttempts
+			t.Cleanup(func() { cleanupExecutions(t, pool, job.Name) })
+			now, err := dbNow(ctx, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tick := now.Add(-tc.delay)
+			plan := FloorPlan(tick, job.Cadence)
+			if tc.retry {
+				c, err := tryClaim(ctx, pool, job, ScopeGlobal, plan, tick, "previous")
+				if err != nil || !c.Won {
+					t.Fatalf("seed claim %v, %v", c, err)
+				}
+				if err := finishFailure(ctx, pool, c.ID, c.LeaseToken, tick, 0, "test", "", tick); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			job.Handler = func(ctx context.Context, in HandlerInput) (HandlerResult, error) {
+				calls++
+				if calls == 1 {
+					sweep, err := dbNow(ctx, pool)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := markStaleAsFailed(ctx, pool, job.Name, sweep); err != nil {
+						t.Fatal(err)
+					}
+					NewManager(pool, Options{RunnerID: "second"}).processPlan(ctx, job, ScopeGlobal, plan, sweep)
+				}
+				return HandlerResult{}, nil
+			}
+			NewManager(pool, Options{RunnerID: "first"}).processPlan(ctx, job, ScopeGlobal, plan, tick)
+			var status, runner string
+			if err := pool.QueryRow(ctx, "SELECT status, runner_id FROM sys_cron_executions WHERE job_name=$1", job.Name).Scan(&status, &runner); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 || status != "SUCCESS" || runner != "first" {
+				t.Fatalf("got %d handler calls, status %s, runner %s", calls, status, runner)
+			}
+		})
+	}
+}

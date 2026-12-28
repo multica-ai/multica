@@ -45,6 +45,9 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  SettingsSkeleton,
+  SettingsSkeletonControl,
+  SettingsSkeletonRow,
   SettingsTab,
 } from "./settings-layout";
 
@@ -56,6 +59,13 @@ const INBOX_CATEGORIES = [
   { key: "projects", groups: ["new_issues"] },
   { key: "agents", groups: ["agent_activity"] },
 ] as const;
+
+// Rows whose label + parent category heading already state the full meaning.
+const OMIT_INBOX_DESCRIPTION_GROUPS = new Set<NotificationGroupKey>([
+  "comments",
+  "updates",
+  "new_issues",
+]);
 
 // The actions of yours that can archive an issue's notifications, one key
 // each, as the custom choice lists them: those that settle the issue, then
@@ -88,7 +98,7 @@ export function NotificationsTab() {
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
-  const { data } = useQuery(notificationPreferenceOptions(wsId));
+  const { data, isLoading } = useQuery(notificationPreferenceOptions(wsId));
   const mutation = useUpdateNotificationPreferences();
   const resolvePrompt = useResolveAutoArchivePrompt();
   const [autoArchiveCustom, setAutoArchiveCustom] = useState(false);
@@ -153,12 +163,56 @@ export function NotificationsTab() {
   const systemEnabled = preferences.system_notifications !== "muted";
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.notifications)} scope="workspace-only">
+    <SettingsTab title={t(($) => $.page.tabs.notifications)} scope="workspace-only" showScopeBadge>
       <SettingsSection
         title={t(($) => $.notifications.title)}
         description={t(($) => $.notifications.description)}
         anchor="inbox"
       >
+        {isLoading ? (
+          <SettingsSkeleton label={t(($) => $.notifications.title)}>
+            {INBOX_CATEGORIES.map((category, index) => (
+              <Fragment key={category.key}>
+                <div
+                  className={cn(
+                    "border-b-0 px-4 pb-1 text-caption font-medium text-muted-foreground",
+                    index === 0 ? "pt-3" : "pt-4",
+                  )}
+                >
+                  {t(($) => $.notifications.categories[category.key])}
+                </div>
+                {category.key === "issues" && (
+                  <SettingsSkeletonRow
+                    title={t(($) => $.notifications.others_issues.label)}
+                    description={t(($) => $.notifications.others_issues.description)}
+                    control={<SettingsSkeletonControl kind="select" className="w-40" />}
+                  />
+                )}
+                {category.groups.map((key) => (
+                  <Fragment key={key}>
+                    <SettingsSkeletonRow
+                      title={t(($) => $.notifications.groups[key].label)}
+                      description={
+                        OMIT_INBOX_DESCRIPTION_GROUPS.has(key)
+                          ? undefined
+                          : t(($) => $.notifications.groups[key].description)
+                      }
+                      control={<SettingsSkeletonControl kind="switch" />}
+                    />
+                    {key === "comments" && (
+                      <SettingsSkeletonRow
+                        className="pl-8"
+                        title={t(($) => $.notifications.groups.squad_handoffs.label)}
+                        description={t(($) => $.notifications.groups.squad_handoffs.description)}
+                        control={<SettingsSkeletonControl kind="switch" />}
+                      />
+                    )}
+                  </Fragment>
+                ))}
+              </Fragment>
+            ))}
+          </SettingsSkeleton>
+        ) : (
         <SettingsCard>
           {INBOX_CATEGORIES.map((category, index) => (
             <Fragment key={category.key}>
@@ -205,7 +259,11 @@ export function NotificationsTab() {
                     <SettingsRow
                       anchor={key}
                       label={t(($) => $.notifications.groups[key].label)}
-                      description={t(($) => $.notifications.groups[key].description)}
+                      description={
+                        OMIT_INBOX_DESCRIPTION_GROUPS.has(key)
+                          ? undefined
+                          : t(($) => $.notifications.groups[key].description)
+                      }
                     >
                       <Switch
                         checked={enabled}
@@ -233,22 +291,14 @@ export function NotificationsTab() {
             </Fragment>
           ))}
         </SettingsCard>
+        )}
       </SettingsSection>
 
       <SettingsSection
         title={t(($) => $.notifications.leaving.title)}
-        description={t(($) => $.notifications.leaving.description)}
         anchor="leaving_inbox"
       >
         <SettingsCard>
-          <SettingsRow
-            label={t(($) => $.notifications.leaving.manual_label)}
-            description={t(($) => $.notifications.leaving.manual_description)}
-          >
-            <span className="text-caption text-muted-foreground">
-              {t(($) => $.notifications.leaving.manual_value)}
-            </span>
-          </SettingsRow>
           <div>
             <SettingsRow
               anchor="auto_archive_completed"
@@ -287,7 +337,7 @@ export function NotificationsTab() {
               </Select>
             </SettingsRow>
             {autoArchiveChoice === "custom" && (
-              <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2.5 px-4 pb-3.5">
+              <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 px-4 pb-3">
                 {AUTO_ARCHIVE_GROUPS.map((group) => (
                   <Fragment key={group.key}>
                     <div className="text-caption text-muted-foreground">

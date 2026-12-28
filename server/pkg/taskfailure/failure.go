@@ -78,6 +78,11 @@ const (
 	// This is a cancellation, not a runner failure or a retryable outage.
 	ReasonRuntimeAccessRevoked Reason = "runtime_access_revoked"
 
+	// ReasonProjectAccessRevoked: the person the run acts for, or the agent's
+	// owner, lost access to the run's project before it started. Like
+	// ReasonRuntimeAccessRevoked it only ever marks a cancellation.
+	ReasonProjectAccessRevoked Reason = "project_access_revoked"
+
 	// ReasonRuntimeReconnectTimeout: a retry waiting for an offline runtime
 	// remained deferred for the full reconnect grace. Non-retryable: the
 	// runtime must return before a user starts another attempt. Written by
@@ -314,6 +319,7 @@ var allReasons = []Reason{
 	ReasonQueuedExpired,
 	ReasonRuntimeOffline,
 	ReasonRuntimeAccessRevoked,
+	ReasonProjectAccessRevoked,
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,

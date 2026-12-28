@@ -176,6 +176,18 @@ func newRemoteSupport(cfg Config, publicBase string) *remoteSupport {
 	return r
 }
 
+// IsBuiltinRemoteApp reports whether slug names a built-in remote MCP app,
+// regardless of whether MULTICA_APPS_SECRET_KEY is configured on this server.
+func IsBuiltinRemoteApp(slug string) bool {
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinRemoteApps {
+		if NormalizeSlug(app.Slug) == slug {
+			return true
+		}
+	}
+	return false
+}
+
 // RemoteApp returns the remote app for slug when remote apps are enabled.
 func (s *Service) RemoteApp(slug string) (RemoteApp, bool) {
 	if s.remote == nil {

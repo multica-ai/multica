@@ -28,15 +28,16 @@ func OfflineRuntimeTTLDays() int {
 var (
 	// ErrRuntimeNotDrained means a runtime or one of its bound user agents
 	// still owns a non-terminal task. Callers must abort the transaction rather
-	// than deleting the runtime and relying on database cascades.
+	// than delete the runtime under it.
 	ErrRuntimeNotDrained = errors.New("runtime still has non-terminal tasks")
 	// ErrRuntimeWorkspaceMismatch protects tenant isolation if legacy or
 	// corrupted data binds an agent to a runtime from another workspace.
 	ErrRuntimeWorkspaceMismatch = errors.New("runtime agent workspace mismatch")
 	// ErrRuntimeStillReferenced refuses to delete a runtime that an agent or a
-	// task still names. It stands in for agent.runtime_id's ON DELETE RESTRICT,
-	// and for agent_task_queue.runtime_id's cascade, which no delete path may
-	// rely on: task history is detached or moved, never deleted with a runtime.
+	// task still names. It stands in for agent.runtime_id's dropped ON DELETE
+	// RESTRICT, and for agent_task_queue.runtime_id's dropped cascade, which no
+	// delete path relied on: task history is detached or moved, never deleted
+	// with a runtime.
 	ErrRuntimeStillReferenced = errors.New("runtime is still referenced")
 )
 
@@ -52,6 +53,12 @@ type RuntimeTeardownOptions struct {
 	// agent draft with it; the creator later picks a runtime they can use.
 	// Explicit deletes of a whole runtime or profile keep their existing scope.
 	KeepBuilderConversations bool
+	// DeferAutopilotSettlement skips settling autopilot_run /
+	// autopilot_quota_period inside TeardownRuntime so callers tearing down
+	// multiple runtimes in one transaction can settle all cancelled tasks in a
+	// single batch right before commit without holding autopilot_quota_period
+	// across subsequent runtime/task locks.
+	DeferAutopilotSettlement bool
 }
 
 // RuntimeTeardownResult reports committed business-object changes so callers
@@ -159,7 +166,7 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 		if err := qtx.WithdrawChatTaskSupplementsByRuntime(ctx, runtimeID); err != nil {
 			return out, err
 		}
-		if err := SettleTerminalTaskState(ctx, qtx, cancelled...); err != nil {
+		if err := SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, cancelled...); err != nil {
 			return out, err
 		}
 		out.CancelledTasks = cancelled
@@ -236,6 +243,11 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, runtimeID pgtype.UUID
 	}
 	if err := deleteRuntimeSystemAgents(ctx, qtx, runtimeID, &out.DeletedChats); err != nil {
 		return out, fmt.Errorf("clean up system agents: %w", err)
+	}
+	if !opts.DeferAutopilotSettlement && len(out.CancelledTasks) > 0 {
+		if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, out.CancelledTasks...); err != nil {
+			return out, err
+		}
 	}
 	return out, nil
 }

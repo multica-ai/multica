@@ -363,8 +363,7 @@ func (b *zcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		defer func() {
 			stdin.Close()
 			stopProcess()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -671,7 +670,7 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 	case out := <-terminalCh:
 		return out, false
 	case <-c.processDone:
-		return zcodeTurnOutcome{}, false
+		return zcodeTerminalAtEOF(terminalCh), false
 	case <-runCtx.Done():
 		if !errors.Is(runCtx.Err(), context.Canceled) {
 			return zcodeTurnOutcome{}, false
@@ -687,9 +686,22 @@ func (c *zcodeClient) awaitTurn(runCtx context.Context, terminalCh chan zcodeTur
 		select {
 		case out := <-terminalCh:
 			return out, true
+		case <-c.processDone:
+			return zcodeTerminalAtEOF(terminalCh), true
 		case <-graceTimer.C:
 			return zcodeTurnOutcome{}, true
 		}
+	}
+}
+
+// The stdout reader queues terminal events before signalling EOF. Once the
+// stream has closed, a buffered event is the only possible remaining result.
+func zcodeTerminalAtEOF(terminalCh <-chan zcodeTurnOutcome) zcodeTurnOutcome {
+	select {
+	case out := <-terminalCh:
+		return out
+	default:
+		return zcodeTurnOutcome{}
 	}
 }
 

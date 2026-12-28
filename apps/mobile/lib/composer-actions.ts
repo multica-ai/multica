@@ -16,7 +16,7 @@ export interface ComposerActionInput {
   defaultReplyMode?: RunningReplyMode;
   /** The owner provided a Stop control. */
   hasStop: boolean;
-  /** The owner provided an alternate send action (queue or steer). */
+  /** The owner supports a one-shot send in the other mode (queue or steer). */
   hasQueueAction: boolean;
   hasContent: boolean;
   hasInFlightUpload: boolean;
@@ -27,11 +27,15 @@ export interface ComposerActionInput {
 export interface ComposerActions {
   canSend: boolean;
   showStop: boolean;
-  /** True when the secondary alternate-mode button should be visible. */
-  showQueue: boolean;
+  /**
+   * True when long-pressing Send offers this one message in the other mode.
+   * There is no visible secondary button: the composer looks the same as
+   * when idle, and the other mode stays one gesture away.
+   */
+  offersAlternate: boolean;
   /** True when tapping the primary round button queues for the next turn. */
   primaryQueues: boolean;
-  /** True when tapping the secondary button queues; false when it steers. */
+  /** True when the long-press alternative queues; false when it steers. */
   alternateQueues: boolean;
 }
 
@@ -61,7 +65,7 @@ export function composerActions(input: ComposerActionInput): ComposerActions {
     (!submitWhileSending ||
       input.hasInFlightUpload ||
       (!input.hasContent && !input.submitting));
-  const showQueue =
+  const offersAlternate =
     submitWhileSending &&
     canSteer &&
     input.hasQueueAction &&
@@ -70,7 +74,7 @@ export function composerActions(input: ComposerActionInput): ComposerActions {
   return {
     canSend,
     showStop,
-    showQueue,
+    offersAlternate,
     primaryQueues,
     alternateQueues: !primaryQueues,
   };
