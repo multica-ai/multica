@@ -246,6 +246,11 @@ func TestRedactConnectionStringWithMarkdownEscapedToken(t *testing.T) {
 			"redis://app:" + asm("ya29.", "01234567890123456789") + `\-` + "XYZ!tail@cache:6379",
 			"[REDACTED CONNECTION STRING]@cache:6379",
 		},
+		{
+			"token as the user name",
+			"redis://" + asm("ya29.", "01234567890123456789") + `\_` + "XYZ:secret@cache:6379",
+			"[REDACTED CONNECTION STRING]@cache:6379",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for name, redact := range map[string]func(string) string{"Text": Text, "Prose": Prose} {
@@ -254,5 +259,49 @@ func TestRedactConnectionStringWithMarkdownEscapedToken(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A URL without a password must not reach the "@" of a value in a later field,
+// which would leave the end of that value visible.
+func TestRedactConnectionStringStopsAtNextField(t *testing.T) {
+	t.Parallel()
+	escaped := asm("ya29.", "01234567890123456789") + `\_XYZ`
+	for _, tc := range []struct{ name, input, want string }{
+		{
+			"plain password",
+			`{"url":"redis://cache:6379","password":"p@ssword"}`,
+			`{"url":"redis://cache:6379","password":"[REDACTED]"}`,
+		},
+		{
+			"password with an escape",
+			`{"url":"redis://cache:6379","password":"p\_a@ssword"}`,
+			`{"url":"redis://cache:6379","password":"[REDACTED]"}`,
+		},
+		{
+			"password starting with an escaped token",
+			`{"url":"redis://cache:6379","password":"` + escaped + `@ssword"}`,
+			`{"url":"redis://cache:6379","password":"[REDACTED]"}`,
+		},
+		{
+			"escaped token before an assignment",
+			`["redis://cache:6379","` + escaped + `","TOKEN=p@ssword"]`,
+			`["redis://cache:6379","[REDACTED CREDENTIAL]","TOKEN=[REDACTED CREDENTIAL]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Text(tc.input); got != tc.want {
+				t.Errorf("Text(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+// A labelled password that contains an escaped token is masked to its end.
+func TestRedactLabelledPasswordWithMarkdownEscapedToken(t *testing.T) {
+	t.Parallel()
+	in := "密码：" + asm("ya29.", "01234567890123456789") + `\_XYZ!tail`
+	if got, want := Text(in), "密码：[REDACTED]"; got != want {
+		t.Errorf("Text(%q) = %q, want %q", in, got, want)
 	}
 }

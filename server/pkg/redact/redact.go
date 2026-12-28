@@ -746,10 +746,13 @@ func Comment(s string) string {
 }
 
 func redactText(s string, depth int, rules ruleSet) string {
-	s = maskConnectionPasswords(s)
 	s = redactEscapedRuns(s, depth, rules)
 	if rules == textRules {
 		s = labelledPassword.ReplaceAllString(s, "${1}${2}${3}[REDACTED]")
+	}
+	if strings.Contains(s, escapedMarker) {
+		s = escapedConnection.ReplaceAllString(s, "[REDACTED CONNECTION STRING]@")
+		s = strings.ReplaceAll(s, escapedMarker, "[REDACTED CREDENTIAL]")
 	}
 	for _, p := range patterns {
 		if p.proseRe != nil && rules == commentRules {
@@ -793,20 +796,22 @@ var labelledPassword = regexp.MustCompile(
 // Markdown escapes "_" and "-" inside words, so agent-written text can carry
 // mul\_<hex>, which no pattern matches, or a JWT with an escaped "_", which the
 // JWT rule masks only up to the backslash. A run holding such escapes is
-// scanned unescaped, and replaced whole when it hides a secret.
+// scanned unescaped, and replaced whole when it hides a secret. A run does not
+// start with "/", so it leaves the "//" of a URL for the connection-string rule.
 var (
 	markdownEscapes = strings.NewReplacer(`\_`, "_", `\-`, "-")
-	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+)?(?:[a-z0-9._~+/=-]|\\[_-])+`)
+	escapedRun      = regexp.MustCompile(`(?i)(?:\bBearer[ \t]+/*)?(?:[a-z0-9._~+=-]|\\[_-])(?:[a-z0-9._~+/=-]|\\[_-])*`)
 )
 
-func maskConnectionPasswords(s string) string {
-	for _, p := range patterns {
-		if p.rule == RuleConnectionPassword {
-			s = p.re.ReplaceAllString(s, p.replacement)
-		}
-	}
-	return s
-}
+// escapedMarker stands in for "[REDACTED CREDENTIAL]" while the password labels
+// and escapedConnection run. It has no space, so a password that only contains
+// the run is still seen, and masked, as one value.
+const escapedMarker = "[REDACTED_CREDENTIAL]"
+
+// escapedConnection is the connection-string rule kept inside one field: it stops
+// at a quote or a comma, so a URL without a password cannot reach the "@" of a
+// value in a later field and leave the rest of that value in the clear.
+var escapedConnection = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^:/\\s\"'`,]*:(?:[^@/\\s\"'`,]+(?:/[^@?#\\s\"'`,]*)?|/[^@?#\\s\"'`,]*)@")
 
 func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	if !strings.Contains(s, `\_`) && !strings.Contains(s, `\-`) {
@@ -815,7 +820,7 @@ func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	return escapedRun.ReplaceAllStringFunc(s, func(run string) string {
 		plain := markdownEscapes.Replace(run)
 		if plain != run && redactText(plain, depth, rules) != plain {
-			return "[REDACTED CREDENTIAL]"
+			return escapedMarker
 		}
 		return run
 	})
