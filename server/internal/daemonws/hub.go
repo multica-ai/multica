@@ -1171,6 +1171,12 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 	}
 	go func() {
 		defer func() { <-c.rpcSem }()
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("daemon websocket rpc handler panicked", "method", req.Method, "request_id", req.RequestID, "panic", r)
+				c.sendRPCResponse(req.RequestID, http.StatusInternalServerError, nil, "internal error")
+			}
+		}()
 		// Bound server-side execution by the caller's requested budget (in
 		// addition to the connection ctx), so a slow RPC is cancelled — and its
 		// work rolled back — rather than committing after the daemon has already

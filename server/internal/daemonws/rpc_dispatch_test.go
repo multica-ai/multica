@@ -229,3 +229,17 @@ func TestRPCDispatch_ServerTimeoutCancelsHandler(t *testing.T) {
 		t.Fatal("handler context was not cancelled at the server-side TimeoutMs deadline")
 	}
 }
+
+// TestRPCDispatch_HandlerPanicRecoveredAsError ensures a panicking RPC handler
+// returns a 500 error frame instead of crashing the server process.
+func TestRPCDispatch_HandlerPanicRecoveredAsError(t *testing.T) {
+	hub := NewHub()
+	hub.SetRPCHandler(func(ctx context.Context, identity ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
+		panic("boom")
+	})
+	conn := dialRPCTestConn(t, hub, ClientIdentity{DaemonID: "daemon-1", RuntimeIDs: []string{"rt-1"}})
+	resp := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-panic", Method: "tasks.claim"})
+	if resp.RequestID != "req-panic" || resp.Status != http.StatusInternalServerError || resp.Error == "" {
+		t.Fatalf("resp = %+v, want req-panic with 500 + error", resp)
+	}
+}
