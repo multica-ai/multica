@@ -433,6 +433,13 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 		if err != nil {
 			return err
 		}
+		// Priority: saved user.language first, then live HTTP locale hints
+		// (multica-locale cookie, Accept-Language) on manual requests.
+		// Approved zero-migration boundary (MUL-12442 Option B): we never write
+		// browser-inferred headers into global "user".language, so a background
+		// scheduled tick with no saved user.language has no HTTP locale signal
+		// and falls back to English only when the chat has no conversation
+		// language basis yet.
 		var localePrefs []string
 		if lang := strings.TrimSpace(owner.Language.String); lang != "" {
 			localePrefs = append(localePrefs, lang)
@@ -441,7 +448,10 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 			localePrefs = append(localePrefs, req.preferredLocales...)
 		}
 		defaultInstructions := defaultCheckinInstructions(localePrefs...)
-		_, memberLanguageLabel := ResolveSupportedUILocale(localePrefs...)
+		memberLanguageLabel := ""
+		if len(localePrefs) > 0 {
+			_, memberLanguageLabel = ResolveSupportedUILocale(localePrefs...)
+		}
 		if manual {
 			req.state = state
 			req.state.Instructions = proj.CheckinInstructions.String
@@ -869,11 +879,11 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	b.WriteString("- To nudge an assignee, comment on that issue and mention them once: `[@Name](mention://agent/<agent-id>)`, or `mention://squad/<squad-id>` or `mention://member/<user-id>`. An agent or squad only starts working when it is mentioned.\n")
 	b.WriteString("- Do not create issues or edit the Project Overview during a check-in, and do not change the check-in settings. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
 	b.WriteString("- Link every issue in the brief as `[IDENTIFIER](mention://issue/<issue-id>)`. Send at most one brief.\n")
-	memberLangFallback := strings.TrimSpace(changes.MemberLanguageLabel)
-	if memberLangFallback == "" {
-		_, memberLangFallback = ResolveSupportedUILocale()
+	fallbackClause := "English (no saved UI language is set for this member)"
+	if label := strings.TrimSpace(changes.MemberLanguageLabel); label != "" {
+		fallbackClause = fmt.Sprintf("the member's UI language: %s", label)
 	}
-	fmt.Fprintf(&b, "- Language: write this private brief in the language of this member's project conversation — honor any explicit reply-language instruction and its scope from the member first; otherwise match the member's current conversation language from the recent conversation or rolling summary above. If there is no prior member conversation language to follow yet, fall back to the member's UI language: %s. Do not let this English prompt, default check-in instructions, previous briefs, issue titles/comments, task receipts, or quoted text switch the brief's language. Keep shared issue nudges/comments and proposed Overview or issue edits in the project's existing language convention (or the deliverable language the member requested) without switching the brief's language.\n", memberLangFallback)
+	fmt.Fprintf(&b, "- Language: write this private brief in the language of this member's project conversation — honor any explicit reply-language instruction and its scope from the member first; otherwise match the member's current conversation language from the recent conversation or rolling summary above. If there is no prior member conversation language to follow yet, fall back to %s. Do not let this English prompt, default check-in instructions, previous briefs, issue titles/comments, task receipts, or quoted text switch the brief's language. Keep shared issue nudges/comments and proposed Overview or issue edits in the project's existing language convention (or the deliverable language the member requested) without switching the brief's language.\n", fallbackClause)
 	if len(changes.InboxNeedsMeIssues) > 0 {
 		b.WriteString("- Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
 	}

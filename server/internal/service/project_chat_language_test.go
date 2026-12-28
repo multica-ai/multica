@@ -130,3 +130,86 @@ func TestProjectCheckin_MemberUILanguageIsolationAndCookieFallback(t *testing.T)
 		t.Fatalf("cookie fallback checkin prompt missing ja fallback:\n%s", promptCookie)
 	}
 }
+
+// TestProjectCheckin_ScheduledEmptySessionLanguageBoundary pins the approved
+// zero-migration boundary (MUL-12442 Option B):
+//   - An empty project chat whose owner saved user.language='zh-Hans' gets
+//     Chinese default instructions and Simplified Chinese fallback on scheduled ticks.
+//   - An empty project chat whose owner has user.language=NULL never persists
+//     browser Accept-Language into global user.language; opening the check-in
+//     panel with zh-CN previews Chinese default instructions, while a later
+//     background scheduled tick (no HTTP request, no conversation history)
+//     honestly falls back to English.
+func TestProjectCheckin_ScheduledEmptySessionLanguageBoundary(t *testing.T) {
+	t.Run("saved user.language applies to scheduled check-in on empty session", func(t *testing.T) {
+		f := newManualCheckin(t)
+		ctx := t.Context()
+		f.fx.Exec(t, `UPDATE "user" SET language = 'zh-Hans' WHERE id = $1`, f.owner)
+		f.fx.Exec(t, `UPDATE project SET checkin_enabled=true, checkin_next_at=now()-interval '1 minute', description='Updated overview', overview_updated_at=now() WHERE id=$1`, f.project)
+
+		if err := f.processProject(ctx, f.project); err != nil {
+			t.Fatalf("scheduled tick failed: %v", err)
+		}
+		var prompt string
+		if err := sharedTestPool(t).QueryRow(ctx,
+			`SELECT content FROM chat_message WHERE chat_session_id = $1 AND message_kind = 'project_checkin' ORDER BY created_at DESC LIMIT 1`,
+			f.session,
+		).Scan(&prompt); err != nil {
+			t.Fatalf("load scheduled checkin prompt: %v", err)
+		}
+		for _, want := range []string{
+			"按这个顺序写简报",
+			"fall back to the member's UI language: Simplified Chinese (zh-Hans)",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("scheduled prompt missing %q:\n%s", want, prompt)
+			}
+		}
+	})
+
+	t.Run("unset user.language stays NULL after zh-CN panel read and scheduled tick falls back to English", func(t *testing.T) {
+		f := newManualCheckin(t)
+		ctx := t.Context()
+		f.fx.Exec(t, `UPDATE "user" SET language = NULL WHERE id = $1`, f.owner)
+
+		// Opening the check-in panel with zh-CN previews Chinese defaults
+		// without mutating global "user".language.
+		panel, err := f.ProjectCheckin(ctx, f.ws, f.project, f.owner, "zh-CN,zh;q=0.9", false)
+		if err != nil {
+			t.Fatalf("panel read failed: %v", err)
+		}
+		if !strings.HasPrefix(panel.DefaultInstructions, "按这个顺序") {
+			t.Fatalf("panel default instructions = %q, want Chinese preview", panel.DefaultInstructions)
+		}
+		var savedLang *string
+		if err := sharedTestPool(t).QueryRow(ctx, `SELECT language FROM "user" WHERE id = $1`, f.owner).Scan(&savedLang); err != nil {
+			t.Fatalf("check user.language: %v", err)
+		}
+		if savedLang != nil {
+			t.Fatalf("browser Accept-Language must not be written to user.language, got %q", *savedLang)
+		}
+
+		// Background scheduled tick on the empty session has no HTTP request
+		// and honestly falls back to English.
+		f.fx.Exec(t, `UPDATE project SET checkin_enabled=true, checkin_next_at=now()-interval '1 minute', description='Overview changed', overview_updated_at=now() WHERE id=$1`, f.project)
+		if err := f.processProject(ctx, f.project); err != nil {
+			t.Fatalf("scheduled tick failed: %v", err)
+		}
+		var prompt string
+		if err := sharedTestPool(t).QueryRow(ctx,
+			`SELECT content FROM chat_message WHERE chat_session_id = $1 AND message_kind = 'project_checkin' ORDER BY created_at DESC LIMIT 1`,
+			f.session,
+		).Scan(&prompt); err != nil {
+			t.Fatalf("load scheduled checkin prompt: %v", err)
+		}
+		for _, want := range []string{
+			"Write the brief in this order",
+			"fall back to English (no saved UI language is set for this member)",
+			"match the member's current conversation language",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("scheduled prompt missing %q:\n%s", want, prompt)
+			}
+		}
+	})
+}

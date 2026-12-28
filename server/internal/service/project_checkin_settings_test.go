@@ -212,6 +212,14 @@ func TestBuildProjectCheckinPrompt_Manual(t *testing.T) {
 	if strings.Contains(prompt, "previous_brief") {
 		t.Errorf("no previous brief to show:\n%s", prompt)
 	}
+
+	// Scheduled check-in with no saved user.language and no HTTP locale hints
+	// leaves MemberLanguageLabel empty and uses the honest English fallback.
+	unsetPrompt := buildProjectCheckinPrompt(db.Project{ID: util.MustParseUUID("01020304-0000-0000-0000-000000000000"), Title: "Launch"},
+		projectCheckinChangeSummary{Manual: false, Instructions: defaultCheckinInstructions()}, time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC))
+	if !strings.Contains(unsetPrompt, "fall back to English (no saved UI language is set for this member)") {
+		t.Errorf("unset language scheduled prompt missing honest English fallback:\n%s", unsetPrompt)
+	}
 }
 
 func TestResolveSupportedUILocale(t *testing.T) {
