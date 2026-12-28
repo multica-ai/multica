@@ -287,6 +287,7 @@ func TestDaemonStopForceReportsFailureIfProfileRemainsLocked(t *testing.T) {
 	}
 	defer lock.Close()
 	pid := startBlockingChild(t)
+	recordDaemonPID(t, profile, pid)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(pid)}
 	_, port := stopTestServer(t, health, func() {})
 	if err := stopDaemonAndWait(profile, port, health, 0, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "still locked") {
