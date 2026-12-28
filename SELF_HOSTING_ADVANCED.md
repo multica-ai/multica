@@ -140,6 +140,29 @@ Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
 `16MiB` preview limit. A value below `2MiB` lowers both limits to that
 value. Restart the API to apply changes.
 
+#### Moving existing local attachments to object storage
+
+Setting `S3_BUCKET` selects the object-storage backend; it does not copy files
+from the uploads volume. Before switching, back up the uploads volume and keep
+the same Compose project and volume names during upgrades.
+
+For attachment records with site-relative `/uploads/<key>` URLs, copy each file
+relative to `LOCAL_UPLOAD_DIR` to the same `<key>` in the private bucket. For
+example, `workspaces/<workspace-id>/<attachment-id>.png` must retain the entire
+workspace path. The S3 reader strips only `/uploads/` from these records, so the
+existing attachment IDs and Markdown download links can stay unchanged. Do not
+flatten objects to their filenames. URLs written with an absolute
+`LOCAL_UPLOAD_BASE_URL` need a separately verified mapping before migration.
+
+Compare byte counts and SHA-256 hashes between source files and downloaded
+objects; exclude `.meta.json` sidecars and `.tmp` staging files from the copy.
+Keep the original volume and a separate backup until authenticated downloads,
+workspace/private-project denial cases, and anonymous object-access denial pass.
+Record which objects were copied or missing. A database backup alone does not
+contain the uploaded file bytes. Keep the bucket private and use `proxy` or
+`presign`; exposing `/uploads/` through a static file server bypasses attachment
+authorization.
+
 #### Local disk (default)
 
 | Variable | Description |
@@ -994,3 +1017,19 @@ docker compose -f docker-compose.selfhost.yml up -d
 
 Pin `MULTICA_IMAGE_TAG` in `.env` to an exact release like `v0.2.4` if you want to stay on a specific version. Migrations run automatically on backend startup. They are idempotent — running them multiple times has no effect.
 If the selected GHCR tag has not been published yet, fall back to `docker compose -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build`.
+
+## Browser notifications
+
+Online alerts use the existing realtime connection. To also deliver notifications after the page closes, serve the web app over HTTPS and configure Web Push on the API. Keep the same private key on every API replica of a deployment, and generate a different key for each independent deployment. No Multica relay or additional worker service is needed.
+
+1. Generate a private key once on a trusted machine. Save its output as a secret.
+
+   ```sh
+   node -e 'console.log(require("node:crypto").generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"jwk"}).d)'
+   ```
+
+2. Set `WEB_PUSH_PRIVATE_KEY` to that base64url value and `WEB_PUSH_CONTACT` to a monitored administrator email address (without a mailto prefix). The server derives the public key. With Compose, set both in the deployment environment and recreate the API container. Never expose the private key to the frontend or commit it.
+3. Allow outbound HTTPS on port 443 to `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com` and `*.notify.windows.com` (Windows Push Notification Services for Edge). Preserve the public origin and serve `/notifications.js` as JavaScript without a login redirect. In split-host setups the browser and API need working session cookies and CSRF configuration. Use separate web origins for separate installations.
+4. Sign in on the site and enable push under **Settings → Notifications**. On iOS or iPadOS 16.4+, first install to the Home Screen and launch from there. Close the page and trigger a mention from a different account. Check that the alert opens the right site and workspace.
+
+If only online alerts are available, check HTTPS, both server settings, the browser's notification permission and the service worker registration. Sign out and back in to replace a legacy token session. Unsupported push providers cannot register. After key rotation, reopen the site and enable push again. A normal HTTP LAN address does not support Web Push. Push delivery is best effort. Browser and OS settings, network restrictions, provider availability and server restarts can delay or drop alerts. The inbox remains available independently.

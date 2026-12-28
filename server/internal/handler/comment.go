@@ -2681,7 +2681,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
 		// An edit triggers again, so it is the edit that counts.
-		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
+		h.archiveActorInboxOnAgentComment(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
 	}
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
 	// Blocked mentions have their own diagnostic. Suppression, a question card,
@@ -3308,7 +3308,7 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 	origin := service.OriginNamed
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
-		origin = service.OriginDerived
+		origin = service.OriginCommentAssignee
 	case commentTriggerSourceMentionSquadLeader, commentTriggerSourceMentionAgent, commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 	default:
 		return errors.New("unsupported comment trigger source")

@@ -1799,33 +1799,36 @@ func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg Re
 	return items, nil
 }
 
-const settleInboxByIssueKeepingQuestions = `-- name: SettleInboxByIssueKeepingQuestions :execrows
+const settleInboxByIssue = `-- name: SettleInboxByIssue :execrows
 UPDATE inbox_item SET settled_at = $5::timestamptz
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND type <> 'agent_question'
+  AND (type <> 'agent_question' OR $6::bool)
   AND GREATEST(created_at, result_at) < $5::timestamptz
   AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < $5::timestamptz))
 `
 
-type SettleInboxByIssueKeepingQuestionsParams struct {
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	RecipientType string             `json:"recipient_type"`
-	RecipientID   pgtype.UUID        `json:"recipient_id"`
-	IssueID       pgtype.UUID        `json:"issue_id"`
-	ActedAt       pgtype.Timestamptz `json:"acted_at"`
+type SettleInboxByIssueParams struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	RecipientType    string             `json:"recipient_type"`
+	RecipientID      pgtype.UUID        `json:"recipient_id"`
+	IssueID          pgtype.UUID        `json:"issue_id"`
+	ActedAt          pgtype.Timestamptz `json:"acted_at"`
+	IncludeQuestions bool               `json:"include_questions"`
 }
 
 // The recipient put an agent to work on the issue at acted_at: what its active
-// rows asked of them by then is dealt with. An open question is not, only its
-// answer settles it. A row settled before is left alone unless a snooze brings it
-// back after that.
-func (q *Queries) SettleInboxByIssueKeepingQuestions(ctx context.Context, arg SettleInboxByIssueKeepingQuestionsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, settleInboxByIssueKeepingQuestions,
+// rows asked of them by then is dealt with. An open question is only when
+// include_questions says so: then the recipient set it aside, and it can still
+// be answered. A row settled before is left alone unless a snooze brings it back
+// after that.
+func (q *Queries) SettleInboxByIssue(ctx context.Context, arg SettleInboxByIssueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleInboxByIssue,
 		arg.WorkspaceID,
 		arg.RecipientType,
 		arg.RecipientID,
 		arg.IssueID,
 		arg.ActedAt,
+		arg.IncludeQuestions,
 	)
 	if err != nil {
 		return 0, err

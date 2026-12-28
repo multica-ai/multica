@@ -527,6 +527,29 @@ func TestProjectCheckin_InboxNeedsMeDedupeAlignsWithV1Sections(t *testing.T) {
 		resultIssue("Followed up", "question_follow_up", `{}`, own),
 	}
 
+	// 7) A question the user set aside no longer holds a running issue, until a
+	//    snooze that ends later brings it back.
+	question := func(title string, settledAt time.Time, snoozedUntil *time.Time) string {
+		t.Helper()
+		id, ident := createIssue(title, recentTime)
+		cols := testutil.Cols{
+			"workspace_id": util.UUIDToString(f.ws), "recipient_type": "member", "recipient_id": util.UUIDToString(f.owner),
+			"type": "agent_question", "issue_id": id, "title": title, "created_at": oldTime, "settled_at": settledAt,
+		}
+		if snoozedUntil != nil {
+			cols["snoozed_until"] = *snoozedUntil
+		}
+		f.fx.Insert(t, "inbox_item", cols)
+		f.fx.Task(t, util.UUIDToString(agentID), testutil.Cols{"runtime_id": f.runtime, "issue_id": id, "status": "running"})
+		return ident
+	}
+	snoozeEnded := now.Add(-time.Minute)
+	held = append(held, question("Question back from a snooze", recentTime, &snoozeEnded))
+	released = append(released,
+		question("Question set aside", recentTime, nil),
+		question("Question set aside after its snooze", now, &snoozeEnded),
+	)
+
 	proj := f.load(t)
 	var got []string
 	err := f.inTx(ctx, func(tx pgx.Tx, qtx *db.Queries) error {

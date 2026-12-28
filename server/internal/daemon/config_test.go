@@ -1031,6 +1031,22 @@ func TestLoadConfig_AutoUpdateDefault_CloudOn(t *testing.T) {
 	}
 }
 
+// A daemon set up with the hosted cloud's website address runs against the API
+// and gets the cloud's auto-update default.
+func TestLoadConfig_CloudWebsiteAddressIsCloud(t *testing.T) {
+	stageFakeAgent(t)
+	cfg, err := LoadConfig(Overrides{
+		ServerURL:      "https://multica.ai",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.ServerBaseURL != "https://api.multica.ai" || !cfg.AutoUpdateEnabled {
+		t.Fatalf("ServerBaseURL = %q, AutoUpdateEnabled = %v; want the cloud API with auto-update on", cfg.ServerBaseURL, cfg.AutoUpdateEnabled)
+	}
+}
+
 // TestLoadConfig_AutoUpdateEnv_ForcesOnForSelfHost lets a self-host operator
 // re-enable auto-update via env var, overriding the new conservative default.
 func TestLoadConfig_AutoUpdateEnv_ForcesOnForSelfHost(t *testing.T) {

@@ -237,10 +237,18 @@ interface ChatInputProps {
    *  project submenu. */
   projectContextUnsupported?: boolean;
   /** Monotonic nonce bumped by the owner whenever the compose box should grab
-   *  keyboard focus — currently on "new chat" so the user can type right away.
-   *  0 (the initial value) is inert, so a plain deep-link open never steals
-   *  focus; only an explicit bump does. */
+   *  keyboard focus — on a new chat, or once a switch to a chat has landed
+   *  with its draft loaded (`useComposerFocusRequest`), so the user can type
+   *  right away. 0 (the initial value) is inert, so a plain deep-link open
+   *  never steals focus; only an explicit bump does. */
   focusRequest?: number;
+  /** Called with `focusRequest` once it has been handled. An owner that
+   *  outlives this composer passes 0 afterwards so a remounted composer
+   *  doesn't replay it. */
+  onFocusRequestApplied?: (request: number) => void;
+  /** Reports the draft the editor holds (`null` once unmounted). It lags the
+   *  selected chat while an in-flight upload pins the previous draft. */
+  onDraftLoaded?: (draftKey: string | null) => void;
   /**
    * Optional storage/identity isolation for embedded chat surfaces that use
    * the shared composer without participating in the global chat selection
@@ -304,6 +312,8 @@ export function ChatInput({
   isProjectUpdating,
   projectContextUnsupported,
   focusRequest,
+  onFocusRequestApplied,
+  onDraftLoaded,
   draftKeyOverride,
   editorKeyOverride,
   hidden = false,
@@ -586,13 +596,23 @@ export function ChatInput({
   }, [draftKey, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
-  // started) so the user can type immediately. The editor's `focus()` latches
-  // through to `onCreate` when it isn't mounted yet, so this works even on the
-  // first render of a freshly-mounted compose box. `0` is inert on purpose.
+  // started, or a switch to a chat landed) so the user can type immediately.
+  // The editor's `focus()` latches through to `onCreate` when it isn't mounted
+  // yet, so this works even on the first render of a freshly-mounted compose
+  // box. `0` is inert on purpose. Handled requests are reported back so the
+  // owner can stop passing them to a later composer.
   useEffect(() => {
     if (!focusRequest) return;
     editorRef.current?.focus();
+    onFocusRequestApplied?.(focusRequest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [focusRequest]);
+
+  useEffect(() => {
+    if (!onDraftLoaded) return;
+    onDraftLoaded(loadedDraftKey);
+    return () => onDraftLoaded(null);
+  }, [loadedDraftKey, onDraftLoaded]);
 
   // Flush into the subscribed draft before waiting. Reading the live editor
   // alone can miss the next change if a character is typed and erased inside

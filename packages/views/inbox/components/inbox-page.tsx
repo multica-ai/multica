@@ -133,6 +133,7 @@ import {
   partitionV1InboxItems,
   placeV1InboxItem,
   presentV1InboxItem,
+  v1OpenQuestionMarks,
 } from "./v1-inbox-sections";
 import { useV1InboxPlacement } from "./use-v1-inbox-placement";
 import {
@@ -434,6 +435,10 @@ export function InboxPage() {
   const v1LiveSplit = useMemo(
     () => (v1Enabled && tab === "inbox" ? partitionV1InboxItems(visibleItems, v1Placement) : null),
     [v1Enabled, tab, visibleItems, v1Placement],
+  );
+  const v1OpenQuestions = useMemo(
+    () => (v1LiveSplit ? v1OpenQuestionMarks(v1LiveSplit.updates, v1Placement) : undefined),
+    [v1LiveSplit, v1Placement],
   );
   // The Waiting tab has no filters, and its count shows on every tab, so it is
   // read from the whole Inbox rather than from the rows the filters leave.
@@ -1591,6 +1596,7 @@ export function InboxPage() {
           workingEntries={v1WorkingEntries}
           selectedKey={selectedKey}
           keptRow={pageKeptRow}
+          openQuestions={v1OpenQuestions}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
           onAction={handleArchive}

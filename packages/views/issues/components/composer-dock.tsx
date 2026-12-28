@@ -16,10 +16,13 @@ import { cn } from "@multica/ui/lib/utils";
  */
 export function ComposerDock({
   question,
+  questionSlot,
   jump,
   className,
 }: {
   question?: ReactNode;
+  /** Self-contained animated question pill slot that owns its own `AnimatePresence`. */
+  questionSlot?: ReactNode;
   jump: ReactNode;
   /** Where the row sits: over the sticky composer, or pinned to the viewport bottom. */
   className: string;
@@ -32,6 +35,7 @@ export function ComposerDock({
         className,
       )}
     >
+      {questionSlot}
       <AnimatePresence initial={false}>
         {question}
         {jump}

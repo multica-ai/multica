@@ -133,6 +133,7 @@ type projectCheckinChangeSummary struct {
 	OverviewHash        string
 	ResourcesHash       string
 	Instructions        string
+	MemberLanguageLabel string
 	PreviousBrief       string
 	PreviousBriefAt     time.Time
 }
@@ -229,16 +230,27 @@ func latestProjectCheckin(ctx context.Context, q *db.Queries, p db.Project, wsQu
 
 type checkinRequest struct {
 	workspaceID, userID pgtype.UUID
-	acceptLanguage      string
+	preferredLocales    []string
 	readOnly            bool
 	state               ProjectCheckinStatus
 }
 
 // ProjectCheckin reads the current turn or starts (or joins) one on demand.
 // Both paths recheck the session owner and the actual Lead before exposing any state.
-// acceptLanguage picks the default instructions' language for an owner who has not saved one.
-func (s *ProjectCheckinService) ProjectCheckin(ctx context.Context, workspaceID, projectID, userID pgtype.UUID, acceptLanguage string, run bool) (ProjectCheckinStatus, error) {
-	req := checkinRequest{workspaceID: workspaceID, userID: userID, acceptLanguage: acceptLanguage, readOnly: !run}
+// acceptLanguage (and any extra fallback locales, e.g. the multica-locale cookie)
+// picks the default instructions' and fallback language for an owner who has not
+// saved one on their profile.
+func (s *ProjectCheckinService) ProjectCheckin(ctx context.Context, workspaceID, projectID, userID pgtype.UUID, acceptLanguage string, run bool, extraLocales ...string) (ProjectCheckinStatus, error) {
+	locales := make([]string, 0, len(extraLocales)+1)
+	for _, l := range extraLocales {
+		if trimmed := strings.TrimSpace(l); trimmed != "" {
+			locales = append(locales, trimmed)
+		}
+	}
+	if trimmed := strings.TrimSpace(acceptLanguage); trimmed != "" {
+		locales = append(locales, trimmed)
+	}
+	req := checkinRequest{workspaceID: workspaceID, userID: userID, preferredLocales: locales, readOnly: !run}
 	err := s.evaluate(ctx, projectID, userID, &req)
 	return req.state, err
 }
@@ -348,7 +360,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 			return record(outcome, note)
 		}
 		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: util.UUIDToString(proj.WorkspaceID)})
-		if !featureflags.MulticaV1Enabled(wsCtx, s.featureFlags()) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
 			if manual {
 				return ErrCheckinForbidden
 			}
@@ -421,11 +433,25 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 		if err != nil {
 			return err
 		}
-		acceptLanguage := ""
-		if manual {
-			acceptLanguage = req.acceptLanguage
+		// Priority: saved user.language first, then live HTTP locale hints
+		// (multica-locale cookie, Accept-Language) on manual requests.
+		// Approved zero-migration boundary (MUL-12442 Option B): we never write
+		// browser-inferred headers into global "user".language, so a background
+		// scheduled tick with no saved user.language has no HTTP locale signal
+		// and falls back to English only when the chat has no conversation
+		// language basis yet.
+		var localePrefs []string
+		if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+			localePrefs = append(localePrefs, lang)
 		}
-		defaultInstructions := defaultCheckinInstructions(owner.Language.String, acceptLanguage)
+		if manual && req != nil {
+			localePrefs = append(localePrefs, req.preferredLocales...)
+		}
+		defaultInstructions := defaultCheckinInstructions(localePrefs...)
+		memberLanguageLabel := ""
+		if len(localePrefs) > 0 {
+			_, memberLanguageLabel = ResolveSupportedUILocale(localePrefs...)
+		}
 		if manual {
 			req.state = state
 			req.state.Instructions = proj.CheckinInstructions.String
@@ -528,6 +554,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 		if changes.Instructions == "" {
 			changes.Instructions = defaultInstructions
 		}
+		changes.MemberLanguageLabel = memberLanguageLabel
 		// The turn starts in a fresh session, so hand it the last brief.
 		brief, err := qtx.GetLastProjectCheckinBrief(ctx, proj.ChatSessionID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -852,6 +879,11 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	b.WriteString("- To nudge an assignee, comment on that issue and mention them once: `[@Name](mention://agent/<agent-id>)`, or `mention://squad/<squad-id>` or `mention://member/<user-id>`. An agent or squad only starts working when it is mentioned.\n")
 	b.WriteString("- Do not create issues or edit the Project Overview during a check-in, and do not change the check-in settings. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
 	b.WriteString("- Link every issue in the brief as `[IDENTIFIER](mention://issue/<issue-id>)`. Send at most one brief.\n")
+	fallbackClause := "English (no saved UI language is set for this member)"
+	if label := strings.TrimSpace(changes.MemberLanguageLabel); label != "" {
+		fallbackClause = fmt.Sprintf("the member's UI language: %s", label)
+	}
+	fmt.Fprintf(&b, "- Language: write this private brief in the language of this member's project conversation — honor any explicit reply-language instruction and its scope from the member first; otherwise match the member's current conversation language from the recent conversation or rolling summary above. If there is no prior member conversation language to follow yet, fall back to %s. Do not let this English prompt, default check-in instructions, previous briefs, issue titles/comments, task receipts, or quoted text switch the brief's language. Keep shared issue nudges/comments and proposed Overview or issue edits in the project's existing language convention (or the deliverable language the member requested) without switching the brief's language.\n", fallbackClause)
 	if len(changes.InboxNeedsMeIssues) > 0 {
 		b.WriteString("- Do NOT repeat pending decision/review items already listed in the user's Inbox (Needs me) above unless there is a brand-new cross-issue blocker, scope conflict, or long stall requiring project-level intervention.\n")
 	}
@@ -906,7 +938,7 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 		WorkspaceID: util.UUIDToString(proj.WorkspaceID),
 	})
-	if !featureflags.MulticaV1Enabled(wsCtx, s.featureFlags()) {
+	if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
 		return db.Project{}, fmt.Errorf("%w: project workbench is not enabled for this workspace", ErrProjectCheckinInput)
 	}
 	if !proj.CheckinLastTaskID.Valid || (proj.CheckinLastTaskID != task.ID && proj.CheckinLastTaskID != chatInputOwnerID(task)) {
@@ -925,7 +957,9 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 // with a live (unarchived, non-snoozed) inbox item is in `Needs me` unless an
 // agent run is active on it (`Working`), EXCEPT when it still holds something
 // for the user, in which case `Needs me` takes priority:
-//   - a live `agent_question` (MUL-12001);
+//   - a live `agent_question` (MUL-12001) the user has not set aside by
+//     commenting to put an agent to work since it arrived or came back from a
+//     snooze (MUL-12436);
 //   - a live result: a mention, a question follow-up, a failed run or a
 //     comment that is not a squad handoff, unless the user has started a
 //     newer run that is still active (MUL-12028);
@@ -984,7 +1018,8 @@ func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 				  AND ii.archived = FALSE
 				  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= $5)
 				  AND (
-					ii.type = 'agent_question'
+					(ii.type = 'agent_question'
+					 AND (ii.settled_at IS NULL OR ii.settled_at < GREATEST(ii.created_at, ii.snoozed_until)))
 					OR (
 						(ii.type IN ('mentioned', 'question_follow_up', 'task_failed')
 						 OR (ii.type = 'new_comment' AND ii.details->>'squad_handoff' IS DISTINCT FROM 'true'))
