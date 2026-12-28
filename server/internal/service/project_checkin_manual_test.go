@@ -263,7 +263,7 @@ func TestProjectCheckinManual_BusyOfflineAndFailure(t *testing.T) {
 	if f.load(t).CheckinLastCheckedAt != p.CheckinLastCheckedAt {
 		t.Fatal("failed check-in swallowed an edit")
 	}
-	f.fx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now() WHERE id=$1`, f.project)
+	f.fx.Exec(t, `UPDATE project SET checkin_enabled=true,checkin_next_at=now()-interval '1 minute' WHERE id=$1`, f.project)
 	if err := f.processProject(ctx, f.project); err != nil {
 		t.Fatal(err)
 	}
