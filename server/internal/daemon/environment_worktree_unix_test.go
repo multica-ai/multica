@@ -21,18 +21,34 @@ import (
 // binary re-run as a server of the files in its working directory, the way a
 // dev server serves a checkout.
 func TestEnvironmentFileServerHelper(t *testing.T) {
-	if os.Getenv("ENVIRONMENT_FILE_SERVER") != "1" {
+	addrFile := os.Getenv("ENVIRONMENT_FILE_SERVER")
+	if addrFile == "" {
 		t.Skip("runs only as the environment another test starts")
 	}
 	dir, err := os.Getwd()
 	if err != nil {
 		os.Exit(2)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("MULTICA_PORT"))
+	// Not MULTICA_PORT: the localenv tests hand out the same range in another
+	// process, and could take the port between its allocation and this.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		os.Exit(2)
 	}
+	if os.WriteFile(addrFile+".tmp", []byte(ln.Addr().String()), 0o600) != nil || os.Rename(addrFile+".tmp", addrFile) != nil {
+		os.Exit(2)
+	}
 	http.Serve(ln, http.FileServer(http.Dir(dir)))
+}
+
+// waitForFile returns the trimmed content of a file another process writes.
+func waitForFile(path string) (string, error) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if data, err := os.ReadFile(path); err == nil {
+			return strings.TrimSpace(string(data)), nil
+		}
+	}
+	return "", errors.New("timed out waiting for " + filepath.Base(path))
 }
 
 func fetchStatus(t *testing.T, url string) (int, string) {
@@ -54,7 +70,8 @@ func TestRunTask_LocalWorktreeOutlivesTheRunForItsEnvironment(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".multica"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	config := "[environments.preview]\nstart = \"ENVIRONMENT_FILE_SERVER=1 exec '" + os.Args[0] + "' -test.run='^TestEnvironmentFileServerHelper$'\"\n"
+	addrFile := filepath.Join(t.TempDir(), "preview-address")
+	config := "[environments.preview]\nurl = \"\"\nstart = \"ENVIRONMENT_FILE_SERVER='" + addrFile + "' exec '" + os.Args[0] + "' -test.run='^TestEnvironmentFileServerHelper$'\"\n"
 	if err := os.WriteFile(filepath.Join(repo, ".multica", "environments.toml"), []byte(config), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -97,28 +114,22 @@ done
 	})
 	owner := localenv.Task{TaskID: firstTask.ID, IssueID: firstTask.IssueID, WorkspaceID: firstTask.WorkspaceID}
 	started := make(chan error, 1)
-	var preview localenv.Environment
+	var previewURL string
 	go func() {
 		started <- func() error {
 			defer os.WriteFile(readyFile+".go", nil, 0o600)
-			var workDir string
-			for deadline := time.Now().Add(30 * time.Second); workDir == ""; time.Sleep(20 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					return errors.New("the agent never reported its directory")
-				}
-				data, _ := os.ReadFile(readyFile)
-				workDir = strings.TrimSpace(string(data))
-			}
-			task := owner
-			task.RootDir = workDir
-			env, err := d.environments.manager.Start(task, workDir, "preview", os.Getenv("PATH"))
+			workDir, err := waitForFile(readyFile)
 			if err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			preview = d.environments.manager.WaitReady(ctx, env.Key)
-			return nil
+			task := owner
+			task.RootDir = workDir
+			if _, err := d.environments.manager.Start(task, workDir, "preview", os.Getenv("PATH")); err != nil {
+				return err
+			}
+			addr, err := waitForFile(addrFile)
+			previewURL = "http://" + addr
+			return err
 		}()
 	}()
 	t.Cleanup(func() { d.environments.manager.Stop(owner, "preview") })
@@ -130,10 +141,7 @@ done
 	if err != nil || first.Status != "completed" || first.BranchName == "" || first.DurableWorkDir != repo {
 		t.Fatalf("first run = %+v, err=%v\nlogs:\n%s", first, err, logs.String())
 	}
-	if preview.State != localenv.StateRunning {
-		t.Fatalf("preview = %+v, want running", preview)
-	}
-	if status, body := fetchStatus(t, preview.URL+"/page.txt"); status != http.StatusOK || body != "first\n" {
+	if status, body := fetchStatus(t, previewURL+"/page.txt"); status != http.StatusOK || body != "first\n" {
 		t.Fatalf("preview after the run = %d %q, want its page", status, body)
 	}
 
@@ -150,7 +158,7 @@ done
 	if got := gitOK(t, repo, "show", first.BranchName+":page.txt"); got != "first\nsecond" {
 		t.Fatalf("page on the branch = %q, want both runs' lines", got)
 	}
-	if status, body := fetchStatus(t, preview.URL+"/page.txt"); status != http.StatusOK || body != "first\n" {
+	if status, body := fetchStatus(t, previewURL+"/page.txt"); status != http.StatusOK || body != "first\n" {
 		t.Fatalf("preview after the second run = %d %q, want the first run's page", status, body)
 	}
 
@@ -163,7 +171,7 @@ done
 		t.Fatal(err)
 	}
 	restarted.releaseWorktrees()
-	if status, _ := fetchStatus(t, preview.URL+"/page.txt"); status != http.StatusOK {
+	if status, _ := fetchStatus(t, previewURL+"/page.txt"); status != http.StatusOK {
 		t.Fatalf("preview after a daemon restart = %d", status)
 	}
 	if _, err := restarted.manager.Stop(owner, "preview"); err != nil {

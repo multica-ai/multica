@@ -58,7 +58,7 @@ func (w *LocalWorktree) retain(tip string, empty bool) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(filepath.FromSlash(adminDir), retainedWorktreeFile), data, 0o600)
+	return writeFileAtomic(filepath.Join(filepath.FromSlash(adminDir), retainedWorktreeFile), data, 0o600)
 }
 
 // ReleaseRetainedWorktree removes the worktree at path if Finalize kept it for
@@ -71,7 +71,8 @@ func ReleaseRetainedWorktree(path string, reserve func(string) (func(), bool), t
 	if err != nil {
 		return fmt.Errorf("resolve the worktree's git directory: %w", err)
 	}
-	data, err := os.ReadFile(filepath.Join(filepath.FromSlash(adminDir), retainedWorktreeFile))
+	marker := filepath.Join(filepath.FromSlash(adminDir), retainedWorktreeFile)
+	data, err := os.ReadFile(marker)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -82,11 +83,6 @@ func ReleaseRetainedWorktree(path string, reserve func(string) (func(), bool), t
 	if err := json.Unmarshal(data, &kept); err != nil {
 		return fmt.Errorf("read %s: %w", retainedWorktreeFile, err)
 	}
-	release, ok := reserve(path)
-	if !ok {
-		return nil
-	}
-	defer release()
 
 	w := &LocalWorktree{GitRoot: kept.GitRoot, Path: path, Branch: kept.Branch, TrashPath: trashPath, taskID: kept.TaskID}
 	var detached string
@@ -96,6 +92,16 @@ func ReleaseRetainedWorktree(path string, reserve func(string) (func(), bool), t
 		return err
 	}
 	defer lease.unlock()
+	if _, err := os.Lstat(marker); errors.Is(err, os.ErrNotExist) {
+		return nil // removed while this waited for the lock
+	}
+	// Reserved under the lock, as in Finalize, so that it ends before the
+	// deletion: by then the path may hold the next run's worktree.
+	release, ok := reserve(path)
+	if !ok {
+		return nil
+	}
+	defer release()
 
 	head, err := runGitTrimmed(path, "rev-parse", "--verify", "HEAD")
 	if err != nil {

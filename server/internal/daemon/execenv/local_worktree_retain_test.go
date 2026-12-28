@@ -96,6 +96,39 @@ func TestRetainedWorktreeKeepsAnEmptyBranchForTheNextRun(t *testing.T) {
 	}
 }
 
+// Once the worktree has moved to the trash, its path belongs to the
+// conversation's next run. A reservation held through the deletion, or while
+// waiting for the repository, would refuse that run's environments.
+func TestReleaseRetainedWorktreeReservesThePathOnlyWhileRemovingIt(t *testing.T) {
+	repo := newTestRepo(t)
+	wt, _ := prepareWithTrash(t, repo)
+	wt.ReserveRemoval = reserveRefused
+	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
+	finalizeOK(t, wt)
+
+	reserved, deleted := false, false
+	reserve := func(string) (func(), bool) {
+		if !repositoryLocked(t, repo) {
+			t.Error("the path is reserved before the repository lock is held")
+		}
+		reserved = true
+		return func() { reserved = false }, true
+	}
+	swapDetachedWorktreeRemoval(t, func(dir string) error {
+		if reserved {
+			t.Error("the path is still reserved while the moved worktree is deleted")
+		}
+		deleted = true
+		return os.RemoveAll(dir)
+	})
+	if err := ReleaseRetainedWorktree(wt.Path, reserve, wt.TrashPath, worktreeTestLogger()); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted {
+		t.Fatal("the worktree was not deleted through the trash directory")
+	}
+}
+
 // A running task's worktree, or one kept because its delivery failed, may hold
 // the only copy of work.
 func TestReleaseRetainedWorktreeLeavesOtherWorktreesAlone(t *testing.T) {

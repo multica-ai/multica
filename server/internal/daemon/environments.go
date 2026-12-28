@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
@@ -189,20 +190,21 @@ func (s *environmentService) reserveRemoval(worktreePath string) (release func()
 // for as long as the ended environment stays in the snapshot; after that the
 // worktree goes with its task directory, when GC removes that.
 func (s *environmentService) releaseWorktrees() {
-	worktrees := make(map[string]bool)
+	worktrees := make(map[string]bool) // whether every environment in it has ended
 	for _, env := range s.manager.Snapshot() {
-		if env.State != localenv.StateExited && env.State != localenv.StateStopped {
-			continue
-		}
 		root, _, ok := resolveWorktreePriorEnvRoot(s.workspacesRoot, env.Dir)
 		if !ok {
 			continue
 		}
 		path := filepath.Join(root, execenv.LocalWorktreeDirName)
-		if _, err := os.Lstat(path); err == nil {
-			worktrees[path] = true
-		}
+		othersEnded, seen := worktrees[path]
+		ended := env.State == localenv.StateExited || env.State == localenv.StateStopped
+		worktrees[path] = ended && (othersEnded || !seen)
 	}
+	maps.DeleteFunc(worktrees, func(path string, ended bool) bool {
+		_, err := os.Lstat(path)
+		return !ended || err != nil
+	})
 	if len(worktrees) == 0 || !s.releasing.CompareAndSwap(false, true) {
 		return
 	}
