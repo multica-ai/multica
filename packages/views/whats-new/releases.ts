@@ -3,7 +3,7 @@ import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
 import { SkillIcon } from "../skills/lib/skill-icon";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SIDEBAR_MOVE_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, TWO_FACTOR_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, TWO_FACTOR_HERO, VOICE_HERO, WAKE_ON_DELIVERY_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -101,51 +101,9 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         },
       },
       {
-        id: "move-issues-in-sidebar",
-        icon: FolderKanban,
-        hero: SIDEBAR_MOVE_HERO,
-        copy: {
-          en: {
-            title: "Drag issues between projects",
-            body: "Under Projects in the sidebar, drag an issue onto another project to move it there. Drop it on No project to take it out, or click Undo if you change your mind.",
-          },
-          "zh-Hans": {
-            title: "在侧边栏拖动任务换项目",
-            body: "在侧边栏的「项目」中，把任务拖到另一个项目上即可移动；拖到「无项目」会将它移出项目。拖错了，点「撤销」即可。",
-          },
-          "zh-Hant": {
-            title: "在側邊欄拖曳任務換專案",
-            body: "在側邊欄的「專案」中，把任務拖到另一個專案上即可移動；拖到「無專案」會將它移出專案。拖錯了，點選「撤銷」即可。",
-          },
-          ja: {
-            title: "タスクをドラッグして別のプロジェクトへ",
-            body: "サイドバーの「プロジェクト」で、タスクを別のプロジェクトにドラッグすると移動できます。「プロジェクトなし」にドロップするとプロジェクトから外れ、間違えたときは「元に戻す」で取り消せます。",
-          },
-          ko: {
-            title: "태스크를 드래그해 프로젝트 옮기기",
-            body: "사이드바의 '프로젝트'에서 태스크를 다른 프로젝트로 드래그하면 옮겨집니다. '프로젝트 없음'에 놓으면 프로젝트에서 빠지고, 잘못 옮겼다면 '실행 취소'를 누르세요.",
-          },
-          fr: {
-            title: "Glissez une tâche d'un projet à l'autre",
-            body: "Sous Projets, dans la barre latérale, faites glisser une tâche sur un autre projet pour l'y déplacer. Déposez-la sur Aucun projet pour la retirer de son projet, ou cliquez sur Annuler en cas d'erreur.",
-          },
-          es: {
-            title: "Arrastra tareas entre proyectos",
-            body: "En Proyectos, en la barra lateral, arrastra una tarea a otro proyecto para moverla. Suéltala en Sin proyecto para sacarla del suyo, o haz clic en Deshacer si cambias de idea.",
-          },
-          ru: {
-            title: "Перетаскивайте задачи между проектами",
-            body: "В разделе «Проекты» на боковой панели перетащите задачу на другой проект, чтобы перенести её. Отпустите её на «Нет проекта», чтобы убрать из проекта, а если передумали, нажмите «Отменить».",
-          },
-          "pt-BR": {
-            title: "Arraste tarefas entre projetos",
-            body: "Em Projetos, na barra lateral, arraste uma tarefa para outro projeto para movê-la. Solte-a em Sem projeto para tirá-la do projeto, ou clique em Desfazer se mudar de ideia.",
-          },
-        },
-      },
-      {
         id: "wake-on-delivery",
         icon: AlarmClock,
+        hero: WAKE_ON_DELIVERY_HERO,
         copy: {
           en: {
             title: "Wake an agent when its sub-issues are delivered",

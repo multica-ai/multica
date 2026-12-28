@@ -45,7 +45,7 @@ describe("What's new hero art", () => {
     ["natural-dates", ["Inbox", "fri 3pm", "Snooze until", "Custom..."]],
     ["create-issue-dialog", ["New issue", "Title (auto-generated if empty)", "MUL-128"]],
     ["two-step-verification", ["Two-step verification", "Passkey", "Add passkey", "Authenticator app", "Turn on"]],
-    ["move-issues-in-sidebar", ["Projects", "Web app", "Desktop app", "MUL-128"]],
+    ["wake-on-delivery", ["Sub-issues", "Wakes Builder on delivery", "When to wake", "After all are delivered", "After all are closed", "Don't wake"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);

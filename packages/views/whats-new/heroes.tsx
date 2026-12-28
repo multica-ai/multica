@@ -45,6 +45,7 @@ import {
   Users,
   WeChat,
 } from "@multica/ui/icons";
+import { BellToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
@@ -1414,42 +1415,44 @@ function TwoFactorArt() {
   );
 }
 
-/* ── Sidebar move: an issue dragged from one project onto another ──── */
+/* ── Wake on delivery: the wakeup label beside Sub-issues and its timing ── */
 
-const SIDEBAR_MOVE_SAMPLE = { identifier: "MUL-128" };
-
-function SidebarIssueArt({ width, dragged }: { width: number; dragged?: boolean }) {
-  return (
-    <div className={cn("flex h-7 items-center gap-2 px-3", dragged && "opacity-40")}>
-      <StatusIcon status="todo" className="size-3.5 shrink-0" />
-      <span className="h-1.5 rounded-full bg-foreground/45" style={{ width }} />
-    </div>
-  );
-}
-
-function SidebarMoveArt() {
-  const { t } = useT("layout");
+function WakeOnDeliveryArt() {
+  const { t } = useT("issues");
   return (
     <>
-      <Surface className="top-3 left-6 w-[15rem]">
-        <div className="flex h-8 items-center gap-1 px-3">
-          <span className="text-label font-medium">{t(($) => $.nav.projects)}</span>
-          <ChevronDown className="size-3 text-muted-foreground" />
-          <Plus className="ml-auto size-3.5 text-muted-foreground" />
+      <Surface className="top-3 left-6 w-[22rem]">
+        <div className="flex h-9 items-center gap-2 px-3">
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0 text-label font-medium">{t(($) => $.detail.sub_issues_label)}</span>
+          <span className="flex h-6 min-w-0 items-center gap-1 rounded-md bg-accent px-1.5 text-caption text-muted-foreground">
+            <BellToggleIcon active className="size-3.5 shrink-0" />
+            <span className="truncate">{t(($) => $.wakeups.system.chip_wake_delivered, { name: SAMPLE.agent })}</span>
+          </span>
         </div>
-        <div className="space-y-px px-1 pb-8">
-          <FolderTreeRow icon={<FolderKanban />} label={SAMPLE.webApp} />
-          <div className="ml-4">
-            <SidebarIssueArt width={104} />
-            <SidebarIssueArt width={84} dragged />
-          </div>
-          <FolderTreeRow icon={<FolderKanban />} label={SAMPLE.desktopApp} className="bg-accent ring-1 ring-surface-border" />
+        <div className="px-3 pb-8">
+          {[128, 96, 144, 112].map((width) => (
+            <div key={width} className="flex h-7 items-center gap-2">
+              <StatusIcon status="in_review" className="size-3.5 shrink-0" />
+              <span className="h-1.5 rounded-full bg-muted-foreground/30" style={{ width }} />
+            </div>
+          ))}
         </div>
       </Surface>
-      <Menu className="top-[7.9rem] left-[10.5rem] flex h-8 w-44 -rotate-3 items-center gap-2 px-2.5">
-        <StatusIcon status="todo" className="size-3.5 shrink-0" />
-        <span className="shrink-0 text-caption text-muted-foreground">{SIDEBAR_MOVE_SAMPLE.identifier}</span>
-        <span className="h-1.5 w-16 rounded-full bg-foreground/55" />
+      <Menu className="top-[3.25rem] left-[7.5rem] w-[15rem]">
+        <div className="flex h-6 items-center px-2 text-caption text-muted-foreground">
+          {t(($) => $.wakeups.system.timing)}
+        </div>
+        <div className="flex h-7 items-center justify-between gap-2 rounded-md bg-accent px-2 text-label">
+          <span className="truncate">{t(($) => $.wakeups.system.timing_delivered)}</span>
+          <Check className="size-3.5 shrink-0" />
+        </div>
+        <div className="flex h-7 items-center px-2 text-label">
+          <span className="truncate">{t(($) => $.wakeups.system.timing_closed)}</span>
+        </div>
+        <div className="flex h-7 items-center px-2 text-label">
+          <span className="truncate">{t(($) => $.wakeups.system.timing_off)}</span>
+        </div>
       </Menu>
     </>
   );
@@ -1481,4 +1484,4 @@ export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitAr
 export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
 export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
 export const TWO_FACTOR_HERO: WhatsNewHero = { ground: "brand", Art: TwoFactorArt };
-export const SIDEBAR_MOVE_HERO: WhatsNewHero = { ground: "orange", Art: SidebarMoveArt };
+export const WAKE_ON_DELIVERY_HERO: WhatsNewHero = { ground: "orange", Art: WakeOnDeliveryArt };
