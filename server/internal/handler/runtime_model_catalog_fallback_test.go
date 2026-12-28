@@ -99,16 +99,21 @@ func TestReportModelListResult_FallbackDoesNotPoisonCache(t *testing.T) {
 		t.Fatalf("report fallback: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
-	// The stand-in is still returned to whoever asked for THIS request...
+	// The refresh that asked for THIS request gets the real catalog back,
+	// labelled with its capture time, instead of the stand-in (#11975)...
+	cachedAt := snapshot.StoredAt
 	stored, err := testHandler.ModelListStore.Get(ctx, fallback.ID)
 	if err != nil || stored == nil {
 		t.Fatalf("expected the fallback report to be stored: %v %v", stored, err)
 	}
-	if len(stored.Models) != 2 {
-		t.Errorf("the fallback list must still reach the picker, got %+v", stored.Models)
+	if stored.Status != ModelListCompleted || len(stored.Models) != 2 || stored.Models[0].ID != "hy3" {
+		t.Errorf("a fallback report must answer with the cached catalog, got %s %+v", stored.Status, stored.Models)
+	}
+	if !stored.Cached || stored.CachedAt == nil || !stored.CachedAt.Equal(cachedAt) {
+		t.Errorf("the substituted catalog must carry its cache time: cached=%v cached_at=%v want %v", stored.Cached, stored.CachedAt, cachedAt)
 	}
 
-	// ...but it must not have replaced or evicted the real catalog.
+	// ...and the stand-in must not have replaced, evicted or refreshed it.
 	snapshot, err = cache.Get(ctx, testRuntimeID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -118,6 +123,41 @@ func TestReportModelListResult_FallbackDoesNotPoisonCache(t *testing.T) {
 	}
 	if len(snapshot.Models) != 2 || snapshot.Models[0].ID != "hy3" {
 		t.Errorf("cached catalog was overwritten by the stand-in: %+v", snapshot.Models)
+	}
+	if !snapshot.StoredAt.Equal(cachedAt) {
+		t.Errorf("a fallback report must not extend the cached catalog's lifetime: stored_at %v, want %v", snapshot.StoredAt, cachedAt)
+	}
+}
+
+// TestReportModelListResult_FallbackWithoutCacheReturnsReportedModels covers
+// the first refresh on a runtime: with no complete catalog to fall back on, the
+// incomplete list is still better than nothing, so the picker gets it as-is.
+func TestReportModelListResult_FallbackWithoutCacheReturnsReportedModels(t *testing.T) {
+	ctx := context.Background()
+	cache := withModelListStores(t)
+
+	request, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if w := reportModelList(t, request.ID, map[string]any{
+		"status":    "completed",
+		"supported": true,
+		"fallback":  true,
+		"models":    []map[string]any{{"id": "p/m", "label": "p/m"}},
+	}); w.Code != http.StatusOK {
+		t.Fatalf("report fallback: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	stored, err := testHandler.ModelListStore.Get(ctx, request.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("expected the fallback report to be stored: %v %v", stored, err)
+	}
+	if len(stored.Models) != 1 || stored.Models[0].ID != "p/m" || stored.Cached || stored.CachedAt != nil {
+		t.Errorf("a cold-cache fallback must reach the picker unchanged: %+v", stored)
+	}
+	if snapshot, err := cache.Get(ctx, testRuntimeID); err != nil || snapshot != nil {
+		t.Errorf("a fallback report must not seed the cache: %v %v", snapshot, err)
 	}
 }
 

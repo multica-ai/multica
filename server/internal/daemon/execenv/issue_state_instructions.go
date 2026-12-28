@@ -43,7 +43,7 @@ import (
 // its values are per-run, and the brief stays byte-identical across runs of a
 // resumed session (MUL-5377).
 func BuildIssueStateHint(issueID, issueStatus, assigneeType, assigneeID string, changedFields []string, deltaKnown, resumed bool) string {
-	readCommand := fmt.Sprintf("`multica issue get %s --output json`", issueID)
+	readCommand := fmt.Sprintf("`multica issue get %s --compact --output json`", issueID)
 	// The cold instruction is a literal, not a format of the other two: it is
 	// what every non-resumed run is handed, and the tests that pin the cold
 	// path pin these exact bytes. It asks for the issue read in the same turn

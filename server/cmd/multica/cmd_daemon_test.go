@@ -396,6 +396,107 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 		}
 	})
 
+	t.Run("tls handshake timeout names the GODEBUG check", func(t *testing.T) {
+		t.Parallel()
+		// A network that drops Go's large post-quantum ClientHello lets the
+		// TCP connection open, so this is neither "refused" nor an i/o
+		// timeout; the shared CLI hint is what tells the user what to try.
+		logPath := writeLog(t, "daemon.log", "18:40:46.588 INF starting daemon component=daemon\n")
+		errLogPath := writeLog(t, "daemon.err.log", `Error: list workspaces: Get "https://api.multica.ai/api/daemon/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if !strings.Contains(msg, cli.TLSHandshakeTimeoutMessage()) || !strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want the TLS handshake timeout hint", msg)
+		}
+		if !strings.Contains(msg, logPath) {
+			t.Fatalf("error = %q, want pointer to the log file", msg)
+		}
+		if strings.Contains(msg, "net/http") {
+			t.Fatalf("error = %q, want no raw log lines for a classified failure", msg)
+		}
+	})
+
+	// The opening token renewal only logs its failure at debug level and
+	// startup carries on. The child then prints its final error as-is
+	// (main writes cli.FormatError output, no "Error: " prefix) to the crash
+	// sink. The TLS hint must follow that exit cause, not the earlier
+	// debug line.
+	const renewalTLSTimeout = `18:40:46.588 DBG token renewal failed; will retry on next cycle component=daemon error="Post \"https://api.multica.ai/api/tokens/current/renew\": net/http: TLS handshake timeout"
+`
+
+	t.Run("renewal tls timeout then workspace query 503 keeps the 503", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", `list workspaces: GET /api/daemon/workspaces returned 503: {"error":"service unavailable"}
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		msg := err.Error()
+		if strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want no TLS hint when the exit cause is not a TLS handshake timeout", msg)
+		}
+		if !strings.Contains(msg, "returned 503") {
+			t.Fatalf("error = %q, want the real exit cause kept", msg)
+		}
+	})
+
+	t.Run("renewal and workspace query both hit tls timeout", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", `list workspaces: Get "https://api.multica.ai/api/daemon/workspaces": net/http: TLS handshake timeout
+`)
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		if msg := err.Error(); !strings.Contains(msg, cli.TLSHandshakeTimeoutMessage()) {
+			t.Fatalf("error = %q, want the TLS handshake timeout hint", msg)
+		}
+	})
+
+	t.Run("debug-only tls timeout with no crash output is not the exit cause", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", renewalTLSTimeout)
+		errLogPath := writeLog(t, "daemon.err.log", "")
+		err := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "https://api.multica.ai")
+		if msg := err.Error(); strings.Contains(msg, "GODEBUG=tlsmlkem=0") {
+			t.Fatalf("error = %q, want no TLS hint from a debug-level renewal failure", msg)
+		}
+	})
+
+	// Startup reports what the agent CLIs printed. Their own login and network
+	// errors must not be blamed on the Multica server.
+	const brokenAgentWarnings = `18:00:00.001 WRN skip registering runtime component=daemon name=claude attempts=2 error="detect version for /opt/claude: exit status 1; stderr: not authenticated"
+18:00:00.002 WRN skip registering runtime component=daemon name=codex attempts=2 error="detect version for /opt/codex: exit status 1; stderr: connect to proxy: connection refused"
+`
+
+	t.Run("no usable agent CLI wins over the CLIs' own errors", func(t *testing.T) {
+		t.Parallel()
+		reason := "failed to register runtimes for any of the 1 workspace(s): no agent runtimes could be registered: " + daemon.NoUsableAgentCLI +
+			": claude: version detection failed: detect version for /opt/claude: exit status 1; stderr: not authenticated; codex: version detection failed: detect version for /opt/codex: exit status 1; stderr: connect to proxy: connection refused; install claude"
+		logPath := writeLog(t, "daemon.log", brokenAgentWarnings)
+		errLogPath := writeLog(t, "daemon.err.log", reason+"\n")
+		for name, logs := range map[string]daemonStartupLogs{
+			"crash sink":     {logPath: logPath, errLogPath: errLogPath},
+			"structured log": {logPath: writeLog(t, "daemon.log", brokenAgentWarnings+reason+"\n")},
+		} {
+			msg := daemonStartupFailureError(logs, nil, "", "http://localhost:8080").Error()
+			if want := "daemon failed to start: " + reason + "\nFull log: " + logs.logPath; msg != want {
+				t.Errorf("%s: error = %q, want %q", name, msg, want)
+			}
+		}
+	})
+
+	t.Run("a CLI's own error does not hide a server failure", func(t *testing.T) {
+		t.Parallel()
+		logPath := writeLog(t, "daemon.log", brokenAgentWarnings)
+		errLogPath := writeLog(t, "daemon.err.log", "failed to register runtimes for any of the 1 workspace(s): no agent runtimes could be registered: custom runtimes could not be fetched: GET /api/daemon/workspaces/ws-1/runtime-profiles returned 500: boom\n")
+		msg := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "http://localhost:8080").Error()
+		if strings.Contains(msg, "rejected your login token") || strings.Contains(msg, "cannot reach") {
+			t.Fatalf("error = %q, want no login or connection advice from an agent CLI's error", msg)
+		}
+		if !strings.Contains(msg, "returned 500") {
+			t.Fatalf("error = %q, want the server failure kept", msg)
+		}
+	})
+
 	t.Run("unrecognized failure keeps filtered excerpt plus crash output", func(t *testing.T) {
 		t.Parallel()
 		logPath := writeLog(t, "daemon.log", `18:00:00.001 DBG some debug detail component=daemon
@@ -790,8 +891,8 @@ func TestEnumerateDiskUsageRoots(t *testing.T) {
 	redirectTestHome(t, home)
 	t.Setenv("MULTICA_WORKSPACES_ROOT", "")
 
-	// Two profiles configured under ~/.multica/profiles, but only one has its
-	// workspaces root created on disk; the other (never-run) profile is skipped.
+	// A flat profile can still have disk usage even without config.json.
+	// A profile with no workspaces root is skipped.
 	mkdirProfile(t, home, "desktop-host")
 	mkdirProfile(t, home, "never-ran")
 	writeDiskUsageTaskFile(t, home, "desktop-host", "ws1", "task1", "workdir/main.go")

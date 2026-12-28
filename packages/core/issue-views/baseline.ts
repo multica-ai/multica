@@ -16,6 +16,10 @@ import type { IssuePriority, IssueStatus, ProjectStatus, PropertyFilterValue } f
 import { isKnownPropertyFilterOp, isPropertyOperatorFilter, propertyFilterValueKey } from "../types";
 import { PRIORITY_DISPLAY_ORDER } from "../issues/config";
 import { PROJECT_STATUS_ORDER } from "../projects/config";
+import {
+  actorKindForViewVariant,
+  type WorkspaceIssueActorKind,
+} from "../issues/surface/scope";
 
 /**
  * The open saved view's query, normalized for two jobs:
@@ -27,6 +31,7 @@ import { PROJECT_STATUS_ORDER } from "../projects/config";
  * them; chips only show what the user layered on top.
  */
 export interface IssueViewBaseline {
+  assigneeType: WorkspaceIssueActorKind;
   status: Set<string>;
   priority: Set<string>;
   /** Actor keys as `${type}:${id}`. */
@@ -83,7 +88,11 @@ function actorArray(v: unknown): ActorFilterValue[] {
   );
 }
 
-export function baselineFromQuery(query: Record<string, unknown>): IssueViewBaseline {
+export function baselineFromQuery(
+  query: Record<string, unknown>,
+  scopeVariant?: string | null,
+): IssueViewBaseline {
+  const assigneeType = actorKindForViewVariant(scopeVariant);
   // Unknown enum members (a newer server, a hand-edited blob) are dropped —
   // a value the store cannot represent must not enter the snapshot.
   //
@@ -148,6 +157,7 @@ export function baselineFromQuery(query: Record<string, unknown>): IssueViewBase
   }
 
   return {
+    assigneeType,
     status: new Set(statusFilters),
     priority: new Set(priorityFilters),
     assignee: new Set(assigneeFilters.map(actorFilterKey)),
@@ -166,6 +176,7 @@ export function baselineFromQuery(query: Record<string, unknown>): IssueViewBase
     date: dateFilter,
     property,
     raw: {
+      assigneeTypeFilter: assigneeType,
       statusFilters,
       priorityFilters,
       assigneeFilters,
@@ -189,10 +200,14 @@ export function baselineFromQuery(query: Record<string, unknown>): IssueViewBase
 }
 
 /** How many filter dimensions a saved query constrains, for summaries. */
-export function issueViewFilterCount(query: Record<string, unknown>): number {
-  const { raw } = baselineFromQuery(query);
+export function issueViewFilterCount(
+  query: Record<string, unknown>,
+  scopeVariant?: string | null,
+): number {
+  const { raw } = baselineFromQuery(query, scopeVariant);
   return (
     [
+      raw.assigneeTypeFilter !== "all",
       raw.statusFilters.length,
       raw.priorityFilters.length,
       raw.assigneeFilters.length || raw.includeNoAssignee,

@@ -221,8 +221,8 @@ export class TestApiClient {
     }
   }
 
-  async createDoc(title: string, content: string, folderId?: string) {
-    const res = await this.authedFetch("/api/docs", {method: "POST", body: JSON.stringify({title, content, folder_id: folderId})});
+  async createDoc(title: string, content: string, folderId?: string, visibility?: "workspace" | "private") {
+    const res = await this.authedFetch("/api/docs", {method: "POST", body: JSON.stringify({title, content, folder_id: folderId, visibility})});
     if (!res.ok) throw new Error(`create doc: ${res.status} ${await res.text()}`);
     const doc = await res.json() as {id: string; revision: number; title: string; content: string};
     this.createdDocIds.push(doc.id); return doc;
@@ -231,7 +231,7 @@ export class TestApiClient {
   async getDoc(id: string, { flush = false } = {}) {
     const res = await this.authedFetch(`/api/docs/${id}${flush ? "?flush=true" : ""}`);
     if (!res.ok) throw new Error(`get doc: ${res.status}`);
-    return await res.json() as {id: string; revision: number; title: string; content: string; folder_id: string | null; version_count: number};
+    return await res.json() as {id: string; revision: number; title: string; content: string; folder_id: string | null; visibility: "workspace" | "private"; owner_id: string | null; version_count: number};
   }
   async updateDoc(id: string, base: number, content: string) {
     const res = await this.authedFetch(`/api/docs/${id}`, {method: "PATCH", body: JSON.stringify({base_revision: base, content})});

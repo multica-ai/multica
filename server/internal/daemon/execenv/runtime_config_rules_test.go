@@ -316,7 +316,7 @@ func TestAntigravityRuleFilesStayOutOfCommits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(antigravityRulesDir(dir), ".gitignore")); !os.IsNotExist(err) {
 		t.Fatalf("no .gitignore may be written into the repository, stat err = %v", err)
 	}
-	if err := ExcludeRuntimeRuleFilesFromGit(agentEnv, dir, t.TempDir()); err != nil {
+	if err := ExcludeRuntimeFilesFromGit(agentEnv, dir, t.TempDir(), AntigravityRuleFilesGitExcludePattern); err != nil {
 		t.Fatal(err)
 	}
 	git("add", "-A")
@@ -326,10 +326,10 @@ func TestAntigravityRuleFilesStayOutOfCommits(t *testing.T) {
 }
 
 // GIT_CONFIG_* entries already in the environment are kept.
-func TestExcludeRuntimeRuleFilesFromGitAppendsConfig(t *testing.T) {
+func TestExcludeRuntimeFilesFromGitAppendsConfig(t *testing.T) {
 	t.Parallel()
 	agentEnv := map[string]string{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "x"}
-	if err := ExcludeRuntimeRuleFilesFromGit(agentEnv, t.TempDir(), t.TempDir()); err != nil {
+	if err := ExcludeRuntimeFilesFromGit(agentEnv, t.TempDir(), t.TempDir(), AntigravityRuleFilesGitExcludePattern); err != nil {
 		t.Fatal(err)
 	}
 	if agentEnv["GIT_CONFIG_COUNT"] != "2" || agentEnv["GIT_CONFIG_KEY_0"] != "user.name" || agentEnv["GIT_CONFIG_KEY_1"] != "core.excludesFile" {
@@ -470,7 +470,7 @@ func TestAntigravityRuleFilesThroughRepositoryLinkStayOutOfCommits(t *testing.T)
 	if _, err := InjectRuntimeConfig(dir, "antigravity", longAntigravityContext()); err != nil {
 		t.Fatal(err)
 	}
-	if err := ExcludeRuntimeRuleFilesFromGit(agentEnv, dir, t.TempDir()); err != nil {
+	if err := ExcludeRuntimeFilesFromGit(agentEnv, dir, t.TempDir(), AntigravityRuleFilesGitExcludePattern); err != nil {
 		t.Fatal(err)
 	}
 	if status := git("status", "--porcelain"); strings.TrimSpace(status) != "" {

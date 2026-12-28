@@ -58,15 +58,15 @@ Para projetos que repassam trabalho repetidamente entre pessoas ou agentes, use 
 
 ## Atribuir sem iniciar
 
-A opção **Ainda não iniciar** na caixa de confirmação salva o responsável sem criar uma execução desta vez. Use-a para definir quem será o dono da tarefa primeiro e começar somente quando o contexto ou as dependências estiverem prontos.
+A opção **Não iniciar ainda** na caixa de confirmação salva o responsável sem criar uma execução desta vez. Use-a para definir quem será o dono da tarefa primeiro e começar somente quando o contexto ou as dependências estiverem prontos.
 
-O status `backlog` (Backlog) também não inicia uma execução na atribuição. A execução só ocorre depois que você tira a tarefa de `backlog`, ou quando pede algo ao responsável em um comentário posterior.
+Qualquer **status estacionado** (com a opção **Início auto** desativada em **Configurações → Fluxos de trabalho → Biblioteca de status**) também adia a execução na criação ou atribuição. Ao atribuir um agente ou squad a uma tarefa estacionada, a caixa de confirmação oferece **Mover para A fazer e iniciar** ou o botão **Atribuir em** seguido do nome do status para manter a tarefa em pausa.
 
-Quando a tarefa já tem um agente ou squad como responsável, tirá-la de `backlog` abre a mesma caixa de confirmação, porque essa mudança de status é o que inicia a execução. Ela oferece a mesma opção **Ainda não iniciar**, que altera o status sem despertar o agente. A caixa aparece para qualquer destino diferente do próprio `backlog` e de status na categoria `done` (Concluído) ou `closed` (Fechado).
+Quando a tarefa já tem um agente ou squad como responsável, tirá-la de um status estacionado abre a caixa de confirmação, porque essa mudança de status é o que inicia a execução. Ela oferece **Não iniciar ainda** para alterar o status sem despertar o agente. A caixa aparece para qualquer destino diferente de outro status estacionado ou de um status na categoria `done` (Concluído) ou `closed` (Fechado).
 
-Apenas o status fixo `backlog` funciona assim. Um [status personalizado](/issues#custom-statuses) na categoria `unstarted` **não** estaciona o trabalho: atribuir um agente a uma tarefa nesse status inicia uma execução imediatamente. Tarefas que já estão em `done` (Concluído) ou `cancelled` (Cancelado) também iniciam uma execução imediatamente ao serem atribuídas ou reatribuídas a um agente.
+Administradores podem alternar **Iniciar agentes automaticamente** em `backlog` e em qualquer [status personalizado](/issues#custom-statuses) não terminal (`todo` sempre inicia automaticamente, e status terminais `done` / `closed` nunca iniciam execuções). Novos espaços de trabalho trazem `backlog` com início automático ativado. Os espaços existentes mantêm a configuração atual. A mudança vale apenas para criações, atribuições e movimentações futuras, nunca disparando tarefas existentes retroativamente.
 
-Uma tarefa com [bloqueios](/issues#relations) não concluídos (bloqueios manuais ou etapas anteriores de subtarefas) também adia o início da execução após a atribuição até que todos os bloqueios atinjam um status `done` ou `closed` (incluindo `cancelled`) ou sejam removidos, iniciando automaticamente em seguida — a menos que a tarefa esteja em `backlog`.
+Uma tarefa com [bloqueios](/issues#relations) não concluídos (bloqueios manuais ou etapas anteriores de subtarefas) também adia o início da execução após a atribuição até que todos os bloqueios atinjam um status `done` ou `closed` (incluindo `cancelled`) ou sejam removidos, iniciando automaticamente em seguida — a menos que a tarefa esteja em um status estacionado.
 
 ## Permissões de atribuição
 
@@ -83,7 +83,7 @@ Proprietários e administradores do espaço de trabalho podem gerenciar agentes,
 Trocar o responsável para outro agente inicia uma nova execução para o novo responsável; escolher um membro apenas altera o responsável e não aciona nenhuma ferramenta de código com IA. Remover o responsável também não cria execução.
 
 <Callout type="warning">
-Alterar ou remover um responsável normalmente não interrompe uma execução já em andamento. Pare-a no log de execução quando necessário. Durante um [repasse de fluxo de trabalho](/workflows), a caixa de confirmação também permite parar ou cancelar a execução do agente anterior ao mover a tarefa.
+Alterar ou remover um responsável normalmente não interrompe uma execução já em andamento. Pare-a no log de execução quando necessário. Durante um [repasse de fluxo de trabalho](/workflows), a caixa de confirmação também permite parar ou cancelar a execução do agente anterior ao mover a tarefa. Uma execução que ainda aguarda para começar é diferente: quando a tarefa passa para outra pessoa ou sai de `in_review`, a execução em espera do agente anterior é cancelada, porque estava na fila para um trabalho de que a tarefa não precisa mais. Em uma passagem de fluxo de trabalho, vale a escolha feita na confirmação. Nos outros casos, a execução em espera acompanha a tarefa para o novo status. Execuções que respondem a um comentário são sempre mantidas.
 </Callout>
 
 ## Usar pela CLI
@@ -97,9 +97,9 @@ multica issue assign MUL-42 --unassign
 
 Em scripts, use `--to-id <uuid>` para evitar corresponder ao objeto errado com o mesmo nome. Consulte os UUIDs com `multica agent list --output json` ou `multica workspace member list --output json`.
 
-Use `--no-start` quando a atribuição servir apenas para registrar a responsabilidade sem criar uma nova execução — por exemplo, quando o mesmo agente já está cuidando da tarefa em outra execução. A mesma flag existe em `issue update` e `issue status`. Se um fluxo que altera apenas a responsabilidade mudar tanto a atribuição quanto o status, passe a flag nos dois comandos; suprimir o disparo na atribuição não suprime uma execução disparada por uma mudança de status posterior.
+Use `--no-start` quando a atribuição servir apenas para registrar a responsabilidade sem criar uma nova execução — por exemplo, quando o mesmo agente já está cuidando da tarefa em outra execução. A mesma flag existe em `issue create`, `issue update` e `issue status`. Se um fluxo que altera apenas a responsabilidade mudar tanto a atribuição quanto o status, passe a flag nos dois comandos; suprimir o disparo na atribuição não suprime uma execução disparada por uma mudança de status posterior.
 
-Se uma atribuição ou mudança de status não iniciar execução — por exemplo, porque a tarefa está em `backlog` ou o agente não tem runtime — o comando informa o motivo em `stderr`. Ao passar `--no-start`, ele só exibe uma nota em `stderr` se a flag realmente suprimiu uma execução que a alteração teria iniciado (como uma transferência de fluxo de trabalho para um agente), mantendo os demais casos silenciosos. O comando `issue batch update` mostra a mesma observação na coluna de motivo.
+Se uma atribuição ou mudança de status não iniciar execução — por exemplo, porque a tarefa está em um status estacionado ou o agente não tem runtime — o comando informa o motivo em `stderr`. Ao passar `--no-start`, ele só exibe uma nota em `stderr` se a flag realmente suprimiu uma execução que a alteração teria iniciado (como uma transferência de fluxo de trabalho para um agente), mantendo os demais casos silenciosos. O comando `issue batch update` mostra a mesma observação na coluna de motivo.
 
 ## Próximos passos
 

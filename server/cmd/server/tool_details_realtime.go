@@ -59,8 +59,21 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 				"event_type", e.Type, "chat_session_id", e.ChatSessionID, "task_id", e.TaskID)
 			return
 		}
+		if !chatOwnerMayReceive(audience, e) {
+			return
+		}
 		realtime.M.RecordEvent(e.Type)
 		toMember(e.ChatSessionOwnerID, frameFor(e.ChatSessionOwnerID))
+		return
+	}
+	if e.MemberPrivateUserID != "" || memberPrivateEvents[e.Type] {
+		if e.MemberPrivateUserID == "" || e.WorkspaceID == "" {
+			slog.Warn("realtime: dropping member-private tool message without recipient",
+				"event_type", e.Type, "task_id", e.TaskID)
+			return
+		}
+		realtime.M.RecordEvent(e.Type)
+		toMember(e.MemberPrivateUserID, frameFor(e.MemberPrivateUserID))
 		return
 	}
 	if e.WorkspaceID == "" {
@@ -68,7 +81,7 @@ func sendRestrictedToolMessage(b realtime.Broadcaster, e events.Event, payload p
 	}
 	if audience != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
-		recipients, private, err := audience.Audience(ctx, e)
+		recipients, private, err := audience.Audience(ctx, &outboundEvent{Event: e, frame: full})
 		cancel()
 		if err != nil {
 			logAudienceFailure(e, err)

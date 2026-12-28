@@ -84,3 +84,60 @@ func TestClientDoInvalidBaseURL(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidBaseURL", err)
 	}
 }
+
+func TestClientDoSendsServiceToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A caller-supplied Authorization header must not replace the
+		// configured service token.
+		if got := r.Header.Values("Authorization"); len(got) != 1 || got[0] != "Bearer cloud-secret" {
+			t.Fatalf("Authorization = %q, want the configured service token", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	client := NewClient(Config{BaseURL: srv.URL, ServiceToken: " cloud-secret "})
+	_, err := client.Do(context.Background(), Request{
+		Method:  http.MethodGet,
+		Path:    "/api/v1/billing/balance",
+		Headers: http.Header{"Authorization": []string{"Bearer user-jwt"}},
+	})
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+}
+
+func TestClientDoOmitsAuthorizationWithoutServiceToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Fatalf("Authorization = %q, want absent", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	client := NewClient(Config{BaseURL: srv.URL})
+	if _, err := client.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/v1/billing/balance"}); err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+}
+
+func TestClientDoDoesNotFollowRedirects(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		t.Fatal("redirect target must not be called")
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer source.Close()
+
+	client := NewClient(Config{BaseURL: source.URL, ServiceToken: "cloud-secret"})
+	resp, err := client.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/v1/billing/balance"})
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("status = %d, want the redirect response itself", resp.StatusCode)
+	}
+}

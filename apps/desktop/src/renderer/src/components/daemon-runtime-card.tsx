@@ -143,6 +143,10 @@ export function DaemonRuntimeActions() {
   const externallyManaged = status.externallyManaged === true;
   const isStopped =
     status.state === "stopped" || status.state === "recovery_paused";
+  // An external daemon stopped answering /health: keep the hint, and make
+  // clear that Start launches a local daemon rather than reaching the old one.
+  const externalDaemonObserved =
+    isStopped && status.externalDaemonObserved === true;
   const isCliMissing = status.state === "cli_not_found";
   const isAuthExpired = status.state === "auth_expired";
   const isTransitioning =
@@ -158,12 +162,7 @@ export function DaemonRuntimeActions() {
               <ScrollText className="size-3.5 mr-1.5" />
               {t(($) => $.desktop.daemon.view_logs)}
             </Button>
-            {externallyManaged ? (
-              <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
-                <Info className="size-3.5 shrink-0" />
-                {t(($) => $.desktop.daemon.managed_externally)}
-              </span>
-            ) : (
+            {!externallyManaged && (
               <>
                 <Button
                   size="sm"
@@ -188,14 +187,21 @@ export function DaemonRuntimeActions() {
           </>
         )}
 
+        {((isRunning && externallyManaged) || externalDaemonObserved) && (
+          <span className="inline-flex items-center gap-1.5 text-caption text-muted-foreground">
+            <Info className="size-3.5 shrink-0" />
+            {t(($) => $.desktop.daemon.managed_externally)}
+          </span>
+        )}
+
         {isStopped && (
           <Button size="sm" onClick={handleStart} disabled={actionLoading}>
             {actionLoading ? (
-              <Activity className="size-3.5 mr-1.5 animate-pulse" />
+              <Activity className="size-3.5 mr-1.5 animate-pulse motion-reduce:animate-none" />
             ) : (
               <Play className="size-3.5 mr-1.5" />
             )}
-            {t(($) => $.desktop.daemon.start)}
+            {t(($) => externalDaemonObserved ? $.desktop.daemon.start_local : $.desktop.daemon.start)}
           </Button>
         )}
 
@@ -219,7 +225,7 @@ export function DaemonRuntimeActions() {
             </span>
             <Button size="sm" onClick={handleReauth} disabled={actionLoading}>
               {actionLoading ? (
-                <Activity className="size-3.5 mr-1.5 animate-pulse" />
+                <Activity className="size-3.5 mr-1.5 animate-pulse motion-reduce:animate-none" />
               ) : (
                 <LogIn className="size-3.5 mr-1.5" />
               )}
@@ -230,7 +236,7 @@ export function DaemonRuntimeActions() {
 
         {(isTransitioning || isInstalling) && (
           <Button size="sm" variant="outline" disabled>
-            <Activity className="size-3.5 mr-1.5 animate-pulse" />
+            <Activity className="size-3.5 mr-1.5 animate-pulse motion-reduce:animate-none" />
             {daemonStateLabel(status.state, t)}
           </Button>
         )}

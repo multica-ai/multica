@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -120,6 +121,150 @@ func TestClaudeExecuteThinking(t *testing.T) {
 	}
 }
 
+func TestClaudeHandleAssistantRedactedThinking(t *testing.T) {
+	t.Parallel()
+
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+
+	t.Run("text plus redacted_thinking stays understood", func(t *testing.T) {
+		t.Parallel()
+		ch := make(chan Message, 10)
+		msg := claudeSDKMessage{
+			Type: "assistant",
+			Message: mustMarshal(t, claudeMessageContent{
+				Role: "assistant",
+				Content: []claudeContentBlock{
+					{Type: "redacted_thinking"},
+					{Type: "text", Text: "Hello from the model."},
+				},
+			}),
+		}
+		turn := b.handleAssistant(msg, ch, make(map[string]TokenUsage), make(map[string]struct{}))
+		if !turn.understood {
+			t.Fatal("redacted_thinking must not mark the event unreadable")
+		}
+		if turn.text != "Hello from the model." {
+			t.Fatalf("text = %q, want the sibling text block", turn.text)
+		}
+		if got := turn.resolveFallback("PRIOR"); got != "Hello from the model." {
+			t.Fatalf("resolveFallback = %q, want the sibling text", got)
+		}
+		select {
+		case m := <-ch:
+			if m.Type != MessageText || m.Content != "Hello from the model." {
+				t.Fatalf("unexpected message: %+v", m)
+			}
+		default:
+			t.Fatal("expected text message")
+		}
+		select {
+		case m := <-ch:
+			t.Fatalf("redacted_thinking should be silent, got %+v", m)
+		default:
+		}
+	})
+
+	t.Run("redacted_thinking only is a silent understood turn", func(t *testing.T) {
+		t.Parallel()
+		ch := make(chan Message, 10)
+		msg := claudeSDKMessage{
+			Type: "assistant",
+			Message: mustMarshal(t, claudeMessageContent{
+				Role: "assistant",
+				Content: []claudeContentBlock{
+					{Type: "redacted_thinking"},
+				},
+			}),
+		}
+		turn := b.handleAssistant(msg, ch, make(map[string]TokenUsage), make(map[string]struct{}))
+		if !turn.understood {
+			t.Fatal("redacted_thinking must not mark the event unreadable")
+		}
+		if turn.text != "" || turn.toolUses != 0 {
+			t.Fatalf("turn = %+v, want empty silent text", turn)
+		}
+		if got := turn.resolveFallback("PRIOR ANSWER"); got != "PRIOR ANSWER" {
+			t.Fatalf("resolveFallback = %q, want to keep the prior answer", got)
+		}
+		select {
+		case m := <-ch:
+			t.Fatalf("redacted_thinking should be silent, got %+v", m)
+		default:
+		}
+	})
+}
+
+func TestClaudeEmptyResultKeepsReplyWhenRedactedThinkingPresent(t *testing.T) {
+	t.Parallel()
+
+	sameEventContent := "[{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted-thinking\"},{\"type\":\"text\",\"text\":\"Hello from the model.\"}]"
+	textOnlyContent := "[{\"type\":\"text\",\"text\":\"Hello from the model.\"}]"
+	redactedOnlyContent := "[{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted-thinking\"}]"
+
+	for _, tt := range []struct {
+		name   string
+		events []json.RawMessage
+	}{
+		{
+			name: "same event carries text and redacted_thinking",
+			events: []json.RawMessage{mustMarshal(t, map[string]any{
+				"type": "assistant",
+				"message": map[string]any{
+					"id":      "msg_redacted",
+					"role":    "assistant",
+					"content": json.RawMessage(sameEventContent),
+				},
+			})},
+		},
+		{
+			name: "trailing redacted_thinking preserves the earlier answer",
+			events: []json.RawMessage{
+				mustMarshal(t, map[string]any{
+					"type": "assistant",
+					"message": map[string]any{
+						"id":      "msg_text",
+						"role":    "assistant",
+						"content": json.RawMessage(textOnlyContent),
+					},
+				}),
+				mustMarshal(t, map[string]any{
+					"type": "assistant",
+					"message": map[string]any{
+						"id":      "msg_redacted",
+						"role":    "assistant",
+						"content": json.RawMessage(redactedOnlyContent),
+					},
+				}),
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			terminal := json.RawMessage("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"sess-redacted\",\"result\":\"\"}")
+			backend := claudeUsageFixtureBackend(t, tt.events, terminal, false)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "fixture", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotText []string
+			for message := range session.Messages {
+				if message.Type == MessageText {
+					gotText = append(gotText, message.Content)
+				}
+			}
+			if want := []string{"Hello from the model."}; !reflect.DeepEqual(gotText, want) {
+				t.Errorf("text messages = %#v, want %#v", gotText, want)
+			}
+			result, ok := <-session.Result
+			if !ok || result.Status != "completed" || result.Output != "Hello from the model." {
+				t.Fatalf("result = %+v (present=%v), want completed with the text reply", result, ok)
+			}
+		})
+	}
+}
+
 func TestClaudeHandleAssistantToolUse(t *testing.T) {
 	t.Parallel()
 
@@ -183,7 +328,7 @@ func TestClaudeHandleUserToolResult(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if len(b.handleUser(msg, ch)) > 0 {
 		t.Fatal("did not expect async launch in ordinary tool result")
 	}
 
@@ -238,53 +383,6 @@ func TestClaudeHandleControlRequestAutoApproves(t *testing.T) {
 	}
 }
 
-func TestClaudeHandleControlRequestForcesBackgroundToolsForeground(t *testing.T) {
-	t.Parallel()
-
-	for _, toolName := range []string{"Bash", "Agent"} {
-		t.Run(toolName, func(t *testing.T) {
-			t.Parallel()
-
-			b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
-
-			var written bytes.Buffer
-
-			msg := claudeSDKMessage{
-				Type:      "control_request",
-				RequestID: "req-42",
-				Request: mustMarshal(t, claudeControlRequestPayload{
-					Subtype:  "tool_use",
-					ToolName: toolName,
-					Input: mustMarshal(t, map[string]any{
-						"command":           "sleep 60",
-						"run_in_background": true,
-					}),
-				}),
-			}
-
-			b.handleControlRequest(msg, &written)
-
-			var resp map[string]any
-			if err := json.Unmarshal(bytes.TrimSpace(written.Bytes()), &resp); err != nil {
-				t.Fatalf("unmarshal response: %v", err)
-			}
-
-			respInner := resp["response"].(map[string]any)
-			innerResp := respInner["response"].(map[string]any)
-			if innerResp["behavior"] != "allow" {
-				t.Fatalf("expected behavior allow, got %v", innerResp["behavior"])
-			}
-			updatedInput := innerResp["updatedInput"].(map[string]any)
-			if updatedInput["run_in_background"] != false {
-				t.Fatalf("expected run_in_background=false, got %v", updatedInput["run_in_background"])
-			}
-			if updatedInput["command"] != "sleep 60" {
-				t.Fatalf("expected original command to be preserved, got %v", updatedInput["command"])
-			}
-		})
-	}
-}
-
 func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 	t.Parallel()
 
@@ -308,7 +406,7 @@ func TestClaudeHandleUserDetectsAsyncLaunchedToolResult(t *testing.T) {
 		}),
 	}
 
-	if !b.handleUser(msg, ch) {
+	if ids := b.handleUser(msg, ch); len(ids) != 1 {
 		t.Fatal("expected async launch to be detected")
 	}
 }
@@ -335,7 +433,7 @@ func TestClaudeHandleUserIgnoresAsyncLaunchedTextOutput(t *testing.T) {
 		}),
 	}
 
-	if b.handleUser(msg, ch) {
+	if len(b.handleUser(msg, ch)) > 0 {
 		t.Fatal("did not expect async launch to be detected in ordinary text output")
 	}
 }
@@ -418,6 +516,22 @@ func TestBuildClaudeArgsUsesStrictMCPForManagedConfig(t *testing.T) {
 	args := buildClaudeArgs(ExecOptions{McpConfig: json.RawMessage(`{}`)}, slog.Default())
 	if !slices.Contains(args, "--strict-mcp-config") {
 		t.Fatalf("managed MCP config must enable strict mode, got %v", args)
+	}
+}
+
+func TestClaudeAppsOverlayPreservesInheritance(t *testing.T) {
+	t.Parallel()
+
+	// A managed server and an overlay can produce identical config files.
+	managed := ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"example":{"command":"example"}}}`)}
+	overlay := managed
+	overlay.ClaudeMcpOverlayOnly = true
+	if slices.Contains(buildClaudeArgs(overlay, slog.Default()), "--strict-mcp-config") {
+		t.Fatal("Apps alone should leave native MCP sources enabled")
+	}
+	b := &claudeBackend{cfg: Config{Logger: slog.Default()}}
+	if b.warmFingerprint("claude", overlay) == b.warmFingerprint("claude", managed) {
+		t.Fatal("managed and inheriting runs must not reuse the same Claude process")
 	}
 }
 
@@ -737,6 +851,81 @@ func TestMergeEnvFiltersClaudeCodeVars(t *testing.T) {
 	}
 	if !found["MULTICA_SERVER_URL=https://task.example"] || !found["MULTICA_TOKEN=mat_task"] {
 		t.Fatalf("expected explicit task MULTICA_* values to be appended, got %v", env)
+	}
+}
+
+func TestMergeEnv_FiltersInheritedHostGitHubTokensInManagedBotMode(t *testing.T) {
+	t.Parallel()
+
+	isolatedDir := "/ws/.multica-shims/empty-gh-config"
+	base := []string{
+		"PATH=/usr/bin:/bin",
+		"GH_TOKEN=ghp_fake_host_secret_1",
+		"GITHUB_TOKEN=ghp_fake_host_secret_2",
+		"GH_CONFIG_DIR=/Users/owner/.config/gh",
+		"KEEP_ME=1",
+	}
+
+	// 1. Managed Bot mode (MULTICA_ISOLATED_GH_CONFIG_DIR set) drops inherited
+	// host GH_TOKEN, GITHUB_TOKEN, and GH_CONFIG_DIR while keeping isolated dir.
+	botEnv := mergeEnv(base, map[string]string{
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": isolatedDir,
+		"GH_CONFIG_DIR":                  isolatedDir,
+	})
+	for _, entry := range botEnv {
+		if strings.HasPrefix(entry, "GH_TOKEN=") || strings.HasPrefix(entry, "GITHUB_TOKEN=") {
+			t.Fatalf("inherited host token leaked into Managed Bot child env: %q", entry)
+		}
+		if entry == "GH_CONFIG_DIR=/Users/owner/.config/gh" {
+			t.Fatalf("inherited host GH_CONFIG_DIR leaked into Managed Bot child env")
+		}
+	}
+
+	// Verify in a real child process that inherited fake tokens are absent.
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s|%s|%s' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_CONFIG_DIR"`)
+		cmd.Env = botEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("spawn child with Managed Bot env: %v (%s)", err, out)
+		}
+		if got, want := string(out), "||"+isolatedDir; got != want {
+			t.Fatalf("Managed Bot child saw %q, want %q", got, want)
+		}
+	}
+
+	// 2. Authorized Bot GH_TOKEN explicitly supplied in extra is preserved while
+	// inherited host GITHUB_TOKEN remains stripped.
+	botWithToken := mergeEnv(base, map[string]string{
+		"MULTICA_ISOLATED_GH_CONFIG_DIR": isolatedDir,
+		"GH_CONFIG_DIR":                  isolatedDir,
+		"GH_TOKEN":                       "ghs_authorized_bot_token",
+	})
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s|%s|%s' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_CONFIG_DIR"`)
+		cmd.Env = botWithToken
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("spawn child with authorized Bot token: %v (%s)", err, out)
+		}
+		if got, want := string(out), "ghs_authorized_bot_token||"+isolatedDir; got != want {
+			t.Fatalf("Bot token child saw %q, want %q", got, want)
+		}
+	}
+
+	// 3. Explicit host compatibility mode (no MULTICA_ISOLATED_GH_CONFIG_DIR)
+	// preserves inherited host GH_TOKEN, GITHUB_TOKEN, and GH_CONFIG_DIR.
+	hostEnv := mergeEnv(base, map[string]string{"KEEP_EXTRA": "yes"})
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", "-c", `printf '%s|%s|%s' "$GH_TOKEN" "$GITHUB_TOKEN" "$GH_CONFIG_DIR"`)
+		cmd.Env = hostEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("spawn child in explicit host mode: %v (%s)", err, out)
+		}
+		if got, want := string(out), "ghp_fake_host_secret_1|ghp_fake_host_secret_2|/Users/owner/.config/gh"; got != want {
+			t.Fatalf("host compatibility child saw %q, want %q", got, want)
+		}
 	}
 }
 

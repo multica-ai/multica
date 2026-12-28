@@ -848,7 +848,7 @@ func TestDiscoverOpenCodeModelsFallsBackAfterMetadataTimeout(t *testing.T) {
 		probe   string
 	}{
 		{version: "1.18.31", probe: "models --verbose"},
-		{version: "2.0.26", probe: "api GET"},
+		{version: "2.0.26", probe: "serve --stdio"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			dir := t.TempDir()

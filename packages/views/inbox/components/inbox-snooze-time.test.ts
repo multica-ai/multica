@@ -11,9 +11,11 @@ describe("formatSnoozeTime", () => {
     expect(formatSnoozeTime(at(2026, 6, 17, 18), now, "en-GB")).toBe("18:00");
   });
 
-  it("names tomorrow", () => {
+  it("names tomorrow, or its weekday when avoiding a redundant label", () => {
     expect(formatSnoozeTime(at(2026, 6, 18, 9), now, "en-GB")).toMatch(/^tomorrow 0?9:00$/);
     expect(formatSnoozeTime(at(2026, 6, 18, 9), now, "zh-Hans")).toMatch(/^明天 /);
+    expect(formatSnoozeTime(at(2026, 6, 18, 9), now, "en-GB", { preferWeekday: true })).toMatch(/^Thu 0?9:00$/);
+    expect(formatSnoozeTime(at(2026, 6, 18, 9), now, "zh-Hans", { preferWeekday: true })).toMatch(/^周四 /);
   });
 
   it("names the weekday within the week", () => {

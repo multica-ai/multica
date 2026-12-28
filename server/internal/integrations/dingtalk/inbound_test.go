@@ -2,6 +2,8 @@ package dingtalk
 
 import (
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -404,7 +406,7 @@ func TestInboundFromCallback_QuotedPictureUsesNestedMediaAndOriginalIDFallback(t
 	cb.Text.IsReplyMsg = true
 	cb.Text.RepliedMsg = &botCallbackRepliedMessage{
 		MsgType: "picture", SenderNick: "Alice [Image]",
-		Content: botCallbackRepliedContent{DownloadCode: "dl-1", PictureDownloadCode: "pdl-1"},
+		Content: botCallbackRepliedContent{DownloadCode: "dl-1"},
 	}
 
 	msg, ok := inboundFromCallback(cb, "appkey-A")
@@ -421,7 +423,7 @@ func TestInboundFromCallback_QuotedPictureUsesNestedMediaAndOriginalIDFallback(t
 	if err != nil || len(raw.Media) != 1 {
 		t.Fatalf("quoted picture media = %+v, err=%v", raw.Media, err)
 	}
-	if resource := raw.Media[0]; resource.Ref != "dl-1" || resource.Alt != "pdl-1" || resource.InlineIndex != 0 {
+	if resource := raw.Media[0]; resource.Ref != "dl-1" || resource.kind() != channel.MsgTypeImage || resource.InlineIndex != 0 {
 		t.Fatalf("quoted picture resource = %+v", resource)
 	}
 }
@@ -462,7 +464,7 @@ func TestInboundFromCallback_QuotedRichTextPreservesTextAndImageOrder(t *testing
 			{Text: "literal [Image] before"},
 			{Type: "picture", DownloadCode: "dl-1"},
 			{Text: "\nafter"},
-			{Type: "picture", PictureDownloadCode: "pdl-2"},
+			{Type: "picture", DownloadCode: "dl-2"},
 		}},
 	}
 
@@ -479,7 +481,7 @@ func TestInboundFromCallback_QuotedRichTextPreservesTextAndImageOrder(t *testing
 		t.Fatalf("quoted rich-text media = %+v, err=%v", raw.Media, err)
 	}
 	if raw.Media[0].Ref != "dl-1" || raw.Media[0].InlineIndex != 1 ||
-		raw.Media[1].Ref != "pdl-2" || raw.Media[1].InlineIndex != 2 {
+		raw.Media[1].Ref != "dl-2" || raw.Media[1].InlineIndex != 2 {
 		t.Fatalf("quoted rich-text resources = %+v", raw.Media)
 	}
 }
@@ -706,7 +708,7 @@ func TestInboundFromCallback_PictureCarriesResolverMetadata(t *testing.T) {
 		t.Fatalf("picture message = %+v, ok=%v", msg, ok)
 	}
 	raw, err := decodeDingTalkRaw(msg)
-	if err != nil || len(raw.Media) != 1 || raw.Media[0].Ref != "dl-1" || raw.Media[0].Alt != "pdl-1" {
+	if err != nil || len(raw.Media) != 1 || raw.Media[0].Ref != "dl-1" || raw.Media[0].kind() != channel.MsgTypeImage {
 		t.Fatalf("raw media = %+v, err=%v", raw.Media, err)
 	}
 }
@@ -968,9 +970,9 @@ func TestInboundFromCallback_NonTextReplyKindsKeepQuotedContext(t *testing.T) {
 		msgType     string
 		currentText string
 	}{
-		{name: "audio", msgType: "audio", currentText: "[Audio message]"},
-		{name: "video", msgType: "video", currentText: "[Video message]"},
-		{name: "file", msgType: "file", currentText: "[File]"},
+		{name: "audio", msgType: "audio", currentText: "[Audio unavailable]"},
+		{name: "video", msgType: "video", currentText: "[Video unavailable]"},
+		{name: "file", msgType: "file", currentText: "[File unavailable]"},
 		{name: "unknown", msgType: "location", currentText: "[Unsupported DingTalk message]"},
 	}
 	for _, tt := range tests {
@@ -1053,5 +1055,68 @@ func TestInboundFromCallback_DropsOnlySenderless(t *testing.T) {
 	}
 	if _, ok := inboundFromCallback(nil, "a"); ok {
 		t.Fatal("nil callback must be dropped")
+	}
+}
+
+// A rich-text picture without a downloadCode stays visible as a marker and
+// never takes the place of a downloadable picture.
+func TestInboundFromCallback_RichTextUnavailablePicture(t *testing.T) {
+	const (
+		u = `{"pictureDownloadCode":"pdl-1"}`
+		p = `{"type":"picture"}`
+	)
+	v := func(code string) string { return `{"type":"picture","downloadCode":"` + code + `"}` }
+	for _, tc := range []struct {
+		name, items, text, command string
+		msgType                    channel.MsgType
+		media                      []string // ref@index
+		forceFresh                 bool
+		current                    string // "" means equal to text
+	}{
+		{name: "only picture, alias code", items: u, text: "[Image unavailable]", msgType: channel.MsgTypeText},
+		{name: "only picture, no code", items: p, text: "[Image unavailable]", msgType: channel.MsgTypeText},
+		{name: "unavailable then valid", items: `{"text":"look"},` + u + `,` + v("dl-1"), text: "look\n[Image unavailable]\n[Image]", command: "look", msgType: channel.MsgTypeImage, media: []string{"dl-1@0"}},
+		{name: "between two valid", items: v("dl-1") + `,` + p + `,` + v("dl-2"), text: "[Image]\n[Image unavailable]\n[Image]", msgType: channel.MsgTypeImage, media: []string{"dl-1@0", "dl-2@1"}},
+		{name: "typed marker first", items: `{"text":"see [Image]"},` + u + `,` + v("dl-1"), text: "see [Image]\n[Image unavailable]\n[Image]", command: "see [Image]", msgType: channel.MsgTypeImage, media: []string{"dl-1@1"}},
+		{name: "text after", items: p + `,{"text":"after"}`, text: "[Image unavailable]\nafter", command: "after", msgType: channel.MsgTypeText},
+		{name: "/clear with body", items: `{"text":"/clear look"},` + p, text: "look\n[Image unavailable]", command: "/clear look", msgType: channel.MsgTypeText, forceFresh: true, current: "/clear look\n[Image unavailable]"},
+		{name: "/new with both", items: `{"text":"/new"},` + p + `,` + v("dl-1"), text: "[Image unavailable]\n[Image]", command: "/new", msgType: channel.MsgTypeImage, media: []string{"dl-1@0"}, current: "/new\n[Image unavailable]\n[Image]"},
+		// A bare command stays bare: the Router resets the session or starts the
+		// new chat, and creates no turn.
+		{name: "bare /clear", items: `{"text":"/clear"},` + p, text: "/clear\n[Image unavailable]", command: "/clear", msgType: channel.MsgTypeText},
+		{name: "bare /new", items: `{"text":"/new"},` + p, text: "/new\n[Image unavailable]", command: "/new", msgType: channel.MsgTypeText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cb := textCallback(convTypeP2P, false)
+			cb.Msgtype = "richText"
+			cb.Text = botCallbackText{}
+			cb.Content = json.RawMessage(`{"richText":[` + tc.items + `]}`)
+			msg, ok := inboundFromCallback(cb, "appkey-A")
+			if !ok {
+				t.Fatal("callback rejected")
+			}
+			if msg.Text != tc.text || msg.CommandText != tc.command || msg.Type != tc.msgType || msg.ForceFresh != tc.forceFresh {
+				t.Fatalf("text/command/type/fresh = %q / %q / %s / %v, want %q / %q / %s / %v",
+					msg.Text, msg.CommandText, msg.Type, msg.ForceFresh, tc.text, tc.command, tc.msgType, tc.forceFresh)
+			}
+			raw, err := decodeDingTalkRaw(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var media []string
+			for _, res := range raw.Media {
+				media = append(media, fmt.Sprintf("%s@%d", res.Ref, res.InlineIndex))
+			}
+			if !reflect.DeepEqual(media, tc.media) {
+				t.Fatalf("media = %v, want %v", media, tc.media)
+			}
+			current := tc.current
+			if current == "" {
+				current = tc.text
+			}
+			if raw.CurrentText != current {
+				t.Fatalf("current text = %q, want %q", raw.CurrentText, current)
+			}
+		})
 	}
 }

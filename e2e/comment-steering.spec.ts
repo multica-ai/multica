@@ -98,3 +98,115 @@ for (const provider of ["codex", "pi"]) {
     }
   });
 }
+
+// A comment carrying an attachment steers the running turn. Stays at
+// the HTTP layer (auth → upload-file → comment with steer_task_ids + DB
+// checks) — same shape as chat-attachments.spec.ts — because the composer's
+// steer matrix is covered by the @multica/views component tests and the Go
+// handler tests (receipt, metadata, reference injection). This spec is the
+// end-to-end contract proof against a real server.
+test("a comment with an attachment steers the running turn", async () => {
+  test.setTimeout(120_000);
+  const api = await createTestApi();
+  const db = new pg.Client(process.env.DATABASE_URL);
+  await db.connect();
+  let runtimeId: string | undefined;
+  let agentId: string | undefined;
+  let attachmentId: string | undefined;
+  let commentId: string | undefined;
+  const token = api.getToken();
+  try {
+    const workspace = (await api.getWorkspaces())[0]!;
+    const user = await db.query<{ id: string }>(`SELECT id FROM "user" WHERE email = $1`, [api.getEmail()]);
+    const userId = user.rows[0]!.id;
+    const runtime = await db.query<{ id: string }>(
+      `INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, device_info, metadata, owner_id, last_seen_at)
+       VALUES ($1, 'Steering attachment verification', 'cloud', 'codex', 'online', 'E2E fixture', '{}'::jsonb, $2, now()) RETURNING id`,
+      [workspace.id, userId],
+    );
+    runtimeId = runtime.rows[0]!.id;
+    const agent = await db.query<{ id: string }>(
+      `INSERT INTO agent (workspace_id, name, description, instructions, runtime_mode, runtime_config, runtime_id, visibility, permission_mode, max_concurrent_tasks, owner_id)
+       VALUES ($1, 'Lambda', '', '', 'cloud', '{}'::jsonb, $2, 'private', 'private', 1, $3) RETURNING id`,
+      [workspace.id, runtimeId, userId],
+    );
+    agentId = agent.rows[0]!.id;
+    const issue = await api.createIssue("Check the attached screenshot (steer)");
+    const root = await db.query<{ id: string }>(
+      `INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content)
+       VALUES ($1, $2, 'member', $3, $4) RETURNING id`,
+      [workspace.id, issue.id, userId, `[@Lambda](mention://agent/${agentId}) Compare this build against the reference shot.`],
+    );
+    const rootId = root.rows[0]!.id;
+    const turn = await db.query<{ id: string }>(
+      `INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, delivered_comment_ids, status, dispatched_at, started_at)
+       VALUES ($1, $2, $3, $4, ARRAY[$4]::uuid[], 'running', now() - interval '2 minutes', now() - interval '2 minutes') RETURNING id`,
+      [agentId, runtimeId, issue.id, rootId],
+    );
+    const turnId = turn.rows[0]!.id;
+    await db.query(
+      `INSERT INTO task_supplement_capability (task_id, workspace_id, issue_id, capability) VALUES ($1, $2, $3, 'task-supplement-v1')`,
+      [turnId, workspace.id, issue.id],
+    );
+
+    // Upload the screenshot as an unbound workspace attachment.
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, // IHDR
+    ]);
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), "steer-shot.png");
+    const upload = await fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`}/api/upload-file`,
+      {
+        method: "POST",
+        body: form,
+        headers: { Authorization: `Bearer ${token}`, "X-Workspace-Slug": workspace.slug },
+      },
+    );
+    expect(upload.status).toBe(200);
+    attachmentId = ((await upload.json()) as { id: string }).id;
+
+    // The steer request must now be accepted WITH the attachment bound.
+    const posted = await fetch(
+      `${process.env.NEXT_PUBLIC_API_URL || `http://localhost:${process.env.PORT || "8080"}`}/api/issues/${issue.id}/comments`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-Workspace-Slug": workspace.slug },
+        body: JSON.stringify({
+          content: `[@Lambda](mention://agent/${agentId}) the footer is off by 4px — see the shot`,
+          attachment_ids: [attachmentId],
+          steer_task_ids: [turnId],
+          parent_id: rootId,
+        }),
+      },
+    );
+    expect(posted.status).toBe(201);
+    const reply = (await posted.json()) as {
+      id: string;
+      supplements: { task_id: string; status: string }[];
+      attachments: { id: string }[];
+    };
+    commentId = reply.id;
+    expect(reply.supplements).toEqual([expect.objectContaining({ task_id: turnId, agent_id: agentId, status: "pending" })]);
+    expect(reply.attachments).toHaveLength(1);
+    const bound = await db.query(`SELECT comment_id FROM attachment WHERE id = $1`, [attachmentId]);
+    expect(bound.rows[0]?.comment_id).toBe(reply.id);
+    // One running turn stays; the comment did not become a follow-up run.
+    const runs = await db.query(`SELECT id FROM agent_task_queue WHERE issue_id = $1`, [issue.id]);
+    expect(runs.rows).toHaveLength(1);
+    const claimable = await db.query(
+      `SELECT status FROM task_supplement WHERE task_id = $1 AND comment_id = $2`,
+      [turnId, reply.id],
+    );
+    expect(claimable.rows[0]?.status).toBe("pending");
+  } finally {
+    if (commentId) await db.query(`DELETE FROM comment WHERE id = $1`, [commentId]);
+    if (attachmentId) await db.query(`DELETE FROM attachment WHERE id = $1`, [attachmentId]);
+    await api.cleanup();
+    if (agentId) await db.query(`DELETE FROM agent_task_queue WHERE agent_id = $1`, [agentId]);
+    if (agentId) await db.query(`DELETE FROM agent WHERE id = $1`, [agentId]);
+    if (runtimeId) await db.query(`DELETE FROM agent_runtime WHERE id = $1`, [runtimeId]);
+    await db.end();
+  }
+});

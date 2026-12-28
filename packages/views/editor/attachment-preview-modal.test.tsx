@@ -37,6 +37,7 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 // declarations.
 const {
   getAttachmentTextContentMock,
+  getAttachmentBinaryContentMock,
   getAttachmentMock,
   getAttachmentForDownloadMock,
   getAttachmentBlobMock,
@@ -59,6 +60,7 @@ const {
   }
   return {
     getAttachmentTextContentMock: vi.fn(),
+    getAttachmentBinaryContentMock: vi.fn(),
     // Re-sign metadata. Rejects by default: a deployment with nothing to
     // upgrade to, so the picked URL stands.
     getAttachmentMock: vi.fn<(id: string) => Promise<Attachment>>(() => Promise.reject(new Error("no re-sign"))),
@@ -76,6 +78,7 @@ const {
 vi.mock("@multica/core/api", () => ({
   api: {
     getAttachmentTextContent: getAttachmentTextContentMock,
+    getAttachmentBinaryContent: getAttachmentBinaryContentMock,
     getAttachment: getAttachmentMock,
     getAttachmentForDownload: getAttachmentForDownloadMock,
     getAttachmentBlob: getAttachmentBlobMock,
@@ -179,6 +182,8 @@ vi.mock("../i18n", () => ({
           view_source: "View source",
           view_mode: "View",
           view_tree: "Tree",
+          view_diff: "Diff",
+          view_notebook: "Notebook",
           view_raw: "Raw",
           structured_parse_failed: "Couldn't parse this file, so it's shown as text.",
           tree_show_more: "Show more",
@@ -187,6 +192,17 @@ vi.mock("../i18n", () => ({
           table_empty: "No rows",
           table_rows: "rows",
           table_columns: "columns",
+          spreadsheet_sheets: "Sheets",
+          spreadsheet_truncated: "Showing first rows",
+          docx_frame_title: "Word document preview",
+          archive_empty: "This archive is empty.",
+          archive_filter: "Filter files...",
+          archive_no_matches: "No matching files",
+          archive_select_file: "Select a file to preview",
+          archive_truncated: "truncated",
+          archive_files: "files",
+          diff_files: "files changed",
+          notebook_cells: "cells",
           address: "Address",
           address_hint: "?query",
           reload: "Reload",
@@ -205,6 +221,7 @@ import { withFragmentNavShim } from "./utils/iframe-fragment-nav";
 import { withWidthBridge } from "./utils/iframe-width-bridge";
 import { withLocationBridge } from "./utils/iframe-location-bridge";
 import { renderHook, act as hookAct } from "@testing-library/react";
+import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
 
 // Fresh QueryClient per render — no retries (preview errors are typed,
 // not transient) and no caching across tests so each scenario is hermetic.
@@ -443,6 +460,83 @@ describe("AttachmentPreviewModal — dispatch", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("closes only the viewer on Escape when it was opened from inside a dialog", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => setPreviewOpen(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // The dialog is already up when the reader opens a file from its editor.
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    fireEvent.keyDown(viewer, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps the dialog open on Escape after focus left the viewer for the body", async () => {
+    const att = makeAttachment({ filename: "notes.txt", content_type: "text/plain" });
+    getAttachmentTextContentMock.mockResolvedValueOnce({ text: "hi", originalContentType: "text/plain" });
+    const onDialogOpenChange = vi.fn();
+    const onPreviewClose = vi.fn();
+    function DialogWithPreview() {
+      const [previewOpen, setPreviewOpen] = useState(false);
+      return (
+        <Dialog open onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle>New issue</DialogTitle>
+            <button type="button" onClick={() => setPreviewOpen(true)}>Preview</button>
+            <AttachmentPreviewModal
+              source={{ kind: "full", attachment: att }}
+              open={previewOpen}
+              onClose={() => {
+                onPreviewClose();
+                setPreviewOpen(false);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      );
+    }
+    render(<DialogWithPreview />);
+    // Wait for Base UI Dialog's initial focus rAF to settle on the dialog's
+    // trigger before clicking Preview, otherwise it fires after the viewer
+    // mounts and steals focus back to the button.
+    const previewBtn = await screen.findByRole("button", { name: "Preview" });
+    await waitFor(() => expect(previewBtn).toHaveFocus());
+    fireEvent.click(previewBtn);
+
+    const viewer = await screen.findByRole("dialog", { name: att.filename });
+    await waitFor(() => expect(viewer).toHaveFocus());
+    // Clicking non-focusable content (or a control that disables itself) can
+    // then move focus back to the body.
+    viewer.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: att.filename })).toBeNull());
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "New issue" })).toBeTruthy();
+    expect(onDialogOpenChange).not.toHaveBeenCalled();
+  });
+
   it("renders a code block with lowlight for source files", async () => {
     getAttachmentTextContentMock.mockResolvedValueOnce({
       text: "package main\n",
@@ -459,7 +553,7 @@ describe("AttachmentPreviewModal — dispatch", () => {
   });
 
   it("shows unsupported fallback when no PreviewKind matches", () => {
-    const att = makeAttachment({ filename: "blob.zip", content_type: "application/zip" });
+    const att = makeAttachment({ filename: "blob.bin", content_type: "application/octet-stream" });
     render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
     expect(screen.getByText("This file type can't be previewed.")).toBeTruthy();
   });
@@ -633,7 +727,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue({ ...att, download_url: fresh });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: 0 } } });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       rtlRender(<QueryClientProvider client={qc}><AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} /></QueryClientProvider>);
       const audio = await waitFor(() => {
@@ -647,7 +742,8 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
       clock.mockReturnValue(now + 61000);
       fireEvent.error(audio);
-      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument(), { timeout: 6000 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      await waitFor(() => expect(screen.getByText("Couldn't load preview")).toBeInTheDocument());
       act(() => { focusManager.setFocused(false); focusManager.setFocused(true); });
       await waitFor(() => expect(getAttachmentMock).toHaveBeenCalledTimes(5));
       expect(qc.getQueryData<Attachment>(["attachment-stream-resign", id])?.download_url).toBe(fresh);
@@ -661,7 +757,7 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
       expect(restored.playbackRate).toBe(1.5);
       expect(play).toHaveBeenCalled();
       play.mockRestore();
-    } finally { clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
+    } finally { vi.useRealTimers(); clock.mockRestore(); qc.clear(); focusManager.setFocused(undefined); }
   });
 
   it.each(["video", "audio"] as const)("renews an expired local %s and restores the seek and play state", async (kind) => {
@@ -832,6 +928,23 @@ describe("AttachmentPreviewModal — controls", () => {
     }
   });
 
+  it("starts below the host's window controls, and a click up there closes", () => {
+    // Windows desktop draws its native caption buttons over the top of the
+    // window; the host publishes their height as --window-controls-inset-top
+    // (unset, so 0, everywhere else).
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveClass("inset-0", "top-[var(--window-controls-inset-top,0px)]");
+    const scrim = dialog.querySelector('[data-slot="preview-title-bar-scrim"]')!;
+    expect(scrim).toHaveClass("bottom-full", "h-[var(--window-controls-inset-top,0px)]");
+    fireEvent.mouseDown(scrim);
+    fireEvent.mouseUp(scrim);
+    fireEvent.click(scrim, { detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("clicking the backdrop closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
@@ -839,6 +952,80 @@ describe("AttachmentPreviewModal — controls", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.click(dialog);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("keeps a text selection released over the backdrop from closing the modal", async () => {
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "# A wide table",
+      originalContentType: "text/markdown",
+    });
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const text = await screen.findByText(/A wide table/);
+    const dialog = screen.getByRole("dialog");
+    const gutter = text.closest(".overflow-y-auto")!;
+
+    // The browser sends the click to the closest element around both ends of
+    // the drag: the gutter beside the document, or the dialog above it. Even
+    // a 3 or 4 px drag off the content's edge must not count as a click.
+    for (const target of [gutter, dialog]) {
+      for (const dx of [3, 4, 600]) {
+        fireEvent.mouseDown(text, { clientX: 300, clientY: 200 });
+        fireEvent.mouseUp(target, { clientX: 300 + dx, clientY: 200 });
+        fireEvent.click(target, { clientX: 300 + dx, clientY: 200, detail: 1 });
+      }
+    }
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.mouseUp(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.click(gutter, { clientX: 900, clientY: 210, detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a drag that starts on the backdrop and ends on the content open", async () => {
+    getAttachmentTextContentMock.mockResolvedValueOnce({
+      text: "# A wide table",
+      originalContentType: "text/markdown",
+    });
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "report.md", content_type: "text/markdown" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const text = await screen.findByText(/A wide table/);
+    const gutter = text.closest(".overflow-y-auto")!;
+
+    fireEvent.mouseDown(gutter, { clientX: 900, clientY: 210 });
+    fireEvent.mouseUp(text, { clientX: 300, clientY: 200 });
+    fireEvent.click(gutter, { clientX: 300, clientY: 200, detail: 1 });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still closes when a press and its release both land on the backdrop", () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    // Movement within the backdrop is still a backdrop click, as before.
+    fireEvent.mouseDown(dialog, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(dialog, { clientX: 140, clientY: 100, buttons: 1 });
+    fireEvent.mouseUp(dialog, { clientX: 140, clientY: 100 });
+    fireEvent.click(dialog, { clientX: 140, clientY: 100, detail: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a mouse click whose press was never seen", () => {
+    const onClose = vi.fn();
+    const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={onClose} />);
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.click(dialog, { detail: 1 });
+    expect(onClose).not.toHaveBeenCalled();
+    // A keyboard-made click has no press and closes as before.
+    fireEvent.click(dialog, { detail: 0 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the dialog mounted for its exit and then removes it", async () => {
@@ -1296,8 +1483,8 @@ describe("AttachmentPreviewModal — open-in-new-tab", () => {
 
   it("does not render the new-tab button for a file the viewer cannot show", () => {
     const att = makeAttachment({
-      filename: "archive.zip",
-      content_type: "application/zip",
+      filename: "blob.bin",
+      content_type: "application/octet-stream",
     });
     render(
       <AttachmentPreviewModal
@@ -2106,4 +2293,77 @@ it("keeps a bare CDN image from another workspace loadable without workspace met
   } finally {
     configStore.setState({ cdnDomain });
   }
+});
+
+describe("AttachmentPreviewModal — new format controls (MUL-11302)", () => {
+  it("toggles SVG between image view and XML source view", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>',
+      originalContentType: "image/svg+xml",
+    });
+    const att = makeAttachment({
+      id: "svg-1",
+      filename: "diagram.svg",
+      content_type: "image/svg+xml",
+    });
+    getAttachmentMock.mockResolvedValueOnce(att);
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByRole("img", { name: "diagram.svg" })).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "View source" });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getByText(/circle/)).toBeTruthy();
+    });
+    expect(getAttachmentTextContentMock).toHaveBeenCalledWith("svg-1", { workspaceId: "ws-1" });
+    expect(screen.queryByRole("img", { name: "diagram.svg" })).toBeNull();
+  });
+
+  it("maps PreviewTooLargeError from binary preview proxy to the too-large fallback", async () => {
+    getAttachmentBinaryContentMock.mockRejectedValueOnce(new FakePreviewTooLargeError());
+    const att = makeAttachment({
+      id: "xlsx-big",
+      filename: "huge.xlsx",
+      content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByText("File is too large to preview. Please download.")).toBeTruthy();
+    expect(getAttachmentBinaryContentMock).toHaveBeenCalledWith("xlsx-big", { workspaceId: "ws-1" });
+  });
+
+  it("toggles unified diff between Diff view and Raw source", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-oldVal\n+newVal\n",
+      originalContentType: "text/plain",
+    });
+    const att = makeAttachment({
+      id: "diff-1",
+      filename: "fix.patch",
+      content_type: "text/plain",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByTestId("diff-preview")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Raw" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("diff-preview")).toBeNull();
+    });
+  });
+
+  it("falls back to raw JSON when an .ipynb file fails to parse", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: "{ not valid json",
+      originalContentType: "application/x-ipynb+json",
+    });
+    const att = makeAttachment({
+      id: "nb-bad",
+      filename: "broken.ipynb",
+      content_type: "application/x-ipynb+json",
+    });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+
+    expect(await screen.findByText(/Couldn't parse this file/)).toBeTruthy();
+  });
 });

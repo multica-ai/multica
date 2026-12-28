@@ -45,7 +45,7 @@ func TestDocCommentMentionsStartAgentRunsInTheDiscussion(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -169,7 +169,7 @@ func TestDocCommentClaimCarriesDiscussionAndResumesDocSession(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Claim %d", time.Now().UnixNano()), nil)
@@ -227,7 +227,7 @@ func TestDocCommentClaimCarriesDiscussionAndResumesDocSession(t *testing.T) {
 	if status != "cancelled" {
 		t.Fatalf("orphaned doc run status = %q, want cancelled", status)
 	}
-	testPool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE id = $1", tasks[1].ID)
+	testPool.Exec(context.Background(), testutil.DeleteTaskByID, tasks[1].ID)
 }
 
 // Deleting a discussion stops its runs: they have nothing left to answer, and
@@ -237,7 +237,7 @@ func TestDocCommentDeleteStopsTheDiscussionsRuns(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -288,7 +288,7 @@ func TestDocCommentRunWithoutReplyPostsItsOutput(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Fallback %d", time.Now().UnixNano()), nil)
@@ -365,7 +365,7 @@ func TestDocCommentClaimFailsOnDaemonWithoutDocSupport(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Old Daemon %d", time.Now().UnixNano()), nil)
@@ -398,7 +398,7 @@ func TestDocCommentFollowUpMovesQueuedRunToItsAuthor(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -445,7 +445,7 @@ func TestDocCommentReplyGoesToTheAgentItAnswers(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -489,11 +489,11 @@ func TestDocTaskRunsHideDetailsOfAgentsTheViewerCannotSee(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 	})
 	stamp := time.Now().UnixNano()
 	private := dbfx.Agent(t, fmt.Sprintf("Doc Private %d", stamp), handlerTestRuntimeID(t), testutil.Cols{"visibility": "private"})
-	t.Cleanup(func() { testPool.Exec(context.Background(), "DELETE FROM agent WHERE id = $1", private) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, private) })
 	colleague := dbfx.User(t, "He Yu", fmt.Sprintf("he-yu-%d@example.test", stamp))
 	dbfx.Member(t, testWorkspaceID, colleague, "member")
 	thread := "01a20000-0000-7000-8000-000000000001"
@@ -552,5 +552,77 @@ func TestDocTaskRunsHideDetailsOfAgentsTheViewerCannotSee(t *testing.T) {
 	}
 	if running != 1 {
 		t.Fatalf("the running run must stay listed behind 201 newer finished runs, have %d running", running)
+	}
+}
+
+func TestDocLevelCommentTriggersAgentClaimAndHistory(t *testing.T) {
+	doc := createDocForTest(t)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
+		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
+	})
+	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Level %d", time.Now().UnixNano()), nil)
+
+	// Agents still cannot start a document-level discussion without a parent.
+	agentStart := withURLParam(newRequest("POST", "/comments", map[string]any{
+		"content": "Trying to start a doc-level discussion",
+	}), "id", doc.ID)
+	agentStart.Header.Set("X-Actor-Source", "task_token")
+	agentStart.Header.Set("X-Agent-ID", agentID)
+	testutil.Call(t, testHandler.CreateDocComment, agentStart).Want(http.StatusForbidden)
+
+	// A member creates a document-level discussion (no anchor_quote) mentioning an agent.
+	var root DocCommentResponse
+	testutil.Call(t, testHandler.CreateDocComment, withURLParam(newRequest("POST", "/comments", map[string]any{
+		"content": "Expand the roadmap section [@A](mention://agent/" + agentID + ")",
+	}), "id", doc.ID)).Want(http.StatusCreated).JSON(&root)
+	if root.AnchorQuote != "" || root.AnchorPrefix != "" || root.AnchorSuffix != "" {
+		t.Fatalf("document-level comment must have empty anchor: %+v", root)
+	}
+
+	tasks := docTasksFor(t, doc.ID)
+	if len(tasks) != 1 || tasks[0].AgentID != agentID || tasks[0].ThreadID != root.ID {
+		t.Fatalf("document-level mention should queue one run: %+v", tasks)
+	}
+
+	task, err := testHandler.Queries.GetAgentTask(context.Background(), parseUUID(tasks[0].ID))
+	if err != nil {
+		t.Fatalf("load task: %v", err)
+	}
+	resp := taskToResponse(task, testWorkspaceID)
+	claimReq := newRequest("POST", "/claim", nil)
+	claimReq.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityDocCommentV1)
+	if failure := testHandler.applyDocCommentClaim(claimReq, &task, &resp, uuidToString(task.RuntimeID), testWorkspaceID); failure != nil {
+		t.Fatalf("claim failed: %+v", failure)
+	}
+	if resp.DocTitle != doc.Title || resp.DocThreadQuote != "" || resp.DocCommentContent == "" {
+		t.Fatalf("document-level claim context mismatch: %+v", resp)
+	}
+
+	// An edit made during that run links to the doc-level discussion with empty quote.
+	editReq := withURLParam(newRequest("PATCH", "/api/docs/"+doc.ID, map[string]any{
+		"base_revision": doc.Revision,
+		"content":       doc.Content + "\n\n## Roadmap\n\nDetails.",
+		"message":       "Expand roadmap",
+	}), "id", doc.ID)
+	editReq.Header.Set("X-Actor-Source", "task_token")
+	editReq.Header.Set("X-Agent-ID", agentID)
+	editReq.Header.Set("X-Task-ID", tasks[0].ID)
+	testutil.Call(t, testHandler.UpdateDoc, editReq).Want(http.StatusOK)
+
+	var versions struct {
+		Versions []DocVersionResponse `json:"versions"`
+	}
+	testutil.Call(t, testHandler.ListDocVersions, withURLParam(newRequest("GET", "/versions", nil), "id", doc.ID)).Want(http.StatusOK).JSON(&versions)
+	if len(versions.Versions) < 2 {
+		t.Fatalf("expected at least 2 versions, got %+v", versions.Versions)
+	}
+	latest := versions.Versions[0]
+	if latest.DocThreadID == nil || *latest.DocThreadID != root.ID {
+		t.Fatalf("latest version should link to doc-level thread %s: %+v", root.ID, latest)
+	}
+	if latest.DocThreadQuote == nil || *latest.DocThreadQuote != "" {
+		t.Fatalf("latest version should carry empty quote for doc-level thread: %+v", latest)
 	}
 }

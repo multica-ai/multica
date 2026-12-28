@@ -176,17 +176,16 @@ func TestOpenclawExecuteStillWorksWhenCLIExits(t *testing.T) {
 // review finding on #6276: lowering WaitDelay must not turn a delivered reply
 // into an error.
 //
-// WaitDelay's timer starts when Wait observes the child has exited, not only on
-// cancellation, so a *clean* exit reaches it whenever a descendant still holds
-// one of the pipes os/exec manages — and cmd.Stderr here is a plain io.Writer,
-// which is exactly such a pipe. Wait then returns exec.ErrWaitDelay despite the
-// process having exited 0, and without the dedicated case that fell through to
-// "openclaw exited with error" and discarded a fully parsed reply.
+// WaitDelay's timer starts when Wait observes the child has exited, so a clean
+// exit used to reach it whenever a descendant still held stderr, a plain
+// io.Writer pipe here, and Wait returned exec.ErrWaitDelay for a process that
+// exited 0. The run scope now stops that descendant before Wait reaps the
+// leader, so the reply arrives without the ErrWaitDelay detour; the
+// ErrWaitDelay case stays for a descendant outside every proof.
 //
-// The stub reproduces precisely that shape: stdout reaches EOF when the parent
-// exits (the descendant's own stdout goes to /dev/null so it is not a writer on
-// that pipe), while the descendant keeps stderr open for 5s, well past the
-// 500ms delay.
+// The stub reproduces that shape: stdout reaches EOF when the parent exits
+// (the descendant's own stdout goes to /dev/null), while the descendant would
+// keep stderr open for 5s, well past the 500ms delay.
 func TestOpenclawExecuteToleratesLingeringStderrHolder(t *testing.T) {
 	t.Parallel()
 
@@ -198,12 +197,6 @@ case "$1" in
 esac
 # Holds ONLY stderr: its stdout is /dev/null, so the stdout pipe's sole writer
 # is this parent and EOF arrives as soon as it exits.
-#
-# 5s rather than something nearer WaitDelay: at ~1s a loaded runner could let
-# this descendant exit before Wait's 500ms timer elapses, so ErrWaitDelay would
-# never fire and the test would pass without exercising the branch it exists
-# for. The margin plus the log assertion below turn that vacuous pass into a
-# failure.
 ( sleep 5 ) >/dev/null &
 cat <<'JSON'
 ` + completeOpenclawResult + `
@@ -213,6 +206,7 @@ exit 0
 	writeTestExecutable(t, bin, []byte(script))
 	b, logs := newOpenclawTestBackendWithLog(bin)
 
+	started := time.Now()
 	session, err := b.Execute(context.Background(), "hi", ExecOptions{})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -235,12 +229,12 @@ exit 0
 	if result.SessionID != "sess-abc" {
 		t.Errorf("session id = %q, want sess-abc", result.SessionID)
 	}
-	// Without this the test could pass on a run where the descendant happened to
-	// exit first, leaving the ErrWaitDelay branch untested and this regression
-	// silently uncovered.
-	if !strings.Contains(logs.String(), "held a pipe past WaitDelay") {
-		t.Errorf("the ErrWaitDelay branch was never taken, so this test proved "+
-			"nothing about it; logged warnings were: %q", logs.String())
+	// The holder was stopped before Wait, not outlasted.
+	if elapsed := time.Since(started); elapsed >= 5*time.Second {
+		t.Errorf("the reply took %s: Wait waited for the stderr holder", elapsed)
+	}
+	if strings.Contains(logs.String(), "held a pipe past WaitDelay") {
+		t.Errorf("the stderr holder outlived the leader's reap; logged warnings were: %q", logs.String())
 	}
 }
 

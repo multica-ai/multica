@@ -431,13 +431,22 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "you are already a member of this workspace")
 			return
 		}
+		if isNotFound(err) {
+			// The workspace is being deleted with its owner's account.
+			h.compensateCapacityIntent(r.Context(), capacityToken)
+			writeErrorCode(w, http.StatusConflict, workspaceDeletionPendingCode, workspaceDeletionPendingMessage)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create membership")
 		return
 	}
 
 	// Mark onboarded. A failure here must roll the whole join back, otherwise a
 	// first-time user could become a member while still blocked by onboarding.
-	if _, err := qtx.MarkUserOnboarded(r.Context(), user.ID); err != nil {
+	if _, err := qtx.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
+		ID:               user.ID,
+		LearnedNewLayout: !user.OnboardedAt.Valid && h.newLayoutEnabled(r.Context(), uuidToString(link.WorkspaceID), uuidToString(user.ID)),
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to finalize onboarding")
 		return
 	}

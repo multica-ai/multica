@@ -66,7 +66,7 @@ func (h *Handler) proxyCloud(w http.ResponseWriter, r *http.Request, method, pat
 		writeCloudError(w, r, err)
 		return
 	}
-	writeCloudResponse(w, resp)
+	writeCloudUserResponse(w, r, resp)
 }
 
 func readCloudJSONBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
@@ -98,6 +98,20 @@ func cloudRequestID(r *http.Request) string {
 		return id
 	}
 	return chimw.GetReqID(r.Context())
+}
+
+// writeCloudUserResponse relays Cloud's answer to a signed-in user's request.
+// Cloud answers these routes with 401 only when it rejects this server's own
+// credentials (the service token), which says nothing about the user's
+// session; relayed as is, clients would sign every user out.
+func writeCloudUserResponse(w http.ResponseWriter, r *http.Request, resp *cloudclient.Response) {
+	if resp.StatusCode == http.StatusUnauthorized {
+		slog.Error("multica cloud rejected this server's credentials; check MULTICA_CLOUD_SERVICE_TOKEN",
+			append(logger.RequestAttrs(r), "cloud_request_id", resp.Header.Get("X-Request-ID"))...)
+		writeError(w, http.StatusBadGateway, "Multica Cloud request failed")
+		return
+	}
+	writeCloudResponse(w, resp)
 }
 
 func writeCloudResponse(w http.ResponseWriter, resp *cloudclient.Response) {

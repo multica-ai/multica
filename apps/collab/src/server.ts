@@ -6,12 +6,12 @@ import type { DocumentCodec } from "@multica/views/editor/schema/codec";
 import { CollabApi, type DocumentType } from "./api";
 import type { CollabConfig } from "./config";
 import {
+  DOCUMENT_RESET,
   DocumentStore,
   documentEpoch,
   parseDocumentName,
   REAUTHENTICATE_CLOSE_CODE,
   REAUTHENTICATE_REASON,
-  RESET_CLOSE_CODE,
   TOO_LARGE_REASON,
   type EditRequest,
   type WriteRequest,
@@ -30,6 +30,10 @@ export interface ConnectionContext {
   epoch?: string;
   /** When the last ticket this connection showed expires, in ms. */
   expiresAt: number;
+  /** When the ticket this connection last showed was minted, in ms. A
+   *  revocation that closes for good applies to tickets minted before it,
+   *  including the one of a connection still joining when it arrived. */
+  issuedAt: number;
   /** Set once the connection is asked for a fresh ticket: when it is closed
    *  unless one arrives. */
   dueBy?: number;
@@ -92,6 +96,11 @@ export interface RevalidateRequest {
    *  minted before it no longer prove access, including one a client is
    *  about to join with. */
   not_before?: number;
+  /** Close the matching connections now instead of asking for a fresh
+   *  ticket: the access is gone for good (a deleted account), so no ticket
+   *  could keep them, and the grace period would only let them keep
+   *  editing. */
+  close?: boolean;
 }
 
 interface Revocation {
@@ -156,6 +165,16 @@ export function createCollabServer(
     pruneRevocations(now);
     return revocations.some(
       (r) => ticket.issuedAt < r.notBefore && affects(r.req, ticket.workspaceId, ticket.actor, name),
+    );
+  }
+
+  /** Whether a revocation that closes for good covers this connection. It
+   *  is checked again once a join finishes and on every message, because
+   *  revalidate only reaches connections that are already open. */
+  function closedForGood(context: ConnectionContext, name: string, now = Date.now()): boolean {
+    pruneRevocations(now);
+    return revocations.some(
+      (r) => r.req.close === true && context.issuedAt < r.notBefore && affects(r.req, context.workspaceId, context.actor, name),
     );
   }
 
@@ -230,11 +249,18 @@ export function createCollabServer(
         connectionId,
         epoch,
         expiresAt: verified.expiresAt * 1000,
+        issuedAt: verified.issuedAt,
       };
     },
 
-    async connected({ context }) {
+    async connected({ context, connection, documentName }) {
       if (context?.connectionId) joining.delete(context.connectionId);
+      // Access or live editing may have ended while the document loaded.
+      if (store.isDetaching(documentName)) {
+        connection.close(DOCUMENT_RESET);
+      } else if (store.isOversized(documentName) || (context && closedForGood(context, documentName))) {
+        connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
+      }
     },
 
     // A fresh ticket the client sent when asked (see checkAccess). Thrown
@@ -258,6 +284,7 @@ export function createCollabServer(
       if (revoked(verified, documentName)) throw reauthenticate("ticket predates a revocation");
       if (verified.readOnly) connection.readOnly = true;
       context.expiresAt = verified.expiresAt * 1000;
+      context.issuedAt = verified.issuedAt;
       context.dueBy = undefined;
     },
 
@@ -271,12 +298,10 @@ export function createCollabServer(
       }
     },
 
-    async beforeHandleMessage({ context, document }) {
+    async beforeHandleMessage({ context, document, documentName }) {
+      if (context && closedForGood(context, documentName)) throw reauthenticate("access revoked");
       if (context.epoch && context.epoch !== documentEpoch(document)) {
-        throw Object.assign(new Error("document was rebuilt"), {
-          code: RESET_CLOSE_CODE,
-          reason: "document-reset",
-        });
+        throw Object.assign(new Error("document was rebuilt"), DOCUMENT_RESET);
       }
     },
 
@@ -394,7 +419,11 @@ export function createCollabServer(
     for (const [name, connection] of connections()) {
       const context = connection.context;
       if (!context?.expiresAt || !affects(req, context.workspaceId, context.actor, name)) continue;
-      requestTicket(connection, dueBy);
+      if (req.close) {
+        connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
+      } else {
+        requestTicket(connection, dueBy);
+      }
       asked++;
     }
     return asked;
@@ -427,17 +456,26 @@ export function createCollabServer(
       if (body.not_before !== undefined && !Number.isFinite(body.not_before)) {
         return send(response, 400, { error: "not_before must be a number" });
       }
+      if (body.close !== undefined && typeof body.close !== "boolean") {
+        return send(response, 400, { error: "close must be a boolean" });
+      }
       const asked = revalidate(body);
       log.info("revalidating connections", { ...body, asked });
       return send(response, 200, { asked });
     }
-    const match = /^\/internal\/documents\/([^/]+)\/(write|edit|flush)$/.exec(url.pathname);
+    const match = /^\/internal\/documents\/([^/]+)\/(write|edit|flush|detach)$/.exec(url.pathname);
     if (!match) return false;
     if (request.method !== "POST") return send(response, 405, { error: "method not allowed" });
     if (!authorized(request)) return send(response, 401, { error: "unauthorized" });
     const name = decodeURIComponent(match[1]!);
-    if (!parseDocumentName(name)) return send(response, 400, { error: "unknown document" });
+    const parsed = parseDocumentName(name);
+    if (!parsed) return send(response, 400, { error: "unknown document" });
     try {
+      if (match[2] === "detach") {
+        if (parsed.type !== "doc") return send(response, 400, { error: "expected a doc" });
+        await store.detach(name);
+        return send(response, 200, { status: "detached" });
+      }
       if (match[2] === "flush") return send(response, 200, await store.flush(name));
       const body = await readJson(request);
       const result =
@@ -462,6 +500,8 @@ function sendResult(response: ServerResponse, result: WriteResult): boolean {
       return send(response, 404, { error: "document not found" });
     case "conflict":
       return send(response, 409, { error: "merge_conflict", ...result });
+    case "solo":
+      return send(response, 409, result);
     case "stale":
       return send(response, 409, { error: "revision_conflict", ...result });
     case "edit_failed":

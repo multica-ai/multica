@@ -34,6 +34,8 @@ Switching models or editing instructions does not create a new agent, and past i
 
 One runtime can host multiple agents, and one agent can complete many runs over time. When the runtime is offline, the agent's identity and history remain, but new runs wait until the runtime comes back.
 
+Follow-up runs on the same issue try to continue the agent's previous session. To retry a run without it, and to see which files the new session can read, see [Rerun with a fresh session](/tasks#fresh-rerun).
+
 ## Ways an agent participates
 
 - **Own an issue** — set the agent as the assignee; it starts once the run is enqueued.
@@ -55,7 +57,9 @@ Every agent has one owner and an Access setting. Access decides who can run the 
 | **Entire workspace** | Members with the `owner`, `admin`, or `member` role. |
 | **Specific people** | The agent owner and the selected members. |
 
-New agents default to **Only me**. The demo below starts at Only me, switches to the other two options in turn, and shows what each member then gets in the assignee picker and the @-mention menu.
+New agents default to **Only me**. On Multica Cloud, **Specific people** requires the Business or Scale plan; without it, existing lists keep working and can be shortened, but you can't choose **Specific people** or add people to a list. See [Plans and billing](/billing#business-features).
+
+The demo below starts at Only me, switches to the other two options in turn, and shows what each member then gets in the assignee picker and the @-mention menu.
 
 <AgentAccessDemo />
 
@@ -94,6 +98,8 @@ Archiving cancels all of the agent's unfinished runs, including queued and runni
 </Callout>
 
 The agent owner and workspace `owner`s and `admin`s can archive or restore an agent.
+
+Archiving frees the agent's name, so a new agent can reuse it. If an active agent has taken the name by the time you restore, rename one of them first.
 
 ## Next steps
 

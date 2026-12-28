@@ -38,7 +38,7 @@ func TestCreateComment_SquadMentionStampsSquadIDOnLeaderTask(t *testing.T) {
 	`, testWorkspaceID, leaderID, testUserID).Scan(&squadID); err != nil {
 		t.Fatalf("create squad: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM squad WHERE id = $1`, squadID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteSquadByID, squadID) })
 
 	// Issue assigned to nobody (definitely not the squad) — the leader task is
 	// produced purely by the @squad comment mention.
@@ -51,9 +51,9 @@ func TestCreateComment_SquadMentionStampsSquadIDOnLeaderTask(t *testing.T) {
 		t.Fatalf("create issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 
 	w := httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestCreateRetryTask_InheritsSquadID(t *testing.T) {
 	issueID := uuidToString(fx.Issue.ID)
 
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 	})
 
 	var runtimeID string
@@ -115,7 +115,7 @@ func TestCreateRetryTask_InheritsSquadID(t *testing.T) {
 		t.Fatalf("seed parent task: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1 OR parent_task_id = $1`, parentID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`id = $1 OR parent_task_id = $1`), parentID)
 	})
 
 	child, err := testHandler.Queries.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: util.MustParseUUID(parentID)})
@@ -147,7 +147,7 @@ func TestCreateComment_LeaderAgentMentionOnAssignedSquadIssueIsLeaderTask(t *tes
 			issueID := uuidToString(fx.Issue.ID)
 			t.Cleanup(func() {
 				testPool.Exec(context.Background(), `DELETE FROM activity_log WHERE issue_id = $1`, issueID)
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 				testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 			})
 

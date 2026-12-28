@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"io"
 	"regexp"
 	"strings"
@@ -22,12 +23,21 @@ var (
 	agentDiagnosticSecretRe    = regexp.MustCompile(`(?i)(authorization|auth|api[_-]?key|token|secret|password)(\s*[:=]\s*)([^\s,;]+)`)
 )
 
+// urlUserinfoRe matches the credentials of a URL, with or without a password. It
+// has no word boundary in front: the rest of a terminal sequence may touch the
+// scheme.
+var urlUserinfoRe = regexp.MustCompile(`(?i)([a-z][a-z0-9+.\-]*://)[^/?#\s]*@`)
+
 // sanitizeAgentDiagnostic removes terminal control characters and common secret
 // shapes before a child-process diagnostic is persisted in Result.Error. stderr
 // is still forwarded to the local daemon log; this helper protects the task row
 // and user-visible failure comment. Local paths are left intact — they are what
 // makes a crash diagnostic actionable, and hiding them was never a boundary.
+//
+// Whole ANSI sequences go first: dropping only their ESC byte below would leave
+// fragments such as "[2m" and "[0m" in the stored error.
 func sanitizeAgentDiagnostic(value string) string {
+	value = ansiControlSequenceRe.ReplaceAllString(value, "")
 	value = strings.Map(func(r rune) rune {
 		if r < 0x20 && r != '\n' && r != '\t' {
 			return -1
@@ -57,13 +67,18 @@ type stderrTail struct {
 	mu    sync.Mutex
 	buf   []byte
 	total int64
+	// signal is an optional text to watch for; signalStart is the TotalBytes
+	// position where its latest occurrence begins, or -1. Unlike the tail, it
+	// survives any amount of later output.
+	signal      string
+	signalStart int64
 }
 
 func newStderrTail(inner io.Writer, max int) *stderrTail {
 	if max <= 0 {
 		max = agentStderrTailBytes
 	}
-	return &stderrTail{inner: inner, max: max}
+	return &stderrTail{inner: inner, max: max, signalStart: -1}
 }
 
 func (s *stderrTail) Write(p []byte) (int, error) {
@@ -72,12 +87,28 @@ func (s *stderrTail) Write(p []byte) (int, error) {
 	}
 	s.mu.Lock()
 	s.total += int64(len(p))
+	// Start early enough to find a signal split across two writes.
+	from := max(0, len(s.buf)-len(s.signal))
 	s.buf = append(s.buf, p...)
+	if s.signal != "" {
+		if i := bytes.LastIndex(s.buf[from:], []byte(s.signal)); i >= 0 {
+			s.signalStart = s.total - int64(len(s.buf)-from-i)
+		}
+	}
 	if len(s.buf) > s.max {
 		s.buf = s.buf[len(s.buf)-s.max:]
 	}
 	s.mu.Unlock()
 	return len(p), nil
+}
+
+// SignalSince reports whether the watched signal was written entirely after
+// the first start bytes, as counted by TotalBytes. One that began earlier
+// belongs to the output before start.
+func (s *stderrTail) SignalSince(start int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signalStart >= start
 }
 
 func (s *stderrTail) TotalBytes() int64 {
@@ -93,9 +124,19 @@ func (s *stderrTail) TotalBytes() int64 {
 // Empty string means nothing was written or no valid non-whitespace text was
 // captured.
 func (s *stderrTail) Tail() string {
+	return s.TailSince(0)
+}
+
+// TailSince is Tail limited to what was written after the first start bytes,
+// as counted by TotalBytes.
+func (s *stderrTail) TailSince(start int64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return strings.TrimSpace(strings.ToValidUTF8(string(s.buf), ""))
+	buf := s.buf
+	if fresh := max(0, s.total-start); fresh < int64(len(buf)) {
+		buf = buf[int64(len(buf))-fresh:]
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(string(buf), ""))
 }
 
 // withAgentStderr appends a stderr tail hint to an error message when

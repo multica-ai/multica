@@ -173,7 +173,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if err = qtx.WithdrawChatTaskSupplementsByTasks(ctx, cancelledIDs); err != nil {
 			return empty, err
 		}
-		if err = service.SettleTerminalTaskState(ctx, qtx, result.CancelledTasks...); err != nil {
+		if err = service.SettleTerminalTaskStateDeferredAutopilot(ctx, qtx, result.CancelledTasks...); err != nil {
 			return empty, err
 		}
 
@@ -199,7 +199,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	if err != nil {
 		return empty, err
 	}
-	result.Retired, err = service.RetireMemberAssets(ctx, qtx, workspaceID, userID, archivedBy, heir)
+	result.Retired, err = service.RetireMemberAssetsDeferredAutopilot(ctx, qtx, workspaceID, userID, archivedBy, heir)
 	if err != nil {
 		return empty, err
 	}
@@ -231,6 +231,15 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		return empty, err
 	}
 
+	// skill.visible_to has no FK either: drop this member from every skill's
+	// list here, so a re-invited user does not regain restricted skills.
+	if err := qtx.RemoveUserFromSkillVisibleTo(ctx, db.RemoveUserFromSkillVisibleToParams{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+	}); err != nil {
+		return empty, err
+	}
+
 	// A private quick action is visible and runnable ONLY by its creator
 	// (quick_action carries no FK, so nothing removes it implicitly). Once the
 	// creator is gone the row is unreachable by every remaining member while
@@ -258,6 +267,17 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		WorkspaceID: workspaceID,
 		UserID:      userID,
 	}); err != nil {
+		return empty, err
+	}
+
+	// Private docs and folders are visible only to their owner (and guests are
+	// excluded from docs), so drop them on removal or demotion while leaving
+	// workspace-visible docs untouched.
+	deletedPrivateDocIDs, err := qtx.DeletePrivateDocsByOwner(ctx, db.DeletePrivateDocsByOwnerParams{
+		WorkspaceID: workspaceID,
+		OwnerID:     userID,
+	})
+	if err != nil {
 		return empty, err
 	}
 
@@ -342,7 +362,7 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if _, err := lockRuntimeRevocationPlan(ctx, qtx, rt); err != nil {
 			return empty, err
 		}
-		_, teardown, readyChats, err := applyRuntimeAccessRevocation(ctx, qtx, rt)
+		_, teardown, readyChats, err := applyRuntimeAccessRevocationDeferredAutopilot(ctx, qtx, rt)
 		if err != nil {
 			return empty, err
 		}
@@ -390,7 +410,27 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		if err := markSearchAccessChanged(ctx, qtx, workspaceID, userID); err != nil {
 			return empty, err
 		}
-	} else if err := qtx.DeleteMember(ctx, memberID); err != nil {
+	} else {
+		if err := qtx.DeleteMember(ctx, memberID); err != nil {
+			return empty, err
+		}
+		// No foreign key cascades from member any more (MUL-11572).
+		if err := qtx.DeleteLegacyLarkUserBindingsByMember(ctx, db.DeleteLegacyLarkUserBindingsByMemberParams{
+			UserID: userID, WorkspaceID: workspaceID,
+		}); err != nil {
+			return empty, err
+		}
+	}
+
+	// Settle autopilot runs and quota reservations once at the end of the
+	// transaction across all three cancellation batches (own runtimes, retired
+	// member assets, and shared runtimes) so we never hold the workspace-wide
+	// autopilot_quota_period lock while acquiring subsequent task locks.
+	allCancelled := make([]db.AgentTaskQueue, 0, len(result.CancelledTasks)+len(result.Retired.CancelledTasks)+len(result.SharedTeardown.CancelledTasks))
+	allCancelled = append(allCancelled, result.CancelledTasks...)
+	allCancelled = append(allCancelled, result.Retired.CancelledTasks...)
+	allCancelled = append(allCancelled, result.SharedTeardown.CancelledTasks...)
+	if err := service.SettleAutopilotRunsForTerminalTasks(ctx, qtx, allCancelled...); err != nil {
 		return empty, err
 	}
 
@@ -402,6 +442,11 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	// still waiting only once the cancellations are final.
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelled(ctx, cancelledAppRequests...)
+	}
+	for _, docID := range deletedPrivateDocIDs {
+		if err := h.TaskService.CancelTasksForDoc(ctx, docID); err != nil {
+			slog.Warn("revoke member: cancel private doc runs failed", "doc_id", uuidToString(docID), "error", err)
+		}
 	}
 
 	return result, nil

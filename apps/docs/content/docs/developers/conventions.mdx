@@ -37,7 +37,7 @@ The monorepo enforces strict package boundaries:
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | other apps |
 | `apps/mobile/` | types and pure functions from `@multica/core`, through each module's own subpath | Web/Desktop React pages, stores, and platform implementations, including core barrels that re-export them |
 
-The root `AGENTS.md` is the source for these boundaries and their narrow exceptions; change both together. Lint enforces the `packages/core` row (`packages/core/eslint.config.mjs`), the `packages/views` store rule (`packages/views/eslint.config.mjs`), and mobile's core imports (`apps/mobile/eslint.config.js`).
+The root `AGENTS.md` is the source for these boundaries and their narrow exceptions; change both together. Lint enforces `packages/core` (`packages/core/eslint.config.mjs`), `packages/ui` (`packages/ui/eslint.config.mjs`), `packages/views` store and router rules (`packages/views/eslint.config.mjs`), and mobile's core imports (`apps/mobile/eslint.config.js`).
 
 If logic appears in both apps, it MUST be extracted to a shared package. There are no exceptions for "small" duplication. Mobile owns a separate UI, data layer, and release process; it shares only types and pure functions.
 

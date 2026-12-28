@@ -237,6 +237,140 @@ STUB
 }
 
 # ---------------------------------------------------------------------------
+# Install location (#8110, #11417)
+#
+# The CLI updates itself by replacing the binary in its own directory as the
+# current user, so a new install must not land where only sudo can write. These
+# tests run a copy of install.sh whose /usr/local/bin is a sandbox directory, so
+# the result does not depend on the host's permissions.
+# ---------------------------------------------------------------------------
+_setup_location_sandbox() {
+  local tmp="$1"
+  _setup_sandbox "$tmp"
+  mkdir -p "$tmp/system-bin" "$tmp/home"
+  touch "$tmp/home/.bashrc"
+  : >"$tmp/sudo.log"
+  sed "s#/usr/local/bin#$tmp/system-bin#g" "$ROOT_DIR/scripts/install.sh" >"$tmp/install.sh"
+
+  # Stands in for root: the only way to write to a read-only system-bin.
+  cat >"$tmp/stub-bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$MULTICA_TEST_SUDO_LOG"
+[ -z "${MULTICA_TEST_SUDO_DENIED:-}" ] || exit 1
+chmod u+w "$MULTICA_TEST_SYSTEM_BIN"
+"$@"
+status=$?
+chmod u-w "$MULTICA_TEST_SYSTEM_BIN"
+exit "$status"
+STUB
+  chmod +x "$tmp/stub-bin/sudo"
+}
+
+_write_old_cli() {
+  printf '#!/usr/bin/env bash\necho "multica v0.3.1 (commit: old)"\n' >"$1/multica"
+  chmod +x "$1/multica"
+}
+
+# Usage: _run_location_installer TMP EXTRA_PATH [VAR=value...]
+_run_location_installer() {
+  local tmp="$1" extra_path="$2"
+  shift 2
+  env -i \
+    PATH="$tmp/stub-bin:$extra_path:$tmp/system-bin:/usr/bin:/bin" \
+    HOME="$tmp/home" \
+    SHELL="/bin/zsh" \
+    MULTICA_TEST_ARCHIVE="$tmp/multica.tar.gz" \
+    MULTICA_TEST_SUDO_LOG="$tmp/sudo.log" \
+    MULTICA_TEST_SYSTEM_BIN="$tmp/system-bin" \
+    "$@" \
+    bash "$tmp/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"
+}
+
+_location_failure() {
+  echo "$2" >&2
+  cat "$1/install.out" "$1/install.err" "$1/sudo.log" >&2 || true
+  return 1
+}
+
+test_new_install_uses_home_when_system_dir_needs_sudo() {
+  local tmp rc
+  tmp="$(mktemp -d)"
+  trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' RETURN
+
+  _setup_location_sandbox "$tmp"
+  chmod u-w "$tmp/system-bin"
+  _run_location_installer "$tmp" "/nonexistent" ||
+    _location_failure "$tmp" "new install must succeed without sudo" || return 1
+
+  [ -x "$tmp/home/.local/bin/multica" ] ||
+    _location_failure "$tmp" "new install must go to ~/.local/bin" || return 1
+  [ ! -s "$tmp/sudo.log" ] ||
+    _location_failure "$tmp" "new install must not call sudo" || return 1
+  # .zshrc did not exist; it is the login shell's file, so it is created.
+  for rc in .bashrc .zshrc; do
+    grep -qF "export PATH=\"$tmp/home/.local/bin:\$PATH\"" "$tmp/home/$rc" ||
+      _location_failure "$tmp" "$rc must put ~/.local/bin on PATH" || return 1
+  done
+  grep -qF "export PATH=\"$tmp/home/.local/bin:\$PATH\"" "$tmp/install.out" ||
+    _location_failure "$tmp" "next steps must include the PATH command" || return 1
+}
+
+test_new_install_keeps_writable_system_dir() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_location_sandbox "$tmp"
+  _run_location_installer "$tmp" "/nonexistent" ||
+    _location_failure "$tmp" "install into a writable system directory must succeed" || return 1
+
+  [ -x "$tmp/system-bin/multica" ] && [ ! -e "$tmp/home/.local/bin/multica" ] ||
+    _location_failure "$tmp" "a writable system directory must stay the default" || return 1
+  ! grep -q "export PATH=" "$tmp/install.out" ||
+    _location_failure "$tmp" "no PATH step is needed for a directory already on PATH" || return 1
+}
+
+test_upgrade_stays_in_the_existing_directory() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_location_sandbox "$tmp"
+  mkdir -p "$tmp/home/.local/bin"
+  _write_old_cli "$tmp/home/.local/bin"
+  _run_location_installer "$tmp" "$tmp/home/.local/bin" ||
+    _location_failure "$tmp" "upgrade must succeed" || return 1
+
+  grep -q "v0.3.2" "$tmp/home/.local/bin/multica" ||
+    _location_failure "$tmp" "upgrade must replace the existing binary" || return 1
+  [ ! -e "$tmp/system-bin/multica" ] ||
+    _location_failure "$tmp" "upgrade must not leave a second copy in the system directory" || return 1
+}
+
+test_system_install_upgrades_with_sudo_and_explains_updates() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' RETURN
+
+  _setup_location_sandbox "$tmp"
+  _write_old_cli "$tmp/system-bin"
+  chmod u-w "$tmp/system-bin"
+
+  if _run_location_installer "$tmp" "/nonexistent" MULTICA_TEST_SUDO_DENIED=1; then
+    _location_failure "$tmp" "a denied sudo must fail the install" || return 1
+  fi
+  grep -qF 'MULTICA_BIN_DIR="$HOME/.local/bin"' "$tmp/install.err" ||
+    _location_failure "$tmp" "a denied sudo must point to a per-user install" || return 1
+
+  _run_location_installer "$tmp" "/nonexistent" ||
+    _location_failure "$tmp" "system-wide upgrade must succeed with sudo" || return 1
+  grep -q "v0.3.2" "$tmp/system-bin/multica" ||
+    _location_failure "$tmp" "system-wide upgrade must replace the binary in place" || return 1
+  grep -q "#cli-update-fails-with-permission-denied" "$tmp/install.err" ||
+    _location_failure "$tmp" "system-wide upgrade must link the update fix" || return 1
+}
+
+# ---------------------------------------------------------------------------
 # --with-server: the probed port and the printed port must both be the port
 # Docker Compose reported (#6145)
 #
@@ -434,7 +568,12 @@ STUB
 set -uo pipefail
 for arg in "$@"; do
   case "$arg" in
-    http*) printf '%s\n' "$arg" >>"$MULTICA_TEST_CURL_LOG" ;;
+    http*)
+      printf '%s\n' "$arg" >>"$MULTICA_TEST_CURL_LOG"
+      if [[ "${MULTICA_TEST_HEALTH_UNAVAILABLE:-}" == 1 && "$arg" == */health ]]; then
+        exit 22
+      fi
+      ;;
   esac
 done
 exit 0
@@ -572,6 +711,56 @@ STUB
   if grep -q "server is running and CLI is ready" "$tmp/install.out"; then
     echo "installer claimed success despite an unresolved port" >&2
     cat "$tmp/install.out" >&2 || true
+    return 1
+  fi
+}
+
+test_with_server_does_not_claim_ready_after_health_timeout() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_server_sandbox "$tmp"
+  cp "$tmp/server/.env.example" "$tmp/server/.env"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/stub-bin/sleep"
+  chmod +x "$tmp/stub-bin/sleep"
+
+  _run_with_server "$tmp" MULTICA_TEST_HEALTH_UNAVAILABLE=1 || return 1
+  _require_server_ports "$tmp" "health timeout" "8080" "3000" || return 1
+  if grep -q "Multica server is running" "$tmp/install.out"; then
+    echo "installer claimed the backend was running after all health probes failed" >&2
+    cat "$tmp/install.out" >&2
+    return 1
+  fi
+  if ! grep -q "Backend readiness was not confirmed" "$tmp/install.err" ||
+    ! grep -q "docker compose -f docker-compose.selfhost.yml logs" "$tmp/install.out" ||
+    ! grep -qF "⚠ Multica CLI is ready, but the backend did not pass its health check." "$tmp/install.out" ||
+    ! grep -qF "Check the logs before connecting:" "$tmp/install.out"; then
+    echo "expected an unconfirmed backend status, log command, and CLI readiness" >&2
+    cat "$tmp/install.out" "$tmp/install.err" >&2
+    return 1
+  fi
+}
+
+test_with_server_reports_ready_backend() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_server_sandbox "$tmp"
+  cp "$tmp/server/.env.example" "$tmp/server/.env"
+
+  _run_with_server "$tmp" || return 1
+  if ! grep -qF "✓ Multica server is running" "$tmp/install.out" ||
+    ! grep -qF "✓ Multica server is running and CLI is ready!" "$tmp/install.out"; then
+    echo "expected the ready backend to be reported during setup and in the summary" >&2
+    cat "$tmp/install.out" >&2
+    return 1
+  fi
+  if grep -q "Backend readiness was not confirmed" "$tmp/install.err" ||
+    grep -q "did not pass its health check" "$tmp/install.out"; then
+    echo "installer reported an unready backend after the health check passed" >&2
+    cat "$tmp/install.out" "$tmp/install.err" >&2
     return 1
   fi
 }
@@ -837,8 +1026,14 @@ test_brew_install_failure_falls_back_to_release_binary
 test_brew_tap_failure_falls_back_to_release_binary
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
+test_new_install_uses_home_when_system_dir_needs_sudo
+test_new_install_keeps_writable_system_dir
+test_upgrade_stays_in_the_existing_directory
+test_system_install_upgrades_with_sudo_and_explains_updates
 test_with_server_uses_compose_published_ports
 test_with_server_fails_when_compose_port_is_unavailable
+test_with_server_does_not_claim_ready_after_health_timeout
+test_with_server_reports_ready_backend
 test_with_server_refuses_ports_already_in_use
 test_with_server_port_preflight_allows_free_and_own_ports
 test_with_server_stops_on_compose_too_old_for_name

@@ -11,6 +11,10 @@ type contextMedia struct {
 	items    []ContextMedia
 	occupied string
 	next     int
+	// appID is the installation's own app. Only its cards may contribute
+	// image keys: the image download endpoint serves nothing else anyway, and
+	// a foreign card naming one of our keys must not pull that image in.
+	appID string
 }
 
 func (c *contextMedia) marker(res larkMediaResource) string {
@@ -85,6 +89,23 @@ func (e *inboundEnricher) flattenContextMessage(m LarkMessage, media *contextMed
 	var body string
 	if m.MessageType == "post" {
 		body = flattenPostContentWithMedia(m.Content, marker)
+	} else if m.MessageType == "interactive" {
+		ownCard := m.SenderType == "app" && m.SenderID != "" && m.SenderID == media.appID
+		body = flattenCardContent(m.Content, func(key, label string) string {
+			if !ownCard {
+				key = ""
+			}
+			// The label is alt text, not a filename: keep it beside the
+			// marker without naming the stored object after it.
+			text := marker(larkMediaResource{key: key, kind: channel.MsgTypeImage, fetchType: larkFetchTypeBotImage})
+			if label != "" {
+				text += " (" + label + ")"
+			}
+			return text
+		})
+		if body == "" {
+			return e.flattenMessage(m)
+		}
 	} else if resources := currentMediaResources(InboundMessage{MessageID: messageID, MessageType: m.MessageType, Content: m.Content}); len(resources) > 0 {
 		body = marker(resources[0])
 	} else {

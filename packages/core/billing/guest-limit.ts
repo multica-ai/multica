@@ -6,11 +6,12 @@ import { workspaceKeys } from "../workspace/queries";
 /**
  * Guest limit (MUL-10513).
  *
- * Each paid seat includes a number of guests. Guests and pending guest
- * invitations both take a guest slot. The server checks every guest
- * invitation, guest invitation acceptance and change of a member to guest;
- * this module only renders the limit ahead of that check. Guests already over
- * the limit stay; removing a guest or making one a member is always allowed.
+ * Business allows a flat number of guests, whatever its seat count. Guests
+ * and pending guest invitations both take a guest slot. The server checks
+ * every guest invitation, guest invitation acceptance and change of a member
+ * to guest; this module only renders the limit ahead of that check. Guests
+ * already over the limit stay; removing a guest or making one a member is
+ * always allowed.
  */
 export const GUEST_LIMIT_REACHED_CODE = "guest_limit_reached";
 

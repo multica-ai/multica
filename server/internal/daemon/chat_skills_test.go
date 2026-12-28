@@ -238,10 +238,16 @@ func TestBuildRuntimePromptResumeRetryReplacesResumeLinks(t *testing.T) {
 			}
 			// The resume view drops delivered guidance, keeps the kickoff
 			// context and pending guidance verbatim, and replaces only the
-			// selected link with its actual directory name.
+			// selected link with its actual directory name. The command
+			// arguments drop the leading pick only when the member text opens
+			// the input; behind kickoff context it stays beside its target.
 			want := tc.prefix + "/review-code original objective\n\npending guidance"
-			if invocation.UserMessage != want {
-				t.Fatalf("resumed user = %q, want %q", invocation.UserMessage, want)
+			wantUser := want
+			if tc.prefix == "" {
+				wantUser = "original objective\n\npending guidance"
+			}
+			if invocation.UserMessage != wantUser {
+				t.Fatalf("resumed user = %q, want %q", invocation.UserMessage, wantUser)
 			}
 			if !strings.Contains(prompt, "User message:\n"+want) || strings.Contains(prompt, "delivered guidance") || strings.Contains(prompt, "slash://skill/one") {
 				t.Fatalf("resumed prompt renders the wrong batch: %s", prompt)
@@ -257,12 +263,40 @@ func TestBuildRuntimePromptResumeRetryReplacesResumeLinks(t *testing.T) {
 				t.Fatal("cold retry lost the invocation")
 			}
 			want = tc.prefix + "/review-code original objective\n\ndelivered guidance\n\npending guidance"
-			if invocation.UserMessage != want {
-				t.Fatalf("cold user = %q, want %q", invocation.UserMessage, want)
+			wantUser = want
+			if tc.prefix == "" {
+				wantUser = "original objective\n\ndelivered guidance\n\npending guidance"
+			}
+			if invocation.UserMessage != wantUser || !strings.Contains(prompt, "User message:\n"+want) {
+				t.Fatalf("cold user = %q, want %q", invocation.UserMessage, wantUser)
 			}
 			if strings.Contains(prompt, "slash://skill/one") {
 				t.Fatalf("cold retry kept a selected link: %s", prompt)
 			}
 		})
+	}
+}
+
+// TestBuildRuntimePromptChatLeadingSkillCommand pins Claude's native chat
+// command: a verified leading pick is the command itself and is never
+// repeated in its arguments, whatever follows it; the prompt copy and every
+// non-leading or literal command stay as written.
+func TestBuildRuntimePromptChatLeadingSkillCommand(t *testing.T) {
+	const link = "[/review](slash://skill/one)"
+	for _, tc := range []struct{ message, prompt, user string }{
+		{link + " check this", "/review-code check this", "check this"},
+		{link + "核对边界✅", "/review-code核对边界✅", "核对边界✅"},
+		{link + "，核对边界", "/review-code，核对边界", "，核对边界"},
+		{"/review-code literal " + link, "/review-code literal /review-code", "/review-code literal /review-code"},
+		{"check " + link, "check /review-code", "check /review-code"},
+		{"[/two](slash://skill/two) " + link + " both", "/review-code-multica-2 /review-code both", "/review-code both"},
+	} {
+		prompt, inv := buildRuntimePrompt(chatSkillTask(tc.message), "claude", issueSkillDirs(t))
+		if inv == nil || !strings.Contains(prompt, "User message:\n"+tc.prompt) {
+			t.Fatalf("%q: prompt copy changed: %s", tc.message, prompt)
+		}
+		if inv.UserMessage != tc.user {
+			t.Errorf("%q: arguments = %q, want %q", tc.message, inv.UserMessage, tc.user)
+		}
 	}
 }

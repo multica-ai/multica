@@ -8,6 +8,8 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 O Multica autentica usuários com códigos de verificação por e-mail por padrão; o OAuth do Google pode ser adicionado em seguida. As restrições de cadastro definem apenas se novas contas podem ser criadas — usuários existentes continuam podendo entrar, a menos que você também configure uma lista de permissão de acesso para toda a instância com `ACCESS_ALLOWED_EMAILS`.
 
+Cada pessoa também pode proteger a própria conta com uma chave de acesso ou um aplicativo autenticador; veja [Verificação em duas etapas](/two-step-verification).
+
 ## Códigos de verificação por e-mail [#email-verification-codes]
 
 Depois que o usuário informa um endereço de e-mail, o Multica envia um código de verificação de 6 dígitos (no máximo um código a cada 60 segundos por e-mail; solicitar um novo código invalida códigos anteriores não utilizados). O código vale por 10 minutos e permite até 5 tentativas de verificação; 10 falhas consecutivas entre códigos bloqueiam a verificação para esse e-mail por 15 minutos. Os códigos são armazenados como resumos HMAC-SHA256 vinculados ao e-mail (`MULTICA_VERIFICATION_CODE_SECRET`, ou derivados de `JWT_SECRET` quando não definido). Após a confirmação, o navegador recebe um cookie de login.
@@ -59,7 +61,9 @@ Modos de conexão comuns:
 |---|---|
 | Relay anônimo interno | `SMTP_PORT=25`, deixe usuário e senha vazios |
 | STARTTLS | `SMTP_PORT=587`; faz upgrade para TLS por padrão quando o servidor suporta |
-| TLS implícito | `SMTP_PORT=465`, ou defina `SMTP_TLS=implicit` explicitamente |
+| TLS implícito | Defina `SMTP_TLS=implicit` ou use `SMTP_PORT=465` sem definir `SMTP_TLS` |
+
+Deixe `SMTP_USERNAME` vazio para dispensar a autenticação. Use TLS se o relay remoto exigir autenticação. Se o relay anunciar `LOGIN`, mas não `PLAIN`, o Multica usa `LOGIN` diretamente. Caso contrário, tenta `PLAIN` primeiro. Só tenta de novo com `LOGIN` se o relay oferecer esse método e indicar que não aceita `PLAIN`. Uma senha incorreta não gera nova tentativa.
 
 Se `SMTP_FROM_EMAIL` não estiver definido, o valor recai em `RESEND_FROM_EMAIL`. CAs privadas ou certificados autoassinados exigem adicionar a CA ao trust store do contêiner; `SMTP_TLS_INSECURE=true` pula a verificação de certificado e só deve ser usado temporariamente em uma rede interna confiável.
 
@@ -71,7 +75,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 ### Comportamento sem um serviço de e-mail
 
-O servidor ainda inicia, mas os códigos de verificação e links de convite são gravados apenas no log; nenhum e-mail é enviado. Esse modo serve apenas para desenvolvimento local.
+O servidor ainda inicia, mas os códigos de verificação e links de convite são gravados no log; nenhum e-mail é enviado. Esse modo serve apenas para desenvolvimento local. Proprietários e administradores também podem copiar o [link de convite](/members-roles) em Configurações → Membros.
 
 O log de inicialização informa se o modo atual é `Resend API`, `SMTP relay` ou `DEV mode`.
 

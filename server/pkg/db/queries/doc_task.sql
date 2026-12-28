@@ -103,6 +103,24 @@ SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
 WHERE doc_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
+-- name: CancelAgentTasksByDocExceptOriginator :many
+-- Visibility reclaim cleanup: when a workspace doc becomes private, cancel
+-- active runs not originated by its new owner, as well as runs targeting an
+-- agent owned by another member (which must not execute on the owner's
+-- private doc).
+UPDATE agent_task_queue t
+SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
+    cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL
+FROM agent a
+WHERE t.agent_id = a.id
+  AND t.doc_id = @doc_id
+  AND (
+    t.originator_user_id IS DISTINCT FROM @owner_id::uuid
+    OR (a.owner_id IS NOT NULL AND a.owner_id IS DISTINCT FROM @owner_id::uuid)
+  )
+  AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+RETURNING t.*;
+
 -- name: CancelAgentTasksByDocThread :many
 -- Discussion deletion cleanup, the counterpart of CancelAgentTasksByDoc.
 UPDATE agent_task_queue
@@ -161,6 +179,12 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
       AND NOT (error ~* 'must not be empty|must be non-?empty|must have non-?empty|non-?empty content|cannot be empty|should not be empty'
                AND error ~* 'role[^a-z0-9]{0,2}assistant|assistant message|message at position|messages\.[0-9]|messages\[[0-9]')
       AND NOT (error ILIKE '%invalid conversation history%')
+      -- A request over the model's input token limit ("~1234567 input tokens,
+      -- but <model> supports up to 1000000 tokens") is rebuilt from the same
+      -- transcript on resume. Per-minute quotas worded the same way are rate
+      -- limits, not a full window. Mirrors taskfailure.InputTokensOverModelLimit.
+      AND NOT (error ~* '[0-9][0-9,]*\s+input tokens\y.{0,200}\ysupports up to\s+[0-9][0-9,]*\s+tokens\y'
+               AND error !~* 'per minute|rate limit|rate_limit_error|(^|[^0-9a-z])(tpm|rpm)([^0-9a-z]|$)')
     )
   )
   AND (

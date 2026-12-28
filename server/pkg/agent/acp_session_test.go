@@ -204,6 +204,55 @@ func TestIsACPResumeRejected(t *testing.T) {
 	}
 }
 
+// TestClassifyACPResumeFailureHermesNotFound pins the scope of Hermes'
+// structured not_found (GH #10071): only Hermes, only session/resume, only
+// -32603, only the exact token. Everything else keeps the pointer.
+func TestClassifyACPResumeFailureHermesNotFound(t *testing.T) {
+	t.Parallel()
+
+	const notFound = `{"details":"not_found"}`
+	cases := []struct {
+		name    string
+		backend string
+		rpc     string
+		code    int
+		data    string
+		want    bool
+	}{
+		{"hermes resume", "hermes", "session/resume", -32603, notFound, true},
+		{"python json.dumps spacing", "hermes", "session/resume", -32603, `{"details": "not_found"}`, true},
+		{"alongside another field", "hermes", "session/resume", -32603, `{"sessionId":"ses_a","details":"not_found"}`, true},
+		// Same envelope, different cause (GH #9272): the gateway is starting.
+		{"gateway not ready", "hermes", "session/resume", -32603, `{"details":"not_ready"}`, false},
+		{"mcp policy", "hermes", "session/resume", -32603, `{"details":"acp_mcp_policy_unavailable"}`, false},
+		{"longer token", "hermes", "session/resume", -32603, `{"details":"mcp_server_not_found"}`, false},
+		{"different case and spacing", "hermes", "session/resume", -32603, `{"details":"Not Found"}`, false},
+		{"hyphenated", "hermes", "session/resume", -32603, `{"details":"not-found"}`, false},
+		{"another field", "hermes", "session/resume", -32603, `{"model":"not_found"}`, false},
+		{"details is not a string", "hermes", "session/resume", -32603, `{"details":{"code":"not_found"}}`, false},
+		{"data is not an object", "hermes", "session/resume", -32603, "not_found", false},
+		{"no data", "hermes", "session/resume", -32603, "", false},
+		{"another code", "hermes", "session/resume", -32602, notFound, false},
+		{"another rpc", "hermes", "session/prompt", -32603, notFound, false},
+		{"qoder", "qoder", "session/resume", -32603, notFound, false},
+		{"kimi", "kimi", "session/resume", -32603, notFound, false},
+		{"kiro", "kiro", "session/load", -32603, notFound, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := fmt.Errorf("request failed: %w", &acpRPCError{Method: tc.rpc, Code: tc.code, Message: "Internal error", Data: tc.data})
+			status, _, rejected := classifyACPResumeFailure(context.Background(), tc.backend, tc.rpc, err, time.Minute, nil)
+			if status != "failed" {
+				t.Errorf("status = %q, want failed", status)
+			}
+			if rejected != tc.want {
+				t.Errorf("rejected = %v, want %v", rejected, tc.want)
+			}
+		})
+	}
+}
+
 // TestClassifyACPResumeFailureCancelAndTimeoutAreNotRejections pins the
 // ordering that keeps a cancel from being read as a dead session.
 // ResumeRejected licenses the daemon to abandon the recorded conversation and
@@ -278,7 +327,7 @@ func TestClassifyACPResumeFailureCancelAndTimeoutAreNotRejections(t *testing.T) 
 // backslash-escaped quotes inconsistently, and a malformed error frame is
 // silently dropped by the ACP client, which shows up as a hung request rather
 // than a failed assertion.
-func fakeACPRejectedResumeScript(rpc string) string {
+func fakeACPRejectedResumeScript(rpc, errorFrame string) string {
 	return `#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -290,7 +339,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
       ;;
     *'"method":"` + rpc + `"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid session identifier ses_ghost.","data":{"sessionId":"ses_ghost"}}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"error":` + errorFrame + `}\n' "$id"
       ;;
   esac
 done
@@ -317,9 +366,14 @@ func TestACPBackendsReportRejectedResume(t *testing.T) {
 		binary    string
 		rpc       string
 		env       map[string]string
+		// frame overrides the JSON-RPC error object the fake runtime returns.
+		frame string
 	}{
 		{agentType: "qoder", binary: "qodercli", rpc: "session/resume"},
 		{agentType: "hermes", binary: "hermes", rpc: "session/resume"},
+		// Hermes' gateway adapter: the only evidence is the structured token in
+		// `data`, which must survive handleResponse's object-to-JSON rendering.
+		{agentType: "hermes", binary: "hermes", rpc: "session/resume", frame: `{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}`},
 		{agentType: "kimi", binary: "kimi", rpc: "session/resume"},
 		{agentType: "kiro", binary: "kiro", rpc: "session/load"},
 		{agentType: "traecli", binary: "traecli", rpc: "session/load"},
@@ -329,11 +383,19 @@ func TestACPBackendsReportRejectedResume(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		t.Run(tc.agentType, func(t *testing.T) {
+		name := tc.agentType
+		if tc.frame != "" {
+			name += "/structured-data"
+		}
+		frame := tc.frame
+		if frame == "" {
+			frame = `{"code":-32602,"message":"Invalid session identifier ses_ghost.","data":{"sessionId":"ses_ghost"}}`
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			fakePath := filepath.Join(t.TempDir(), tc.binary)
-			writeTestExecutable(t, fakePath, []byte(fakeACPRejectedResumeScript(tc.rpc)))
+			writeTestExecutable(t, fakePath, []byte(fakeACPRejectedResumeScript(tc.rpc, frame)))
 
 			backend, err := New(tc.agentType, Config{ExecutablePath: fakePath, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Env: tc.env})
 			if err != nil {

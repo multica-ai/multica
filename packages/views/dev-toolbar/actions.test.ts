@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { blockedReason, commandTitle, devCommands, searchCommands, type DevFeature } from "./actions";

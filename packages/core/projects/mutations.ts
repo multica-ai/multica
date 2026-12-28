@@ -1,6 +1,8 @@
-import { onlineManager, useMutation, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api } from "../api";
+import { issueViewPrefKeys } from "../issue-views/preferences";
 import { projectKeys } from "./queries";
+import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { useWorkspaceId } from "../hooks";
@@ -8,7 +10,7 @@ import { refreshFeaturesOnLockedError } from "../billing/paid-features";
 import { useRecentContextStore } from "../chat/recent-context-store";
 import { clearIssueSurfaceViewState } from "../issues/stores/surface-view-store";
 import { issueScopeKey } from "../issues/surface/scope";
-import type { Project, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
+import type { ChatMessage, ChatMessagesPage, Project, ProjectCheckinStatus, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
 
 export function useCreateProject() {
   const qc = useQueryClient();
@@ -17,6 +19,7 @@ export function useCreateProject() {
     mutationFn: (data: CreateProjectRequest) => api.createProject(data),
     onError: (err) => refreshFeaturesOnLockedError(qc, wsId, err),
     onSuccess: (newProject) => {
+      void qc.invalidateQueries({ queryKey: issueViewPrefKeys.scope(wsId, { scope_type: "v1_projects" }) });
       qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
         old && !old.projects.some((p) => p.id === newProject.id)
           ? { ...old, projects: [...old.projects, newProject], total: old.total + 1 }
@@ -25,6 +28,75 @@ export function useCreateProject() {
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: projectKeys.list(wsId) });
+    },
+  });
+}
+
+export function useRunProjectCheckin(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: () => api.runProjectCheckin(id),
+    // An error belongs to the run visible when this request started.
+    onMutate: () => ({ previousRunAt: qc.getQueryData<ProjectCheckinStatus>(queryKey)?.at }),
+    // A run is an explicit request for now. Never replay it on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: async (run) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData(queryKey, run);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** Saves the check-in instructions; null restores the default. */
+export function useUpdateProjectCheckinInstructions(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  const queryKey = projectKeys.checkin(wsId, id, sessionId);
+  return useMutation({
+    mutationFn: (instructions: string | null) =>
+      api.updateProject(id, { checkin_instructions: instructions }),
+    // Only the owner-only check-in status carries the text, not the project.
+    onSuccess: async (_project, instructions) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<ProjectCheckinStatus>(queryKey, (old) =>
+        old && { ...old, instructions: instructions ?? "" },
+      );
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export function useCompactProjectChat(id: string, sessionId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.compactProjectChat(id),
+    // Explicit user action — never replay automatically on reconnect.
+    networkMode: "always",
+    retry: false,
+    onSuccess: (res) => {
+      const notice = res.notice_message;
+      if (!notice || !sessionId) return;
+      qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) => {
+        if (!old) return old;
+        if (old.some((m) => m.id === notice.id)) return old;
+        return [...old, notice];
+      });
+      qc.setQueryData<InfiniteData<ChatMessagesPage>>(chatKeys.messagesPage(sessionId), (old) => {
+        if (!old || old.pages.length === 0) return old;
+        if (old.pages.some((p) => p.messages.some((m) => m.id === notice.id))) return old;
+        const nextPages = old.pages.slice();
+        const latest = nextPages[0]!;
+        nextPages[0] = { ...latest, messages: [...latest.messages, notice] };
+        return { ...old, pages: nextPages };
+      });
     },
   });
 }
@@ -48,8 +120,17 @@ export function useUpdateProject() {
       return { prevList, prevDetail, id };
     },
     onError: (err, _vars, ctx) => {
-      if (ctx?.prevList) qc.setQueryData(projectKeys.list(wsId), ctx.prevList);
-      if (ctx?.prevDetail) qc.setQueryData(projectKeys.detail(wsId, ctx.id), ctx.prevDetail);
+      // Undo this project's fields only, and only where it is still cached: a
+      // refused read may have dropped it while the update was in flight.
+      const prevRow = ctx?.prevList?.projects.find((p) => p.id === ctx.id);
+      if (prevRow) {
+        qc.setQueryData<ListProjectsResponse>(projectKeys.list(wsId), (old) =>
+          old && { ...old, projects: old.projects.map((p) => (p.id === prevRow.id ? prevRow : p)) },
+        );
+      }
+      if (ctx?.prevDetail) {
+        qc.setQueryData<Project>(projectKeys.detail(wsId, ctx.id), (old) => old && ctx.prevDetail);
+      }
       refreshFeaturesOnLockedError(qc, wsId, err);
     },
     onSettled: (_data, _err, vars) => {

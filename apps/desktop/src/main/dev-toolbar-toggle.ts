@@ -30,6 +30,12 @@ export function saveDevToolbarVisible(filePath: string, visible: boolean): void 
   }
 }
 
+export interface DevToolbarToggleController {
+  enabled: boolean;
+  isVisible: () => boolean;
+  setVisible: (next: boolean) => void;
+}
+
 /**
  * Owns whether the opt-in dev toolbar is shown. When the toolbar is built in
  * (`enabled`), View gets a "Show Dev Toolbar" checkbox whose state survives
@@ -39,32 +45,43 @@ export function saveDevToolbarVisible(filePath: string, visible: boolean): void 
 export function installDevToolbarToggle(options: {
   enabled: boolean;
   preferencesPath: string;
-}): void {
+  /** Skip mutating the current Menu directly when `app-menu.ts` owns the item. */
+  attachToMenu?: boolean;
+}): DevToolbarToggleController {
   let visible = options.enabled && loadDevToolbarVisible(options.preferencesPath);
   ipcMain.on(DEV_TOOLBAR_VISIBLE_GET_CHANNEL, (event) => {
     event.returnValue = visible;
   });
-  if (!options.enabled) return;
 
-  // Electron reports roles in lower case at runtime ("viewmenu").
-  const menu = Menu.getApplicationMenu();
-  const viewMenu = menu?.items.find((item) => item.role?.toLowerCase() === "viewmenu")?.submenu;
-  if (!menu || !viewMenu) return;
+  const setVisible = (next: boolean) => {
+    visible = next;
+    saveDevToolbarVisible(options.preferencesPath, visible);
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL, visible);
+    }
+  };
 
-  viewMenu.append(new MenuItem({ type: "separator" }));
-  viewMenu.append(
-    new MenuItem({
-      label: DEV_TOOLBAR_MENU_LABEL,
-      type: "checkbox",
-      checked: visible,
-      click: (item) => {
-        visible = item.checked;
-        saveDevToolbarVisible(options.preferencesPath, visible);
-        for (const window of BrowserWindow.getAllWindows()) {
-          window.webContents.send(DEV_TOOLBAR_VISIBLE_CHANGED_CHANNEL, visible);
-        }
-      },
-    }),
-  );
-  Menu.setApplicationMenu(menu);
+  if (options.enabled && options.attachToMenu !== false) {
+    // Electron reports roles in lower case at runtime ("viewmenu").
+    const menu = Menu.getApplicationMenu();
+    const viewMenu = menu?.items.find((item) => item.role?.toLowerCase() === "viewmenu")?.submenu;
+    if (menu && viewMenu) {
+      viewMenu.append(new MenuItem({ type: "separator" }));
+      viewMenu.append(
+        new MenuItem({
+          label: DEV_TOOLBAR_MENU_LABEL,
+          type: "checkbox",
+          checked: visible,
+          click: (item) => setVisible(item.checked),
+        }),
+      );
+      Menu.setApplicationMenu(menu);
+    }
+  }
+
+  return {
+    enabled: options.enabled,
+    isVisible: () => visible,
+    setVisible,
+  };
 }

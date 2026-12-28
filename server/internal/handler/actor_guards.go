@@ -42,7 +42,7 @@ func isMachineCredentialActor(r *http.Request) bool {
 	// client-supplied value before stamping its own, so a recognized value here
 	// is authoritative.
 	switch r.Header.Get("X-Actor-Source") {
-	case "task_token":
+	case "task_token", "mcp":
 		return true
 	default:
 		return false

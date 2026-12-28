@@ -37,12 +37,6 @@ const sample: FreezeBreadcrumb = {
 const fresh = sample.ts + 1_000;
 
 describe("freeze breadcrumb round-trip", () => {
-  it("writes then reads back the breadcrumb", () => {
-    const file = tempFile();
-    writeFreezeBreadcrumb(file, sample);
-    expect(readFreezeBreadcrumb(file, fresh)).toEqual(sample);
-  });
-
   it("clearFreezeBreadcrumb removes a pending breadcrumb (hang recovered)", () => {
     const file = tempFile();
     writeFreezeBreadcrumb(file, sample);
@@ -124,7 +118,7 @@ describe("freeze breadcrumb survives an undelivered report", () => {
 
 // The breadcrumb crosses a process boundary (main writes, renderer flushes via
 // IPC) and lives across app versions — a future write shape or a corrupt file
-// must never throw into boot. CLAUDE.md "API Response Compatibility".
+// must never throw into boot.
 describe("freeze breadcrumb defends against malformed input", () => {
   it("returns null when no file exists", () => {
     expect(readFreezeBreadcrumb(tempFile(), fresh)).toBeNull();

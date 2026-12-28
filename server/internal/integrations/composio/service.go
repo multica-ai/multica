@@ -310,13 +310,14 @@ func toolkitLogoURL(slug, upstreamLogoURL string) string {
 // The composio_user_id sent to Composio is the Multica user id verbatim — the
 // invariant the rest of the integration relies on.
 func (s *Service) BeginConnect(ctx context.Context, userID pgtype.UUID, toolkitSlug string) (string, error) {
-	return s.BeginConnectReturning(ctx, userID, pgtype.UUID{}, toolkitSlug, "")
+	return s.BeginConnectReturning(ctx, userID, pgtype.UUID{}, toolkitSlug, "", false)
 }
 
 // BeginConnectReturning is BeginConnect for an account that belongs to
 // workspaceID, whose callback sends the browser back to returnTo, an app
-// path; an unsafe or empty path keeps the settings page.
-func (s *Service) BeginConnectReturning(ctx context.Context, userID, workspaceID pgtype.UUID, toolkitSlug, returnTo string) (string, error) {
+// path; an unsafe or empty path keeps the settings page. When desktop is true,
+// the callback redirects to the desktop handoff page instead of the web app.
+func (s *Service) BeginConnectReturning(ctx context.Context, userID, workspaceID pgtype.UUID, toolkitSlug, returnTo string, desktop bool) (string, error) {
 	if !SafeReturnPath(returnTo) {
 		returnTo = ""
 	}
@@ -338,6 +339,7 @@ func (s *Service) BeginConnectReturning(ctx context.Context, userID, workspaceID
 		ToolkitSlug:  slug,
 		AuthConfigID: authConfigID,
 		ReturnTo:     returnTo,
+		Desktop:      desktop,
 		Exp:          s.now().Add(s.stateTTL).Unix(),
 	}
 	if workspaceID.Valid {
@@ -376,7 +378,13 @@ func (s *Service) CompleteCallback(ctx context.Context, state, status, connected
 	if err != nil {
 		return CallbackResult{}, err
 	}
-	result := CallbackResult{ToolkitSlug: claims.ToolkitSlug, WorkspaceID: claims.WorkspaceID, ConnectedBy: claims.ConnectedBy, ReturnTo: claims.ReturnTo}
+	result := CallbackResult{
+		ToolkitSlug: claims.ToolkitSlug,
+		WorkspaceID: claims.WorkspaceID,
+		ConnectedBy: claims.ConnectedBy,
+		ReturnTo:    claims.ReturnTo,
+		Desktop:     claims.Desktop,
+	}
 	if claims.WorkspaceID == "" {
 		result.UserID, result.PersonalWorkspaceID = claims.UserID, claims.PersonalWorkspaceID
 	}
@@ -478,15 +486,8 @@ func (s *Service) Disconnect(ctx context.Context, userID, connectionID pgtype.UU
 		return nil
 	}
 
-	// Revoke the upstream grant first, then delete the Composio record. Both are
-	// made idempotent against a 404 so a repeated disconnect (or a connection
-	// already removed at Composio) still resolves the local row.
-	if err := s.sdk.RevokeConnection(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return fmt.Errorf("composio: revoke connection: %w", err)
-	}
-	// DeleteConnectedAccount already swallows 404 in the SDK, but guard anyway.
-	if err := s.sdk.DeleteConnectedAccount(ctx, row.ConnectedAccountID); err != nil && !isNotFound(err) {
-		return fmt.Errorf("composio: delete connected account: %w", err)
+	if err := s.removeUpstream(ctx, row.ConnectedAccountID); err != nil {
+		return err
 	}
 
 	if err := s.store.MarkUserComposioConnectionRevoked(ctx, db.MarkUserComposioConnectionRevokedParams{
@@ -576,6 +577,25 @@ func (s *Service) CallbackRedirectFailure(result CallbackResult, reason string) 
 }
 
 func (s *Service) callbackRedirect(result CallbackResult, success bool, reason string) string {
+	if result.Desktop {
+		q := url.Values{}
+		if success {
+			q.Set("app_connected", result.ToolkitSlug)
+		} else {
+			if result.ToolkitSlug != "" {
+				q.Set("app_connect_error", result.ToolkitSlug)
+			} else {
+				q.Set("error", "composio_connect_failed")
+			}
+			if reason != "" {
+				q.Set("app_connect_error_reason", reason)
+			}
+		}
+		if result.ReturnTo != "" && SafeReturnPath(result.ReturnTo) {
+			q.Set("return_to", result.ReturnTo)
+		}
+		return s.frontendURL + "/apps/return?" + q.Encode()
+	}
 	if result.ReturnTo != "" && SafeReturnPath(result.ReturnTo) {
 		path, rawQuery, _ := strings.Cut(result.ReturnTo, "?")
 		q, err := url.ParseQuery(rawQuery)

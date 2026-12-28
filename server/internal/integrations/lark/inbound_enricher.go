@@ -292,13 +292,13 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 		b.WriteString(core)
 		return b.String()
 	}
-	media := &contextMedia{}
+	media := &contextMedia{appID: creds.AppID}
 	body := render(media)
 	if media.collides(body) {
 		// Include the complete rendered text: original bodies, rich-text spans,
 		// names, filenames and wrappers. Choose markers absent from that text,
 		// then render the same selected messages without another API fetch.
-		media = &contextMedia{occupied: body}
+		media = &contextMedia{occupied: body, appID: creds.AppID}
 		body = render(media)
 	}
 

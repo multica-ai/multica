@@ -37,7 +37,7 @@ Multica のコードを書く、翻訳を変更する、あるいは中国語の
 | `apps/desktop/.../platform/` | `react-router-dom`, electron | 他のアプリ |
 | `apps/mobile/` | `@multica/core` の型と純粋関数（各モジュール自身のサブパスから import） | Web/Desktop の React ページ、store、プラットフォーム実装、およびそれらを再エクスポートする core の barrel |
 
-パッケージ境界とその限定的な例外は、ルートの `AGENTS.md` を正とします。変更するときは両方を更新してください。`packages/core` の行は `packages/core/eslint.config.mjs`、`packages/views` の store ルールは `packages/views/eslint.config.mjs`、mobile の core import は `apps/mobile/eslint.config.js` が lint で強制します。
+パッケージ境界とその限定的な例外は、ルートの `AGENTS.md` を正とします。変更するときは両方を更新してください。`packages/core`（`packages/core/eslint.config.mjs`）、`packages/ui`（`packages/ui/eslint.config.mjs`）、`packages/views` の store・ルータールール（`packages/views/eslint.config.mjs`）、mobile の core import（`apps/mobile/eslint.config.js`）は lint で強制されます。
 
 両方のアプリに同じロジックが現れる場合は、必ず共有パッケージに抽出しなければなりません。「ささいな」重複という例外はありません。Mobile は独自の UI、データ層、リリースフローを持ち、型と純粋関数だけを共有します。
 
