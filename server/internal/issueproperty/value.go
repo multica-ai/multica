@@ -175,13 +175,16 @@ func optionsHint(config propertyConfig) string {
 // textItem validates one text value - a single `text` value or one
 // `multi_text` element. Text keeps interior spacing as written.
 func textItem(s string) (string, error) {
+	// Validate the canonical form, not the raw input: Postgres-invalid bytes are
+	// stripped before storing, so a NUL-only value must be rejected as empty.
+	s = util.SanitizeTextForPostgres(s)
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("value cannot be empty (use DELETE to unset a property)")
 	}
 	if utf8.RuneCountInString(s) > maxTextValueLen {
 		return "", fmt.Errorf("value must be %d characters or fewer", maxTextValueLen)
 	}
-	return util.SanitizeTextForPostgres(s), nil
+	return s, nil
 }
 
 // urlItem validates and canonicalizes one http(s) URL value - a single `url`

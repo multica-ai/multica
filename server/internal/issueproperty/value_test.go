@@ -98,3 +98,39 @@ func TestSelectValueHintsAreBounded(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateValueRejectsNULOnlyText(t *testing.T) {
+	// JSON decoding turns \u0000 escapes into real NUL bytes. textItem has to
+	// sanitize those bytes before it decides whether the value is empty.
+	for _, propertyType := range []string{"text", "multi_text"} {
+		def := db.IssueProperty{Type: propertyType}
+		for _, sample := range []string{"\x00", "  \x00  ", "\x00\x00"} {
+			var value any = sample
+			if propertyType == "multi_text" {
+				value = []string{sample}
+			}
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := ValidateValue(def, raw)
+			if err == nil {
+				t.Fatalf("%s accepted %s as %s, want an empty-value error", propertyType, raw, stored)
+			}
+			if !strings.Contains(err.Error(), "cannot be empty") {
+				t.Fatalf("%s rejected %s with %q, want an empty-value error", propertyType, raw, err)
+			}
+		}
+	}
+
+	// NULs mixed into real text are still stripped from the canonical value.
+	def := db.IssueProperty{Type: "text"}
+	raw, _ := json.Marshal("a\x00b")
+	stored, err := ValidateValue(def, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stored) != "\"ab\"" {
+		t.Fatalf("stored = %s, want \"ab\"", stored)
+	}
+}
