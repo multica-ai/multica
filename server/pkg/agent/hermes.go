@@ -1707,7 +1707,10 @@ func isACPSessionErrorCode(code int) bool {
 // still carries the decision: -32000 is a generic server-error code, and a
 // transient failure reported under it must not read as a lost session.
 // Hermes no longer reports a lost session in words: at resume time see
-// acpDataDetailsNotFound, at prompt time hermesResumeSessionLost.
+// isHermesResumeNotFound, at prompt time hermesResumeSessionLost. Its
+// structured not_found is deliberately not matched here, because this predicate
+// also serves set_model and prompt for every ACP backend, and at prompt time
+// that token does not prove the turn never started.
 func isACPSessionNotFound(err error) bool {
 	var rpcErr *acpRPCError
 	if !errors.As(err, &rpcErr) {

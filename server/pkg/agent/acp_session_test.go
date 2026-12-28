@@ -184,36 +184,6 @@ func TestIsACPResumeRejected(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "hermes gateway not_found in data",
-			// GH #10071: Hermes v0.22+ answers session/resume for a session its
-			// gateway does not know with a bare "Internal error" and the reason
-			// only as a structured token in `data`.
-			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_found"}`},
-			want: true,
-		},
-		{
-			name: "hermes gateway not_found in data, python json.dumps spacing",
-			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details": "not_found"}`},
-			want: true,
-		},
-		{
-			name: "hermes gateway not_ready in data",
-			// Same envelope, different cause (GH #9272): the gateway is still
-			// starting, and the recorded session is fine.
-			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"not_ready"}`},
-			want: false,
-		},
-		{
-			name: "other hermes gateway details in data",
-			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"acp_mcp_policy_unavailable"}`},
-			want: false,
-		},
-		{
-			name: "not_found outside the details field",
-			err:  &acpRPCError{Method: "session/resume", Code: -32603, Message: "Internal error", Data: `{"details":"mcp_server_not_found"}`},
-			want: false,
-		},
-		{
 			name: "plain error is never a rejection",
 			err:  fmt.Errorf("session/resume: Invalid session identifier (code=-32602)"),
 			want: false,
@@ -229,6 +199,55 @@ func TestIsACPResumeRejected(t *testing.T) {
 			t.Parallel()
 			if got := isACPResumeRejected(tc.err); got != tc.want {
 				t.Errorf("isACPResumeRejected(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestClassifyACPResumeFailureHermesNotFound pins the scope of Hermes'
+// structured not_found (GH #10071): only Hermes, only session/resume, only
+// -32603, only the exact token. Everything else keeps the pointer.
+func TestClassifyACPResumeFailureHermesNotFound(t *testing.T) {
+	t.Parallel()
+
+	const notFound = `{"details":"not_found"}`
+	cases := []struct {
+		name    string
+		backend string
+		rpc     string
+		code    int
+		data    string
+		want    bool
+	}{
+		{"hermes resume", "hermes", "session/resume", -32603, notFound, true},
+		{"python json.dumps spacing", "hermes", "session/resume", -32603, `{"details": "not_found"}`, true},
+		{"alongside another field", "hermes", "session/resume", -32603, `{"sessionId":"ses_a","details":"not_found"}`, true},
+		// Same envelope, different cause (GH #9272): the gateway is starting.
+		{"gateway not ready", "hermes", "session/resume", -32603, `{"details":"not_ready"}`, false},
+		{"mcp policy", "hermes", "session/resume", -32603, `{"details":"acp_mcp_policy_unavailable"}`, false},
+		{"longer token", "hermes", "session/resume", -32603, `{"details":"mcp_server_not_found"}`, false},
+		{"different case and spacing", "hermes", "session/resume", -32603, `{"details":"Not Found"}`, false},
+		{"hyphenated", "hermes", "session/resume", -32603, `{"details":"not-found"}`, false},
+		{"another field", "hermes", "session/resume", -32603, `{"model":"not_found"}`, false},
+		{"details is not a string", "hermes", "session/resume", -32603, `{"details":{"code":"not_found"}}`, false},
+		{"data is not an object", "hermes", "session/resume", -32603, "not_found", false},
+		{"no data", "hermes", "session/resume", -32603, "", false},
+		{"another code", "hermes", "session/resume", -32602, notFound, false},
+		{"another rpc", "hermes", "session/prompt", -32603, notFound, false},
+		{"qoder", "qoder", "session/resume", -32603, notFound, false},
+		{"kimi", "kimi", "session/resume", -32603, notFound, false},
+		{"kiro", "kiro", "session/load", -32603, notFound, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := fmt.Errorf("request failed: %w", &acpRPCError{Method: tc.rpc, Code: tc.code, Message: "Internal error", Data: tc.data})
+			status, _, rejected := classifyACPResumeFailure(context.Background(), tc.backend, tc.rpc, err, time.Minute, nil)
+			if status != "failed" {
+				t.Errorf("status = %q, want failed", status)
+			}
+			if rejected != tc.want {
+				t.Errorf("rejected = %v, want %v", rejected, tc.want)
 			}
 		})
 	}

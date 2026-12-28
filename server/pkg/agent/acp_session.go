@@ -39,9 +39,6 @@ func isACPResumeRejected(err error) bool {
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
-	if acpDataDetailsNotFound(rpcErr.Data) {
-		return true
-	}
 	// No isACPSessionErrorCode gate here, unlike isACPSessionNotFound, and that
 	// is a deliberate narrowing of what this fix depends on. The reported
 	// qodercli frame is invalid_params (-32602) — inside the accepted set — but
@@ -74,21 +71,34 @@ func isACPResumeRejected(err error) bool {
 	return acpSessionNotFoundWording(text) || acpSessionUnusableRe.MatchString(text)
 }
 
-// acpDataDetailsNotFound reports whether an error's `data` is the structured
-// {"details":"not_found"} that Hermes' gateway-backed ACP adapter (v0.22+)
-// returns under a bare -32603 "Internal error" when session/resume names a
-// session the gateway does not know (GH #10071). None of the wording checks
-// can see it: the message says nothing, and the only evidence is this token.
+// isHermesResumeNotFound reports whether Hermes' gateway-backed ACP adapter
+// (v0.22+) refused session/resume because its gateway does not know the
+// session. It says so only as data={"details":"not_found"} under a bare -32603
+// "Internal error" (GH #10071), so no wording check can see it.
 //
-// It is an exact match on a parsed field, not a word search, because the same
-// envelope carries other gateway codes that are not about the id —
-// {"details":"not_ready"} is a gateway still starting (GH #9272), and retiring
-// a pointer over that would fork a healthy conversation.
-func acpDataDetailsNotFound(data string) bool {
+// The scope is the safety argument, so all of it is checked here:
+//
+//   - Hermes only. The token is Hermes' own vocabulary and does not name a
+//     session; from another runtime it could be about a model or a file.
+//   - session/resume only. No prompt has been sent yet, so starting over cannot
+//     repeat work. At session/prompt the same token does not prove that: the
+//     adapter re-attaches after an event-stream gap and hands a refusal to the
+//     waiting prompt, whose turn the gateway may already have accepted.
+//   - An exact match on the parsed field. The same envelope carries codes that
+//     are not about the id: {"details":"not_ready"} is a gateway still starting
+//     (GH #9272), and retiring a pointer over that forks a healthy conversation.
+func isHermesResumeNotFound(backend, rpc string, err error) bool {
+	if backend != "hermes" || rpc != "session/resume" {
+		return false
+	}
+	var rpcErr *acpRPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != -32603 {
+		return false
+	}
 	var payload struct {
 		Details string `json:"details"`
 	}
-	return json.Unmarshal([]byte(data), &payload) == nil && payload.Details == "not_found"
+	return json.Unmarshal([]byte(rpcErr.Data), &payload) == nil && payload.Details == "not_found"
 }
 
 // acpSessionUnusableRe matches a runtime saying the session id itself is no
@@ -177,7 +187,7 @@ func classifyACPResumeFailure(runCtx context.Context, backend, rpc string, err e
 		return "aborted", "execution cancelled", false
 	}
 	errText = fmt.Sprintf("%s %s failed: %v", backend, rpc, err)
-	if !isACPResumeRejected(err) {
+	if !isACPResumeRejected(err) && !isHermesResumeNotFound(backend, rpc, err) {
 		return "failed", errText, false
 	}
 	if logger != nil {
