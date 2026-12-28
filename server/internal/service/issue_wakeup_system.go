@@ -886,7 +886,21 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		var running bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND status IN ('queued','deferred','dispatched','running','waiting_local_directory'))", issue.ID, agent.ID).Scan(&running); err != nil {
+		// Only a non-comment assignment run (or an existing blockers_done run)
+		// already covers the released work. A comment-triggered run only
+		// answers its comment unless JoinWaitingWakeups hands it the release;
+		// leaving the receipt alive lets a queued comment run take the release
+		// on claim (via hasWaitingRun) or lets blockers_done queue a follow-up
+		// behind an already-claimed/running comment run.
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM agent_task_queue
+			WHERE issue_id=$1 AND agent_id=$2
+			  AND status IN ('queued','deferred','dispatched','running','waiting_local_directory')
+			  AND trigger_comment_id IS NULL
+			  AND COALESCE(cardinality(coalesced_comment_ids), 0) = 0
+			  AND (context IS NULL OR context->>'wakeup_id' IS NULL OR context->>'wakeup_system' = 'blockers_done')
+			  AND ($3::uuid IS NULL OR (squad_id = $3 AND is_leader_task))
+		)`, issue.ID, agent.ID, current.SquadID).Scan(&running); err != nil {
 			return err
 		}
 		if running {

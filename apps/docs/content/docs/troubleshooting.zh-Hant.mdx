@@ -186,6 +186,24 @@ multica issue runs <issue-id>
 這些設定只適用於該 AI 代理的工具程序，不適用於守護程序。如果守護程序需要透過網路代理連線 Multica 伺服器，或需要取得最新的模型清單（守護程序以自身的環境取得模型清單），請另外設定其啟動環境。開機自啟的守護程序請見[開機自啟](/daemon-runtimes#autostart)。
 
 </Accordion>
+<Accordion title="更新 CLI 時出現 permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+如果 `multica update`、**執行時**頁面上的**更新**或守護程序自動更新失敗，並提示 `create temp file: open /usr/local/bin/multica-update-…: permission denied`，表示目前使用者無法寫入 CLI 所在的目錄。更新會以執行 CLI 的使用者身分，在原目錄中替換 CLI。舊版安裝腳本會用 `sudo` 把 CLI 裝到 `/usr/local/bin`。
+
+**如果只有你在用這個 CLI**，把它移到你的家目錄。先等正在執行的任務結束，再執行：
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+把 `export` 這一行加到 `~/.bashrc` 或 `~/.zshrc`，新終端機才能找到 CLI。重新啟動時也會更新[登入時自動啟動](/daemon-runtimes#autostart)使用的路徑。如果使用命名 profile，請對每個 profile 執行 `multica daemon restart --profile <name>`。
+
+**如果多個帳號共用這個 CLI**，不要移動它，請管理員重新執行[安裝腳本](/cli)，腳本會用 `sudo` 在原位置升級。要停止反覆失敗的自動更新，每個帳號可以執行 `multica config set disable_auto_update true`，再執行 `multica daemon restart`。
+
+</Accordion>
 <Accordion title="升級 CLI 後 macOS 上的執行卡住" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 透過 Homebrew 安裝的 `multica` CLI 升級後（無論是 `brew upgrade`、`multica update`、**執行時**頁面上的**更新**，還是守護程序自動更新），讀取 `~/Desktop`、`~/Documents`、`~/Downloads`、iCloud 雲盤或其他受保護資料夾的執行可能停滯：AI 代理程序不佔用 CPU，執行既不結束也不失敗。

@@ -243,6 +243,21 @@ func writeSidecarManifest(envRoot string, m *sidecarManifest) error {
 	return os.WriteFile(filepath.Join(envRoot, sidecarManifestFile), data, 0o644)
 }
 
+// readSidecarManifest reads the manifest writeSidecarManifest left in envRoot.
+// A missing one is reported as fs.ErrNotExist.
+func readSidecarManifest(envRoot string) (sidecarManifest, error) {
+	var m sidecarManifest
+	path := filepath.Join(envRoot, sidecarManifestFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return m, fmt.Errorf("read sidecar manifest %s: %w", path, err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return m, fmt.Errorf("parse sidecar manifest %s: %w", path, err)
+	}
+	return m, nil
+}
+
 // CleanupSidecars removes manifest-owned files, then directories deepest first.
 // Missing paths are already clean; nonempty directories belong to the user and
 // remain. Surface real I/O and parse errors while continuing other cleanup.
@@ -262,16 +277,12 @@ func cleanupSidecars(envRoot, skillsParent, workspacesRoot string) error {
 		return nil
 	}
 	manifestPath := filepath.Join(envRoot, sidecarManifestFile)
-	data, err := os.ReadFile(manifestPath)
+	m, err := readSidecarManifest(envRoot)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read sidecar manifest %s: %w", manifestPath, err)
-	}
-	var m sidecarManifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		return fmt.Errorf("parse sidecar manifest %s: %w", manifestPath, err)
+		return err
 	}
 
 	if skillsParent == "" {

@@ -168,7 +168,7 @@ Uma execução que não conseguiu registrar sua branch — falhou antes de termi
 </Accordion>
 <Accordion title="Nada é descartado silenciosamente" id="nothing-is-silently-lost">
 
-Durante uma execução em worktree, um arquivo de instruções de runtime rastreado como `CLAUDE.md` ou `AGENTS.md` é marcado como `skip-worktree` no índice privado da tarefa. Isso mantém o resumo injetado fora dos commits do agente sem alterar seu checkout. Edições intencionais nesse arquivo permanecem não commitadas até a limpeza restaurar o rastreamento normal, seguindo as regras de entrega abaixo. Arquivos de runtime não rastreados e diretórios de skills ainda precisam ser excluídos dos commits do agente.
+Durante uma execução em worktree, um arquivo de instruções de runtime rastreado como `CLAUDE.md` ou `AGENTS.md` é marcado como `skip-worktree` no índice privado da tarefa. Isso mantém o resumo injetado fora dos commits do agente sem alterar seu checkout. Edições intencionais nesse arquivo permanecem não commitadas até a limpeza restaurar o rastreamento normal, seguindo as regras de entrega abaixo. Arquivos que o Multica adiciona e que seu repositório não rastreia, como um `CLAUDE.md` ou `AGENTS.md` recém-criado, skills e arquivos de contexto em `.multica/`, são ignorados pelos comandos git que o agente executa e, portanto, também ficam fora dos commits dele. O agente ainda pode commitar os próprios arquivos novos nesses diretórios. Se ele escrever conteúdo próprio no arquivo de instruções criado pelo Multica, esse conteúdo também segue as regras abaixo. Um padrão de negação no seu `.gitignore` (como `!CLAUDE.md`) anula essa exclusão.
 
 Nada que o agente deixe sem commit é excluído junto com o worktree, mesmo quando a execução falha no meio. Para onde isso vai depende de o agente ter feito commits durante a execução:
 
@@ -189,7 +189,7 @@ A branch dela é removida em vez de ficar como uma entrada vazia em `git branch`
 </Accordion>
 <Accordion title="A branch e as refs ocultas deixadas no seu repositório" id="what-stays-in-your-repo">
 
-O daemon normalmente remove o worktree ao fim da execução. Se o mesmo agente continuar a conversa no mesmo diretório local, o daemon pode recriar o worktree no caminho anterior para que a CLI retome a sessão. Ele nunca sobrescreve um worktree preservado para recuperação.
+O daemon normalmente remove o worktree ao fim da execução. Se um [ambiente](/environments) iniciado com `multica env start` ainda estiver em execução nele, o worktree permanece até esse ambiente terminar. A branch é liberada imediatamente, então as execuções seguintes continuam a mesma branch, cada uma em seu próprio worktree. Se o mesmo agente continuar a conversa no mesmo diretório local, o daemon pode recriar o worktree no caminho anterior para que a CLI retome a sessão. Ele nunca sobrescreve um worktree preservado para recuperação.
 
 O que persiste no seu repositório é a branch; uma ref oculta por branch em `refs/multica/local-state/`, registrando quem é o dono e como estava o seu diretório na última continuação; e uma ref oculta em `refs/multica/leftovers/` para cada execução que deixou alterações não commitadas após fazer commits próprios.
 

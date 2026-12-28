@@ -6310,7 +6310,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// 'running' — so both a Triage issue and an unreadable status skip the
 		// retry instead of returning, exactly as the ErrNoRows case below does.
 		if createRetry {
-			if gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived); gerr != nil {
+			if gerr := guardAutoRetry(ctx, qtx, t); gerr != nil {
 				slog.Info("fail task auto-retry skipped: issue does not run",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
@@ -6879,11 +6879,12 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			return nil, nil
 		}
 	}
-	if err := guardIssueNotInTriage(ctx, qtx, parent.IssueID, OriginDerived); err != nil {
-		if errors.Is(err, ErrIssueInTriage) {
-			slog.Info("task auto-retry skipped: issue is in triage",
+	if err := guardAutoRetry(ctx, qtx, parent); err != nil {
+		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) {
+			slog.Info("task auto-retry skipped: issue does not run",
 				"parent_task_id", util.UUIDToString(parent.ID),
-				"issue_id", util.UUIDToString(parent.IssueID))
+				"issue_id", util.UUIDToString(parent.IssueID),
+				"error", err)
 			return nil, nil
 		}
 		return nil, err
@@ -9207,7 +9208,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 // recover as badges through the same query, never as replayed notifications.
 func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
 	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
-	if owner == "" || !featureflags.MulticaV1Enabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+	if owner == "" || !featureflags.ProjectWorkbenchEnabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
 		return
 	}
 	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})

@@ -135,11 +135,11 @@ multica daemon autostart disable
 
 ## 併發限制
 
-一臺守護程序預設最多同時執行 20 次執行；每個 AI 代理預設最多同時執行 6 次。實際併發取兩者中的較小值。
+一臺守護程序預設最多同時執行 20 次執行；每個 AI 代理預設最多同時執行 6 次；每個執行時預設不單獨限制，也可以按需設定上限（1–50），限制繫結到該執行時的所有 AI 代理同時進行的執行總數。實際併發受所有生效上限共同約束。
 
 等待直接修改模式本地目錄的執行不佔用守護程序執行槽位。開始前會重新取得槽位；等待期間仍由守護程序持有，關閉和更新時的安全檢查仍會計入這些執行。
 
-達到上限後，新執行繼續排隊。優先級高的執行先開始；每等待一小時，執行的優先級就相當於提高一級，所以後來的緊急工作不會讓較早的執行一直等下去。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
+達到上限後，新執行繼續排隊。優先級高的執行先開始；每等待一小時，執行的優先級就相當於提高一級，所以後來的緊急工作不會讓較早的執行一直等下去。單個 AI 代理的併發數在 AI 代理設定中調整，執行時的上限由執行時擁有者或工作區擁有者/管理員在執行時詳細資料頁的**並行**中或用 `multica runtime concurrency <runtime-id> <limit|none>` 調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
 
 執行消耗的 token、費用和失敗情況在[統計](/analytics)頁按工作區彙總；單條執行時的 token 用量也可以用 `multica runtime usage <runtime-id>` 檢視。
 
@@ -167,7 +167,7 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（預設 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。Antigravity 則以自己的配置為準：`~/.gemini/config/mcp_config.json` 或執行工作目錄根目錄下 `.agents/mcp_config.json` 中的伺服器會頂替 Multica 下發的同名伺服器，因此這次執行會在 Antigravity 啟動前失敗，並指出是哪個伺服器和哪個檔案。將兩者之一改名即可解決。表外的其他工具只收到 AI 代理的配置。
+Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。Antigravity 則以自己的配置為準：如果 `~/.gemini/config/mcp_config.json` 或執行工作目錄根目錄下 `.agents/mcp_config.json` 中的伺服器與你在 Multica 中配置的伺服器同名，這次執行會使用 Antigravity 自己的條目，包括其中的命令和憑證，並在執行紀錄裡寫明是哪個伺服器、在哪些檔案裡。要改用 Multica 的伺服器，在 Multica 中改名，或從列出的每個檔案中刪除該條目。如果同名的是 Multica 自己為執行新增的伺服器，執行會在 Antigravity 啟動前失敗。表外的其他工具只收到 AI 代理的配置。
 
 合併在執行時所在的電腦上完成，本機伺服器的命令、URL、請求頭和環境變數不會上傳。AI 代理 **MCP** 標籤頁的"從執行時繼承"一欄只顯示伺服器名稱、傳輸方式、來源和是否啟用；被 AI 代理同名伺服器覆蓋的會標為"已由 Multica 覆蓋"（Antigravity 為"名稱衝突"）。本機配置檔案無法解析時，守護程序記一條警告日誌，這次執行只使用 AI 代理的配置。
 

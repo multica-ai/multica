@@ -21,7 +21,7 @@ const AGENTS = [
   { name: "Kepler", initials: "K", avatarUrl: formatAvatarEmoji("🔭"), isAgent: true },
   { name: "Turing", initials: "T", avatarUrl: formatAvatarEmoji("🧩"), isAgent: true },
   { name: "Ada", initials: "A", avatarUrl: formatAvatarEmoji("🌸"), isAgent: true },
-  { name: "Nova", initials: "N", avatarUrl: formatAvatarEmoji("✨"), isAgent: true },
+  { name: "Nova", initials: "N", avatarUrl: formatAvatarEmoji("🌙"), isAgent: true },
 ];
 
 const SHARED_SKILL = "pr-review";

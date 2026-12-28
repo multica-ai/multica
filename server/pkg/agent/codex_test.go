@@ -3152,7 +3152,8 @@ func TestCodexTurnInput(t *testing.T) {
 
 	// Resume expected but the backend fell back to a fresh thread → disclose,
 	// and the original prompt must still be delivered.
-	fallback := text(codexTurnInput(prompt, true, false, chatNotice))
+	opts := ExecOptions{ResumeExpected: true, ResumeContinuityNotice: chatNotice}
+	fallback := text(opts.codexTurnInput(prompt, false))
 	if !strings.Contains(fallback, "previous conversation context could not be restored") {
 		t.Errorf("expected continuity notice on resume fallback, got:\n%s", fallback)
 	}
@@ -3162,21 +3163,12 @@ func TestCodexTurnInput(t *testing.T) {
 
 	// Successful resume, or an ordinary fresh start with no resume expected →
 	// no notice, prompt delivered verbatim.
-	if got := text(codexTurnInput(prompt, true, true, chatNotice)); got != prompt {
+	if got := text(opts.codexTurnInput(prompt, true)); got != prompt {
 		t.Errorf("successful resume must not add a notice, got:\n%s", got)
 	}
-	if got := text(codexTurnInput(prompt, false, false, chatNotice)); got != prompt {
+	opts.ResumeExpected = false
+	if got := text(opts.codexTurnInput(prompt, false)); got != prompt {
 		t.Errorf("fresh start must not add a notice, got:\n%s", got)
-	}
-
-	// When a fresh fallback baseline is provided, resume fallback switches to
-	// the full baseline prompt while a successful resume keeps the slim prompt.
-	const fullBaseline = "do the task\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
-	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, false, chatNotice)); got != chatNotice+fullBaseline {
-		t.Errorf("codexTurnInputWithFallback on fallback = %q, want %q", got, chatNotice+fullBaseline)
-	}
-	if got := text(codexTurnInputWithFallback(prompt, fullBaseline, true, true, chatNotice)); got != prompt {
-		t.Errorf("codexTurnInputWithFallback on resumed = %q, want %q", got, prompt)
 	}
 }
 
@@ -3195,7 +3187,8 @@ func TestCodexTurnInputSuppressesNoticeWhenCallerAlreadyDisclosed(t *testing.T) 
 	// continuity notice, and before MUL-5722 this path prepended a second copy
 	// of the same paragraph into the same turn.
 	const prompt = "do the task"
-	input := codexTurnInput(prompt, true, false, "")
+	opts := ExecOptions{ResumeExpected: true}
+	input := opts.codexTurnInput(prompt, false)
 	got, _ := input[0]["text"].(string)
 	if got != prompt {
 		t.Fatalf("empty notice must leave the prompt untouched, got:\n%s", got)
@@ -3369,6 +3362,47 @@ func TestStderrTailForwardsAndCapturesTail(t *testing.T) {
 	// Tail must be a suffix of what was written (whitespace-trimmed).
 	if !strings.HasSuffix(strings.TrimSpace(want), tail) {
 		t.Errorf("tail %q is not a suffix of %q", tail, want)
+	}
+}
+
+// The watched signal must be found when split across writes, must survive
+// output that pushes it out of the tail, and must be attributed by position.
+func TestStderrTailSignalSince(t *testing.T) {
+	t.Parallel()
+	s := newStderrTail(io.Discard, 16)
+	s.signal = "boom"
+	write := func(text string) {
+		t.Helper()
+		if _, err := s.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("quiet start bo")
+	if s.SignalSince(0) {
+		t.Fatal("half a signal must not match")
+	}
+	middle := s.TotalBytes()
+	write("om then more")
+	if !s.SignalSince(0) || !s.SignalSince(middle-2) {
+		t.Fatal("a signal split across two writes was missed")
+	}
+	if s.SignalSince(middle-1) || s.SignalSince(middle) {
+		t.Fatal("a signal that began before start must not count")
+	}
+	next := s.TotalBytes()
+	write(strings.Repeat("x", 100))
+	if strings.Contains(s.Tail(), "boom") || !s.SignalSince(0) {
+		t.Fatalf("the signal must outlive the tail %q", s.Tail())
+	}
+	if s.SignalSince(next) {
+		t.Fatal("an earlier signal must not count for later output")
+	}
+	write("boom" + strings.Repeat("y", 100))
+	if !s.SignalSince(next) {
+		t.Fatal("a new signal in one large write was missed")
+	}
+	if got := s.TailSince(s.TotalBytes()); got != "" {
+		t.Fatalf("TailSince(now) = %q, want empty", got)
 	}
 }
 
@@ -5298,6 +5332,7 @@ func TestCodexExecuteRetryAfterCatalogFailureStartsFreshThreadForResume(t *testi
 		// the wording, because only the caller knows whether the surface's
 		// conversation can still be read.
 		ResumeContinuityNotice:    "[System notice] the previous conversation context could not be restored.\n\n",
+		FreshFallbackPrompt:       func() (string, *SkillInvocation) { return "full original request", nil },
 		Timeout:                   20 * time.Second,
 		SemanticInactivityTimeout: 100 * time.Millisecond,
 	}, 20*time.Second)
@@ -5328,6 +5363,9 @@ func TestCodexExecuteRetryAfterCatalogFailureStartsFreshThreadForResume(t *testi
 	}
 	// ResumeExpected survives the cleared pointer, so the caller's notice is
 	// still prepended and the agent is told the prior context is gone.
+	if strings.Contains(string(first), "full original request") || !strings.Contains(string(second), "full original request") {
+		t.Errorf("only the fresh retry should receive the full request: first=%s second=%s", first, second)
+	}
 	if !strings.Contains(string(second), "previous conversation context could not be restored") {
 		t.Fatalf("expected the retry input to carry the continuity notice, got %s", second)
 	}
@@ -5684,10 +5722,327 @@ func TestCodexExecuteFirstTurnReconnectExtendsWindow(t *testing.T) {
 	}
 }
 
+// codexQuietFirstTurnFixture accepts a turn, then repeats turn/started every
+// 200ms for the given number of steps. The repeats reset the semantic timer
+// without counting as progress, so only the first-turn rules decide the wait.
+// extra runs inside the loop with the step number in $i.
+func codexQuietFirstTurnFixture(steps int, extra, after string) string {
+	return "" +
+		`STATE="$(dirname "$0")/attempts"` + "\n" +
+		`ATTEMPT=$(cat "$STATE" 2>/dev/null || echo 0)` + "\n" +
+		`ATTEMPT=$((ATTEMPT+1))` + "\n" +
+		`echo "$ATTEMPT" > "$STATE"` + "\n" +
+		`read line` + "\n" +
+		`echo '{"jsonrpc":"2.0","id":1,"result":{}}'` + "\n" +
+		`read line` + "\n" +
+		`read line` + "\n" +
+		`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-quiet"}}}'` + "\n" +
+		`read line` + "\n" +
+		`echo '{"jsonrpc":"2.0","id":3,"result":{}}'` + "\n" +
+		`i=0` + "\n" +
+		fmt.Sprintf(`while [ $i -lt %d ]; do`, steps) + "\n" +
+		`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-quiet","turn":{"id":"turn-quiet"}}}'` + "\n" +
+		extra +
+		`  sleep 0.2` + "\n" +
+		`  i=$((i+1))` + "\n" +
+		`done` + "\n" +
+		after
+}
+
+// TestCodexExecuteQuietFirstTurnKeepsWaiting covers GH #13904: Codex sends
+// nothing while a slow model works on its first output, so silence alone must
+// not end the turn at the first window. Neither must a connection problem that
+// Codex got past: it does not report that a retry went through.
+func TestCodexExecuteQuietFirstTurnKeepsWaiting(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	const notice = `  if [ $i -eq 1 ]; then echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-quiet","error":{"message":"%s"},"willRetry":true}}'; fi` + "\n"
+	for _, tc := range []struct{ name, extra string }{
+		{name: "silence"},
+		{name: "one counted reconnect", extra: fmt.Sprintf(notice, "Reconnecting... 1/5")},
+		{name: "briefly offline", extra: fmt.Sprintf(notice, "Reconnecting... waiting for network")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // the parent restores the global after all cases finish
+			// Default window 2.4s (4/5 of the semantic timeout); output after ~3s.
+			fakePath := writeFakeCodexAppServer(t, codexQuietFirstTurnFixture(15, tc.extra,
+				`echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-quiet","item":{"type":"agentMessage","id":"msg-1","text":"Slow but done"}}}'`+"\n"+
+					`echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-quiet","turn":{"id":"turn-quiet","status":"completed"}}}'`+"\n"))
+
+			result, _ := executeFakeCodexCollectingMessages(t, fakePath, ExecOptions{
+				Timeout:                   20 * time.Second,
+				SemanticInactivityTimeout: 3 * time.Second,
+			}, 25*time.Second)
+			if result.Status != "completed" || result.Output != "Slow but done" {
+				t.Fatalf("a slow first output must not fail the turn: status=%q output=%q error=%q", result.Status, result.Output, result.Error)
+			}
+			assertCodexAttemptCount(t, fakePath, "1")
+		})
+	}
+}
+
+// TestCodexExecuteQuietFirstTurnStops pins what still ends a turn with no
+// output. The window is 1.6s, so six windows end at 9.6s.
+func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	const reconnect = `echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-quiet","error":{"message":"Reconnecting... waiting for network"},"willRetry":true}}'`
+	const catalog = `echo 'ERROR codex_models_manager::manager: failed to refresh available models: stream disconnected before completion' >&2`
+
+	cases := []struct {
+		name         string
+		extra        string
+		override     time.Duration
+		min, max     time.Duration
+		maxWaited    time.Duration // as reported in the error; 0 skips the check
+		wantErr      string
+		wantAttempts string
+	}{
+		{
+			name:         "silence ends after the last window",
+			min:          9500 * time.Millisecond,
+			max:          18 * time.Second,
+			wantErr:      "received turn start but no item",
+			wantAttempts: "1",
+		},
+		{
+			// Offline from ~2s on: ends once that has lasted a window.
+			name:         "staying offline ends the wait after a window",
+			extra:        `  if [ $i -ge 10 ]; then ` + reconnect + `; fi` + "\n",
+			min:          3500 * time.Millisecond,
+			max:          9 * time.Second,
+			wantErr:      "last reconnect: Reconnecting... waiting for network",
+			wantAttempts: "1",
+		},
+		{
+			// Two attempts of one window each, plus the retry backoff.
+			name:         "a model catalog failure ends the first window and retries",
+			extra:        `  if [ $i -eq 0 ]; then ` + catalog + `; fi` + "\n",
+			min:          3100 * time.Millisecond,
+			max:          14 * time.Second,
+			wantErr:      "Codex could not load its model catalog",
+			wantAttempts: "2",
+		},
+		{
+			// The failure leaves the 2 KiB stderr tail before the first check.
+			name:         "a model catalog failure counts after other logs push it out",
+			extra:        `  if [ $i -eq 0 ]; then ` + catalog + `; fi` + "\n" + `  if [ $i -eq 1 ]; then printf 'WARN %04000d\n' 0 >&2; fi` + "\n",
+			min:          3100 * time.Millisecond,
+			max:          14 * time.Second,
+			wantErr:      "Codex could not load its model catalog",
+			wantAttempts: "2",
+		},
+		{
+			// Codex bounds its own counted retries; they neither end the wait
+			// early nor move its end.
+			name:         "counted reconnects do not move the end",
+			extra:        `  if [ $((i % 6)) -eq 0 ]; then echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-quiet","error":{"message":"Reconnecting... 1/5"},"willRetry":true}}'; fi` + "\n",
+			min:          9500 * time.Millisecond,
+			max:          18 * time.Second,
+			maxWaited:    10 * time.Second,
+			wantErr:      "last reconnect: Reconnecting... 1/5",
+			wantAttempts: "1",
+		},
+		{
+			name:         "an explicit first-turn timeout is never extended",
+			override:     400 * time.Millisecond,
+			max:          6 * time.Second,
+			wantErr:      "after 400ms:",
+			wantAttempts: "1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // the parent restores the global after all cases finish
+			fakePath := writeFakeCodexAppServer(t, codexQuietFirstTurnFixture(80, tc.extra, ""))
+			started := time.Now()
+			var logs bytes.Buffer
+			result, _ := executeFakeCodexCollectingMessagesWithConfig(t, fakePath, Config{
+				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+			}, ExecOptions{
+				Timeout:                    25 * time.Second,
+				SemanticInactivityTimeout:  2 * time.Second,
+				FirstTurnNoProgressTimeout: tc.override,
+			}, 30*time.Second)
+			elapsed := time.Since(started)
+			if result.Status != "timeout" {
+				t.Fatalf("expected timeout, got status=%q error=%q", result.Status, result.Error)
+			}
+			for _, want := range []string{CodexFirstTurnNoProgressMarker, tc.wantErr} {
+				if !strings.Contains(result.Error, want) {
+					t.Fatalf("expected error to contain %q, got %q", want, result.Error)
+				}
+			}
+			if elapsed < tc.min || elapsed > tc.max {
+				t.Fatalf("ended after %s, want between %s and %s", elapsed, tc.min, tc.max)
+			}
+			wantCatalog, wantBare := float64(0), float64(1)
+			if strings.Contains(tc.wantErr, "model catalog") {
+				wantCatalog, wantBare = 1, 0
+			}
+			entry := findCodexLifecyclePhase(t, parseJSONLogEntries(t, logs.String()), "first_item_wait")
+			if entry["stderr_model_refresh_failure_count"] != wantCatalog || entry["stderr_bare_timeout_count"] != wantBare {
+				t.Fatalf("first_item_wait classification: %v", entry)
+			}
+			if tc.maxWaited > 0 {
+				_, rest, _ := strings.Cut(result.Error, " after ")
+				reported, _, _ := strings.Cut(rest, ":")
+				waited, err := time.ParseDuration(reported)
+				if err != nil || waited > tc.maxWaited {
+					t.Fatalf("waited %q (err %v), want at most %s", reported, err, tc.maxWaited)
+				}
+			}
+			assertCodexAttemptCount(t, fakePath, tc.wantAttempts)
+		})
+	}
+}
+
+// TestCodexExecuteUnstartedTurnEndsAtFirstWindow: without turn/started nothing
+// shows that Codex took the turn, so the default window is final.
+func TestCodexExecuteUnstartedTurnEndsAtFirstWindow(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	fakePath := writeFakeCodexAppServer(t, ""+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":1,"result":{}}'`+"\n"+
+		`read line`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-unstarted"}}}'`+"\n"+
+		`read line`+"\n"+
+		`echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
+		`sleep 5`+"\n")
+
+	result := executeFakeCodex(t, fakePath, ExecOptions{
+		Timeout:                   8 * time.Second,
+		SemanticInactivityTimeout: 2 * time.Second,
+	})
+	if result.Status != "timeout" || !strings.Contains(result.Error, CodexFirstTurnNoProgressMarker+" after 1.6s:") {
+		t.Fatalf("expected the first window to end the turn, got status=%q error=%q", result.Status, result.Error)
+	}
+}
+
+// TestCodexExecuteWarmTurnIgnoresEarlierCatalogFailure: a reused process keeps
+// the stderr of its earlier turns. A catalog failure from one of them must not
+// end, explain or replay a later turn.
+func TestCodexExecuteWarmTurnIgnoresEarlierCatalogFailure(t *testing.T) {
+	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
+	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
+
+	// The first-turn window is 4/5 of the semantic timeout.
+	for _, tc := range []struct {
+		name       string
+		steps      int // 200ms each before the second turn answers
+		semantic   time.Duration
+		wantStatus string
+		wantOutput string
+	}{
+		{name: "slow turn completes", steps: 15, semantic: 3 * time.Second, wantStatus: "completed", wantOutput: "answer 2"},
+		{name: "silent turn times out without a replay", steps: 80, semantic: 2 * time.Second, wantStatus: "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // the parent restores the global after both cases finish
+			fakePath := writeFakeCodexAppServer(t, fmt.Sprintf(`echo spawn >> "$(dirname "$0")/spawns"
+turn=0
+while IFS= read -r line; do
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
+    *'"method":"thread/'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"thread":{"id":"thr-warm"}}}' ;;
+    *'"method":"turn/start"'*)
+      turn=$((turn+1))
+      echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"turn":{"id":"turn-'"$turn"'"}}}'
+      if [ "$turn" = 1 ]; then
+        echo 'ERROR codex_models_manager::manager: failed to refresh available models: stream disconnected before completion' >&2
+      fi
+      i=0
+      while [ "$turn" = 2 ] && [ $i -lt %d ]; do
+        echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-warm","turn":{"id":"turn-2"}}}'
+        sleep 0.2
+        i=$((i+1))
+      done
+      echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-warm","turnId":"turn-'"$turn"'","item":{"type":"agentMessage","id":"msg-'"$turn"'","text":"answer '"$turn"'"}}}'
+      echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-warm","turn":{"id":"turn-'"$turn"'","status":"completed"}}}'
+      ;;
+  esac
+done
+`, tc.steps))
+			pool := NewWarmSessionPool(WarmSessionPoolConfig{
+				IdleTTL: 30 * time.Second,
+				MaxIdle: 1,
+				Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			defer pool.Close()
+
+			dir, home := t.TempDir(), t.TempDir()
+			run := func(resume string) Result {
+				t.Helper()
+				b, err := New("codex", Config{
+					ExecutablePath: fakePath,
+					Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+					WarmPool:       pool,
+					Env:            map[string]string{"CODEX_HOME": home},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := b.Execute(t.Context(), "hi", ExecOptions{
+					Cwd:                       dir,
+					ResumeSessionID:           resume,
+					Timeout:                   25 * time.Second,
+					SemanticInactivityTimeout: tc.semantic,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range session.Messages {
+				}
+				return <-session.Result
+			}
+
+			if first := run(""); first.Status != "completed" || first.Output != "answer 1" {
+				t.Fatalf("first turn: %+v", first)
+			}
+			second := run("thr-warm")
+			if second.Status != tc.wantStatus || second.Output != tc.wantOutput {
+				t.Fatalf("second turn: status=%q output=%q error=%q, want %q %q", second.Status, second.Output, second.Error, tc.wantStatus, tc.wantOutput)
+			}
+			if strings.Contains(second.Error, "model catalog") || strings.Contains(second.Error, codexModelCatalogRefreshFailureSignal) {
+				t.Fatalf("the earlier turn's catalog failure was blamed on this one: %q", second.Error)
+			}
+			spawns, err := os.ReadFile(filepath.Join(filepath.Dir(fakePath), "spawns"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(spawns), "spawn"); got != 1 {
+				t.Fatalf("spawned %d processes, want the first one reused and no replay", got)
+			}
+		})
+	}
+}
+
 // TestCodexExecuteFirstTurnReconnectLoop runs a reconnect every 200ms for 4s
 // with no progress. Each reconnect follows a repeated turn/started, which
 // resets the semantic timer without counting as progress, so the semantic
-// timeout never limits the wait: only the re-arm rules decide when it fails.
+// timeout never limits the wait: only the first-turn rules decide when it fails.
 func TestCodexExecuteFirstTurnReconnectLoop(t *testing.T) {
 	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
 	if runtime.GOOS == "windows" {
@@ -5701,20 +6056,12 @@ func TestCodexExecuteFirstTurnReconnectLoop(t *testing.T) {
 		message   string
 		opts      ExecOptions
 		wantAfter string
-		rearmed   bool
 	}{
 		{
-			// Default window 800ms; five restarts 200ms apart end at 1.6s.
-			name:    "counted reconnects stop restarting at the cap",
-			message: "Reconnecting... 1/5",
+			// The default window is 800ms.
+			name:    "staying offline ends the turn after about one window",
+			message: "Reconnecting... waiting for network",
 			opts:    ExecOptions{Timeout: 8 * time.Second, SemanticInactivityTimeout: time.Second},
-			rearmed: true,
-		},
-		{
-			name:      "uncounted reconnects keep the original deadline",
-			message:   "Reconnecting... waiting for network",
-			opts:      ExecOptions{Timeout: 8 * time.Second, SemanticInactivityTimeout: time.Second},
-			wantAfter: "after 800ms:",
 		},
 		{
 			name:      "an explicit first-turn timeout is never extended",
@@ -5757,60 +6104,11 @@ func TestCodexExecuteFirstTurnReconnectLoop(t *testing.T) {
 					t.Fatalf("expected error to contain %q, got %q", want, result.Error)
 				}
 			}
-			if tc.rearmed && strings.Contains(result.Error, "after 800ms:") {
-				t.Fatalf("an extended wait must report the time actually waited, got %q", result.Error)
-			}
 			if elapsed >= 3*time.Second {
 				t.Fatalf("reconnect loop must fail before the fixture ends, took %s", elapsed)
 			}
 		})
 	}
-}
-
-// TestCodexExecuteFirstTurnReconnectRearmRespectsExecutionTimeout: a restart
-// that would outlast the execution timeout is skipped, so the first-turn
-// watchdog still fires and the model-catalog retry recovers the run.
-func TestCodexExecuteFirstTurnReconnectRearmRespectsExecutionTimeout(t *testing.T) {
-	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
-	if runtime.GOOS == "windows" {
-		t.Skip("shell-script fixture is POSIX-only")
-	}
-	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
-	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
-
-	fakePath := writeFakeCodexAppServer(t, ""+
-		`STATE="$(dirname "$0")/attempts"`+"\n"+
-		`ATTEMPT=$(cat "$STATE" 2>/dev/null || echo 0)`+"\n"+
-		`ATTEMPT=$((ATTEMPT+1))`+"\n"+
-		`echo "$ATTEMPT" > "$STATE"`+"\n"+
-		`read line`+"\n"+
-		`echo '{"jsonrpc":"2.0","id":1,"result":{}}'`+"\n"+
-		`read line`+"\n"+
-		`read line`+"\n"+
-		`echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"thr-short"}}}'`+"\n"+
-		`read line`+"\n"+
-		`echo '{"jsonrpc":"2.0","id":3,"result":{}}'`+"\n"+
-		`echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-short","turn":{"id":"turn-short"}}}'`+"\n"+
-		`if [ "$ATTEMPT" = "1" ]; then`+"\n"+
-		`  echo 'ERROR codex_models_manager::manager: failed to refresh available models: timeout waiting for child process to exit' >&2`+"\n"+
-		`  sleep 1.5`+"\n"+
-		// Window 2s, execution timeout 3s: a restart at 1.5s would end at 3.5s.
-		`  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-short","turn":{"id":"turn-short"}}}'`+"\n"+
-		`  echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-short","error":{"message":"Reconnecting... 2/5"},"willRetry":true}}'`+"\n"+
-		`  sleep 3`+"\n"+
-		`else`+"\n"+
-		`  echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-short","item":{"type":"agentMessage","id":"msg-1","text":"Recovered"}}}'`+"\n"+
-		`  echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-short","turn":{"id":"turn-short","status":"completed"}}}'`+"\n"+
-		`fi`+"\n")
-
-	result, _ := executeFakeCodexCollectingMessages(t, fakePath, ExecOptions{
-		Timeout:                   3 * time.Second,
-		SemanticInactivityTimeout: 2500 * time.Millisecond,
-	}, 20*time.Second)
-	if result.Status != "completed" {
-		t.Fatalf("expected the catalog retry to recover the run: status=%q error=%q", result.Status, result.Error)
-	}
-	assertCodexAttemptCount(t, fakePath, "2")
 }
 
 // TestCodexExecuteCatalogRefreshRetryAfterUserMessageEcho replays GH #5901:

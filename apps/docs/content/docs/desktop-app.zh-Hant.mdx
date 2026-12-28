@@ -117,6 +117,8 @@ Desktop 也會在 macOS 選單列以及 Windows、Linux 系統匣顯示本機守
 
 手動檢查或下載失敗時，設定頁會顯示簡短提示和**重試**按鈕。重試期間可以繼續使用目前版本。
 
+缺少更新設定的 macOS 0.14.1 版本需要手動升級一次：退出 Desktop，然後從[下載頁](https://multica.ai/download)安裝與目前 macOS 相容的 0.14.3 或更新版本。**重試**無法還原已安裝應用程式中缺少的檔案。
+
 更新按作業系統和處理器架構分發：
 
 - Windows arm64 和 macOS x64（Intel）使用各自獨立的更新源；
@@ -222,7 +224,7 @@ C:\Users\<你>\AppData\Local\Programs\@multicadesktop\resources\app.asar.unpacke
 
 這是誤報。`!ml` 字尾表示結論來自 Defender 的機器學習啟發式判斷，不是病毒特徵庫匹配。Multica 的 Windows 構建目前還沒有做 Authenticode 程式碼簽名，一個剛釋出、沒有簽名、又會拉起後臺程式並建立網路連線的二進位制，很容易被這類啟發式判為可疑。所有 Windows 產物都由 GitHub Actions 從本倉庫的公開原始碼構建。
 
-你可以自己校驗：每個 GitHub release 都發布了覆蓋全部 CLI 壓縮包的 `checksums.txt`。
+你可以自己校驗：每個 GitHub release 都發布了覆蓋全部 CLI 壓縮包和桌面安裝包的 `checksums.txt`。
 
 ```powershell
 Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256

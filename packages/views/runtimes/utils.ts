@@ -72,8 +72,6 @@ export function formatTokens(n: number): string {
   );
   unitIndex = Math.max(unitIndex, 0);
 
-  if (unitIndex === 0) return n.toLocaleString();
-
   let unit = TOKEN_UNITS[unitIndex]!;
   let scaled = n / unit.divisor;
 

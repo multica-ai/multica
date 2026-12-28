@@ -29,7 +29,7 @@ export function formattableTimeZone(timeZone: string): string {
   let resolved = formattableZones.get(timeZone);
   if (resolved === undefined) {
     try {
-      new Intl.DateTimeFormat(undefined, { timeZone });
+      new Intl.DateTimeFormat("en-US", { timeZone });
       resolved = timeZone;
     } catch {
       resolved = browserTimezone();

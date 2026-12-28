@@ -186,6 +186,24 @@ Grok などの AI コーディングツールがターミナルでは動作す�
 この設定はそのエージェントのツールのプロセスだけに適用され、デーモンには適用されません。デーモンが Multica サーバーへの接続にプロキシを必要とする場合や、最新のモデル一覧を取得したい場合（デーモンは自身の環境でモデル一覧を取得します）は、デーモンの起動環境を別途設定してください。ログイン時に自動起動するデーモンについては[ログイン時の自動起動](/daemon-runtimes#autostart)を参照してください。
 
 </Accordion>
+<Accordion title="CLI の更新が permission denied で失敗する" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+`multica update`、**ランタイム**ページの**更新**、またはデーモンの自動更新が `create temp file: open /usr/local/bin/multica-update-…: permission denied` で失敗する場合、現在のユーザーは CLI のあるディレクトリに書き込めません。更新では、CLI を実行しているユーザーの権限で、同じディレクトリにある CLI を置き換えます。以前のインストールスクリプトは `sudo` を使って CLI を `/usr/local/bin` に配置していました。
+
+**この CLI を使うのが自分だけの場合**は、ホームディレクトリに移動します。実行中のタスクが終わるのを待ってから、次を実行します:
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+新しいターミナルでも CLI が見つかるように、`export` の行を `~/.bashrc` または `~/.zshrc` に追加します。再起動すると、[ログイン時の自動起動](/daemon-runtimes#autostart)で使うパスも更新されます。名前付きプロファイルを使っている場合は、プロファイルごとに `multica daemon restart --profile <name>` を実行します。
+
+**複数のアカウントでこの CLI を共有している場合**は、移動せずに、管理者が[インストールスクリプト](/cli)をもう一度実行します。スクリプトは `sudo` を使って同じ場所でアップグレードします。失敗し続ける自動更新を止めるには、各アカウントで `multica config set disable_auto_update true` を実行し、続けて `multica daemon restart` を実行します。
+
+</Accordion>
 <Accordion title="CLI のアップグレード後に macOS で実行が止まる" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 Homebrew でインストールした `multica` CLI が `brew upgrade`、`multica update`、**ランタイム**ページの**更新**、またはデーモンの自動更新でアップグレードされた後、`~/Desktop`、`~/Documents`、`~/Downloads`、iCloud Drive などの保護されたフォルダーを読み取る実行が進まなくなることがあります。エージェントのプロセスは CPU を使わず、実行は完了も失敗もしません。

@@ -126,7 +126,7 @@
     "runtime_access_revoked": "Runtime access was revoked. Bind the agent to an accessible runtime before starting another run.",
     "project_access_revoked": "Project access was lost. The person who started this run or the agent's owner can no longer see the project.",
     "invalid_task_identity": "Run identity mismatch",
-    "agent_error_provider_auth_or_access": "Provider auth failed",
+    "agent_error_provider_auth_or_access": "Provider authentication or access failed. Check account sign-in and resource permissions.",
     "agent_error_provider_quota_limit": "Provider quota exhausted",
     "agent_error_provider_capacity_or_rate_limit": "Rate limited by provider",
     "agent_error_provider_server_error": "Provider server error",

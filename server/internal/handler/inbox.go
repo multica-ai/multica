@@ -67,8 +67,8 @@ type InboxItemResponse struct {
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
 	// When the recipient put an agent to work on the issue after this row
-	// arrived, which settles what it asked of them. Compared with snoozed_until,
-	// so both keep their sub-second precision.
+	// arrived, which settles what it asked of them; a question is only set aside,
+	// by a comment. Compared with snoozed_until, so both keep their sub-second precision.
 	SettledAt *string `json:"settled_at,omitempty"`
 	// When a handoff followed live became its request's result: news since then,
 	// not since created_at.

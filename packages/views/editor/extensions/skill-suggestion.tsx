@@ -21,13 +21,13 @@ import { isSlashPickableSkill } from "@multica/core/agents";
 import { isDollarSkillQueryValid, isMentionBoundaryAfter } from "@multica/core/markdown";
 import { isImeComposing } from "@multica/core/utils";
 import type { AgentSkillRef, MemberWithUser, SkillSummary } from "@multica/core/types";
-import { Sparkles } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import {
   isPickerAcceptKey,
   pickerNavigationDirection,
 } from "../../common/picker-keys";
 import { useT } from "../../i18n";
+import { SkillIcon } from "../../skills/lib/skill-icon";
 import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
@@ -273,7 +273,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
                   onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
                   onClick={() => selectItem(index)}
                 >
-                  <Sparkles className="mt-0.5 size-3.5 shrink-0 text-info" />
+                  <SkillIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-mono font-medium text-foreground">
                       ${item.label}

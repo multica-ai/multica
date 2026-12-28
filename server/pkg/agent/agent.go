@@ -59,9 +59,9 @@ type ExecOptions struct {
 	// FirstTurnNoProgressTimeout optionally overrides the Codex first-turn
 	// no-progress ceiling — the window a turn may go without model progress
 	// after the app-server accepts turn/start before the watchdog fails it. Zero
-	// keeps the provider default and the existing behaviour where
-	// SemanticInactivityTimeout can only shrink that ceiling; a positive value
-	// sets it explicitly, upward included. This answers a different question than
+	// keeps the provider default, which gives a silent turn several windows and
+	// which SemanticInactivityTimeout can only shrink; a positive value sets a
+	// fixed ceiling, upward included. This answers a different question than
 	// SemanticInactivityTimeout ("did the process ever start producing?" vs "has
 	// a running turn gone quiet?"), so the two move independently. Currently
 	// honoured by the codex backend (GH #3262).
@@ -101,7 +101,7 @@ type ExecOptions struct {
 	// clear). When it is true but the backend ends up on a fresh thread — the
 	// live resume RPC was rejected, or a transport failure forced a fresh retry —
 	// the backend surfaces a continuity notice instead of silently
-	// restarting. Currently honoured by the codex backend (MUL-4424).
+	// restarting. Honoured by Codex and Hermes.
 	ResumeExpected bool
 	// ResumeContinuityNotice is the text to prepend to the first turn when
 	// ResumeExpected holds but the backend lands on a fresh thread anyway. The
@@ -116,14 +116,14 @@ type ExecOptions struct {
 	// knows the resume is gone, and the backend covers only the case the daemon
 	// cannot see — a live resume RPC rejected mid-run.
 	ResumeContinuityNotice string
-	// FreshFallbackPrompt optionally holds the full Turn-1 prompt (with complete
-	// On Behalf Of, Managed Git Identity, and Connected Apps baselines) when the
-	// primary prompt omitted or delta-compressed them for an expected resume.
-	// Backends that fall back to a brand-new thread/session mid-run (e.g. Codex
-	// thread/resume -> thread/start, Hermes session/load fallback) send this
-	// instead of the deduplicated prompt so the fresh thread never loses identity
-	// or app context (MUL-11662).
-	FreshFallbackPrompt string
+	// FreshFallbackPrompt renders the complete first-turn input for a brand-new
+	// session: the full user request, every per-turn context baseline, and the
+	// skill selection that matches them. The primary prompt may omit whatever the
+	// expected session already holds, so Codex and Hermes call this once their
+	// handshake shows the resume did not land (MUL-11662, MUL-11498). It is lazy
+	// so a successful resume never renders it. The backend still applies
+	// ResumeContinuityNotice and native skills.
+	FreshFallbackPrompt func() (string, *SkillInvocation)
 	// SessionMCPBinding tracks one process launch's daemon session MCP proxy
 	// binding. PrepareSessionMCP invokes it only once a backend has confirmed
 	// whether it is reusing a checked-out parked warm process (warmHit=true) or
@@ -158,6 +158,11 @@ type ExecOptions struct {
 	CustomArgs       []string        // per-agent CLI arguments appended after ExtraArgs
 	QwenpawWorkspace string          // per-task QwenPaw workspace directory (passed as --workspace to qwenpaw acp); empty when not applicable
 	McpConfig        json.RawMessage // if non-nil, MCP server config to pass via --mcp-config
+	// InjectedMcpServers names the servers in McpConfig that Multica added to
+	// the run itself (Connected Apps, plugins) rather than the user. They act
+	// with the run's own account, so a backend whose CLI may start a same-name
+	// entry of its own must refuse the run instead. Only antigravity needs it.
+	InjectedMcpServers []string
 	// ThinkingLevel is the runtime-native reasoning/effort value (e.g.
 	// Claude's "low|medium|high|xhigh|max", Codex's "none|minimal|low|
 	// medium|high|xhigh", OpenCode's model variant names). Empty means
@@ -204,6 +209,10 @@ type ExecOptions struct {
 	// with EnableTaskSupplement, to accept additional messages; other
 	// providers ignore it.
 	SupplementHookCommand []string
+	// TraecliHookCommand is the argv of the hook that keeps TRAE subagents in
+	// the foreground (the daemon's own binary followed by
+	// TraecliHookHelperArg). Empty disables them; other providers ignore it.
+	TraecliHookCommand []string
 	// OnUsage optionally receives the backend's cumulative usage snapshot while
 	// the run is still live, keyed exactly like Result.Usage so a mid-run flush
 	// and the terminal report upsert the same (task, provider, model) rows
@@ -245,6 +254,24 @@ type ExecOptions struct {
 	// antigravityMcpDir is set by antigravityBackend.Execute after it writes
 	// the run's MCP directory. The daemon does not fill it.
 	antigravityMcpDir string
+}
+
+// Select the matching skill invocation before the provider renders it. A
+// resumed invocation can itself carry the shortened user message.
+func (o *ExecOptions) promptForSession(prompt string, resumed bool) (string, *SkillInvocation) {
+	if o.ResumeExpected && !resumed && o.FreshFallbackPrompt != nil {
+		return o.FreshFallbackPrompt()
+	}
+	return prompt, o.SkillInvocation
+}
+
+// Include the notice once in the same text block as the rendered prompt.
+// The daemon leaves it empty if it already disclosed a continuity gap.
+func (o *ExecOptions) turnText(prompt string, resumed bool) string {
+	if o.ResumeExpected && !resumed {
+		return o.ResumeContinuityNotice + prompt
+	}
+	return prompt
 }
 
 // runContext derives the execution context for an agent subprocess from the
@@ -688,7 +715,7 @@ func DetectVersion(ctx context.Context, cmd Command) (string, error) {
 // environment variables are deliberately omitted so the string is a hint
 // about *what* users are extending, not a dump of the full command line.
 var launchHeaders = map[string]string{
-	"antigravity": "agy -p (non-interactive)",
+	"antigravity": "agy (stream-json)",
 	"claude":      "claude (stream-json)",
 	"codebuddy":   "codebuddy (stream-json)",
 	"codex":       "codex app-server",

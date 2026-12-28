@@ -10,7 +10,8 @@ import {
 } from "../../issues/components/issue-agent-activity-indicator";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
-import { Archive, ArchiveRestore } from "@multica/ui/icons";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
+import { Archive, ArchiveRestore, MessageCircleQuestion } from "@multica/ui/icons";
 import type { InboxItem } from "@multica/core/types";
 import type { InboxView } from "./inbox-view";
 import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
@@ -37,6 +38,7 @@ export function InboxListItem({
   isSelected,
   kept,
   settled = false,
+  openQuestions = 0,
   onClick,
   onAction,
 }: {
@@ -48,6 +50,8 @@ export function InboxListItem({
   kept?: string | null;
   /** Kept after leaving the live Inbox (archived/snoozed), so live row actions are suppressed. */
   settled?: boolean;
+  /** Questions still open on the issue that this notification does not show. */
+  openQuestions?: number;
   onClick: () => void;
   // Archive in the main list, unarchive in the archived one — the row action is
   // always the reversal of the current view, so the two lists share this row.
@@ -179,11 +183,11 @@ export function InboxListItem({
             {compact ? (
               <DeferredTooltip
                 trigger={title}
-                contentClassName="flex-col items-start break-words"
+                contentClassName="flex-col items-start"
                 content={
                   <>
-                    <span className="block font-medium">{displayTitle}</span>
-                    <span className="text-muted-foreground">
+                    <span className="block max-w-full font-medium">{displayTitle}</span>
+                    <span className="max-w-full text-muted-foreground">
                       {kept ?? <InboxDetailLabel item={item} />}
                     </span>
                   </>
@@ -229,7 +233,7 @@ export function InboxListItem({
             nor push the time out (MUL-12021). */}
         <div className={compact ? "contents" : "mt-0.5 flex items-center gap-1.5"}>
           {(!compact || kept) && (
-            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : "min-w-8 flex-1 shrink-[9999] basis-20"}`}>
+            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : `min-w-8 flex-1 basis-20 ${openQuestions > 0 ? "shrink-[99999999]" : "shrink-[9999]"}`}`}>
               {kept ? (
                 <span data-slot="inbox-kept-label" title={kept}>
                   {kept}
@@ -238,6 +242,13 @@ export function InboxListItem({
                 <InboxDetailLabel item={item} />
               )}
             </p>
+          )}
+          {openQuestions > 0 && (
+            <OpenQuestionsMark
+              label={t(($) => $.list.open_questions, { count: openQuestions })}
+              count={openQuestions}
+              compact={compact}
+            />
           )}
           {/* Badge only, no hover card (MUL-5189). "An agent is on this"
               is worth showing while triaging; the card behind it adds only
@@ -281,5 +292,44 @@ export function InboxListItem({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * A compact row has no room for the words: it keeps the icon and the number. In
+ * a standard row the mark gives up width after the detail text and before
+ * "Working". Each weight is thousands of times the next, because losing a
+ * fraction of a pixel already draws an "…".
+ */
+function OpenQuestionsMark({ label, count, compact }: { label: string; count: number; compact: boolean }) {
+  const icon = <MessageCircleQuestion aria-hidden="true" className="size-3 shrink-0" />;
+  if (compact) {
+    return (
+      <DeferredTooltip
+        content={label}
+        trigger={
+          <span
+            role="img"
+            aria-label={label}
+            data-slot="inbox-open-questions"
+            className="inline-flex shrink-0 items-center gap-0.5 text-micro tabular-nums text-muted-foreground"
+          >
+            {icon}
+            {count}
+          </span>
+        }
+      />
+    );
+  }
+  return (
+    <span
+      data-slot="inbox-open-questions"
+      className="inline-flex min-w-0 shrink-[9999] items-center gap-1 text-micro tabular-nums text-muted-foreground"
+    >
+      {icon}
+      <TruncatedTooltip content={label}>
+        <span className="truncate">{label}</span>
+      </TruncatedTooltip>
+    </span>
   );
 }
