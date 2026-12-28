@@ -127,6 +127,133 @@ func handoffMention(kind, name, id string) string {
 	return fmt.Sprintf("[@%s](mention://%s/%s)", name, kind, id)
 }
 
+func TestBlockedIssueSquadMemberReportsWakeLeader(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	seedTestCatalog(t)
+
+	blockedSquad := func(t *testing.T, mode string) (squadHandoffFixture, string) {
+		t.Helper()
+		f := newSquadHandoffFixture(t, mode)
+		blocker := dbfx.Issue(t, "Unfinished prerequisite")
+		dbfx.Cleanup(t, `DELETE FROM issue_blocker WHERE issue_id=$1`, f.issueID)
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, f.issueID)
+		updateIssueForTest(t, f.issueID, map[string]any{"blocked_by": []string{blocker}}).Want(http.StatusOK)
+		if n := f.queuedTasks(t, f.leaderID); n != 0 {
+			t.Fatalf("blocked assignment queued %d leader runs, want 0", n)
+		}
+		return f, blocker
+	}
+
+	for _, tc := range []struct {
+		name  string
+		reply bool
+	}{
+		{"top level", false},
+		{"reply to leader", true},
+	} {
+		t.Run("leader mode/"+tc.name, func(t *testing.T) {
+			f, blocker := blockedSquad(t, service.SquadHandoffModeLeader)
+			body := map[string]any{"content": "Subtask finished and verified"}
+			if tc.reply {
+				body["parent_id"] = dbfx.Comment(t, f.issueID, "Let me know once that part is done", testutil.Cols{
+					"author_type": "agent", "author_id": f.leaderID,
+				})
+			}
+			report := postAgentComment(t, f.issueID, f.memberA, f.memberATask, body)
+			if n := f.queuedTasks(t, f.leaderID); n != 1 {
+				t.Fatalf("member report queued %d leader runs while blocked, want 1", n)
+			}
+			code, task, _ := claimTaskForTest(t, f.leaderRuntime)
+			if code != http.StatusOK || task == nil || !task.IsLeaderTask || task.AgentID != f.leaderID ||
+				task.TriggerCommentID == nil || *task.TriggerCommentID != report.ID || task.TriggerCommentContent != report.Content {
+				t.Fatalf("leader did not receive report %s (claim status %d, task %+v)", report.ID, code, task)
+			}
+			startRun(t, task.ID)
+			if w := completeTaskViaHandler(t, task.ID, ""); w.Code != http.StatusOK {
+				t.Fatalf("complete leader run: %d %s", w.Code, w.Body.String())
+			}
+
+			// Clearing the blocker still starts the assigned work once without replaying the delivered report.
+			updateIssueForTest(t, blocker, map[string]any{"status": "done"}).Want(http.StatusOK)
+			runWakeupTick(t)
+			if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+				t.Fatal(err)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, f.issueID, f.leaderID); n != 1 {
+				t.Fatalf("blocker release queued %d assignment runs, want 1", n)
+			}
+			if commentCoveredByAnyActiveTask(t, f.issueID, f.leaderID, report.ID) {
+				t.Fatal("blocker release replayed the already-delivered report")
+			}
+		})
+	}
+
+	t.Run("leader mode/running report overlaps blocker release", func(t *testing.T) {
+		f, blocker := blockedSquad(t, service.SquadHandoffModeLeader)
+		report := postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": "Subtask finished"})
+		code, leaderTask, _ := claimTaskForTest(t, f.leaderRuntime)
+		if code != http.StatusOK || leaderTask == nil || !leaderTask.IsLeaderTask ||
+			leaderTask.TriggerCommentID == nil || *leaderTask.TriggerCommentID != report.ID {
+			t.Fatalf("leader did not receive report %s (claim status %d, task %+v)", report.ID, code, leaderTask)
+		}
+		startRun(t, leaderTask.ID)
+
+		// Prerequisite finishes and scheduler ticks BEFORE the leader's report run ends.
+		updateIssueForTest(t, blocker, map[string]any{"status": "done"}).Want(http.StatusOK)
+		runWakeupTick(t)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND squad_id=$3 AND is_leader_task=true AND context->>'wakeup_system'='blockers_done' AND status='queued'`, f.issueID, f.leaderID, f.squadID); n != 1 {
+			t.Fatalf("tick while leader report task running queued %d blockers_done runs, want 1", n)
+		}
+
+		// Finish the leader's report run, then tick again.
+		if w := completeTaskViaHandler(t, leaderTask.ID, ""); w.Code != http.StatusOK {
+			t.Fatalf("complete leader report run: %d %s", w.Code, w.Body.String())
+		}
+		runWakeupTick(t)
+		if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+			t.Fatal(err)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND context->>'wakeup_system'='blockers_done'`, f.issueID, f.leaderID); n != 1 {
+			t.Fatalf("total blockers_done leader runs = %d, want 1", n)
+		}
+		if commentCoveredByAnyActiveTask(t, f.issueID, f.leaderID, report.ID) {
+			t.Fatal("blocker release replayed the already-delivered report")
+		}
+		code, wakeupTask, _ := claimTaskForTest(t, f.leaderRuntime)
+		if code != http.StatusOK || wakeupTask == nil || !wakeupTask.IsLeaderTask || wakeupTask.TriggerCommentID != nil || !strings.Contains(wakeupTask.HandoffNote, service.BlockersDoneInstruction) {
+			t.Fatalf("claimed blockers_done leader task = (status %d, task %+v), want BlockersDoneInstruction with no trigger comment", code, wakeupTask)
+		}
+	})
+
+	t.Run("direct mode fallback", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeDirect)
+		f.postAsMemberA(t, "Done: ready for leader review")
+		if n := f.queuedTasks(t, f.leaderID); n != 1 {
+			t.Fatalf("direct-mode fallback queued %d leader runs while blocked, want 1", n)
+		}
+	})
+
+	t.Run("refused mention fallback", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeLeader)
+		f.postAsMemberA(t, handoffMention("agent", "Ghost", "00000000-0000-0000-0000")+" please review")
+		if n := f.queuedTasks(t, f.leaderID); n != 1 {
+			t.Fatalf("refused-mention fallback queued %d leader runs while blocked, want 1", n)
+		}
+	})
+
+	t.Run("plain completion output stays silent", func(t *testing.T) {
+		f, _ := blockedSquad(t, service.SquadHandoffModeLeader)
+		if w := completeTaskViaHandler(t, f.memberATask, "Finished subtask"); w.Code != http.StatusOK {
+			t.Fatalf("complete member run: %d %s", w.Code, w.Body.String())
+		}
+		if n := f.queuedTasks(t, f.leaderID); n != 0 {
+			t.Fatalf("plain completion output queued %d leader runs, want 0", n)
+		}
+	})
+}
+
 func TestDirectSquadHandoffRouting(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -305,6 +432,83 @@ func TestDirectSquadHandoffRouting(t *testing.T) {
 	})
 }
 
+// asGuest moves the fixture's issue to a member, as when the squad was only
+// @mentioned into it, and has the leader delegate to member A in a comment. It
+// returns that delegation comment.
+func (f squadHandoffFixture) asGuest(t *testing.T) string {
+	t.Helper()
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = $2 WHERE id = $1`, f.issueID, testUserID)
+	leaderTask := dbfx.Task(t, f.leaderID, testutil.Cols{
+		"runtime_id": f.leaderRuntime, "issue_id": f.issueID, "status": "completed",
+		"is_leader_task": true, "squad_id": f.squadID,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	delegation := dbfx.Comment(t, f.issueID, handoffMention("agent", "Builder", f.memberA)+" please build it", testutil.Cols{
+		"author_type": "agent", "author_id": f.leaderID, "source_task_id": leaderTask,
+	})
+	dbfx.Exec(t, `UPDATE agent_task_queue SET trigger_comment_id = $2, trigger_evidence_kind = 'comment', delegated_from_task_id = $3 WHERE id = $1`,
+		f.memberATask, delegation, leaderTask)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+	dbfx.Cleanup(t, "DELETE FROM comment WHERE issue_id = $1", f.issueID)
+	return delegation
+}
+
+// MUL-12033: a squad @mentioned into someone else's issue follows its handoff
+// mode for replies that hand the work to a person.
+func TestGuestSquadPersonHandoffRouting(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	person := handoffMention("member", "Owner", testUserID)
+	unknownAgent := handoffMention("agent", "Reviewer", "00000000-0000-4000-8000-000000000001")
+	for _, tc := range []struct {
+		name, mode string
+		replies    []string
+		outsider   bool // the worker is not a member of the squad
+		wantLeader int
+	}{
+		{name: "two replies to a person", mode: service.SquadHandoffModeDirect, replies: []string{person + " here is the preview", person + " which option should ship?"}},
+		{name: "refused agent next to a person", mode: service.SquadHandoffModeDirect, replies: []string{unknownAgent + " " + person + " please check"}},
+		{name: "no next owner", mode: service.SquadHandoffModeDirect, replies: []string{"Done."}, wantLeader: 1},
+		{name: "everyone is not a next owner", mode: service.SquadHandoffModeDirect, replies: []string{"[@all](mention://all/all) done"}, wantLeader: 1},
+		{name: "refused agent only", mode: service.SquadHandoffModeDirect, replies: []string{unknownAgent + " please review"}, wantLeader: 1},
+		{name: "worker outside the squad", mode: service.SquadHandoffModeDirect, replies: []string{person + " please check"}, outsider: true, wantLeader: 1},
+		{name: "leader mode", mode: service.SquadHandoffModeLeader, replies: []string{person + " please check"}, wantLeader: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, tc.mode)
+			delegation := f.asGuest(t)
+			if tc.outsider {
+				dbfx.Exec(t, `DELETE FROM squad_member WHERE squad_id = $1 AND member_id = $2`, f.squadID, f.memberA)
+			}
+			for _, reply := range tc.replies {
+				got := postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": reply, "parent_id": delegation})
+				if got.NoAgentRoute {
+					t.Fatalf("reply %q got the no-route hint", reply)
+				}
+			}
+			if n := f.queuedTasks(t, f.leaderID); n != tc.wantLeader {
+				t.Fatalf("leader runs = %d, want %d", n, tc.wantLeader)
+			}
+			if got := f.handoffs(t); len(got) != 0 {
+				t.Fatalf("a guest squad must not record handoffs, got %+v", got)
+			}
+		})
+	}
+
+	t.Run("does not fall through to the assigned squad", func(t *testing.T) {
+		f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+		delegation := f.asGuest(t)
+		assignedLeader := dbfx.Agent(t, "Assigned leader", f.leaderRuntime)
+		dbfx.Exec(t, `UPDATE issue SET assignee_type = 'squad', assignee_id = $2 WHERE id = $1`,
+			f.issueID, dbfx.Squad(t, "Assigned squad", assignedLeader))
+		postAgentComment(t, f.issueID, f.memberA, f.memberATask, map[string]any{"content": person + " please check", "parent_id": delegation})
+		if f.queuedTasks(t, f.leaderID) != 0 || f.queuedTasks(t, assignedLeader) != 0 {
+			t.Fatal("a guest member's handoff to a person must wake neither leader")
+		}
+	})
+}
+
 func TestClaim_SquadMemberTaskGetsMemberBrief(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -443,6 +647,21 @@ func TestBlockedMentionFallbackReplaysToLeader(t *testing.T) {
 			t.Fatal("the accepted comment must be retriggered for the leader only")
 		}
 	})
+
+	t.Run("durable obligation replay", func(t *testing.T) {
+		f, _, commentID, _ := setup(t)
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE comment_id = $1`, commentID)
+		if dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id = $1 AND agent_id = $2`, commentID, f.leaderID) != 1 {
+			t.Fatal("the fallback hand-off was not retained for the leader")
+		}
+		dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at = '-infinity', lease_until = '-infinity' WHERE comment_id = $1`, commentID)
+		if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+			t.Fatal(err)
+		}
+		if f.queuedTasks(t, f.leaderID) != 1 || f.queuedTasks(t, f.memberB) != 0 {
+			t.Fatal("the retained hand-off must be replayed to the leader only")
+		}
+	})
 }
 
 // Suppressing the only runnable mention is the author's choice: no outcome,
@@ -509,5 +728,67 @@ func TestPreviewShowsLeaderForRefusedMentions(t *testing.T) {
 	testutil.Call(t, testHandler.PreviewCommentTriggers, req).Want(http.StatusOK).JSON(&preview)
 	if len(preview.Agents) != 1 || preview.Agents[0].ID != f.leaderID || len(preview.Blocked) != 1 {
 		t.Fatalf("preview = %+v, want the leader and one blocked mention", preview)
+	}
+}
+
+// An accepted direct hand-off at the round or daily limit waits behind the
+// target's old-head run, then the drainer replays it. The replay must not count
+// the hand-off's own record against the limit and hand it to the leader.
+func TestDirectSquadHandoffReplayAtLimit(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for name, tc := range map[string]struct {
+		pr   int
+		seed func(squadHandoffFixture)
+	}{
+		"round limit": {9995601, func(f squadHandoffFixture) {
+			for i := 0; i < service.SquadHandoffRoundLimit-1; i++ {
+				f.seedMemberHandoff(t, f.memberA, f.memberB)
+				f.seedMemberHandoff(t, f.memberB, f.memberA)
+			}
+		}},
+		"daily limit": {9995602, func(f squadHandoffFixture) {
+			for i := 0; i < service.SquadHandoffDailyLimit-1; i++ {
+				f.seedMemberHandoff(t, f.memberB, f.leaderID)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSquadHandoffFixture(t, service.SquadHandoffModeDirect)
+			tc.seed(f)
+			seedDupRacePR(t, f.issueID, tc.pr)
+			rootID := dbfx.Comment(t, f.issueID, "Old-head review request")
+			blocker := dbfx.Task(t, f.memberB, testutil.Cols{
+				"runtime_id": f.runtimeB, "issue_id": f.issueID, "trigger_comment_id": rootID,
+				"status": "queued", "context": map[string]any{"head_sha": dupRaceHeadA},
+			})
+			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id = $1`, f.issueID)
+			before := len(f.handoffs(t))
+			// Same thread as the old-head run, so the hand-off cannot get its own slot.
+			req := withURLParam(newRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", map[string]any{
+				"content": handoffMention("agent", "Reviewer", f.memberB) + " last pass please", "parent_id": rootID,
+			}), "id", f.issueID)
+			req.Header.Set("X-Agent-ID", f.memberA)
+			req.Header.Set("X-Task-ID", f.memberATask)
+			testutil.Call(t, testHandler.CreateComment, req).Want(http.StatusCreated)
+			if got := f.handoffs(t); len(got) != before+1 || got[0]["kind"] != "member" || got[0]["to_id"] != f.memberB {
+				t.Fatalf("the hand-off at the limit was not accepted: %+v", got[0])
+			}
+			if f.queuedTasks(t, f.memberB) != 1 || f.queuedTasks(t, f.leaderID) != 0 {
+				t.Fatal("the hand-off must wait behind the old-head run")
+			}
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now(), delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, blocker)
+			dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at = '-infinity', lease_until = '-infinity' WHERE issue_id = $1`, f.issueID)
+			if err := testHandler.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+				t.Fatal(err)
+			}
+			if f.queuedTasks(t, f.memberB) != 1 || f.queuedTasks(t, f.leaderID) != 0 {
+				t.Fatal("the replayed hand-off must start the named member, not the leader")
+			}
+			if got := f.handoffs(t); len(got) != before+1 {
+				t.Fatalf("the replay recorded the hand-off again: %+v", got[0])
+			}
+		})
 	}
 }

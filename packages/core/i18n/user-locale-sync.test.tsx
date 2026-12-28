@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { LocaleAdapterProvider } from "./adapter-context";
+import { I18nextProvider } from "react-i18next";
+import { createI18n } from "./create-i18n";
 import { I18nProvider } from "./provider";
 import { UserLocaleSync } from "./user-locale-sync";
 import type { SupportedLocale } from "./types";
@@ -54,4 +56,24 @@ it("restores saved French on another device and stops reloading once it matches"
       value: location,
     });
   }
+});
+
+it("does not restore the old account preference during an in-place switch", async () => {
+  const instance = createI18n("fr", { fr: {}, en: {} });
+  const adapter = {
+    getUserChoice: () => "en",
+    getSystemPreferences: () => ["en"],
+    persist: vi.fn(),
+  };
+  render(
+    <I18nextProvider i18n={instance}>
+      <LocaleAdapterProvider adapter={adapter}>
+        <UserLocaleSync />
+      </LocaleAdapterProvider>
+    </I18nextProvider>,
+  );
+  await act(async () => {
+    await instance.changeLanguage("en");
+  });
+  expect(adapter.persist).not.toHaveBeenCalled();
 });

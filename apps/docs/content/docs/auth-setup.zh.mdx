@@ -8,6 +8,8 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 Multica 默认使用邮箱验证码登录，也可以增加 Google OAuth。注册限制只决定是否允许创建新账号；除非同时配置了全实例访问白名单 `ACCESS_ALLOWED_EMAILS`，否则已有用户始终可以再次登录。
 
+用户还可以用通行密钥或身份验证器应用保护自己的账号，见[两步验证](/two-step-verification)。
+
 ## 邮箱验证码
 
 用户输入邮箱后，Multica 会发送一个 6 位验证码（每个邮箱每 60 秒最多发送一次；重新申请会使此前未使用的验证码失效）。验证码 10 分钟内有效，单次验证码最多允许 5 次校验尝试；同一邮箱跨验证码连续失败 10 次后会锁定验证 15 分钟。验证码以绑定邮箱的 HMAC-SHA256 摘要存储（通过 `MULTICA_VERIFICATION_CODE_SECRET` 计算，未设置时从 `JWT_SECRET` 派生）。验证成功后浏览器获得登录 cookie。
@@ -73,7 +75,7 @@ SMTP_EHLO_NAME=mail.example.com
 
 ### 无邮件服务时的行为
 
-服务器仍可启动，但验证码和邀请链接只会写入日志，不会发送邮件。这种模式只适合本地开发。
+服务器仍可启动，但验证码和邀请链接会写入日志，不会发送邮件。这种模式只适合本地开发。所有者和管理员也可以在设置 → 成员中复制待接受的[邀请链接](/members-roles)。
 
 启动日志会说明当前使用的是 `Resend API`、`SMTP relay` 还是 `DEV mode`。
 

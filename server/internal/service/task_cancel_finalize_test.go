@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -121,14 +122,14 @@ func createCancelFinalizeFixture(t *testing.T, ctx context.Context, pool *pgxpoo
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
 		pool.Exec(cleanupCtx, `DELETE FROM task_message WHERE task_id = $1`, taskID)
-		pool.Exec(cleanupCtx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+		pool.Exec(cleanupCtx, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 		pool.Exec(cleanupCtx, `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(cleanupCtx, `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
-		pool.Exec(cleanupCtx, `DELETE FROM agent WHERE id = $1`, agentID)
-		pool.Exec(cleanupCtx, `DELETE FROM agent_runtime WHERE id = $1`, runtimeID)
+		pool.Exec(cleanupCtx, testutil.DeleteChatSessionByID, chatSessionID)
+		pool.Exec(cleanupCtx, testutil.DeleteAgentByID, agentID)
+		pool.Exec(cleanupCtx, testutil.DeleteRuntimeByID, runtimeID)
 		pool.Exec(cleanupCtx, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
-		pool.Exec(cleanupCtx, `DELETE FROM workspace WHERE id = $1`, workspaceID)
-		pool.Exec(cleanupCtx, `DELETE FROM "user" WHERE id = $1`, userID)
+		pool.Exec(cleanupCtx, testutil.DeleteWorkspaceByID, workspaceID)
+		pool.Exec(cleanupCtx, testutil.DeleteUserByID, userID)
 	})
 
 	return cancelFinalizeFixture{

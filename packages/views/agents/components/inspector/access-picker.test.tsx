@@ -295,4 +295,18 @@ describe("AccessPicker with a locked member pool (bulk edit, MUL-9491)", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Specific people/i }));
     expect(screen.getByRole("checkbox", { name: /Bob/i })).toBeInTheDocument();
   });
+
+  it("shows a restrained warning hint without a colored left bar when sharing a private agent with connected apps", () => {
+    renderPicker({
+      canEdit: true,
+      permissionMode: "private",
+      hasComposioAllowlist: true,
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /^Entire workspace/i }));
+    const hintText = screen.getByText(enAgents.access.composio_switch_hint);
+    const hintParagraph = hintText.closest("p");
+    expect(hintParagraph).not.toBeNull();
+    expect(hintParagraph?.className).not.toContain("border-l-");
+    expect(hintParagraph?.className).not.toContain("border-warning");
+  });
 });

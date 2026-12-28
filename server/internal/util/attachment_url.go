@@ -2,6 +2,7 @@ package util
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -44,4 +45,41 @@ func AttachmentIDFromDownloadURL(rawURL string) (string, bool) {
 		return "", false
 	}
 	return UUIDToString(parsedID), true
+}
+
+// workspaceObjectRe matches the object path an upload is stored under, whatever
+// host or prefix serves it. The object is named after the attachment's id.
+var workspaceObjectRe = regexp.MustCompile(`(?i)/workspaces/[0-9a-f-]{36}/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+
+// ContentReferencesAttachment reports whether a Markdown body references the
+// attachment: through the durable download path new bodies carry, or through
+// the storage address older bodies still do. urls are the addresses the caller
+// knows for the file; a query string on one is ignored, since a body may hold
+// an older signature of the same object.
+//
+// Web and mobile apply the same rule in contentReferencesAttachment
+// (packages/core/types/attachment-url.ts).
+func ContentReferencesAttachment(content, attachmentID string, urls ...string) bool {
+	if content == "" {
+		return false
+	}
+	if attachmentID != "" {
+		if strings.Contains(content, AttachmentDownloadPath(attachmentID)) {
+			return true
+		}
+		for _, match := range workspaceObjectRe.FindAllStringSubmatch(content, -1) {
+			if strings.EqualFold(match[1], attachmentID) {
+				return true
+			}
+		}
+	}
+	for _, u := range urls {
+		if i := strings.IndexAny(u, "?#"); i >= 0 {
+			u = u[:i]
+		}
+		if u != "" && strings.Contains(content, u) {
+			return true
+		}
+	}
+	return false
 }

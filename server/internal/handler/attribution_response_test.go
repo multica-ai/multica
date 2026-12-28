@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -164,7 +165,7 @@ func TestListTasksByIssueHydratesAttribution(t *testing.T) {
 	`, testWorkspaceID, testUserID).Scan(&issueID); err != nil {
 		t.Fatalf("create issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID) })
 
 	// direct_human: accountable == originator == the fixture user, whose name
 	// lives in the global user table — so hydration has a name to fill.
@@ -176,7 +177,7 @@ func TestListTasksByIssueHydratesAttribution(t *testing.T) {
 	`, agentID, issueID, testUserID).Scan(&taskID); err != nil {
 		t.Fatalf("create attributed task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
 	req := newRequest("GET", "/api/issues/"+issueID+"/tasks", nil)
 	req = withURLParam(req, "id", issueID)

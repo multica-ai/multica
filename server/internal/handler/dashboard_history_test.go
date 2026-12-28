@@ -560,7 +560,7 @@ func TestDashboardRangeViewDoesNotOutliveItsWorkspace(t *testing.T) {
 
 	t.Run("after the deletion committed", func(t *testing.T) {
 		id := newWorkspace(t)
-		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, id)
+		dbfx.Exec(t, testutil.DeleteWorkspaceByID, id)
 		record(id)
 		if n := rows(id); n != 0 {
 			t.Fatalf("rows = %d for a deleted workspace", n)
@@ -591,7 +591,7 @@ func TestDashboardRangeViewDoesNotOutliveItsWorkspace(t *testing.T) {
 		if _, err := tx.Exec(ctx, `DELETE FROM dashboard_range_view WHERE workspace_id = $1`, id); err != nil {
 			t.Fatalf("delete views: %v", err)
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, id); err != nil {
+		if _, err := tx.Exec(ctx, testutil.DeleteWorkspaceByID, id); err != nil {
 			t.Fatalf("delete workspace: %v", err)
 		}
 		if err := tx.Commit(ctx); err != nil {

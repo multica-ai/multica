@@ -1,4 +1,4 @@
-export { labelKeys, labelListOptions, issueLabelsOptions, resourceLabelsOptions } from "./queries";
+export { labelKeys, labelListOptions, issueLabelsOptions, resourceLabelsOptions, type IssueLabelsSource } from "./queries";
 export {
   useCreateLabel,
   useUpdateLabel,

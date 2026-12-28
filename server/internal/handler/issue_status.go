@@ -66,7 +66,7 @@ func issueStatusToResponse(s db.IssueStatus) IssueStatusResponse {
 		Color:       s.Color,
 		Icon:        s.Icon,
 		IsSystem:    s.IsSystem,
-		ParksAgent:  s.ParksAgent && s.Category != issuestatus.CategoryDone && s.Category != issuestatus.CategoryClosed,
+		ParksAgent:  issuestatus.ParksAgent(s) && s.Category != issuestatus.CategoryDone && s.Category != issuestatus.CategoryClosed,
 		Position:    s.Position,
 		ArchivedAt:  timestampToPtr(s.ArchivedAt),
 		CreatedAt:   timestampToString(s.CreatedAt),
@@ -383,7 +383,7 @@ func (h *Handler) UpdateIssueStatus(w http.ResponseWriter, r *http.Request) {
 	// Enabling parking is mutually exclusive with workflow handoffs on this
 	// status. Take the exclusive catalog lock so a concurrent workflow save
 	// cannot add a handoff between this check and the update.
-	enablingParking := req.ParksAgent != nil && *req.ParksAgent && !entry.ParksAgent
+	enablingParking := req.ParksAgent != nil && *req.ParksAgent && !issuestatus.ParksAgent(entry)
 	var updated db.IssueStatus
 	var err error
 	if enablingParking {

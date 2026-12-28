@@ -11,7 +11,6 @@ import {
   useMarkDoneArchiveInbox,
   type MarkDoneArchiveVariables,
 } from "@multica/core/inbox/mutations";
-import { inboxKeys } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { isBuiltInIssueStatus, type IssueStatusCatalog } from "@multica/core/issue-statuses/queries";
@@ -22,13 +21,13 @@ import { useIsGuest } from "@multica/core/permissions";
 import type { InboxItem, Issue, IssueStatus, IssueStatusCategory } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
-import { useStatusLabel } from "../../issues/utils/status-label";
 import {
   beginInboxUndoAction,
   dismissInboxUndo,
   isLatestInboxUndoAction,
   toastInboxUndo,
 } from "./inbox-undo-toast";
+import { completeInboxUndoReturn } from "./use-leave-inbox-row";
 
 /**
  * Resolves the freshest known status for an inbox item's issue, preferring the
@@ -198,11 +197,6 @@ export function resetMarkDoneCoordinatorForTests() {
   statusRevertedFallbackKeys.clear();
 }
 
-async function refreshInboxList(qc: QueryClient, wsId: string) {
-  await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
-  await qc.invalidateQueries({ queryKey: inboxKeys.list(wsId) });
-}
-
 export interface ExecuteMarkDoneUndoInput {
   qc: QueryClient;
   wsId: string;
@@ -326,16 +320,13 @@ export async function executeMarkDoneUndo(input: ExecuteMarkDoneUndoInput): Prom
 
   if (record) record.undoState = "done";
   statusRevertedFallbackKeys.delete(fallbackKey);
-  if (unarchive) {
-    await refreshInboxList(qc, wsId);
-  }
-  const store = useInboxSelectionStore.getState();
-  store.clearLastCleared(wsId, issueId);
-  store.returnRow(wsId, issueId);
-  if (returnHref && push) {
-    store.recordTransition(wsId, issueId, "prev");
-    push(returnHref);
-  }
+  await completeInboxUndoReturn(qc, wsId, {
+    key: issueId,
+    returnHref,
+    push,
+    turn: record?.undoTurn,
+    refreshList: unarchive,
+  });
   return true;
 }
 
@@ -351,7 +342,6 @@ export function useMarkDoneArchive() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   const { push } = useNavigation();
-  const statusLabelOf = useStatusLabel(wsId);
 
   const pushRef = useRef(push);
   pushRef.current = push;
@@ -368,10 +358,7 @@ export function useMarkDoneArchive() {
       settleMarkDoneAction(vars.actionId, { kind: "full", doneRevision });
       if (!isMarkDoneActionLatestAndActive(wsId, vars.actionId)) return;
       const record = vars.actionId !== undefined ? markDoneActionRecords.get(vars.actionId) : undefined;
-      toastInboxUndo(t(($) => $.toasts.done_archived, { label: vars.label }), {
-        description: t(($) => $.toasts.done_archived_undo_hint, {
-          status: statusLabelOf(vars.prevStatus),
-        }),
+      toastInboxUndo(t(($) => $.toasts.done_archived), {
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
         turn: record?.undoTurn ?? beginInboxUndoAction(),
@@ -399,10 +386,7 @@ export function useMarkDoneArchive() {
       returnRow(vars.issueId);
       if (!isMarkDoneActionLatestAndActive(wsId, vars.actionId)) return;
       const record = vars.actionId !== undefined ? markDoneActionRecords.get(vars.actionId) : undefined;
-      toastInboxUndo(t(($) => $.errors.done_archived_partial, { label: vars.label }), {
-        description: t(($) => $.toasts.done_archived_partial_undo_hint, {
-          status: statusLabelOf(vars.prevStatus),
-        }),
+      toastInboxUndo(t(($) => $.errors.done_archived_partial), {
         label: t(($) => $.toasts.undo),
         scope: vars.actionId !== undefined ? markDoneToastScope(wsId, vars.actionId) : undefined,
         turn: record?.undoTurn ?? beginInboxUndoAction(),

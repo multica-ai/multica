@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Trash2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
@@ -12,18 +13,16 @@ import { useT } from "../../i18n";
 import { DeleteAccountDialog } from "./delete-account-dialog";
 import { GitIdentitySection } from "./git-identity-section";
 import {
+  SETTINGS_ANCHOR_ATTR,
   SettingsCard,
   SettingsRow,
   SettingsSaveState,
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
+import { TwoFactorSection } from "./two-factor-section";
 import { useAutoSave } from "./use-auto-save";
 
-// Mirror server/internal/handler/auth.go:MaxProfileDescriptionLen. Counted in
-// JS String.length (UTF-16 code units) here while the server counts runes,
-// so a profile full of supplementary-plane emoji will trip the client cap
-// before the server's — which is the safer direction of drift.
 const MAX_PROFILE_DESCRIPTION_LEN = 2000;
 
 interface ProfileDraft {
@@ -48,14 +47,10 @@ export function AccountTab() {
   useEffect(() => {
     setProfileName(user?.name ?? "");
     setProfileDescription(user?.profile_description ?? "");
-    // Preserve in-progress edits when an avatar upload or auto-save replaces
-    // the current user object in the auth store.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally keyed on user identity
   }, [user?.id]);
 
-  // `session` remounts the dialog on every opening so no input survives a close.
   const [deleteDialog, setDeleteDialog] = useState({ open: false, session: 0 });
-
   const descriptionTooLong = profileDescription.length > MAX_PROFILE_DESCRIPTION_LEN;
 
   const draft = useMemo(
@@ -94,23 +89,23 @@ export function AccountTab() {
   });
 
   return (
-    <SettingsTab title={t(($) => $.page.tabs.profile)} scope="account">
-      <SettingsSection
-        title={t(($) => $.account.section_profile)}
-        action={
-          <SettingsSaveState
-            status={autoSave.status}
-            savingLabel={t(($) => $.auto_save.saving)}
-            savedLabel={t(($) => $.auto_save.saved)}
-            errorLabel={t(($) => $.auto_save.failed)}
-          />
-        }
-      >
+    <SettingsTab
+      title={t(($) => $.page.tabs.profile)}
+      scope="account"
+      actions={
+        <SettingsSaveState
+          status={autoSave.status}
+          savingLabel={t(($) => $.auto_save.saving)}
+          savedLabel={t(($) => $.auto_save.saved)}
+          errorLabel={t(($) => $.auto_save.failed)}
+        />
+      }
+    >
+      <SettingsSection>
         <SettingsCard>
           <SettingsRow
             anchor="avatar"
             label={t(($) => $.account.avatar_label)}
-            description={t(($) => $.account.click_avatar_hint)}
             size="none"
           >
             <div className="flex justify-start sm:justify-end">
@@ -118,7 +113,7 @@ export function AccountTab() {
                 variant="user"
                 value={user?.avatar_url ?? null}
                 name={user?.name ?? ""}
-                size={64}
+                size={48}
                 onUploaded={async (url) => {
                   try {
                     const updated = await api.updateMe({ avatar_url: url });
@@ -151,62 +146,87 @@ export function AccountTab() {
             />
           </SettingsRow>
 
-          <SettingsRow
-            anchor="about"
-            label={t(($) => $.account.profile_description_label)}
-            description={t(($) => $.account.profile_description_hint)}
-            size="text"
-            align="start"
-          >
-            <div>
-              <Textarea
-                name="profile-description"
-                autoComplete="off"
-                aria-label={t(($) => $.account.profile_description_label)}
-                value={profileDescription}
-                onChange={(event) => setProfileDescription(event.target.value)}
-                onBlur={autoSave.flush}
-                placeholder={t(($) => $.account.profile_description_placeholder)}
-                rows={5}
-                maxLength={MAX_PROFILE_DESCRIPTION_LEN}
-                aria-invalid={descriptionTooLong}
-                className="resize-y"
+          {user?.email ? (
+            <SettingsRow
+              label={t(($) => $.account.email_label)}
+              size="text"
+            >
+              <Input
+                type="email"
+                readOnly
+                aria-label={t(($) => $.account.email_label)}
+                value={user.email}
+                className="bg-muted/45 text-muted-foreground"
               />
-              <div className="mt-1 flex justify-end text-caption text-muted-foreground">
-                <span
-                  className={descriptionTooLong ? "text-destructive shrink-0" : "shrink-0"}
-                  aria-live="polite"
-                >
-                  {profileDescription.length}/{MAX_PROFILE_DESCRIPTION_LEN}
-                </span>
-              </div>
-              {descriptionTooLong ? (
-                <p className="mt-1 text-caption text-destructive">
-                  {t(($) => $.account.profile_description_too_long, {
-                    max: MAX_PROFILE_DESCRIPTION_LEN,
-                    count: profileDescription.length,
-                  })}
-                </p>
-              ) : null}
-            </div>
-          </SettingsRow>
+            </SettingsRow>
+          ) : null}
         </SettingsCard>
       </SettingsSection>
 
+      {/* Personal bio / agent context — single source of truth, directly on canvas without double card border */}
+      <SettingsSection
+        anchor="about"
+        title={t(($) => $.account.profile_description_label)}
+        description={t(($) => $.account.profile_description_hint)}
+      >
+        <div
+          {...{ [SETTINGS_ANCHOR_ATTR]: "about" }}
+          className="scroll-mt-6"
+        >
+          <Textarea
+            name="profile-description"
+            autoComplete="off"
+            aria-label={t(($) => $.account.profile_description_label)}
+            value={profileDescription}
+            onChange={(event) => setProfileDescription(event.target.value)}
+            onBlur={autoSave.flush}
+            placeholder={t(($) => $.account.profile_description_placeholder)}
+            rows={4}
+            maxLength={MAX_PROFILE_DESCRIPTION_LEN}
+            aria-invalid={descriptionTooLong}
+            className="resize-y bg-surface shadow-surface"
+          />
+          <div className="mt-1.5 flex items-center justify-end text-caption text-muted-foreground">
+            <span
+              className={
+                descriptionTooLong
+                  ? "shrink-0 tabular-nums text-destructive"
+                  : "shrink-0 tabular-nums"
+              }
+              aria-live="polite"
+            >
+              {profileDescription.length}/{MAX_PROFILE_DESCRIPTION_LEN}
+            </span>
+          </div>
+          {descriptionTooLong ? (
+            <p className="mt-1 text-caption text-destructive">
+              {t(($) => $.account.profile_description_too_long, {
+                max: MAX_PROFILE_DESCRIPTION_LEN,
+                count: profileDescription.length,
+              })}
+            </p>
+          ) : null}
+        </div>
+      </SettingsSection>
+
       <GitIdentitySection />
+
+      <TwoFactorSection />
 
       <SettingsSection title={t(($) => $.workspace.danger_zone)}>
         <SettingsCard>
           <SettingsRow
             anchor="delete-account"
-            label={<span className="text-destructive">{t(($) => $.account.delete.title)}</span>}
+            label={t(($) => $.account.delete.title)}
             description={t(($) => $.account.delete.description)}
           >
             <Button
-              variant="destructive"
+              variant="outline"
               size="sm"
+              className="border-destructive/35 text-destructive hover:bg-destructive-soft hover:text-destructive"
               onClick={() => setDeleteDialog((d) => ({ open: true, session: d.session + 1 }))}
             >
+              <Trash2 className="size-3.5" aria-hidden="true" />
               {t(($) => $.account.delete.button)}
             </Button>
           </SettingsRow>
