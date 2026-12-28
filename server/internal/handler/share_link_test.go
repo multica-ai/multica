@@ -116,7 +116,7 @@ func createTestUserAndMember(t *testing.T, role string) string {
 	if err := testPool.QueryRow(ctx,
 		`INSERT INTO "user" (name, email) VALUES ($1, $2) RETURNING id`,
 		fmt.Sprintf("sharelink-test-%d", seq),
-		fmt.Sprintf("sharelink-test-%d@multica.ai", seq),
+		fmt.Sprintf("sharelink-test-%d-%s@multica.ai", seq, uuid.NewString()),
 	).Scan(&userID); err != nil {
 		t.Fatalf("create share-link test user: %v", err)
 	}
@@ -130,7 +130,7 @@ func createTestUserAndMember(t *testing.T, role string) string {
 	}
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM member WHERE user_id = $1`, parseUUID(userID))
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, parseUUID(userID))
+		testPool.Exec(context.Background(), testutil.DeleteUserByID, parseUUID(userID))
 	})
 	return userID
 }
@@ -816,7 +816,7 @@ func TestShareLink_CrossWorkspaceDenied(t *testing.T) {
 		t.Fatalf("create other workspace: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, parseUUID(otherWS))
+		testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, parseUUID(otherWS))
 	})
 
 	otherUser := createTestUserAndMember(t, "")

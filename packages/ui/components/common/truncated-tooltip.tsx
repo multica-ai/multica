@@ -42,7 +42,13 @@ export function isContentTruncated(el: HTMLElement | null): boolean {
   return false;
 }
 
-/** Whether `ref`'s content is cut off, re-checked when it resizes or web fonts finish loading. */
+/**
+ * Whether `ref`'s content is cut off, checked when the observer first reports
+ * its size, then whenever it resizes or loading web fonts arrive. The first
+ * report comes once the page is laid out; measuring as the effect runs, or as
+ * soon as already-loaded fonts resolve, would lay out whatever mounted with it,
+ * such as a whole document.
+ */
 function useIsTruncated(ref: RefObject<HTMLElement | null>, content: ReactNode) {
   const [truncated, setTruncated] = useState(false);
   useEffect(() => {
@@ -52,8 +58,8 @@ function useIsTruncated(ref: RefObject<HTMLElement | null>, content: ReactNode) 
     const check = () => {
       if (active) setTruncated(isContentTruncated(el));
     };
-    check();
-    void document.fonts?.ready.then(check);
+    const fonts = document.fonts;
+    if (fonts && fonts.status !== "loaded") void fonts.ready.then(check);
     const observer = new ResizeObserver(check);
     observer.observe(el);
     return () => {
@@ -88,11 +94,17 @@ function TruncatedTooltip({
   content,
   side = "top",
   focusable = false,
+  labelSelector,
   children,
 }: {
   /** Full text shown when the trigger is truncated. Empty renders the child alone. */
   content: ReactNode;
   side?: Side;
+  /** Selects the element inside the trigger that shows `content`, for a
+   *  trigger holding other text that can be cut off too. Defaults to
+   *  measuring the whole trigger. `focusable` triggers are plain text and
+   *  don't use it. */
+  labelSelector?: string;
   /** Make a trigger that can't take focus on its own (plain text) a tab stop
    *  while it is cut off, with a focus ring. Text that fits stays out of the
    *  tab order. It observes the trigger's size, so leave it off in dense
@@ -110,24 +122,35 @@ function TruncatedTooltip({
       </FocusableWhenTruncated>
     );
   }
-  return <TruncationTooltip trigger={children} content={content} side={side} />;
+  return (
+    <TruncationTooltip
+      trigger={children}
+      content={content}
+      side={side}
+      labelSelector={labelSelector}
+    />
+  );
 }
 
 function TruncationTooltip({
   trigger,
   content,
   side,
+  labelSelector,
 }: {
   trigger: TriggerElement;
   content: ReactNode;
   side: Side;
+  labelSelector?: string;
 }) {
   return (
     <DeferredTooltip
       trigger={trigger}
       content={content}
       side={side}
-      shouldOpen={isContentTruncated}
+      shouldOpen={(el) =>
+        isContentTruncated(labelSelector ? el.querySelector<HTMLElement>(labelSelector) : el)
+      }
       openOnFocus
       // The full text is often one long token (hash, URL, path); let it wrap
       // inside the max-width bubble instead of spilling out of it.
@@ -157,7 +180,7 @@ function FocusableWhenTruncated({
     tabIndex: truncated ? 0 : children.props.tabIndex,
     // The trigger's own rounding wins over the ring's default.
     className: cn(
-      "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+      "rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
       children.props.className as string | undefined,
     ),
   });

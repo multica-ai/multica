@@ -221,6 +221,8 @@ func writeMemberUpdateError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "member not found")
 	case errors.Is(err, errGuestProjectNotVisible):
 		writeError(w, http.StatusBadRequest, "project not found")
+	case isLimitReached(err):
+		writeLimitReached(w, err)
 	default:
 		writeError(w, http.StatusInternalServerError, "failed to update member")
 	}
@@ -397,12 +399,20 @@ func (h *Handler) beginMemberSeat(ctx context.Context, workspaceID, userID uuid.
 const guestSeatReservation = time.Hour
 
 // demoteMemberToGuest revokes what a member holds that a guest may not (see
-// revokeAndDemoteToGuest) and releases the member's seat.
+// revokeAndDemoteToGuest) and releases the member's seat. The new guest takes
+// a guest slot, refused over an enforced guest limit.
 func (h *Handler) demoteMemberToGuest(w http.ResponseWriter, r *http.Request, requester, target db.Member, projects []pgtype.UUID) (db.Member, bool) {
 	ctx := r.Context()
-	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role)
+	guestLimit, err := h.memberLimitFor(ctx, target.WorkspaceID, projectaccess.RoleGuest, false)
 	if err != nil {
-		slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
+		writeMemberUpdateError(w, err)
+		return db.Member{}, false
+	}
+	result, err := h.revokeAndDemoteToGuest(ctx, target.WorkspaceID, target.UserID, target.ID, requester.UserID, projects, target.Role, guestLimit)
+	if err != nil {
+		if !isLimitReached(err) {
+			slog.Warn("demote member to guest failed", append(logger.RequestAttrs(r), "error", err, "member_id", uuidToString(target.ID))...)
+		}
 		writeMemberUpdateError(w, err)
 		return db.Member{}, false
 	}

@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/spf13/cobra"
@@ -64,6 +66,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "move cmd/multica tests into scratch home: %v\n", err)
 		os.Exit(1)
 	}
+
+	// Stop and restart release the profile's launchd job whenever no daemon
+	// answers, and the default profile's label is the developer's own
+	// LaunchAgent. Tests that check the hook stub it themselves.
+	preventSupervisorRestart = func(string) {}
 
 	code := m.Run()
 	// Windows cannot remove the current working directory.
@@ -126,7 +133,6 @@ func TestResolveCallbackBinding(t *testing.T) {
 		detect       func(string) net.IP
 		wantCallback string
 		wantBind     string
-		wantFallback bool
 		wantError    bool
 	}
 	cases := []bindingCase{
@@ -170,7 +176,6 @@ func TestResolveCallbackBinding(t *testing.T) {
 			detect:       fixed("192.168.0.10"),
 			wantCallback: "192.168.0.10",
 			wantBind:     "0.0.0.0",
-			wantFallback: true,
 		},
 		{
 			name:         "SSH session on a different LAN box still uses that box's IP",
@@ -237,7 +242,7 @@ func TestResolveCallbackBinding(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			binding, err := resolveCallbackBinding(tc.flagHost, tc.serverURL, tc.appURL, tc.remoteSSH, tc.detect)
+			gotCallback, gotBind, err := resolveCallbackBinding(tc.flagHost, tc.serverURL, tc.appURL, tc.remoteSSH, tc.detect)
 			if tc.wantError {
 				if err == nil || !strings.Contains(err.Error(), "--callback-host") {
 					t.Fatalf("expected actionable callback error, got %v", err)
@@ -247,14 +252,11 @@ func TestResolveCallbackBinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if binding.host != tc.wantCallback {
-				t.Errorf("callback host = %q, want %q", binding.host, tc.wantCallback)
+			if gotCallback != tc.wantCallback {
+				t.Errorf("callback host = %q, want %q", gotCallback, tc.wantCallback)
 			}
-			if binding.addr != tc.wantBind {
-				t.Errorf("bind addr = %q, want %q", binding.addr, tc.wantBind)
-			}
-			if binding.sshTunnelFallback != tc.wantFallback {
-				t.Errorf("SSH tunnel fallback = %v, want %v", binding.sshTunnelFallback, tc.wantFallback)
+			if gotBind != tc.wantBind {
+				t.Errorf("bind addr = %q, want %q", gotBind, tc.wantBind)
 			}
 		})
 	}
@@ -263,7 +265,7 @@ func TestResolveCallbackBinding(t *testing.T) {
 func TestBrowserLoginInstructionsSSHRemoteHint(t *testing.T) {
 	const loginURL = "https://multica.ai/login?cli_callback=http%3A%2F%2Flocalhost%3A43689%2Fcallback"
 
-	got := browserLoginInstructions(loginURL, callbackBinding{host: "localhost"}, 43689, true)
+	got := browserLoginInstructions(loginURL, "localhost", 43689, true)
 	if !strings.Contains(got, "ssh -L 43689:127.0.0.1:43689 <user>@<remote-host>") {
 		t.Fatalf("remote SSH instructions missing tunnel command:\n%s", got)
 	}
@@ -271,33 +273,31 @@ func TestBrowserLoginInstructionsSSHRemoteHint(t *testing.T) {
 		t.Fatalf("instructions missing login URL:\n%s", got)
 	}
 
-	got = browserLoginInstructions(loginURL, callbackBinding{host: "localhost"}, 43689, false)
+	got = browserLoginInstructions(loginURL, "localhost", 43689, false)
 	if strings.Contains(got, "ssh -L") {
 		t.Fatalf("local instructions should not include SSH tunnel command:\n%s", got)
 	}
 
-	got = browserLoginInstructions(loginURL, callbackBinding{host: "192.168.1.25"}, 43689, true)
+	got = browserLoginInstructions(loginURL, "192.168.1.25", 43689, true)
 	if strings.Contains(got, "ssh -L") {
 		t.Fatalf("non-loopback callback should not include SSH tunnel command:\n%s", got)
 	}
 }
 
-func TestBrowserLoginInstructionsSSHOnAppServer(t *testing.T) {
-	const appURL = "http://192.168.0.10:3000"
-	const loginURL = appURL + "/login?cli_callback=http%3A%2F%2F192.168.0.10%3A43689%2Fcallback"
-	binding, err := resolveCallbackBinding("", appURL, appURL, true, func(string) net.IP {
-		return net.ParseIP("192.168.0.10")
-	})
-	if err != nil {
-		t.Fatal(err)
+func TestBrowserLoginInstructionsLANCallbackHint(t *testing.T) {
+	const loginURL = "https://multica.ai/login"
+
+	got := browserLoginInstructions(loginURL, "192.168.1.25", 43689, false)
+	for _, want := range []string{"192.168.1.25", "ALLOW_PRIVATE_CLI_CALLBACK=true", "multica login --token"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("LAN callback instructions missing %q:\n%s", want, got)
+		}
 	}
 
-	got := browserLoginInstructions(loginURL, binding, 43689, true)
-	if !strings.Contains(got, "--callback-host 127.0.0.1") || !strings.Contains(got, "SSH port-forwarding instructions") {
-		t.Errorf("instructions missing the SSH tunnel fallback:\n%s", got)
-	}
-	if strings.Contains(got, "ssh -L") {
-		t.Errorf("instructions should only show the tunnel command after retrying with a loopback callback:\n%s", got)
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		if got := browserLoginInstructions(loginURL, host, 43689, false); strings.Contains(got, "ALLOW_PRIVATE_CLI_CALLBACK") {
+			t.Fatalf("loopback callback %q should not include the LAN hint:\n%s", host, got)
+		}
 	}
 }
 
@@ -509,6 +509,113 @@ func TestRunAuthStatusTaskContextDoesNotPrintCredential(t *testing.T) {
 	}
 }
 
+func TestRunAuthStatusReportsServerVersion(t *testing.T) {
+	previous := cli.ClientVersion
+	cli.ClientVersion = "0.14.1"
+	t.Cleanup(func() { cli.ClientVersion = previous })
+
+	cases := []struct {
+		name          string
+		serverVersion string
+		wantServer    string
+		wantWarning   bool
+	}{
+		{"older server warns", "v0.6.3", "(v0.6.3)", true},
+		{"same version stays quiet", "v0.14.1", "(v0.14.1)", false},
+		{"server without a version stays quiet", "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			redirectTestHome(t, t.TempDir())
+			t.Chdir(t.TempDir())
+			clearDaemonTaskEnv(t)
+			t.Setenv("MULTICA_TOKEN", "mul_status_test_token")
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/me":
+					_ = json.NewEncoder(w).Encode(map[string]string{"name": "Human", "email": "human@example.test"})
+				case "/api/config":
+					config := map[string]any{}
+					if tc.serverVersion != "" {
+						config["server_version"] = tc.serverVersion
+					}
+					_ = json.NewEncoder(w).Encode(config)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+			stderr := captureStderr(t)
+			if err := runAuthStatus(testCmd(), nil); err != nil {
+				stderr.restore()
+				t.Fatalf("runAuthStatus: %v", err)
+			}
+			out := stderr.read()
+			if !strings.Contains(out, "Human") {
+				t.Fatalf("auth status lost the user line:\n%s", out)
+			}
+			if tc.wantServer != "" && !strings.Contains(out, "Server:  "+srv.URL+" "+tc.wantServer) {
+				t.Fatalf("auth status should show the server version %s:\n%s", tc.wantServer, out)
+			}
+			if tc.wantServer == "" && !strings.Contains(out, "Server:  "+srv.URL+"\n") {
+				t.Fatalf("auth status should show the bare server URL:\n%s", out)
+			}
+			if got := strings.Contains(out, "Warning:"); got != tc.wantWarning {
+				t.Fatalf("warning shown = %v, want %v:\n%s", got, tc.wantWarning, out)
+			}
+		})
+	}
+}
+
+func TestRunAuthStatusDoesNotWaitOnAHangingVersionLookup(t *testing.T) {
+	previous := authStatusVersionTimeout
+	authStatusVersionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { authStatusVersionTimeout = previous })
+
+	redirectTestHome(t, t.TempDir())
+	t.Chdir(t.TempDir())
+	clearDaemonTaskEnv(t)
+	t.Setenv("MULTICA_TOKEN", "mul_status_test_token")
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/me":
+			_ = json.NewEncoder(w).Encode(map[string]string{"name": "Human", "email": "human@example.test"})
+		case "/api/config":
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	stderr := captureStderr(t)
+	done := make(chan error, 1)
+	go func() { done <- runAuthStatus(testCmd(), nil) }()
+	select {
+	case err := <-done:
+		out := stderr.read()
+		if err != nil {
+			t.Fatalf("runAuthStatus: %v", err)
+		}
+		if !strings.Contains(out, "Server:  "+srv.URL+"\nUser:    Human (human@example.test)\n") {
+			t.Fatalf("auth status should fall back to the bare server URL:\n%s", out)
+		}
+	case <-time.After(3 * time.Second):
+		stderr.restore()
+		t.Fatal("auth status waited on the hanging /api/config lookup")
+	}
+}
+
 func TestRunAuthStatusTaskContextRequiresTaskToken(t *testing.T) {
 	ownerHome := t.TempDir()
 	redirectTestHome(t, ownerHome)
@@ -636,11 +743,7 @@ func TestNormalizeAPIBaseURL(t *testing.T) {
 }
 
 // TestValidateLoginTokenPrefix pins the accepted PAT prefix set for
-// `multica login --token`. The original implementation hardcoded `mul_`
-// only, which rejected legitimate Multica Cloud Node PATs (`mcn_`) at
-// the CLI even though the server's middleware would have accepted them.
-// If a future change drops `mcn_` from the list (or accidentally
-// broadens the set to anything-goes), this test fails.
+// `multica login --token`: only user PATs (`mul_`).
 func TestValidateLoginTokenPrefix(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -648,7 +751,7 @@ func TestValidateLoginTokenPrefix(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "mul_ PAT", token: "mul_abc123", wantErr: false},
-		{name: "mcn_ Cloud Node PAT", token: "mcn_abc123", wantErr: false},
+		{name: "retired cloud node prefix mcn_", token: "mcn_abc123", wantErr: true},
 		{name: "empty token", token: "", wantErr: true},
 		{name: "no prefix", token: "abc123", wantErr: true},
 		{name: "wrong prefix mdt_", token: "mdt_abc123", wantErr: true},
@@ -677,7 +780,7 @@ func TestValidateLoginTokenPrefix(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown prefix")
 	}
-	for _, p := range []string{"mul_", "mcn_"} {
+	for _, p := range []string{"mul_"} {
 		if !strings.Contains(err.Error(), p) {
 			t.Errorf("error %q does not mention prefix %q", err.Error(), p)
 		}

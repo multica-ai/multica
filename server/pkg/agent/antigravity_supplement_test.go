@@ -310,20 +310,23 @@ func TestAntigravitySupplementUnsentReplyReturnsGuidanceToQueue(t *testing.T) {
 	}
 }
 
-// The API accepts 64 KiB comments and the daemon frames them before delivery.
-// JSON escapes '<' as six bytes, so the hook reply is several times larger than
-// the message; it must still reach agy intact.
+// The API accepts comments of 65,536 characters and the daemon frames them
+// before delivery. Four-byte characters make the largest message; JSON escapes
+// '<' as six bytes, so that hook reply is several times larger than the
+// message. Both must still reach agy intact.
 func TestAntigravitySupplementCarriesLargestCommentThroughRelay(t *testing.T) {
 	s, _ := startTestAntigravitySupplements(t, t.Context())
 	s.activate("conv-main")
-	big := strings.Repeat("x", 1024) + "\n\nHuman message:\n" + strings.Repeat("<", 64<<10)
-	done := antigravitySupplementAsync(t, s, t.Context(), big)
-	if got := injectedUserMessages(t, relayAntigravityHook(t, s.testEnv, preInvocation("conv-main"))); len(got) != 1 || got[0] != big {
-		t.Fatalf("relay injected %d messages, want the full comment", len(got))
-	}
-	s.receipt(onlyInflightMarker(t, s))
-	if err := <-done; err != nil {
-		t.Fatalf("supplement = %v", err)
+	for _, unit := range []string{"<", "🙂"} {
+		big := strings.Repeat("x", 1024) + "\n\nHuman message:\n" + strings.Repeat(unit, 64<<10)
+		done := antigravitySupplementAsync(t, s, t.Context(), big)
+		if got := injectedUserMessages(t, relayAntigravityHook(t, s.testEnv, preInvocation("conv-main"))); len(got) != 1 || got[0] != big {
+			t.Fatalf("%q: relay injected %d messages, want the full comment", unit, len(got))
+		}
+		s.receipt(onlyInflightMarker(t, s))
+		if err := <-done; err != nil {
+			t.Fatalf("%q: supplement = %v", unit, err)
+		}
 	}
 
 	if err := s.supplement(t.Context(), strings.Repeat("b", antigravityHookGuidanceLimit+1)); err == nil || !strings.Contains(err.Error(), "limit") {

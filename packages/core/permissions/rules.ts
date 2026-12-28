@@ -154,12 +154,10 @@ export function canEditComment(
       "Agent-authored comments cannot be edited.",
     );
   }
+  // Only the author: an edit keeps the author's name and re-runs its mentions,
+  // so admins moderate by deleting instead (MUL-11708).
   if (comment.author_id === ctx.userId) return ALLOW;
-  if (isAdminLike(ctx.role)) return ALLOW;
-  return deny(
-    "not_resource_owner",
-    "Only the author and workspace admins can edit this comment.",
-  );
+  return deny("not_resource_owner", "Only the author can edit this comment.");
 }
 
 export function canDeleteComment(
@@ -214,6 +212,18 @@ export function canDeleteWorkspace(ctx: PermissionContext): Decision {
   return deny(
     "not_owner_role",
     "Only the workspace owner can delete this workspace.",
+  );
+}
+
+/**
+ * Clear a finished run's log. Mirrors `PurgeTaskTranscript`
+ * (`server/internal/handler/task_transcript_purge.go`): owners and admins only.
+ */
+export function canPurgeRunLog(ctx: PermissionContext): Decision {
+  if (isAdminLike(ctx.role)) return ALLOW;
+  return deny(
+    "not_admin_role",
+    "Only workspace owners and admins can clear a run's log.",
   );
 }
 

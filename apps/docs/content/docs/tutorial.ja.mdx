@@ -159,7 +159,7 @@ GitHub CLI を使わない場合は、GitHub 上でリポジトリを作成し�
 <Steps>
 <Step>
 
-アプリナビゲーション上部の **新規タスク**（ショートカット `C`）をクリックします。デフォルトの **エージェントで作成** モードではタイトル入力は不要です。**作成者** に **Engineer** を選び、要件をそのまま記述します（下部の **手動作成に切り替え** から手入力にも切り替えられます）。
+アプリナビゲーション上部の **新規タスク**（ショートカット `C`）をクリックします。上部の **担当** で **Engineer** を選び、タイトルは空欄のまま（送信時に自動生成されます）要件を説明欄に直接記述します。
 
 ```text
 Work in the personal-website repository registered in this workspace.
@@ -192,7 +192,7 @@ Open a pull request when it is ready.
 
 強い依頼文には 3 つの要素があります。明確な制約（テンプレートから始める）、具体的なコンテンツ要件、そして意図的な余白（レイアウトとフォント選定は Engineer に任せる）です。
 
-![エージェントで作成モードの新規タスクダイアログ（作成者：Engineer）](/images/docs/tutorial-new-issue-agent-mode.webp)
+![新規タスクダイアログ（担当：Engineer）](/images/docs/tutorial-new-issue-agent-mode.webp)
 
 </Step>
 <Step>
@@ -324,6 +324,29 @@ Reviewer は **Changes requested before merge** とともに 5 件の指摘を�
 - **Reviewer**（既存）：すべての PR を読み取り専用でレビュー。
 - **Maya Lin（あなた）**：最終承認とマージ判断。
 
+新しいワークスペースにはまだどちらのスキルもないため、Multica helper に依頼する前に 2 つとも追加しておきます。**チーム → リソース → スキル** を開き、右上の **+** から **手動で作成** を選びます。下記の名前と説明を入力して **スキルを作成** をクリックし、開いたスキルページで `SKILL.md` セクション右上の **編集** をクリックし、内容を貼り付けて **変更を保存** をクリックします。**スキル** 一覧に戻り、2 つ目のスキルも同じ手順で作成します（ほかの追加方法は次のセクションで紹介します）。
+
+**`tdd`** — 説明: `Write a failing test first, make it pass with minimal changes, then refactor.`
+
+```markdown
+# Test-Driven Development
+
+1. Add a focused failing test that reproduces the behavior.
+2. Implement the smallest change that makes the suite pass.
+3. Refactor while keeping every check green.
+```
+
+**`delivery-brief`** — 説明: `Open every sign-off report with the decision, PR summary, and points that need human judgment.`
+
+```markdown
+# Delivery Brief
+
+1. Open with the outcome in one line.
+2. Summarize the PR: link, what changed, and verification results.
+3. List, numbered, every point that needs human judgment.
+4. Never merge without explicit human approval.
+```
+
 この構成と 2 つのスキル（Engineer 用の `tdd`、Lead 用の `delivery-brief`）、スクワッドの進行ルールをまとめて **Multica helper** にチャットで伝えると、CLI で一括構成してくれます。
 
 ![Multica helper が Website Team、Lead、スキル紐づけを一括設定](/images/docs/tutorial-helper-create-squad.webp)
@@ -359,7 +382,7 @@ Reviewer は **Changes requested before merge** とともに 5 件の指摘を�
 
 今度は **Website Team** にまとまった仕事を渡します。サイトを汎用テンプレート化する作業です。個人名をプレースホルダーの `Alex Rivera`、メールアドレスを `hello@example.com` に置き換え、レイアウトとタイポグラフィは維持します。
 
-`C` で **新規タスク** を開き、**エージェントで作成** モードのまま **作成者** に **Website Team** を選んで依頼を送ります。スクワッドは個人や単体エージェントと同じように担当者として指定できます。
+`C` で **新規タスク** を開き、上部の **担当** に **Website Team** を選んで依頼を送ります。スクワッドは個人や単体エージェントと同じように担当者として指定できます。
 
 `SITE-2` が **Website Team** に割り当てられると、以降は **Lead** が自動で全体を推進します。
 
@@ -405,7 +428,7 @@ Reviewer は **Changes requested before merge** とともに 5 件の指摘を�
 
 ## ほかのメンバーと協働する
 
-ここまでワークスペースの人間メンバーはあなた 1 人でした。**チーム** パネル上部の **メンバーを招待** アイコン、または **設定 → メンバー** からメールアドレスでメンバーを招待できます。**メンバー**、**管理者** のほか、共有プロジェクトに限定される無料の **ゲスト** ロールも選べます。
+ここまでワークスペースの人間メンバーはあなた 1 人でした。**チーム** パネル上部の **メンバーを招待** アイコン、または **設定 → メンバー** からメールアドレスでメンバーを招待できます。**メンバー**、**管理者** のほか、共有プロジェクトに限定される **ゲスト** ロールも選べます（Multica Cloud ではゲストに Business または Scale プランが必要で、席は使いません。[プランと請求](/billing)を参照してください）。
 
 ![設定 -> メンバーの招待ダイアログ（メンバー、管理者、ゲスト）](/images/docs/tutorial-invite-member.webp)
 

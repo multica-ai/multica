@@ -8,11 +8,13 @@ import {
   type TextSerializer,
 } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { NodeViewWrapper, useReactNodeView, type NodeViewProps } from "@tiptap/react";
+import { cellAround } from "@tiptap/pm/tables";
+import { NodeViewWrapper, useEditorState, useReactNodeView, type NodeViewProps } from "@tiptap/react";
 import { RichContent } from "../../rich-content/rich-content";
 import { RichTableFrame } from "../../rich-content/rich-table";
 import type { RichTableModel } from "../../rich-content/rich-table-model";
 import { BaseMentionExtension, mentionText } from "./mention-extension";
+import { TableColumnActions, TableRowActions } from "./table-edit-controls";
 
 function serialize(editor: Editor, content: ProseMirrorNode[]): string {
   return (
@@ -68,14 +70,32 @@ export function tableModelFromNode(node: ProseMirrorNode, editor: Editor): RichT
  * The editor's table, in the same frame as readonly tables. ProseMirror keeps
  * owning the rows: its `<tbody>` is handed to the frame's `<table>`.
  */
-export function TableView({ node, editor }: NodeViewProps) {
+export function TableView({ node, editor, getPos }: NodeViewProps) {
   const { nodeViewContentRef } = useReactNodeView();
   const model = useMemo(() => tableModelFromNode(node, editor), [node, editor]);
+  // The caret's cell shows the row and column handles too, so keyboard and
+  // touch users, who never hover, can reach them.
+  const caretCellPos = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      if (!current.isFocused) return null;
+      const $cell = cellAround(current.state.selection.$head);
+      return $cell && $cell.before(-1) === getPos() ? $cell.pos : null;
+    },
+  });
+  const caretCell = caretCellPos == null ? null : editor.view.nodeDOM(caretCellPos);
   return (
     <NodeViewWrapper className="table-node">
       <RichTableFrame
         model={model}
         getMarkdown={() => serialize(editor, [node])}
+        rowAction={(cell, { onOpenChange }) => (
+          <TableRowActions editor={editor} getPos={getPos} cell={cell} onOpenChange={onOpenChange} />
+        )}
+        columnAction={(cell, { onOpenChange }) => (
+          <TableColumnActions editor={editor} getPos={getPos} cell={cell} onOpenChange={onOpenChange} />
+        )}
+        caretCell={caretCell instanceof HTMLTableCellElement ? caretCell : null}
         tableRef={nodeViewContentRef}
       />
     </NodeViewWrapper>

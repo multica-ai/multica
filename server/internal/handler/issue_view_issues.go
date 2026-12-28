@@ -51,6 +51,10 @@ var issueViewPropertyFilterOps = []string{"contains", "gt", "gte", "lt", "lte", 
 
 var issueViewActorTypes = []string{"member", "agent", "squad"}
 
+// issueViewDatePresetDays is how many calendar days, ending on today, each
+// created/updated date preset covers.
+var issueViewDatePresetDays = map[string]int{"today": 1, "last_3_days": 3, "last_7_days": 7}
+
 var errIssueViewScopeUnlistable = errors.New("this view's scope cannot be listed")
 
 func issueViewFilterField(dimension string) (string, bool) {
@@ -285,6 +289,54 @@ func issueViewAdvancedNode(raw json.RawMessage, depth int, drop func(field strin
 	}
 }
 
+// issueViewDateFilter is a view's created/updated date condition as the
+// table query's instant range: whole calendar days, starting at midnight in
+// loc, the viewer's time zone. A preset covers the days ending on today; a
+// custom range keeps its own days. A condition the client would drop returns
+// nil.
+func issueViewDateFilter(raw json.RawMessage, today string, loc *time.Location) (*issueTableDateFilterRequest, error) {
+	object := decodeIssueViewObject(raw)
+	if object == nil {
+		return nil, nil
+	}
+	field, _ := issueViewString(object["field"])
+	if field != "created_at" && field != "updated_at" {
+		return nil, nil
+	}
+	var from, to time.Time
+	if presetRaw, ok := object["preset"]; ok {
+		preset, _ := issueViewString(presetRaw)
+		days, known := issueViewDatePresetDays[preset]
+		if !known {
+			return nil, nil
+		}
+		day, ok := parseIssueTableToday(today)
+		if !ok {
+			return nil, errors.New("today must be a YYYY-MM-DD date")
+		}
+		from, to = day.AddDate(0, 0, 1-days), day
+	} else {
+		fromRaw, _ := issueViewString(object["from"])
+		toRaw, _ := issueViewString(object["to"])
+		var fromOK, toOK bool
+		from, fromOK = parseIssueTableToday(fromRaw)
+		to, toOK = parseIssueTableToday(toRaw)
+		if !fromOK || !toOK {
+			return nil, nil
+		}
+		if to.Before(from) {
+			from, to = to, from
+		}
+	}
+	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
+	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 0, 0, 0, loc)
+	return &issueTableDateFilterRequest{
+		Field: field,
+		Start: start.Format(time.RFC3339Nano),
+		End:   end.Format(time.RFC3339Nano),
+	}, nil
+}
+
 func issueViewAdvancedUsesField(node issueTableFilterNode, field string) bool {
 	if !node.isGroup() {
 		return node.Field == field
@@ -366,10 +418,11 @@ func issueViewReferencedPropertyIDs(view db.IssueView) []string {
 }
 
 // issueViewTableQuery is the table query listing what a saved view shows.
-// today is the viewer's calendar day, used only by due-date conditions.
-// activeProperties holds the ids of the workspace's active properties the
-// view references; filters and sorts on any other property are dropped.
-func issueViewTableQuery(view db.IssueView, today string, activeProperties map[string]bool) (issueTableQuerySpec, error) {
+// today is the viewer's calendar day and loc their time zone, used by the
+// relative date conditions. activeProperties holds the ids of the
+// workspace's active properties the view references; filters and sorts on
+// any other property are dropped.
+func issueViewTableQuery(view db.IssueView, today string, loc *time.Location, activeProperties map[string]bool) (issueTableQuerySpec, error) {
 	scope, err := issueViewTableScope(view)
 	if err != nil {
 		return issueTableQuerySpec{}, err
@@ -455,6 +508,9 @@ func issueViewTableQuery(view db.IssueView, today string, activeProperties map[s
 	if usesDueDates {
 		filters.Today = today
 	}
+	if filters.Date, err = issueViewDateFilter(query["dateFilter"], today, loc); err != nil {
+		return issueTableQuerySpec{}, err
+	}
 	if properties := issueViewPropertyFilters(query["propertyFilters"], activeProperties); len(properties) > 0 {
 		filters.Properties = properties
 	}
@@ -520,6 +576,22 @@ func (h *Handler) activeIssueViewProperties(w http.ResponseWriter, r *http.Reque
 	return active, true
 }
 
+// parseIssueViewTimeZone reads the viewer's time zone: an IANA name, or a
+// fixed UTC offset for clients that cannot name theirs. "Local" would be the
+// server's zone, never the viewer's.
+func parseIssueViewTimeZone(raw string) (*time.Location, bool) {
+	if parsed, err := time.Parse("-07:00", raw); err == nil {
+		// Parse may attach the server's own zone when the offset matches it.
+		_, offset := parsed.Zone()
+		return time.FixedZone(raw, offset), true
+	}
+	if raw == "Local" {
+		return nil, false
+	}
+	loc, err := time.LoadLocation(raw)
+	return loc, err == nil
+}
+
 // ListIssueViewIssues lists the issues a saved view shows, in the view's
 // saved order, under the caller's identity: "my" scopes and viewer relations
 // resolve against the requesting user.
@@ -538,7 +610,16 @@ func (h *Handler) ListIssueViewIssues(w http.ResponseWriter, r *http.Request) {
 	}
 
 	params := r.URL.Query()
-	today := time.Now().UTC().Format(time.DateOnly)
+	loc := time.UTC
+	if raw := params.Get("tz"); raw != "" {
+		parsed, ok := parseIssueViewTimeZone(raw)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "tz must be an IANA time zone name or a UTC offset such as +08:00")
+			return
+		}
+		loc = parsed
+	}
+	today := time.Now().In(loc).Format(time.DateOnly)
 	if raw := params.Get("today"); raw != "" {
 		if _, ok := parseIssueTableToday(raw); !ok {
 			writeError(w, http.StatusBadRequest, "today must be a YYYY-MM-DD date")
@@ -564,7 +645,7 @@ func (h *Handler) ListIssueViewIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	spec, err := issueViewTableQuery(view, today, activeProperties)
+	spec, err := issueViewTableQuery(view, today, loc, activeProperties)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

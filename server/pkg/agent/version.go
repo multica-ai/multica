@@ -153,6 +153,9 @@ func SupportsTaskSupplement(provider, version string) bool {
 		// into the running ACP turn (queued, then injected at the next
 		// tool/message boundary of the same session/prompt).
 		minimum = "2.33.0"
+	case "opencode":
+		// 2.2.7 is the oldest verified build advertising _session/steering.
+		minimum = "2.2.7"
 	case "antigravity":
 		// 1.4.8 is the oldest agy verified to append PreInvocation injectSteps
 		// userMessage entries to the running turn and to report each as a
@@ -168,6 +171,12 @@ func SupportsTaskSupplement(provider, version string) bool {
 		// admission. The backend also requires the session to advertise the
 		// command; jcode shares this provider and is gated out by the daemon.
 		minimum = "0.22.3"
+	case "mcode":
+		// 0.7.4 is the oldest MCode verified to advertise `mcode/session/steer`
+		// in initialize and to fold it into the admitted prompt turn: a real run
+		// steered mid-turn answered {"mode": "steered"} and the turn's reply
+		// carried the steered instruction.
+		minimum = "0.7.4"
 	default:
 		return false
 	}

@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Nouvel agent", "Choisir le runtime", "Configurer l'identité"],
     caption: "Sélectionnez un runtime en ligne, puis renseignez le nom, les instructions, le modèle et l'accès.",
   },
+  "pt-BR": {
+    title: "Criar e configurar um agente",
+    chapters: ["Abrir Novo agente", "Escolher runtime", "Configurar identidade"],
+    caption: "Escolha um runtime local online, defina instruções e modelo, e configure o acesso antes de criar o agente.",
+  },
 };
 
 export function CreateAgentDemo() {

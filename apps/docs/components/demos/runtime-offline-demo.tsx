@@ -127,6 +127,26 @@ const copy = {
       online: "Dès que Multica Desktop ou multica daemon start se reconnecte, l'exécution en file démarre.",
     },
   },
+  "pt-BR": {
+    kicker: "VINCULAÇÃO DE RUNTIME",
+    title: "O que acontece quando um runtime está offline",
+    tabs: { offline: "Máquina vinculada offline", online: "Máquina vinculada reconecta" } as Record<Mode, string>,
+    queueTitle: "FILA DO MULTICA",
+    runTag: "Execução #42 · Engineer",
+    queuedState: "Aguardando na fila",
+    claimedState: "Assumida → Trabalhando",
+    boundTitle: "MacBook Pro de Maya",
+    boundRole: "Runtime vinculado · Claude Code",
+    otherTitle: "Mac Studio de Alex",
+    otherRole: "Outra máquina do espaço · Online",
+    neverMigrates: "Nunca migra para outra máquina",
+    drains: "Daemon reconecta → assume a fila",
+    status: { offline: "Offline", online: "Online" },
+    captions: {
+      offline: "As execuções permanecem fixadas ao runtime vinculado ao agente. Mesmo com a máquina de outra pessoa da equipe online, a execução aguarda na fila até a máquina vinculada voltar.",
+      online: "Assim que o Desktop abre ou `multica daemon start` reconecta a máquina vinculada, a execução na fila é assumida automaticamente.",
+    },
+  },
 };
 
 export function RuntimeOfflineDemo() {

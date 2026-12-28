@@ -23,6 +23,35 @@ type quickCreateContext struct {
 	ParentIssueID string `json:"parent_issue_id"`
 }
 
+// taskRefs names what decides a run's projects: its issue or, for a quick
+// create, the parent issue; the project a quick create was given; or its
+// autopilot run. A chat run names nothing: its session decides.
+type taskRefs struct {
+	issueID, projectID, autopilotRunID pgtype.UUID
+}
+
+func refsOf(task db.AgentTaskQueue) (refs taskRefs) {
+	switch {
+	case task.IssueID.Valid:
+		refs.issueID = task.IssueID
+	case task.ChatSessionID.Valid:
+	case task.AutopilotRunID.Valid:
+		refs.autopilotRunID = task.AutopilotRunID
+	default:
+		var qc quickCreateContext
+		if len(task.Context) == 0 || json.Unmarshal(task.Context, &qc) != nil || qc.Type != "quick_create" {
+			return refs
+		}
+		if id, err := util.ParseUUID(qc.ProjectID); err == nil {
+			refs.projectID = id
+		}
+		if id, err := util.ParseUUID(qc.ParentIssueID); err == nil {
+			refs.issueID = id
+		}
+	}
+	return refs
+}
+
 // TaskProjects returns the projects whose content a run reads. A viewer must
 // see every project to read or stop the run. Chat routes check the creator.
 func TaskProjects(ctx context.Context, q TaskQuerier, task db.AgentTaskQueue) ([]pgtype.UUID, error) {
@@ -35,6 +64,9 @@ func TaskProjects(ctx context.Context, q TaskQuerier, task db.AgentTaskQueue) ([
 
 // TasksProjects resolves a page of runs in at most two queries, including
 // quick-create parents and run-only autopilots. Results follow the input order.
+// A run whose own issue no longer exists gets Unresolved: deleting an issue
+// deletes its runs, so such a run comes from a replica that has not caught up,
+// and the project it was in is unknown.
 func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue) ([][]pgtype.UUID, error) {
 	projects := make([][]pgtype.UUID, len(tasks))
 	issues := make([]pgtype.UUID, len(tasks))
@@ -42,25 +74,13 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 	issueSet := map[pgtype.UUID]struct{}{}
 	runSet := map[pgtype.UUID]struct{}{}
 	for i, task := range tasks {
-		switch {
-		case task.IssueID.Valid:
-			issues[i] = task.IssueID
-		case task.ChatSessionID.Valid:
-			continue
-		case task.AutopilotRunID.Valid:
-			runs[i] = task.AutopilotRunID
-			runSet[task.AutopilotRunID] = struct{}{}
-		default:
-			var qc quickCreateContext
-			if len(task.Context) == 0 || json.Unmarshal(task.Context, &qc) != nil || qc.Type != "quick_create" {
-				continue
-			}
-			if id, err := util.ParseUUID(qc.ProjectID); err == nil {
-				projects[i] = append(projects[i], id)
-			}
-			if id, err := util.ParseUUID(qc.ParentIssueID); err == nil {
-				issues[i] = id
-			}
+		refs := refsOf(task)
+		issues[i], runs[i] = refs.issueID, refs.autopilotRunID
+		if refs.projectID.Valid {
+			projects[i] = append(projects[i], refs.projectID)
+		}
+		if runs[i].Valid {
+			runSet[runs[i]] = struct{}{}
 		}
 		if issues[i].Valid {
 			issueSet[issues[i]] = struct{}{}
@@ -94,9 +114,11 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 			runProjects[row.ID] = row.ProjectID
 		}
 	}
-	for i := range tasks {
-		if projectID := issueProjects[issues[i]]; projectID.Valid {
+	for i, task := range tasks {
+		if projectID, found := issueProjects[issues[i]]; projectID.Valid {
 			projects[i] = append(projects[i], projectID)
+		} else if !found && task.IssueID.Valid {
+			projects[i] = append(projects[i], Unresolved)
 		}
 		if projectID := runProjects[runs[i]]; projectID.Valid {
 			projects[i] = append(projects[i], projectID)

@@ -134,7 +134,7 @@ export function PluginMCPApproval({
           </ul>
           <div className="flex justify-end">
             <Button size="sm" disabled={!canManage || approve.isPending} onClick={save}>
-              {approve.isPending ? <Loader2 className="animate-spin" /> : null}
+              {approve.isPending ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : null}
               {t(($) => $.plugins.mcp.save)}
             </Button>
           </div>

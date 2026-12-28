@@ -2,15 +2,16 @@
  * Retry policy for inbox reads (MUL-9635).
  *
  * The server bounds inbox reads and answers `503` with `Retry-After` when it
- * is busy (docs/inbox-read-protection.md). One busy answer must not leave the
+ * is busy. One busy answer must not leave the
  * Inbox looking empty until the next refresh, so a transient failure is tried
  * again a few times — never sooner than the server asked, backing off and
  * spreading clients apart so a busy server is not hit in lockstep. Any other
- * failure keeps the app-wide single retry.
+ * failure keeps the app-wide single retry, except a `429`: the caller is over
+ * its rate limit, and retrying only spends more of it (MUL-11336).
  */
 
 /** Statuses that say "try again shortly", not "this request is wrong". */
-const TRANSIENT_STATUSES = new Set([408, 429, 502, 503, 504]);
+const TRANSIENT_STATUSES = new Set([408, 502, 503, 504]);
 
 /** Retries after a transient failure, so at most four requests per read. */
 export const INBOX_TRANSIENT_RETRIES = 3;
@@ -40,6 +41,7 @@ export function isTransientInboxError(error: unknown): boolean {
 
 /** TanStack `retry`: `failureCount` is how many attempts have already been retried. */
 export function inboxQueryRetry(failureCount: number, error: unknown): boolean {
+  if (errorStatus(error) === 429) return false;
   return failureCount < (isTransientInboxError(error) ? INBOX_TRANSIENT_RETRIES : OTHER_RETRIES);
 }
 

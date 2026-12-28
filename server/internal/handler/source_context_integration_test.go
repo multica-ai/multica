@@ -136,6 +136,8 @@ func TestCommentSourceContextLifecycle(t *testing.T) {
 		return id
 	}
 	issueAttachmentID := insertAttachment(nil, "issue.txt", "source/issue.txt", "issue attachment")
+	// On the source issue's row but referenced nowhere, so never captured.
+	insertAttachment(nil, "unreferenced.txt", "source/unreferenced.txt", "unreferenced attachment")
 	selectedAttachmentID := insertAttachment(selectedID, "selected.txt", "source/selected.txt", "selected attachment")
 	earlierSiblingAttachmentID := insertAttachment(earlierSiblingID, "earlier-sibling.txt", "source/earlier-sibling.txt", "earlier sibling attachment")
 	laterSiblingAttachmentID := insertAttachment(laterSiblingID, "later-sibling.txt", "source/later-sibling.txt", "later sibling attachment")
@@ -148,9 +150,9 @@ func TestCommentSourceContextLifecycle(t *testing.T) {
 		if targetIssueID != "" {
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE source_context_id IN (SELECT id FROM issue_source_context WHERE issue_id = $1)`, targetIssueID)
 			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE issue_id = $1`, targetIssueID)
-			_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, targetIssueID)
+			_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, targetIssueID)
 		}
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, sourceIssueID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssueByID, sourceIssueID)
 	})
 
 	previewRecorder := httptest.NewRecorder()
@@ -258,7 +260,7 @@ func TestCommentSourceContextLifecycle(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `UPDATE comment SET parent_id = $1 WHERE id = $2`, rootID, selectedID); err != nil {
 		t.Fatalf("restore parent chain: %v", err)
 	}
-	if _, err := testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, foreignIssueID); err != nil {
+	if _, err := testPool.Exec(ctx, testutil.DeleteIssueByID, foreignIssueID); err != nil {
 		t.Fatalf("delete foreign issue: %v", err)
 	}
 
@@ -555,7 +557,7 @@ func TestBatchDeleteParentAndChildPublishesOnlySurvivingDetach(t *testing.T) {
 	childID := insertIssue("batch deleted child", parentID, 1)
 	grandchildID := insertIssue("batch surviving grandchild", childID, 2)
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = ANY($1::uuid[])`, []string{grandchildID, childID, parentID})
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteIssuesWhere(`id = ANY($1::uuid[])`), []string{grandchildID, childID, parentID})
 	})
 
 	originalBus := testHandler.Bus

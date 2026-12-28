@@ -1,6 +1,6 @@
 ---
 title: Thèmes et apparence
-description: Choisir le mode clair ou sombre et un thème, installer des thèmes de la communauté depuis la boutique, les tenir à jour, importer les vôtres et revenir au thème par défaut quand un thème casse quelque chose.
+description: Choisir le mode clair ou sombre et un thème, installer des thèmes officiels et communautaires depuis la boutique, les tenir à jour, importer les vôtres et revenir au thème par défaut quand un thème casse quelque chose.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
@@ -16,7 +16,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 
 Le **Mode** est Clair, Sombre ou Système (suit votre système d'exploitation). Vous pouvez aussi taper « thème » dans la recherche (`⌘K`) pour en changer.
 
-Le **Thème** définit les couleurs, bordures, ombres et coins de toute l'app. Multica inclut Default, Pop, GitHub, Blueprint et Notion ; choisissez-en un dans la liste. **Gérer**, juste à côté, sert à installer, mettre à jour et supprimer d'autres thèmes. Un thème prend en charge le mode clair, le mode sombre ou les deux, et suit le mode choisi.
+Le **Thème** définit les couleurs, bordures, ombres et coins de toute l'app. Multica inclut un seul thème, **Par défaut**. Installez les thèmes officiels et communautaires — dont Pop, GitHub, Blueprint et Notion — depuis **Boutique de thèmes**, juste à côté. Un thème prend en charge le mode clair, le mode sombre ou les deux, et suit le mode choisi.
 
 Certains thèmes ont des options, comme une couleur d'accent ou une largeur de page. Elles apparaissent sous **Options du thème** tant que ce thème est utilisé ; **Réinitialiser les options** rétablit les valeurs par défaut du thème.
 
@@ -26,7 +26,7 @@ Le reste de la page ne dépend pas du thème :
 |---|---|
 | **Texte de l'interface** | Police et taille des menus, boutons, listes, de la barre latérale et des titres. |
 | **Texte du contenu** | Police, taille et interligne des descriptions de tâches, commentaires, discussions et documents, ainsi que la police du code. |
-| **Mise en page et accessibilité** | Densité, Réduire les animations et Augmenter le contraste. |
+| **Mise en page et accessibilité** | Largeur de page (Standard, Large, Pleine ; aussi via `⌘K` et `⇧W`), Densité (listes, tableaux et pages de détail), Réduire les animations et Augmenter le contraste. |
 
 La taille du contenu suit celle de l’interface par défaut. Déplacer le curseur de taille du contenu définit une taille indépendante ; activez **Suivre la taille de l’interface** pour les lier à nouveau. Ces curseurs changent la taille du texte, pas les espacements ni la mise en page.
 
@@ -34,9 +34,9 @@ Si vous choisissez une police autre que celle par défaut, ou activez Augmenter 
 
 ## La boutique de thèmes
 
-**Gérer** ouvre une fenêtre avec les thèmes que vous avez installés et ceux de la boutique de la communauté. Les thèmes intégrés n'y figurent pas : ils sont toujours dans la liste. Cherchez par nom ou par auteur, et activez **Afficher uniquement les thèmes installés** pour masquer le reste.
+**Boutique de thèmes** ouvre une fenêtre avec les thèmes que vous avez installés ainsi que les thèmes officiels et communautaires. Le thème **Par défaut** reste dans la liste déroulante et ne figure pas dans la boutique. Cherchez par nom ou par auteur, et activez **Afficher uniquement les thèmes installés** pour masquer le reste.
 
-Chaque thème de la boutique a une carte avec une capture d'écran (basculez entre la capture claire et sombre dans le coin), son auteur, une description, son nombre de téléchargements et un lien vers son dépôt GitHub. Les thèmes que vous n'avez pas installés sont classés du plus téléchargé au moins téléchargé.
+Chaque thème de la boutique a une carte avec une capture d'écran (basculez entre la capture claire et sombre dans le coin), son auteur, une description, son nombre de téléchargements et un lien vers son dépôt GitHub. Les thèmes de la boutique sont classés par nombre décroissant de téléchargements, y compris ceux déjà installés.
 
 <Steps>
 <Step>
@@ -57,12 +57,14 @@ Cliquez sur **Utiliser** sur un thème installé, ou choisissez n'importe quel t
 
 ### Supprimer
 
-Cliquez sur **Supprimer** sur un thème installé. S'il était utilisé, Multica revient à Default.
+Cliquez sur **Supprimer** sur un thème installé. S'il était utilisé, Multica revient au thème **Par défaut**.
+
+Dans Desktop, les thèmes du **Dossier des thèmes** n'ont pas de bouton **Supprimer**. Cliquez sur **Ouvrir le dossier des thèmes** et déplacez le dossier du thème ou son fichier `.zip` ailleurs.
 
 </Step>
 </Steps>
 
-Les thèmes de la boutique sont créés par la communauté et vérifiés automatiquement avant d'être listés : ils ne peuvent pas exécuter de code, charger quoi que ce soit depuis Internet ni utiliser de fichiers hors du thème. Un thème peut tout de même modifier le style de toutes les pages, y compris les boîtes de dialogue et les avertissements.
+La boutique propose des thèmes officiels et communautaires, tous vérifiés automatiquement avant d'être listés : ils ne peuvent pas exécuter de code, charger quoi que ce soit depuis Internet ni utiliser de fichiers hors du thème. Un thème peut tout de même modifier le style de toutes les pages, y compris les boîtes de dialogue et les avertissements.
 
 Le nombre de téléchargements compte chaque installation et chaque mise à jour, de toutes les personnes qui utilisent le même serveur Multica.
 
@@ -92,7 +94,7 @@ N’importe quel agent peut créer un thème à partir d’une description. Dema
 
 ## Quand un thème casse quelque chose
 
-Un thème peut masquer ou casser une partie de l'interface. Pour revenir à Default :
+Un thème peut masquer ou casser une partie de l'interface. Pour revenir au thème **Par défaut**, procédez de l’une des manières suivantes.
 
 - ouvrez Multica avec `?theme=default` à la fin de l'adresse, ou
 - maintenez **Maj** enfoncée un instant juste après le chargement de la page. Dans l'application de bureau, rechargez avec `⌘R` (`Ctrl+R` sous Windows et Linux) puis maintenez **Maj**.
@@ -109,7 +111,9 @@ Un serveur auto-hébergé liste par défaut le registre officiel, [multica-ai/mu
 
 | Variable | Effet |
 |---|---|
-| `MULTICA_THEME_REGISTRY_URL` | Fait lire à la boutique l'`index.json` d'un autre registre, par exemple un fork de l'officiel. |
+| `MULTICA_THEME_REGISTRY_URL` | Indiquez l'URL HTTP ou HTTPS absolue du fichier `index.json` du registre. Laissez la variable vide pour utiliser le registre officiel. |
+
+Si le format de l'URL est incorrect, le serveur démarre avec la boutique désactivée et écrit `theme store: turned off` dans les journaux. Le bouton **Gérer** remplace **Boutique de thèmes** si des thèmes sont installés. Sinon, aucun bouton n'apparaît. Corrigez ou effacez l'URL et redémarrez le serveur avec la nouvelle configuration.
 
 Voir [Variables d'environnement](/environment-variables) pour le reste de la configuration du serveur.
 

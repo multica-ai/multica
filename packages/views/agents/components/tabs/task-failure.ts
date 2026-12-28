@@ -11,9 +11,12 @@ export const FAILURE_REASON_I18N_KEYS = {
   queued_expired: "queued_expired",
   runtime_offline: "runtime_offline",
   runtime_access_revoked: "runtime_access_revoked",
+  project_access_revoked: "project_access_revoked",
   runtime_reconnect_timeout: "runtime_reconnect_timeout",
   runtime_recovery: "runtime_recovery",
   timeout: "timeout",
+  cleanup_unconfirmed: "cleanup_unconfirmed",
+  cleanup_blocked: "cleanup_blocked",
   iteration_limit: "iteration_limit",
   agent_blocked: "agent_blocked",
   api_invalid_request: "api_invalid_request",
@@ -31,6 +34,7 @@ export const FAILURE_REASON_I18N_KEYS = {
     "agent_error_provider_capacity_or_rate_limit",
   "agent_error.provider_server_error": "agent_error_provider_server_error",
   "agent_error.provider_network": "agent_error_provider_network",
+  "agent_error.provider_content_filter": "agent_error_provider_content_filter",
 
   // Agent process side — agent / runner.
   "agent_error.process_failure": "agent_error_process_failure",

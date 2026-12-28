@@ -38,7 +38,7 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 		requests = append(requests, request{method: method, body: body})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if method == "sendMessage" {
+		if method == "sendRichMessage" {
 			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":99,"chat":{"id":42,"type":"private"},"date":0,"text":"I"}}`))
 			return
 		}
@@ -61,14 +61,14 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 	taskID := telegramTestEvent().TaskID
 	frame := func(content string) events.Event {
 		return events.Event{
-			TaskID: taskID, Type: protocol.EventTaskMessage,
+			TaskID: taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
 			Payload: protocol.TaskMessagePayload{TaskID: taskID, Type: "text", Content: content},
 		}
 	}
 
 	o.handleTaskMessage(frame("I"))
-	if got := snapshot(); len(got) != 1 || got[0].method != "sendMessage" {
-		t.Fatalf("first frame requests = %+v, want one sendMessage", got)
+	if got := snapshot(); len(got) != 1 || got[0].method != "sendRichMessage" {
+		t.Fatalf("first frame requests = %+v, want one sendRichMessage", got)
 	}
 
 	// Leave 150ms of the edit interval, so the test does not wait out all of it.
@@ -94,7 +94,7 @@ func TestOutboundFlushesTextAThrottledFrameLeftBehind(t *testing.T) {
 		t.Fatalf("held-back text never reached Telegram: requests = %+v", got)
 	}
 	if got[1].method != "editMessageText" || got[1].body["message_id"] != float64(99) ||
-		got[1].body["text"] != "I will check the open pull requests" {
+		sentText(got[1].body) != "I will check the open pull requests" {
 		t.Fatalf("flush request = %+v, want an edit of message 99 with the whole text", got[1])
 	}
 

@@ -22,6 +22,10 @@ $InstallDir    = if ($env:MULTICA_INSTALL_DIR) { $env:MULTICA_INSTALL_DIR } else
 $script:SelfHostBackendPort  = $null
 $script:SelfHostFrontendPort = $null
 
+# Result of Install-Server's health check; the summary reports backend
+# readiness from it instead of assuming the stack answered.
+$script:SelfHostBackendReady = $false
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -350,6 +354,61 @@ function Get-InstalledCliVersion {
     return $null
 }
 
+# SHA256 recorded for FileName in a checksums.txt body ("<sha256>  <file>" per
+# line), in lower case; $null when no line names exactly that file.
+function Get-ChecksumEntry {
+    param([string]$Content, [string]$FileName)
+
+    foreach ($line in ($Content -split "`r?`n")) {
+        # sha256sum marks binary mode with a single "*" before the name.
+        if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -ceq $FileName) {
+            return $Matches[1].ToLowerInvariant()
+        }
+    }
+    return $null
+}
+
+# Swap a verified multica.exe into BinDir the way `multica update` does (see
+# server/internal/cli/update_windows.go): Windows refuses to overwrite a running
+# .exe but allows renaming it, so the old binary is moved aside and put back if
+# the new one cannot take its place. While the old binary is still running,
+# multica.exe.old cannot be deleted; the CLI removes it on a later start.
+function Install-CliExecutable {
+    param([string]$Source, [string]$BinDir)
+
+    $target = Join-Path $BinDir "multica.exe"
+    $staged = "$target.new"
+    $old = "$target.old"
+    $movedAside = $false
+
+    try {
+        # %TEMP% may be on another volume, so copy first and only rename below.
+        Copy-Item -LiteralPath $Source -Destination $staged -Force
+        if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            Move-Item -LiteralPath $target -Destination $old
+            $movedAside = $true
+        }
+        Move-Item -LiteralPath $staged -Destination $target
+    } catch {
+        $message = "Could not install the CLI to ${target}: $_"
+        if ($movedAside) {
+            try {
+                Move-Item -LiteralPath $old -Destination $target
+            } catch {
+                Write-Fail "$message`n  The previous CLI could not be put back. Rename $old to multica.exe to restore it."
+            }
+        }
+        Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $target) {
+            $message += "`n  The previously installed CLI was kept. Stop any running multica process (for example: multica daemon stop) and re-run the installer."
+        }
+        Write-Fail $message
+    }
+
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+}
+
 # ---------------------------------------------------------------------------
 # CLI Installation
 # ---------------------------------------------------------------------------
@@ -368,71 +427,60 @@ function Install-CliBinary {
     }
 
     $version = $latest.TrimStart('v')
-    $url = "https://github.com/multica-ai/multica/releases/download/$latest/multica-cli-$version-windows-$arch.zip"
-    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "multica-install"
+    $releaseAsset = "multica-cli-$version-windows-$arch.zip"
+    $releaseUrl = "https://github.com/multica-ai/multica/releases/download/$latest"
+    $binDir = Join-Path $env:USERPROFILE ".multica\bin"
 
-    if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }
+    # One directory per run, so concurrent installs cannot swap each other's
+    # archive between verification and extraction.
+    $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-install-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
-    Write-Info "Downloading $url ..."
     try {
-        Invoke-WebRequest -Uri $url -OutFile (Join-Path $tmpDir "multica.zip") -UseBasicParsing
-    } catch {
-        Remove-Item $tmpDir -Recurse -Force
-        Write-Fail "Failed to download CLI binary: $_"
-    }
-
-    # Verify SHA256 checksum
-    $checksumUrl = "https://github.com/multica-ai/multica/releases/download/$latest/checksums.txt"
-    try {
-        $checksums = Invoke-WebRequest -Uri $checksumUrl -UseBasicParsing -ErrorAction Stop
-        $checksumContent = if ($checksums.Content -is [byte[]]) {
-            [System.Text.Encoding]::UTF8.GetString($checksums.Content)
-        } else {
-            [string]$checksums.Content
-        }
         $zipFile = Join-Path $tmpDir "multica.zip"
-        $actualHash = (Get-FileHash -Path $zipFile -Algorithm SHA256).Hash.ToLower()
-        $releaseAsset = "multica-cli-$version-windows-$arch.zip"
-        $legacyAsset = "multica_windows_$arch.zip"
-        $expectedLine = ($checksumContent -split "`r?`n") |
-            Where-Object {
-                $_ -match [regex]::Escape($releaseAsset) -or
-                $_ -match [regex]::Escape($legacyAsset)
-            } |
-            Select-Object -First 1
-        if ($expectedLine) {
-            $expectedHash = ($expectedLine -split "\s+")[0].ToLower()
-            if ($actualHash -ne $expectedHash) {
-                Remove-Item $tmpDir -Recurse -Force
-                Write-Fail "Checksum verification failed. Expected: $expectedHash, Got: $actualHash"
-            }
-            Write-Ok "Checksum verified"
-        } else {
-            Write-Warn "Could not find checksum entry for $releaseAsset - skipping verification."
+        Write-Info "Downloading $releaseUrl/$releaseAsset ..."
+        try {
+            Invoke-WebRequest -Uri "$releaseUrl/$releaseAsset" -OutFile $zipFile -UseBasicParsing
+        } catch {
+            Write-Fail "Failed to download CLI binary: $_"
         }
-    } catch {
-        Write-Warn "Could not download checksums.txt - skipping verification."
-    }
 
-    Expand-Archive -Path (Join-Path $tmpDir "multica.zip") -DestinationPath $tmpDir -Force
+        # Nothing is extracted or installed unless the archive matches its entry
+        # in the release's checksums.txt. In self-host mode the server is already
+        # running by now, so these errors only speak for the CLI.
+        try {
+            $checksums = Invoke-WebRequest -Uri "$releaseUrl/checksums.txt" -UseBasicParsing -ErrorAction Stop
+            $checksumContent = if ($checksums.Content -is [byte[]]) {
+                [System.Text.Encoding]::UTF8.GetString($checksums.Content)
+            } else {
+                [string]$checksums.Content
+            }
+        } catch {
+            Write-Fail "Could not download checksums.txt, so the CLI download cannot be verified: $_`n  The CLI was not installed or changed. Re-run the installer to try again."
+        }
+        $expectedHash = Get-ChecksumEntry -Content $checksumContent -FileName $releaseAsset
+        if (-not $expectedHash) {
+            Write-Fail "checksums.txt has no entry for $releaseAsset, so the CLI download cannot be verified.`n  The CLI was not installed or changed."
+        }
+        $actualHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $expectedHash) {
+            Write-Fail "Checksum verification failed. Expected: $expectedHash, Got: $actualHash`n  The CLI was not installed or changed."
+        }
+        Write-Ok "Checksum verified"
 
-    $binDir = Join-Path $env:USERPROFILE ".multica\bin"
-    if (-not (Test-Path $binDir)) {
-        New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-    }
+        Expand-Archive -LiteralPath $zipFile -DestinationPath $tmpDir -Force
+        $exeSrc = Get-ChildItem -LiteralPath $tmpDir -Filter "multica.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $exeSrc) {
+            Write-Fail "multica.exe not found in downloaded archive."
+        }
 
-    $exeSrc = Join-Path $tmpDir "multica.exe"
-    if (-not (Test-Path $exeSrc)) {
-        $exeSrc = Get-ChildItem -Path $tmpDir -Filter "multica.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+        if (-not (Test-Path -LiteralPath $binDir)) {
+            New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+        }
+        Install-CliExecutable -Source $exeSrc -BinDir $binDir
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if (-not $exeSrc -or -not (Test-Path $exeSrc)) {
-        Remove-Item $tmpDir -Recurse -Force
-        Write-Fail "multica.exe not found in downloaded archive."
-    }
-
-    Copy-Item $exeSrc (Join-Path $binDir "multica.exe") -Force
-    Remove-Item $tmpDir -Recurse -Force
 
     Add-ToUserPath $binDir
     Write-Ok "Multica CLI installed to $binDir\multica.exe"
@@ -580,21 +628,21 @@ function Install-Server {
     }
 
     Write-Info "Waiting for backend to be ready..."
-    $ready = $false
+    $script:SelfHostBackendReady = $false
     for ($i = 1; $i -le 45; $i++) {
         try {
             $null = Invoke-WebRequest -Uri "http://localhost:$($script:SelfHostBackendPort)/health" -UseBasicParsing -TimeoutSec 2
-            $ready = $true
+            $script:SelfHostBackendReady = $true
             break
         } catch {
             Start-Sleep -Seconds 2
         }
     }
 
-    if ($ready) {
+    if ($script:SelfHostBackendReady) {
         Write-Ok "Multica server is running"
     } else {
-        Write-Warn "Server is still starting. Check logs with:"
+        Write-Warn "Backend readiness was not confirmed. Check logs with:"
         Write-Host "  cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs"
     }
 
@@ -641,9 +689,17 @@ function Start-LocalInstall {
     Install-Cli
 
     Write-Host ""
-    Write-Host "  ============================================" -ForegroundColor Green
-    Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
-    Write-Host "  ============================================" -ForegroundColor Green
+    if ($script:SelfHostBackendReady) {
+        Write-Host "  ============================================" -ForegroundColor Green
+        Write-Host "  [OK] Multica server is running and CLI is ready!" -ForegroundColor Green
+        Write-Host "  ============================================" -ForegroundColor Green
+    } else {
+        Write-Host "  ============================================" -ForegroundColor Yellow
+        Write-Host "  [!] Multica CLI is ready, but the backend did not pass its health check." -ForegroundColor Yellow
+        Write-Host "      Check the logs before connecting:" -ForegroundColor Yellow
+        Write-Host "      cd $InstallDir; docker compose -f docker-compose.selfhost.yml logs" -ForegroundColor Yellow
+        Write-Host "  ============================================" -ForegroundColor Yellow
+    }
     Write-Host ""
     Write-Host "  Frontend:  http://localhost:$($script:SelfHostFrontendPort)"
     Write-Host "  Backend:   http://localhost:$($script:SelfHostBackendPort)"

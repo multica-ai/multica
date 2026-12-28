@@ -38,7 +38,7 @@ func TestIssueCreateHealsCounterDrift(t *testing.T) {
 			t.Fatalf("seed numbered issue %d: %v", number, err)
 		}
 		t.Cleanup(func() {
-			pool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, seededID)
+			pool.Exec(context.Background(), testutil.DeleteIssueByID, seededID)
 		})
 	}
 	if _, err := pool.Exec(ctx, `UPDATE workspace SET issue_counter = 2 WHERE id = $1`, workspaceID); err != nil {
@@ -96,9 +96,9 @@ func TestAutopilotCreateIssueHealsCounterDrift(t *testing.T) {
 				fx.Issue(t, fmt.Sprintf("drift seed %d", number), testutil.Cols{"number": number})
 			}
 			fx.Exec(t, `UPDATE workspace SET issue_counter = $2 WHERE id = $1`, fx.WorkspaceID, tc.counter)
-			fx.Cleanup(t, `DELETE FROM issue WHERE workspace_id = $1 AND origin_type = 'autopilot' AND origin_id = $2`, fx.WorkspaceID, autopilotID)
+			fx.Cleanup(t, testutil.DeleteIssuesWhere(`workspace_id = $1 AND origin_type = 'autopilot' AND origin_id = $2`), fx.WorkspaceID, autopilotID)
 			fx.Cleanup(t, `DELETE FROM autopilot_run WHERE autopilot_id = $1`, autopilotID)
-			fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, agentID)
+			fx.Cleanup(t, testutil.DeleteTasksWhere(`agent_id = $1`), agentID)
 
 			run := fx.dispatch(t, autopilotID, triggerID)
 			if run.Status != "issue_created" || !run.IssueID.Valid || !run.TaskID.Valid {

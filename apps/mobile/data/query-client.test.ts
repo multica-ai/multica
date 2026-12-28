@@ -32,6 +32,13 @@ it("retains cached unread counts on 503 and refreshes on the next request", asyn
   await expect(queryClient.fetchQuery(options)).resolves.toEqual(after);
 });
 
+it("does not retry a rate-limited inbox list", async () => {
+  const limited = Object.assign(new Error("rate limited"), { status: 429 });
+  api.listInbox.mockRejectedValue(limited);
+  await expect(queryClient.fetchQuery({ ...inboxListOptions("ws-1"), retryDelay: 0 })).rejects.toBe(limited);
+  expect(api.listInbox).toHaveBeenCalledTimes(1);
+});
+
 it("keeps one retry for other inbox failures", async () => {
   api.listInbox.mockRejectedValueOnce(Object.assign(new Error("failed"), { status: 500 })).mockResolvedValue([]);
   await expect(queryClient.fetchQuery({ ...inboxListOptions("ws-1"), retryDelay: 0 })).resolves.toEqual([]);

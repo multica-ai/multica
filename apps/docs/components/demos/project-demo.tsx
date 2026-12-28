@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Vue d'ensemble", "Tâches suivies", "Ressources partagées"],
     caption: "Un projet suit l'avancement global et partage description, dépôts et workflow avec chaque exécution.",
   },
+  "pt-BR": {
+    title: "Organize tarefas e contexto dentro de um projeto",
+    chapters: ["Visão geral do projeto", "Tarefas acompanhadas", "Recursos compartilhados"],
+    caption: "Um projeto acompanha o progresso das suas tarefas e compartilha sua descrição, repositórios e fluxo de trabalho com todas as execuções dentro dele.",
+  },
 };
 
 export function ProjectDemo() {

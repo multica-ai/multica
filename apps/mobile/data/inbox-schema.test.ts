@@ -100,8 +100,7 @@ describe("inbox list schema", () => {
   });
 
   it("renders an unknown server type instead of dropping the row", () => {
-    // Mirrors the root CLAUDE.md API-compatibility rule and mobile's own
-    // "render every inbox type, never silently drop a category" parity rule: a
+    // Enum-drift compatibility and parity: render every inbox type rather than silently dropping a category — a
     // type this build has never heard of must still parse.
     const future = {
       id: "inbox-8",

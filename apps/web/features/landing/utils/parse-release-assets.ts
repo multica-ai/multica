@@ -99,11 +99,6 @@ export function parseReleaseAssetSizes(raw: GitHubAsset[]): DownloadSizes {
   return out;
 }
 
-/** Whether any desktop asset was parsed out. Used for UI degradation. */
-export function hasAnyAsset(assets: DownloadAssets): boolean {
-  return Object.values(assets).some((v) => typeof v === "string");
-}
-
 /**
  * The twelve desktop artifacts a finished release carries: four Mac,
  * two Windows, six Linux. Listed explicitly rather than counted, so

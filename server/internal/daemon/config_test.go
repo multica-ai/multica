@@ -1031,6 +1031,22 @@ func TestLoadConfig_AutoUpdateDefault_CloudOn(t *testing.T) {
 	}
 }
 
+// A daemon set up with the hosted cloud's website address runs against the API
+// and gets the cloud's auto-update default.
+func TestLoadConfig_CloudWebsiteAddressIsCloud(t *testing.T) {
+	stageFakeAgent(t)
+	cfg, err := LoadConfig(Overrides{
+		ServerURL:      "https://multica.ai",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.ServerBaseURL != "https://api.multica.ai" || !cfg.AutoUpdateEnabled {
+		t.Fatalf("ServerBaseURL = %q, AutoUpdateEnabled = %v; want the cloud API with auto-update on", cfg.ServerBaseURL, cfg.AutoUpdateEnabled)
+	}
+}
+
 // TestLoadConfig_AutoUpdateEnv_ForcesOnForSelfHost lets a self-host operator
 // re-enable auto-update via env var, overriding the new conservative default.
 func TestLoadConfig_AutoUpdateEnv_ForcesOnForSelfHost(t *testing.T) {
@@ -1464,7 +1480,7 @@ func TestLoadConfig_UsesNestedChatGPTCodexCLIPath(t *testing.T) {
 // registering it would advertise a healthy runtime whose every task fails.
 func TestProbeAgentCLIsIgnoresNonExecutableCodexBundle(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the Codex Desktop app bundle fallback is macOS-only")
+		t.Skip("Unix execute-bit rejection does not apply to Windows executable detection")
 	}
 
 	pathDir := t.TempDir()
@@ -1530,7 +1546,7 @@ func TestLoadConfig_PrefersNestedChatGPTCodexCLIPath(t *testing.T) {
 }
 
 func TestCodexDesktopAppBundlePaths_IncludesChatGPTAndLegacy(t *testing.T) {
-	paths := codexDesktopAppBundlePaths()
+	paths := codexDesktopBundlePathsFor("darwin", envFrom(nil), "/Users/jane")
 	const (
 		nestedSuffix = "ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
 		flatSuffix   = "ChatGPT.app/Contents/Resources/codex"
@@ -1898,4 +1914,32 @@ func TestApplyOpenclawOverride_CLITimeout(t *testing.T) {
 			t.Errorf("%s must not be set when the field is empty", execenv.OpenclawCLITimeoutEnv)
 		}
 	})
+}
+
+func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {
+	stageFakeAgent(t)
+	for _, tc := range []struct {
+		profile bool
+		env     string
+		want    bool
+	}{
+		{false, "", false},
+		{true, "", true},
+		{true, "0", false},
+		{false, "1", true},
+		{true, "off", false},
+	} {
+		t.Setenv("MULTICA_CODEX_INHERIT_USER_HOOKS", tc.env)
+		cfg, err := LoadConfig(Overrides{
+			ServerURL:             "http://localhost:8080",
+			WorkspacesRoot:        t.TempDir(),
+			CodexInheritUserHooks: tc.profile,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.CodexInheritUserHooks != tc.want || cfg.CodexHooksEnvOverride != (tc.env != "") {
+			t.Errorf("profile=%v env=%q: got %v", tc.profile, tc.env, cfg.CodexInheritUserHooks)
+		}
+	}
 }

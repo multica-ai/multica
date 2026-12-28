@@ -123,7 +123,8 @@ func TestBriefWithStatusMapStatesTheMapRules(t *testing.T) {
 			"A status without a handler hands nothing off: the work stays yours",
 			"At a step you handle, follow its Routes line.",
 			"leave done-category statuses to a human unless Routes leads there",
-			"a status in the closed category that fits (`cancelled` when there are no custom statuses); comment why first",
+			"comment why first, then a closed-category status from the map that fits.",
+			"A duplicate → the same comment, then always `cancelled` with `--duplicate-of <original>`",
 			"add no wakeup for that",
 			// A stuck step goes back to whoever can supply what is missing when
 			// it cannot park the issue: at a terminal status, whose author
@@ -142,6 +143,9 @@ func TestBriefWithStatusMapStatesTheMapRules(t *testing.T) {
 		for _, stale := range []string{
 			"Step done", "Needs changes", "Can't proceed  →", "Move this issue only with its commands", "statuses and commands are in",
 			"`wont_fix`", "`in_progress`", "`in_review`",
+			// The map lists no catalog, so whether custom statuses exist
+			// cannot be told from it (MUL-10467).
+			"when there are no custom statuses",
 		} {
 			if strings.Contains(out, stale) {
 				t.Errorf("%s: status-map brief carries %q", name, stale)
@@ -158,8 +162,8 @@ func TestBriefWithStatusMapStatesTheMapRules(t *testing.T) {
 }
 
 // The status map flag only applies with a workflow block, and an issue
-// without one picks closed statuses by the same rule.
-func TestStatusMapFlagNeedsAWorkflowAndSharesTheClosedRule(t *testing.T) {
+// without one picks closed statuses by the catalog form of the rule.
+func TestStatusMapFlagNeedsAWorkflowAndKeepsTheClosedRule(t *testing.T) {
 	t.Parallel()
 	plain := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", ProjectWorkflowStatusMap: true})
 	if plain != buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1"}) {

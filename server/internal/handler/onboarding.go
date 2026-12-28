@@ -99,7 +99,14 @@ func (h *Handler) CompleteOnboarding(w http.ResponseWriter, r *http.Request) {
 	}
 	firstCompletion := !before.OnboardedAt.Valid
 
-	user, err := h.Queries.MarkUserOnboarded(r.Context(), parseUUID(userID))
+	// Skipping with an existing workspace teaches an already onboarded user
+	// nothing about the layout, so their tour stays due.
+	learnedNewLayout := h.newLayoutEnabled(r.Context(), req.WorkspaceID, userID) &&
+		(firstCompletion || req.CompletionPath != analytics.OnboardingPathSkipExisting)
+	user, err := h.Queries.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
+		ID:               parseUUID(userID),
+		LearnedNewLayout: learnedNewLayout,
+	})
 	if err != nil {
 		slog.Warn("complete onboarding: mark user onboarded failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to complete onboarding")

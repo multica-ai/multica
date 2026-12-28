@@ -2,6 +2,11 @@ import { type RefObject, type CSSProperties, useEffect, useState } from "react";
 
 export type ScrollFadeAxis = "vertical" | "horizontal";
 
+export interface ScrollFadeOptions {
+  /** Keeps the start fade active while omitting the trailing fade, e.g. when a sticky footer covers the end edge. */
+  suppressEnd?: boolean;
+}
+
 /**
  * Returns a dynamic maskImage style based on scroll position.
  * - At start → fade end only
@@ -13,6 +18,7 @@ export function useScrollFade(
   ref: RefObject<HTMLElement | null>,
   fadeSize = 32,
   axis: ScrollFadeAxis = "vertical",
+  options?: ScrollFadeOptions,
 ): CSSProperties | undefined {
   const [fade, setFade] = useState<"none" | "start" | "end" | "both">("none");
 
@@ -84,14 +90,17 @@ export function useScrollFade(
 
   if (fade === "none") return undefined;
 
-  const start =
-    fade === "start" || fade === "both"
-      ? `transparent 0%, black ${fadeSize}px`
-      : "black 0%";
-  const end =
-    fade === "end" || fade === "both"
-      ? `black calc(100% - ${fadeSize}px), transparent 100%`
-      : "black 100%";
+  const suppressEnd = Boolean(options?.suppressEnd);
+  const fadeStart = fade === "start" || fade === "both";
+  const fadeEnd = !suppressEnd && (fade === "end" || fade === "both");
+  if (!fadeStart && !fadeEnd) return undefined;
+
+  const start = fadeStart
+    ? `transparent 0%, black ${fadeSize}px`
+    : "black 0%";
+  const end = fadeEnd
+    ? `black calc(100% - ${fadeSize}px), transparent 100%`
+    : "black 100%";
 
   const direction = axis === "horizontal" ? "right" : "bottom";
   const gradient = `linear-gradient(to ${direction}, ${start}, ${end})`;

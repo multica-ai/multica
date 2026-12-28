@@ -136,7 +136,7 @@ export function AvatarCropDialog({
           <DialogTitle>{t(($) => $.avatar_crop.title)}</DialogTitle>
         </DialogHeader>
 
-        <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-neutral-900">
+        <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-black/90">
           {objectUrl && !loadError ? (
             <>
               <Cropper
@@ -172,7 +172,7 @@ export function AvatarCropDialog({
                   onClick={() => setRotation((r) => (r + 90) % 360)}
                   disabled={pending}
                   aria-label={t(($) => $.avatar_crop.rotate)}
-                  className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-lg bg-background/90 text-foreground shadow-sm transition-colors hover:bg-background disabled:opacity-50"
+                  className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-lg bg-background/90 text-foreground shadow-surface transition-colors hover:bg-background disabled:opacity-50"
                 >
                   <RotateCw className="h-4 w-4" />
                 </button>
@@ -237,7 +237,7 @@ export function AvatarCropDialog({
               {t(($) => $.avatar_crop.cancel)}
             </Button>
             <Button onClick={handleConfirm} disabled={disabled} aria-busy={pending}>
-              {pending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {pending && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
               {busy
                 ? t(($) => $.avatar_crop.uploading)
                 : t(($) => $.avatar_crop.apply)}

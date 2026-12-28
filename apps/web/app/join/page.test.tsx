@@ -40,6 +40,7 @@ const {
     state: {
       user: null as null | { id: string; email: string },
       isLoading: false,
+      refreshMe: vi.fn(),
     },
   },
 }));
@@ -91,6 +92,7 @@ describe("JoinPage", () => {
     searchParamsState.params = new URLSearchParams({ code: "abc123" });
     authStateRef.state.user = null;
     authStateRef.state.isLoading = false;
+    authStateRef.state.refreshMe.mockResolvedValue(undefined);
     mockGetShareLinkInfo.mockResolvedValue(TEST_INFO);
     mockListWorkspaces.mockResolvedValue([]);
   });
@@ -186,6 +188,31 @@ describe("JoinPage", () => {
     );
   });
 
+  // A new user is onboarded by the join itself. Entering the workspace with the
+  // old local copy makes its layout send them back to onboarding (#11233).
+  it.each([
+    ["after joining", () => mockJoinByShareLink.mockResolvedValue({ workspace_id: "ws2", workspace_slug: "beta" })],
+    ["when already a member", () => mockJoinByShareLink.mockRejectedValue(new Error("you are already a member of this workspace"))],
+  ])("refreshes the user before entering the workspace %s", async (_case, answerJoin) => {
+    const user = userEvent.setup();
+    authStateRef.state.user = { id: "u1", email: "a@b.com" };
+    // Its own slug: an earlier test's delayed redirect to /acme can fire here.
+    mockGetShareLinkInfo.mockResolvedValue({ ...TEST_INFO, workspace_slug: "beta" });
+    answerJoin();
+    let finishRefresh = () => {};
+    authStateRef.state.refreshMe.mockReturnValue(
+      new Promise<void>((resolve) => { finishRefresh = resolve; }),
+    );
+    render(<JoinPage />, { wrapper: createWrapper() });
+
+    await user.click(await screen.findByRole("button", { name: "Join workspace" }));
+    await waitFor(() => expect(authStateRef.state.refreshMe).toHaveBeenCalledOnce());
+    expect(mockPush).not.toHaveBeenCalledWith("/beta/issues");
+
+    finishRefresh();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/beta/issues"), { timeout: 3000 });
+  });
+
   it("redirects to the first workspace when already a member", async () => {
     const user = userEvent.setup();
     authStateRef.state.user = { id: "u1", email: "a@b.com" };
@@ -245,6 +272,27 @@ describe("JoinPage", () => {
       await screen.findByRole("button", { name: "Join workspace" }),
     );
     await waitFor(() => expect(screen.getByText(message)).toBeInTheDocument());
+  });
+
+  it("explains a join the workspace's guest limit refused", async () => {
+    const user = userEvent.setup();
+    authStateRef.state.user = { id: "u1", email: "a@b.com" };
+    mockJoinByShareLink.mockRejectedValue(
+      new ApiError("server fallback", 403, "Forbidden", { code: "guest_limit_reached" }),
+    );
+
+    render(<JoinPage />, { wrapper: createWrapper() });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Join workspace" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("This workspace has reached its guest limit. Ask an admin to remove a guest or revoke a pending guest invitation."),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText("server fallback")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Acme is full" })).not.toBeInTheDocument();
   });
 
   it("replaces the join action with the full state when the member limit refuses", async () => {

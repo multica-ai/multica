@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func quietAntigravityLogger() *slog.Logger {
@@ -25,7 +27,7 @@ func TestBuildAntigravityArgsBasic(t *testing.T) {
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	want := []string{
@@ -52,7 +54,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{Cwd: "/work", Model: "Claude Opus 4.6 (Thinking)"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	want := []string{
@@ -69,7 +71,7 @@ func TestBuildAntigravityArgsModel(t *testing.T) {
 	}
 
 	// Empty model must omit the flag entirely so agy resolves its own default.
-	bare := buildAntigravityArgs("hi", "/tmp/agy.log", 0, ExecOptions{}, quietAntigravityLogger())
+	bare := buildAntigravityArgs("hi", "/tmp/agy.log", 0, ExecOptions{}, false, quietAntigravityLogger())
 	if slices.Contains(bare, "--model") {
 		t.Fatalf("--model must be omitted when opts.Model is empty; got %v", bare)
 	}
@@ -88,7 +90,7 @@ func TestBuildAntigravityArgsNoCapUsesLargePrintTimeout(t *testing.T) {
 		"/tmp/agy.log",
 		0,
 		ExecOptions{Cwd: "/work"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	want := []string{
@@ -201,7 +203,7 @@ func TestBuildAntigravityArgsResume(t *testing.T) {
 		"/tmp/agy.log",
 		20*time.Minute,
 		ExecOptions{ResumeSessionID: "b8b263a4-4b2f-4339-acc9-78b248e2b606"},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	joined := strings.Join(args, " ")
@@ -219,12 +221,12 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 		time.Minute,
 		ExecOptions{
 			ExtraArgs: []string{
-				"--settings", "/tmp/biz-gate.json", // Claude Code-only daemon/profile arg; agy rejects it
+				"--settings", "/tmp/biz-gate.json", // daemon settings may use another provider's schema
 			},
 			// Each blocked flag below must be stripped silently — the daemon
 			// owns these because they're required for non-interactive,
 			// resume-aware operation, or because the flag is unsupported by
-			// Antigravity.
+			// this CLI.
 			CustomArgs: []string{
 				"-p", "hijacked-prompt",
 				"-i",
@@ -241,7 +243,7 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 				"--add-dir", "/extra", // user-added workspace dir should survive
 			},
 		},
-		quietAntigravityLogger(),
+		false, quietAntigravityLogger(),
 	)
 
 	joined := strings.Join(args, " ")
@@ -275,7 +277,7 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 		t.Errorf("custom --log-file value leaked through filter: %v", args)
 	}
 	if strings.Contains(joined, "--settings") || strings.Contains(joined, "biz-gate.json") || strings.Contains(joined, "agent-settings.json") {
-		t.Errorf("Antigravity-incompatible --settings flag leaked through filter: %v", args)
+		t.Errorf("unverified --settings flag leaked through filter: %v", args)
 	}
 	if !strings.Contains(joined, "--add-dir /extra") {
 		t.Errorf("non-blocked --add-dir flag should pass through: %v", args)
@@ -567,10 +569,11 @@ func TestReadAntigravityTranscriptOutput(t *testing.T) {
 		`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":8,"content":"Done: created result.txt and verified it."}`,
 	})
 
-	// MODEL/DONE text is joined in order; null/tool/non-model/non-DONE records
-	// are all dropped.
+	// Only the final MODEL/DONE reply after the latest tool boundary is
+	// returned; earlier narration ("First I will read the file."), null, tool,
+	// non-model, and non-DONE records are all dropped.
 	got := readAntigravityTranscriptOutput(logPath, cid)
-	want := "First I will read the file.\n\nDone: created result.txt and verified it."
+	want := "Done: created result.txt and verified it."
 	if got != want {
 		t.Fatalf("readAntigravityTranscriptOutput mismatch\n got: %q\nwant: %q", got, want)
 	}
@@ -587,6 +590,33 @@ func TestReadAntigravityTranscriptOutput(t *testing.T) {
 	}
 	if got := readAntigravityTranscriptOutput("", cid); got != "" {
 		t.Errorf("empty log path should yield empty, got %q", got)
+	}
+}
+
+func TestReadAntigravityTranscriptOutputKeepsFinalAnswer(t *testing.T) {
+	t.Parallel()
+
+	const answer = `{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"content":"Final answer."}`
+	for _, tc := range []struct{ name, trailing string }{
+		{"checkpoint after answer", `{"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","step_index":2}`},
+		{"retry notice after answer", `{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":2,"content":"\n` + antigravityRetryNotice + `\n"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appDataDir := t.TempDir()
+			cid := "3b0f7c52-6d1e-4a8b-9c57-2f4e8d9a1b60"
+			logPath := filepath.Join(t.TempDir(), "agy.log")
+			if err := os.WriteFile(logPath, []byte("CLI app data directory: "+appDataDir+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			seedAntigravityTranscript(t, appDataDir, cid, []string{
+				`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":"hi"}`,
+				answer,
+				tc.trailing,
+			})
+			if got := readAntigravityTranscriptOutput(logPath, cid); got != "Final answer." {
+				t.Fatalf("readAntigravityTranscriptOutput = %q, want the final answer", got)
+			}
+		})
 	}
 }
 
@@ -889,7 +919,7 @@ func fakeAgyCancelledStreamJSONScript() string {
 printf '%s\n' '{"event":"init","conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","init":{"model":"gemini-3.8-flash-high"}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":100,"output_tokens":10,"cache_read_tokens":20,"total_tokens":110}}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":1,"state":"DONE","step_type":"tool","usage":{"input_tokens":120,"output_tokens":12,"cache_read_tokens":20,"total_tokens":132}}}'
-printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"working","usage":{"input_tokens":50,"output_tokens":5,"cache_read_tokens":10,"total_tokens":55}}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"27a6d8f2-8523-46fc-8fc9-87e630cbe295","step_index":2,"state":"ERROR","step_type":"agent_response","text_delta":"working","usage":{"input_tokens":50,"output_tokens":5,"cache_read_tokens":10,"total_tokens":55}}}'
 sleep 60
 `
 }
@@ -921,13 +951,23 @@ JSONL
 		t.Fatal(err)
 	}
 	var tools []Message
+	var streamed strings.Builder
 	for msg := range session.Messages {
-		if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+		switch msg.Type {
+		case MessageToolUse, MessageToolResult:
 			tools = append(tools, msg)
+		case MessageText:
+			streamed.WriteString(msg.Content)
 		}
 	}
 	result := <-session.Result
-	if result.Status != "completed" || result.Output != "Waiting for completion.\nCommand finished.\n" {
+	// Intermediate wait text stays in the live transcript, while Result.Output
+	// carries only the final post-wakeup reply so channel replies do not echo
+	// interim waiting narration.
+	if streamed.String() != "Waiting for completion.\nCommand finished.\n" {
+		t.Fatalf("streamed transcript = %q, want both wait and final text", streamed.String())
+	}
+	if result.Status != "completed" || result.Output != "Command finished.\n" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	if len(tools) != 2 || tools[0].Type != MessageToolUse || tools[1].Type != MessageToolResult ||
@@ -938,6 +978,185 @@ JSONL
 	if len(result.Usage) != 1 || result.Usage["unknown"] != want {
 		t.Fatalf("usage = %+v, want %+v", result.Usage, want)
 	}
+}
+
+func TestAntigravityBackendDropsPreToolNarrationFromResultOutput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pre-tool reasoning and narration excluded while final reply kept", func(t *testing.T) {
+		fakePath := filepath.Join(t.TempDir(), "agy")
+		writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat <<'JSONL'
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"WAIT — let me check the tool first.\n"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo ok"}}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"echo ok"},"output":"ok"}}}
+{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"Final answer"}}
+{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":" for Slack.\n"}}
+{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"checkpoint"}}
+{"event":"result","result":{"status":"SUCCESS","response":"WAIT — let me check the tool first.\nFinal answer for Slack.\n"}}
+JSONL
+`))
+		backend := &antigravityBackend{cfg: Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()}}
+		session, err := backend.Execute(context.Background(), "prompt", ExecOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var streamed strings.Builder
+		for msg := range session.Messages {
+			if msg.Type == MessageText {
+				streamed.WriteString(msg.Content)
+			}
+		}
+		result := <-session.Result
+		if result.Status != "completed" {
+			t.Fatalf("status = %q, want completed (err=%q)", result.Status, result.Error)
+		}
+		if result.Output != "Final answer for Slack.\n" {
+			t.Fatalf("result.Output = %q, want only post-tool answer", result.Output)
+		}
+		if streamed.String() != "WAIT — let me check the tool first.\nFinal answer for Slack.\n" {
+			t.Fatalf("streamed transcript = %q, want full text preserved", streamed.String())
+		}
+	})
+
+	t.Run("tool-terminated turn drops pre-tool narration instead of promoting it", func(t *testing.T) {
+		fakePath := filepath.Join(t.TempDir(), "agy")
+		writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat <<'JSONL'
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Let me post that comment now.\n"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","output":"ok"}}}
+{"event":"result","result":{"status":"SUCCESS","response":"Let me post that comment now.\n"}}
+JSONL
+`))
+		backend := &antigravityBackend{cfg: Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()}}
+		session, err := backend.Execute(context.Background(), "prompt", ExecOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range session.Messages {
+		}
+		result := <-session.Result
+		if result.Status != "completed" {
+			t.Fatalf("status = %q, want completed", result.Status)
+		}
+		if result.Output != "" {
+			t.Fatalf("result.Output = %q, want empty output when turn ends on tool call", result.Output)
+		}
+	})
+
+	t.Run("recovers post-tool transcript answer after pre-tool narration when final delta missing", func(t *testing.T) {
+		appDataDir := t.TempDir()
+		cid := "55a57718-801c-41e7-9691-3225be2b1cb9"
+		seedAntigravityTranscript(t, appDataDir, cid, []string{
+			`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":"check status"}`,
+			`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"content":"Let me check first.","tool_calls":[{"name":"run_command"}]}`,
+			`{"type":"GENERIC","source":"MODEL","status":"DONE","step_index":2}`,
+			`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":3,"content":"Recovered post-tool answer."}`,
+		})
+		fakePath := filepath.Join(t.TempDir(), "agy")
+		script := fmt.Sprintf(`#!/bin/sh
+log=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --log-file) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -z "$log" ] || printf '%%s\n' 'I0630 14:19:40.582492 1 common.go:156] CLI app data directory: %s' >> "$log"
+cat <<'JSONL'
+{"event":"init","conversation_id":"%s","init":{}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Let me check first.\n"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","output":"ok"}}}
+{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"Let me check first.\n"}}
+JSONL
+`, appDataDir, cid, cid)
+		writeTestExecutable(t, fakePath, []byte(script))
+		backend := &antigravityBackend{cfg: Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()}}
+		session, err := backend.Execute(context.Background(), "prompt", ExecOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range session.Messages {
+		}
+		result := <-session.Result
+		if result.Status != "completed" || result.Output != "Recovered post-tool answer." {
+			t.Fatalf("result = %+v, want recovered post-tool answer", result)
+		}
+	})
+
+	t.Run("same-index boundary collision treats text as dropped", func(t *testing.T) {
+		turn := antigravityTurn{
+			steps: map[int]antigravityStepSummary{
+				2: {kind: "tool", state: "DONE"},
+			},
+		}
+		turn.observeAgentText(2, "Narration on colliding index")
+		got, dropped := turn.finalDeliverable()
+		if got != "" || !dropped {
+			t.Fatalf("finalDeliverable() = (%q, %v), want (\"\", true)", got, dropped)
+		}
+	})
+
+	t.Run("agy 1.5+ empty-output retry notice excluded from final output", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			script string
+		}{
+			{
+				name: "separate step indices",
+				script: `#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"retry-step-1","init":{}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n⚠ Model produced invalid output.\n"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"Final answer."}}
+{"event":"result","result":{"conversation_id":"retry-step-1","status":"SUCCESS","response":"\n⚠ Model produced invalid output.\nFinal answer."}}
+JSONL
+`,
+			},
+			{
+				name: "same step index",
+				script: `#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"retry-step-2","init":{}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"\n⚠ Model produced invalid output.\n"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Final answer."}}
+{"event":"result","result":{"conversation_id":"retry-step-2","status":"SUCCESS","response":"\n⚠ Model produced invalid output.\nFinal answer."}}
+JSONL
+`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fakePath := filepath.Join(t.TempDir(), "agy")
+				writeTestExecutable(t, fakePath, []byte(tc.script))
+				backend := &antigravityBackend{cfg: Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()}}
+				session, err := backend.Execute(context.Background(), "prompt", ExecOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var streamed strings.Builder
+				for msg := range session.Messages {
+					if msg.Type == MessageText {
+						streamed.WriteString(msg.Content)
+					}
+				}
+				result := <-session.Result
+				if result.Status != "completed" {
+					t.Fatalf("status = %q, want completed; result = %+v", result.Status, result)
+				}
+				if result.Output != "Final answer." {
+					t.Fatalf("output = %q, want %q", result.Output, "Final answer.")
+				}
+				if !strings.Contains(streamed.String(), antigravityRetryNotice) {
+					t.Fatalf("live transcript should still preserve retry notice; got %q", streamed.String())
+				}
+			})
+		}
+	})
 }
 
 func TestAntigravityBackendStreamJSONCapturesUsage(t *testing.T) {
@@ -1410,7 +1629,7 @@ func TestAntigravityBackendReportsStructuredFailureUsage(t *testing.T) {
 	}
 }
 
-func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
+func TestAntigravityBackendSumsTerminalStepsWhenCancelled(t *testing.T) {
 	t.Parallel()
 
 	fakePath := filepath.Join(t.TempDir(), "agy")
@@ -1434,8 +1653,8 @@ func TestAntigravityBackendSumsCompletedStepsWhenCancelled(t *testing.T) {
 	if result.Status != "aborted" {
 		t.Fatalf("status = %q, want aborted (error=%q)", result.Status, result.Error)
 	}
-	// step 1's second DONE event replaces its first snapshot; step 2 is then
-	// added once. Provider buckets retain their documented meanings.
+	// step 1's second DONE event replaces its first snapshot; failed step 2 is
+	// then added once. Provider buckets retain their documented meanings.
 	want := TokenUsage{InputTokens: 170, OutputTokens: 17, CacheReadTokens: 30}
 	if got := result.Usage["gemini-3.8-flash-high"]; got != want {
 		t.Fatalf("usage = %+v, want %+v", got, want)
@@ -1483,15 +1702,16 @@ func TestAntigravityCurrentTurnRecovery(t *testing.T) {
 	}
 	boundary := step(10, "user_input", "DONE", "")
 	answer := step(14, "agent_response", "ACTIVE", "Final answer.") + step(14, "agent_response", "DONE", "\n")
+	const retryNotice = "\n" + antigravityRetryNotice + "\n"
 	const retryError = "Malformed function call: Function call is empty - no input to parse. Retries remaining: 3"
 	const resumeEOF = "API error (attempt 3): request failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse\": EOF"
 	for _, tc := range []struct {
-		name, steps, status, response, cause string
-		exit                                 int
-		resumed, completed                   bool
+		name, steps, status, response, wantOutput, cause string
+		exit                                             int
+		resumed, completed                               bool
 	}{
-		{name: "retry with narration and executor log", steps: boundary + step(11, "agent_response", "DONE", "Working.\n") + step(12, "tool", "DONE", "") + step(13, "error_message", "DONE", "") + answer, completed: true},
-		{name: "partial attempt before retry", steps: boundary + step(11, "agent_response", "ACTIVE", "Partial attempt") + step(13, "error_message", "DONE", "") + answer, completed: true},
+		{name: "retry with narration and executor log", steps: boundary + step(11, "agent_response", "DONE", "Working.\n") + step(12, "tool", "DONE", "") + step(13, "error_message", "DONE", "") + answer, wantOutput: "Final answer.\n", completed: true},
+		{name: "partial attempt before retry", steps: boundary + step(11, "agent_response", "ACTIVE", "Partial attempt") + step(13, "error_message", "DONE", "") + answer, wantOutput: "Final answer.\n", completed: true},
 		{name: "canonical response need not equal deltas", steps: boundary + answer, response: "Canonical answer from agy.", completed: true},
 		{name: "historical quota", steps: step(1, "error_message", "DONE", "") + boundary + answer, cause: "RESOURCE_EXHAUSTED (429)", resumed: true, completed: true},
 		{name: "historical unavailable", steps: boundary + answer, cause: "UNAVAILABLE (503)", resumed: true, completed: true},
@@ -1515,10 +1735,16 @@ func TestAntigravityCurrentTurnRecovery(t *testing.T) {
 		{name: "unfinished metadata", steps: boundary + answer + step(15, "checkpoint", "ACTIVE", "")},
 		{name: "quota without recovery", steps: boundary + step(13, "error_message", "DONE", ""), cause: "RESOURCE_EXHAUSTED (429)"},
 		{name: "permission without recovery", steps: boundary + step(13, "error_message", "DONE", ""), cause: "PERMISSION_DENIED (403)"},
+		{name: "retry notice only", steps: boundary + step(11, "agent_response", "DONE", retryNotice), response: retryNotice},
+		{name: "retry notice only in chunks", steps: boundary + step(11, "agent_response", "ACTIVE", "\n⚠ Model produced ") + step(11, "agent_response", "DONE", "invalid output.\n"), response: retryNotice},
+		{name: "retry notice only after tool", steps: boundary + step(11, "agent_response", "DONE", "Working.\n") + step(12, "tool", "DONE", "") + step(13, "agent_response", "DONE", retryNotice), response: "Working.\n" + retryNotice},
+		{name: "retry notice after answer", steps: boundary + answer + step(15, "agent_response", "DONE", retryNotice)},
+		{name: "wakeup without reply", steps: boundary + step(11, "agent_response", "DONE", "Waiting.\n") + step(12, "system_message", "DONE", ""), response: "Waiting.\n"},
 		{name: "cancelled result", steps: boundary + answer, status: "CANCELLED"},
 		{name: "legacy fresh transport", steps: answer, cause: antigravityNetworkIssueError, exit: 1, completed: true},
 		{name: "legacy resumed EOF exit 0", steps: step(1, "agent_response", "DONE", "RESUME-BC-OK"), response: "RESUME-BC-OK\n", cause: resumeEOF, exit: 0, resumed: true, completed: true},
 		{name: "legacy resumed EOF exit 1", steps: step(1, "agent_response", "DONE", "RESUME-BC-OK"), response: "RESUME-BC-OK\n", cause: resumeEOF, exit: 1, resumed: true, completed: true},
+		{name: "legacy retry notice only", steps: step(1, "agent_response", "DONE", retryNotice), response: retryNotice, cause: antigravityNetworkIssueError},
 		{name: "legacy trailing error", steps: answer + step(15, "error_message", "DONE", ""), cause: antigravityNetworkIssueError},
 		{name: "legacy trailing tool", steps: answer + step(15, "tool", "ACTIVE", ""), cause: antigravityNetworkIssueError},
 		{name: "legacy unfinished metadata", steps: answer + step(15, "checkpoint", "ACTIVE", ""), cause: antigravityNetworkIssueError},
@@ -1570,11 +1796,313 @@ cat <<'JSONL'
 			} else if tc.status == "CANCELLED" {
 				want = "cancelled"
 			}
-			if result.Status != want || result.Output != tc.response || (result.Error == "") != tc.completed {
-				t.Fatalf("result = %+v, want %s preserving canonical response", result, want)
+			wantOutput := tc.response
+			if tc.wantOutput != "" {
+				wantOutput = tc.wantOutput
+			}
+			if result.Status != want || result.Output != wantOutput || (result.Error == "") != tc.completed {
+				t.Fatalf("result = %+v, want %s with output %q", result, want, wantOutput)
 			}
 			if tc.completed && (!strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), fmt.Sprintf("err=%q", tc.cause))) {
 				t.Fatalf("missing warning with original error: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestAntigravityConversationMissing(t *testing.T) {
+	t.Parallel()
+	const id = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	stored := `conversation "` + id + `" not found; agy stderr: error: conversation "` + id + `" not found`
+	if !antigravityConversationMissing(stored, id) {
+		t.Fatal("stored task error should match the resumed id")
+	}
+	if antigravityConversationMissing(stored, "") || antigravityConversationMissing("", id) {
+		t.Fatal("a cold start or an empty error is not a resume refusal")
+	}
+	if antigravityConversationMissing(stored, "07a6d8f2-8523-46fc-8fc9-87e630cbe295") {
+		t.Fatal("a different conversation id must not match")
+	}
+	if antigravityConversationMissing("provider failed", id) {
+		t.Fatal("an unrelated failure must not match")
+	}
+}
+
+// The missing conversation id is echoed on the result event. Reporting it
+// would suppress the daemon's fresh-session retry, which is what left
+// an Antigravity agent failing within seconds on every new task.
+func TestAntigravityMissingConversationSignalsResumeRejected(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+echo 'error: conversation "`+gone+`" not found' >&2
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "failed" || !result.ResumeRejected || result.SessionID != "" {
+		t.Fatalf("result = %+v, want failed ResumeRejected with the missing id dropped", result)
+	}
+	if !strings.Contains(result.Error, `conversation "`+gone+`" not found`) {
+		t.Fatalf("error = %q", result.Error)
+	}
+}
+
+func TestAntigravityFreshRunDoesNotSignalResumeRejected(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.ResumeRejected {
+		t.Fatal("a run that did not ask to resume must not set ResumeRejected")
+	}
+	if result.SessionID != gone {
+		t.Fatalf("SessionID = %q, want the id agy reported", result.SessionID)
+	}
+}
+
+// agy may echo the id in a different case than the daemon stored it. The
+// match is case-insensitive, so dropping the echoed id must be too; otherwise
+// the refused id survives on the result and is written back as the session.
+func TestAntigravityMissingConversationDropsIDRegardlessOfCase(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+printf '%s\n' '{"event":"result","result":{"conversation_id":"`+gone+`","status":"ERROR","error":"conversation \"`+gone+`\" not found"}}'
+exit 1
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: strings.ToUpper(gone)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if !result.ResumeRejected || result.SessionID != "" {
+		t.Fatalf("result = %+v, want ResumeRejected with the echoed id dropped", result)
+	}
+}
+
+// A run that times out still carries agy's stderr in its error. Matching the
+// phrase there must not mark the resume as refused: that would discard a
+// session the next task could still continue.
+func TestAntigravityMissingConversationIgnoredWhenNotFailed(t *testing.T) {
+	t.Parallel()
+	const gone = "0f1e2d3c-4b5a-4968-8778-a6b5c4d3e2f1"
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+echo 'error: conversation "`+gone+`" not found' >&2
+exec sleep 30
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", ExecOptions{ResumeSessionID: gone, Timeout: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range session.Messages {
+	}
+	result := <-session.Result
+	if result.Status != "timeout" {
+		t.Fatalf("status = %q, want timeout; result = %+v", result.Status, result)
+	}
+	if !strings.Contains(result.Error, "not found") {
+		t.Fatalf("error = %q, want agy's stderr attached so the guard is exercised", result.Error)
+	}
+	if result.ResumeRejected {
+		t.Fatalf("a timed-out run must not set ResumeRejected: %+v", result)
+	}
+}
+
+// fakeAgyMidTurnProviderErrorScript reproduces #12700: agy streams steps,
+// then its next model call gets a provider error and agy exits, writing the
+// structured AGY_ERROR line to stderr. steps are "<index>:<type>" pairs, all
+// reported DONE. With conversation false, no event or log names the
+// conversation.
+func fakeAgyMidTurnProviderErrorScript(conversation bool, providerError string, steps ...string) string {
+	cid := ""
+	if conversation {
+		cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
+	}
+	var lines strings.Builder
+	if conversation {
+		fmt.Fprintf(&lines, "printf '%%s\\n' '{\"event\":\"init\",\"conversation_id\":\"%s\",\"init\":{}}'\n", cid)
+	}
+	for _, step := range steps {
+		index, kind, _ := strings.Cut(step, ":")
+		tool := ""
+		if kind == "tool" {
+			tool = `,"tool_name":"run_command"`
+		}
+		fmt.Fprintf(&lines, "printf '%%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"%s\",\"step_index\":%s,\"state\":\"DONE\",\"step_type\":\"%s\"%s}}'\n", cid, index, kind, tool)
+	}
+	escaped := strings.ReplaceAll(providerError, `"`, `\"`)
+	return fmt.Sprintf(`#!/bin/sh
+%s
+printf '%%s\n' 'error: %s' >&2
+printf '%%s\n' 'AGY_ERROR: {"short_error":"%s","status":"NOT_FOUND","error_code":404,"code_kind":"http","retryable":false}' >&2
+printf '%%s\n' '{"event":"result","result":{"conversation_id":"%s","status":"ERROR","error":"%s"}}'
+exit 1
+`, lines.String(), providerError, escaped, cid, escaped)
+}
+
+func runFakeAgy(t *testing.T, script string, opts ExecOptions) Result {
+	t.Helper()
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(script))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatalf("new antigravity backend: %v", err)
+	}
+	session, err := backend.Execute(context.Background(), "prompt-ignored", opts)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	for range session.Messages {
+	}
+	result, ok := <-session.Result
+	if !ok {
+		t.Fatal("result channel closed without a value")
+	}
+	return result
+}
+
+// A provider failure agy will not retry itself, hit partway through a turn,
+// must reach the platform as provider_network so the task is retried on the
+// same conversation instead of stopping (#12700). Everything else keeps its
+// ordinary classification.
+func TestAntigravityBackendMidTurnProviderErrorIsRetryable(t *testing.T) {
+	t.Parallel()
+
+	const notFound = "NOT_FOUND (code 404): Requested entity was not found."
+	const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+	for _, tc := range []struct {
+		name         string
+		conversation bool
+		err          string
+		steps        []string
+		want         taskfailure.Reason
+	}{
+		{name: "404 after a tool this turn", conversation: true, err: notFound, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "404 before any tool", conversation: true, err: notFound, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentUnknown},
+		// A resumed conversation can replay a finished tool from an earlier
+		// turn before this turn's user_input; it proves nothing about this turn.
+		{name: "404 after only a replayed tool", conversation: true, err: notFound, steps: []string{"1:tool", "10:user_input"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "404 after a tool with no turn start", conversation: true, err: notFound, steps: []string{"2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		// Without a conversation the retry would start over and could repeat
+		// the tool's writes.
+		{name: "404 after a tool with no conversation", conversation: false, err: notFound, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "404 naming a missing model", conversation: true, err: "NOT_FOUND (code 404): Model gemini-x not found.", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentModelNotFoundOrUnavailable},
+		{name: "upstream request EOF after a tool", conversation: true, err: eof, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "upstream request EOF before any tool", conversation: true, err: eof, steps: []string{"1:user_input"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "upstream request EOF before any tool or conversation", conversation: false, err: eof, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "network issue sentence", conversation: true, err: antigravityNetworkIssueError, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentProviderNetwork},
+		{name: "local tool EOF", conversation: true, err: "MCP tool failed: read stdin: EOF", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "upstream request with a non-transport cause", conversation: true, err: `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+		{name: "other provider error after a tool", conversation: true, err: "INVALID_ARGUMENT (code 400): bad request", steps: []string{"1:user_input", "2:tool"}, want: taskfailure.ReasonAgentUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := runFakeAgy(t, fakeAgyMidTurnProviderErrorScript(tc.conversation, tc.err, tc.steps...), ExecOptions{})
+			if result.Status != "failed" {
+				t.Fatalf("status = %q, want failed (error %q)", result.Status, result.Error)
+			}
+			if got := taskfailure.Classify(result.Error); got != tc.want {
+				t.Fatalf("Classify(%q) = %q, want %q", result.Error, got, tc.want)
+			}
+			if tc.conversation && (result.SessionID != "87a6d8f2-8523-46fc-8fc9-87e630cbe295" || result.ResumeRejected) {
+				t.Fatalf("session = %q resumeRejected = %v, want the conversation kept for the retry", result.SessionID, result.ResumeRejected)
+			}
+		})
+	}
+}
+
+func TestAntigravityStreamResultPrintTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		status   string
+		errText  string
+		wantText string
+	}{
+		{
+			name:     "ERROR status with finished_reason print_timeout",
+			status:   "ERROR",
+			errText:  "print timeout after 5s with the turn still in progress; the response is partial",
+			wantText: "print timeout after 5s",
+		},
+		{
+			name:     "SUCCESS status with finished_reason print_timeout",
+			status:   "SUCCESS",
+			errText:  "",
+			wantText: "agy --print-timeout elapsed after 5s",
+		},
+		{
+			name:     "blank error with finished_reason print_timeout",
+			status:   "ERROR",
+			errText:  " \n",
+			wantText: "agy --print-timeout elapsed after 5s",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := filepath.Join(t.TempDir(), "agy")
+			writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat <<'JSONL'
+{"event":"init","conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","init":{"cwd":"/work"}}
+{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Partial answer."}}
+{"event":"result","result":{"conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","status":%q,"response":"Partial answer.","error":%q,"finished_reason":"print_timeout"}}
+JSONL
+`, tc.status, tc.errText)))
+			backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(context.Background(), "hi", ExecOptions{Timeout: 5 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != "timeout" {
+				t.Fatalf("status = %q, want timeout; result = %+v", result.Status, result)
+			}
+			if !strings.Contains(result.Error, tc.wantText) {
+				t.Fatalf("error = %q, want substring %q", result.Error, tc.wantText)
 			}
 		})
 	}

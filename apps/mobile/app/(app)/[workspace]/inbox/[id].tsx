@@ -148,7 +148,6 @@ export default function InboxNoticeDetail() {
         <ScrollView
           className="flex-1"
           contentContainerClassName="gap-5 px-4 py-5"
-          showsVerticalScrollIndicator={false}
         >
           {body ? (
             <Text className="text-base leading-6 text-foreground">

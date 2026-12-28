@@ -1,5 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { maxSiblingStage, stageOptions } from "./stage-picker";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { renderWithI18n } from "../../../test/i18n";
+import { maxSiblingStage, stageOptions, StagePicker } from "./stage-picker";
+
+afterEach(cleanup);
 
 describe("maxSiblingStage", () => {
   it("returns 0 when nothing is staged", () => {
@@ -14,19 +18,72 @@ describe("maxSiblingStage", () => {
   });
 });
 
+const defaults = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
 describe("stageOptions", () => {
-  it("floors at Stage 1–3 when nothing higher exists", () => {
-    expect(stageOptions(null, 0)).toEqual([1, 2, 3]);
-    expect(stageOptions(1, 0)).toEqual([1, 2, 3]);
+  it("offers ten stages by default and keeps ordinary stages contiguous", () => {
+    expect(stageOptions(null)).toEqual(defaults);
+    expect(stageOptions(1, 5)).toEqual(defaults);
+    expect(stageOptions(10)).toEqual([...defaults, 11]);
+    expect(stageOptions(null, 25)).toEqual(Array.from({ length: 26 }, (_, i) => i + 1));
+    expect(stageOptions(null, 100)).toHaveLength(101);
+    expect(stageOptions(null, 101)).toEqual([...defaults, 101, 102]);
   });
 
-  // The regression Elon flagged: a parent already has a Stage 5 child, so the
-  // picker must keep Stage 5 selectable and offer a new Stage 6 — not floor at 3.
-  it("extends one beyond the highest sibling stage", () => {
-    expect(stageOptions(null, 5)).toEqual([1, 2, 3, 4, 5, 6]);
+  it("keeps sparse current, highest and next stages without expanding the gaps", () => {
+    expect(stageOptions(null, 3_000_001)).toEqual([...defaults, 3_000_001, 3_000_002]);
+    expect(stageOptions(21, 3_000_001)).toEqual([...defaults, 21, 3_000_001, 3_000_002]);
+    expect(stageOptions(3_000_001)).toEqual([...defaults, 3_000_001, 3_000_002]);
   });
 
-  it("extends one beyond the current stage even without siblings", () => {
-    expect(stageOptions(5, 0)).toEqual([1, 2, 3, 4, 5, 6]);
+  it("never suggests a stage above the int32 limit", () => {
+    const max = 2_147_483_647;
+    expect(stageOptions(null, max - 1)).toEqual([...defaults, max - 1, max]);
+    expect(stageOptions(max, max)).toEqual([...defaults, max]);
+  });
+});
+
+describe("StagePicker", () => {
+  function setup(maxStage = 0) {
+    const onUpdate = vi.fn();
+    renderWithI18n(<StagePicker stage={null} maxStage={maxStage} onUpdate={onUpdate} defaultOpen />);
+    const dialog = within(screen.getByRole("dialog"));
+    const input = dialog.getByRole("textbox");
+    const search = (value: string) => fireEvent.change(input, { target: { value } });
+    const enter = () => fireEvent.keyDown(input, { key: "Enter" });
+    return { dialog, search, enter, onUpdate };
+  }
+
+  it("selects an unlisted stage on Enter and resets the search on reopen", async () => {
+    const { search, enter, onUpdate } = setup(3_000_001);
+    search("21");
+    enter();
+    expect(onUpdate).toHaveBeenCalledWith({ stage: 21 });
+    fireEvent.click(await screen.findByRole("button", { name: "No stage" }));
+    expect(await screen.findByRole("textbox")).toHaveValue("");
+    expect(screen.getByText("Stage 3000002")).toBeInTheDocument();
+  });
+
+  it("shows an exact match once and prioritizes it over prefix matches", () => {
+    const { dialog, search, enter, onUpdate } = setup(25);
+    search("2");
+    expect(dialog.getByText("Stage 2")).toBeInTheDocument();
+    expect(dialog.getByText("Stage 21")).toBeInTheDocument();
+    expect(dialog.queryByText("Stage 12")).toBeNull();
+    enter();
+    expect(onUpdate).toHaveBeenCalledWith({ stage: 2 });
+  });
+
+  it("rejects invalid input without clearing the stage and allows clicking the upper bound", () => {
+    const { dialog, search, enter, onUpdate } = setup();
+    for (const value of ["0", "-2", "1.5", "1e3", "4x", "2147483648"]) {
+      search(value);
+      expect(dialog.getByRole("status")).toHaveTextContent("2147483647");
+      enter();
+      expect(onUpdate).not.toHaveBeenCalled();
+    }
+    search("2147483647");
+    fireEvent.click(dialog.getByText("Stage 2147483647"));
+    expect(onUpdate).toHaveBeenCalledWith({ stage: 2_147_483_647 });
   });
 });

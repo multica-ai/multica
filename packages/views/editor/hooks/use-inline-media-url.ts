@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
-import { ApiError } from "@multica/core/api/client";
+import { ApiError } from "@multica/core/api/errors";
 import type { Attachment } from "@multica/core/types";
 import {
   attachmentDownloadPath,
@@ -341,7 +341,9 @@ function isPermanentAttachmentError(error: unknown): boolean {
 }
 
 function retryAttachmentPreview(failures: number, error: unknown): boolean {
-  return failures < 2 && !isPermanentAttachmentError(error);
+  // A 429 still recovers on focus or reconnect, never by retrying at once.
+  const rateLimited = error instanceof ApiError && error.status === 429;
+  return failures < 2 && !rateLimited && !isPermanentAttachmentError(error);
 }
 
 function recoverFailedPreview(query: { state: { status: string; error: unknown } }): "always" | false {

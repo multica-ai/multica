@@ -19,9 +19,24 @@ var ErrChatSubmissionConflict = errors.New("submission_id was already accepted w
 
 var ErrChatSessionNotFound = errors.New("chat session not found")
 
+// ErrQuotedMessageUnavailable rejects a quote whose original is not a
+// readable message of the same chat. Nothing is persisted.
+var ErrQuotedMessageUnavailable = errors.New("quoted message is not available in this chat")
+
+// ChatSendMode distinguishes ordinary steering (including its forced queue
+// fallback) from a deliberate one-message override. Omitted fields preserve
+// existing callers and submission fingerprints.
+type ChatSendMode struct {
+	Steer         bool `json:"steer,omitempty"`
+	PreserveOrder bool `json:"preserve_order,omitempty"`
+	// QuotedMessageID is the earlier message of this chat being replied to.
+	QuotedMessageID string `json:"quoted_message_id,omitempty"`
+}
+
 // ChatSubmissionResponse is the original acceptance snapshot. Cancellation,
 // queue edits and attachment deletion do not change what was accepted.
 type ChatSubmissionResponse struct {
+	QueueAfterTaskID string `json:"queue_after_task_id,omitempty"`
 	MessageID        string `json:"message_id"`
 	TaskID           string `json:"task_id"`
 	SupportsQueue    bool   `json:"supports_queue"`
@@ -52,7 +67,7 @@ type chatSubmission struct {
 	fingerprint []byte
 }
 
-func newChatSubmission(session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer ...bool) chatSubmission {
+func newChatSubmission(session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, mode ChatSendMode) chatSubmission {
 	ids := make([]string, 0, len(attachmentIDs))
 	for _, id := range attachmentIDs {
 		ids = append(ids, util.UUIDToString(id))
@@ -63,8 +78,8 @@ func newChatSubmission(session db.ChatSession, userID pgtype.UUID, content strin
 	payload, _ := json.Marshal(struct {
 		Content       string   `json:"content"`
 		AttachmentIDs []string `json:"attachment_ids"`
-		Steer         bool     `json:"steer,omitempty"`
-	}{content, ids, len(steer) > 0 && steer[0]})
+		ChatSendMode
+	}{content, ids, mode})
 	hash := sha256.Sum256(payload)
 	return chatSubmission{
 		key: db.GetChatSubmissionReceiptParams{
@@ -95,31 +110,32 @@ func (submission chatSubmission) lookup(ctx context.Context, q *db.Queries) (*Ch
 
 // LookupDirectChatSubmission must be called only after current authorization.
 // It intentionally avoids runtime readiness, overlays and provider lookups.
-func (s *TaskService) LookupDirectChatSubmission(ctx context.Context, session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer ...bool) (*ChatSubmissionResponse, error) {
-	return newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer...).lookup(ctx, s.Queries)
+func (s *TaskService) LookupDirectChatSubmission(ctx context.Context, session db.ChatSession, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, mode ChatSendMode) (*ChatSubmissionResponse, error) {
+	return newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, mode).lookup(ctx, s.Queries)
 }
 
 // SendDirectChatMessageWithSubmission requires a real transaction even for
 // callers which construct TaskService without its usual database wiring.
-func (s *TaskService) SendDirectChatMessageWithSubmission(ctx context.Context, session db.ChatSession, agent db.Agent, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, steer ...bool) (*DirectChatSendResult, error) {
+func (s *TaskService) SendDirectChatMessageWithSubmission(ctx context.Context, session db.ChatSession, agent db.Agent, userID pgtype.UUID, content string, attachmentIDs []pgtype.UUID, actorType string, actorID, submissionID pgtype.UUID, mode ChatSendMode) (*DirectChatSendResult, error) {
 	if !submissionID.Valid {
 		return nil, errors.New("submission_id is required for keyed chat send")
 	}
 	if s.TxStarter == nil {
 		return nil, errors.New("chat submission requires a transaction starter")
 	}
-	submission := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, steer...)
+	submission := newChatSubmission(session, userID, content, attachmentIDs, actorType, actorID, submissionID, mode)
 	if response, err := submission.lookup(ctx, s.Queries); err != nil {
 		return nil, err
 	} else if response != nil {
 		return &DirectChatSendResult{Replayed: true, Acceptance: response}, nil
 	}
-	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, &submission, len(steer) > 0 && steer[0])
+	return s.sendDirectChatMessage(ctx, session, agent, userID, content, attachmentIDs, actorType, actorID, &submission, mode)
 }
 
 func (submission chatSubmission) store(ctx context.Context, q *db.Queries, sent *DirectChatSendResult, attachmentsRequested bool) error {
 	response := ChatSubmissionResponse{
-		MessageID: util.UUIDToString(sent.Message.ID), TaskID: util.UUIDToString(sent.Task.ID),
+		QueueAfterTaskID: sent.QueueAfterTaskID,
+		MessageID:        util.UUIDToString(sent.Message.ID), TaskID: util.UUIDToString(sent.Task.ID),
 		SupportsQueue: true, Queued: sent.Queued, Steered: sent.Steered, MessageTaskID: util.UUIDToString(sent.Message.TaskID), MessageCreatedAt: util.TimestampToString(sent.Message.CreatedAt), CreatedAt: util.TimestampToString(sent.Task.CreatedAt),
 	}
 	if attachmentsRequested {

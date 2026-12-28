@@ -8,7 +8,7 @@ import { Step, Steps } from "fumadocs-ui/components/steps";
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Callout type="warn">
-**セルフホスト版 Multica 専用です。** この連携は Multica を自分でデプロイしている場合のみ利用でき、Multica Cloud では提供されません。セルフホストするのは、通常は Multica から社内ネットワークの Git インスタンスにアクセスするためです。サーバー側で `MULTICA_VCS_INTEGRATION_ENABLED=true` を有効にし、`MULTICA_VCS_SECRET_KEY` を設定する必要があります。設定するまで、**設定 → コード** にこの行は表示されません。
+**セルフホスト版 Multica 専用です。** **設定 → コード**にセルフホスト Git が表示されない場合は `MULTICA_VCS_INTEGRATION_ENABLED` を確認してください。ワークスペースのオーナーや管理者でも **Connect** を押せない場合は `MULTICA_VCS_SECRET_KEY` を確認してください。
 </Callout>
 
 Multica はワークスペースごとにセルフホストの Git ホスティング、Forgejo、Gitea、GitLab のいずれかへ接続します。接続後、ブランチ名かタイトルにタスク番号（例: `MUL-123`）を含む Pull Request（GitLab では Merge Request）、または本文で終了キーワードの直後にタスク番号を置いた PR は、対応する[タスク](/issues)へ自動的に紐づけられ、タスクサイドバーの **Pull requests** に表示されます。タスクに紐づく PR がすべてマージされると、タスクはワークスペースが選んだステータス（既定は「完了」）へ移動します。head commit の CI はカード上のチェックバーとして表示されます。
@@ -29,7 +29,7 @@ MULTICA_VCS_INTEGRATION_ENABLED=true
 
 公式のセルフホスト用 `docker compose` ファイル（`docker-compose.selfhost.yml`）では設定済みです。
 
-次に、保存する認証情報をサーバーが暗号化するための、base64 でエンコードした 32 バイトの鍵を設定します。設定しない場合、接続フォームは利用できません。
+`make selfhost` と `make selfhost-build` は `.env` の作成時に `MULTICA_VCS_SECRET_KEY` を生成します。既存の鍵はそのまま使ってください。未設定の場合は 32 バイトの鍵を Base64 でエンコードしてサーバーに設定します。
 
 ```sh
 openssl rand -base64 32
@@ -53,10 +53,10 @@ Git ホスティング側で、リポジトリの読み取り権限を持つア�
 - **GitLab**: `read_api` 権限を持つ個人（またはグループ/プロジェクト）アクセストークン。
 </Step>
 <Step>
-Multica で **設定 → コード**を開き、**セルフホスト Git** の行で **接続** をクリックします。
+ワークスペースのオーナーまたは管理者として**設定 → コード**を開き、**セルフホスト Git** の行で **Connect** または**さらに接続**をクリックします。
 </Step>
 <Step>
-**プロバイダー**を選択し、インスタンス URL（例: `https://forgejo.example.com`）とアクセストークンを入力して **接続**をクリックします。Multica は保存前に、そのトークンでインスタンスへアクセスして検証します。
+**Provider** を選び、**Instance URL** に Multica サーバーからアクセスできる HTTP または HTTPS の URL（例 `https://forgejo.example.com`）を入力します。プライベートアドレスも使えます。`localhost`、ループバック、リンクローカル、クラウドのメタデータ用アドレス、認証情報を含む URL は使用できません。**Access token** にトークンを入力し、**Connect** をクリックします。Multica は保存前にトークンを検証します。
 </Step>
 <Step>
 接続後に表示される **Webhook URL** と **Webhook secret** をコピーします。
@@ -69,7 +69,7 @@ Webhook secret は一度しか表示されません。ページを離れる前�
 
 ### プライベート CA を使うインスタンス
 
-**接続**で、プロバイダーの証明書が "is signed by a certificate authority this server does not trust" と表示された場合、インスタンスの HTTPS 証明書は Multica サーバーが信頼していない社内 CA で発行されている（または自己署名である）ということです。サーバー管理者がその CA をバックエンドの信頼ストアに追加してください。Helm では `backend.extraCACerts.configMap` を設定し、Docker Compose では CA をマウントして `SSL_CERT_DIR` を設定します。手順は [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional) を参照してください。バックエンドはこの CA をデーモンにも渡すため、デーモンの git も同じインスタンスのリポジトリをクローンできます。
+**Connect**で、プロバイダーの証明書が "is signed by a certificate authority this server does not trust" と表示された場合、インスタンスの HTTPS 証明書は Multica サーバーが信頼していない社内 CA で発行されている（または自己署名である）ということです。サーバー管理者がその CA をバックエンドの信頼ストアに追加してください。Helm では `backend.extraCACerts.configMap` を設定し、Docker Compose では CA をマウントして `SSL_CERT_DIR` を設定します。手順は [Private CA certificates](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#private-ca-certificates-optional) を参照してください。バックエンドはこの CA をデーモンにも渡すため、デーモンの git も同じインスタンスのリポジトリをクローンできます。
 
 接続リクエストにはアクセストークンが含まれるため、Multica には証明書の検証をスキップするオプションはありません。証明書がホスト名と一致しない、または検証に失敗した（例: 有効期限切れ）と表示された場合は、証明書そのものを修正してください。CA を信頼しても解決しません。
 
