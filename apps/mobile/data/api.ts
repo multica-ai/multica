@@ -171,7 +171,7 @@ export interface FileAsset {
 /** Mirrors `packages/core/constants/upload.ts` locally for mobile. */
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
-/** Hard ceiling for every HTTP request. Mobile-specific because iOS may
+/** Default ceiling for an HTTP request. Mobile-specific because iOS may
  *  suspend a backgrounded network task without ever resolving/rejecting
  *  the JS-side fetch promise (facebook/react-native#35384). Without this
  *  timeout, a refetch fired after returning to foreground can leave the
@@ -179,6 +179,11 @@ const MAX_FILE_SIZE = 100 * 1024 * 1024;
  *  pull-to-refresh spinner never going away). 30s is generous for any
  *  reasonable Multica payload size on cellular. */
 const FETCH_TIMEOUT_MS = 30_000;
+
+/** Ceiling for file uploads. It only exists to release a request iOS never
+ *  settles, so it is long enough for a MAX_FILE_SIZE file on a slow uplink
+ *  (100MB in 10 minutes is about 1.4 Mbps). */
+const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -219,6 +224,7 @@ class ApiClient {
   private async fetch<T>(
     path: string,
     init: RequestInit & { signal?: AbortSignal } = {},
+    timeoutMs = FETCH_TIMEOUT_MS,
   ): Promise<T> {
     const rid = createRequestId();
     const start = Date.now();
@@ -253,15 +259,17 @@ class ApiClient {
     // see facebook/react-native#42042 and livekit#4014. So we manually
     // compose a single controller that aborts on:
     //   (a) caller-side signal (TQ cancelling a stale/inactive query, etc),
-    //   (b) 30s timeout (defends against iOS suspending the network task
+    //   (b) `timeoutMs` (defends against iOS suspending the network task
     //       silently during background — fetch() then never resolves;
     //       facebook/react-native#35384). Without this, a refetch
     //       triggered by WS reconnect can leave the FlatList pull-to-refresh
     //       spinner stuck on the screen indefinitely.
     const controller = new AbortController();
+    let timedOut = false;
     const timeoutId = setTimeout(() => {
-      controller.abort(new Error(`request timed out after ${FETCH_TIMEOUT_MS}ms`));
-    }, FETCH_TIMEOUT_MS);
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     const callerSignal = init.signal;
     const onCallerAbort = () => controller.abort(callerSignal?.reason);
     if (callerSignal) {
@@ -282,18 +290,16 @@ class ApiClient {
       clearTimeout(timeoutId);
       callerSignal?.removeEventListener("abort", onCallerAbort);
       // Re-throw with a clearer message if this was our own timeout abort.
-      if (
-        err instanceof Error &&
-        err.name === "AbortError" &&
-        !callerSignal?.aborted
-      ) {
+      // Don't look for an "AbortError" here: expo/fetch rejects an aborted
+      // request with a plain FetchError.
+      if (timedOut) {
         const duration = Date.now() - start;
         console.warn(`[api] ← TIMEOUT ${path}`, {
           rid,
           duration: `${duration}ms`,
         });
         throw new ApiError(
-          `Request timed out after ${FETCH_TIMEOUT_MS}ms`,
+          `Request timed out after ${timeoutMs}ms`,
           0,
           undefined,
         );
@@ -1357,9 +1363,6 @@ class ApiClient {
    * `Data`, avoiding its `FormData` part-type restriction on `{ uri, name, type }`
    * objects while keeping `chat_session_id` / `issue_id` / `comment_id` and
    * UTF-8 filenames intact.
-   *
-   * Does NOT use `this.fetch` because `this.fetch` hard-codes
-   * `application/json` and applies the 30s JSON timeout.
    */
   async uploadFile(
     asset: FileAsset,
@@ -1368,10 +1371,6 @@ class ApiClient {
     if (!asset.uri) {
       throw new ApiError("Missing local file URI", 0);
     }
-
-    const rid = createRequestId();
-    const start = Date.now();
-    const path = "/api/upload-file";
 
     const localUrl = asset.uri.startsWith("/") ? `file://${asset.uri}` : asset.uri;
     const localRes = await fetch(localUrl);
@@ -1398,69 +1397,27 @@ class ApiClient {
       fields,
     );
 
-    const headers: Record<string, string> = {
-      "Content-Type": encoded.contentType,
-      "X-Client-Platform": "mobile",
-      "X-Client-OS": "ios",
-      "X-Client-Version": "0.1.0",
-      "X-Request-ID": rid,
-    };
-    const token = getApiToken();
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const slug = getCurrentSlug();
-    if (slug) {
-      headers["X-Workspace-Slug"] = slug;
-      const wsId = getCurrentWorkspaceId();
-      if (wsId) headers["X-Workspace-ID"] = wsId;
-    }
-
-    console.log(`[api] → POST ${path}`, { rid, filename: asset.name });
-
-    const res = await fetch(`${API_URL}${path}`, {
-      method: "POST",
-      headers,
-      body: encoded.body,
-    });
-    const duration = Date.now() - start;
-
-    if (!res.ok) {
-      if (res.status === 401) this.options.onUnauthorized?.();
-      let body: unknown;
-      try {
-        body = await res.json();
-      } catch {
-        body = undefined;
-      }
-      const message =
-        (body && typeof body === "object" && "message" in body
-          ? String((body as { message: unknown }).message)
-          : null) ?? `Upload failed: ${res.status}`;
-      console.error(`[api] ← ${res.status} ${path}`, {
-        rid,
-        duration: `${duration}ms`,
-        error: message,
-      });
-      throw new ApiError(message, res.status, body);
-    }
-
-    console.log(`[api] ← ${res.status} ${path}`, {
-      rid,
-      duration: `${duration}ms`,
-    });
+    const json = await this.fetch<unknown>(
+      "/api/upload-file",
+      {
+        method: "POST",
+        headers: { "Content-Type": encoded.contentType },
+        body: encoded.body,
+      },
+      UPLOAD_TIMEOUT_MS,
+    );
 
     // Strict validation: parseWithFallback's silent-fallback pattern doesn't
     // fit here — an attachment without a `url` would be inserted into the
     // user's text as `![](undefined)`. Throw on shape mismatch so the
     // caller's Alert path fires instead of letting a broken link land in
     // the editor.
-    const json: unknown = await res.json();
     const parsed = AttachmentSchema.safeParse(json);
     if (!parsed.success) {
-      console.error(`[api] ← shape mismatch ${path}`, {
-        rid,
+      console.error("[api] ← shape mismatch /api/upload-file", {
         error: parsed.error.message,
       });
-      throw new ApiError("Upload response invalid", res.status, json);
+      throw new ApiError("Upload response invalid", 0, json);
     }
     return parsed.data;
   }
