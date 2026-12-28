@@ -4276,8 +4276,8 @@ ORDER BY cs.id
 FOR NO KEY UPDATE OF cs
 `
 
-// Serialize session writers without blocking task inserts that need session
-// FK KEY SHARE while holding an agent lock. User sessions can also reference
+// Serialize session writers without blocking task inserts that need KEY SHARE
+// on the session while holding an agent lock. User sessions can also reference
 // the runtime directly: its deletion detaches those references. The ARRAY
 // subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
 // against agent here falls back to scanning both tables.

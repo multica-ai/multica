@@ -7529,9 +7529,9 @@ ORDER BY id
 FOR UPDATE NOWAIT
 `
 
-// Re-read after upgrading the runtime lock. A writer using only the FK check
-// may have bound another agent before the upgrade. Never wait on that agent
-// while holding the exclusive runtime lock.
+// Re-read after upgrading the runtime lock. Binds take the runtime lock first,
+// so this normally returns the rows already locked. Never wait on any other
+// agent while holding the exclusive runtime lock.
 func (q *Queries) ListLockedRuntimeTeardownAgents(ctx context.Context, runtimeIds []pgtype.UUID) ([]Agent, error) {
 	rows, err := q.db.Query(ctx, listLockedRuntimeTeardownAgents, runtimeIds)
 	if err != nil {

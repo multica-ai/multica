@@ -412,9 +412,9 @@ ORDER BY id
 FOR UPDATE;
 
 -- name: ListLockedRuntimeTeardownAgents :many
--- Re-read after upgrading the runtime lock. A writer using only the FK check
--- may have bound another agent before the upgrade. Never wait on that agent
--- while holding the exclusive runtime lock.
+-- Re-read after upgrading the runtime lock. Binds take the runtime lock first,
+-- so this normally returns the rows already locked. Never wait on any other
+-- agent while holding the exclusive runtime lock.
 SELECT * FROM agent
 WHERE runtime_id = ANY(@runtime_ids::uuid[])
 ORDER BY id

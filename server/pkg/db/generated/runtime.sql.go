@@ -1597,11 +1597,10 @@ FOR UPDATE
 
 // Upgrades the teardown's runtime lock after locking its existing agents and
 // system chat sessions, so that:
-//  1. PostgreSQL's FK validation on agent.runtime_id (FK ... ON DELETE
-//     RESTRICT) needs FOR KEY SHARE on the parent runtime row, which
-//     conflicts with FOR UPDATE — so any concurrent INSERT or UPDATE
-//     that would point a new/moved agent at this runtime blocks until
-//     our transaction finishes; and
+//  1. every write that names this runtime conflicts with it — agent binds
+//     lock the row first (LockAgentRuntimeForAccessChange) and task writes
+//     take FOR KEY SHARE on it (lock_task_owner_rows) — so none can land
+//     until our transaction finishes; and
 //  2. concurrent UPDATE/DELETE of the runtime row itself (e.g. another
 //     delete attempt) waits for us to commit.
 //
@@ -1974,7 +1973,8 @@ FOR UPDATE
 // System agents are invisible execution infrastructure (for example the Agent
 // Builder carriers). Runtime teardown deletes them with everything keyed by
 // them (deleteSystemAgents), so it locks them first, in id order, after their
-// chat sessions (LockChatSessionsBySystemRuntimeAgents).
+// chat sessions (LockRuntimeTeardownChatSessions, or
+// LockRuntimeRetirementSessions for retirement and GC).
 func (q *Queries) LockSystemAgentsByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, lockSystemAgentsByRuntime, runtimeID)
 	if err != nil {
