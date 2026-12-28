@@ -127,8 +127,10 @@ func (h CheckinQuietHours) WindowEndingIn(from, to time.Time) (start, end time.T
 	toClock, _ := time.Parse("15:04", h.End)
 	begin := day.Add(time.Duration(fromClock.Hour()*60+fromClock.Minute()) * time.Minute)
 	finish := day.Add(time.Duration(toClock.Hour()*60+toClock.Minute()) * time.Minute)
+	// Anchor finish on to's local date so the i = -1, 0, 1 loop checks windows
+	// ending on day-1, day, and day+1 for both same-day and overnight schedules.
 	if h.End < h.Start {
-		finish = finish.AddDate(0, 0, 1)
+		begin = begin.AddDate(0, 0, -1)
 	}
 	for i := -1; i <= 1; i++ {
 		s := quietBoundary(begin.AddDate(0, 0, i), loc, false)

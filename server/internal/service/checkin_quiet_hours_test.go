@@ -90,3 +90,88 @@ func TestProjectCheckinQuietHoursReschedule(t *testing.T) {
 		})
 	}
 }
+
+func TestQuietHoursWindowEndingIn(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("load tz: %v", err)
+	}
+
+	cases := []struct {
+		name      string
+		quiet     CheckinQuietHours
+		from, to  time.Time
+		wantOK    bool
+		wantStart time.Time
+		wantEnd   time.Time
+	}{
+		{
+			name:      "overnight window ending before midnight found after midnight",
+			quiet:     CheckinQuietHours{Enabled: true, Start: "23:59", End: "23:57", Timezone: "Asia/Shanghai"},
+			from:      time.Date(2026, 12, 22, 23, 55, 30, 0, loc),
+			to:        time.Date(2026, 12, 23, 0, 0, 30, 0, loc),
+			wantOK:    true,
+			wantStart: time.Date(2026, 12, 21, 23, 59, 0, 0, loc),
+			wantEnd:   time.Date(2026, 12, 22, 23, 57, 0, 0, loc),
+		},
+		{
+			name:      "overnight window ending on previous day when to is before next end",
+			quiet:     CheckinQuietHours{Enabled: true, Start: "23:00", End: "08:00", Timezone: "Asia/Shanghai"},
+			from:      time.Date(2026, 12, 22, 7, 0, 0, 0, loc),
+			to:        time.Date(2026, 12, 23, 2, 0, 0, 0, loc),
+			wantOK:    true,
+			wantStart: time.Date(2026, 12, 21, 23, 0, 0, 0, loc),
+			wantEnd:   time.Date(2026, 12, 22, 8, 0, 0, 0, loc),
+		},
+		{
+			name:      "overnight window ending on same day as to",
+			quiet:     CheckinQuietHours{Enabled: true, Start: "23:00", End: "08:00", Timezone: "Asia/Shanghai"},
+			from:      time.Date(2026, 12, 23, 7, 55, 0, 0, loc),
+			to:        time.Date(2026, 12, 23, 8, 0, 0, 0, loc),
+			wantOK:    true,
+			wantStart: time.Date(2026, 12, 22, 23, 0, 0, 0, loc),
+			wantEnd:   time.Date(2026, 12, 23, 8, 0, 0, 0, loc),
+		},
+		{
+			name:      "same-day window ending before midnight found after midnight",
+			quiet:     CheckinQuietHours{Enabled: true, Start: "12:00", End: "23:57", Timezone: "Asia/Shanghai"},
+			from:      time.Date(2026, 12, 22, 23, 55, 30, 0, loc),
+			to:        time.Date(2026, 12, 23, 0, 0, 30, 0, loc),
+			wantOK:    true,
+			wantStart: time.Date(2026, 12, 22, 12, 0, 0, 0, loc),
+			wantEnd:   time.Date(2026, 12, 22, 23, 57, 0, 0, loc),
+		},
+		{
+			name:      "returns latest window when multiple end within range",
+			quiet:     CheckinQuietHours{Enabled: true, Start: "23:00", End: "08:00", Timezone: "Asia/Shanghai"},
+			from:      time.Date(2026, 12, 22, 7, 0, 0, 0, loc),
+			to:        time.Date(2026, 12, 23, 9, 0, 0, 0, loc),
+			wantOK:    true,
+			wantStart: time.Date(2026, 12, 22, 23, 0, 0, 0, loc),
+			wantEnd:   time.Date(2026, 12, 23, 8, 0, 0, 0, loc),
+		},
+		{
+			name:   "no window ending in range",
+			quiet:  CheckinQuietHours{Enabled: true, Start: "23:00", End: "08:00", Timezone: "Asia/Shanghai"},
+			from:   time.Date(2026, 12, 23, 9, 0, 0, 0, loc),
+			to:     time.Date(2026, 12, 23, 10, 0, 0, 0, loc),
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotStart, gotEnd, gotOK := tc.quiet.WindowEndingIn(tc.from.UTC(), tc.to.UTC())
+			if gotOK != tc.wantOK {
+				t.Fatalf("WindowEndingIn ok=%v, want %v (start=%v, end=%v)", gotOK, tc.wantOK, gotStart.In(loc), gotEnd.In(loc))
+			}
+			if !tc.wantOK {
+				return
+			}
+			if !gotStart.Equal(tc.wantStart) || !gotEnd.Equal(tc.wantEnd) {
+				t.Fatalf("WindowEndingIn got [%s, %s), want [%s, %s)",
+					gotStart.In(loc), gotEnd.In(loc), tc.wantStart.In(loc), tc.wantEnd.In(loc))
+			}
+		})
+	}
+}

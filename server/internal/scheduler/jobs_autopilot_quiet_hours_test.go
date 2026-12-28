@@ -192,4 +192,37 @@ func TestAutopilotPlansForScope_QuietHoursDeferral(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("overnight quiet window ending before midnight still defers when tick runs past midnight", func(t *testing.T) {
+		lateQuiet := service.CheckinQuietHours{
+			Enabled:  true,
+			Start:    "23:59",
+			End:      "23:57",
+			Timezone: "Asia/Shanghai",
+		}
+		cache := newAutopilotScheduleCache()
+		scope := Scope{Kind: ScopeKindAutopilotTrigger, ID: "trig-overnight-midnight"}
+		cache.replace(map[string]autopilotTriggerConfig{
+			scope.ID: {
+				TriggerID:      scope.ID,
+				CronExpression: "0 12 * * *",
+				Timezone:       "Asia/Shanghai",
+				CreatedAt:      time.Date(2026, 12, 21, 10, 0, 0, 0, loc).UTC(),
+				QuietHours:     lateQuiet,
+			},
+		})
+		planner := autopilotPlansForScope(cache, 0)
+
+		// Quiet window [Dec 21 23:59, Dec 22 23:57) ends 3m30s before this tick
+		// (within maxAutopilotScheduleLateness = 5m), across local midnight.
+		tickAt := time.Date(2026, 12, 23, 0, 0, 30, 0, loc).UTC()
+		wantPlan := time.Date(2026, 12, 22, 23, 57, 0, 0, loc).UTC()
+		plans, err := planner(context.Background(), scope, tickAt, LatestPlanInfo{})
+		if err != nil {
+			t.Fatalf("plan at 00:00:30: %v", err)
+		}
+		if len(plans) != 1 || !plans[0].Equal(wantPlan) {
+			t.Fatalf("at 00:00:30 across midnight: got %v, want [%s]", plans, wantPlan.In(loc))
+		}
+	})
 }
