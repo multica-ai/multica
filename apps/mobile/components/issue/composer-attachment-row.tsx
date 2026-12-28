@@ -148,15 +148,20 @@ function MentionChipView({
   const label = mention.type === "issue" ? mention.name : `@${mention.name}`;
 
   return (
-    <View className="flex-row items-center gap-1 h-7 px-2 rounded-full bg-primary/10">
+    <View className="flex-row items-center gap-1 min-h-7 py-1 px-2 rounded-full bg-primary/10">
       <Ionicons name={iconName} size={12} color={theme.primary} />
-      <Text className="text-xs font-medium text-foreground">{label}</Text>
+      <Text
+        className="text-xs font-medium text-foreground max-w-[160px]"
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
       <Pressable
         onPress={() => onRemove(mention.type, mention.id)}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={t("a11y.remove_mention", { name: mention.name })}
-        className="h-4 w-4 items-center justify-center"
+        className="h-4 w-4 shrink-0 items-center justify-center"
       >
         <Ionicons name="close" size={12} color={theme.mutedForeground} />
       </Pressable>
@@ -222,21 +227,23 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
           ? t("a11y.retry_upload", { name: item.filename })
           : t("a11y.open_file", { name: item.filename })
       }
-      className="flex-row items-center gap-1 h-7 px-2 rounded-full bg-secondary active:opacity-80"
+      className="flex-row items-center gap-1 min-h-7 py-1 px-2 rounded-full bg-secondary active:opacity-80"
     >
-      {item.status === "uploading" ? (
-        <ActivityIndicator size="small" color={theme.mutedForeground} />
-      ) : (
-        <Ionicons
-          name={iconName}
-          size={12}
-          color={
-            item.status === "failed"
-              ? theme.destructive
-              : theme.mutedForeground
-          }
-        />
-      )}
+      <View className="size-4 shrink-0 items-center justify-center">
+        {item.status === "uploading" ? (
+          <ActivityIndicator size="small" color={theme.mutedForeground} />
+        ) : (
+          <Ionicons
+            name={iconName}
+            size={12}
+            color={
+              item.status === "failed"
+                ? theme.destructive
+                : theme.mutedForeground
+            }
+          />
+        )}
+      </View>
       <Text
         className="text-xs text-foreground max-w-[120px]"
         numberOfLines={1}
@@ -248,7 +255,7 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={t("a11y.remove_file", { name: item.filename })}
-        className="h-4 w-4 items-center justify-center"
+        className="h-4 w-4 shrink-0 items-center justify-center"
       >
         <Ionicons name="close" size={12} color={theme.mutedForeground} />
       </Pressable>
