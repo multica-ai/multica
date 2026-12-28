@@ -186,6 +186,24 @@ Grok 같은 AI 코딩 도구가 터미널에서는 동작하지만 Multica Deskt
 이 설정은 해당 에이전트의 도구 프로세스에만 적용되고 데몬에는 적용되지 않습니다. 데몬이 Multica 서버에 연결할 때 프록시가 필요하거나 최신 모델 목록을 가져와야 한다면(데몬은 자신의 환경으로 모델 목록을 가져옵니다) 데몬의 시작 환경을 별도로 설정하세요. 로그인 시 자동으로 시작되는 데몬은 [로그인 시 자동 시작](/daemon-runtimes#autostart)을 참고하세요.
 
 </Accordion>
+<Accordion title="CLI 업데이트가 permission denied로 실패함" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+`multica update`, **런타임** 페이지의 **업데이트** 또는 데몬 자동 업데이트가 `create temp file: open /usr/local/bin/multica-update-…: permission denied` 오류로 실패하면, 현재 사용자가 CLI가 있는 디렉터리에 쓸 수 없는 상태입니다. 업데이트는 CLI를 실행하는 사용자의 권한으로 같은 디렉터리에 있는 CLI를 교체합니다. 이전 버전의 설치 스크립트는 `sudo`로 CLI를 `/usr/local/bin`에 설치했습니다.
+
+**이 CLI를 혼자 사용한다면** 홈 디렉터리로 옮기세요. 실행 중인 작업이 끝난 뒤 다음을 실행합니다.
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+새 터미널에서도 CLI를 찾을 수 있도록 `export` 줄을 `~/.bashrc` 또는 `~/.zshrc`에 추가하세요. 재시작하면 [로그인 시 자동 시작](/daemon-runtimes#autostart)에 쓰이는 경로도 업데이트됩니다. 이름 있는 프로필을 사용한다면 프로필마다 `multica daemon restart --profile <name>`을 실행하세요.
+
+**여러 계정이 이 CLI를 함께 사용한다면** 옮기지 말고 관리자가 [설치 스크립트](/cli)를 다시 실행하게 하세요. 스크립트가 `sudo`로 같은 위치에서 업그레이드합니다. 계속 실패하는 자동 업데이트를 멈추려면 각 계정에서 `multica config set disable_auto_update true`를 실행한 뒤 `multica daemon restart`를 실행하세요.
+
+</Accordion>
 <Accordion title="CLI 업그레이드 후 macOS에서 실행이 멈춤" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 Homebrew로 설치한 `multica` CLI가 `brew upgrade`, `multica update`, **런타임** 페이지의 **업데이트** 또는 데몬 자동 업데이트로 업그레이드된 뒤, `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive 등 보호된 폴더를 읽는 실행이 더 이상 진행되지 않을 수 있습니다. 에이전트 프로세스는 CPU를 사용하지 않고, 실행은 완료되지도 실패하지도 않습니다.

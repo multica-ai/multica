@@ -413,8 +413,6 @@ export function NotificationsTab() {
           )}
         </SettingsCard>
 
-        {/* Web-only: the browser permission banners require. Renders nothing on
-            desktop (OS-native delivery) or where the Notification API is absent. */}
         <BrowserNotificationSetting />
       </SettingsSection>
     </SettingsTab>

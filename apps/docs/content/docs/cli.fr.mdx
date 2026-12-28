@@ -41,6 +41,8 @@ Vérifiez l'installation :
 multica version
 ```
 
+Sans Homebrew, une nouvelle installation va dans `/usr/local/bin` si votre utilisateur peut y écrire, sinon dans `~/.local/bin`. Le CLI peut ainsi se mettre à jour sans `sudo`. Si le terminal ne trouve pas `multica`, exécutez la commande `export PATH` affichée par le script ou ouvrez un nouveau terminal. Pour choisir un autre répertoire, définissez `MULTICA_BIN_DIR` pour le script, par exemple `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Relancer le script met le CLI à jour là où il se trouve déjà.
+
 ## Première connexion
 
 Choisissez le service auquel vous vous connectez :

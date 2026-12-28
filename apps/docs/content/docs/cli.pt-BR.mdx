@@ -41,6 +41,8 @@ Confirme a instalação:
 multica version
 ```
 
+Sem o Homebrew, uma nova instalação vai para `/usr/local/bin` se o seu usuário puder gravar nesse diretório e, caso contrário, para `~/.local/bin`. Assim, a CLI pode se atualizar sem `sudo`. Se o terminal não encontrar `multica`, execute o comando `export PATH` exibido pelo script ou abra um novo terminal. Para escolher outro diretório, defina `MULTICA_BIN_DIR` para o script, por exemplo `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Executar o script novamente atualiza a CLI onde ela já está.
+
 ## Primeira conexão
 
 Escolha o serviço ao qual está se conectando:

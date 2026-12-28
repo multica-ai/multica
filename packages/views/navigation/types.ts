@@ -73,4 +73,15 @@ export interface NavigationAdapter {
    * it via `forward?.()`.
    */
   forward?: () => void;
+  /** Push a same-page URL with a return path tied to the new history entry. */
+  pushWithReturnPath?: (path: string) => void;
+  /** Consume the previous entry only if the current entry was pushed from this path. */
+  backToReturnPath?: (path: string) => boolean;
+  /**
+   * Path and query of the current entry when it was pushed from `from`, else
+   * null. Tells a list from a same-URL draft pushed over it.
+   */
+  returnEntryPath?: (from: string) => string | null;
+  /** Replace the current URL keeping its return path; false when it has none. */
+  replaceReturnEntry?: (path: string) => boolean;
 }

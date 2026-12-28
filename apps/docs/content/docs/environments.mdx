@@ -224,7 +224,7 @@ Anyone with access to the issue can read an environment's logs. Multica redacts 
 | Stopped | Stopped by an agent, a member, or its TTL ("Stopped when it expired"). |
 | Not responding | The machine running it is offline, as its runtime shows: the daemon stopped, or the machine is asleep or lost its connection. It shows its real state again once the runtime is back online. |
 
-While the daemon is down, it does not supervise anything; environments whose processes are still alive are picked up again when it restarts. A run directory with a running environment is not removed by the daemon's workspace cleanup until the environment stops.
+While the daemon is down, it does not supervise anything; environments whose processes are still alive are picked up again when it restarts. A run directory with a running environment is not removed by the daemon's workspace cleanup until the environment stops. The worktree of a [local directory](/project-resources) run is kept the same way: it stays until the last environment running from it stops, exits, or reaches its TTL, and is then removed, so an environment that ended there can no longer be restarted.
 
 ## Let an agent write the file [#agent]
 

@@ -188,9 +188,9 @@ type Config struct {
 	CodexSemanticInactivityTimeout time.Duration
 	// CodexFirstTurnNoProgressTimeout is an explicit override for the Codex
 	// first-turn no-progress ceiling (MULTICA_CODEX_FIRST_TURN_TIMEOUT). 0 means
-	// unset: the backend keeps its default ceiling, which CodexSemanticInactivityTimeout
-	// can only shrink. A positive value raises (or lowers) that ceiling outright,
-	// for app-servers that are legitimately slow to their first event (GH #3262).
+	// unset: the backend checks a silent turn once per default window and keeps
+	// waiting for a few windows unless something points to a failure. A positive
+	// value is a fixed ceiling instead (GH #3262).
 	CodexFirstTurnNoProgressTimeout time.Duration
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
@@ -1082,6 +1082,17 @@ func canonicalExecutablePath(path string) string {
 		slog.Debug("canonicalize agent executable path failed; keeping absolute path", "path", abs, "error", err)
 	}
 	return abs
+}
+
+func isNameDispatchingAgentShim(path string) bool {
+	if runtime.GOOS == "windows" {
+		// These managers use wrappers or trampolines on Windows.
+		return false
+	}
+	base := strings.ToLower(filepath.Base(path))
+	// Vite Plus's shared "vp" dispatcher also selects the package from argv[0].
+	// Keep these exact matches limited to confirmed name-dispatching symlinks.
+	return base == "volta-shim" || base == "vp" || base == "mise"
 }
 
 func isExecutableFile(path string) bool {
