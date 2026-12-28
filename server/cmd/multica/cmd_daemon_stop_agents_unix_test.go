@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/filelock"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -43,7 +44,7 @@ func TestDaemonStopAgentsProcess(t *testing.T) {
 	}
 	// TestMain gives every test process a home of its own; share the parent's.
 	redirectTestHome(t, os.Getenv(stopAgentsHomeEnv))
-	lock, acquired, err := tryLockDaemonProfile(filepath.Join(daemonDirForProfile(stopAgentsProfile), "daemon.lock"))
+	lock, acquired, err := filelock.Try(filepath.Join(daemonDirForProfile(stopAgentsProfile), "daemon.lock"))
 	if err != nil || !acquired {
 		t.Fatalf("acquire profile lock: %v", err)
 	}
@@ -113,6 +114,8 @@ func TestDaemonStopForceStopsAgentsTheDaemonLeft(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/api/me":
+			_, _ = w.Write([]byte(`{"id":"stop-agents-account"}`))
 		case "/api/daemon/workspaces":
 			_, _ = w.Write([]byte(`[{"id":"ws-1","name":"stop"}]`))
 		case "/api/daemon/register":

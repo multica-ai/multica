@@ -17,6 +17,10 @@ func handoffServer(t *testing.T, status int, failures int32) (*httptest.Server, 
 	t.Helper()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/me" {
+			_, _ = w.Write([]byte(`{"id":"owner"}`))
+			return
+		}
 		if r.URL.Path == "/api/tokens/current/renew" {
 			_, _ = w.Write([]byte(`{"renewed":false}`))
 			return
@@ -39,11 +43,66 @@ func handoffDaemon(url string, successor bool) *Daemon {
 	return d
 }
 
+func runHandoffPreflight(t *testing.T, ctx context.Context, d *Daemon) error {
+	t.Helper()
+	redirectTestHome(t, t.TempDir())
+	lock, err := d.preflightAuth(ctx)
+	if lock != nil {
+		lock.Close()
+	}
+	return err
+}
+
+func TestHandoffStartupAccountLookup(t *testing.T) {
+	defer noSleepRetry(t)()
+	for _, tc := range []struct {
+		name        string
+		status      int
+		wantLookups int32
+		wantSyncs   int32
+	}{
+		{"outage", http.StatusBadGateway, 2, 1},
+		{"rejected token", http.StatusUnauthorized, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookups, syncs atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/tokens/current/renew":
+					_, _ = w.Write([]byte(`{"renewed":false}`))
+				case "/api/me":
+					if lookups.Add(1) == 1 {
+						w.WriteHeader(tc.status)
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"owner"}`))
+				case "/api/daemon/workspaces":
+					syncs.Add(1)
+					_, _ = w.Write([]byte(`[]`))
+				default:
+					t.Errorf("unexpected request to %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err := runHandoffPreflight(t, ctx, handoffDaemon(server.URL, true))
+			if (err != nil) != (tc.status == http.StatusUnauthorized) || ctx.Err() != nil {
+				t.Fatalf("startup = %v (context: %v)", err, ctx.Err())
+			}
+			if lookups.Load() != tc.wantLookups || syncs.Load() != tc.wantSyncs {
+				t.Fatalf("account lookups = %d, workspace syncs = %d, want %d and %d", lookups.Load(), syncs.Load(), tc.wantLookups, tc.wantSyncs)
+			}
+		})
+	}
+}
+
 func TestHandoffStartupOutlastsServerOutage(t *testing.T) {
 	defer noSleepRetry(t)()
 	// Three full startup rounds of four requests each, then recovery.
 	server, requests := handoffServer(t, http.StatusBadGateway, 12)
-	if err := handoffDaemon(server.URL, true).preflightAuth(t.Context()); err != nil {
+	if err := runHandoffPreflight(t, t.Context(), handoffDaemon(server.URL, true)); err != nil {
 		t.Fatalf("a restarted daemon must wait out the outage: %v", err)
 	}
 	if got := requests.Load(); got != 13 {
@@ -54,7 +113,7 @@ func TestHandoffStartupOutlastsServerOutage(t *testing.T) {
 func TestStartupOutsideHandoffStillFailsOnOutage(t *testing.T) {
 	defer noSleepRetry(t)()
 	server, requests := handoffServer(t, http.StatusBadGateway, 100)
-	err := handoffDaemon(server.URL, false).preflightAuth(t.Context())
+	err := runHandoffPreflight(t, t.Context(), handoffDaemon(server.URL, false))
 	var response *requestError
 	if !errors.As(err, &response) || response.StatusCode != http.StatusBadGateway {
 		t.Fatalf("manual start = %v, want the 502", err)
@@ -67,7 +126,7 @@ func TestStartupOutsideHandoffStillFailsOnOutage(t *testing.T) {
 func TestHandoffStartupExitsOnRejectedToken(t *testing.T) {
 	defer noSleepRetry(t)()
 	server, requests := handoffServer(t, http.StatusUnauthorized, 100)
-	if err := handoffDaemon(server.URL, true).preflightAuth(t.Context()); err == nil {
+	if err := runHandoffPreflight(t, t.Context(), handoffDaemon(server.URL, true)); err == nil {
 		t.Fatal("a rejected token must still end startup")
 	}
 	if got := requests.Load(); got != 1 {
@@ -96,6 +155,10 @@ func TestHandoffStartupWaitsUnlessRefused(t *testing.T) {
 			defer noSleepRetry(t)()
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/me" {
+					_, _ = w.Write([]byte(`{"id":"owner"}`))
+					return
+				}
 				if r.URL.Path == "/api/tokens/current/renew" {
 					_, _ = w.Write([]byte(`{"renewed":false}`))
 					return
@@ -111,7 +174,7 @@ func TestHandoffStartupWaitsUnlessRefused(t *testing.T) {
 			d := handoffDaemon(server.URL, true)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			err := d.preflightAuth(ctx)
+			err := runHandoffPreflight(t, ctx, d)
 			if (err != nil) != tc.wantErr || ctx.Err() != nil {
 				t.Fatalf("startup = %v (context: %v), want error %v", err, ctx.Err(), tc.wantErr)
 			}
@@ -146,7 +209,7 @@ func TestHandoffStartupStopsOnShutdown(t *testing.T) {
 		return ctx.Err()
 	}
 	t.Cleanup(func() { retrySleep = previousSleep })
-	if err := handoffDaemon(server.URL, true).preflightAuth(ctx); !errors.Is(err, context.Canceled) {
+	if err := runHandoffPreflight(t, ctx, handoffDaemon(server.URL, true)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("startup after shutdown = %v, want context cancellation", err)
 	}
 	if longest > handoffRetryMax {
@@ -195,6 +258,8 @@ func TestHandoffStartupRegistration(t *testing.T) {
 			var profiles, registers atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/api/me":
+					_, _ = w.Write([]byte(`{"id":"owner"}`))
 				case "/api/tokens/current/renew":
 					_, _ = w.Write([]byte(`{"renewed":false}`))
 				case "/api/daemon/workspaces":
@@ -237,7 +302,7 @@ func TestHandoffStartupRegistration(t *testing.T) {
 			// Bounds a regression that would otherwise retry forever.
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			err := d.preflightAuth(ctx)
+			err := runHandoffPreflight(t, ctx, d)
 			if (err != nil) != tc.wantErr || ctx.Err() != nil {
 				t.Fatalf("startup = %v (context: %v), want error %v", err, ctx.Err(), tc.wantErr)
 			}
