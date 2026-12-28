@@ -3308,7 +3308,7 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 	origin := service.OriginNamed
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
-		origin = service.OriginDerived
+		origin = service.OriginCommentAssignee
 	case commentTriggerSourceMentionSquadLeader, commentTriggerSourceMentionAgent, commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 	default:
 		return errors.New("unsupported comment trigger source")

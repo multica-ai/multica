@@ -38,6 +38,9 @@ func TestIssueBlockerGateAndWake(t *testing.T) {
 	if err := guardIssueNotInTriage(ctx, f.q, issue, OriginNamed); err != nil {
 		t.Fatalf("named enqueue = %v", err)
 	}
+	if err := guardIssueNotInTriage(ctx, f.q, issue, OriginCommentAssignee); err != nil {
+		t.Fatalf("comment assignee enqueue = %v", err)
+	}
 	dispatch := func() {
 		t.Helper()
 		if err := s.TickWorkspaces(ctx, parseTestUUID(t, f.WorkspaceID)); err != nil {
