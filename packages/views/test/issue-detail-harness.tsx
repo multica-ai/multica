@@ -133,7 +133,7 @@ vi.mock("../navigation", async () => ({
   // Forwards ref: the header wraps the link in `TruncatedTooltip`, which
   // measures the anchor it clones, exactly as the real AppLink supports.
   AppLink: forwardRef<HTMLAnchorElement, any>(function MockAppLink(
-    { children, href, ...props },
+    { children, href, onNavigateInPlace: _onNavigateInPlace, ...props },
     ref,
   ) {
     return (

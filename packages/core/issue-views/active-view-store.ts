@@ -19,11 +19,14 @@ export function issueViewContainerKey(wsId: string, scope: IssueViewScope): stri
 
 interface ActiveIssueViewState {
   active: Record<string, string>;
+  /** The visible column when this tab opened a full page, valid only at paths[index]. */
+  pageOrder: { paths: readonly string[]; index: number } | null;
   setActive: (containerKey: string, viewId: string | null) => void;
 }
 
 export const useActiveIssueViewStore = create<ActiveIssueViewState>((set) => ({
   active: {},
+  pageOrder: null,
   setActive: (containerKey, viewId) =>
     set((state) => {
       const active = { ...state.active };

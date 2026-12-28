@@ -8,7 +8,8 @@ import type { IssueViewScope } from "@multica/core/issue-views/queries";
 import { useNavigation } from "@multica/views/navigation";
 import { getActiveTab, useTabStore } from "@/stores/tab-store";
 
-const tabViews = new Map<string, Record<string, string>>();
+type TabViews = Pick<ReturnType<typeof useActiveIssueViewStore.getState>, "active" | "pageOrder">;
+const tabViews = new Map<string, TabViews>();
 let shownTabId: string | null = null;
 let unsubscribe: (() => void) | null = null;
 
@@ -25,11 +26,14 @@ export function initIssueViewTabs(): void {
   unsubscribe = useTabStore.subscribe((state) => {
     const nextId = getActiveTab(state)?.id ?? null;
     if (nextId === shownTabId) return;
-    if (shownTabId) tabViews.set(shownTabId, useActiveIssueViewStore.getState().active);
+    if (shownTabId) {
+      const { active, pageOrder } = useActiveIssueViewStore.getState();
+      tabViews.set(shownTabId, { active, pageOrder });
+    }
     shownTabId = nextId;
     const open = new Set(Object.values(state.byWorkspace).flatMap((group) => group.tabs.map((tab) => tab.id)));
     for (const id of tabViews.keys()) if (!open.has(id)) tabViews.delete(id);
-    useActiveIssueViewStore.setState({ active: (nextId && tabViews.get(nextId)) || {} });
+    useActiveIssueViewStore.setState((nextId && tabViews.get(nextId)) || { active: {}, pageOrder: null });
   });
 }
 

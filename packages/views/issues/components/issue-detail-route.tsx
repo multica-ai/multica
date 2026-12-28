@@ -4,9 +4,13 @@ import { useCallback, useEffect, useRef } from "react";
 import { recordCanonicalPathRewrite } from "@multica/core/desktop-handoff";
 import { useCanonicalIssue } from "@multica/core/issues/canonical-id";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { isPageShortcutEvent } from "../../common/page-shortcut";
+import { hasFullscreenPreview } from "../../editor/preview-dock";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
+import { useIssuePeekId } from "../surface/peek-context";
 import { IssueDetail, IssueDetailSkeleton, IssueNotFound, IssueLoadError } from "./issue-detail";
 import { IssuePeekHost } from "./issue-peek";
 
@@ -84,6 +88,33 @@ function useHighlightHash(): { hash: string; commentId?: string; appRequestId?: 
   return { hash, commentId: parseCommentHighlightHash(hash), appRequestId: parseAppRequestHighlightHash(hash) };
 }
 
+/** Only the full page owns these keys, and a preview over it takes precedence. */
+function IssuePageShortcuts({ path }: { path: string }) {
+  const { pathname, replace } = useNavigation();
+  const peekId = useIssuePeekId();
+  useEffect(() => {
+    if (peekId || pathname !== path) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (key !== "j" && key !== "k") return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (!isPageShortcutEvent(event) || hasFullscreenPreview()) return;
+      const { pageOrder } = useActiveIssueViewStore.getState();
+      if (!pageOrder || pageOrder.paths[pageOrder.index] !== path) return;
+      const index = pageOrder.index + (key === "j" ? 1 : -1);
+      const target = pageOrder.paths[index];
+      if (!target) return;
+      event.preventDefault();
+      // Keep Back one step away from the originating view.
+      useActiveIssueViewStore.setState({ pageOrder: { ...pageOrder, index } });
+      replace(target);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [path, pathname, peekId, replace]);
+  return null;
+}
+
 /**
  * Route-level wrapper around `IssueDetail` for `/{ws}/issues/{id}`.
  *
@@ -147,6 +178,7 @@ export function IssueDetailRoute({ routeId, onDelete, deliverable }: IssueDetail
       scopeLabel={t(($) => $.peek.issue_scope)}
       highlightStepMention
     >
+      <IssuePageShortcuts path={paths.issueDetail(issueRef)} />
       <IssueDetail
         issueId={canonicalId}
         onDelete={onDelete}

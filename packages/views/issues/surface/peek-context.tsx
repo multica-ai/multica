@@ -117,6 +117,8 @@ export interface IssuePeekActions {
    * H / L (across columns). `null` when the view has no order to offer.
    */
   publishColumns: (columns: IssuePeekColumns | null) => void;
+  /** Keep this column's order for an in-place full-page open. */
+  rememberPage?: (issueId: string) => void;
 }
 
 export interface IssuePeekPosition {
@@ -313,6 +315,7 @@ export function useIssuePeekClick() {
       }
       return true;
     }
+    if (target === "page") peek.rememberPage?.(issue.id);
     if (target === "page" && event?.shiftKey) {
       // Shift+Click in preview mode opens the full page in place. Left alone,
       // a link would hand Shift to the browser — a new window on web.

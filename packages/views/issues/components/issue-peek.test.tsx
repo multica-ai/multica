@@ -4,15 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { issueKeys } from "@multica/core/issues/queries";
+import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
+import { useModalStore } from "@multica/core/modals";
 import type { Issue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
-import { NavigationProvider, type NavigationAdapter } from "../../navigation";
+import { AppLink, NavigationProvider, type NavigationAdapter } from "../../navigation";
 import {
   IssuePeekAnchorScope,
   useIsIssuePeekAnchor,
   useIsIssuePeeked,
   useIssuePeekActions,
   useIssuePeekAnchorId,
+  useIssuePeekLinkProps,
   type IssuePeekColumns,
 } from "../surface/peek-context";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
@@ -23,6 +26,7 @@ import {
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { IssueMentionCard } from "./issue-mention-card";
 import { IssuePeekHost } from "./issue-peek";
+import { IssueDetailRoute } from "./issue-detail-route";
 
 const viewer = vi.hoisted(() => ({ guest: false }));
 
@@ -66,6 +70,7 @@ vi.mock("./issue-detail", () => ({
       detailMounts(issueId);
     }, [issueId]);
     const selfAnchorActive = useIsIssuePeekAnchor("msg-2:10");
+    if (variant !== "peek") return <FakeCard id="i-4" />;
     if (issueId === "boom") throw new Error("Could not render this issue");
     return (
     <div data-testid="detail" data-variant={variant} data-self-anchor-active={String(selfAnchorActive)}>
@@ -148,6 +153,112 @@ const panel = () => screen.queryByRole("complementary", { name: "Issue preview" 
 // Closing plays a short exit animation before the panel unmounts.
 const waitForClosed = () => waitFor(() => expect(panel()).toBeNull());
 const openCard = (id: string) => fireEvent.click(screen.getByText(`card ${id}`));
+
+describe("full-page issue navigation", () => {
+  const issues = [1, 2, 3, 4].map((n) => ({ id: `i-${n}`, identifier: `MUL-${n}` }) as Issue);
+  const visible = [["i-3", "i-1"], ["i-4"]];
+  const path = (n: number) => `/acme/issues/MUL-${n}`;
+  const press = (key: string, init: KeyboardEventInit = {}, target: Element = document.body) =>
+    fireEvent.keyDown(target, { key, ...init });
+
+  function Link() {
+    const props = useIssuePeekLinkProps(issues[2]!);
+    return <AppLink href={path(3)} {...props}>Open page</AppLink>;
+  }
+
+  function setup(initial?: number) {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    for (const issue of issues) {
+      client.setQueryData(issueKeys.detail("ws-1", issue.id), issue);
+      client.setQueryData(issueKeys.detail("ws-1", issue.identifier), issue);
+    }
+    const ui = (n?: number) => (
+      <QueryClientProvider client={client}>
+        <NavigationProvider value={{ ...navigation, pathname: n ? path(n) : "/acme/issues" }}>
+          {n ? <IssueDetailRoute routeId={`MUL-${n}`} /> : (
+            <IssuePeekHost pageIssues={issues}>
+              <FakeBoard columns={visible} />
+              <Link />
+            </IssuePeekHost>
+          )}
+        </NavigationProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = renderWithI18n(ui(initial));
+    if (!initial) {
+      fireEvent.click(screen.getByText("Open page"));
+      expect(navigation.push).toHaveBeenCalledWith(path(3));
+      rerender(ui(3));
+    }
+    return (n?: number) => rerender(ui(n));
+  }
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    useActiveIssueViewStore.setState({ pageOrder: null });
+    useModalStore.getState().close();
+  });
+
+  it("steps in displayed order, skipping filtered rows and stopping at both column ends", () => {
+    const visit = setup();
+    expect(press("k")).toBe(true);
+    expect(press("j")).toBe(false);
+    expect(navigation.replace).toHaveBeenCalledWith(path(1));
+    visit(1);
+    expect(press("j")).toBe(true);
+    expect(press("k")).toBe(false);
+    expect(navigation.replace).toHaveBeenLastCalledWith(path(3));
+    expect(navigation.replace).toHaveBeenCalledTimes(2);
+    expect(navigation.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not inherit an order on a direct visit or after unrelated navigation", () => {
+    const visit = setup(3);
+    expect(press("j")).toBe(true);
+    visit();
+    fireEvent.click(screen.getByText("Open page"));
+    visit(3);
+    visit(1);
+    visit(3);
+    expect(press("j")).toBe(true);
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it("yields to a preview over the page even when the preview has no next issue", () => {
+    setup();
+    openCard("i-4");
+    expect(panel()).not.toBeNull();
+    press("j");
+    expect(navigation.replace).not.toHaveBeenCalled();
+    press("Escape");
+    press("j");
+    expect(navigation.replace).toHaveBeenCalledWith(path(1));
+  });
+
+  it("leaves editing, composition, modifiers, repeats, menus and dialogs alone", () => {
+    setup();
+    for (const flag of ["ctrlKey", "metaKey", "altKey", "shiftKey", "repeat", "isComposing"]) {
+      expect(press("j", { [flag]: true })).toBe(true);
+    }
+    expect(press("j", { keyCode: 229 })).toBe(true);
+    expect(press("ArrowDown")).toBe(true);
+    const controls = document.createElement("div");
+    controls.innerHTML = `
+      <input><textarea></textarea><div contenteditable="true"><b></b></div>
+      <div role="menu"></div><div role="dialog"></div>
+    `;
+    document.body.appendChild(controls);
+    for (const target of controls.querySelectorAll("input, textarea, b, [role]")) {
+      expect(press("j", {}, target)).toBe(true);
+    }
+    controls.setAttribute("data-preview-fullscreen", "");
+    expect(press("j")).toBe(true);
+    controls.remove();
+    useModalStore.getState().open("create-issue");
+    expect(press("j")).toBe(true);
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+});
 
 describe("IssuePeekHost", () => {
   beforeEach(() => {

@@ -46,7 +46,7 @@ beforeEach(() => {
     value: { runtimeConfig: { ok: true, config: { appUrl: "https://app.example" } } },
   });
   __resetIssueViewTabsForTests();
-  useActiveIssueViewStore.setState({ active: {} });
+  useActiveIssueViewStore.setState({ active: {}, pageOrder: null });
   useTabStore.getState().reset();
   useTabStore.getState().switchWorkspace("acme");
   initIssueViewTabs();
@@ -56,6 +56,20 @@ beforeEach(() => {
 afterEach(() => __resetIssueViewTabsForTests());
 
 describe("desktop issue views per tab", () => {
+  it("keeps full-page issue order separate even when two tabs show the same issue", () => {
+    const path = "/acme/issues/MUL-1";
+    const first = getActiveTab(useTabStore.getState())!.id;
+    useTabStore.getState().navigateActiveSession(path);
+    const order = { paths: [path, "/acme/issues/MUL-3"], index: 0 };
+    useActiveIssueViewStore.setState({ pageOrder: order });
+
+    const second = useTabStore.getState().addTab(path, "Issue")!;
+    useTabStore.getState().setActiveTab(second);
+    expect(useActiveIssueViewStore.getState().pageOrder).toBeNull();
+    useTabStore.getState().setActiveTab(first);
+    expect(useActiveIssueViewStore.getState().pageOrder).toEqual(order);
+  });
+
   it("opens a cmd+clicked view in its own tab, and each tab keeps its view", () => {
     useTabStore.getState().navigateActiveSession("/acme/issues?view=a");
     render(<ActiveIssuesPage />);
