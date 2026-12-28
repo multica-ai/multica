@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -196,6 +197,17 @@ func (i ClientIdentity) AllowsWorkspace(workspaceID string) bool {
 		}
 	}
 	return false
+}
+
+// canReceiveWorkspaceHint reports whether the connection is known to be
+// authorized for workspaceID. Unlike AllowsWorkspace it fails closed: a
+// connection without runtimes has no workspace scope to check, so it is
+// refused.
+func (i ClientIdentity) canReceiveWorkspaceHint(workspaceID string) bool {
+	if pat := i.PersonalAccessToken; pat != nil && pat.WorkspaceID != "" && pat.WorkspaceID != workspaceID {
+		return false
+	}
+	return slices.Contains(i.AuthorizedWorkspaceIDs(), workspaceID)
 }
 
 type client struct {
@@ -576,8 +588,9 @@ func (h *Hub) NotifyWorkspacesChanged(userID string) {
 	h.notifyWorkspacesChanged(userID, "")
 }
 
-// NotifyLocalPRsChanged tells every connected daemon authenticated as userID
-// that its local-prs list for workspaceID may have a pull request to refresh.
+// NotifyLocalPRsChanged tells the connected daemons authenticated as userID and
+// authorized for workspaceID that their local-prs list for it may have a pull
+// request to refresh.
 func (h *Hub) NotifyLocalPRsChanged(userID, workspaceID string) {
 	h.notifyLocalPRsChanged(userID, workspaceID, "")
 }
@@ -636,7 +649,7 @@ func (h *Hub) notifyWorkspacesChanged(userID, eventID string) {
 	if err != nil {
 		return
 	}
-	h.notifyUserFrame(userID, data, eventID)
+	h.notifyUserFrame(userID, data, eventID, nil)
 }
 
 func (h *Hub) notifyLocalPRsChanged(userID, workspaceID, eventID string) {
@@ -647,7 +660,7 @@ func (h *Hub) notifyLocalPRsChanged(userID, workspaceID, eventID string) {
 	if err != nil {
 		return
 	}
-	h.notifyUserFrame(userID, data, eventID)
+	h.notifyUserWorkspaceFrame(userID, workspaceID, data, eventID)
 }
 
 func (h *Hub) notifyPendingWork(runtimeID, kind, eventID string) {
@@ -774,8 +787,21 @@ func (h *Hub) DeliverDaemonRuntime(scopeID string, frame []byte, eventID string)
 		} else if !deduped {
 			M.WakeupDeliveredMiss.Add(1)
 		}
-	case protocol.EventDaemonWorkspacesChanged, protocol.EventDaemonLocalPRsChanged:
-		delivered, deduped := h.notifyUserFrame(scopeID, frame, eventID)
+	case protocol.EventDaemonWorkspacesChanged:
+		delivered, deduped := h.notifyUserFrame(scopeID, frame, eventID, nil)
+		if delivered {
+			M.WakeupDeliveredHit.Add(1)
+		} else if !deduped {
+			M.WakeupDeliveredMiss.Add(1)
+		}
+	case protocol.EventDaemonLocalPRsChanged:
+		var payload protocol.LocalPRsChangedPayload
+		if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.WorkspaceID == "" {
+			slog.Debug("daemon websocket relay: invalid local_prs_changed payload", "error", err, "scope_id", scopeID, "event_id", eventID)
+			M.WakeupDeliveredMiss.Add(1)
+			return
+		}
+		delivered, deduped := h.notifyUserWorkspaceFrame(scopeID, payload.WorkspaceID, frame, eventID)
 		if delivered {
 			M.WakeupDeliveredHit.Add(1)
 		} else if !deduped {
@@ -869,11 +895,25 @@ func (h *Hub) notifyWorkspaceFrame(workspaceID string, data []byte, eventID stri
 	return delivered, deduped
 }
 
-func (h *Hub) notifyUserFrame(userID string, data []byte, eventID string) (delivered bool, deduped bool) {
+// notifyUserWorkspaceFrame delivers a hint about one workspace to the
+// connections of userID that are authorized for it.
+func (h *Hub) notifyUserWorkspaceFrame(userID, workspaceID string, data []byte, eventID string) (delivered bool, deduped bool) {
+	return h.notifyUserFrame(userID, data, eventID, func(i ClientIdentity) bool {
+		return i.canReceiveWorkspaceHint(workspaceID)
+	})
+}
+
+// notifyUserFrame delivers data to every connection of userID that allow
+// accepts. A nil allow accepts all of them and is only for account-level hints
+// that name no workspace.
+func (h *Hub) notifyUserFrame(userID string, data []byte, eventID string, allow func(ClientIdentity) bool) (delivered bool, deduped bool) {
 	h.mu.RLock()
 	clients := h.byUser[userID]
 	slow := make([]*client, 0)
 	for c := range clients {
+		if allow != nil && !allow(c.identity) {
+			continue
+		}
 		if !c.markSeen(eventID) {
 			deduped = true
 			continue
