@@ -779,14 +779,10 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	// empty task. opts.Model is the single funnel for both agent.model and the
 	// daemon-wide MULTICA_ANTIGRAVITY_MODEL default (resolved in daemon.go), so
 	// validating it here covers every source — UI free-text, API, a persisted
-	// value, and the env default alike. Reject a non-empty model the installed
-	// CLI definitively does not advertise, with an actionable error. Validation
-	// is fail-OPEN: if the `agy models` catalog can't be discovered we let agy
-	// resolve the value itself rather than blocking the run on a discovery
-	// hiccup (see antigravityModelError).
+	// value, and the env default alike.
+	agyCmd := b.cfg.commandAt(execPath)
 	if opts.Model != "" {
-		catalog, _ := ListModels(ctx, "antigravity", b.cfg.commandAt(execPath))
-		if err := antigravityModelError(opts.Model, catalog.Models); err != nil {
+		if err := validateAntigravityModel(ctx, agyCmd, opts.Model); err != nil {
 			return nil, err
 		}
 	}
@@ -1201,6 +1197,16 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 				trySend(msgCh, Message{Type: MessageText, Content: recovered})
 				b.cfg.Logger.Info("agy recovered empty stdout from transcript", "bytes", len(recovered))
 			}
+		}
+		if finalStatus == "completed" && opts.Model != "" && strings.TrimSpace(finalOutput) == "" {
+			// A blank success is also what agy returns for a model it no longer
+			// has. Validation may have trusted an expired catalog, so refresh it
+			// now that agy has exited: a removed model is then rejected on the
+			// next run. Runs that produced output skip this, so back-to-back
+			// tasks do not overlap an extra agy process.
+			refreshExpiredModelCache(ctx, discoveryCacheKey("antigravity", agyCmd), func(callCtx context.Context) (Catalog, error) {
+				return discovered(discoverAntigravityModels(callCtx, agyCmd))
+			})
 		}
 
 		b.cfg.Logger.Info("agy finished", "pid", cmd.Process.Pid, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
@@ -1684,6 +1690,29 @@ func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOption
 	}
 	args = append(args, filterCustomArgs(opts.CustomArgs, customBlocked, logger)...)
 	return args
+}
+
+// validateAntigravityModel rejects a model the installed CLI does not
+// advertise. A model in the last discovered catalog passes without starting
+// agy, however old that catalog is: an extra `agy models` process just before
+// or alongside the prompt can make agy's sign-in time out (#8051). Any other
+// model goes through normal discovery, so a newly released one can be picked
+// up. If that discovery fails, a model missing from the last catalog is
+// rejected; with no catalog at all validation fails OPEN and agy resolves the
+// value itself.
+func validateAntigravityModel(ctx context.Context, cmd Command, model string) error {
+	last := lastDiscoveredModels(discoveryCacheKey("antigravity", cmd))
+	if len(last) > 0 && antigravityModelError(model, last) == nil {
+		return nil
+	}
+	catalog, _ := ListModels(ctx, "antigravity", cmd)
+	if len(last) > 0 && len(catalog.Models) == 0 {
+		return fmt.Errorf(
+			"antigravity model %q is not in the last model list from `agy models`, and refreshing that list failed; if the model is new, try again later",
+			model,
+		)
+	}
+	return antigravityModelError(model, catalog.Models)
 }
 
 // antigravityModelError returns an actionable error when `model` is non-empty
