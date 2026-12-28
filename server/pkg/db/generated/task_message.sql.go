@@ -240,6 +240,39 @@ func (q *Queries) DropAutopilotRunOutput(ctx context.Context, id pgtype.UUID) er
 	return err
 }
 
+const getTaskMessageForTask = `-- name: GetTaskMessageForTask :one
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+FROM task_message
+WHERE task_id = $1 AND id = $2
+`
+
+type GetTaskMessageForTaskParams struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	ID     pgtype.UUID `json:"id"`
+}
+
+// One full message row for the transcript dialog's "show full message"
+// action. The page endpoint clips oversized rows to keep a page bounded; this
+// returns the complete stored row scoped to its task.
+func (q *Queries) GetTaskMessageForTask(ctx context.Context, arg GetTaskMessageForTaskParams) (TaskMessage, error) {
+	row := q.db.QueryRow(ctx, getTaskMessageForTask, arg.TaskID, arg.ID)
+	var i TaskMessage
+	err := row.Scan(
+		&i.ID,
+		&i.TaskID,
+		&i.Seq,
+		&i.Type,
+		&i.Tool,
+		&i.Content,
+		&i.Input,
+		&i.Output,
+		&i.CreatedAt,
+		&i.OutputTruncated,
+		&i.CallID,
+	)
+	return i, err
+}
+
 const getTaskMessageReportTarget = `-- name: GetTaskMessageReportTarget :one
 SELECT
     t.id,

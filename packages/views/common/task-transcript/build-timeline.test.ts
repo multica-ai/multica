@@ -84,13 +84,21 @@ describe("task transcript timeline", () => {
     expect(items[0]?.content).not.toContain("def456");
   });
 
-  it("carries the paginated payload truncation flag across coalesced fragments", () => {
+  it("keeps a clipped paginated fragment standalone with its message id and task", () => {
     const items = buildTimeline([
-      { ...message(1, "text", "hello "), payload_truncated: true },
+      {
+        ...message(1, "text", "hello "),
+        id: "00000000-0000-0000-0000-000000000001",
+        payload_truncated: true,
+      },
       { ...message(2, "text", "world") },
     ]);
 
+    expect(items).toHaveLength(2);
     expect(items[0]?.payloadTruncated).toBe(true);
+    expect(items[0]?.id).toBe("00000000-0000-0000-0000-000000000001");
+    expect(items[0]?.taskId).toBe("task-1");
+    expect(items[1]?.payloadTruncated).toBeUndefined();
   });
 
   it("keeps the latest created_at when coalescing streaming fragments", () => {

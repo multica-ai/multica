@@ -518,6 +518,7 @@ import {
   EMPTY_SQUAD_EXPORT_PREVIEW,
   SubscribersListSchema,
   TaskMessageListSchema,
+  TaskMessagePayloadSchema,
   TaskMessagesPageSchema,
   TaskContextReceiptResponseSchema,
   TaskUsageResponseSchema,
@@ -4366,6 +4367,17 @@ export class ApiClient {
       TaskMessagesPageSchema,
       { messages: [], limit, has_more_before: false, has_more_after: false, next_cursor: null, prev_cursor: null },
       { endpoint: "GET /api/tasks/:id/messages/page" },
+    );
+  }
+
+  /** Fetches one complete task message, used to expand a clipped page row. */
+  async getTaskMessage(taskId: string, messageId: string): Promise<TaskMessagePayload> {
+    const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/messages/${messageId}`);
+    return parseWithFallback<TaskMessagePayload>(
+      raw,
+      TaskMessagePayloadSchema,
+      { task_id: taskId, issue_id: "", seq: 0, type: "text" },
+      { endpoint: "GET /api/tasks/:id/messages/:messageId" },
     );
   }
 

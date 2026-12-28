@@ -397,6 +397,9 @@ type ChatQuickActionsPayload struct {
 
 // TaskMessagePayload represents a single agent execution message (tool call, text, etc.)
 type TaskMessagePayload struct {
+	// ID is the stored message row's UUID. The paginated endpoints include it
+	// so a clipped row can be fetched in full through the single-message route.
+	ID string `json:"id,omitempty"`
 	// CallID is an opaque tool-call identity scoped to one backend execution.
 	CallID  string         `json:"call_id,omitempty"`
 	TaskID  string         `json:"task_id"`

@@ -205,6 +205,14 @@ WHERE task_id = @task_id
 ORDER BY seq ASC, id ASC
 LIMIT @page_limit;
 
+-- name: GetTaskMessageForTask :one
+-- One full message row for the transcript dialog's "show full message"
+-- action. The page endpoint clips oversized rows to keep a page bounded; this
+-- returns the complete stored row scoped to its task.
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+FROM task_message
+WHERE task_id = $1 AND id = $2;
+
 -- name: TaskMessagePageHasMore :one
 -- One index probe per side for the page boundaries. The page response reports
 -- both directions so a client can load older history or catch up newer rows.

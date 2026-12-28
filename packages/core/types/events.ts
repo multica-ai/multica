@@ -390,6 +390,8 @@ export interface ActivityCreatedPayload {
 }
 
 export interface TaskMessagePayload {
+  /** Stored row UUID; paginated and full-message endpoints include it. */
+  id?: string;
   /** Opaque tool-call identity, scoped to one backend execution. */
   call_id?: string;
   task_id: string;

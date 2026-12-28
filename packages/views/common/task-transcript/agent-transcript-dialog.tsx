@@ -100,7 +100,7 @@ import {
   FOLLOW_EDGE_THRESHOLD,
   LINE_SCROLL_PX,
 } from "./transcript-follow";
-import { isOutputTruncated, type TimelineItem } from "./build-timeline";
+import { buildTimeline, isOutputTruncated, type TimelineItem } from "./build-timeline";
 import {
   buildLanes,
   buildSteps,
@@ -201,6 +201,12 @@ interface AgentTranscriptDialogProps {
   hasOlderMessages?: boolean;
   isFetchingOlderMessages?: boolean;
   onLoadOlderMessages?: () => void;
+  /**
+   * Whether all transcript pages are loaded. When false (the newest page is
+   * shown while older pages load in the background), run-wide values computed
+   * from the loaded steps are marked incomplete until the rest arrives.
+   */
+  transcriptComplete?: boolean;
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];
@@ -418,6 +424,7 @@ export function AgentTranscriptDialog({
   hasOlderMessages = false,
   isFetchingOlderMessages = false,
   onLoadOlderMessages,
+  transcriptComplete = true,
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
   const { t: tIssues } = useT("issues");
@@ -428,6 +435,7 @@ export function AgentTranscriptDialog({
   const { userId, role } = useCurrentMember(wsId);
   const { getActorName } = useActorName();
   const [localPurge, setLocalPurge] = useState<{ taskId: string; at: string; by: string } | null>(null);
+  const isComplete = transcriptComplete;
   const purge = task.transcript_purged_at
     ? { at: task.transcript_purged_at, by: task.transcript_purged_by ?? "" }
     : localPurge?.taskId === task.id
@@ -687,7 +695,7 @@ export function AgentTranscriptDialog({
   );
 
   const slowestMatch = useMemo(() => findSlowestCall(steps), [steps]);
-  const flagSlowest = Boolean(slowestMatch && slowestMatch.timedCount > 1);
+  const flagSlowest = Boolean(isComplete && slowestMatch && slowestMatch.timedCount > 1);
 
   const summaryLabels = useMemo<TraceSummaryLabels>(
     () => ({
@@ -933,6 +941,7 @@ export function AgentTranscriptDialog({
   }, [task.branch_name, showCopiedBranch]);
 
   const handleCopyAll = useCallback(() => {
+    if (!isComplete) return;
     const parts: string[] = [];
     const appendEvent = (event: TimelineItem) => parts.push(redactSecrets(traceEventCopyText(event)));
     for (const row of displayRows) {
@@ -963,7 +972,7 @@ export function AgentTranscriptDialog({
       if (!ok) return;
       showCopied();
     });
-  }, [displayRows, showCopied, getActorName, tIssues]);
+  }, [isComplete, displayRows, showCopied, getActorName, tIssues]);
 
   const handlePurge = useCallback(() => {
     setPurging(true);
@@ -1166,7 +1175,7 @@ export function AgentTranscriptDialog({
     !!usage;
 
   const hasInlineOutcome =
-    !toolDetailsHidden && (Boolean(outcome) || Boolean(task.branch_name));
+    !toolDetailsHidden && (Boolean(isComplete && outcome) || Boolean(task.branch_name));
 
   const waterfallVars = {
     "--twf-offset": `${offsetChars}ch`,
@@ -1380,7 +1389,10 @@ export function AgentTranscriptDialog({
         </header>
 
         {/* ── Layer 2: 3-cell summary stats strip ─────────────────────── */}
-        <dl className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0">
+        <dl
+          aria-busy={!isComplete}
+          className="grid shrink-0 grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-[1fr_1.15fr_1.35fr] sm:divide-x sm:divide-y-0"
+        >
           {/* Cell 1: Duration + model/tools split */}
           <div className="min-w-0 px-4 py-3 sm:px-5">
             <dt className="text-micro font-medium text-muted-foreground">
@@ -1390,16 +1402,25 @@ export function AgentTranscriptDialog({
               <span className="shrink-0 text-title-sm font-semibold text-foreground">
                 {duration ?? "—"}
               </span>
-              {lanes && (
+              {!isComplete ? (
                 <span
                   className="min-w-0 truncate text-caption text-muted-foreground"
-                  title={toolKindsTitle}
+                  title={t(($) => $.transcript.loading_earlier_messages)}
                 >
-                  {t(($) => $.transcript.stat_model_tool, {
-                    model: formatLaneTotal(lanes.modelMs),
-                    tools: formatLaneTotal(lanes.toolMs),
-                  })}
+                  …
                 </span>
+              ) : (
+                lanes && (
+                  <span
+                    className="min-w-0 truncate text-caption text-muted-foreground"
+                    title={toolKindsTitle}
+                  >
+                    {t(($) => $.transcript.stat_model_tool, {
+                      model: formatLaneTotal(lanes.modelMs),
+                      tools: formatLaneTotal(lanes.toolMs),
+                    })}
+                  </span>
+                )
               )}
             </dd>
           </div>
@@ -1443,7 +1464,14 @@ export function AgentTranscriptDialog({
               {t(($) => $.transcript.stat_slowest)}
             </dt>
             <dd className="mt-0.5 flex min-w-0 items-baseline">
-              {slowestMatch ? (
+              {!isComplete ? (
+                <span
+                  className="text-caption text-muted-foreground"
+                  title={t(($) => $.transcript.loading_earlier_messages)}
+                >
+                  …
+                </span>
+              ) : slowestMatch ? (
                 <button
                   type="button"
                   onClick={handleJumpToSlowest}
@@ -1490,7 +1518,7 @@ export function AgentTranscriptDialog({
 
           {hasInlineOutcome && (
             <div className="hidden min-w-0 flex-1 items-center gap-2 overflow-hidden text-caption text-muted-foreground md:flex">
-              {outcome && outcome.paths.length > 0 && (
+              {isComplete && outcome && outcome.paths.length > 0 && (
                 <span
                   className="inline-flex shrink-0 items-center gap-1.5"
                   title={outcome.paths.join("\n")}
@@ -1505,7 +1533,7 @@ export function AgentTranscriptDialog({
                   )}
                 </span>
               )}
-              {outcome && outcome.commandCount > 0 && (
+              {isComplete && outcome && outcome.commandCount > 0 && (
                 <>
                   {outcome.paths.length > 0 && <FactDot />}
                   <span className="inline-flex shrink-0 items-center gap-1">
@@ -1549,12 +1577,14 @@ export function AgentTranscriptDialog({
               !hasInlineOutcome && !(toolDetailsHidden || toolDetailsRestricted) && "ml-auto",
             )}
           >
-            {activeFilterKeys.length > 0 || trimmedQuery.length > 0
-              ? t(($) => $.transcript.steps_filtered, {
-                  shown: filteredSteps.length,
-                  total: transcriptSteps.length,
-                })
-              : t(($) => $.transcript.steps_count, { count: transcriptSteps.length })}
+            {!isComplete
+              ? t(($) => $.transcript.steps_so_far, { count: transcriptSteps.length })
+              : activeFilterKeys.length > 0 || trimmedQuery.length > 0
+                ? t(($) => $.transcript.steps_filtered, {
+                    shown: filteredSteps.length,
+                    total: transcriptSteps.length,
+                  })
+                : t(($) => $.transcript.steps_count, { count: transcriptSteps.length })}
           </span>
 
           {filterOptions.length > 0 && (
@@ -1601,6 +1631,18 @@ export function AgentTranscriptDialog({
                     </DropdownMenuItem>
                   </>
                 )}
+                {!isComplete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <div
+                      role="status"
+                      className="flex items-center gap-1.5 px-2 py-1.5 text-caption text-muted-foreground"
+                    >
+                      <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+                      {t(($) => $.transcript.loading_earlier_messages)}
+                    </div>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -1635,7 +1677,7 @@ export function AgentTranscriptDialog({
                   ? t(($) => $.transcript.sort_newest_first)
                   : t(($) => $.transcript.sort_chronological)}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={handleCopyAll}>
+              <DropdownMenuItem onClick={handleCopyAll} disabled={!isComplete}>
                 <CopyCheckIcon copied={copied} />
                 {copyTranscriptLabel}
               </DropdownMenuItem>
@@ -1656,20 +1698,25 @@ export function AgentTranscriptDialog({
         <div className="transcript-wf relative flex min-h-0 flex-1 flex-col" style={waterfallVars}>
           {!purge && onLoadOlderMessages && (hasOlderMessages || isFetchingOlderMessages) && (
             <div className="flex shrink-0 justify-center border-b px-3 py-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onLoadOlderMessages}
-                disabled={isFetchingOlderMessages}
-                aria-busy={isFetchingOlderMessages}
-                className="text-muted-foreground"
-              >
-                {isFetchingOlderMessages && (
-                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
-                )}
-                {t(($) => $.transcript.load_earlier_messages)}
-              </Button>
+              {isFetchingOlderMessages ? (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 text-caption text-muted-foreground"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                  {t(($) => $.transcript.loading_earlier_messages)}
+                </span>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onLoadOlderMessages}
+                  className="text-muted-foreground"
+                >
+                  {t(($) => $.transcript.load_earlier_messages)}
+                </Button>
+              )}
             </div>
           )}
           {!contentState && displayRows.length > 0 && (
@@ -1734,6 +1781,11 @@ export function AgentTranscriptDialog({
                   </div>
                 ) : transcriptSteps.length === 0 ? (
                   t(($) => $.transcript.no_data)
+                ) : !isComplete && trimmedQuery.length > 0 ? (
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                    {t(($) => $.transcript.loading_earlier_messages)}
+                  </div>
                 ) : (
                   t(($) => $.transcript.no_matches)
                 )}
@@ -2439,16 +2491,63 @@ const DISPLAY_CLIP_CHARS = 8000;
 
 export function StepBody({ item }: { item: TimelineItem }) {
   const { t } = useT("agents");
-  const detail = useMemo(() => traceEventDetail(item), [item]);
-  const image = useMemo(() => readImageResult(item.output), [item.output]);
-  const note = item.payloadTruncated
-    ? t(($) => $.transcript.payload_truncated_note)
-    : isOutputTruncated(item)
-      ? t(($) => $.transcript.output_truncated_note)
-      : undefined;
+  const [fullItem, setFullItem] = useState<TimelineItem | null>(null);
+  const [loadingFull, setLoadingFull] = useState(false);
+  const [fullFailed, setFullFailed] = useState(false);
+  useEffect(() => {
+    setFullItem(null);
+    setLoadingFull(false);
+    setFullFailed(false);
+  }, [item.id, item.seq, item.payloadTruncated]);
+  const shown = fullItem ?? item;
+  const detail = useMemo(() => traceEventDetail(shown), [shown]);
+  const image = useMemo(() => readImageResult(shown.output), [shown.output]);
+  const note = isOutputTruncated(shown) ? t(($) => $.transcript.output_truncated_note) : undefined;
+  const loadFull = () => {
+    if (!item.id || !item.taskId || loadingFull) return;
+    setLoadingFull(true);
+    setFullFailed(false);
+    api
+      .getTaskMessage(item.taskId, item.id)
+      .then((message) => {
+        const built = buildTimeline([message])[0];
+        if (built) setFullItem(built);
+        else setFullFailed(true);
+      })
+      .catch(() => setFullFailed(true))
+      .finally(() => setLoadingFull(false));
+  };
+  const clippedFooter =
+    item.payloadTruncated && !fullItem ? (
+      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-3 py-2 text-micro text-faint-foreground">
+        <span>{t(($) => $.transcript.payload_truncated_note)}</span>
+        {item.id && item.taskId && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={loadFull}
+            disabled={loadingFull}
+          >
+            {loadingFull && (
+              <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+            )}
+            {loadingFull
+              ? t(($) => $.transcript.loading_full_message)
+              : t(($) => $.transcript.load_full_message)}
+          </Button>
+        )}
+        {fullFailed && (
+          <span role="alert" className="text-destructive">
+            {t(($) => $.transcript.load_full_message_failed)}
+          </span>
+        )}
+      </div>
+    ) : null;
 
+  let body: ReactNode;
   if (image) {
-    return (
+    body = (
       <figure className="px-2 py-1">
         <img
           src={`data:${image.mediaType};base64,${image.base64}`}
@@ -2461,40 +2560,55 @@ export function StepBody({ item }: { item: TimelineItem }) {
         {note && <span className="block pt-1 text-micro text-faint-foreground">{note}</span>}
       </figure>
     );
-  }
+  } else {
+    const clipForDisplay = (text: string) =>
+      text.length > DISPLAY_CLIP_CHARS
+        ? `${redactSecrets(text.slice(0, DISPLAY_CLIP_CHARS))}\n${t(($) => $.transcript.display_clipped)}`
+        : redactSecrets(text);
 
-  const clipForDisplay = (text: string) =>
-    text.length > DISPLAY_CLIP_CHARS
-      ? `${redactSecrets(text.slice(0, DISPLAY_CLIP_CHARS))}\n${t(($) => $.transcript.display_clipped)}`
-      : redactSecrets(text);
-
-  switch (detail.kind) {
-    case "diff":
-      return <DiffDetailSurface lines={detail.lines} path={detail.path} />;
-    case "patch":
-      return <PatchDetailSurface files={detail.files} truncated={detail.truncated} />;
-    case "file":
-      return <FileWriteSurface text={detail.text} lineCount={detail.lineCount} path={detail.path} />;
-    case "command":
-      return (
-        <CommandDetailSurface
-          command={clipForDisplay(detail.command)}
-          params={detail.params && clipForDisplay(detail.params)}
-        />
-      );
-    default: {
-      const clipped =
-        item.type === "tool_result" ? redactSecrets(detail.text) : clipForDisplay(detail.text);
-      const path = item.type === "tool_use" ? readPathFromInput(item.input) : undefined;
-      return (
-        <ToolDetailSurface
-          text={clipped}
-          language={path ? languageForPath(path) : undefined}
-          note={note}
-        />
-      );
+    switch (detail.kind) {
+      case "diff":
+        body = <DiffDetailSurface lines={detail.lines} path={detail.path} />;
+        break;
+      case "patch":
+        body = <PatchDetailSurface files={detail.files} truncated={detail.truncated} />;
+        break;
+      case "file":
+        body = (
+          <FileWriteSurface text={detail.text} lineCount={detail.lineCount} path={detail.path} />
+        );
+        break;
+      case "command":
+        body = (
+          <CommandDetailSurface
+            command={clipForDisplay(detail.command)}
+            params={detail.params && clipForDisplay(detail.params)}
+          />
+        );
+        break;
+      default: {
+        const clipped =
+          shown.type === "tool_result"
+            ? redactSecrets(detail.text)
+            : clipForDisplay(detail.text);
+        const path = shown.type === "tool_use" ? readPathFromInput(shown.input) : undefined;
+        body = (
+          <ToolDetailSurface
+            text={clipped}
+            language={path ? languageForPath(path) : undefined}
+            note={note}
+          />
+        );
+      }
     }
   }
+
+  return (
+    <>
+      {body}
+      {clippedFooter}
+    </>
+  );
 }
 
 function readPathFromInput(input: Record<string, unknown> | undefined): string | undefined {

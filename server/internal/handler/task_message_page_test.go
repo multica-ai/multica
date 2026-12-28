@@ -205,6 +205,18 @@ func TestTaskMessagesPageClipsOversizedItem(t *testing.T) {
 	if page.Messages[1].Input != nil {
 		t.Fatalf("oversized input survived page budget: %v", page.Messages[1].Input)
 	}
+	if page.Messages[0].ID == "" || page.Messages[1].ID == "" {
+		t.Fatalf("page messages missing ids: %+v", page.Messages)
+	}
+
+	// The single-message route returns the clipped row in full.
+	fullReq := withURLParams(newRequest(http.MethodGet, "/api/tasks/"+taskID+"/messages/"+page.Messages[0].ID, nil), "taskId", taskID, "messageId", page.Messages[0].ID)
+	fullReq = fullReq.WithContext(middleware.SetMemberContext(fullReq.Context(), testWorkspaceID, db.Member{}))
+	var full protocol.TaskMessagePayload
+	testutil.Call(t, testHandler.GetTaskMessageByUser, fullReq).Want(http.StatusOK).JSON(&full)
+	if full.ID != page.Messages[0].ID || full.Output != big || full.PayloadTruncated {
+		t.Fatalf("full message = id:%q output:%d truncated:%v, want id:%q output:%d", full.ID, len(full.Output), full.PayloadTruncated, page.Messages[0].ID, len(big))
+	}
 
 	// The legacy full endpoint remains complete and unmarked.
 	req := withURLParam(newRequest(http.MethodGet, "/api/tasks/"+taskID+"/messages", nil), "taskId", taskID)
@@ -229,6 +241,14 @@ func TestTaskMessagesPageToolDetailsAudienceAndDaemonRoute(t *testing.T) {
 	if len(restricted.Messages) != 3 || !restricted.Messages[1].DetailsHidden || restricted.Messages[1].Input != nil || restricted.Messages[1].Output != "" {
 		t.Fatalf("restricted page = %+v", restricted.Messages)
 	}
+	// The full-message route applies the same tool-details audience.
+	fullReq := withURLParams(taskMessagePageRequest(t, taskID, ""), "taskId", taskID, "messageId", restricted.Messages[1].ID)
+	fullReq.Header.Set("X-User-ID", plainMember)
+	var restrictedFull protocol.TaskMessagePayload
+	testutil.Call(t, testHandler.GetTaskMessageByUser, fullReq).Want(http.StatusOK).JSON(&restrictedFull)
+	if !restrictedFull.DetailsHidden || restrictedFull.Input != nil || restrictedFull.Output != "" {
+		t.Fatalf("restricted full message = %+v", restrictedFull)
+	}
 
 	// Daemon auth sees the page in the same chronological shape.
 	daemonReq := newOwnerDaemonRequest(http.MethodGet, "/api/tasks/"+taskID+"/messages/page?limit=2", nil)
@@ -251,6 +271,29 @@ func TestTaskMessagesPageToolDetailsAudienceAndDaemonRoute(t *testing.T) {
 	}
 }
 
+func TestGetTaskMessageByUserRejectsOtherTaskAndInvalidID(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	taskID := seedBatchTask(t, "task-message-full-owner")
+	dbfx.Insert(t, "task_message", testutil.Cols{
+		"id":      "00000000-0000-0000-0000-000000000101",
+		"task_id": taskID,
+		"seq":     1,
+		"type":    "text",
+		"content": "owned",
+	})
+	otherTaskID := seedBatchTask(t, "task-message-full-other")
+	req := withURLParams(taskMessagePageRequest(t, taskID, ""), "taskId", taskID, "messageId", "00000000-0000-0000-0000-000000000101")
+	testutil.Call(t, testHandler.GetTaskMessageByUser, req).Want(http.StatusOK)
+
+	otherReq := withURLParams(taskMessagePageRequest(t, otherTaskID, ""), "taskId", otherTaskID, "messageId", "00000000-0000-0000-0000-000000000101")
+	testutil.Call(t, testHandler.GetTaskMessageByUser, otherReq).Want(http.StatusNotFound)
+
+	badReq := withURLParams(taskMessagePageRequest(t, taskID, ""), "taskId", taskID, "messageId", "not-a-uuid")
+	testutil.Call(t, testHandler.GetTaskMessageByUser, badReq).Want(http.StatusBadRequest)
+}
+
 func reflectIntsEqual(a, b []int) bool {
 	if len(a) != len(b) {
 		return false
@@ -265,7 +308,7 @@ func reflectIntsEqual(a, b []int) bool {
 
 // BenchmarkTaskMessagesPage compares the legacy full-array transcript with the
 // newest 50-row cursor page on a 2,000-message run where each tool result is
-// 16 KiB. Run with:
+// 8 KiB. Run with:
 //
 //	go test ./internal/handler -run '^$' -bench '^BenchmarkTaskMessagesPage$' -benchtime=3x -count=1 -benchmem
 func BenchmarkTaskMessagesPage(b *testing.B) {
@@ -285,7 +328,7 @@ func BenchmarkTaskMessagesPage(b *testing.B) {
 	})
 	if _, err := testPool.Exec(context.Background(), `
 		INSERT INTO task_message (task_id, seq, type, tool, output)
-		SELECT $1, g, 'tool_result', 'Bash', repeat('x', 16384)
+		SELECT $1, g, 'tool_result', 'Bash', repeat('x', 8192)
 		FROM generate_series(1, 2000) g
 	`, taskID); err != nil {
 		b.Fatalf("seed task messages: %v", err)

@@ -274,9 +274,55 @@ func (h *Handler) ListTaskMessagesByUserPage(w http.ResponseWriter, r *http.Requ
 	issueID := uuidToString(task.IssueID)
 	resp := make([]protocol.TaskMessagePayload, len(data.rows))
 	for i, m := range data.rows {
-		resp[i] = clipTaskMessagePayload(audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID)))
+		payload := audience.payloadFor(reader, taskMessageToPayload(m, taskID, issueID))
+		payload.ID = uuidToString(m.ID)
+		resp[i] = clipTaskMessagePayload(payload)
 	}
 	writeJSON(w, http.StatusOK, taskMessagePageResponse(resp, params.limit, data))
+}
+
+// GetTaskMessageByUser returns one complete message row for the transcript
+// dialog's "show full message" action. Page responses clip oversized content;
+// this route reads the stored row without clipping, with the same access and
+// tool-details rules as the transcript list.
+func (h *Handler) GetTaskMessageByUser(w http.ResponseWriter, r *http.Request) {
+	task, ok := h.loadTaskForUser(w, r)
+	if !ok {
+		return
+	}
+	messageID, err := util.ParseUUID(chi.URLParam(r, "messageId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid message id")
+		return
+	}
+	row, err := h.Queries.GetTaskMessageForTask(r.Context(), db.GetTaskMessageForTaskParams{
+		TaskID: task.ID,
+		ID:     messageID,
+	})
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "message not found")
+			return
+		}
+		if writeQueryCancellation(w, r, err) {
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load task message")
+		return
+	}
+	h.watchTaskTranscript(r.Context(), task)
+	audience, err := h.loadToolDetailsAudience(r.Context(), task.AgentID)
+	if err != nil && !isNotFound(err) {
+		writeError(w, http.StatusInternalServerError, "failed to load task message")
+		return
+	}
+	reader := ""
+	if audience.restricted {
+		reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+	}
+	payload := audience.payloadFor(reader, taskMessageToPayload(row, uuidToString(task.ID), uuidToString(task.IssueID)))
+	payload.ID = uuidToString(row.ID)
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // ListTaskMessagesPage returns one cursor-paginated transcript page for daemon
@@ -304,7 +350,9 @@ func (h *Handler) ListTaskMessagesPage(w http.ResponseWriter, r *http.Request) {
 	issueID := uuidToString(task.IssueID)
 	resp := make([]protocol.TaskMessagePayload, len(data.rows))
 	for i, m := range data.rows {
-		resp[i] = clipTaskMessagePayload(taskMessageToPayload(m, taskID, issueID))
+		payload := taskMessageToPayload(m, taskID, issueID)
+		payload.ID = uuidToString(m.ID)
+		resp[i] = clipTaskMessagePayload(payload)
 	}
 	writeJSON(w, http.StatusOK, taskMessagePageResponse(resp, params.limit, data))
 }

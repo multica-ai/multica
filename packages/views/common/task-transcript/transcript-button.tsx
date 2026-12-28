@@ -11,6 +11,7 @@ import {
 } from "@multica/ui/components/ui/tooltip";
 import { api } from "@multica/core/api";
 import {
+  TASK_MESSAGES_SETTLE_MS,
   chatKeys,
   isTaskMessageTaskId,
   taskMessagesOptions,
@@ -120,15 +121,39 @@ export function TranscriptButton({
     !liveCacheMode &&
     !onOpenTranscript &&
     isTaskMessageTaskId(task.id);
+  // An ended run can still receive its final messages for about two minutes;
+  // mirror `useTaskMessages` so reopening the dialog in that window refetches
+  // instead of serving a cached transcript without its tail.
+  const settledAt = Date.parse(task.completed_at ?? "") + TASK_MESSAGES_SETTLE_MS;
   const pageQuery = useInfiniteQuery({
     ...taskMessagesPageOptions(task.id),
     enabled: open && terminalPageMode,
+    staleTime: ({ state }) => (state.dataUpdatedAt >= settledAt ? Infinity : 0),
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
   });
+  const {
+    hasNextPage: hasOlderPages,
+    isFetchingNextPage: isFetchingOlderPages,
+    isFetchNextPageError: olderPagesFailed,
+    fetchNextPage,
+  } = pageQuery;
   const pageMessages = useMemo(() => {
     const pages = pageQuery.data?.pages ?? [];
     return [...pages].reverse().flatMap((page) => page.messages);
   }, [pageQuery.data]);
   const pageItems = useMemo(() => buildTimeline(pageMessages), [pageMessages]);
+  const transcriptComplete =
+    !terminalPageMode || (Boolean(pageQuery.data) && !hasOlderPages);
+
+  // Show the newest page immediately, then load the remaining older pages in
+  // the background so step counts, stats, search and Copy all cover the whole
+  // run. A failed page stops the loop and leaves the retry button visible.
+  useEffect(() => {
+    if (!open || !terminalPageMode) return;
+    if (!hasOlderPages || isFetchingOlderPages || olderPagesFailed) return;
+    void fetchNextPage();
+  }, [open, terminalPageMode, hasOlderPages, isFetchingOlderPages, olderPagesFailed, fetchNextPage]);
 
   // Latch the live path for the duration of an open session. The parent flips
   // `isLive` to false the moment the task finishes; without the latch the
@@ -254,10 +279,13 @@ export function TranscriptButton({
                 <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
               ) : undefined
             }
-            hasOlderMessages={terminalPageMode && pageQuery.hasNextPage}
-            isFetchingOlderMessages={terminalPageMode && pageQuery.isFetchingNextPage}
+            transcriptComplete={transcriptComplete}
+            hasOlderMessages={terminalPageMode && hasOlderPages}
+            isFetchingOlderMessages={terminalPageMode && isFetchingOlderPages}
             onLoadOlderMessages={
-              terminalPageMode ? () => { void pageQuery.fetchNextPage(); } : undefined
+              terminalPageMode && hasOlderPages
+                ? () => { void fetchNextPage(); }
+                : undefined
             }
             onTranscriptPurged={() => {
               if (terminalPageMode) {

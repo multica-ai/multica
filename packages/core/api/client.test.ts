@@ -1601,6 +1601,28 @@ describe("ApiClient", () => {
     expect(page.has_more_before).toBe(true);
   });
 
+  it("fetches one complete task message by id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({
+        id: "msg-1",
+        task_id: "task-1",
+        issue_id: "issue-1",
+        seq: 7,
+        type: "tool_result",
+        tool: "Bash",
+        output: "full output",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const message = await client.getTaskMessage("task-1", "msg-1");
+    const request = new URL(fetchMock.mock.calls[0]![0]);
+    expect(request.pathname).toBe("/api/tasks/task-1/messages/msg-1");
+    expect(message.id).toBe("msg-1");
+    expect(message.output).toBe("full output");
+  });
+
   it("falls back to an empty task message page for a malformed response", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ messages: "nope" }),
