@@ -22,6 +22,7 @@ import (
 
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // codexBlockedArgs are flags hardcoded by the daemon that must not be
@@ -203,6 +204,13 @@ const CodexHandshakeTimeoutMarker = "codex app-server handshake timeout"
 // CodexGuardianRateLimitMarker identifies an in-turn approval retry loop that
 // the adapter stopped after repeated reviewer failures.
 const CodexGuardianRateLimitMarker = "codex Guardian approval rate-limit circuit open"
+
+// codexRoutingTimeoutError is how Codex reports that looking up the backend of
+// the signed-in ChatGPT workspace timed out. Codex does the lookup before each
+// model request and spends its own reconnects first, so a turn that ends on it
+// could not reach the provider. A failed remote compaction puts its own label
+// in front of the same sentence.
+const codexRoutingTimeoutError = "workspace routing discovery timed out"
 
 const codexGuardianRateLimitThreshold = 2
 const codexGuardianReviewDedupWindow = 32
@@ -2070,7 +2078,18 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		outputMu.Lock()
 		finalOutput := codexDeliverableOutput(output)
+		toolObserved := output.toolObserved
 		outputMu.Unlock()
+
+		// Tag the failure as retryable only when Codex itself ended the turn on
+		// a routing timeout and no tool or subagent started: resuming the
+		// session does not undo a call that already ran. A process exit is
+		// excluded because its error text carries unrelated stderr.
+		if finalStatus == "failed" && processExitErr == nil &&
+			strings.HasSuffix(finalError, codexRoutingTimeoutError) &&
+			!toolObserved && !c.hasUnfinishedBackgroundWork() {
+			finalError = taskfailure.CodexRoutingFailurePrefix + ": " + finalError
+		}
 
 		// Codex sometimes omits usage from JSON-RPC notifications, and can also
 		// omit the configured model when the agent relies on Codex's default.
@@ -2658,6 +2677,8 @@ type codexOutputSelection struct {
 	// startedToolCalls holds the call IDs whose start this turn observed, so
 	// their end can be told apart from an end that arrives without one.
 	startedToolCalls map[string]struct{}
+	// toolObserved is set by any tool call start or end in this turn.
+	toolObserved bool
 }
 
 func (s *codexOutputSelection) observeAgentMessage(text, phase string) {
@@ -2684,6 +2705,7 @@ func (s *codexOutputSelection) observeAgentMessage(text, phase string) {
 // The transcript is untouched: the text already reached the message channel,
 // and the clearing only affects what Result.Output may still adopt.
 func (s *codexOutputSelection) observeToolActivity(callID string, started bool) {
+	s.toolObserved = true
 	if started {
 		if callID != "" {
 			if s.startedToolCalls == nil {
