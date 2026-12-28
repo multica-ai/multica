@@ -75,7 +75,7 @@ func NewS3StorageFromEnv() *S3Storage {
 		return nil
 	}
 
-	cdnDomain := os.Getenv("CLOUDFRONT_DOMAIN")
+	cdnDomain := strings.TrimRight(os.Getenv("CLOUDFRONT_DOMAIN"), "/")
 
 	endpointURL := os.Getenv("AWS_ENDPOINT_URL")
 	usePathStyle := s3UsePathStyleFromEnv(endpointURL)
@@ -278,7 +278,7 @@ func (s *S3Storage) KeyFromURL(rawURL string) string {
 	// prefix that we used to write before the suffix bug was fixed.
 	prefixes := make([]string, 0, 5)
 	if s.cdnDomain != "" {
-		prefixes = append(prefixes, "https://"+s.cdnDomain+"/")
+		prefixes = append(prefixes, "https://"+strings.TrimRight(s.cdnDomain, "/")+"/")
 	}
 	if s.region != "" {
 		// virtual-hosted-style: https://<bucket>.s3.<region>.amazonaws.com/<key>
@@ -507,7 +507,7 @@ func (s *S3Storage) UploadStream(ctx context.Context, key string, data io.Reader
 // https://s3.<region>.amazonaws.com/<bucket>/<key>.
 func (s *S3Storage) uploadedURL(key string) string {
 	if s.cdnDomain != "" {
-		return fmt.Sprintf("https://%s/%s", s.cdnDomain, key)
+		return fmt.Sprintf("https://%s/%s", strings.TrimRight(s.cdnDomain, "/"), key)
 	}
 	if s.endpointURL != "" {
 		return customEndpointObjectURL(s.endpointURL, s.bucket, key, s.usePathStyle)

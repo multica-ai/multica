@@ -866,3 +866,15 @@ func TestS3StorageGCSConcurrentRequests(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestS3StorageCloudFrontTrailingSlash(t *testing.T) {
+	store := &S3Storage{cdnDomain: "cdn.example.com/", bucket: "b", region: "us-east-1"}
+	gotURL := store.uploadedURL("workspaces/ws1/abc.png")
+	wantURL := "https://cdn.example.com/workspaces/ws1/abc.png"
+	if gotURL != wantURL {
+		t.Fatalf("uploadedURL = %q, want %q", gotURL, wantURL)
+	}
+	if gotKey := store.KeyFromURL(wantURL); gotKey != "workspaces/ws1/abc.png" {
+		t.Fatalf("KeyFromURL(%q) = %q, want workspaces/ws1/abc.png", wantURL, gotKey)
+	}
+}
