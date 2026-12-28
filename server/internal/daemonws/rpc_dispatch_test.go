@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -231,15 +232,64 @@ func TestRPCDispatch_ServerTimeoutCancelsHandler(t *testing.T) {
 }
 
 // TestRPCDispatch_HandlerPanicRecoveredAsError ensures a panicking RPC handler
-// returns a 500 error frame instead of crashing the server process.
+// returns a 500 error frame without running AfterRPCResponse callbacks or
+// crashing the server process, and releases its concurrency slot.
 func TestRPCDispatch_HandlerPanicRecoveredAsError(t *testing.T) {
+	var cleanupRan atomic.Bool
 	hub := NewHub()
 	hub.SetRPCHandler(func(ctx context.Context, identity ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
-		panic("boom")
+		if method == "tasks.claim" {
+			if !AfterRPCResponse(ctx, func() { cleanupRan.Store(true) }) {
+				t.Error("hub request has no completion phase")
+			}
+			panic("boom")
+		}
+		return http.StatusOK, json.RawMessage(`{"ok":true}`), nil
 	})
 	conn := dialRPCTestConn(t, hub, ClientIdentity{DaemonID: "daemon-1", RuntimeIDs: []string{"rt-1"}})
 	resp := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-panic", Method: "tasks.claim"})
 	if resp.RequestID != "req-panic" || resp.Status != http.StatusInternalServerError || resp.Error == "" {
 		t.Fatalf("resp = %+v, want req-panic with 500 + error", resp)
+	}
+	// A subsequent request proves the semaphore slot was released and the connection survived.
+	next := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-after", Method: "tasks.ping"})
+	if next.RequestID != "req-after" || next.Status != http.StatusOK || next.Error != "" {
+		t.Fatalf("next resp = %+v, want req-after with 200 OK", next)
+	}
+	if cleanupRan.Load() {
+		t.Fatal("AfterRPCResponse callback ran despite handler panic")
+	}
+}
+
+// TestRPCDispatch_CompletionCallbackPanicRecovered ensures a panic in an
+// AfterRPCResponse callback does not crash the server or send a duplicate
+// error frame, and releases the concurrency slot.
+func TestRPCDispatch_CompletionCallbackPanicRecovered(t *testing.T) {
+	cleanupDone := make(chan struct{})
+	hub := NewHub()
+	hub.SetRPCHandler(func(ctx context.Context, identity ClientIdentity, method string, body json.RawMessage) (int, json.RawMessage, error) {
+		if method == "tasks.claim" {
+			if !AfterRPCResponse(ctx, func() {
+				defer close(cleanupDone)
+				panic("cleanup boom")
+			}) {
+				t.Error("hub request has no completion phase")
+			}
+		}
+		return http.StatusOK, json.RawMessage(`{"ok":true}`), nil
+	})
+	conn := dialRPCTestConn(t, hub, ClientIdentity{DaemonID: "daemon-1", RuntimeIDs: []string{"rt-1"}})
+	resp := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-ok", Method: "tasks.claim"})
+	if resp.RequestID != "req-ok" || resp.Status != http.StatusOK || resp.Error != "" {
+		t.Fatalf("resp = %+v, want req-ok with 200 OK", resp)
+	}
+	select {
+	case <-cleanupDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for AfterRPCResponse callback")
+	}
+	next := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-after", Method: "tasks.ping"})
+	if next.RequestID != "req-after" || next.Status != http.StatusOK || next.Error != "" {
+		t.Fatalf("next resp = %+v, want req-after with 200 OK (no duplicate error frame)", next)
 	}
 }

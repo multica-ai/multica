@@ -1171,12 +1171,6 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 	}
 	go func() {
 		defer func() { <-c.rpcSem }()
-		defer func() {
-			if r := recover(); r != nil {
-				slog.Error("daemon websocket rpc handler panicked", "method", req.Method, "request_id", req.RequestID, "panic", r)
-				c.sendRPCResponse(req.RequestID, http.StatusInternalServerError, nil, "internal error")
-			}
-		}()
 		// Bound server-side execution by the caller's requested budget (in
 		// addition to the connection ctx), so a slow RPC is cancelled — and its
 		// work rolled back — rather than committing after the daemon has already
@@ -1191,16 +1185,41 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 		}
 		completion := &rpcCompletion{}
 		hctx = context.WithValue(hctx, rpcCompletionKey{}, completion)
-		defer completion.run()
-		status, body, err := handler(hctx, c.identity, req.Method, req.Body)
+		var (
+			status   int
+			body     json.RawMessage
+			err      error
+			panicked bool
+		)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					panicked = true
+					slog.Error("daemon websocket rpc handler panicked", "method", req.Method, "request_id", req.RequestID, "panic", r)
+					c.sendRPCResponse(req.RequestID, http.StatusInternalServerError, nil, "internal error")
+				}
+			}()
+			status, body, err = handler(hctx, c.identity, req.Method, req.Body)
+		}()
+		if panicked {
+			return
+		}
 		if err != nil {
 			if status < 400 {
 				status = http.StatusInternalServerError
 			}
 			c.sendRPCResponse(req.RequestID, status, nil, err.Error())
-			return
+		} else {
+			c.sendRPCResponse(req.RequestID, status, body, "")
 		}
-		c.sendRPCResponse(req.RequestID, status, body, "")
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("daemon websocket rpc completion callback panicked", "method", req.Method, "request_id", req.RequestID, "panic", r)
+				}
+			}()
+			completion.run()
+		}()
 	}()
 }
 
