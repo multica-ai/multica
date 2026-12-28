@@ -574,6 +574,23 @@ describe("resolveV1SidebarProjects (static manually maintained)", () => {
     expect(resolveV1SidebarProjects(saved).visible.map(row => row.project.id)).toEqual(["peer"]);
   });
 
+  it("keeps pinned projects in their saved slots across a drag and unpin", () => {
+    const projectOrder = ["a", "b", "c", "d"];
+    const input = {
+      projects: projectOrder.map((id) => makeProject(id, id)),
+      activeProjectId: null,
+      userId: "u-1",
+      prefs: { ...DEFAULT_V1_SIDEBAR_PREFS, projectsInitialized: true, projectOrder },
+    };
+    const pinnedIds = new Set(["a", "c"]);
+    const { visible } = resolveV1SidebarProjects({ ...input, pinnedIds });
+    expect(visible.map((row) => row.project.id)).toEqual(["b", "d"]);
+
+    const prefs = computeReorderProjects(input.prefs, ["d", "b"]);
+    const unpinned = resolveV1SidebarProjects({ ...input, prefs });
+    expect(unpinned.visible.map((row) => row.project.id)).toEqual(["a", "d", "c", "b"]);
+  });
+
   it("excludes cancelled and completed projects by default even when created or led by the user, while allowing explicit star override", () => {
     const projects = [
       makeProject("p-planned", "Planned", { creatorId: "u-1", status: "planned" }),
@@ -638,6 +655,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       issuesCollapsed: true,
       inboxWorkingCollapsed: true,
       inboxWorkingOthersCollapsed: true,
+      inboxNotificationsCompact: true,
       inboxWorkingCompact: false,
       inboxWorkingScope: "workspace" as const,
       inboxWorkingShowInSidebar: false,
@@ -656,6 +674,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
       issuesCollapsed: "not-a-bool",
       inboxWorkingCollapsed: "yes",
       inboxWorkingOthersCollapsed: "nope",
+      inboxNotificationsCompact: "yes",
       inboxWorkingCompact: "no",
       inboxWorkingScope: "everything",
       inboxWorkingShowInSidebar: "never",
@@ -669,6 +688,7 @@ describe("v1 sidebar preference mutators & cloud doc serialization", () => {
     expect(resilient.issuesCollapsed).toBe(false);
     expect(resilient.inboxWorkingCollapsed).toBe(false);
     expect(resilient.inboxWorkingOthersCollapsed).toBe(false);
+    expect(resilient.inboxNotificationsCompact).toBe(false);
     expect(resilient.inboxWorkingCompact).toBe(true);
     expect(resilient.inboxWorkingScope).toBe("mine");
     expect(resilient.inboxWorkingShowInSidebar).toBe(true);

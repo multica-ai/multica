@@ -376,15 +376,7 @@ describe("IssueStatusesTab", () => {
     ).toHaveLength(1);
   });
 
-  // A toggle that can only ever reveal nothing is not worth a row of chrome.
-  it("offers the archived toggle only once something is archived", () => {
-    catalog = [BUILT_IN_IN_REVIEW, entry({ key: "qa", name: "QA" })];
-    render(<IssueStatusesTab />);
-
-    expect(archivedToggle()).toBeNull();
-  });
-
-  it("allows a single custom status to move relative to built-ins", () => {
+  it("offers reordering but no archive toggle for a single active custom status", () => {
     catalog = [BUILT_IN_IN_REVIEW, entry({ key: "qa", name: "QA" })];
     render(<IssueStatusesTab />);
 
@@ -393,6 +385,7 @@ describe("IssueStatusesTab", () => {
         en.issue_statuses.actions.reorder.replace("{{name}}", "QA"),
       ),
     ).toBeInTheDocument();
+    expect(archivedToggle()).toBeNull();
   });
 
   it("offers reorder once a category holds two", () => {

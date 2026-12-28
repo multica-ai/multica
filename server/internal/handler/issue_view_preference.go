@@ -124,6 +124,10 @@ type PutIssueViewPreferenceRequest struct {
 	ScopeType string          `json:"scope_type"`
 	ScopeID   *string         `json:"scope_id"`
 	Prefs     json.RawMessage `json:"prefs"`
+	// ChangedKeys names the top-level keys this write changed; the rest of the
+	// saved document stays. Absent (older clients), Prefs replaces all of it.
+	// The project list merges by its own rule and ignores it.
+	ChangedKeys []string `json:"changed_keys"`
 }
 
 func (h *Handler) PutIssueViewPreference(w http.ResponseWriter, r *http.Request) {
@@ -168,6 +172,7 @@ func (h *Handler) PutIssueViewPreference(w http.ResponseWriter, r *http.Request)
 			ScopeType:   req.ScopeType,
 			ScopeID:     scopeID,
 			Prefs:       req.Prefs,
+			ChangedKeys: req.ChangedKeys,
 		})
 	}
 	if err != nil {

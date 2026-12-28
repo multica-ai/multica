@@ -63,6 +63,11 @@ var ErrRepoNotConfigured = errors.New("repo is not configured for this workspace
 // stale-heartbeat sweep.
 var ErrNoRuntimesToRegister = errors.New("no agent runtimes could be registered")
 
+// errCustomRuntimesUnknown accompanies ErrNoRuntimesToRegister when the
+// workspace's custom runtimes could not be fetched, so this host may have a
+// runtime to register after all.
+var errCustomRuntimesUnknown = errors.New("custom runtimes could not be fetched")
+
 // errNoWorkspaceRuntimesRegistered is returned by syncWorkspacesFromAPI when a
 // round left every workspace without a runtime. At startup that is normally
 // fatal — a daemon hosting nothing has nothing to do, and failing loudly beats
@@ -2393,16 +2398,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 		"launched_by", d.cfg.LaunchedBy,
 	)
 
-	// Mark the daemon-owned workspaces tree before any task runs. A sandbox
-	// fault can strip every MULTICA_* env var from an agent subprocess; the
-	// per-workdir marker then only protects cwds inside the workdir, and a
-	// subprocess that escaped to the workdir's parent would fall back to the
-	// user's config PAT. The root marker makes the CLI fail closed anywhere
-	// under the tree. Non-fatal: Prepare re-ensures it per task.
-	if err := execenv.EnsureWorkspacesRootMarker(d.cfg.WorkspacesRoot); err != nil {
-		d.logger.Warn("workspaces root marker not written; CLI fail-closed guard limited to task workdirs", "error", err)
-	}
-
 	// Load auth token from CLI config.
 	if err := d.resolveAuth(); err != nil {
 		return err
@@ -2436,6 +2431,19 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// Deregister runtimes on shutdown (uses a fresh context since ctx will be cancelled).
 	defer d.deregisterRuntimes()
 
+	// Mark the daemon-owned workspaces tree before any task runs. A sandbox
+	// fault can strip every MULTICA_* env var from an agent subprocess; the
+	// per-workdir marker then only protects cwds inside the workdir, and a
+	// subprocess that escaped to the workdir's parent would fall back to the
+	// user's config PAT. The root marker makes the CLI fail closed anywhere
+	// under the tree. Non-fatal: Prepare re-ensures it per task.
+	//
+	// Only after preflight: the root may be a directory the user works in, and
+	// a failed start must not leave their own commands refused there (#13819).
+	if err := execenv.EnsureWorkspacesRootMarker(d.cfg.WorkspacesRoot); err != nil {
+		d.logger.Warn("workspaces root marker not written; CLI fail-closed guard limited to task workdirs", "error", err)
+	}
+
 	// Start workspace sync loop to discover newly created workspaces.
 	go d.workspaceSyncLoop(ctx)
 	go d.terminalReportReplayLoop(ctx)
@@ -2449,6 +2457,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 
 	taskWakeups := make(chan taskWakeup, 256)
 	go d.taskWakeupLoop(ctx, taskWakeups)
+	go d.taskCheckLoop(ctx)
 	go d.heartbeatLoop(ctx)
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
@@ -3303,8 +3312,13 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		// disabled-everywhere state" so duplicate change notifications are a
 		// no-op instead of a re-empty-register loop. Initial-registration
 		// callers that don't care about the sig discard it via _.
-		if profileErr != nil {
-			return nil, profileSig, fmt.Errorf("%w: read custom runtimes: %w", ErrNoRuntimesToRegister, profileErr)
+		// Only a server old enough to need the legacy workspace endpoint can
+		// lack custom runtimes. From any other, a 404 is a failure to answer.
+		var response *requestError
+		unsupported := errors.As(profileErr, &response) && response.StatusCode == http.StatusNotFound &&
+			d.client.usesLegacyWorkspaceEndpoint()
+		if profileErr != nil && !unsupported {
+			return nil, profileSig, fmt.Errorf("%w: %w: %w", ErrNoRuntimesToRegister, errCustomRuntimesUnknown, profileErr)
 		}
 		return nil, profileSig, ErrNoRuntimesToRegister
 	}
@@ -3405,7 +3419,8 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 // restart. Returns the empty string when the fetch failed — callers must treat
 // that as "unknown, do not overwrite a previously-stored signature" (otherwise
 // a transient 5xx would silently flip the daemon into thinking the workspace
-// has zero profiles). The error is the reason for that empty signature.
+// has zero profiles). The fetch error is returned alongside so the caller can
+// report it when nothing else was collected; it does not fail registration.
 func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, runtimes *[]map[string]string, failedProfiles *[]map[string]string, registration *protocol.RestartRegistration) (string, error) {
 	resp, err := d.client.GetRuntimeProfiles(ctx, workspaceID, d.cfg.DaemonID)
 	if err != nil {
@@ -4775,14 +4790,46 @@ func isStartupWorkspaceRetryable(err error) bool {
 // register runtimes once one appears.
 func (d *Daemon) preflightAuth(ctx context.Context) error {
 	d.tryRenewToken(ctx)
-	err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
-	if d.startupMayProceedWithoutRuntimes(err) {
-		d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
-			"the runtime registers when it finishes")
-		return nil
+	for backoff := handoffRetryMin; ; backoff = min(backoff*2, handoffRetryMax) {
+		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
+		if d.startupMayProceedWithoutRuntimes(err) {
+			d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
+				"the runtime registers when it finishes")
+			return nil
+		}
+		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || isStartupRefusal(err) {
+			return err
+		}
+		// Wait up to a fifth less than the backoff, so machines that restarted
+		// together do not retry together.
+		wait := backoff - time.Duration(rand.Int63n(int64(backoff/5)))
+		d.logger.Warn("startup after restart failed; retrying", "error", err, "retry_in", wait)
+		if sleepErr := retrySleep(ctx, wait); sleepErr != nil {
+			return sleepErr
+		}
 	}
-	return err
 }
+
+// isStartupRefusal reports whether a failed startup got a definite answer: a
+// rejected token, a 403 that says why, or no agent tools on this machine.
+// Anything else may be an outage. A proxy in front of a stopped server can
+// answer with a 404, a 429 or an HTML page just as well as with a 502.
+func isStartupRefusal(err error) bool {
+	var response *requestError
+	if errors.As(err, &response) {
+		return response.StatusCode == http.StatusUnauthorized ||
+			(response.StatusCode == http.StatusForbidden && response.Body != "")
+	}
+	return errors.Is(err, ErrNoRuntimesToRegister) && !errors.Is(err, errCustomRuntimesUnknown)
+}
+
+// Backoff between startup attempts of a handoff successor. Its predecessor has
+// already exited and nobody is watching the start, so exiting on an outage
+// would leave the machine offline until someone starts the daemon by hand.
+const (
+	handoffRetryMin = 5 * time.Second
+	handoffRetryMax = 30 * time.Second
+)
 
 // startupMayProceedWithoutRuntimes reports whether a startup that registered
 // nothing may continue anyway.
@@ -4797,7 +4844,8 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 //
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
 // genuinely empty machine all still fail startup, because for those the daemon
-// has no reason to believe the answer is coming.
+// has no reason to believe the answer is coming. A handoff successor instead
+// waits unless it was refused; see isStartupRefusal.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
 	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
 }
@@ -5082,11 +5130,12 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 
 	var registered int
 	var removed int
+	// registerErr is a failure from this round's registrations, preferring one
+	// that is not a refusal, so a round that registered nothing can tell an
+	// outage from a refusal.
+	var registerErr error
+	// nothingToRegister counts workspaces known to have no runtime for this host.
 	var nothingToRegister int
-	// customRuntimesUnknown is set when nothing could be registered but the
-	// workspace's custom runtimes could not be read, so installing an agent may
-	// not be what is missing.
-	var customRuntimesUnknown error
 	for id, info := range apiIDs {
 		name := info.Name
 		if currentIDs[id] {
@@ -5110,11 +5159,11 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		var (
 			resp       *RegisterResponse
 			runtimeIDs []string
-			profileSig string
 		)
 		// Send, publish and clean up as one ordered step — see
 		// workspaceRegisterLock.
 		err := d.withWorkspaceRegisterLock(id, func() error {
+			var profileSig string
 			var err error
 			resp, profileSig, err = d.registerRuntimesForWorkspaceBatchLocked(ctx, id, payload)
 			if err != nil {
@@ -5175,12 +5224,11 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		})
 		if err != nil {
 			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
-			if errors.Is(err, ErrNoRuntimesToRegister) {
-				if profileSig == "" {
-					customRuntimesUnknown = err
-				} else {
-					nothingToRegister++
-				}
+			if registerErr == nil || !isStartupRefusal(err) {
+				registerErr = err
+			}
+			if errors.Is(err, ErrNoRuntimesToRegister) && !errors.Is(err, errCustomRuntimesUnknown) {
+				nothingToRegister++
 			}
 			continue
 		}
@@ -5233,10 +5281,11 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 
 	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
 		err := fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
+		if registerErr != nil {
+			err = fmt.Errorf("%w: %w", err, registerErr)
+		}
 		if nothingToRegister == len(workspaces) {
 			err = fmt.Errorf("%w: %s", err, noUsableAgentCLIMessage(unusable))
-		} else if customRuntimesUnknown != nil {
-			err = fmt.Errorf("%w: %w", err, customRuntimesUnknown)
 		}
 		return err
 	}
@@ -6775,9 +6824,9 @@ func shouldInterruptAgent(status string, err error) bool {
 //
 // While the WebSocket is attached and its server pushes daemon:task_terminal,
 // the hint triggers the check and a tick only polls once the hinted interval
-// has passed since the last answered check. Ticks keep the base cadence, so
-// when the connection drops, or a check fails, the watcher polls again within
-// one tick.
+// has passed since the last answered check, and not at all while tasks.check
+// covers the task. Ticks keep the base cadence, so when the connection drops,
+// or a check fails, the watcher polls again within one tick.
 func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollInterval time.Duration, taskLog *slog.Logger) <-chan struct{} {
 	cancelled := make(chan struct{})
 	// Subscribe to the reconcile broadcaster and the task's terminal hints
@@ -6834,7 +6883,10 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 					return
 				}
 			case <-ticker.C:
-				if d.wsRPC.supportsTaskTerminalHints() && !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval()) {
+				// A failed check (zero lastCheck) is always retried: it may
+				// have consumed a hint.
+				if d.wsRPC.supportsTaskTerminalHints() && !lastCheck.IsZero() &&
+					(d.wsRPC.tasksChecked() || !hintedPollDue(time.Since(lastCheck), pollInterval, d.effectiveHintedCancelPollInterval())) {
 					continue
 				}
 				if check() {

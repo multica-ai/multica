@@ -467,7 +467,7 @@
     "started_one": "Seu teste de {{count}} dia do Business começou",
     "started_other": "Seu teste de {{count}} dias do Business começou",
     "unavailable_title": "Este espaço de trabalho não pode iniciar um teste",
-    "unavailable_body": "Ele já teve um teste ou tem um plano pago.",
+    "unavailable_body": "Ele já teve um teste ou tem um plano pago, ou você já usou o seu próprio teste.",
     "failed": "Não foi possível iniciar o teste. Tente de novo.",
     "card_title": "Teste o Business grátis",
     "card_description_one": "{{count}} dia de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina.",

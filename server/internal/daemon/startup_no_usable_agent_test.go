@@ -37,6 +37,9 @@ func TestStartupExplainsWhyNoAgentIsUsable(t *testing.T) {
 	if !errors.Is(err, errNoWorkspaceRuntimesRegistered) {
 		t.Fatalf("sync error = %v, want errNoWorkspaceRuntimesRegistered", err)
 	}
+	if !isStartupRefusal(err) {
+		t.Errorf("sync error = %v, want a refusal so a restarted daemon does not retry forever", err)
+	}
 	for _, want := range []string{
 		NoUsableAgentCLI,
 		"copilot: version detection failed: exit status 127; stderr: GitHub Copilot CLI was not found",
@@ -92,7 +95,7 @@ func TestStartupKeepsReasonWhenCustomRuntimesCannotBeRead(t *testing.T) {
 	if strings.Contains(err.Error(), "install") {
 		t.Errorf("sync error = %q, want no install advice", err)
 	}
-	if !strings.Contains(err.Error(), "read custom runtimes") || !strings.Contains(err.Error(), "500") {
+	if !errors.Is(err, errCustomRuntimesUnknown) || !strings.Contains(err.Error(), "500") {
 		t.Errorf("sync error = %q, want the failed request", err)
 	}
 }

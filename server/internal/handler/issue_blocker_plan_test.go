@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -32,18 +34,10 @@ LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.issue_id=ANY($2::uuid[])
 ORDER BY b.issue_id,b.via,i.number`
 
-// MUL-11540: ListIssueBlockers runs as a cached statement, which switches to a
-// generic plan. Matched against the id array, that plan found the stage
-// branch's issues by scanning the workspace's idx_issue_workspace_position
-// range, so even a single issue read a whole workspace's worth of index pages.
-// The fixture copies the tables the view reads into a scratch schema, with
-// workspace sizes whose statistics lead the old query to that plan. A single
-// issue reads through ListIssueBlockersForIssue, which must also reach a
-// generic plan under the default plan_cache_mode, or every call plans again.
-func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
-	if testPool == nil {
-		t.Skip("database not available")
-	}
+// blockerPlanFixture copies the tables effective_issue_blocker reads, and the
+// view as migrated, into a scratch schema with its own rows and statistics.
+func blockerPlanFixture(t *testing.T) (*pgx.ConnConfig, *pgx.Conn) {
+	t.Helper()
 	ctx := t.Context()
 	var view string
 	if err := testPool.QueryRow(ctx, `SELECT pg_get_viewdef('public.effective_issue_blocker'::regclass)`).Scan(&view); err != nil {
@@ -107,6 +101,23 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 			t.Fatalf("fixture: %v\n%s", err, statement)
 		}
 	}
+	return config, conn
+}
+
+// MUL-11540: ListIssueBlockers runs as a cached statement, which switches to a
+// generic plan. Matched against the id array, that plan found the stage
+// branch's issues by scanning the workspace's idx_issue_workspace_position
+// range, so even a single issue read a whole workspace's worth of index pages.
+// The fixture copies the tables the view reads into a scratch schema, with
+// workspace sizes whose statistics lead the old query to that plan. A single
+// issue reads through ListIssueBlockersForIssue, which must also reach a
+// generic plan under the default plan_cache_mode, or every call plans again.
+func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	config, conn := blockerPlanFixture(t)
 
 	explainGeneric := func(sql string) string {
 		t.Helper()
@@ -232,5 +243,134 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 	}
 	if genericPlans != calls-5 {
 		t.Errorf("plans for one issue: generic=%d custom=%d, want generic=%d", genericPlans, customPlans, calls-5)
+	}
+}
+
+// MUL-12363: the view read every sibling of an issue without a stage, only to
+// drop them all, because "s.stage < i.stage" filters rows after the index
+// returned them. The rows must be the ones the previous definition returns.
+func TestEffectiveIssueBlockerSkipsSiblingsWithoutStage(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	_, conn := blockerPlanFixture(t)
+	down, err := os.ReadFile("../../migrations/1058_issue_blocker_skip_unstaged.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three parents in workspace 3: 300 sub-issues without a stage, 20 in one
+	// stage, and "mixed" with stages 1, 1, 2, 3 and none. The down migration
+	// supplies the previous view under another name.
+	for _, statement := range []string{
+		strings.Replace(string(down), "VIEW effective_issue_blocker", "VIEW previous_issue_blocker", 1),
+		`INSERT INTO issue (id, workspace_id, number, title, status, parent_issue_id, stage, position)
+		 SELECT md5(kind || '-' || n)::uuid, md5('ws-3')::uuid, base + n, kind || '-' || n, 'todo', md5(kind)::uuid,
+		        CASE kind WHEN 'same' THEN 1 WHEN 'mixed' THEN (ARRAY[1, 1, 2, 3, NULL])[n] END, base + n
+		 FROM (VALUES ('unstaged', 1000, 300), ('same', 2000, 20), ('mixed', 3000, 5)) k(kind, base, size), generate_series(1, size) n`,
+		`INSERT INTO issue_blocker
+		 SELECT md5('ws-3')::uuid, md5(issue)::uuid, md5(blocker)::uuid
+		 FROM (VALUES ('unstaged-1', 'unstaged-2'), ('same-1', 'same-2'), ('mixed-3', 'mixed-1'),
+		              ('mixed-4', 'mixed-5'), ('mixed-5', 'mixed-1')) e(issue, blocker)`,
+		`ANALYZE issue, issue_blocker`,
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatalf("fixture: %v\n%s", err, statement)
+		}
+	}
+
+	for name, want := range map[string][]string{
+		"unstaged-1": {"unstaged-2 manual"},
+		"unstaged-3": nil,
+		"same-1":     {"same-2 manual"},
+		"same-3":     nil,
+		"mixed-1":    nil,
+		// The manual edge to mixed-1 reads as the stage relation.
+		"mixed-3": {"mixed-1 stage", "mixed-2 stage"},
+		"mixed-4": {"mixed-1 stage", "mixed-2 stage", "mixed-3 stage", "mixed-5 manual"},
+		"mixed-5": {"mixed-1 manual"},
+	} {
+		rows, err := conn.Query(ctx, `SELECT s.title || ' ' || b.via FROM effective_issue_blocker b JOIN issue s ON s.id = b.blocker_issue_id
+			WHERE b.workspace_id = md5('ws-3')::uuid AND b.issue_id = md5($1)::uuid ORDER BY 1`, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s waits on %q, want %q", name, got, want)
+		}
+	}
+	var changed int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM (
+		(SELECT * FROM effective_issue_blocker EXCEPT ALL SELECT * FROM previous_issue_blocker) UNION ALL
+		(SELECT * FROM previous_issue_blocker EXCEPT ALL SELECT * FROM effective_issue_blocker)) d`).Scan(&changed); err != nil {
+		t.Fatal(err)
+	}
+	if changed != 0 {
+		t.Errorf("%d rows differ from the previous view", changed)
+	}
+
+	// Count the issue rows the generic plan reads, whichever index it picks.
+	capture := &blockerListQuery{DBTX: conn}
+	q := db.New(capture)
+	if _, err := q.ListIssueBlockers(ctx, db.ListIssueBlockersParams{}); err != nil {
+		t.Fatal(err)
+	}
+	list := capture.sql
+	if _, err := q.ListIssueDependents(ctx, db.ListIssueDependentsParams{}); err != nil {
+		t.Fatal(err)
+	}
+	dependents := capture.sql
+	if _, err := conn.Exec(ctx, "SET plan_cache_mode = force_generic_plan"); err != nil {
+		t.Fatal(err)
+	}
+	type planNode struct {
+		Relation string     `json:"Relation Name"`
+		Loops    float64    `json:"Actual Loops"`
+		Rows     float64    `json:"Actual Rows"`
+		Removed  float64    `json:"Rows Removed by Filter"`
+		Plans    []planNode `json:"Plans"`
+	}
+	var issueRows func(planNode) float64
+	issueRows = func(n planNode) (total float64) {
+		if n.Relation == "issue" {
+			total = n.Loops * (n.Rows + n.Removed)
+		}
+		for _, child := range n.Plans {
+			total += issueRows(child)
+		}
+		return total
+	}
+	// EXECUTE takes no subquery, so the page of ids is passed as a literal.
+	var page string
+	if err := conn.QueryRow(ctx, `SELECT array_agg(md5('unstaged-' || n)::uuid)::text FROM generate_series(1, 50) n`).Scan(&page); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, sql, args string
+		max             float64
+	}{
+		// 50 issues, one with a manual edge: each is read once, plus a few
+		// lookups for the edge. The previous view read 15,000 siblings.
+		{"list", list, "'" + page + "', md5('ws-3')::uuid", 60},
+		{"dependents", dependents, "md5('ws-3')::uuid, md5('unstaged-3')::uuid", 5},
+	} {
+		if _, err := conn.Exec(ctx, fmt.Sprintf("PREPARE plan_%s AS %s", tc.name, tc.sql)); err != nil {
+			t.Fatal(err)
+		}
+		var raw []byte
+		if err := conn.QueryRow(ctx, fmt.Sprintf("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE plan_%s(%s)", tc.name, tc.args)).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var plans []struct{ Plan planNode }
+		if err := json.Unmarshal(raw, &plans); err != nil {
+			t.Fatal(err)
+		}
+		if got := issueRows(plans[0].Plan); got > tc.max {
+			t.Errorf("%s: read %v issue rows, want at most %v:\n%s", tc.name, got, tc.max, raw)
+		}
 	}
 }

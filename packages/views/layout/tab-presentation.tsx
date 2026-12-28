@@ -268,10 +268,12 @@ function useTabTitle(
         ? persisted
         : layoutT(($) => $.nav[spec.navKey]);
     case "tab": {
+      if (spec.tabKey === "create_issue") return layoutT(($) => $.sidebar.new_issue);
       if (pending || PENDING_RESOURCE_KEYS.has(spec.tabKey)) {
         if (persisted) return persisted;
       }
-      return layoutT(($) => $.tab[spec.tabKey]);
+      const key = spec.tabKey;
+      return layoutT(($) => $.tab[key]);
     }
   }
 }

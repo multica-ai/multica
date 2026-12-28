@@ -94,6 +94,7 @@ vi.mock("@multica/views/layout", () => ({
   CompactNavSheet: () => null,
   GlobalShortcuts: () => <div data-testid="global-shortcuts" />,
   NavigationProgress: () => <div data-testid="navigation-progress" />,
+  PreferenceSaveFailureToast: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => <div data-testid="space-panel" />,
   useAppShell: () => ({ hasPanel: true }),
@@ -237,14 +238,6 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByTestId("global-shortcuts")).toBeNull();
     expect(queryByTestId("modal-registry")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
-    expect(queryByTestId("tab-content")).not.toBeNull();
-  });
-
-  it("keeps TabContent mounted with no workspace so the tab router can still resolve one", () => {
-    state.wsList = [];
-
-    const { queryByTestId } = renderShell();
-
     expect(queryByTestId("tab-content")).not.toBeNull();
   });
 

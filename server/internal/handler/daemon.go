@@ -2002,6 +2002,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	if err == nil && ack != nil {
 		ack.PendingRestart = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+		// The hint is delivered by connection user, which an owner-bound daemon
+		// token does not set. An ownerless token's list is always empty.
+		if identity.UserID != "" || identity.DaemonTokenOwnerID == "" {
+			ack.ServerCapabilities = append(ack.ServerCapabilities, protocol.DaemonCapabilityLocalPRHintV1)
+		}
 	}
 	return ack, err
 }
@@ -2199,7 +2204,7 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	ack := &protocol.DaemonHeartbeatAckPayload{
 		RuntimeID:          runtimeID,
 		Status:             "ok",
-		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1},
+		ServerCapabilities: []string{protocol.DaemonCapabilityRPCV1, protocol.DaemonCapabilityTaskTerminalHintV1, protocol.DaemonCapabilityTaskCheckV1},
 	}
 
 	var pipelinedUpdate, pipelinedModel, pipelinedSkills, pipelinedImport *heartbeatProbe
@@ -5946,7 +5951,10 @@ type TaskCompleteRequest struct {
 // JSONB; neither tolerates a NUL.
 func sanitizeTaskCompleteRequest(req *TaskCompleteRequest) {
 	req.PRURL = util.SanitizeTextForPostgres(req.PRURL)
-	req.Output = util.SanitizeTextForPostgres(req.Output)
+	// The result is stored and returned in run history, and becomes the
+	// fallback comment or chat reply, so it is filtered as those are: decoded
+	// first, and with the rules that leave links and code in a reply intact.
+	req.Output = redact.Prose(util.DecodeEscapedAgentOutput(util.SanitizeTextForPostgres(req.Output)))
 	req.SessionID = util.SanitizeTextForPostgres(req.SessionID)
 	req.WorkDir = util.SanitizeTextForPostgres(req.WorkDir)
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)
@@ -6803,7 +6811,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		slog.Warn("fail task: failed to revoke task tokens", "task_id", uuidToString(task.ID), "error", err)
 	}
 
-	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", req.Error, "failure_reason", req.FailureReason)
+	slog.Info("task failed", "task_id", taskID, "agent_id", uuidToString(task.AgentID), "task_error", task.Error.String, "failure_reason", req.FailureReason)
 	writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 }
 
@@ -7099,7 +7107,7 @@ func (h *Handler) AckTaskCancelled(w http.ResponseWriter, r *http.Request) {
 	// into TEXT columns, and this endpoint fails LOUD on write errors, so an
 	// unsanitized NUL here turns a cancelled task's only pointer to its work
 	// into an endless 500 retry loop (GH #7098).
-	req.ErrorMessage = util.SanitizeTextForPostgres(req.ErrorMessage)
+	req.ErrorMessage = redact.Text(util.SanitizeTextForPostgres(req.ErrorMessage))
 	req.FailureReason = util.SanitizeTextForPostgres(req.FailureReason)
 	req.BranchName = util.SanitizeTextForPostgres(req.BranchName)
 	req.DurableWorkDir = util.SanitizeTextForPostgres(req.DurableWorkDir)

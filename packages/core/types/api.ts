@@ -588,6 +588,11 @@ export interface SearchIssueResult extends Issue {
 
 export interface SearchIssuesResponse {
   issues: SearchIssueResult[];
+  /**
+   * The comment search ran out of time, so these are title and description
+   * matches only. Sent only to a request that set `allow_partial`.
+   */
+  comments_incomplete?: boolean;
 }
 
 export interface SearchProjectResult extends Project {

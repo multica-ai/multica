@@ -1244,6 +1244,30 @@ JOIN agent a ON a.id = atq.agent_id
 LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
 WHERE atq.id = $1;
 
+-- name: ListAgentTaskCheckStates :many
+-- Batch form of GetAgentTaskStatus for the tasks.check RPC (MUL-12343), with
+-- the same authorization columns. supplement_pending only decides whether the
+-- daemon asks the claim route, so it skips that route's finer filters: a row
+-- the route then refuses costs one empty claim.
+SELECT atq.id, atq.status, a.workspace_id, atq.runtime_id,
+       rt.workspace_id AS runtime_workspace_id,
+       rt.daemon_id AS runtime_daemon_id,
+       rt.owner_id AS runtime_owner_id,
+       (atq.status = 'running' AND (
+           EXISTS (
+               SELECT 1 FROM task_supplement s
+               WHERE s.task_id = atq.id AND s.status = 'pending'
+           )
+           OR EXISTS (
+               SELECT 1 FROM chat_task_supplement cs
+               WHERE cs.task_id = atq.id AND cs.status = 'pending'
+           )
+       ))::bool AS supplement_pending
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
+WHERE atq.id = ANY(@task_ids::uuid[]);
+
 -- name: GetAgentTaskForDelegatedFailureUpdate :one
 -- Serializes the idempotent delegated-failure recovery signal for one failed
 -- task. FailTask and the stale-task sweepers can converge on the same row; the
@@ -3116,12 +3140,22 @@ RETURNING *;
 -- agent's older run. Agents whose queued runs are all held back come last:
 -- they still show the runtime has work, so it is not cached as empty.
 -- Keep the runtime check and the fences in sync with ClaimAgentTask.
--- The runtime list is repeated on the queue because Postgres does not carry an
--- ANY() filter across the join: without it, a runtime with many agents or a
--- generic plan reads every queued run on the server.
+-- The queue is only read through the two LIMIT 1 laterals, one agent and
+-- runtime at a time (MUL-12282). Postgres cannot turn a lateral with LIMIT into
+-- a join, so neither can become a semi-join that matches the runtime list
+-- against every queued run on the server, which an EXISTS here did.
 SELECT a.id AS agent_id, r.id AS runtime_id
 FROM agent a
 JOIN agent_runtime r ON r.id = a.runtime_id
+JOIN LATERAL (
+    SELECT 1
+    FROM agent_task_queue atq
+    WHERE atq.agent_id = a.id
+      AND atq.runtime_id = r.id
+      AND atq.status = 'queued'
+      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
+    LIMIT 1
+) queued ON TRUE
 LEFT JOIN LATERAL (
     SELECT (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour' AS claim_rank
     FROM agent_task_queue atq
@@ -3181,14 +3215,6 @@ LEFT JOIN LATERAL (
 ) head ON TRUE
 WHERE r.id = ANY(@runtime_ids::uuid[])
   AND r.visibility IN ('public', 'private')
-  AND EXISTS (
-      SELECT 1 FROM agent_task_queue atq
-      WHERE atq.agent_id = a.id
-        AND atq.runtime_id = r.id
-        AND atq.runtime_id = ANY(@runtime_ids::uuid[])
-        AND atq.status = 'queued'
-        AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-  )
 ORDER BY head.claim_rank ASC NULLS LAST, a.id;
 
 -- name: NextDeferredTaskFireAtForRuntimes :one
@@ -3804,3 +3830,34 @@ SET status = 'cancelled',
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
 RETURNING *;
+
+-- name: SyncQueuedIssueTaskPriority :execrows
+-- Issue runs take their priority from the issue when they are enqueued; a
+-- later priority edit moves the runs still waiting with it. The value is read
+-- from the issue row here, so concurrent edits settle on the latest one. Runs
+-- a claim has locked are skipped: they are about to start. Chat runs keep
+-- their own priority.
+UPDATE agent_task_queue AS atq
+SET priority = CASE i.priority
+    WHEN 'urgent' THEN 4
+    WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2
+    WHEN 'low' THEN 1
+    ELSE 0
+END
+FROM issue AS i
+WHERE i.id = @issue_id
+  AND atq.id IN (
+    SELECT waiting.id FROM agent_task_queue AS waiting
+    WHERE waiting.issue_id = @issue_id
+      AND waiting.status IN ('queued', 'deferred')
+      AND waiting.chat_session_id IS NULL
+    FOR UPDATE SKIP LOCKED
+  )
+  AND atq.priority IS DISTINCT FROM (CASE i.priority
+    WHEN 'urgent' THEN 4
+    WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2
+    WHEN 'low' THEN 1
+    ELSE 0
+  END);

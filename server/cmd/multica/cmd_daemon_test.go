@@ -469,7 +469,7 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 
 	t.Run("no usable agent CLI wins over the CLIs' own errors", func(t *testing.T) {
 		t.Parallel()
-		reason := "failed to register runtimes for any of the 1 workspace(s): " + daemon.NoUsableAgentCLI +
+		reason := "failed to register runtimes for any of the 1 workspace(s): no agent runtimes could be registered: " + daemon.NoUsableAgentCLI +
 			": claude: version detection failed: detect version for /opt/claude: exit status 1; stderr: not authenticated; codex: version detection failed: detect version for /opt/codex: exit status 1; stderr: connect to proxy: connection refused; install claude"
 		logPath := writeLog(t, "daemon.log", brokenAgentWarnings)
 		errLogPath := writeLog(t, "daemon.err.log", reason+"\n")
@@ -487,7 +487,7 @@ list workspaces: GET /api/workspaces returned 401: {"error":"invalid token"}
 	t.Run("a CLI's own error does not hide a server failure", func(t *testing.T) {
 		t.Parallel()
 		logPath := writeLog(t, "daemon.log", brokenAgentWarnings)
-		errLogPath := writeLog(t, "daemon.err.log", "failed to register runtimes for any of the 1 workspace(s): no agent runtimes could be registered: read custom runtimes: GET /api/daemon/workspaces/ws-1/runtime-profiles returned 500: boom\n")
+		errLogPath := writeLog(t, "daemon.err.log", "failed to register runtimes for any of the 1 workspace(s): no agent runtimes could be registered: custom runtimes could not be fetched: GET /api/daemon/workspaces/ws-1/runtime-profiles returned 500: boom\n")
 		msg := daemonStartupFailureError(daemonStartupLogs{logPath: logPath, errLogPath: errLogPath}, nil, "", "http://localhost:8080").Error()
 		if strings.Contains(msg, "rejected your login token") || strings.Contains(msg, "cannot reach") {
 			t.Fatalf("error = %q, want no login or connection advice from an agent CLI's error", msg)

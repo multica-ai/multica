@@ -133,6 +133,12 @@
     "update_failed": "업데이트에 실패했습니다",
     "assigned": "{{identifier}}를 {{name}}에게 지정했습니다"
   },
+  "search_status": {
+    "comments_incomplete": "댓글을 모두 검색하지 못해 일부 태스크가 빠졌을 수 있습니다.",
+    "no_title_matches": "제목과 설명에 일치하는 결과가 없습니다. 댓글은 모두 검색하지 못했습니다.",
+    "failed": "검색을 완료하지 못했습니다.",
+    "retry": "다시 시도"
+  },
   "empty": {
     "no_results": "결과가 없습니다.",
     "no_labels": "라벨이 없습니다",

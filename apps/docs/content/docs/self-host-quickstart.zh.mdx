@@ -147,7 +147,7 @@ handle @auth {
 }
 ```
 
-还要在 `.env` 中把 [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables) 设为后端实际看到的可信代理地址（单个 IPv4 用 `/32`，单个 IPv6 用 `/128`）。否则，即使没有 Redis，代理后的用户也会共用登录限额。示例中的 `/collab` 用于知识库文档的协同编辑。
+还要在 `.env` 中把 [`MULTICA_TRUSTED_PROXIES`](/environment-variables) 设为后端实际看到的可信代理地址（单个 IPv4 用 `/32`，单个 IPv6 用 `/128`）。否则，即使没有 Redis，代理后的用户也会共用登录限额。示例中的 `/collab` 用于知识库文档的协同编辑。
 
 <Tabs items={["两个域名", "单一 origin"]}>
 <Tab value="两个域名">

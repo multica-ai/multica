@@ -3,9 +3,9 @@ package middleware
 import (
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -141,12 +141,8 @@ func TestRateLimit_DifferentIPs(t *testing.T) {
 // X-Forwarded-For trust model tests
 // ---------------------------------------------------------------------------
 
-func mustParseCIDR(cidr string) *net.IPNet {
-	_, n, err := net.ParseCIDR(cidr)
-	if err != nil {
-		panic(err)
-	}
-	return n
+func mustParseCIDR(cidr string) netip.Prefix {
+	return netip.MustParsePrefix(cidr)
 }
 
 func TestExtractIP_NoTrustedProxies_IgnoresXFF(t *testing.T) {
@@ -161,7 +157,7 @@ func TestExtractIP_NoTrustedProxies_IgnoresXFF(t *testing.T) {
 }
 
 func TestExtractIP_TrustedProxy_HonorsXFF(t *testing.T) {
-	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	trusted := []netip.Prefix{mustParseCIDR("10.0.0.0/8")}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
 	req.RemoteAddr = "10.0.0.1:9000"
@@ -175,7 +171,7 @@ func TestExtractIP_TrustedProxy_HonorsXFF(t *testing.T) {
 }
 
 func TestExtractIP_UntrustedSource_IgnoresXFF(t *testing.T) {
-	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	trusted := []netip.Prefix{mustParseCIDR("10.0.0.0/8")}
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/send-code", nil)
 	req.RemoteAddr = "203.0.113.99:9000" // Not in trusted CIDR
@@ -190,7 +186,7 @@ func TestExtractIP_UntrustedSource_IgnoresXFF(t *testing.T) {
 // Splitting a chain across X-Forwarded-For lines must not change the result,
 // so every chain is checked both as separate lines and joined into one.
 func TestExtractIP_ForwardedChain(t *testing.T) {
-	trusted := []*net.IPNet{mustParseCIDR("10.0.0.0/8")}
+	trusted := []netip.Prefix{mustParseCIDR("10.0.0.0/8")}
 
 	cases := []struct {
 		name  string
@@ -234,7 +230,7 @@ func TestExtractIP_BracketedIPv6RemoteAddrWithoutPort(t *testing.T) {
 	}
 
 	req.Header.Set("X-Forwarded-For", "203.0.113.50")
-	trusted := []*net.IPNet{mustParseCIDR("2001:db8:1234:5678::1/128")}
+	trusted := []netip.Prefix{mustParseCIDR("2001:db8:1234:5678::1/128")}
 	if got := extractIP(req, trusted); got != "203.0.113.50" {
 		t.Fatalf("expected the forwarded client behind a trusted proxy, got %q", got)
 	}

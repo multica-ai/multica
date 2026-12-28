@@ -59,7 +59,7 @@ Par défaut, le daemon s'exécute en arrière-plan. Commandes courantes :
 
 Si le daemon ne répond plus, `multica daemon stop --force` attend son arrêt normal avant de forcer l’arrêt. Sur macOS et Linux, après un arrêt forcé, la CLI tente d’arrêter les groupes de processus d’agents enregistrés par ce daemon. Elle signale une erreur si elle ne peut pas confirmer leur arrêt. Après un plantage, le daemon vérifie aussi les groupes restants au démarrage avant de reprendre les exécutions.
 
-Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change.
+Pour placer les répertoires de travail des exécutions sur un autre disque, enregistrez une racine pour le profil courant avec `multica config set workspaces_root <path>`, ou passez `--workspaces-root <path>` à `daemon start` ou `daemon restart`. L'option prime sur `MULTICA_WORKSPACES_ROOT`, qui prime elle-même sur la configuration du profil. Les répertoires d'exécution existants ne sont pas déplacés lorsque la racine change. Choisissez un répertoire réservé au daemon, et non un répertoire contenant vos propres fichiers : une fois le daemon démarré, les commandes `multica` que vous lancez n'importe où sous cette racine sont refusées.
 
 Au démarrage, le daemon détecte les outils de codage IA pris en charge présents dans le `PATH` et enregistre des runtimes pour les espaces de travail auxquels vous êtes autorisé à vous connecter. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes. Pour lancer la détection immédiatement, redémarrez le daemon.
 
@@ -134,11 +134,11 @@ Les états détaillés et les règles de relance figurent dans [Exécutions](/ta
 
 ## Limites de parallélisme
 
-Par défaut, un daemon traite au maximum 20 exécutions simultanées, et chaque agent au maximum 6. Le parallélisme effectif correspond à la plus petite de ces deux valeurs.
+Par défaut, un daemon traite au maximum 20 exécutions simultanées, et chaque agent au maximum 6. Un runtime n'a pas de plafond propre par défaut, mais vous pouvez lui fixer une limite (1 à 50) sur le total d'exécutions simultanées de tous les agents qui y sont rattachés. Le parallélisme effectif reste borné par toutes les limites actives.
 
 Les exécutions qui attendent un répertoire local en mode Direct n'occupent pas de slot d'exécution du daemon. Elles en reprennent un avant de démarrer et restent comptées comme du travail détenu par le daemon pour la sécurité de l'arrêt et des mises à jour.
 
-Une fois une limite atteinte, les nouvelles exécutions restent en file d'attente. Les plus prioritaires démarrent en premier, et chaque heure d'attente fait gagner un niveau de priorité à une exécution : un travail urgent plus récent ne peut donc pas en bloquer indéfiniment une plus ancienne. Le parallélisme d'un agent se règle dans ses paramètres, le plafond global de la machine avec `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Les exécutions en parallèle se disputent en même temps la capacité de la machine, le quota du compte de l'outil et le même répertoire de travail.
+Une fois une limite atteinte, les nouvelles exécutions restent en file d'attente. Les plus prioritaires démarrent en premier, et chaque heure d'attente fait gagner un niveau de priorité à une exécution : un travail urgent plus récent ne peut donc pas en bloquer indéfiniment une plus ancienne. Le parallélisme d'un agent se règle dans ses paramètres, le plafond d'un runtime dans **Concurrence** sur sa fiche ou avec `multica runtime concurrency <runtime-id> <limit|none>` (propriétaire du runtime ou propriétaire/administrateur de l'espace de travail), et le plafond global de la machine avec `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Les exécutions en parallèle se disputent en même temps la capacité de la machine, le quota du compte de l'outil et le même répertoire de travail.
 
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 

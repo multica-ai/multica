@@ -3565,6 +3565,7 @@ func TestIssueSubscriberMutationBody(t *testing.T) {
 func newIssueCommentListTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "list"}
 	cmd.Flags().String("output", "json", "")
+	cmd.Flags().Int("limit", 0, "")
 	cmd.Flags().String("since", "", "")
 	cmd.Flags().Bool("roots-only", false, "")
 	cmd.Flags().Bool("summary", false, "")
@@ -3859,12 +3860,43 @@ func TestRunIssueCommentListFlagGuards(t *testing.T) {
 			wantMsg: "--recent must be a positive integer",
 		},
 		{
-			name: "before + before-id without recent or thread+tail rejected",
+			name: "since + before + before-id without recent or thread+tail rejected",
 			setup: func(c *cobra.Command) {
-				_ = c.Flags().Set("before", "2026-01-01T00:00:00Z")
+				_ = c.Flags().Set("since", "2026-01-01T00:00:00Z")
+				_ = c.Flags().Set("before", "2026-01-02T00:00:00Z")
 				_ = c.Flags().Set("before-id", "00000000-0000-0000-0000-000000000001")
 			},
-			wantMsg: "require --recent",
+			wantMsg: "--since without --recent or --thread + --tail does not support --before / --before-id",
+		},
+		{
+			name: "limit zero rejected",
+			setup: func(c *cobra.Command) {
+				_ = c.Flags().Set("limit", "0")
+			},
+			wantMsg: "--limit must be between 1 and 2000",
+		},
+		{
+			name: "limit over 2000 rejected",
+			setup: func(c *cobra.Command) {
+				_ = c.Flags().Set("limit", "2001")
+			},
+			wantMsg: "--limit must be between 1 and 2000",
+		},
+		{
+			name: "limit + roots-only rejected",
+			setup: func(c *cobra.Command) {
+				_ = c.Flags().Set("limit", "50")
+				_ = c.Flags().Set("roots-only", "true")
+			},
+			wantMsg: "--limit cannot be combined with --since, --roots-only, --recent, or --thread",
+		},
+		{
+			name: "limit + since rejected",
+			setup: func(c *cobra.Command) {
+				_ = c.Flags().Set("limit", "1")
+				_ = c.Flags().Set("since", "2026-01-01T00:00:00Z")
+			},
+			wantMsg: "--limit cannot be combined with --since, --roots-only, --recent, or --thread",
 		},
 		{
 			name: "thread + recent still rejected when --recent explicit zero", // also covers the Changed() path
@@ -3905,7 +3937,7 @@ func TestRunIssueCommentListFlagGuards(t *testing.T) {
 				_ = c.Flags().Set("before", "2026-01-01T00:00:00Z")
 				_ = c.Flags().Set("before-id", "00000000-0000-0000-0000-000000000002")
 			},
-			wantMsg: "require --recent",
+			wantMsg: "require --tail",
 		},
 		{
 			name: "roots-only + thread rejected",
@@ -3932,13 +3964,14 @@ func TestRunIssueCommentListFlagGuards(t *testing.T) {
 			wantMsg: "--roots-only and --tail are mutually exclusive",
 		},
 		{
-			name: "roots-only + before rejected",
+			name: "roots-only + since + before rejected",
 			setup: func(c *cobra.Command) {
 				_ = c.Flags().Set("roots-only", "true")
-				_ = c.Flags().Set("before", "2026-01-01T00:00:00Z")
+				_ = c.Flags().Set("since", "2026-01-01T00:00:00Z")
+				_ = c.Flags().Set("before", "2026-01-02T00:00:00Z")
 				_ = c.Flags().Set("before-id", "00000000-0000-0000-0000-000000000001")
 			},
-			wantMsg: "--roots-only does not support --before / --before-id",
+			wantMsg: "--roots-only with --since does not support --before / --before-id",
 		},
 	}
 	for _, tc := range cases {
@@ -4263,6 +4296,216 @@ func TestRunIssueCommentList_DoesNotPrintShowingPreamble(t *testing.T) {
 	if got := stderr.read(); strings.Contains(got, "Showing") {
 		t.Errorf("stderr must not contain a 'Showing ...' preamble, got: %q", got)
 	}
+}
+
+func TestRunIssueCommentList_TableOutputRequestsSummaryAndCompactAndPrintsTruncationHint(t *testing.T) {
+	var gotQuery url.Values
+	longBody := strings.Repeat("A", 180) + "…"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			gotQuery = r.URL.Query()
+			w.Header().Set("X-Comments-Truncated", "true")
+			w.Header().Set("X-Multica-Next-Before", "2026-01-01T00:00:00.000000001Z")
+			w.Header().Set("X-Multica-Next-Before-Id", "00000000-0000-0000-0000-000000000111")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id":         "c1",
+					"author_type": "member",
+					"author_id":   "u1",
+					"type":        "comment",
+					"content":     longBody,
+					"created_at":  "2026-01-01T00:00:00Z",
+				},
+			})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/members"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"user_id": "u1", "name": "Alice"}})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	stderr := captureStderr(t)
+	defer stderr.restore()
+
+	cmd := newIssueCommentListTestCmd()
+	_ = cmd.Flags().Set("output", "table")
+	_ = cmd.Flags().Set("limit", "100")
+	_ = cmd.Flags().Set("before", "2026-01-02T00:00:00Z")
+	_ = cmd.Flags().Set("before-id", "00000000-0000-0000-0000-000000000222")
+
+	stdout, err := captureStdout(t, func() error {
+		return runIssueCommentList(cmd, []string{"MUL-1"})
+	})
+	if err != nil {
+		t.Fatalf("runIssueCommentList: %v", err)
+	}
+
+	if gotQuery.Get("summary") != "true" || gotQuery.Get("compact") != "true" {
+		t.Errorf("table output query = %v, want summary=true and compact=true", gotQuery)
+	}
+	if gotQuery.Get("limit") != "100" || gotQuery.Get("before") != "2026-01-02T00:00:00Z" || gotQuery.Get("before_id") != "00000000-0000-0000-0000-000000000222" {
+		t.Errorf("paging query = %v, want limit=100 and before/before_id forwarded", gotQuery)
+	}
+	if !strings.Contains(stdout, strings.Repeat("A", 77)+"...") {
+		t.Errorf("table stdout missing 77-char clipped content: %q", stdout)
+	}
+	errOut := stderr.read()
+	if !strings.Contains(errOut, "Next comment cursor: --before 2026-01-01T00:00:00.000000001Z --before-id 00000000-0000-0000-0000-000000000111") {
+		t.Errorf("stderr missing Next comment cursor: %q", errOut)
+	}
+	if !strings.Contains(errOut, "older comments were omitted") {
+		t.Errorf("stderr missing truncation notice: %q", errOut)
+	}
+}
+
+func TestRunIssueCommentList_RootsOnlyBeforeCursorPassesThrough(t *testing.T) {
+	var gotQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			gotQuery = r.URL.Query()
+			w.Header().Set("X-Comments-Truncated", "true")
+			w.Header().Set("X-Multica-Next-Before", "2026-01-01T00:00:00.000000001Z")
+			w.Header().Set("X-Multica-Next-Before-Id", "00000000-0000-0000-0000-000000000111")
+			_, _ = w.Write([]byte("[]"))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	stderr := captureStderr(t)
+	defer stderr.restore()
+
+	cmd := newIssueCommentListTestCmd()
+	_ = cmd.Flags().Set("roots-only", "true")
+	_ = cmd.Flags().Set("summary", "true")
+	_ = cmd.Flags().Set("output", "json")
+	_ = cmd.Flags().Set("before", "2026-01-02T00:00:00.000000001Z")
+	_ = cmd.Flags().Set("before-id", "00000000-0000-0000-0000-000000000222")
+
+	if _, err := captureStdout(t, func() error {
+		return runIssueCommentList(cmd, []string{"MUL-1"})
+	}); err != nil {
+		t.Fatalf("runIssueCommentList(--roots-only --before): %v", err)
+	}
+
+	if gotQuery.Get("roots_only") != "true" || gotQuery.Get("summary") != "true" ||
+		gotQuery.Get("before") != "2026-01-02T00:00:00.000000001Z" ||
+		gotQuery.Get("before_id") != "00000000-0000-0000-0000-000000000222" {
+		t.Fatalf("query = %v, want roots_only, summary, before, and before_id forwarded", gotQuery)
+	}
+	errOut := stderr.read()
+	if !strings.Contains(errOut, "Next comment cursor: --before 2026-01-01T00:00:00.000000001Z --before-id 00000000-0000-0000-0000-000000000111") {
+		t.Errorf("stderr missing next cursor: %q", errOut)
+	}
+	if !strings.Contains(errOut, "older root comments were omitted") {
+		t.Errorf("stderr missing root truncation guidance: %q", errOut)
+	}
+}
+
+func TestRunIssueCommentList_ThreadSinceTruncationAdvisesTailAndBefore(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issues/MUL-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/comments"):
+			w.Header().Set("X-Comments-Truncated", "true")
+			_, _ = w.Write([]byte("[]"))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+
+	t.Run("thread + since keeps original since and adds tail + before", func(t *testing.T) {
+		stderr := captureStderr(t)
+		defer stderr.restore()
+
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		_ = cmd.Flags().Set("thread", "00000000-0000-0000-0000-000000000001")
+		_ = cmd.Flags().Set("since", "2026-01-01T00:00:00Z")
+
+		if _, err := captureStdout(t, func() error {
+			return runIssueCommentList(cmd, []string{"MUL-1"})
+		}); err != nil {
+			t.Fatalf("runIssueCommentList: %v", err)
+		}
+		errOut := stderr.read()
+		if strings.Contains(errOut, "advance --since") {
+			t.Fatalf("thread + since truncation must not advise advancing --since (server retains newest 1999 replies): %q", errOut)
+		}
+		if !strings.Contains(errOut, "keeping the original --since with --tail 50") || !strings.Contains(errOut, "--before / --before-id") {
+			t.Fatalf("stderr = %q, want tail + before continuation guidance", errOut)
+		}
+	})
+
+	t.Run("non-thread since advises dropping since and paging back with full + before", func(t *testing.T) {
+		stderr := captureStderr(t)
+		defer stderr.restore()
+
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		_ = cmd.Flags().Set("since", "2026-01-01T00:00:00Z")
+
+		if _, err := captureStdout(t, func() error {
+			return runIssueCommentList(cmd, []string{"MUL-1"})
+		}); err != nil {
+			t.Fatalf("runIssueCommentList: %v", err)
+		}
+		errOut := stderr.read()
+		if strings.Contains(errOut, "advance --since") {
+			t.Fatalf("plain --since truncation must not advise advancing --since (strict > drops same-timestamp ties): %q", errOut)
+		}
+		if !strings.Contains(errOut, "drop --since") || !strings.Contains(errOut, "--full") || !strings.Contains(errOut, "--before / --before-id") {
+			t.Fatalf("stderr = %q, want drop --since + --full + --before / --before-id guidance", errOut)
+		}
+	})
+
+	t.Run("roots-only + since advises dropping since and paging back with roots-only + before", func(t *testing.T) {
+		stderr := captureStderr(t)
+		defer stderr.restore()
+
+		cmd := newIssueCommentListTestCmd()
+		_ = cmd.Flags().Set("output", "json")
+		_ = cmd.Flags().Set("roots-only", "true")
+		_ = cmd.Flags().Set("since", "2026-01-01T00:00:00Z")
+
+		if _, err := captureStdout(t, func() error {
+			return runIssueCommentList(cmd, []string{"MUL-1"})
+		}); err != nil {
+			t.Fatalf("runIssueCommentList: %v", err)
+		}
+		errOut := stderr.read()
+		if strings.Contains(errOut, "advance --since") {
+			t.Fatalf("roots-only + since truncation must not advise advancing --since: %q", errOut)
+		}
+		if !strings.Contains(errOut, "drop --since") || !strings.Contains(errOut, "--roots-only") || !strings.Contains(errOut, "--before / --before-id") {
+			t.Fatalf("stderr = %q, want drop --since + --roots-only + --before / --before-id guidance", errOut)
+		}
+	})
 }
 
 // TestValidateIssueStatus pins the post-MUL-6243 contract: the CLI validates
@@ -7023,6 +7266,58 @@ func TestRunIssueSearchSendsProjectID(t *testing.T) {
 	}
 	if got := gotQuery.Get("project_id"); got != projectID {
 		t.Errorf("project_id = %q, want %q", got, projectID)
+	}
+}
+
+func TestRunIssueSearchReportsIncompleteComments(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		output     string
+		incomplete bool
+		wantNote   bool
+		wantField  bool
+	}{
+		{"table", "table", true, true, false},
+		{"json", "json", true, false, true},
+		{"table with every comment searched", "table", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("allow_partial"); got != "true" {
+					t.Errorf("allow_partial = %q, want true", got)
+				}
+				resp := map[string]any{"issues": []any{
+					map[string]any{"identifier": "MUL-7", "title": "Auth bug", "status": "todo", "match_source": "title"},
+				}}
+				if tc.incomplete {
+					resp["comments_incomplete"] = true
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "mat_test-token")
+
+			cmd := newIssueSearchTestCmd()
+			_ = cmd.Flags().Set("output", tc.output)
+			stderr := captureStderr(t)
+			stdout, err := captureStdout(t, func() error { return runIssueSearch(cmd, []string{"auth"}) })
+			notes := stderr.read()
+			if err != nil {
+				t.Fatalf("runIssueSearch: %v", err)
+			}
+			if !strings.Contains(stdout, "MUL-7") {
+				t.Errorf("stdout lost the match:\n%s", stdout)
+			}
+			if got := strings.Contains(notes, "comments were not fully searched"); got != tc.wantNote {
+				t.Errorf("stderr note = %t, want %t: %q", got, tc.wantNote, notes)
+			}
+			if got := strings.Contains(stdout, `"comments_incomplete": true`); got != tc.wantField {
+				t.Errorf("comments_incomplete in stdout = %t, want %t:\n%s", got, tc.wantField, stdout)
+			}
+		})
 	}
 }
 

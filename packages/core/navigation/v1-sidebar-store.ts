@@ -5,6 +5,7 @@ import type { IssueViewPreferenceDoc } from "../issue-views/preferences";
 import type { Agent, ChatSession, Project, Squad } from "../types";
 import type { AgentPresenceDetail } from "../agents";
 import type { WorkspacePaths } from "../paths";
+import { reorderVisibleIds } from "./reorder-visible-ids";
 
 export type V1AgentEntryKey = `agent:${string}` | `squad:${string}`;
 export type V1SidebarSectionKey = "pinned" | "agents" | "projects" | "issues";
@@ -105,6 +106,8 @@ export interface V1WorkspaceSidebarPrefs {
   inboxWorkingCollapsed: boolean;
   /** Whether the "Workspace others" subgroup inside the Working shelf is manually collapsed. */
   inboxWorkingOthersCollapsed: boolean;
+  /** Needs me and Updates share a density, independent of Working. */
+  inboxNotificationsCompact: boolean;
   /** Whether the Multica 1.0 Inbox Working shelf renders single-line compact rows (default true). */
   inboxWorkingCompact: boolean;
   /** Scope of active issues shown in the Multica 1.0 Inbox Working shelf ("mine" | "workspace"). */
@@ -133,6 +136,7 @@ export const DEFAULT_V1_SIDEBAR_PREFS: V1WorkspaceSidebarPrefs = {
   issuesCollapsed: false,
   inboxWorkingCollapsed: false,
   inboxWorkingOthersCollapsed: false,
+  inboxNotificationsCompact: false,
   inboxWorkingCompact: true,
   inboxWorkingScope: "mine",
   inboxWorkingShowInSidebar: true,
@@ -236,6 +240,7 @@ export function normalizeV1SidebarPrefs(
     issuesCollapsed: raw.issuesCollapsed ?? false,
     inboxWorkingCollapsed: raw.inboxWorkingCollapsed ?? false,
     inboxWorkingOthersCollapsed: raw.inboxWorkingOthersCollapsed ?? false,
+    inboxNotificationsCompact: raw.inboxNotificationsCompact ?? false,
     inboxWorkingCompact: raw.inboxWorkingCompact ?? true,
     inboxWorkingScope: isV1InboxWorkingScope(raw.inboxWorkingScope) ? raw.inboxWorkingScope : "mine",
     inboxWorkingShowInSidebar: raw.inboxWorkingShowInSidebar ?? true,
@@ -263,6 +268,7 @@ export function v1SidebarPrefsFromDoc(doc: Record<string, unknown>): V1Workspace
     issuesCollapsed: parsed.issuesCollapsed,
     inboxWorkingCollapsed: parsed.inboxWorkingCollapsed,
     inboxWorkingOthersCollapsed: parsed.inboxWorkingOthersCollapsed,
+    inboxNotificationsCompact: parsed.inboxNotificationsCompact,
     inboxWorkingCompact: parsed.inboxWorkingCompact,
     inboxWorkingScope: parsed.inboxWorkingScope,
     inboxWorkingShowInSidebar: parsed.inboxWorkingShowInSidebar,
@@ -291,6 +297,7 @@ export function v1SidebarPrefsToDoc(prefs: V1WorkspaceSidebarPrefs): IssueViewPr
     issuesCollapsed: prefs.issuesCollapsed,
     inboxWorkingCollapsed: prefs.inboxWorkingCollapsed,
     inboxWorkingOthersCollapsed: prefs.inboxWorkingOthersCollapsed,
+    inboxNotificationsCompact: prefs.inboxNotificationsCompact,
     inboxWorkingCompact: prefs.inboxWorkingCompact,
     inboxWorkingScope: prefs.inboxWorkingScope,
     inboxWorkingShowInSidebar: prefs.inboxWorkingShowInSidebar,
@@ -392,21 +399,7 @@ export function computeReorderProjects(
   prev: V1WorkspaceSidebarPrefs,
   orderedIds: readonly string[],
 ): V1WorkspaceSidebarPrefs {
-  const seen = new Set<string>();
-  const next: string[] = [];
-  for (const id of orderedIds) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      next.push(id);
-    }
-  }
-  for (const id of prev.projectOrder) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      next.push(id);
-    }
-  }
-  return { ...prev, projectOrder: next };
+  return { ...prev, projectOrder: reorderVisibleIds(prev.projectOrder, orderedIds) };
 }
 
 export function computeSectionCollapsed(

@@ -64,8 +64,9 @@ type AppConfig struct {
 	ThemeStoreEnabled bool `json:"theme_store_enabled,omitempty"`
 
 	// PasskeySignInAvailable tells the sign-in page that POST /auth/passkey/*
-	// exists and is on, so it can offer signing in with a passkey. Omitted
-	// when it is off, and by older servers, so the page offers nothing.
+	// works here, so it can offer signing in with a passkey. Omitted when the
+	// server cannot use passkeys, and by older servers, so the page offers
+	// nothing.
 	PasskeySignInAvailable bool `json:"passkey_sign_in_available,omitempty"`
 
 	// PostHog public config for the frontend. The key is the same Project
@@ -178,7 +179,7 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 	config.DaemonSetupTarget = "self_host"
 	config.VCSIntegrationAvailable = h.cfg.VCSIntegrationEnabled
 	config.ThemeStoreEnabled = h.ThemeStore != nil
-	config.PasskeySignInAvailable = h.passkeySignInAvailable(r.Context())
+	config.PasskeySignInAvailable = h.Passkeys != nil
 	config.FeatureFlags = featureflags.EvaluateFrontendPublicFlags(r.Context(), h.FeatureFlags)
 	config.FeatureFlags[WorkspaceGuestsConfigKey] = h.guestsReleased(r.Context())
 	config.FeatureFlags[SkillMemberAccessConfigKey] = h.skillAccessReleased(r.Context())

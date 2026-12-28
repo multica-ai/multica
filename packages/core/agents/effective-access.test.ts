@@ -64,21 +64,15 @@ describe("isAccessChangeReady", () => {
   });
 
   it("public_to with workspace target only is ready", () => {
-    expect(
-      isAccessChangeReady({
-        permission_mode: "public_to",
-        invocation_targets: [ws()],
-      }),
-    ).toBe(true);
+    for (const target of [ws(), { target_type: "workspace", target_id: "" }]) {
+      expect(isAccessChangeReady({ permission_mode: "public_to", invocation_targets: [target] })).toBe(true);
+    }
   });
 
   it("public_to with member target is ready", () => {
-    expect(
-      isAccessChangeReady({
-        permission_mode: "public_to",
-        invocation_targets: [member("u-1")],
-      }),
-    ).toBe(true);
+    for (const id of ["u-1", "user-1"]) {
+      expect(isAccessChangeReady({ permission_mode: "public_to", invocation_targets: [member(id)] })).toBe(true);
+    }
   });
 
   it("public_to with zero targets is NOT ready", () => {

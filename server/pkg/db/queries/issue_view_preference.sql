@@ -3,11 +3,22 @@ SELECT * FROM issue_view_preference
 WHERE workspace_id = $1 AND user_id = $2 AND scope_type = $3 AND scope_id = $4;
 
 -- name: UpsertIssueViewPreference :one
--- Whole-document replace: single-user data, last-write-wins.
+-- With changed_keys, only those top-level keys are taken from the new document
+-- (one missing there is removed), so two tabs changing different settings both
+-- keep theirs. Without it the whole document is replaced.
 INSERT INTO issue_view_preference (workspace_id, user_id, scope_type, scope_id, prefs)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (workspace_id, user_id, scope_type, scope_id)
-DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()
+DO UPDATE SET
+    prefs = CASE
+        WHEN sqlc.narg('changed_keys')::text[] IS NULL THEN EXCLUDED.prefs
+        ELSE (issue_view_preference.prefs - sqlc.narg('changed_keys')::text[]) || COALESCE(
+            (SELECT jsonb_object_agg(doc.key, doc.value)
+             FROM jsonb_each(EXCLUDED.prefs) AS doc(key, value)
+             WHERE doc.key = ANY(sqlc.narg('changed_keys')::text[])),
+            '{}'::jsonb)
+    END,
+    updated_at = now()
 RETURNING *;
 
 -- name: RecentSidebarProjects :many

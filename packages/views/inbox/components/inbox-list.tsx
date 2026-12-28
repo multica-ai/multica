@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -11,11 +12,11 @@ import {
   type RefObject,
 } from "react";
 import { AnimatePresence } from "motion/react";
-import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso";
 import type { InboxItem } from "@multica/core/types";
 import type { InboxView } from "./inbox-view";
 import { InboxListItem } from "./inbox-list-item";
-import { handleListArrowKey } from "./inbox-row-navigation";
+import { handleListArrowKey, scrollRowIntoView } from "./inbox-row-navigation";
 import {
   V1AnimatedInboxRow,
   V1RowArrivalHighlight,
@@ -36,6 +37,12 @@ export interface InboxListLiveMotion {
 export interface InboxListSection {
   at: number;
   header: ReactNode;
+  onBelowChange?: (below: boolean) => void;
+}
+
+export interface InboxListHandle {
+  revealRow: (index: number, bottomInset?: number) => void;
+  scrollToSection: (behavior: "auto" | "smooth") => void;
 }
 
 /** Kept-in-place state for the open row after it leaves the live Inbox list. */
@@ -74,6 +81,7 @@ const INBOX_ROW_ESTIMATED_HEIGHT = 58;
  */
 export function InboxList({
   items,
+  compact = false,
   section,
   view,
   selectedKey,
@@ -89,9 +97,10 @@ export function InboxList({
   liveMotion,
   scrollRestoration = true,
   disableArrowKeys = false,
-  virtuosoRef: externalVirtuosoRef,
+  listRef,
 }: {
   items: InboxItem[];
+  compact?: boolean;
   section?: InboxListSection;
   view: InboxView;
   selectedKey: string;
@@ -121,8 +130,7 @@ export function InboxList({
    * multiple sections (e.g. Multica 1.0 `Needs me` + `Working`).
    */
   disableArrowKeys?: boolean;
-  /** Optional external Virtuoso handle so a parent list can scroll rows into view. */
-  virtuosoRef?: RefObject<VirtuosoHandle | null>;
+  listRef?: RefObject<InboxListHandle | null>;
 }) {
   const { t } = useT("inbox");
   // Virtuoso's `customScrollParent` wants the actual HTMLElement, not a ref.
@@ -142,47 +150,91 @@ export function InboxList({
     },
     [restoreScrollRef, scrollRestoration],
   );
-  const internalVirtuosoRef = useRef<VirtuosoHandle>(null);
-  const virtuosoRef = externalVirtuosoRef ?? internalVirtuosoRef;
+  const virtuosoRef = useRef<VirtuosoHandle>(null);
   const plainRowRefs = useRef(new Map<string, HTMLDivElement>());
   const isArchivedView = view === "archived";
+  const estimatedHeight = compact ? 36 : INBOX_ROW_ESTIMATED_HEIGHT;
   const usePlainMotion =
     Boolean(liveMotion) &&
     !isArchivedView &&
     items.length <= V1_INBOX_PLAIN_MOTION_THRESHOLD;
 
-  const scrollPlainRowIntoView = useCallback(
-    (index: number) => {
+  // Virtuoso overscans in both directions. Its range tells us which side an
+  // unmounted heading is on, but only its actual position says when it arrives.
+  const [heading, setHeading] = useState<HTMLDivElement | null>(null);
+  const sectionIndex = section?.at;
+  const onBelowChange = section?.onBelowChange;
+  const renderedEnd = useRef<number | null>(null);
+  const onRangeChange = useCallback(({ startIndex, endIndex }: ListRange) => {
+    renderedEnd.current = endIndex;
+    if (sectionIndex !== undefined && (sectionIndex < startIndex || sectionIndex > endIndex)) {
+      onBelowChange?.(sectionIndex > endIndex);
+    }
+  }, [sectionIndex, onBelowChange]);
+
+  useLayoutEffect(() => {
+    if (!onBelowChange || !scrollEl || sectionIndex === undefined) return;
+    if (!heading) {
+      if (!usePlainMotion && renderedEnd.current !== null) {
+        onBelowChange(sectionIndex > renderedEnd.current);
+      }
+      return;
+    }
+    const measure = () => onBelowChange(
+      heading.getBoundingClientRect().bottom > scrollEl.getBoundingClientRect().bottom,
+    );
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(scrollEl);
+    // The list can shrink as rows above the heading finish exiting.
+    if (scrollEl.firstElementChild) resize.observe(scrollEl.firstElementChild);
+    scrollEl.addEventListener("scroll", measure);
+    return () => {
+      resize.disconnect();
+      scrollEl.removeEventListener("scroll", measure);
+    };
+  }, [heading, scrollEl, onBelowChange, sectionIndex, usePlainMotion]);
+
+  // The jump button overlays the list so that removing it never changes the
+  // scroll destination. Arrow navigation must still clear its bottom edge.
+  const revealRow = useCallback(
+    (index: number, bottomInset = 0) => {
+      if (!usePlainMotion) {
+        if (!bottomInset) {
+          virtuosoRef.current?.scrollIntoView({ index });
+          return;
+        }
+        virtuosoRef.current?.scrollIntoView({
+          index,
+          calculateViewLocation: ({ itemTop, itemBottom, viewportTop, viewportBottom }) => {
+            if (itemTop < viewportTop) return { index, align: "start" };
+            if (itemBottom > viewportBottom - bottomInset) {
+              return { index, align: "end", offset: bottomInset };
+            }
+            return null;
+          },
+        });
+        return;
+      }
       const targetItem = items[index];
       if (!targetItem || !scrollEl) return;
       const rowKey = targetItem.issue_id ?? targetItem.id;
-      const row = plainRowRefs.current.get(rowKey);
-      if (!row) return;
-      const scrollerRect = scrollEl.getBoundingClientRect();
-      const rowRect = row.getBoundingClientRect();
-      if (scrollerRect.height <= 0 || rowRect.height <= 0) return;
-      if (rowRect.top < scrollerRect.top) {
-        scrollEl.scrollTop += rowRect.top - scrollerRect.top;
-      } else if (rowRect.bottom > scrollerRect.bottom) {
-        scrollEl.scrollTop += rowRect.bottom - scrollerRect.bottom;
-      }
+      scrollRowIntoView(scrollEl, plainRowRefs.current.get(rowKey), bottomInset);
     },
-    [items, scrollEl],
+    [items, scrollEl, usePlainMotion],
   );
 
-  // Keep `virtuosoRef.current.scrollIntoView({ index })` working for keyboard
-  // stepping from a parent split list even while plain-DOM motion is active.
-  useImperativeHandle(
-    usePlainMotion ? virtuosoRef : null,
-    () =>
-      ({
-        scrollIntoView: (location: number | { index: number }) => {
-          const index = typeof location === "number" ? location : location.index;
-          scrollPlainRowIntoView(index);
-        },
-      }) as VirtuosoHandle,
-    [scrollPlainRowIntoView],
-  );
+  useImperativeHandle(listRef, () => ({
+    revealRow,
+    scrollToSection(behavior) {
+      if (!usePlainMotion && sectionIndex !== undefined) {
+        virtuosoRef.current?.scrollToIndex({ index: sectionIndex, align: "start", behavior });
+      } else if (heading && scrollEl) {
+        const top = heading.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+        scrollEl.scrollBy({ top, behavior });
+      }
+    },
+  }), [revealRow, usePlainMotion, heading, scrollEl, sectionIndex]);
 
   // Keyboard focus for the list lives on the scroll container, not on a row:
   // virtualization unmounts the row the user clicked as soon as it scrolls
@@ -211,11 +263,7 @@ export function InboxList({
       selectedKey,
       focusList,
       onStep: (index) => {
-        // Virtuoso's own scrollIntoView, never the DOM element's: the target row
-        // may not be mounted, and the native call scrolls ancestors too. It is a
-        // no-op while the row is already fully visible, so a selection moving
-        // inside the viewport does not scroll the list.
-        virtuosoRef.current?.scrollIntoView({ index });
+        revealRow(index);
         onSelect(items[index]!);
       },
     });
@@ -241,6 +289,9 @@ export function InboxList({
     )}
   </>, [isArchivedView, onLoadMore, loadingMore, loadMoreError, t]);
 
+  const sectionHeader = section && (
+    <div key="section-header" ref={setHeading}>{section.header}</div>
+  );
   if (usePlainMotion && liveMotion) {
     return (
       <div
@@ -267,6 +318,7 @@ export function InboxList({
                   }}
                 >
                   <InboxListItem
+                    compact={compact}
                     item={item}
                     view={view}
                     isSelected={rowKey === selectedKey}
@@ -281,7 +333,7 @@ export function InboxList({
                   />
                 </V1AnimatedInboxRow>
               );
-              return index === section?.at ? [<div key="section-header">{section.header}</div>, row] : [row];
+              return index === section?.at ? [sectionHeader, row] : [row];
             })}
           </AnimatePresence>
         </div>
@@ -331,6 +383,7 @@ export function InboxList({
     const row = (
       <div className="relative">
         <InboxListItem
+          compact={compact}
           item={item}
           view={view}
           isSelected={rowKey === selectedKey}
@@ -347,7 +400,7 @@ export function InboxList({
         )}
       </div>
     );
-    return index === section?.at ? <>{section.header}{row}</> : row;
+    return index === section?.at ? <>{sectionHeader}{row}</> : row;
   };
 
   // While the callback ref hasn't handed the scroll element over yet (the first
@@ -370,10 +423,11 @@ export function InboxList({
             ref={virtuosoRef}
             customScrollParent={scrollEl}
             data={items}
+            rangeChanged={listRef ? onRangeChange : undefined}
             endReached={loadMore}
             computeItemKey={computeItemKey}
             initialItemCount={Math.min(items.length, VIRTUOSO_SEED_COUNT)}
-            defaultItemHeight={INBOX_ROW_ESTIMATED_HEIGHT}
+            defaultItemHeight={estimatedHeight}
             increaseViewportBy={{ top: 400, bottom: 400 }}
             itemContent={itemContent}
             components={{ Footer }}
@@ -383,7 +437,7 @@ export function InboxList({
             data={items}
             itemContent={itemContent}
             computeItemKey={computeItemKey}
-            estimatedItemHeight={INBOX_ROW_ESTIMATED_HEIGHT}
+            estimatedItemHeight={estimatedHeight}
           />
         )}
       </div>

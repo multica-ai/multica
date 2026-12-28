@@ -25,6 +25,7 @@ import { V1CompactNavSheet, V1Sidebar } from "./v1-sidebar";
 import { WorkspacePresencePrefetch } from "./workspace-presence-prefetch";
 import { AppShellSkeleton } from "./workspace-loader";
 import { GlobalShortcuts } from "./global-shortcuts";
+import { PreferenceSaveFailureToast } from "./preference-save-failure-toast";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -101,6 +102,7 @@ function DashboardShellBody({
     <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
       <ShellRouteDataPrefetch>
         <GlobalShortcuts />
+        <PreferenceSaveFailureToast />
         <WorkspacePresencePrefetch />
         {v1Enabled ? (
           <>

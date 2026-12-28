@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { useUIReducedMotion } from "@multica/ui/lib/reduced-motion"
 import { cn } from "@multica/ui/lib/utils"
 
@@ -46,12 +47,24 @@ function measureHighlighted(
   }
 }
 
+/** Ignores float noise from normalizing the popup's enter scale. */
+function hasSameGeometry(a: HighlightRect, b: HighlightRect): boolean {
+  return (
+    Math.abs(a.x - b.x) < 0.5 &&
+    Math.abs(a.y - b.y) < 0.5 &&
+    Math.abs(a.width - b.width) < 0.5 &&
+    Math.abs(a.height - b.height) < 0.5
+  )
+}
+
 /**
  * Tracks Base UI's `[data-highlighted]` menu/select item inside its parent
  * container and glides a shared highlight pill smoothly between rows on hover
  * and keyboard navigation. Snaps to the first highlighted item before arming
  * transitions on the next animation frame so the pill never flies in from
- * (0, 0), and disables gliding under reduced motion.
+ * (0, 0), and disables gliding under reduced motion. When the container or the
+ * highlighted row resizes, the pill snaps to the new geometry: popups mount
+ * before their anchor width is known, so the first measurement can be stale.
  *
  * Host containers should establish a stacking context (`relative isolate`) so
  * the `-z-10` pill paints above the container surface and strictly behind all
@@ -82,33 +95,59 @@ function MenuHighlight() {
 
     container.setAttribute(HOST_ATTR, "")
 
+    let shown: { item: HTMLElement; rect: HighlightRect } | null = null
+    let observedItem: HTMLElement | null = null
+
     const sync = () => {
       const item = findOwnedHighlighted(container)
-      if (!item) {
+      if (item !== observedItem) {
+        if (observedItem) resizeObserver.unobserve(observedItem)
+        if (item) resizeObserver.observe(item)
+        observedItem = item
+      }
+      const next = item && measureHighlighted(container, item)
+      if (!item || !next) {
+        shown = null
         setVisible(false)
         container.removeAttribute("data-menu-gliding")
         return
       }
-      const next = measureHighlighted(container, item)
-      if (!next) {
-        setVisible(false)
-        container.removeAttribute("data-menu-gliding")
-        return
-      }
+
+      const sameRow = shown?.item === item
+      const moved = !shown || !hasSameGeometry(shown.rect, next)
+      if (sameRow && !moved && shown?.rect.destructive === next.destructive) return
+      // The row did not change, only its layout did: follow it without a glide.
+      const snap = sameRow && moved
+      shown = { item, rect: next }
+
       container.setAttribute("data-menu-gliding", "")
-      setRect(next)
-      setVisible(true)
-      if (!armedRef.current) {
+      const commit = () => {
+        setRect(next)
+        setVisible(true)
+        if (snap) setGliding(false)
+      }
+      // Commit a snap before paint. A batched update could land together with
+      // the re-armed transition and glide to the new geometry instead.
+      if (snap) flushSync(commit)
+      else commit()
+
+      if (snap || !armedRef.current) {
         armedRef.current = true
-        // Arm CSS transitions one frame AFTER the first position commits so
+        // Arm CSS transitions one frame AFTER a snapped position commits so
         // the browser already has `transition-property` active before the next
-        // highlight move, while the first reveal itself snaps cleanly in place.
+        // highlight move, while the snap itself lands cleanly in place.
+        if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
         armRafRef.current = requestAnimationFrame(() => {
           armRafRef.current = null
           setGliding(true)
         })
       }
     }
+
+    // Both observers run the same check, so whichever fires first decides
+    // between a snap and a glide, and the other finds nothing left to do.
+    const resizeObserver = new ResizeObserver(sync)
+    resizeObserver.observe(container)
 
     sync()
 
@@ -122,6 +161,7 @@ function MenuHighlight() {
 
     return () => {
       observer.disconnect()
+      resizeObserver.disconnect()
       if (armRafRef.current !== null) cancelAnimationFrame(armRafRef.current)
       armRafRef.current = null
       armedRef.current = false

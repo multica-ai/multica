@@ -846,9 +846,13 @@ func TestRequestReports_FollowingHandoffsLive(t *testing.T) {
 		_, other := fx.ask(t, me, "", fx.workerB)
 		step := fx.say(t, fx.workerA, runs[0], ask, "looking")
 		report := fx.say(t, fx.workerA, runs[0], ask, "done")
-		fx.f.Exec(t, `UPDATE inbox_item SET read = true WHERE recipient_id = $1 AND issue_id = $2`, me, fx.issueID)
+		fx.f.Exec(t, `UPDATE inbox_item SET read = true, settled_at = now() WHERE recipient_id = $1 AND issue_id = $2`, me, fx.issueID)
 		fx.complete(t, fx.workerA, runs[0])
 		fx.wantResults(t, "while the other request runs", me, step, report)
+		if n := fx.f.Count(t, `SELECT count(*) FROM inbox_item WHERE recipient_id = $1 AND issue_id = $2
+			AND settled_at IS NOT NULL AND details->>'comment_id' = $3`, me, fx.issueID, report); n != 0 {
+			t.Error("the result is still settled by what was asked before it arrived")
+		}
 
 		handoff := map[string]bool{}
 		rows, err := testPool.Query(t.Context(), `
