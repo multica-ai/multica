@@ -184,7 +184,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
           ) : (
             <ActorAvatar type="squad" id={item.squad.id} size={AVATAR_SIZE} />
           )}
-          <Text className="flex-1 min-w-0 text-base text-foreground" numberOfLines={1}>
+          <Text className="flex-1 min-w-0 text-base text-foreground">
             {item.kind === "unassigned"
               ? t("picker.unassigned")
               : item.kind === "member"

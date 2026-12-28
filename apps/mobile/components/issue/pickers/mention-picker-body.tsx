@@ -315,10 +315,7 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
                 </Text>
               </View>
             ) : (
-              <Text
-                className="flex-1 min-w-0 text-base text-foreground"
-                numberOfLines={1}
-              >
+              <Text className="flex-1 min-w-0 text-base text-foreground">
                 {item.kind === "all"
                   ? t("picker.everyone")
                   : item.kind === "member"

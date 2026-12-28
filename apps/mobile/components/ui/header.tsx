@@ -38,7 +38,7 @@ export function Header({ title, subtitle, center, left, right }: Props) {
       edges={["top"]}
       className="bg-background border-b border-border"
     >
-      <View className="flex-row items-center min-h-12 py-1 px-2">
+      <View className="flex-row items-center min-h-12 px-2">
         {left ? <View className="flex-row items-center shrink-0">{left}</View> : null}
         <View className="flex-1 min-w-0 px-2 justify-center">
           {center ?? (

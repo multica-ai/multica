@@ -152,7 +152,7 @@ function Row({
       className="flex-row items-center gap-3 px-4 py-3 active:bg-secondary"
     >
       <Text
-        className="text-sm text-muted-foreground min-w-24 max-w-[42%] shrink-0"
+        className="text-sm text-muted-foreground min-w-28 max-w-[42%] shrink-0"
         numberOfLines={1}
       >
         {label}
