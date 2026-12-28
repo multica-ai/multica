@@ -58,6 +58,24 @@ Le créateur du skill ainsi que les `owner` et `admin` de l'espace de travail pe
 
 Pour mettre à jour plusieurs skills à la fois, sélectionnez-les dans la liste des skills et choisissez **Mettre à jour** dans la barre d'outils de sélection. Chaque skill sélectionné disposant d'une source hébergée est retéléchargé depuis celle-ci ; les autres sont ignorés.
 
+## Envoyer un skill vers GitHub
+
+Un `owner` ou un `admin` de l'espace de travail peut renvoyer vers GitHub les modifications faites dans Multica. Choisissez **Envoyer vers GitHub** dans le menu **⋯** du skill, ou utilisez la CLI :
+
+```bash
+multica skill push <skill-id>
+multica skill push <skill-id> --url https://github.com/owner/repo/tree/main/skills/my-skill
+```
+
+L'envoi ouvre une pull request et n'écrit jamais directement dans la branche cible. Tant qu'elle est ouverte, un nouvel envoi y ajoute un commit. Un skill qui ne vient pas de GitHub a besoin une fois de `--url` (ou du champ URL de la fenêtre) ; Multica s'en souvient ensuite. Avec la seule URL d'un dépôt, le skill est placé dans `skills/<name>`.
+
+- **Modifications des deux côtés** : la pull request part de la version du dernier import ou de la dernière mise à jour, donc les changements faits depuis sur GitHub sont conservés. Ceux qui se chevauchent apparaissent comme un conflit de fusion dans la pull request.
+- **Non envoyés** : un nom de skill différent dans Multica, ainsi que les fichiers binaires et de licence, que l'import ignore. Ces fichiers restent tels quels dans le dépôt.
+
+L'envoi nécessite que la [GitHub App](/github-integration) soit connectée au dépôt. Avec cette connexion, les `owner` et `admin` peuvent aussi importer et mettre à jour des skills depuis des dépôts privés.
+
+**Mettre à jour depuis la source** s'arrête si le skill contient des modifications absentes de GitHub et demande confirmation avant de les supprimer. Dans la CLI, ajoutez `--keep-local-edits` à `multica skill refresh` pour la même vérification.
+
 ## Contenu d'un skill
 
 Chaque skill contient un fichier principal, `SKILL.md`. Précisez-y :

@@ -1079,3 +1079,38 @@ func TestRunSkillUpdateSendsVisibleToAlone(t *testing.T) {
 		t.Fatalf("visible_to = %s", got)
 	}
 }
+
+func TestRunSkillPushSendsURLAndPrintsPullRequest(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_WORKSPACE_ID", "workspace-123")
+
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/skills/skill-123/push" {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "created", "pull_request_url": "https://github.com/acme/skills/pull/1",
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+
+	cmd := &cobra.Command{Use: "push"}
+	for _, name := range []string{"server-url", "workspace-id", "profile"} {
+		cmd.Flags().String(name, "", "")
+	}
+	cmd.Flags().String("url", "github.com/acme/skills", "")
+	cmd.Flags().String("output", "table", "")
+
+	out, err := captureStdout(t, func() error { return runSkillPush(cmd, []string{"skill-123"}) })
+	if err != nil {
+		t.Fatalf("runSkillPush: %v", err)
+	}
+	if body["source_url"] != "github.com/acme/skills" || !strings.Contains(out, "opened: https://github.com/acme/skills/pull/1") {
+		t.Fatalf("body = %v, output = %q", body, out)
+	}
+}

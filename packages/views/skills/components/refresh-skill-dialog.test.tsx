@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { SkillSummary } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -11,11 +12,15 @@ import type { OriginInfo } from "../lib/origin";
 
 const TEST_RESOURCES = { en: { common: enCommon, skills: enSkills } };
 
-vi.mock("@multica/core/api", () => ({
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  errorCode: (await importOriginal<typeof import("@multica/core/api")>()).errorCode,
   api: { refreshSkill: vi.fn() },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { api } from "@multica/core/api";
+import { ApiError } from "@multica/core/api/errors";
+import { toast } from "sonner";
 import { RefreshSkillDialog } from "./refresh-skill-dialog";
 
 const skill: SkillSummary = {
@@ -82,5 +87,31 @@ describe("RefreshSkillDialog source URL", () => {
   it("renders no link when the helper refuses the source_url", () => {
     renderDialog({ type: "manual", source_url: SOURCE_URL });
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("RefreshSkillDialog local edits", () => {
+  it("stops on unpushed edits and overwrites only after a second confirm", async () => {
+    const refreshSkill = vi.mocked(api.refreshSkill);
+    refreshSkill.mockRejectedValueOnce(
+      new ApiError("edited", 409, "Conflict", { code: "skill_local_edits" }),
+    );
+    refreshSkill.mockResolvedValueOnce({ ...skill, content: "", files: [] });
+    renderDialog({ type: "github", source_url: "https://github.com/acme/skills" });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "edits that GitHub does not have",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard edits and update" }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(refreshSkill.mock.calls).toEqual([
+      ["skill-1", { keepLocalEdits: true }],
+      ["skill-1", { keepLocalEdits: false }],
+    ]);
   });
 });

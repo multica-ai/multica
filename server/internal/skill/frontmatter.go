@@ -74,3 +74,71 @@ func coerceFrontmatterValue(v any) string {
 		return string(encoded)
 	}
 }
+
+// SyncFrontmatter returns content as a self-contained SKILL.md whose
+// frontmatter carries the skill's description, which Multica edits separately
+// from the body. A missing frontmatter block or name is added. A name that is
+// already there is kept: the workspace name may differ from the source only
+// because an import was renamed to avoid a clash. Content that needs no change,
+// or whose frontmatter is not a YAML mapping, is returned untouched.
+func SyncFrontmatter(content, name, description string) string {
+	description = strings.TrimSpace(description)
+	match := frontmatterPattern.FindStringSubmatchIndex(content)
+	if match == nil {
+		block := &yaml.Node{Kind: yaml.MappingNode}
+		setYAMLString(block, "name", name)
+		if description != "" {
+			setYAMLString(block, "description", description)
+		}
+		rendered, err := encodeYAML(block)
+		if err != nil {
+			return content
+		}
+		return "---\n" + rendered + "---\n\n" + content
+	}
+
+	currentName, currentDescription := ParseSkillFrontmatter(content)
+	if currentName != "" && (description == "" || description == currentDescription) {
+		return content
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(content[match[2]:match[3]]), &doc); err != nil ||
+		len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return content
+	}
+	if currentName == "" {
+		setYAMLString(doc.Content[0], "name", name)
+	}
+	if description != "" && description != currentDescription {
+		setYAMLString(doc.Content[0], "description", description)
+	}
+	rendered, err := encodeYAML(&doc)
+	if err != nil {
+		return content
+	}
+	return content[:match[2]] + rendered + content[match[3]:]
+}
+
+func setYAMLString(mapping *yaml.Node, key, value string) {
+	node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			mapping.Content[i+1] = node
+			return
+		}
+	}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, node)
+}
+
+func encodeYAML(node *yaml.Node) (string, error) {
+	var out strings.Builder
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := enc.Encode(node); err != nil {
+		return "", err
+	}
+	if err := enc.Close(); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}

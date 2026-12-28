@@ -56,6 +56,7 @@
     "row_menu": "Actions",
     "add_to_agent": "Add to agent",
     "refresh": "Update from source",
+    "push": "Push to GitHub",
     "my_agents": "My agents",
     "other_agents": "Other agents",
     "no_agents": "No agents available",
@@ -150,10 +151,27 @@
         "title": "Update from source?",
         "description": "This will re-download \"{{name}}\" from {{source}} and replace its name, description, SKILL.md, and files with the latest version.",
         "warning": "Local edits to this skill will be overwritten. Agent assignments, labels, and creator are preserved.",
+        "local_edits": "This skill has edits that {{source}} does not have. Updating discards them. To keep them, push them to GitHub first.",
         "cancel": "Cancel",
         "confirm": "Update",
+        "discard_and_update": "Discard edits and update",
         "refreshing": "Updating..."
       }
+    },
+    "push": {
+      "title": "Push to GitHub?",
+      "description": "This opens a pull request with the current version of \"{{name}}\". Nothing changes in the repository until it is merged.",
+      "url_label": "GitHub repository or folder",
+      "url_hint": "With only a repository URL, the skill goes to skills/<name>.",
+      "unsaved_warning": "Unsaved changes are not included. Save them first to push them.",
+      "cancel": "Cancel",
+      "confirm": "Open pull request",
+      "pushing": "Pushing...",
+      "toast_created": "Pull request opened",
+      "toast_updated": "Pull request updated",
+      "toast_up_to_date": "GitHub already has this version",
+      "toast_failed": "Failed to push skill",
+      "view_pull_request": "View"
     },
     "delete_dialog": {
       "title": "Delete skill?",

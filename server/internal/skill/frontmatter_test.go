@@ -156,3 +156,26 @@ func TestParseSkillFrontmatter(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncFrontmatter(t *testing.T) {
+	const doc = "---\n# keep me\nname: foo\ndescription: old\nallowed-tools: [Bash, Read]\n---\n# Body\n"
+	tests := []struct {
+		name, content, skillName, description, want string
+	}{
+		{"unchanged", doc, "foo", "old", doc},
+		{"workspace rename is not written", doc, "foo-2", "old", doc},
+		{"empty description keeps the source's", doc, "foo", "", doc},
+		{"new description", doc, "foo", "new: value", "---\n# keep me\nname: foo\ndescription: 'new: value'\nallowed-tools: [Bash, Read]\n---\n# Body\n"},
+		{"no frontmatter", "# Body\n", "foo", "d", "---\nname: foo\ndescription: d\n---\n\n# Body\n"},
+		{"no name", "---\ndescription: d\n---\nBody", "foo", "d", "---\ndescription: d\nname: foo\n---\nBody"},
+		{"numeric name stays a string", "Body", "123", "", "---\nname: \"123\"\n---\n\nBody"},
+		{"not a mapping", "---\n- a\n---\nBody", "foo", "d", "---\n- a\n---\nBody"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := SyncFrontmatter(tt.content, tt.skillName, tt.description); got != tt.want {
+				t.Fatalf("got:\n%s\nwant:\n%s", got, tt.want)
+			}
+		})
+	}
+}

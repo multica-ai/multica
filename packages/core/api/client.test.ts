@@ -3055,6 +3055,32 @@ describe("ApiClient startMikaOnboarding", () => {
   });
 });
 
+describe("ApiClient pushSkill", () => {
+  const push = async (body: unknown, url?: string) => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await new ApiClient("https://api.example.test").pushSkill("skill-1", url);
+    return { result, sent: JSON.parse(fetchMock.mock.calls[0]![1].body) };
+  };
+
+  it("sends the target URL only when linking", async () => {
+    expect((await push({}, "https://github.com/acme/skills")).sent).toEqual({
+      source_url: "https://github.com/acme/skills",
+    });
+    expect((await push({})).sent).toEqual({});
+  });
+
+  it("survives a malformed response", async () => {
+    const { result } = await push({ status: 3, pull_request_url: 42 });
+    expect(result).toMatchObject({ status: "created", pull_request_url: "" });
+  });
+});
+
 describe("ApiClient refreshSkill response schema", () => {
   const validSkill = {
     id: "skill-1",

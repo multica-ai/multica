@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   ExternalLink,
+  GitPullRequest,
   Loader2,
   Plus,
   RotateCw,
@@ -52,6 +53,7 @@ import {
   CollectionRowMenu,
 } from "../../layout/collection-list";
 import { isRefreshableOrigin, readOrigin } from "../lib/origin";
+import { PushSkillDialog } from "./push-skill-dialog";
 import { RefreshSkillDialog } from "./refresh-skill-dialog";
 import type { SkillRow } from "./skill-list-filter";
 
@@ -650,10 +652,14 @@ export function SkillRowActions({
   const intentNavigate = useIntentNavigate();
   const [addOpen, setAddOpen] = useState(false);
   const [refreshOpen, setRefreshOpen] = useState(false);
+  const [pushOpen, setPushOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const origin = readOrigin(row.skill);
   const canRefresh = row.canEdit && isRefreshableOrigin(origin);
+  // Pushing goes through the workspace's GitHub App, which only owners and
+  // admins may use.
+  const canPush = row.canEdit && ctx.isAdmin;
 
   return (
     <>
@@ -681,6 +687,12 @@ export function SkillRowActions({
             {t(($) => $.actions.refresh)}
           </DropdownMenuItem>
         )}
+        {canPush && (
+          <DropdownMenuItem onClick={() => setPushOpen(true)}>
+            <GitPullRequest className="size-3.5" />
+            {t(($) => $.actions.push)}
+          </DropdownMenuItem>
+        )}
         {row.canEdit && (
           <>
             <DropdownMenuSeparator />
@@ -700,6 +712,15 @@ export function SkillRowActions({
         open={addOpen}
         onOpenChange={setAddOpen}
       />
+      {canPush && (
+        <PushSkillDialog
+          skill={row.skill}
+          origin={origin}
+          wsId={ctx.wsId}
+          open={pushOpen}
+          onOpenChange={setPushOpen}
+        />
+      )}
       {canRefresh && (
         <RefreshSkillDialog
           skill={row.skill}

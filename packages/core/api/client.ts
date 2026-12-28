@@ -122,6 +122,7 @@ import type {
   Skill,
   SkillSummary,
   SkillVersion,
+  SkillPushResult,
   SkillVersionSummary,
   CreateSkillRequest,
   UpdateSkillRequest,
@@ -688,6 +689,8 @@ import {
   EMPTY_SKILL_SUMMARY_LIST,
   SkillVersionSchema,
   EMPTY_SKILL_VERSION,
+  SkillPushResultSchema,
+  EMPTY_SKILL_PUSH_RESULT,
   SkillVersionSummaryListSchema,
   EMPTY_SKILL_VERSION_SUMMARY_LIST,
   SkillImportResultSchema,
@@ -5300,12 +5303,32 @@ export class ApiClient {
   // Re-downloads the skill from its stored config.origin source, replacing
   // name/description/content/files in place while preserving the skill id and
   // its agent bindings.
-  async refreshSkill(id: string): Promise<Skill> {
+  // `keepLocalEdits` makes the server answer 409 `skill_local_edits` instead of
+  // discarding edits the source does not have. Older servers ignore it.
+  async refreshSkill(
+    id: string,
+    options: { keepLocalEdits?: boolean } = {},
+  ): Promise<Skill> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
       method: "POST",
+      ...(options.keepLocalEdits
+        ? { body: JSON.stringify({ keep_local_edits: true }) }
+        : {}),
     });
     return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
       endpoint: "POST /api/skills/:id/refresh",
+    });
+  }
+
+  // Opens (or adds to) a pull request with the skill's saved content. Without
+  // `sourceUrl` it targets the GitHub source the skill already has.
+  async pushSkill(id: string, sourceUrl?: string): Promise<SkillPushResult> {
+    const raw = await this.fetch<unknown>(`/api/skills/${id}/push`, {
+      method: "POST",
+      body: JSON.stringify(sourceUrl ? { source_url: sourceUrl } : {}),
+    });
+    return parseWithFallback(raw, SkillPushResultSchema, EMPTY_SKILL_PUSH_RESULT, {
+      endpoint: "POST /api/skills/:id/push",
     });
   }
 
