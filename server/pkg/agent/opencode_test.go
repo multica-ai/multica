@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1834,6 +1835,114 @@ func TestOpencodeBackendAppendsExitDetailOnMidStepCrash(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "exit status 1") {
 		t.Errorf("result error = %q, want it to include the process exit status", result.Error)
+	}
+}
+
+// The daemon persists the resume pointer when a backend reports it on a
+// MessageStatus (PinTaskSession). OpenCode ACP already did this, while the
+// `opencode run` transport left SessionID empty on step_start, so a daemon
+// shutdown mid-run lost the session and restarted over.
+func TestOpencodeBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+
+	for _, tt := range []struct {
+		name      string
+		resumeID  string
+		lines     []string
+		wantID    string
+		expectPin bool
+	}{
+		{
+			name: "fresh",
+			lines: []string{
+				`{"type":"step_start","timestamp":1,"sessionID":"ses_new","part":{"type":"step-start"}}`,
+			},
+			wantID:    "ses_new",
+			expectPin: true,
+		},
+		{
+			name:     "resumed",
+			resumeID: "ses_old",
+			lines: []string{
+				`{"type":"step_start","timestamp":1,"sessionID":"ses_old","part":{"type":"step-start"}}`,
+			},
+			wantID:    "ses_old",
+			expectPin: true,
+		},
+		{
+			name: "session_id arrives after step_start",
+			lines: []string{
+				`{"type":"step_start","timestamp":1,"part":{"type":"step-start"}}`,
+				`{"type":"text","timestamp":2,"sessionID":"ses_late","part":{"type":"text","text":"working"}}`,
+			},
+			wantID:    "ses_late",
+			expectPin: true,
+		},
+		{
+			name: "error event with session_id does not pin",
+			lines: []string{
+				`{"type":"error","timestamp":1,"sessionID":"ses_bad","error":{"name":"APIError","data":{"message":"bad session"}}}`,
+			},
+			wantID:    "",
+			expectPin: false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var script strings.Builder
+			script.WriteString("#!/bin/sh\ncat >/dev/null\n")
+			for _, line := range tt.lines {
+				script.WriteString("printf '%s\\n' '" + line + "'\n")
+			}
+			if tt.expectPin {
+				script.WriteString("exec sleep 30\n")
+			} else {
+				script.WriteString("exit 1\n")
+			}
+
+			fakePath := filepath.Join(t.TempDir(), "opencode")
+			writeTestExecutable(t, fakePath, []byte(script.String()))
+
+			backend, err := New("opencode", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new opencode backend: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "long task", ExecOptions{
+				ResumeSessionID: tt.resumeID,
+				Timeout:         20 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+
+			var pinnedID string
+			for msg := range session.Messages {
+				if msg.Type == MessageStatus && msg.SessionID != "" {
+					pinnedID = msg.SessionID
+					cancel() // simulate daemon shutdown while the turn is in flight
+				}
+			}
+			if tt.expectPin {
+				if pinnedID != tt.wantID {
+					t.Errorf("pinned status session = %q, want %q", pinnedID, tt.wantID)
+				}
+				if result := <-session.Result; result.SessionID != tt.wantID {
+					t.Errorf("result session = %q, want %q", result.SessionID, tt.wantID)
+				}
+			} else {
+				if pinnedID != "" {
+					t.Errorf("error event unexpectedly pinned session %q", pinnedID)
+				}
+				<-session.Result
+			}
+		})
 	}
 }
 

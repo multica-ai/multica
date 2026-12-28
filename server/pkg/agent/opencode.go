@@ -447,6 +447,7 @@ type eventResult struct {
 func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventResult {
 	var output strings.Builder
 	var sessionID string
+	sessionIDReported := false
 	var usage TokenUsage
 	separateReasoning := opencodeSeparatesReasoning(b.cfg)
 	finalStatus := "completed"
@@ -512,6 +513,10 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 			// Publish it for the cancellation handler, which needs a session id
 			// to interrupt a 2.x run server-side. No-op when b has no tracker.
 			b.session.set(event.SessionID)
+			if !sessionIDReported && event.Type != "error" && event.Type != "step_start" {
+				sessionIDReported = true
+				trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+			}
 		}
 
 		switch event.Type {
@@ -543,7 +548,12 @@ func (b *opencodeBackend) processEvents(r io.Reader, ch chan<- Message) eventRes
 			stepHasContinuationTool = false
 			awaitingContinuation = false
 			stepProducedOutput = false
-			trySend(ch, Message{Type: MessageStatus, Status: "running"})
+			if sessionID != "" {
+				sessionIDReported = true
+			}
+			// Include the session ID so the daemon pins the resume pointer while
+			// the turn is in flight (PinTaskSession keys off MessageStatus+SessionID).
+			trySend(ch, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		case "step_finish":
 			openStep = false
 			sawStepFinish = true
