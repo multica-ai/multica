@@ -52,14 +52,16 @@ const githubAPIResponseLimit = 4 << 20
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID               string  `json:"id"`
-	WorkspaceID      string  `json:"workspace_id"`
-	InstallationID   *int64  `json:"installation_id,omitempty"`
-	AccountLogin     string  `json:"account_login"`
-	AccountType      string  `json:"account_type"`
-	AccountAvatarURL *string `json:"account_avatar_url"`
-	CreatedAt        string  `json:"created_at"`
-	ConnectedBy      string  `json:"connected_by,omitempty"`
+	ID                 string   `json:"id"`
+	WorkspaceID        string   `json:"workspace_id"`
+	InstallationID     *int64   `json:"installation_id,omitempty"`
+	AccountLogin       string   `json:"account_login"`
+	AccountType        string   `json:"account_type"`
+	AccountAvatarURL   *string  `json:"account_avatar_url"`
+	CreatedAt          string   `json:"created_at"`
+	ConnectedBy        string   `json:"connected_by,omitempty"`
+	MissingPermissions []string `json:"missing_permissions,omitempty"`
+	PermissionsURL     string   `json:"permissions_url,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -461,7 +463,7 @@ func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{Configured: false})
 		return
 	}
-	slug := githubAppSlug()
+	slug := effectiveGitHubAppSlug(r.Context())
 	state, err := signGitHubState(workspaceID, r.URL.Query().Get("desktop") == "1")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
@@ -751,6 +753,11 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 			resp.InstallationID = nil
 		}
 		out = append(out, resp)
+	}
+	if canManage && len(out) > 0 && isGitHubRepositoryBrowseConfigured() {
+		if ws, wsErr := h.Queries.GetWorkspace(r.Context(), wsUUID); wsErr == nil {
+			h.enrichInstallationsPermissions(r.Context(), workspaceAgentGitIdentityMode(ws.Settings), out)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"installations":                out,
@@ -1042,7 +1049,7 @@ var errGitHubAppPermissionsNotGranted = errors.New("github app installation has 
 var (
 	repositoryTokenPermissions           = map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
 	qoderTokenOptionalPermissions        = map[string]string{"issues": "write"}
-	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"}
+	managedAgentTokenOptionalPermissions = map[string]string{"issues": "write", "actions": "write", "workflows": "write", "checks": "read", "statuses": "read"}
 )
 
 // installationPermissionsTimeout bounds the installation read so a slow reply
@@ -1262,7 +1269,9 @@ func (h *Handler) ListPullRequestsForIssue(w http.ResponseWriter, r *http.Reques
 	}
 	out := make([]GitHubPullRequestResponse, 0, len(rows))
 	for _, row := range rows {
-		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled())
+		// Local gh-synced PRs (installation_id == 0) carry their own snapshots
+		// pushed by local daemons even when no GitHub App is configured.
+		resp := issuePullRequestRowToResponse(row, h.PRRefresh.Enabled() || row.InstallationID == 0)
 		resp.LinkSource = prLinkSource(row.LinkedByType, identifier, row.Title, row.Branch.String)
 		out = append(out, resp)
 		// Page-visit trigger (MUL-5265): if this card's snapshot is missing or
@@ -1400,7 +1409,7 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 		linked = append(linked, uuidToString(id))
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(pr.WorkspaceID), "system", "", map[string]any{
-		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled()),
+		"pull_request":     githubPullRequestToResponse(pr, h.PRRefresh.Enabled() || pr.InstallationID == 0),
 		"linked_issue_ids": linked,
 	})
 }
@@ -1513,6 +1522,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 	}
 	switch p.Action {
 	case "deleted", "suspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		// User removed/suspended the App on GitHub — trust in this
 		// installation_id is gone entirely, so drop every workspace binding.
 		// We DELETE … RETURNING so each broadcast can be scoped to its
@@ -1537,6 +1547,7 @@ func (h *Handler) handleInstallationEvent(ctx context.Context, body []byte) {
 			})
 		}
 	case "created", "new_permissions_accepted", "unsuspend":
+		invalidateInstallationMetaCache(p.Installation.ID)
 		login, accountType, avatar, ok := githubInstallationAccountFromPayload(p)
 		if !ok {
 			slog.Warn("github: installation payload missing account login", "installation_id", p.Installation.ID)

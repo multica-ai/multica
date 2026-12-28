@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +62,12 @@ func (s *taskSupplementSignals) notify(taskID string) {
 	}
 }
 
+func (s *taskSupplementSignals) taskIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.byTask))
+}
+
 func (d *Daemon) effectiveTaskSupplementPollInterval() time.Duration {
 	if d.taskSupplementPollInterval > 0 {
 		return d.taskSupplementPollInterval
@@ -90,9 +98,9 @@ func waitTaskSupplement(ctx context.Context, wakeup <-chan struct{}, delay time.
 // waitTaskSupplementPoll waits after an empty claim until a hint or a WS
 // reconnect (reconcile) arrives, or the next claim is due. The server sends
 // daemon:task_supplement_available for every addition, so while a WebSocket is
-// attached a tick only claims once the hinted interval has passed. Ticks keep
-// the base cadence, so when the connection drops the loop is back on the base
-// interval within one tick.
+// attached a tick only claims once the hinted interval has passed, and not at
+// all while tasks.check covers the task. Ticks keep the base cadence, so when
+// the connection drops the loop is back on the base interval within one tick.
 func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup, reconcile <-chan struct{}) bool {
 	idleSince := time.Now()
 	base := d.effectiveTaskSupplementPollInterval()
@@ -107,9 +115,10 @@ func (d *Daemon) waitTaskSupplementPoll(ctx context.Context, wakeup, reconcile <
 		case <-reconcile:
 			return true
 		case <-ticker.C:
-			if !d.wsRPC.connected() || hintedPollDue(time.Since(idleSince), base, d.effectiveHintedTaskSupplementPollInterval()) {
-				return true
+			if d.wsRPC.connected() && (d.wsRPC.tasksChecked() || !hintedPollDue(time.Since(idleSince), base, d.effectiveHintedTaskSupplementPollInterval())) {
+				continue
 			}
+			return true
 		}
 	}
 }

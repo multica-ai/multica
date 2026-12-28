@@ -18,7 +18,7 @@ const AGENTS = [
   { id: "b2b2b2b2-2222-4222-8222-222222222222", name: "Docs Bot", description: "Keeps docs in sync" },
 ];
 
-async function mockAgents(page: Page) {
+async function mockAgents(page: Page, agents = AGENTS) {
   await page.route("**/api/agents**", (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -29,7 +29,7 @@ async function mockAgents(page: Page) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(
-        AGENTS.map((agent) => ({
+        agents.map((agent) => ({
           ...agent,
           workspace_id: url.searchParams.get("workspace_id") ?? "ws-mock",
           runtime_id: "33333333-3333-4333-8333-333333333333",
@@ -57,10 +57,10 @@ async function mockAgents(page: Page) {
 }
 
 /** Open the list with one filter already on, the case that widens the header most. */
-async function openFilteredList(page: Page, width: number) {
+async function openFilteredList(page: Page, width: number, agents = AGENTS) {
   await page.setViewportSize({ width, height: 760 });
   const slug = await loginAsDefault(page);
-  await mockAgents(page);
+  await mockAgents(page, agents);
   await page.evaluate((key) => {
     localStorage.setItem(
       key,
@@ -134,4 +134,30 @@ test("keeps the title beside an open search on a wide window", async ({ page }) 
     page.getByRole("group").filter({ has: page.getByRole("textbox", { name: "Search agents" }) }),
   );
   expect(fieldBox.width).toBe(240);
+});
+
+test("batch archive keeps a long agent name clear of the close button", async ({ page }) => {
+  // The row checkbox is available on wide layouts only.
+  const name = "MulticaMobileInternationalReleaseDocumentationReviewer";
+  await openFilteredList(page, 1280, [{ ...AGENTS[0]!, name }]);
+  const row = page.getByRole("row").filter({ hasText: name });
+  await row.hover();
+  await row.getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const title = dialog.getByRole("heading");
+  await expect(title).toContainText(name);
+
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 812 });
+    const clearance = await dialog.evaluate((popup) => {
+      const heading = popup.querySelector('[data-slot="dialog-title"]')!;
+      const close = popup.querySelector(":scope > button")!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(heading);
+      return close.left - Math.max(...Array.from(range.getClientRects(), (line) => line.right));
+    });
+    expect(clearance).toBeGreaterThanOrEqual(0);
+  }
+  await page.keyboard.press("Escape");
 });

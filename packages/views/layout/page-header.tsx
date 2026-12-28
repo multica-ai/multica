@@ -63,28 +63,39 @@ export const PAGE_RAIL = "mx-auto w-full max-w-[1440px]";
 export function CollapsedNavTrigger() {
   const sidebar = useSidebarSafe();
   const shell = useAppShell();
+  const v1Enabled = shell?.v1Enabled ?? false;
   if (!sidebar || sidebar.hasExternalTrigger) return null;
-  // In the app shell the rail is always on screen from `md` up, so the
-  // trigger only has a job there while the space panel or list column is
-  // collapsed. The `md:hidden` gate is CSS so the compact case is right
-  // before hydration.
+  // Under Multica 1.0 the single outer V1Sidebar collapses into a compact icon
+  // rail (>= 901px) that keeps its own SidebarTrigger on screen, so page
+  // headers only need a fallback trigger below the compact breakpoint.
   const collapsed = shell
     ? shell.hasPanel
       ? sidebar.state === "collapsed"
       : shell.listCollapsed
     : false;
-  const className = shell ? (collapsed ? undefined : "md:hidden") : "lg:hidden";
+  const className = v1Enabled
+    ? "min-[901px]:hidden"
+    : shell
+      ? collapsed
+        ? undefined
+        : "md:hidden"
+      : "lg:hidden";
   return (
     <SidebarTrigger
       className={className}
       shortcut={<ActionShortcutKeycaps action="toggleSidebar" />}
       onClick={
-        shell
+        v1Enabled
           ? (event) => {
               event.preventDefault();
-              shell.toggleNav();
+              sidebar.toggleSidebar();
             }
-          : undefined
+          : shell
+            ? (event) => {
+                event.preventDefault();
+                shell.toggleNav();
+              }
+            : undefined
       }
     />
   );

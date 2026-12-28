@@ -267,7 +267,7 @@ func (s *AutopilotService) AdmitAutopilotWebhookDelivery(
 	}
 
 	initialStatus := "issue_created"
-	if autopilot.ExecutionMode == "run_only" {
+	if autopilot.ExecutionMode == "run_only" || autopilot.ExecutionMode == "chat_turn" {
 		initialStatus = "running"
 	}
 	run, _, err := s.createAutopilotRunWithQuota(ctx, autopilot.WorkspaceID, "webhook", "webhook:"+util.UUIDToString(deliveryID), db.CreateAutopilotRunParams{
@@ -335,10 +335,10 @@ func (s *AutopilotService) DispatchAutopilotForWebhookDelivery(
 		return run, nil
 	}
 
-	// A run_only task may have committed immediately before the process died
-	// while linking task_id back to the run. Repair that linkage and wake the
-	// daemon; otherwise continue the same partial run below.
-	if autopilot.ExecutionMode == "run_only" && !run.TaskID.Valid {
+	// A run_only or chat_turn task may have committed immediately before the
+	// process died while linking task_id back to the run. Repair that linkage
+	// and wake the daemon; otherwise continue the same partial run below.
+	if (autopilot.ExecutionMode == "run_only" || autopilot.ExecutionMode == "chat_turn") && !run.TaskID.Valid {
 		repaired, found, repairErr := s.repairAutopilotRunTaskLink(ctx, *run)
 		if repairErr != nil {
 			return run, fmt.Errorf("dispatch for webhook delivery: %w", repairErr)
@@ -351,6 +351,88 @@ func (s *AutopilotService) DispatchAutopilotForWebhookDelivery(
 	// surface, so actorUserID is invalid and the reason code is dropped.
 	dispatched, _, err := s.dispatchAutopilotRun(ctx, autopilot, triggerID, "webhook", run, pgtype.UUID{})
 	return dispatched, err
+}
+
+// IgnoreQueuedWebhookDelivery settles a claimed delivery whose trigger or
+// autopilot no longer accepts work. One transaction marks its admitted run
+// skipped, releases the run's reserved quota, and marks the delivery ignored.
+// A run that already has a task is left alone and reported as started.
+// pgx.ErrNoRows means the caller lost the delivery's lease; nothing is written.
+//
+// The run is written before the delivery because DeleteAutopilotTrigger locks
+// them in that order.
+func (s *AutopilotService) IgnoreQueuedWebhookDelivery(
+	ctx context.Context,
+	delivery db.WebhookDelivery,
+	runID pgtype.UUID,
+	reason string,
+) (started bool, err error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	qtx := s.Queries.WithTx(tx)
+
+	// dispatchCreateIssue holds this lock while it creates the run's issue, so
+	// a worker that outlived its lease cannot create one behind this decision.
+	if err := qtx.LockIssueDuplicateKey(ctx, util.UUIDToString(runID)); err != nil {
+		return false, fmt.Errorf("lock webhook run: %w", err)
+	}
+	run, err := qtx.GetAutopilotRun(ctx, runID)
+	if err != nil {
+		return false, fmt.Errorf("reload webhook run: %w", err)
+	}
+	started, err = webhookRunHasTask(ctx, qtx, run)
+	if err != nil || started {
+		return started, err
+	}
+
+	// A run that ingress already skipped keeps its own reason.
+	skip := run.Status != "completed" && run.Status != "failed" && run.Status != "skipped"
+	if skip {
+		row, err := qtx.UpdateAutopilotRunTerminalWithQuota(ctx, db.UpdateAutopilotRunTerminalWithQuotaParams{
+			TerminalStatus: "skipped",
+			FailureReason:  pgtype.Text{String: reason, Valid: true},
+			RunID:          run.ID,
+		})
+		if err != nil {
+			return false, fmt.Errorf("skip webhook run: %w", err)
+		}
+		run = autopilotRunFromTerminalRow(row)
+	}
+	if _, err := qtx.CompleteClaimedWebhookDelivery(ctx, db.CompleteClaimedWebhookDeliveryParams{
+		ID:             delivery.ID,
+		LeaseToken:     delivery.LeaseToken,
+		Status:         "ignored",
+		AutopilotRunID: run.ID,
+		Error:          pgtype.Text{String: reason, Valid: true},
+	}); err != nil {
+		return false, fmt.Errorf("ignore delivery: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit tx: %w", err)
+	}
+	if skip {
+		s.publishRunDone(util.UUIDToString(delivery.WorkspaceID), run, "skipped")
+	}
+	return false, nil
+}
+
+// webhookRunHasTask reports whether dispatch already produced the run's task,
+// including one a crash left unlinked from the run.
+func webhookRunHasTask(ctx context.Context, q *db.Queries, run db.AutopilotRun) (bool, error) {
+	if run.TaskID.Valid {
+		return true, nil
+	}
+	if run.IssueID.Valid {
+		return q.HasTaskForIssue(ctx, run.IssueID)
+	}
+	_, err := q.GetAutopilotTaskByRun(ctx, run.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ensureWebhookCreateIssueTask repairs the create_issue crash window after the
@@ -522,7 +604,7 @@ func (s *AutopilotService) DispatchAutopilotForPlan(
 		return &existing, nil
 
 	case err == nil:
-		if autopilot.ExecutionMode == "run_only" && !existing.TaskID.Valid {
+		if (autopilot.ExecutionMode == "run_only" || autopilot.ExecutionMode == "chat_turn") && !existing.TaskID.Valid {
 			repaired, found, repairErr := s.repairAutopilotRunTaskLink(ctx, existing)
 			if repairErr != nil {
 				return nil, fmt.Errorf("dispatch for plan: %w", repairErr)
@@ -622,7 +704,7 @@ func (s *AutopilotService) dispatchAutopilot(
 
 	// Determine initial status based on execution mode.
 	initialStatus := "issue_created"
-	if autopilot.ExecutionMode == "run_only" {
+	if autopilot.ExecutionMode == "run_only" || autopilot.ExecutionMode == "chat_turn" {
 		initialStatus = "running"
 	}
 
@@ -672,7 +754,7 @@ func (s *AutopilotService) dispatchAutopilotRun(
 		if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 			return skipped, code, nil
 		}
-		s.failRun(ctx, run.ID, err.Error())
+		s.failRun(ctx, run, err.Error())
 		s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 		return run, dispatch.ReasonInternalError, fmt.Errorf("check project access: %w", err)
 	}
@@ -698,7 +780,7 @@ func (s *AutopilotService) dispatchAutopilotRun(
 			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 				return skipped, code, nil
 			}
-			s.failRun(ctx, run.ID, err.Error())
+			s.failRun(ctx, run, err.Error())
 			s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 			return run, dispatchFailReasonCode(err), fmt.Errorf("dispatch create_issue: %w", err)
 		}
@@ -707,12 +789,21 @@ func (s *AutopilotService) dispatchAutopilotRun(
 			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 				return skipped, code, nil
 			}
-			s.failRun(ctx, run.ID, err.Error())
+			s.failRun(ctx, run, err.Error())
 			s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
 			return run, dispatchFailReasonCode(err), fmt.Errorf("dispatch run_only: %w", err)
 		}
+	case "chat_turn":
+		if err := s.dispatchChatTurn(ctx, autopilot, run, actorUserID); err != nil {
+			if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
+				return skipped, code, nil
+			}
+			s.failRun(ctx, run, err.Error())
+			s.captureAutopilotRunFailed(autopilot, *run, source, err.Error())
+			return run, dispatchFailReasonCode(err), fmt.Errorf("dispatch chat_turn: %w", err)
+		}
 	default:
-		s.failRun(ctx, run.ID, "unknown execution_mode: "+autopilot.ExecutionMode)
+		s.failRun(ctx, run, "unknown execution_mode: "+autopilot.ExecutionMode)
 		s.captureAutopilotRunFailed(autopilot, *run, source, "unknown execution_mode: "+autopilot.ExecutionMode)
 		return run, dispatch.ReasonInternalError, fmt.Errorf("unknown execution_mode: %s", autopilot.ExecutionMode)
 	}
@@ -755,6 +846,16 @@ func (s *AutopilotService) guardAutopilotProjectAccess(ctx context.Context, ap d
 	if !current.ProjectID.Valid {
 		return nil
 	}
+	if current.ExecutionMode == "chat_turn" {
+		_, skipped, err := s.resolveChatTurnTarget(ctx, current, actorUserID, run.TriggerID)
+		if err != nil {
+			return err
+		}
+		if skipped != nil {
+			return skipped
+		}
+		return nil
+	}
 	leader, _, err := s.resolveAutopilotLeader(ctx, current)
 	if err != nil {
 		// The mode-specific dispatch reports an unresolvable assignee.
@@ -764,10 +865,10 @@ func (s *AutopilotService) guardAutopilotProjectAccess(ctx context.Context, ap d
 	if !human.Valid {
 		human = ResolveAutopilotTriggerPrincipal(ctx, s.Queries, run.TriggerID, current.ID, current.WorkspaceID)
 	}
-	err = s.TaskSvc.guardRunProjectsAccess(ctx, current.WorkspaceID, leader, human, leader.OwnerID, current.ProjectID)
+	err = guardRunProjectsAccess(ctx, s.TaskSvc.Queries, current.WorkspaceID, leader, human, leader.OwnerID, current.ProjectID)
 	if errors.Is(err, ErrProjectAccessDenied) {
 		return &errDispatchSkipped{
-			reason: "the person this run acts for or the agent's owner cannot access the autopilot's private project",
+			reason: "the person this run acts for or the agent's owner cannot access the autopilot's project",
 			code:   dispatch.ReasonProjectAccessBlocked,
 		}
 	}
@@ -1134,6 +1235,10 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	if err != nil {
 		return &errDispatchSkipped{reason: formatAdmissionReason(ap, "workspace fail-closed: no accountable human for autopilot run"), code: dispatch.ReasonAttributionBlocked}
 	}
+	runtimeMCPOverlay, err := s.TaskSvc.buildRuntimeMCPOverlay(ctx, autopilotAttr.UserID, agent)
+	if err != nil {
+		return fmt.Errorf("build runtime mcp overlay: %w", err)
+	}
 	apSource, _, apEvidenceKind, apEvidenceRef := attributionCreateParams(autopilotAttr)
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{
 		ID:             dbid.NewV7(),
@@ -1151,6 +1256,8 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 		OriginatorUserID:     autopilotAttr.UserID,
 		AccountableUserID:    autopilotAttr.AccountableUserID,
 		RuleVersionID:        autopilotAttr.RuleVersionID,
+		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
+		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     apSource,
 		TriggerEvidenceKind:  apEvidenceKind,
 		TriggerEvidenceRefID: apEvidenceRef,
@@ -1284,7 +1391,13 @@ func (s *AutopilotService) SyncRunFromIssue(ctx context.Context, issue db.Issue)
 	}
 }
 
-// SyncRunFromTask updates the autopilot run when a run_only task completes or fails.
+// SyncRunFromTask updates the autopilot run when a run_only or chat_turn task
+// completes, fails, or is cancelled, and publishes realtime/analytics events.
+//
+// Normal task transitions already settle the run row and its quota reservation
+// atomically inside SettleTerminalTaskState. When the run is already terminal,
+// this listener skips the redundant write (preserving completed_at and avoiding
+// per-row DB writes on bulk cancellations) and only emits post-commit signals.
 func (s *AutopilotService) SyncRunFromTask(ctx context.Context, task db.AgentTaskQueue) {
 	if !task.AutopilotRunID.Valid {
 		return
@@ -1292,36 +1405,63 @@ func (s *AutopilotService) SyncRunFromTask(ctx context.Context, task db.AgentTas
 
 	run, err := s.Queries.GetAutopilotRun(ctx, task.AutopilotRunID)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("failed to load autopilot run for task",
+				"run_id", util.UUIDToString(task.AutopilotRunID),
+				"task_id", util.UUIDToString(task.ID),
+				"error", err,
+			)
+		}
 		return
 	}
 
 	autopilot, err := s.Queries.GetAutopilot(ctx, run.AutopilotID)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("failed to load autopilot for task run",
+				"autopilot_id", util.UUIDToString(run.AutopilotID),
+				"run_id", util.UUIDToString(run.ID),
+				"error", err,
+			)
+		}
 		return
 	}
 	wsID := util.UUIDToString(autopilot.WorkspaceID)
+	alreadyTerminal := run.Status == "completed" || run.Status == "failed" || run.Status == "skipped"
 
 	switch task.Status {
 	case "completed":
-		updatedRun, err := s.completeAutopilotRun(ctx, autopilotRunCompletion{
-			ID:     run.ID,
-			Result: task.Result,
-		})
-		if err != nil {
-			slog.Warn("failed to complete autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+		updatedRun := run
+		if !alreadyTerminal {
+			updatedRun, err = s.completeAutopilotRun(ctx, autopilotRunCompletion{
+				ID:     run.ID,
+				Result: task.Result,
+			})
+			if err != nil {
+				slog.Warn("failed to complete autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+				return
+			}
+		} else if run.Status != "completed" {
 			return
 		}
 		s.captureAutopilotRunCompleted(autopilot, updatedRun)
 		s.publishRunDone(wsID, updatedRun, "completed")
 	case "failed", "cancelled":
 		reason := taskFailureReasonForAutopilotRun(task)
-		updatedRun, err := s.failAutopilotRun(ctx, autopilotRunFailure{
-			ID:            run.ID,
-			FailureReason: pgtype.Text{String: reason, Valid: reason != ""},
-		})
-		if err != nil {
-			slog.Warn("failed to fail autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+		updatedRun := run
+		if !alreadyTerminal {
+			updatedRun, err = s.failAutopilotRun(ctx, autopilotRunFailure{
+				ID:            run.ID,
+				FailureReason: pgtype.Text{String: reason, Valid: reason != ""},
+			})
+			if err != nil {
+				slog.Warn("failed to fail autopilot run from task", "run_id", util.UUIDToString(run.ID), "error", err)
+				return
+			}
+		} else if run.Status != "failed" {
 			return
+		} else if updatedRun.FailureReason.Valid && updatedRun.FailureReason.String != "" {
+			reason = updatedRun.FailureReason.String
 		}
 		s.captureAutopilotRunFailed(autopilot, updatedRun, updatedRun.Source, reason)
 		s.publishRunDone(wsID, updatedRun, "failed")
@@ -1618,13 +1758,17 @@ func (s *AutopilotService) handleDispatchSkip(ctx context.Context, ap db.Autopil
 	return run, skipErr.code
 }
 
-func (s *AutopilotService) failRun(ctx context.Context, runID pgtype.UUID, reason string) {
+// failRun ends a run whose dispatch failed. The same request may be tried again
+// only if nothing was created: what this dispatch linked counts even if it is
+// gone from the database by now.
+func (s *AutopilotService) failRun(ctx context.Context, run *db.AutopilotRun, reason string) {
 	if _, err := s.failAutopilotRun(ctx, autopilotRunFailure{
-		ID:            runID,
-		FailureReason: pgtype.Text{String: reason, Valid: true},
-		ReasonCode:    pgtype.Text{String: string(dispatch.ReasonInternalError), Valid: true},
+		ID:             run.ID,
+		FailureReason:  pgtype.Text{String: reason, Valid: true},
+		ReasonCode:     pgtype.Text{String: string(dispatch.ReasonInternalError), Valid: true},
+		FreeRequestKey: !run.IssueID.Valid && !run.TaskID.Valid,
 	}); err != nil {
-		slog.Warn("failed to mark autopilot run as failed", "run_id", util.UUIDToString(runID), "error", err)
+		slog.Warn("failed to mark autopilot run as failed", "run_id", util.UUIDToString(run.ID), "error", err)
 	}
 }
 
@@ -1644,6 +1788,20 @@ func (s *AutopilotService) failRun(ctx context.Context, runID pgtype.UUID, reaso
 //     agent assignee being missing is now a real condition the gate must
 //     handle (previously cascade-deleted).
 func (s *AutopilotService) shouldSkipDispatch(ctx context.Context, ap db.Autopilot, actorUserID, triggerID pgtype.UUID) (string, dispatch.ReasonCode, bool) {
+	if ap.ExecutionMode == "chat_turn" {
+		_, skipped, err := s.resolveChatTurnTarget(ctx, ap, actorUserID, triggerID)
+		if err != nil {
+			slog.Warn("autopilot admission: failed to resolve chat_turn target",
+				"autopilot_id", util.UUIDToString(ap.ID),
+				"error", err,
+			)
+			return "", "", false
+		}
+		if skipped != nil {
+			return skipped.reason, skipped.code, true
+		}
+		return "", "", false
+	}
 	if !ap.AssigneeID.Valid {
 		return "autopilot has no assignee", dispatch.ReasonTargetUnavailable, true
 	}
@@ -1880,6 +2038,9 @@ func (s *AutopilotService) recordSkippedRun(
 }
 
 func (s *AutopilotService) publishRunDone(workspaceID string, run db.AutopilotRun, status string) {
+	if s.Bus == nil {
+		return
+	}
 	s.Bus.Publish(events.Event{
 		Type:        protocol.EventAutopilotRunDone,
 		WorkspaceID: workspaceID,

@@ -143,6 +143,22 @@
     "back_to_multica": "Вернуться в Multica"
   },
   "navigation": {
-    "open_in_new_tab": "Открыть в новой вкладке"
+    "open_in_new_tab": "Открыть в новой вкладке",
+    "open_in_desktop": "Открыть в приложении"
+  },
+  "date_input": {
+    "placeholder": "Например, fri, in 2 weeks, dec 25...",
+    "invalid": "Укажите дату, например fri, in 2 weeks или dec 25."
+  },
+  "desktop_handoff": {
+    "prompt_title": "Открыть в приложении?",
+    "prompt_body": "Откройте один раз, и следующие ссылки будут открываться автоматически.",
+    "open_in_desktop": "Открыть в приложении",
+    "dont_ask_again": "Больше не спрашивать",
+    "opening_title": "Открытие в приложении",
+    "opening_body": "Ничего не произошло? Попробуйте ещё раз или останьтесь в браузере.",
+    "disable_auto_open": "Не открывать автоматически",
+    "try_again": "Попробовать снова",
+    "close": "Закрыть"
   }
 }

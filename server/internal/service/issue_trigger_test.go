@@ -36,6 +36,8 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 	archivedAgentID := f.Agent(t, "archived agent", runtimeID, testutil.Cols{"archived_at": testutil.Raw("now()")})
 	squadID := f.Squad(t, "squad with unbound leader", f.Agent(t, "unbound leader", ""))
 	readySquadID := f.Squad(t, "squad with ready leader", agentID)
+	offlineAgentID := f.Agent(t, "offline agent", f.Runtime(t, "offline runtime", testutil.Cols{"status": "offline"}))
+	offlineSquadID := f.Squad(t, "squad with offline leader", offlineAgentID)
 	f.Insert(t, "issue_status", testutil.Cols{
 		"workspace_id": workspaceID, "key": "custom_done", "name": "Custom Done",
 		"category": "done", "color": "#22c55e", "position": 99,
@@ -110,10 +112,14 @@ func TestWillEnqueueRunNamesWhyAWriteStartsNoRun(t *testing.T) {
 		{name: "promotion with a run already pending", issue: assigned("agent", agentID, "todo"), input: promote,
 			pendingTask: true, want: dispatch.ReasonCoalesced},
 		{name: "squad whose leader has no runtime", issue: assigned("squad", squadID, "todo"), input: assign, want: dispatch.ReasonAgentRuntimeRequired},
+		// A merely offline machine still queues, for a squad as for an agent.
+		{name: "agent whose runtime is offline", issue: assigned("agent", offlineAgentID, "todo"), input: assign, wantRun: true},
+		{name: "squad whose leader's runtime is offline", issue: assigned("squad", offlineSquadID, "todo"), input: assign, wantRun: true},
+		{name: "promotion of a squad whose leader's runtime is offline", issue: assigned("squad", offlineSquadID, "todo"), input: promote, wantRun: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issueID := f.Issue(t, tc.name, tc.issue)
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			if tc.pendingTask {
 				f.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "queued"})
 			}
@@ -173,7 +179,7 @@ func TestWillEnqueueRunReusesUnstartedRunOnPromotion(t *testing.T) {
 			issueID := f.Issue(t, "promoted while a run holds the issue", testutil.Cols{
 				"assignee_type": tc.assigneeType, "assignee_id": tc.assigneeID, "status": "backlog",
 			})
-			f.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+			f.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			f.Task(t, agentID, testutil.Cols{
 				"issue_id": issueID, "runtime_id": runtimeID, "status": tc.taskStatus,
 			})

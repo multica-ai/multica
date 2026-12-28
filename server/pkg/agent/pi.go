@@ -874,8 +874,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 		<-stderrDone
 
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		waitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(startTime)
 		lastTurnError, turnErrorGraceExpired := turnErrors.finish()
 		if cleanupErr == nil {

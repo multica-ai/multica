@@ -449,6 +449,92 @@ func TestRelayNotifierDedupsWorkspacesChangedLoopback(t *testing.T) {
 	}
 }
 
+// The local PRs hint reaches only connections of the user it names that are
+// authorized for the workspace it names: once on the node that raised it, and
+// through the relay on every other node.
+func TestRelayNotifierDeliversLocalPRsChangedToUser(t *testing.T) {
+	M.Reset()
+	defer M.Reset()
+
+	boundTo := func(workspaceID string) *PersonalAccessToken {
+		return &PersonalAccessToken{WorkspaceID: workspaceID}
+	}
+	connections := map[string]struct {
+		identity ClientIdentity
+		want     int
+	}{
+		"in ws-1":                          {ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-1"}}, 1},
+		"in ws-1 and ws-2":                 {ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-2", "ws-1"}}, 1},
+		"in ws-1, token bound to ws-1":     {ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-1"}, PersonalAccessToken: boundTo("ws-1")}, 1},
+		"in ws-1, unbound token":           {ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-1"}, PersonalAccessToken: boundTo("")}, 1},
+		"in ws-2":                          {ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-2"}}, 0},
+		"in ws-1, token bound to ws-2":     {ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-1"}, PersonalAccessToken: boundTo("ws-2")}, 0},
+		"no runtimes":                      {ClientIdentity{UserID: "user-1"}, 0},
+		"no runtimes, token bound to ws-2": {ClientIdentity{UserID: "user-1", PersonalAccessToken: boundTo("ws-2")}, 0},
+		"another user in ws-1":             {ClientIdentity{UserID: "user-2", WorkspaceIDs: []string{"ws-1"}}, 0},
+	}
+	hub, remoteHub := NewHub(), NewHub()
+	clients := map[string]map[string]*client{"local": {}, "remote": {}}
+	for name, tc := range connections {
+		clients["local"][name] = registerDaemonTestClient(hub, tc.identity)
+		clients["remote"][name] = registerDaemonTestClient(remoteHub, tc.identity)
+	}
+
+	relay := &recordingRelayPublisher{}
+	NewRelayNotifier(hub, relay).NotifyLocalPRsChanged("user-1", "ws-1")
+	hub.DeliverDaemonRuntime(relay.scopeID, relay.frame, relay.eventID) // Redis loopback
+	remoteHub.DeliverDaemonRuntime(relay.scopeID, relay.frame, relay.eventID)
+
+	for node, byName := range clients {
+		for name, c := range byName {
+			if got, want := len(c.send), connections[name].want; got != want {
+				t.Errorf("%s connection %q received %d hints, want %d", node, name, got, want)
+				continue
+			}
+			if len(c.send) == 0 {
+				continue
+			}
+			var msg protocol.Message
+			var payload protocol.LocalPRsChangedPayload
+			if err := json.Unmarshal(<-c.send, &msg); err != nil {
+				t.Fatalf("%s %q: unmarshal frame: %v", node, name, err)
+			}
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+				t.Fatalf("%s %q: unmarshal payload: %v", node, name, err)
+			}
+			if msg.Type != protocol.EventDaemonLocalPRsChanged || payload.WorkspaceID != "ws-1" {
+				t.Fatalf("%s %q: got %s %+v, want %s for ws-1", node, name, msg.Type, payload, protocol.EventDaemonLocalPRsChanged)
+			}
+		}
+	}
+}
+
+// Workspace membership is account-level, so unlike the local PRs hint this one
+// must reach a connection whatever workspaces it is authorized for: that is how
+// a daemon learns about a workspace it is not in yet.
+func TestRelayNotifierDeliversWorkspacesChangedToEveryUserConnection(t *testing.T) {
+	M.Reset()
+	defer M.Reset()
+
+	hub, remoteHub := NewHub(), NewHub()
+	var clients []*client
+	for _, h := range []*Hub{hub, remoteHub} {
+		clients = append(clients,
+			registerDaemonTestClient(h, ClientIdentity{UserID: "user-1", WorkspaceIDs: []string{"ws-1"}}),
+			registerDaemonTestClient(h, ClientIdentity{UserID: "user-1"}),
+		)
+	}
+	relay := &recordingRelayPublisher{}
+	NewRelayNotifier(hub, relay).NotifyWorkspacesChanged("user-1")
+	remoteHub.DeliverDaemonRuntime(relay.scopeID, relay.frame, relay.eventID)
+
+	for i, c := range clients {
+		if len(c.send) != 1 {
+			t.Errorf("connection %d received %d frames, want 1", i, len(c.send))
+		}
+	}
+}
+
 // TestHeartbeatRoundTrip pins the WS heartbeat contract: a daemon:heartbeat
 // frame invokes the registered HeartbeatHandler with the runtime ID, and the
 // hub serializes the returned ack as a daemon:heartbeat_ack on the wire.
@@ -681,6 +767,18 @@ func attachDaemonUserTestClient(hub *Hub, userID string) *client {
 	hub.byUser[userID] = map[*client]bool{c: true}
 	hub.mu.Unlock()
 
+	return c
+}
+
+// registerDaemonTestClient indexes a connection through the hub's own register,
+// so several connections of one user can share a hub.
+func registerDaemonTestClient(hub *Hub, identity ClientIdentity) *client {
+	c := &client{
+		send:     make(chan []byte, 2),
+		identity: identity,
+		runtimes: map[string]struct{}{},
+	}
+	hub.register(c)
 	return c
 }
 

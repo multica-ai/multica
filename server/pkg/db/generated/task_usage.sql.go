@@ -130,7 +130,8 @@ func (q *Queries) GetTaskUsage(ctx context.Context, taskID pgtype.UUID) ([]TaskU
 
 const insertTaskQuotaRefusalUsage = `-- name: InsertTaskQuotaRefusalUsage :execrows
 INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks)
-VALUES ($1, $2, $3, 0, 0, 0, 0, 0)
+SELECT $1, $2, $3, 0, 0, 0, 0, 0
+WHERE EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $1 FOR KEY SHARE)
 ON CONFLICT (task_id, provider, model) DO NOTHING
 `
 
@@ -141,6 +142,7 @@ type InsertTaskQuotaRefusalUsageParams struct {
 }
 
 // A replay of a refusal must preserve usage already reported for the model.
+// Fenced on the task like UpsertTaskUsage.
 func (q *Queries) InsertTaskQuotaRefusalUsage(ctx context.Context, arg InsertTaskQuotaRefusalUsageParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertTaskQuotaRefusalUsage, arg.TaskID, arg.Provider, arg.Model)
 	if err != nil {
@@ -1022,7 +1024,7 @@ type ListIssueTaskUsageRow struct {
 // panel shows them split.
 //
 // Ordering is by task then model so the client can group by task_id in one
-// pass. Uses idx_agent_task_queue_issue_id (migration 035), then reads
+// pass. Uses idx_agent_task_queue_issue_id_keyset (migration 279), then reads
 // task_usage index-only through idx_task_usage_task_covering (migration 838),
 // whose INCLUDE list must keep covering this select list.
 func (q *Queries) ListIssueTaskUsage(ctx context.Context, issueID pgtype.UUID) ([]ListIssueTaskUsageRow, error) {
@@ -1109,9 +1111,10 @@ func (q *Queries) ListTaskUsageByIDs(ctx context.Context, taskIds []pgtype.UUID)
 	return items, nil
 }
 
-const upsertTaskUsage = `-- name: UpsertTaskUsage :exec
+const upsertTaskUsage = `-- name: UpsertTaskUsage :execrows
 INSERT INTO task_usage (task_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd_ticks, credits_micros, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, now()
+WHERE EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $1 FOR KEY SHARE)
 ON CONFLICT (task_id, provider, model)
 DO UPDATE SET
     input_tokens = EXCLUDED.input_tokens,
@@ -1143,8 +1146,13 @@ type UpsertTaskUsageParams struct {
 // when it reports none. It is overwritten like the token counters so a
 // corrected report replaces the previous figure rather than accumulating.
 // credits_micros follows the same rule for providers that bill in credits.
-func (q *Queries) UpsertTaskUsage(ctx context.Context, arg UpsertTaskUsageParams) error {
-	_, err := q.db.Exec(ctx, upsertTaskUsage,
+//
+// task_id has no foreign key to lean on (MUL-11575): the statement takes the
+// FOR KEY SHARE lock on the task that the key used to take, and writes nothing
+// once the task is gone. A task delete holds the task FOR UPDATE. Zero rows
+// means the task is gone: the conflict arm updates the row whenever it exists.
+func (q *Queries) UpsertTaskUsage(ctx context.Context, arg UpsertTaskUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertTaskUsage,
 		arg.TaskID,
 		arg.Provider,
 		arg.Model,
@@ -1155,5 +1163,8 @@ func (q *Queries) UpsertTaskUsage(ctx context.Context, arg UpsertTaskUsageParams
 		arg.CostUsdTicks,
 		arg.CreditsMicros,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

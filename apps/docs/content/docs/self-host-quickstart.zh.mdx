@@ -60,7 +60,7 @@ make selfhost
 2. 随机生成 `JWT_SECRET`、PostgreSQL 密码和 `MULTICA_VCS_SECRET_KEY`（自托管 Git 集成的加密密钥）
 3. 拉取 PostgreSQL、Multica backend 和 Multica frontend 镜像
 4. 创建持久化数据卷并启动三个容器
-5. 等待 backend 开始响应健康检查
+5. 轮询 `/health` 约一分钟。
 
 </Accordion>
 </Accordions>
@@ -81,10 +81,12 @@ git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
 
 ## 确认服务已经就绪 [#2-确认服务已经就绪]
 
+若一直没有成功响应，后端容器状态为 `exited`、`dead` 或 `restarting` 时，`make` 会报错并打印查看日志的命令。其他状态或查不到状态时，命令可能提示 `Services are still starting` 并成功退出。接入流量前，按下方步骤检查 `/readyz`。
+
 查看容器状态：
 
 ```bash
-docker compose -f docker-compose.selfhost.yml ps
+docker compose -f docker-compose.selfhost.yml ps --all
 ```
 
 `postgres` 显示为 `healthy`，`backend` 和 `frontend` 应处于运行状态。然后检查 backend、数据库和 migration：
@@ -133,13 +135,27 @@ MULTICA_PUBLIC_URL=https://api.example.com
 
 然后配置 DNS，并用 Caddy 代理本机端口。Caddy 会申请 TLS 证书并转发 WebSocket。
 
+两个示例中，浏览器都在应用域名下登录。要按客户端 IP 分别限制登录请求，请把下面这段放在 `app.example.com` 或 `multica.example.com` 站点内，排在兜底的 `handle` 前面。这样 `POST /auth/*` 直达后端，`GET /auth/callback` 仍由前端处理。
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+还要在 `.env` 中把 [`MULTICA_TRUSTED_PROXIES`](/environment-variables) 设为后端实际看到的可信代理地址（单个 IPv4 用 `/32`，单个 IPv6 用 `/128`）。否则，即使没有 Redis，代理后的用户也会共用登录限额。示例中的 `/collab` 用于知识库文档的协同编辑。
+
 <Tabs items={["两个域名", "单一 origin"]}>
 <Tab value="两个域名">
 
 ```text
 app.example.com {
     # 浏览器的 WebSocket 直接交给 backend
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -171,7 +187,8 @@ multica.example.com {
     }
 
     # 网页端 realtime WebSocket——前端镜像代理不了 WS 升级，直通 backend
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }
@@ -205,7 +222,7 @@ curl -fsS https://api.example.com/readyz
 curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
 ```
 
-最后一条命令输出 `daemon_server_url`，也就是 daemon 连接 API 用的地址。如果输出的是 `localhost`，说明 `.env` 里还是本地默认值：不要依赖从 `.env.example` 复制来的 `${FRONTEND_PORT}` 引用，把 `FRONTEND_ORIGIN` 和 `MULTICA_APP_URL` 显式设置为公网地址，然后重建容器。
+上面的命令使用两个域名。只用一个域名时，把 `FRONTEND_ORIGIN`、`MULTICA_APP_URL` 和 `MULTICA_PUBLIC_URL` 都设为 `https://multica.example.com`。在服务器上检查 `http://localhost:8080/readyz`，用公网域名检查 `/api/config`。如果 `daemon_server_url` 指向错误的主机，先检查 `MULTICA_DAEMON_SERVER_URL`，它优先于 `MULTICA_PUBLIC_URL`。
 
 <Accordions>
 <Accordion title="daemon_server_url 怎么确定" id="how-daemon-server-url-is-resolved">
@@ -428,13 +445,14 @@ docker compose -f docker-compose.selfhost.yml logs -f backend
 ### 用 `/readyz` 验证，不要用 `/health`
 
 ```bash
-curl -s localhost:8080/readyz
+curl -sS -w '\nHTTP %{http_code}\n' http://localhost:8080/readyz
 # {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+# HTTP 200
 ```
 
-只要不是 HTTP 200 且两项都是 `ok`，就说明新版本没把 migration 跑完，先去看 backend 日志，别急着放流量进来。
+等到 HTTP 200 且两项检查都是 `ok` 再接入流量。返回 HTTP 503 时，`checks.db` 为 `error` 表示数据库检查失败，`checks.migrations` 为 `unknown` 表示未能检查迁移。`checks.migrations` 为 `out_of_date` 表示缺少必要的迁移。请查看后端和 PostgreSQL 日志。
 
-`/health` 是 **liveness** 探针，只要进程还活着就返回 `{"status":"ok"}`，migration 失败了它照样是 ok。`/readyz`（`server/cmd/server/router.go` 中注册的 `readyHandler`，`/healthz` 是它的别名）会检查数据库和已应用的 migration 集合，升级出问题能被它拦下来。
+`/health` 只表示 API 进程有响应，不检查数据库或迁移。在 Docker Compose 中，`migrate up` 失败时，容器会在启动 API 前退出。`/healthz` 是 `/readyz` 的别名。
 
 </Step>
 </Steps>

@@ -58,6 +58,9 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		return err
 	}
 	if stopped && !daemonAlive(health) {
+		// No daemon process now, but launchd may be between restart attempts
+		// of a job that keeps failing; release it so it does not start again.
+		preventSupervisorRestart(profile)
 		// No daemon was observed in this call. Preserve the idle no-op, but do
 		// not turn a previous failed cleanup into success on a repeated quit.
 		result, err := readDaemonShutdownResult(profile)
@@ -139,6 +142,8 @@ func stopDaemonAndWait(profile string, port int, health map[string]any, grace, k
 		return err
 	}
 	defer process.Release()
+	// A supervisor that restarts on a kill would undo this stop.
+	preventSupervisorRestart(profile)
 	if err := process.Kill(); err != nil {
 		if stopped, probeErr := daemonStopComplete(profile); probeErr == nil && stopped {
 			return confirmDaemonCleanup(profile, pidAtStop)

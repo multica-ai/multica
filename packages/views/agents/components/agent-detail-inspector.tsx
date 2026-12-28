@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   Agent,
   AgentConversationStarter,
@@ -14,12 +14,15 @@ import {
   agentDescriptionLength,
   isAgentDescriptionWithinLimit,
 } from "@multica/core/agents";
+import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
+import { getCurrentWsId } from "@multica/core/platform";
 import { isImeComposing } from "@multica/core/utils";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { cn } from "@multica/ui/lib/utils";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import {
   SettingsCard,
   SettingsRow,
@@ -29,6 +32,7 @@ import {
 } from "../../settings/components/settings-layout";
 import { useAutoSave } from "../../settings/components/use-auto-save";
 import { useEditedValue } from "../../settings/components/use-edited-value";
+import { useServerValue } from "../../settings/components/use-server-value";
 import { useT } from "../../i18n";
 import { CharCounter } from "./char-counter";
 import { ConversationStartersEditor } from "./conversation-starters-editor";
@@ -61,11 +65,35 @@ function profileDraftsEqual(left: ProfileDraft, right: ProfileDraft) {
   return left.name === right.name && left.description === right.description;
 }
 
+// Names are saved trimmed.
+function nameMatchesSaved(value: string, saved: string) {
+  return value.trim() === saved;
+}
+
+function sameString(left: string, right: string) {
+  return left === right;
+}
+
 function startersEqual(
   left: AgentConversationStarter[],
   right: AgentConversationStarter[],
 ) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// The server trims each starter.
+function startersMatchSaved(
+  left: AgentConversationStarter[],
+  right: AgentConversationStarter[],
+) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.label.trim() === right[index]!.label.trim() &&
+        item.prompt.trim() === right[index]!.prompt.trim(),
+    )
+  );
 }
 
 function combinedSaveStatus(
@@ -99,31 +127,59 @@ export function AgentDetailInspector({
     [agent.id, onUpdate],
   );
 
-  const nameField = useEditedValue(agent.name, agent.id);
-  const descriptionField = useEditedValue(agent.description ?? "", agent.id);
-  const name = nameField.value;
-  const description = descriptionField.value;
-  const [starters, setStarters] = useState<AgentConversationStarter[]>(
-    agent.conversation_starters ?? [],
+  // Edits can still be sent after this form is gone: on leaving, and from the
+  // save queue. Send them only while the user who made them is still signed
+  // in to this agent's workspace.
+  const workspaceId = agent.workspace_id;
+  const saveEdit = useCallback(
+    async (data: Record<string, unknown>) => {
+      const sessionUserId = useAuthStore.getState().user?.id ?? null;
+      if (
+        sessionUserId === null ||
+        sessionUserId !== currentUserId ||
+        getCurrentWsId() !== workspaceId
+      ) {
+        throw new Error("The session that made this edit has ended");
+      }
+      await update(data);
+    },
+    [currentUserId, update, workspaceId],
   );
 
-  useEffect(() => {
-    setStarters(agent.conversation_starters ?? []);
-    // Reset only when moving to another agent. Cache updates from this form
-    // must not erase a newer local draft while an autosave is in flight.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agent.id]);
+  // Compared with what the server holds rather than the cache, which also
+  // shows this form's optimistic writes until they land or roll back.
+  const serverName = useServerValue(agent.name, sameString);
+  const serverDescription = useServerValue(agent.description ?? "", sameString);
+  const cachedStarters = useMemo(
+    () => agent.conversation_starters ?? [],
+    [agent.conversation_starters],
+  );
+  const serverStarters = useServerValue(cachedStarters, startersMatchSaved);
+  const savedStarters = serverStarters.value;
+
+  const nameField = useEditedValue(serverName.value, agent.id, {
+    matchesSaved: nameMatchesSaved,
+    saving: serverName.saving,
+  });
+  const descriptionField = useEditedValue(serverDescription.value, agent.id, {
+    saving: serverDescription.saving,
+  });
+  const name = nameField.value;
+  const description = descriptionField.value;
+  const startersField = useEditedValue(savedStarters, agent.id, {
+    isEqual: startersEqual,
+    matchesSaved: startersMatchSaved,
+    saving: serverStarters.saving,
+  });
+  const starters = startersField.value;
 
   const profileDraft = useMemo(
     () => ({ name: name.trim(), description }),
     [description, name],
   );
   const savedProfile = useMemo(
-    () => ({
-      name: agent.name,
-      description: agent.description ?? "",
-    }),
-    [agent.description, agent.name],
+    () => ({ name: serverName.value, description: serverDescription.value }),
+    [serverDescription.value, serverName.value],
   );
   const saveProfile = useCallback(
     async (next: ProfileDraft) => {
@@ -132,11 +188,23 @@ export function AgentDetailInspector({
       if (nameField.edited) changes.name = next.name;
       if (descriptionField.edited) changes.description = next.description;
       if (Object.keys(changes).length === 0) return;
-      await update(changes);
+      const saves = [
+        changes.name !== undefined ? serverName.begin(changes.name) : null,
+        changes.description !== undefined
+          ? serverDescription.begin(changes.description)
+          : null,
+      ];
+      try {
+        await saveEdit(changes);
+      } catch (error) {
+        for (const save of saves) save?.fail();
+        throw error;
+      }
+      for (const save of saves) save?.succeed();
       nameField.markSaved(next.name);
       descriptionField.markSaved(next.description);
     },
-    [descriptionField, nameField, update],
+    [descriptionField, nameField, saveEdit, serverDescription, serverName],
   );
   const profileAutoSave = useAutoSave({
     value: profileDraft,
@@ -163,23 +231,42 @@ export function AgentDetailInspector({
   const startersComplete = starters.every(
     (item) => item.label.trim() && item.prompt.trim(),
   );
-  const savedStarters = useMemo(
-    () => agent.conversation_starters ?? [],
-    [agent.conversation_starters],
-  );
   const saveStarters = useCallback(
     async (next: AgentConversationStarter[]) => {
-      await update({ conversation_starters: next });
+      const save = serverStarters.begin(next);
+      try {
+        await saveEdit({ conversation_starters: next });
+      } catch (error) {
+        save.fail();
+        throw error;
+      }
+      save.succeed();
+      startersField.markSaved(next);
     },
-    [update],
+    [saveEdit, serverStarters, startersField],
   );
   const startersAutoSave = useAutoSave({
     value: starters,
     savedValue: savedStarters,
     onSave: saveStarters,
     enabled: canEdit && showStarters && startersComplete,
-    isEqual: startersEqual,
+    isEqual: startersMatchSaved,
   });
+
+  // Closing settings, switching sections, going back and leaving the page all
+  // unmount this form, so leaving sends the edits still waiting on the
+  // debounce. Only the user's own edits can be sent: an untouched or undone
+  // field follows what is saved, so the flush has nothing to write.
+  const flushProfile = profileAutoSave.flush;
+  const flushStarters = startersAutoSave.flush;
+  useEffect(
+    () => () => {
+      flushProfile();
+      flushStarters();
+    },
+    [flushProfile, flushStarters],
+  );
+
   const startersFocus = useConversationStartersFocus(agent.id, showStarters);
   const nameInvalid = name.trim().length === 0;
 
@@ -287,7 +374,7 @@ export function AgentDetailInspector({
                   >
                     <ConversationStartersEditor
                       value={starters}
-                      onChange={setStarters}
+                      onChange={startersField.edit}
                       disabled={!canEdit}
                     />
                   </SettingsRow>
@@ -403,6 +490,8 @@ function ConcurrencyField({
 }) {
   const { t } = useT("agents");
   const [draft, setDraft] = useState(String(value));
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   useEffect(() => setDraft(String(value)), [value]);
 
@@ -422,6 +511,7 @@ function ConcurrencyField({
   return (
     <div>
       <Input
+        ref={inputRef}
         id="agent-concurrency"
         type="number"
         name="agent-concurrency"

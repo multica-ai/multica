@@ -293,11 +293,12 @@ describe("DeliverablesOverview", () => {
     expect(within(groups[1]!).getByTitle("report.md")).toHaveTextContent("v2");
   });
 
-  it("keeps the close button clear of the host's window controls", () => {
+  it("starts below the host's window controls", () => {
     renderOverview();
     const dialog = screen.getByRole("dialog", { name: "MUL-7588 deliverables" });
-    expect(dialog.querySelector("header")?.className).toContain(
-      "var(--window-controls-inset-end,0px)",
+    expect(dialog).toHaveClass(
+      "top-[var(--window-controls-inset-top,0px)]",
+      "h-[calc(100%-var(--window-controls-inset-top,0px))]",
     );
   });
 

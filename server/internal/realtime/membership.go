@@ -121,13 +121,21 @@ func parseMemberRemoval(workspaceID string, raw []byte) (string, bool) {
 	return frame.Payload.UserID, true
 }
 
+func frameContains(raw []byte) func(string) bool {
+	return func(marker string) bool { return bytes.Contains(raw, []byte(marker)) }
+}
+
 func memberRemovalCandidate(raw []byte) bool {
+	return hasMemberRemovalMarker(frameContains(raw))
+}
+
+// The relay holds a string and the hub holds bytes. Scan either in place.
+func hasMemberRemovalMarker(contains func(string) bool) bool {
 	// Require an event prefix, not the actor_type value "member" attached to
 	// ordinary comments and issue updates. A separator escape starts with '\'.
 	// An escaped "member" prefix must contain \u006* (m/e/b) or \u0072
 	// (r). HTML and line-separator escapes in ordinary content do not qualify.
-	return bytes.Contains(raw, []byte("member:")) || bytes.Contains(raw, []byte(`member\`)) ||
-		bytes.Contains(raw, []byte(`\u006`)) || bytes.Contains(raw, []byte(`\u0072`))
+	return contains("member:") || contains(`member\`) || contains(`\u006`) || contains(`\u0072`)
 }
 
 func (h *Hub) stopClient(client *Client, notice []byte, deadline time.Time) {

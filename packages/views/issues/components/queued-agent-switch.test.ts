@@ -18,7 +18,6 @@ function makeAgent(id: string, name: string, overrides: Partial<Agent> = {}): Ag
     runtime_bound: true,
     name,
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},

@@ -15,6 +15,7 @@ import { useRegisterCommandBarContext } from "../../search/register-context";
 import {
   PEEK_TARGET_ATTR,
   hasIssueInColumns,
+  isIssueRowLink,
   locateInColumns,
   useIssuePeekActions,
   useIssuePeekClick,
@@ -323,5 +324,5 @@ function isCursorKeyTarget(target: EventTarget | null): boolean {
   if (isEditableShortcutTarget(target)) return false;
   const row = target.closest(`[${PEEK_TARGET_ATTR}]`);
   if (!row || row.closest("[data-issue-peek]")) return false;
-  return target === row || target.tagName === "A";
+  return target === row || isIssueRowLink(target);
 }

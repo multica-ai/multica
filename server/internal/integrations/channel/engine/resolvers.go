@@ -31,6 +31,10 @@ const (
 	OutcomeIssueUsage    Outcome = "issue_usage"
 	OutcomeAgentOffline  Outcome = "agent_offline"
 	OutcomeAgentArchived Outcome = "agent_archived"
+	// OutcomeAgentWaiting — the run is queued, but the agent's runtime is
+	// offline, so nothing answers until it returns. AgentOffline is the other
+	// case: no runtime is bound and no run was created.
+	OutcomeAgentWaiting Outcome = "agent_waiting"
 	// OutcomeInvokeDenied — the sender may not run this agent. The web chat
 	// refuses the same person at the same point; this is that verdict on the
 	// channel side.
@@ -486,6 +490,9 @@ type TaskEnqueuer interface {
 	FinalizeChatTaskEnqueue(ctx context.Context, task db.AgentTaskQueue)
 	PromoteChannelChatTasksIfMediaReady(ctx context.Context, sessionID pgtype.UUID) error
 	PromoteDeferredChannelIssueTask(ctx context.Context, taskID pgtype.UUID) error
+	// TaskAwaitsRuntime reports whether a queued run has to wait for its
+	// runtime to come back online.
+	TaskAwaitsRuntime(ctx context.Context, task db.AgentTaskQueue) (bool, error)
 	// MemberMayInvokeAgent applies the invocation policy by agent id: the
 	// Router has the installation's agent id, not the loaded row.
 	//

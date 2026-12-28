@@ -104,6 +104,22 @@ describe("issue-undo", () => {
     });
   });
 
+  // Boards grouped by project send `project_id` with every reorder. Undoing one
+  // must not write the status back: someone may have changed it since.
+  it("leaves the status out of a reorder that names the issue's own project", () => {
+    const issue = makeIssue({ project_id: "proj-1", status: "todo", position: 1 });
+    qc.setQueryData(issueKeys.detail(WS, issue.id), issue);
+
+    const moveSnap = captureSingleIssueUndoSnapshot(
+      qc,
+      WS,
+      issue.id,
+      { project_id: "proj-1", position: 2 },
+      { isMove: true },
+    );
+    expect(moveSnap?.previousPatch).toEqual({ position: 1 });
+  });
+
   it("survives caller unmount and reverts single issue update with suppress_run: true", async () => {
     const issue = makeIssue({ status: "todo", priority: "low" });
     qc.setQueryData(issueKeys.detail(WS, issue.id), issue);

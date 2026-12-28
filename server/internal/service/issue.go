@@ -501,6 +501,21 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		})
 	}
 	if err != nil {
+		// The insert writes nothing when its workspace, project or the parent
+		// checked above was deleted in the meantime (CreateIssue's FOR KEY SHARE
+		// on each). A parent that is gone is reported as one first: a sub-issue
+		// takes its parent's project, so the project check below would
+		// otherwise claim it.
+		if errors.Is(err, pgx.ErrNoRows) && p.ParentIssueID.Valid {
+			if _, parentErr := qtx.GetIssue(ctx, p.ParentIssueID); errors.Is(parentErr, pgx.ErrNoRows) {
+				return IssueCreateResult{}, ErrParentIssueNotFound
+			}
+		}
+		// The insert locks the project row and writes nothing when the project
+		// was deleted after the check above (MUL-11572).
+		if projectID.Valid && errors.Is(err, pgx.ErrNoRows) {
+			return IssueCreateResult{}, ErrProjectNotFound
+		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_properties_size_limit" {
 			return IssueCreateResult{}, ErrIssuePropertiesTooLarge
@@ -1067,10 +1082,13 @@ func (s *IssueService) shouldEnqueueSquadLeaderOnAssign(ctx context.Context, iss
 	if err != nil || blocked {
 		return false
 	}
-	return s.isSquadLeaderReady(ctx, issue)
+	return s.isSquadLeaderAssignable(ctx, issue)
 }
 
-func (s *IssueService) isSquadLeaderReady(ctx context.Context, issue db.Issue) bool {
+// isSquadLeaderAssignable reports whether work may be enqueued for the leader of
+// the issue's squad assignee. As in agentAssigneeVerdict, only a BLOCKED verdict
+// stops the enqueue: a run for a merely offline machine waits for it.
+func (s *IssueService) isSquadLeaderAssignable(ctx context.Context, issue db.Issue) bool {
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "squad" || !issue.AssigneeID.Valid {
 		return false
 	}
@@ -1089,7 +1107,7 @@ func (s *IssueService) isSquadLeaderReady(ctx context.Context, issue db.Issue) b
 	if err != nil {
 		return false
 	}
-	return verdict.Ready()
+	return !verdict.Blocked()
 }
 
 func (s *IssueService) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, authorType, authorID string) pgtype.UUID {

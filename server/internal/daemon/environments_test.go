@@ -100,8 +100,9 @@ func TestEnvironmentReportSendsChangesHeartbeatsAndAFinalEmptySnapshot(t *testin
 }
 
 // A server that tells unreachable environments from the runtime heartbeat
-// answers changes_only; it then gets a snapshot only when one changes.
-func TestEnvironmentReportSkipsTheHeartbeatWhenTheServerSaysChangesOnly(t *testing.T) {
+// answers changes_only; it then gets a snapshot when one changes, and an
+// unchanged one only every environmentChangesOnlyResend.
+func TestEnvironmentReportSlowsTheHeartbeatWhenTheServerSaysChangesOnly(t *testing.T) {
 	s, reporter := newTestEnvironmentService(t)
 	reporter.changesOnly = true
 	ctx := context.Background()
@@ -114,7 +115,7 @@ func TestEnvironmentReportSkipsTheHeartbeatWhenTheServerSaysChangesOnly(t *testi
 	}
 	s.report(ctx, now.Add(10*environmentHeartbeat))
 	if calls := reporter.take(); len(calls) != 0 {
-		t.Fatalf("an unchanged snapshot was re-sent as a heartbeat: %+v", calls)
+		t.Fatalf("an unchanged snapshot was re-sent at the minute heartbeat: %+v", calls)
 	}
 
 	changed := detectedEnv("task-a", "detected:aaa")
@@ -124,11 +125,43 @@ func TestEnvironmentReportSkipsTheHeartbeatWhenTheServerSaysChangesOnly(t *testi
 	if calls := reporter.take(); len(calls) != 1 || calls[0].envs[0].Detail != changed.Detail {
 		t.Fatalf("a changed snapshot = %+v, want it sent once", calls)
 	}
+	resent := now.Add(11*environmentHeartbeat + environmentChangesOnlyResend)
+	s.report(ctx, resent.Add(-time.Second))
+	if calls := reporter.take(); len(calls) != 0 {
+		t.Fatalf("an unchanged snapshot was re-sent early: %+v", calls)
+	}
+	s.report(ctx, resent)
+	if calls := reporter.take(); len(calls) != 1 {
+		t.Fatalf("an unchanged snapshot was re-sent %d times after %s, want 1", len(calls), environmentChangesOnlyResend)
+	}
 
 	s.detected = nil
-	s.report(ctx, now.Add(12*environmentHeartbeat))
+	s.report(ctx, resent.Add(time.Second))
 	if calls := reporter.take(); len(calls) != 1 || len(calls[0].envs) != 0 {
 		t.Fatalf("after the server stopped = %+v, want one empty snapshot", calls)
+	}
+}
+
+// A server rolled back to one without changes_only is noticed at the next
+// slow resend, and gets the minute heartbeat again from then on.
+func TestEnvironmentReportReturnsToTheHeartbeatForARolledBackServer(t *testing.T) {
+	s, reporter := newTestEnvironmentService(t)
+	reporter.changesOnly = true
+	ctx := context.Background()
+	now := time.Now()
+	s.detected = []localenv.Environment{detectedEnv("task-a", "detected:aaa")}
+	s.report(ctx, now)
+	reporter.take()
+
+	reporter.changesOnly = false
+	now = now.Add(environmentChangesOnlyResend)
+	s.report(ctx, now)
+	if calls := reporter.take(); len(calls) != 1 {
+		t.Fatalf("slow resend sent %d snapshots, want 1", len(calls))
+	}
+	s.report(ctx, now.Add(environmentHeartbeat))
+	if calls := reporter.take(); len(calls) != 1 {
+		t.Fatalf("heartbeat after the rollback sent %d snapshots, want 1", len(calls))
 	}
 }
 

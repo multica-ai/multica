@@ -187,7 +187,7 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenString, err := h.issueJWT(user)
+	tokenString, err := h.issueJWT(user, auth.SessionClientCLICode)
 	if err != nil {
 		switch {
 		case errors.Is(err, auth.ErrTemporarilyDisabledUser):
