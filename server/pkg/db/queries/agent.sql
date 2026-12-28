@@ -3591,6 +3591,16 @@ SELECT * FROM agent_task_queue
 WHERE issue_id = $1
 ORDER BY created_at DESC;
 
+-- name: ListIssueHandoffTasks :many
+-- The issue timeline only classifies handoff_foldable from a task's identity,
+-- status and planned/delivered comment links. The full task row also carries
+-- result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+-- projection narrow so opening a long issue does not load its whole run history.
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC;
+
 -- name: ListTasksByIssueSubtree :many
 -- UNION deduplicates IDs, so even a corrupt parent cycle terminates.
 -- Constrain every recursive step to the authorized root's workspace.

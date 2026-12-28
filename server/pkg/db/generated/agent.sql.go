@@ -7282,6 +7282,53 @@ func (q *Queries) ListClaimCandidateAgents(ctx context.Context, runtimeIds []pgt
 	return items, nil
 }
 
+const listIssueHandoffTasks = `-- name: ListIssueHandoffTasks :many
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC
+`
+
+type ListIssueHandoffTasksRow struct {
+	ID                  pgtype.UUID   `json:"id"`
+	AgentID             pgtype.UUID   `json:"agent_id"`
+	Status              string        `json:"status"`
+	TriggerCommentID    pgtype.UUID   `json:"trigger_comment_id"`
+	CoalescedCommentIds []pgtype.UUID `json:"coalesced_comment_ids"`
+	DeliveredCommentIds []pgtype.UUID `json:"delivered_comment_ids"`
+}
+
+// The issue timeline only classifies handoff_foldable from a task's identity,
+// status and planned/delivered comment links. The full task row also carries
+// result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+// projection narrow so opening a long issue does not load its whole run history.
+func (q *Queries) ListIssueHandoffTasks(ctx context.Context, issueID pgtype.UUID) ([]ListIssueHandoffTasksRow, error) {
+	rows, err := q.db.Query(ctx, listIssueHandoffTasks, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueHandoffTasksRow{}
+	for rows.Next() {
+		var i ListIssueHandoffTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.Status,
+			&i.TriggerCommentID,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueTimelineTasks = `-- name: ListIssueTimelineTasks :many
 WITH RECURSIVE subtree(id) AS (
     SELECT root.id FROM issue root
