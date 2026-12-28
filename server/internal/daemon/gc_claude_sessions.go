@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -337,43 +338,57 @@ func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspaces
 			return err
 		}
 		defer f.Close()
-		scanner := bufio.NewScanner(&budgetedReader{r: f, budget: budget})
-		scanner.Buffer(make([]byte, 64<<10), 1<<20)
+		// Read lines within the already-verified file size and sweep budget so
+		// large JSONL records (e.g., >1 MiB tool outputs or images) do not fail
+		// with bufio.ErrTooLong and permanently pin orphan directories on disk.
+		reader := bufio.NewReaderSize(&budgetedReader{r: io.LimitReader(f, info.Size()+1), budget: budget}, 64<<10)
 		foundCwd := false
-		for scanner.Scan() {
+		var fileRead int64
+		for {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			rawLine, readErr := reader.ReadBytes('\n')
+			if readErr != nil && !errors.Is(readErr, io.EOF) {
+				return readErr
+			}
+			fileRead += int64(len(rawLine))
+			if fileRead > info.Size() {
+				return errors.New("transcript inspection limit")
+			}
+			if len(rawLine) == 0 && errors.Is(readErr, io.EOF) {
+				break
+			}
+			line := bytes.TrimSuffix(rawLine, []byte{'\n'})
+			line = bytes.TrimSuffix(line, []byte{'\r'})
 			var record struct {
 				Cwd string `json:"cwd"`
 			}
-			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+			if err := json.Unmarshal(line, &record); err != nil {
 				return err
 			}
-			if record.Cwd == "" {
-				continue
+			if record.Cwd != "" {
+				foundCwd = true
+				if !checked[record.Cwd] {
+					if !filepath.IsAbs(record.Cwd) || encodeTranscriptCwd(filepath.Clean(record.Cwd)) != filepath.Base(dir) {
+						return errors.New("transcript cwd does not match project directory")
+					}
+					cwd, err := util.ResolveSymlinksBestEffort(record.Cwd)
+					if err != nil {
+						return err
+					}
+					if !isPathWithin(root, cwd) {
+						return errors.New("transcript cwd outside workspaces")
+					}
+					if err := claudeTaskRootIsGone(root, cwd); err != nil {
+						return err
+					}
+					checked[record.Cwd] = true
+				}
 			}
-			foundCwd = true
-			if checked[record.Cwd] {
-				continue
+			if errors.Is(readErr, io.EOF) {
+				break
 			}
-			if !filepath.IsAbs(record.Cwd) || encodeTranscriptCwd(filepath.Clean(record.Cwd)) != filepath.Base(dir) {
-				return errors.New("transcript cwd does not match project directory")
-			}
-			cwd, err := util.ResolveSymlinksBestEffort(record.Cwd)
-			if err != nil {
-				return err
-			}
-			if !isPathWithin(root, cwd) {
-				return errors.New("transcript cwd outside workspaces")
-			}
-			if err := claudeTaskRootIsGone(root, cwd); err != nil {
-				return err
-			}
-			checked[record.Cwd] = true
-		}
-		if err := scanner.Err(); err != nil {
-			return err
 		}
 		if !foundCwd {
 			return errors.New("transcript has no cwd evidence")

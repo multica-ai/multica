@@ -343,3 +343,95 @@ func TestClaudeOwnershipBudgetRetriesHistoryCutShort(t *testing.T) {
 		t.Fatalf("retained history lost: %v", err)
 	}
 }
+
+func TestClaudeOrphanSessionsHandleTranscriptLinesOver1MiB(t *testing.T) {
+	largePayload := strings.Repeat("x", 1536<<10) // 1.5 MiB: exceeds 1 MiB bufio.Scanner cap, well within 64 MiB dir cap.
+	for _, tc := range []struct {
+		name        string
+		buildFile   func(t *testing.T, base, cwd string) []byte
+		wantRemoved int
+	}{
+		{
+			name: "owned_large_line_is_reclaimed",
+			buildFile: func(t *testing.T, _, cwd string) []byte {
+				line, err := json.Marshal(map[string]string{
+					"type":    "tool_result",
+					"cwd":     cwd,
+					"content": largePayload,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return append(line, '\n')
+			},
+			wantRemoved: 1,
+		},
+		{
+			name: "foreign_cwd_on_large_line_is_retained",
+			buildFile: func(t *testing.T, base, cwd string) []byte {
+				outside := filepath.Join(base, "workspaces-ws", "gone", "workdir")
+				if encodeTranscriptCwd(outside) != encodeTranscriptCwd(cwd) {
+					t.Fatal("fixture must collide")
+				}
+				first := transcriptOwnershipLine(t, cwd)
+				second, err := json.Marshal(map[string]string{
+					"type":    "tool_result",
+					"cwd":     outside,
+					"content": largePayload,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return append(first, append(second, '\n')...)
+			},
+			wantRemoved: 0,
+		},
+		{
+			name: "malformed_large_line_is_retained",
+			buildFile: func(t *testing.T, _, cwd string) []byte {
+				return append(transcriptOwnershipLine(t, cwd), []byte(`{"broken":"`+largePayload)...)
+			},
+			wantRemoved: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cwd := filepath.Join(root, "ws", "gone", "workdir")
+			dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "session.jsonl")
+			if err := os.WriteFile(file, tc.buildFile(t, base, cwd), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			aged := now.Add(-20 * 24 * time.Hour)
+			for _, p := range []string{file, dir} {
+				if err := os.Chtimes(p, aged, aged); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+			if count != tc.wantRemoved {
+				t.Fatalf("preview count = %d, want %d", count, tc.wantRemoved)
+			}
+			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+			if removed != tc.wantRemoved {
+				t.Fatalf("removed = %d, want %d", removed, tc.wantRemoved)
+			}
+			_, err := os.Stat(dir)
+			if tc.wantRemoved == 1 && !os.IsNotExist(err) {
+				t.Fatalf("owned orphan with >1MiB line retained: %v", err)
+			}
+			if tc.wantRemoved == 0 && err != nil {
+				t.Fatalf("unverified transcript with >1MiB line removed: %v", err)
+			}
+		})
+	}
+}
