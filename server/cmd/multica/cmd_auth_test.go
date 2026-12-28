@@ -130,6 +130,7 @@ func TestResolveCallbackBinding(t *testing.T) {
 		serverURL    string
 		appURL       string
 		remoteSSH    bool
+		allowPrivate bool
 		detect       func(string) net.IP
 		wantCallback string
 		wantBind     string
@@ -169,10 +170,29 @@ func TestResolveCallbackBinding(t *testing.T) {
 			wantBind:     "127.0.0.1",
 		},
 		{
+			name:         "SSH session on the server box stays on loopback when the server rejects LAN callbacks",
+			appURL:       "http://192.168.0.10:3000",
+			serverURL:    "http://192.168.0.10:3000",
+			remoteSSH:    true,
+			detect:       fixed("192.168.0.10"),
+			wantCallback: "localhost",
+			wantBind:     "127.0.0.1",
+		},
+		{
+			name:         "same machine outside SSH stays on loopback when the server allows LAN callbacks",
+			appURL:       "http://192.168.0.10:3000",
+			serverURL:    "http://192.168.0.10:3000",
+			allowPrivate: true,
+			detect:       fixed("192.168.0.10"),
+			wantCallback: "localhost",
+			wantBind:     "127.0.0.1",
+		},
+		{
 			name:         "SSH session on the server box points callback at the server's LAN IP",
 			appURL:       "http://192.168.0.10:3000",
 			serverURL:    "http://192.168.0.10:3000",
 			remoteSSH:    true,
+			allowPrivate: true,
 			detect:       fixed("192.168.0.10"),
 			wantCallback: "192.168.0.10",
 			wantBind:     "0.0.0.0",
@@ -242,7 +262,7 @@ func TestResolveCallbackBinding(t *testing.T) {
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
-			gotCallback, gotBind, err := resolveCallbackBinding(tc.flagHost, tc.serverURL, tc.appURL, tc.remoteSSH, tc.detect)
+			gotCallback, gotBind, err := resolveCallbackBinding(tc.flagHost, tc.serverURL, tc.appURL, tc.remoteSSH, func(string) bool { return tc.allowPrivate }, tc.detect)
 			if tc.wantError {
 				if err == nil || !strings.Contains(err.Error(), "--callback-host") {
 					t.Fatalf("expected actionable callback error, got %v", err)
@@ -257,6 +277,34 @@ func TestResolveCallbackBinding(t *testing.T) {
 			}
 			if gotBind != tc.wantBind {
 				t.Errorf("bind addr = %q, want %q", gotBind, tc.wantBind)
+			}
+		})
+	}
+}
+
+func TestServerAllowsPrivateCallback(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"enabled", http.StatusOK, `{"allow_private_cli_callback":true}`, true},
+		{"omitted when disabled or unsupported", http.StatusOK, `{}`, false},
+		{"lookup failed", http.StatusInternalServerError, `{"allow_private_cli_callback":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/config" {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			if got := serverAllowsPrivateCallback(srv.URL); got != tc.want {
+				t.Fatalf("serverAllowsPrivateCallback() = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -288,7 +336,7 @@ func TestBrowserLoginInstructionsLANCallbackHint(t *testing.T) {
 	const loginURL = "https://multica.ai/login"
 
 	got := browserLoginInstructions(loginURL, "192.168.1.25", 43689, false)
-	for _, want := range []string{"192.168.1.25", "ALLOW_PRIVATE_CLI_CALLBACK=true", "multica login --token"} {
+	for _, want := range []string{"192.168.1.25", "ALLOW_PRIVATE_CLI_CALLBACK=true", "cannot reach that address", "--callback-host 127.0.0.1", "multica login --token"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("LAN callback instructions missing %q:\n%s", want, got)
 		}
