@@ -1,0 +1,1 @@
+-- Shared extension: retain it for other consumers.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { foldText, foldWithOffsets } from "@multica/core/search/fold";
 import { fuzzyMatchIndices } from "./matching";
 
 interface TextPart {
@@ -36,9 +37,12 @@ export function HighlightText({ text, query }: { text: string; query: string }) 
   const parts = useMemo<TextPart[]>(() => {
     const trimmed = query.trim();
     if (!trimmed) return [{ text, highlight: false }];
-    const lowerText = text.toLowerCase();
-    const terms = trimmed.split(/\s+/).filter(Boolean);
-    const hasExactPhrase = lowerText.includes(trimmed.toLowerCase());
+    // Match ignoring diacritics, then mark the same letters in the original.
+    const { folded, starts, ends } = foldWithOffsets(text);
+    const lowerText = folded.toLowerCase();
+    const phrase = foldText(trimmed);
+    const terms = phrase.split(/\s+/).filter(Boolean);
+    const hasExactPhrase = lowerText.includes(phrase.toLowerCase());
     const allTermsMatchContiguously =
       terms.length > 1 && terms.every((term) => lowerText.includes(term.toLowerCase()));
 
@@ -51,7 +55,9 @@ export function HighlightText({ text, query }: { text: string; query: string }) 
       }
     }
 
-    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // A query of bare combining marks folds away and would match everywhere.
+    if (!phrase) return [{ text, highlight: false }];
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const patterns: string[] = [escaped];
     if (terms.length > 1) {
       for (const term of terms) {
@@ -63,12 +69,14 @@ export function HighlightText({ text, query }: { text: string; query: string }) 
     const result: TextPart[] = [];
     let lastIndex = 0;
     let match: RegExpExecArray | null;
-    while ((match = regex.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        result.push({ text: text.slice(lastIndex, match.index), highlight: false });
+    while ((match = regex.exec(folded)) !== null) {
+      const start = Math.max(starts[match.index]!, lastIndex);
+      const end = ends[regex.lastIndex - 1]!;
+      if (start > lastIndex) {
+        result.push({ text: text.slice(lastIndex, start), highlight: false });
       }
-      result.push({ text: match[0], highlight: true });
-      lastIndex = regex.lastIndex;
+      result.push({ text: text.slice(start, end), highlight: true });
+      lastIndex = end;
     }
     if (lastIndex < text.length) {
       result.push({ text: text.slice(lastIndex), highlight: false });

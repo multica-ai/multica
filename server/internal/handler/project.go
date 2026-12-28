@@ -1559,7 +1559,7 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 	}
 
 	escapedPhrase := escapeLike(phrase)
-	phraseParam := nextArg(escapedPhrase)
+	phraseParam := foldParam(nextArg(escapedPhrase))
 	phraseContains := "'%' || " + phraseParam + " || '%'"
 	phraseStartsWith := phraseParam + " || '%'"
 
@@ -1569,7 +1569,7 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 	if len(terms) > 1 {
 		for _, t := range terms {
 			et := escapeLike(t)
-			termParams = append(termParams, nextArg(et))
+			termParams = append(termParams, foldParam(nextArg(et)))
 		}
 	}
 
@@ -1578,7 +1578,7 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 
 	// Full phrase match: title or description
 	phraseMatch := fmt.Sprintf(
-		"(LOWER(p.title) LIKE %s OR LOWER(COALESCE(p.description, '')) LIKE %s)",
+		"(unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE %s OR unaccent('unaccent'::regdictionary, LOWER(COALESCE(p.description, ''))) LIKE %s)",
 		phraseContains, phraseContains,
 	)
 	whereParts = append(whereParts, phraseMatch)
@@ -1589,7 +1589,7 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 		for _, tp := range termParams {
 			tc := "'%' || " + tp + " || '%'"
 			termConditions = append(termConditions, fmt.Sprintf(
-				"(LOWER(p.title) LIKE %s OR LOWER(COALESCE(p.description, '')) LIKE %s)",
+				"(unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE %s OR unaccent('unaccent'::regdictionary, LOWER(COALESCE(p.description, ''))) LIKE %s)",
 				tc, tc,
 			))
 		}
@@ -1609,25 +1609,25 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 	var rankCases []string
 
 	// Tier 0: Exact title match
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(p.title) = %s THEN 0", phraseParam))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) = %s THEN 0", phraseParam))
 
 	// Tier 1: Title starts with phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(p.title) LIKE %s THEN 1", phraseStartsWith))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE %s THEN 1", phraseStartsWith))
 
 	// Tier 2: Title contains phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(p.title) LIKE %s THEN 2", phraseContains))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE %s THEN 2", phraseContains))
 
 	// Tier 3: Title matches all words (multi-word only)
 	if len(termParams) > 1 {
 		var titleTerms []string
 		for _, tp := range termParams {
-			titleTerms = append(titleTerms, fmt.Sprintf("LOWER(p.title) LIKE '%s' || %s || '%s'", "%", tp, "%"))
+			titleTerms = append(titleTerms, fmt.Sprintf("unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE '%s' || %s || '%s'", "%", tp, "%"))
 		}
 		rankCases = append(rankCases, fmt.Sprintf("WHEN (%s) THEN 3", strings.Join(titleTerms, " AND ")))
 	}
 
 	// Tier 4: Description contains phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(COALESCE(p.description, '')) LIKE %s THEN 4", phraseContains))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN unaccent('unaccent'::regdictionary, LOWER(COALESCE(p.description, ''))) LIKE %s THEN 4", phraseContains))
 
 	rankExpr := "CASE " + strings.Join(rankCases, " ") + " ELSE 5 END"
 
@@ -1640,23 +1640,23 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 	// Archived projects sink below cancelled ones for the same reason: they
 	// stay findable, but are rarely what the user is reaching for.
 	cancelledRank := fmt.Sprintf(
-		"CASE WHEN LOWER(p.title) = %s THEN 0 WHEN p.archived_at IS NOT NULL THEN 2 WHEN p.status = 'cancelled' THEN 1 ELSE 0 END",
+		"CASE WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) = %s THEN 0 WHEN p.archived_at IS NOT NULL THEN 2 WHEN p.status = 'cancelled' THEN 1 ELSE 0 END",
 		phraseParam,
 	)
 
 	// --- match_source expression ---
 	matchSourceExpr := fmt.Sprintf(`CASE
-		WHEN LOWER(p.title) LIKE %s THEN 'title'
+		WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE %s THEN 'title'
 		ELSE 'description'
 	END`, phraseContains)
 
 	if len(termParams) > 1 {
 		var titleTerms []string
 		for _, tp := range termParams {
-			titleTerms = append(titleTerms, fmt.Sprintf("LOWER(p.title) LIKE '%s' || %s || '%s'", "%", tp, "%"))
+			titleTerms = append(titleTerms, fmt.Sprintf("unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE '%s' || %s || '%s'", "%", tp, "%"))
 		}
 		matchSourceExpr = fmt.Sprintf(`CASE
-			WHEN LOWER(p.title) LIKE %s THEN 'title'
+			WHEN unaccent('unaccent'::regdictionary, LOWER(p.title)) LIKE %s THEN 'title'
 			WHEN (%s) THEN 'title'
 			ELSE 'description'
 		END`,

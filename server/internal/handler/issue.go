@@ -716,15 +716,15 @@ type SearchIssueResponse struct {
 // earliest occurring individual term and centers the snippet around it.
 func extractSnippet(content, query string) string {
 	runes := []rune(content)
-	lowerRunes := []rune(strings.ToLower(content))
-	queryRunes := []rune(strings.ToLower(query))
+	lowerRunes := []rune(foldText(content))
+	queryRunes := []rune(foldText(query))
 
 	idx := findRuneSubstring(lowerRunes, queryRunes)
 
 	// If phrase not found, try individual terms for multi-word queries.
 	matchLen := len(queryRunes)
 	if idx < 0 {
-		terms := strings.Fields(strings.ToLower(query))
+		terms := strings.Fields(foldText(query))
 		if len(terms) > 1 {
 			earliest := -1
 			earliestLen := 0
@@ -792,13 +792,13 @@ func descriptionContains(desc pgtype.Text, phrase string, terms []string) bool {
 	if !desc.Valid || desc.String == "" {
 		return false
 	}
-	lower := strings.ToLower(desc.String)
-	if strings.Contains(lower, strings.ToLower(phrase)) {
+	lower := foldText(desc.String)
+	if strings.Contains(lower, foldText(phrase)) {
 		return true
 	}
 	if len(terms) > 1 {
 		for _, t := range terms {
-			if !strings.Contains(lower, strings.ToLower(t)) {
+			if !strings.Contains(lower, foldText(t)) {
 				return false
 			}
 		}
@@ -812,7 +812,7 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `%`, `\%`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
+	return escapeFolded.Replace(s)
 }
 
 // splitSearchTerms splits a query into individual search terms, filtering empty strings.
@@ -920,15 +920,15 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	}
 
 	escapedPhrase := escapeLike(phrase)
-	phraseParam := nextArg(escapedPhrase)                     // $1: exact title
-	phraseContainsParam := nextArg("%" + escapedPhrase + "%") // $2: contains
-	phraseStartsWithParam := nextArg(escapedPhrase + "%")     // $3: starts with
-	wsParam := nextArg(nil)                                   // $4: workspace_id, filled by caller
+	phraseParam := foldParam(nextArg(escapedPhrase))                     // $1: exact title
+	phraseContainsParam := foldParam(nextArg("%" + escapedPhrase + "%")) // $2: contains
+	phraseStartsWithParam := foldParam(nextArg(escapedPhrase + "%"))     // $3: starts with
+	wsParam := nextArg(nil)                                              // $4: workspace_id, filled by caller
 
 	var termContainsParams []string
 	if len(terms) > 1 {
 		for _, term := range terms {
-			termContainsParams = append(termContainsParams, nextArg("%"+escapeLike(term)+"%"))
+			termContainsParams = append(termContainsParams, foldParam(nextArg("%"+escapeLike(term)+"%")))
 		}
 	}
 
@@ -1023,11 +1023,11 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		SELECT %s
 		FROM issue i
 		CROSS JOIN LATERAL (
-			SELECT LOWER(i.title) AS lowered
+			SELECT unaccent('unaccent'::regdictionary, LOWER(i.title)) AS lowered
 			OFFSET 0
 		) lowered_issue_title
 		LEFT JOIN LATERAL (
-			SELECT LOWER(COALESCE(i.description, '')) AS lowered
+			SELECT unaccent('unaccent'::regdictionary, LOWER(COALESCE(i.description, ''))) AS lowered
 			WHERE NOT %s
 			OFFSET 0
 		) lowered_issue_description ON TRUE
@@ -1096,7 +1096,7 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 
 	commentWhere := "c.workspace_id = " + wsParam
 	if terminalStatusesParam != "" || projectParam != "" {
-		// Prune comments for ineligible issues before LOWER(c.content) and
+		// Prune comments for ineligible issues before unaccent('unaccent'::regdictionary, LOWER(c.content)) and
 		// aggregation. Repeating the workspace predicate lets the planner drive
 		// comment index lookups from eligible issues.
 		commentWhere += fmt.Sprintf(
@@ -1106,10 +1106,10 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	}
 
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes
-	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
+	// unaccent('unaccent'::regdictionary, LOWER(c.content)) for every flag. OFFSET 0 is the intentional planner fence
 	// that keeps the long comment body lowercased once per row. Future indexable
 	// text predicates must stay outside this projection-only fence so an index on
-	// LOWER(c.content) can still match them. The second OFFSET 0 keeps
+	// unaccent('unaccent'::regdictionary, LOWER(c.content)) can still match them. The second OFFSET 0 keeps
 	// comment_rows from being flattened into the aggregation, which would turn
 	// its flags back into expressions over the lowered body and put that body
 	// into the sort again; it also keeps the row filter on the computed flags
@@ -1120,7 +1120,7 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 			SELECT %s
 			FROM comment c
 			CROSS JOIN LATERAL (
-				SELECT LOWER(c.content) AS lowered
+				SELECT unaccent('unaccent'::regdictionary, LOWER(c.content)) AS lowered
 				OFFSET 0
 			) lowered_comment
 			WHERE %s

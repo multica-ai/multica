@@ -50,6 +50,19 @@ test.describe("Local search index", () => {
     await api.cleanup();
   });
 
+  test("finds accented titles with an unaccented query", async ({ page }) => {
+    const row = await api.createIssue("Đăng nhập bằng vân tay");
+    const synced = page.waitForResponse(isSearchIndexChanges, { timeout: 45_000 });
+    await loginAsDefault(page);
+    await synced;
+    await openSearch(page);
+    await search(page, "dang nhap");
+    await expect(page.getByRole("option").filter({ hasText: row.title })).toBeVisible();
+    if (process.env.SEARCH_SCREENSHOT) {
+      await page.screenshot({ path: process.env.SEARCH_SCREENSHOT });
+    }
+  });
+
   test("answers from the local index with server ranking and follows remote writes", async ({ page }) => {
     const token = `lsi${Date.now().toString(36)}`;
     const exact = await api.createIssue(`${token} release plan`);
