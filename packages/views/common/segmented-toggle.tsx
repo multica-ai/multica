@@ -48,7 +48,8 @@ export function SegmentedToggle<T extends string>({
               if (key !== value) onChange(key);
             }}
             className={cn(
-              "relative shrink-0 whitespace-nowrap rounded-md font-medium transition-colors",
+              "relative rounded-md font-medium transition-colors",
+              !equalWidth && "shrink-0 whitespace-nowrap",
               buttonClassName ?? "px-2 py-1 text-caption",
               active
                 ? "text-foreground"

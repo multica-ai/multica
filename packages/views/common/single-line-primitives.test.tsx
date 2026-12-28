@@ -26,7 +26,7 @@ describe("single-line shared controls", () => {
     }
   });
 
-  it("keeps SegmentedToggle options single-line and supports natural widths for variable-length filter strips", () => {
+  it("keeps default equalWidth SegmentedToggle unchanged while equalWidth={false} uses single-line natural widths", () => {
     const onChange = vi.fn();
     const { rerender } = render(
       <SegmentedToggle
@@ -43,8 +43,9 @@ describe("single-line shared controls", () => {
     expect(gridGroup?.getAttribute("class")).toContain("grid");
     expect(gridGroup?.getAttribute("class")).toContain("auto-cols-fr");
     for (const btn of screen.getAllByRole("button")) {
-      expect(btn.getAttribute("class")).toContain("whitespace-nowrap");
-      expect(btn.getAttribute("class")).toContain("shrink-0");
+      const cls = (btn.getAttribute("class") ?? "").split(/\s+/);
+      expect(cls).not.toContain("whitespace-nowrap");
+      expect(cls).not.toContain("shrink-0");
     }
 
     rerender(
@@ -63,5 +64,10 @@ describe("single-line shared controls", () => {
     const flexGroup = document.querySelector("[data-mc='segmented-toggle']");
     expect(flexGroup?.getAttribute("class")).toContain("inline-flex");
     expect(flexGroup?.getAttribute("class")).not.toContain("auto-cols-fr");
+    for (const btn of screen.getAllByRole("button")) {
+      const cls = (btn.getAttribute("class") ?? "").split(/\s+/);
+      expect(cls).toContain("whitespace-nowrap");
+      expect(cls).toContain("shrink-0");
+    }
   });
 });
