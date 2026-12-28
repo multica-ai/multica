@@ -519,4 +519,16 @@ describe("SquadDetailPage", () => {
     expect(screen.getByRole("heading", { name: "Squad not found" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "All squads" })).toBeInTheDocument();
   });
+
+  it("renders the briefs hint as a paragraph outside the fixed-height heading row and keeps agent tabs single-line", () => {
+    renderPage();
+    const briefsSection = section("What members receive");
+    const heading = within(briefsSection).getByRole("heading", { level: 2, name: "What members receive" });
+    const hint = within(briefsSection).getByText("Added to every run on an issue assigned to this squad");
+    expect(hint.tagName).toBe("P");
+    expect(heading.parentElement?.contains(hint)).toBe(false);
+    for (const tab of within(briefsSection).getAllByRole("tab")) {
+      expect(tab).toHaveClass("whitespace-nowrap");
+    }
+  });
 });
