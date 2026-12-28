@@ -190,6 +190,7 @@ describe("notification dimensions", () => {
     expect(inboxTypeGroup("task_completed")).toBe("run");
     expect(inboxTypeGroup("review_requested")).toBe("review");
     expect(inboxTypeGroup("quick_create_failed")).toBe("system");
+    expect(inboxTypeGroup("quick_create_cancelled")).toBe("system");
     expect(inboxTypeGroup("something_new")).toBe("system");
   });
 

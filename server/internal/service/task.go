@@ -2107,10 +2107,10 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	return task, nil
 }
 
-// RetrySourceContextQuickCreate manually retries a failed issue-less
-// quick-create while retaining the exact pending source context and cloned
-// attachments. The context row is the serialization point: only the task that
-// currently owns origin_task_id may create and receive a successor, so a
+// RetrySourceContextQuickCreate manually retries a failed or cancelled
+// issue-less quick-create while retaining the exact pending source context and
+// cloned attachments. The context row is the serialization point: only the task
+// that currently owns origin_task_id may create and receive a successor, so a
 // double-click or a race with automatic retry cannot mint two live attempts.
 //
 // Only the original requester may retry this recovery item. That keeps the
@@ -2120,7 +2120,7 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 	parent, err := s.Queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
 		ID: sourceTaskID, WorkspaceID: workspaceID,
 	})
-	if err != nil || parent.Status != "failed" {
+	if err != nil || (parent.Status != "failed" && parent.Status != "cancelled") {
 		return nil, ErrSourceContextRetryUnavailable
 	}
 	quickCreate, ok := s.parseQuickCreateContext(parent)
@@ -3343,6 +3343,7 @@ func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UU
 	// cannot leave the agent stuck working after the cancel tx committed.
 	s.ReconcileAgentStatus(context.WithoutCancel(ctx), agentID)
 	s.notifyTasksFinished(cancelled)
+	s.notifyQuickCreateCancelledBatch(ctx, cancelled, "")
 	return cancelled, nil
 }
 
@@ -3379,6 +3380,7 @@ func (s *TaskService) BroadcastCancelledTasks(ctx context.Context, workspaceID s
 		}
 	}
 	s.notifyTasksFinished(cancelled)
+	s.notifyQuickCreateCancelledBatch(ctx, cancelled, workspaceID)
 }
 
 // BroadcastTaskQueued emits a post-commit queue invalidation for clients.
@@ -3670,8 +3672,10 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	s.ReconcileAgentStatus(ctx, task.AgentID)
 
 	// Broadcast cancellation as a task:failed event so frontends clear the live card
+	// and notify the daemon to terminate the run before quick-create inbox reconciliation.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	s.NotifyTaskFinished(task)
+	s.notifyQuickCreateCancelledIfNeeded(ctx, task, "")
 
 	return &CancelTaskResult{
 		Task:                 task,
@@ -7396,6 +7400,7 @@ func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID p
 			s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 		}
 	}
+	s.notifyQuickCreateCancelledBatch(ctx, cancelled, "")
 	return cancelled, nil
 }
 
@@ -9717,11 +9722,6 @@ func quickCreateFailureDetail(result []byte) string {
 // parallel (e.g. assignment task running while max_concurrent_tasks > 1
 // permits another quick-create alongside it).
 func (s *TaskService) notifyQuickCreateCompleted(ctx context.Context, task db.AgentTaskQueue, qc QuickCreateContext, result []byte) {
-	requesterID, err := util.ParseUUID(qc.RequesterID)
-	if err != nil {
-		slog.Warn("quick-create completion: invalid requester id", "task_id", util.UUIDToString(task.ID), "error", err)
-		return
-	}
 	workspaceID, err := util.ParseUUID(qc.WorkspaceID)
 	if err != nil {
 		slog.Warn("quick-create completion: invalid workspace id", "task_id", util.UUIDToString(task.ID), "error", err)
@@ -9765,6 +9765,21 @@ func (s *TaskService) notifyQuickCreateCompleted(ctx context.Context, task db.Ag
 			"has_detail", detail != "",
 		)
 		s.notifyQuickCreateFailed(ctx, task, qc, detail)
+		return
+	}
+
+	s.notifyQuickCreateCompletedForIssue(ctx, task, qc, issue)
+}
+
+func (s *TaskService) notifyQuickCreateCompletedForIssue(ctx context.Context, task db.AgentTaskQueue, qc QuickCreateContext, issue db.Issue) {
+	requesterID, err := util.ParseUUID(qc.RequesterID)
+	if err != nil {
+		slog.Warn("quick-create completion: invalid requester id", "task_id", util.UUIDToString(task.ID), "error", err)
+		return
+	}
+	workspaceID, err := util.ParseUUID(qc.WorkspaceID)
+	if err != nil {
+		slog.Warn("quick-create completion: invalid workspace id", "task_id", util.UUIDToString(task.ID), "error", err)
 		return
 	}
 
@@ -9835,7 +9850,19 @@ func (s *TaskService) notifyQuickCreateCompleted(ctx context.Context, task db.Ag
 const (
 	inboxTypeQuickCreateFailed      = "quick_create_failed"
 	inboxTypeQuickCreateUnconfirmed = "quick_create_unconfirmed"
+	inboxTypeQuickCreateCancelled   = "quick_create_cancelled"
 )
+
+const quickCreateCancelledDefaultBody = "Issue creation was cancelled. Your original input is saved below."
+
+type quickCreateOutcomeOptions struct {
+	inboxType   string
+	title       string
+	severity    string
+	body        string
+	errDetail   string
+	cancelledBy string
+}
 
 // notifyQuickCreateFailed writes a failure inbox notification carrying the
 // original prompt + agent ID so the frontend can render an "Edit as
@@ -9847,7 +9874,14 @@ func (s *TaskService) notifyQuickCreateFailed(ctx context.Context, task db.Agent
 	if errMsg == "" {
 		errMsg = "Quick create did not finish successfully"
 	}
-	s.writeQuickCreateOutcomeInbox(ctx, task, qc, inboxTypeQuickCreateFailed, "Quick create failed", errMsg)
+	redacted := redact.Text(errMsg)
+	s.writeQuickCreateOutcomeInbox(ctx, task, qc, quickCreateOutcomeOptions{
+		inboxType: inboxTypeQuickCreateFailed,
+		title:     "Quick create failed",
+		severity:  "action_required",
+		body:      redacted,
+		errDetail: redacted,
+	})
 }
 
 // quickCreateUnconfirmedDetail is the user-facing message for a quick-create
@@ -9868,7 +9902,119 @@ const quickCreateUnconfirmedDetail = "Couldn't confirm whether the issue was cre
 // failure we never observed no matter how neutral the title and body are.
 // Severity stays action_required because the user does need to look.
 func (s *TaskService) notifyQuickCreateUnconfirmed(ctx context.Context, task db.AgentTaskQueue, qc QuickCreateContext) {
-	s.writeQuickCreateOutcomeInbox(ctx, task, qc, inboxTypeQuickCreateUnconfirmed, "Quick create needs a check", quickCreateUnconfirmedDetail)
+	s.writeQuickCreateOutcomeInbox(ctx, task, qc, quickCreateOutcomeOptions{
+		inboxType: inboxTypeQuickCreateUnconfirmed,
+		title:     "Quick create needs a check",
+		severity:  "action_required",
+		body:      quickCreateUnconfirmedDetail,
+		errDetail: quickCreateUnconfirmedDetail,
+	})
+}
+
+func (s *TaskService) notifyQuickCreateCancelledBatch(ctx context.Context, tasks []db.AgentTaskQueue, trustedWorkspaceID string) {
+	for _, task := range tasks {
+		s.notifyQuickCreateCancelledIfNeeded(ctx, task, trustedWorkspaceID)
+	}
+}
+
+// notifyQuickCreateCancelledIfNeeded delivers a recovery inbox item when a
+// quick-create task transitions to cancelled without having created an issue.
+// If the agent already created an issue before cancellation committed, it
+// reconciles via notifyQuickCreateCompletedForIssue (or checks attached source
+// context) so a retry never creates a duplicate.
+func (s *TaskService) notifyQuickCreateCancelledIfNeeded(ctx context.Context, task db.AgentTaskQueue, trustedWorkspaceID string) {
+	qc, ok := s.parseQuickCreateContext(task)
+	if !ok {
+		return
+	}
+	if trustedWorkspaceID != "" && qc.WorkspaceID != trustedWorkspaceID {
+		slog.Warn("quick-create cancel: workspace mismatch",
+			"task_id", util.UUIDToString(task.ID),
+			"context_workspace_id", qc.WorkspaceID,
+			"trusted_workspace_id", trustedWorkspaceID,
+		)
+		return
+	}
+	if _, err := util.ParseUUID(qc.RequesterID); err != nil {
+		slog.Warn("quick-create cancel: invalid requester id", "task_id", util.UUIDToString(task.ID), "error", err)
+		return
+	}
+	workspaceID, err := util.ParseUUID(qc.WorkspaceID)
+	if err != nil {
+		slog.Warn("quick-create cancel: invalid workspace id", "task_id", util.UUIDToString(task.ID), "error", err)
+		return
+	}
+
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), quickCreateNotifyTimeout)
+	defer cancel()
+	issue, err := s.Queries.GetIssueByOrigin(lookupCtx, db.GetIssueByOriginParams{
+		WorkspaceID: workspaceID,
+		OriginType:  pgtype.Text{String: "quick_create", Valid: true},
+		OriginID:    task.ID,
+	})
+	if err == nil {
+		s.notifyQuickCreateCompletedForIssue(lookupCtx, task, qc, issue)
+		return
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Error("quick-create cancel: issue lookup failed, writing unconfirmed inbox",
+			"task_id", util.UUIDToString(task.ID),
+			"agent_id", util.UUIDToString(task.AgentID),
+			"workspace_id", qc.WorkspaceID,
+			"error", err,
+		)
+		s.notifyQuickCreateUnconfirmed(lookupCtx, task, qc)
+		return
+	}
+	attached, attachedErr := s.sourceContextAttachedByTask(lookupCtx, task, qc)
+	switch {
+	case attachedErr != nil:
+		slog.Error("quick-create cancel: source context outcome lookup failed",
+			"task_id", util.UUIDToString(task.ID), "error", attachedErr)
+		s.notifyQuickCreateUnconfirmed(lookupCtx, task, qc)
+		return
+	case attached:
+		if recheck, recheckErr := s.Queries.GetIssueByOrigin(lookupCtx, db.GetIssueByOriginParams{
+			WorkspaceID: workspaceID,
+			OriginType:  pgtype.Text{String: "quick_create", Valid: true},
+			OriginID:    task.ID,
+		}); recheckErr == nil {
+			s.notifyQuickCreateCompletedForIssue(lookupCtx, task, qc, recheck)
+		} else {
+			s.notifyQuickCreateUnconfirmed(lookupCtx, task, qc)
+		}
+		return
+	}
+	s.notifyQuickCreateCancelled(lookupCtx, task, qc)
+}
+
+func (s *TaskService) notifyQuickCreateCancelled(ctx context.Context, task db.AgentTaskQueue, qc QuickCreateContext) {
+	errMsg := ""
+	if task.Error.Valid {
+		errMsg = strings.TrimSpace(task.Error.String)
+	}
+	redactedErr := ""
+	if errMsg != "" {
+		redactedErr = redact.Text(errMsg)
+	}
+	severity := "info"
+	body := quickCreateCancelledDefaultBody
+	if redactedErr != "" {
+		severity = "action_required"
+		body = redactedErr
+	}
+	cancelledBy := ""
+	if task.CancelledByName.Valid {
+		cancelledBy = strings.TrimSpace(task.CancelledByName.String)
+	}
+	s.writeQuickCreateOutcomeInbox(ctx, task, qc, quickCreateOutcomeOptions{
+		inboxType:   inboxTypeQuickCreateCancelled,
+		title:       "Quick create cancelled",
+		severity:    severity,
+		body:        body,
+		errDetail:   redactedErr,
+		cancelledBy: cancelledBy,
+	})
 }
 
 // quickCreateNotifyTimeout bounds the detached terminal-notification write in
@@ -9876,12 +10022,12 @@ func (s *TaskService) notifyQuickCreateUnconfirmed(ctx context.Context, task db.
 // enough that a wedged pool cannot pin the completion goroutine.
 const quickCreateNotifyTimeout = 5 * time.Second
 
-// writeQuickCreateOutcomeInbox writes the shared inbox row used by both
-// non-success outcomes (known failure and unverified outcome). Callers own the
-// user-facing wording and the row type; the row shape — original prompt, agent
-// id, redacted message — is identical so the frontend's recovery affordance
-// keeps working for both.
-func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.AgentTaskQueue, qc QuickCreateContext, inboxType, title, errMsg string) {
+// writeQuickCreateOutcomeInbox writes the shared inbox row used by non-success
+// quick-create outcomes (failure, cancellation, and unverified outcome). Callers
+// own the user-facing wording, severity, and row type; the row shape — original
+// prompt, agent/squad, project, parent, priority, due date, attachments — is
+// identical so the frontend's recovery affordance works uniformly.
+func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.AgentTaskQueue, qc QuickCreateContext, opts quickCreateOutcomeOptions) {
 	requesterID, err := util.ParseUUID(qc.RequesterID)
 	if err != nil {
 		return
@@ -9890,7 +10036,7 @@ func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.
 	if err != nil {
 		return
 	}
-	// The task is already committed as completed and nothing retries this
+	// The task is already committed as terminal and nothing retries this
 	// notification, so it must not die with the caller's context. This matters
 	// most on the unconfirmed path: the completion lookup may have failed
 	// precisely BECAUSE ctx was cancelled or timed out, and reusing that ctx
@@ -9903,8 +10049,13 @@ func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.
 		"task_id":           util.UUIDToString(task.ID),
 		"agent_id":          util.UUIDToString(task.AgentID),
 		"original_prompt":   qc.Prompt,
-		"error":             redact.Text(errMsg),
 		"source_context_id": qc.SourceContextID,
+	}
+	if opts.inboxType != inboxTypeQuickCreateCancelled || opts.errDetail != "" {
+		detailFields["error"] = opts.errDetail
+	}
+	if opts.cancelledBy != "" {
+		detailFields["cancelled_by"] = opts.cancelledBy
 	}
 	// Keep the rest of the original request so the inbox recovery actions
 	// ("Submit again", "Open full form") can refill every field instead of
@@ -9932,18 +10083,18 @@ func (s *TaskService) writeQuickCreateOutcomeInbox(ctx context.Context, task db.
 			WorkspaceID:   workspaceID,
 			RecipientType: "member",
 			RecipientID:   requesterID,
-			Type:          inboxType,
-			Severity:      "action_required",
+			Type:          opts.inboxType,
+			Severity:      opts.severity,
 			IssueID:       pgtype.UUID{},
-			Title:         title,
-			Body:          pgtype.Text{String: redact.Text(errMsg), Valid: true},
+			Title:         opts.title,
+			Body:          pgtype.Text{String: opts.body, Valid: true},
 			ActorType:     pgtype.Text{String: "agent", Valid: true},
 			ActorID:       task.AgentID,
 			Details:       details,
 		},
 		IssueStatus: &noIssueStatus,
 	}); err != nil {
-		slog.Error("quick-create failure: inbox write failed", "task_id", util.UUIDToString(task.ID), "error", err)
+		slog.Error("quick-create outcome: inbox write failed", "task_id", util.UUIDToString(task.ID), "type", opts.inboxType, "error", err)
 	}
 }
 

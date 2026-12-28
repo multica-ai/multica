@@ -21,6 +21,7 @@ import { StatusIcon } from "@/components/ui/status-icon";
 import { PriorityIcon } from "@/components/ui/priority-icon";
 import { useActorLookup } from "@/data/use-actor-name";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
+import { getQuickCreateCancelledDetail } from "@/lib/inbox-display";
 import { i18n, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +59,7 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   quick_create_done: "type.quick_create_done",
   quick_create_failed: "type.quick_create_failed",
   quick_create_unconfirmed: "type.quick_create_unconfirmed",
+  quick_create_cancelled: "type.quick_create_cancelled",
   autopilot_paused: "type.autopilot_paused",
   autopilot_quota_exceeded: "type.autopilot_quota_exceeded",
   app_tool_calls_quota_exceeded: "type.app_tool_calls_quota_exceeded",
@@ -175,6 +177,12 @@ export function InboxDetailLabel({
       // the issue may actually have been created.
       case "quick_create_unconfirmed": {
         const detail = singleLine(details.error) || singleLine(item.body);
+        return detail || t(TYPE_KEY[item.type]);
+      }
+      case "quick_create_cancelled": {
+        // Server-side cancellations may carry an error; mobile has no detail
+        // page for this type, so surface it on the row.
+        const detail = getQuickCreateCancelledDetail(item);
         return detail || t(TYPE_KEY[item.type]);
       }
       case "autopilot_quota_exceeded":

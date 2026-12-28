@@ -150,11 +150,16 @@ import {
   isAutopilotQuotaNotice,
   isQuotaNotice,
   isQuickCreateOutcome,
+  isQuickCreateRetryableOutcome,
   resolveDetailItem,
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
-import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
+import {
+  QuickCreateCancelledNotice,
+  QuickCreateFailedNotice,
+  QuickCreateResubmitButton,
+} from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
 import { InboxKeptActions, useKeptInboxRowText } from "./inbox-kept-actions";
@@ -1770,6 +1775,49 @@ export function InboxPage() {
     ),
   });
 
+  const renderDetailHeading = (item: InboxItem): string => {
+    if (isQuotaNotice(item.type)) return typeLabels[item.type];
+    switch (item.type) {
+      case "quick_create_failed":
+        return t(($) => $.detail.quick_create_failed_title);
+      case "quick_create_cancelled":
+        return t(($) => $.detail.quick_create_cancelled_title);
+      default:
+        return getInboxDisplayTitle(item);
+    }
+  };
+
+  const renderNoticeBody = (item: InboxItem): ReactNode => {
+    if (isAutopilotQuotaNotice(item.type)) {
+      return <AutopilotQuotaNotice item={item} />;
+    }
+    switch (item.type) {
+      case "app_tool_calls_quota_exceeded":
+        return <AppCallQuotaNotice item={item} />;
+      case "quick_create_failed":
+        return <QuickCreateFailedNotice item={item} />;
+      case "quick_create_cancelled":
+        return <QuickCreateCancelledNotice item={item} />;
+      case "project_owner_joined":
+        if (item.details?.joined_by) {
+          return (
+            <div className="mt-4 text-body leading-relaxed text-foreground">
+              {t(($) => $.detail.project_owner_joined_body, { name: item.details.joined_by })}
+            </div>
+          );
+        }
+        break;
+    }
+    if (item.body) {
+      return (
+        <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
+          {item.body}
+        </div>
+      );
+    }
+    return null;
+  };
+
   const detailContent = detailIssueId ? (
     // Key by issue_id (not inbox-item id): a new comment/reaction generates a
     // new inbox notification for the same issue, and the dedup helper picks the
@@ -1844,32 +1892,14 @@ export function InboxPage() {
       {!isAutopilotQuotaNotice(detailItem.type) && (
         <>
           <h2 className="text-title font-semibold">
-            {isQuotaNotice(detailItem.type)
-              ? typeLabels[detailItem.type]
-              : detailItem.type === "quick_create_failed"
-                ? t(($) => $.detail.quick_create_failed_title)
-                : getInboxDisplayTitle(detailItem)}
+            {renderDetailHeading(detailItem)}
           </h2>
           <p className="mt-1 text-body text-muted-foreground">
             {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
           </p>
         </>
       )}
-      {isAutopilotQuotaNotice(detailItem.type) ? (
-        <AutopilotQuotaNotice item={detailItem} />
-      ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
-        <AppCallQuotaNotice item={detailItem} />
-      ) : detailItem.type === "quick_create_failed" ? (
-        <QuickCreateFailedNotice item={detailItem} />
-      ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
-        <div className="mt-4 text-body leading-relaxed text-foreground">
-          {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}
-        </div>
-      ) : detailItem.body ? (
-        <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
-          {detailItem.body}
-        </div>
-      ) : null}
+      {renderNoticeBody(detailItem)}
       {detailItem.details?.request_id && detailItem.type.startsWith("app_") && (
         <InboxAppRequest
           requestId={detailItem.details.request_id}
@@ -1920,7 +1950,7 @@ export function InboxPage() {
             {t(($) => $.detail.open_project)}
           </Button>
         )}
-        {detailItem.type === "quick_create_failed" &&
+        {isQuickCreateRetryableOutcome(detailItem.type) &&
           detailItem.details?.source_context_id &&
           detailItem.details?.task_id && (
             <Button
@@ -1944,16 +1974,16 @@ export function InboxPage() {
               {t(($) => $.detail.retry_with_context)}
             </Button>
           )}
-        {/* A failure carrying a source context retries in
-            place above; every other failure is resubmitted through the dialog. */}
-        {detailItem.type === "quick_create_failed" &&
+        {/* A failure or cancellation carrying a source context retries in
+            place above; every other one is resubmitted through the dialog. */}
+        {isQuickCreateRetryableOutcome(detailItem.type) &&
           !(detailItem.details?.source_context_id && detailItem.details?.task_id) && (
           <QuickCreateResubmitButton item={detailItem} />
         )}
         {isQuickCreateOutcome(detailItem.type) && (
           <Button
             size="sm"
-            variant={detailItem.type === "quick_create_failed" ? "outline" : undefined}
+            variant={isQuickCreateRetryableOutcome(detailItem.type) ? "outline" : undefined}
             onClick={() => {
               // Open the full form in an isolated draft seeded with the
               // original request (prompt, agent or squad, project, parent,

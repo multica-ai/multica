@@ -16,13 +16,15 @@ import {
   getQuickCreateFailureTechnicalDetail,
 } from "./inbox-display";
 
-/**
- * The body of a failed quick-create. Users read the raw
- * runtime error as "the page is broken"; what they need to know is that no
- * issue was created, their text is kept, and they can submit it again. The raw
- * error stays one click away for whoever has to debug it.
- */
-export function QuickCreateFailedNotice({ item }: { item: InboxItem }) {
+function QuickCreateOutcomeNotice({
+  item,
+  bodyText,
+  testIdPrefix,
+}: {
+  item: InboxItem;
+  bodyText: string;
+  testIdPrefix: string;
+}) {
   const { t } = useT("inbox");
   // A one-line reason (e.g. a duplicate issue) is what the user needs to
   // decide whether to submit again, so it is shown as is. Only long or
@@ -33,18 +35,18 @@ export function QuickCreateFailedNotice({ item }: { item: InboxItem }) {
   return (
     <>
       <p className="mt-4 text-body leading-relaxed text-foreground">
-        {t(($) => $.detail.quick_create_failed_body)}
+        {bodyText}
       </p>
       {reason ? (
         <p
           className="mt-2 break-words text-body text-muted-foreground"
-          data-testid="quick-create-failed-reason"
+          data-testid={`${testIdPrefix}-reason`}
         >
           {reason}
         </p>
       ) : null}
       {technical ? (
-        <Collapsible className="mt-3" data-testid="quick-create-failed-technical">
+        <Collapsible className="mt-3" data-testid={`${testIdPrefix}-technical`}>
           <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1 rounded-sm text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             <ChevronRight
               aria-hidden
@@ -60,6 +62,39 @@ export function QuickCreateFailedNotice({ item }: { item: InboxItem }) {
         </Collapsible>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The body of a failed quick-create. Users read the raw
+ * runtime error as "the page is broken"; what they need to know is that no
+ * issue was created, their text is kept, and they can submit it again. The raw
+ * error stays one click away for whoever has to debug it.
+ */
+export function QuickCreateFailedNotice({ item }: { item: InboxItem }) {
+  const { t } = useT("inbox");
+  return (
+    <QuickCreateOutcomeNotice
+      item={item}
+      bodyText={t(($) => $.detail.quick_create_failed_body)}
+      testIdPrefix="quick-create-failed"
+    />
+  );
+}
+
+/**
+ * The body of a cancelled quick-create. Reassures the user that no issue was
+ * created, their text is preserved below, and optional server cancellation
+ * errors stay inspectable without pretending a user cancel failed.
+ */
+export function QuickCreateCancelledNotice({ item }: { item: InboxItem }) {
+  const { t } = useT("inbox");
+  return (
+    <QuickCreateOutcomeNotice
+      item={item}
+      bodyText={t(($) => $.detail.quick_create_cancelled_body)}
+      testIdPrefix="quick-create-cancelled"
+    />
   );
 }
 

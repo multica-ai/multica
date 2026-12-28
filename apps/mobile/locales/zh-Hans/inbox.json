@@ -67,6 +67,7 @@
     "quick_create_done": "已通过智能体创建",
     "quick_create_failed": "通过智能体创建失败",
     "quick_create_unconfirmed": "通过智能体创建待确认",
+    "quick_create_cancelled": "通过智能体创建已取消",
     "autopilot_paused": "自动化已暂停",
     "children_done": "子任务已全部结束",
     "children_delivered": "子任务已全部交付",

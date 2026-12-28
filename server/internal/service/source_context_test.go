@@ -573,6 +573,72 @@ func TestManualSourceContextRetryReusesPendingContextExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestRetrySourceContextQuickCreate_CancelledTask(t *testing.T) {
+	pool := newResolveOriginatorPool(t)
+	ctx := context.Background()
+	q := db.New(pool)
+	workspaceID, userID, agentID, sourceIssueID := seedAttributionFixture(t, pool)
+	var runtimeID string
+	if err := pool.QueryRow(ctx, `SELECT runtime_id::text FROM agent WHERE id = $1`, agentID).Scan(&runtimeID); err != nil {
+		t.Fatalf("load fixture runtime: %v", err)
+	}
+
+	contextID := dbid.NewV7()
+	payload, err := json.Marshal(QuickCreateContext{
+		Type: QuickCreateContextType, Prompt: "retry cancelled source context", RequesterID: userID,
+		WorkspaceID: workspaceID, SourceContextID: util.UUIDToString(contextID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parentID pgtype.UUID
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO agent_task_queue (
+			agent_id, runtime_id, status, priority, context,
+			originator_user_id, accountable_user_id
+		) VALUES ($1, $2, 'cancelled', 0, $3, $4, $4)
+		RETURNING id
+	`, agentID, runtimeID, payload, userID).Scan(&parentID); err != nil {
+		t.Fatalf("insert cancelled source-context task: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO issue_source_context (
+			id, workspace_id, origin_task_id, source_issue_id, anchor_comment_id,
+			captured_by_user_id, snapshot_version, snapshot, capture_digest, state
+		) VALUES ($1, $2, $3, $4, gen_random_uuid(), $5, 1, '{}'::jsonb, 'digest', 'pending')
+	`, contextID, workspaceID, parentID, sourceIssueID, userID); err != nil {
+		t.Fatalf("insert pending context: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM issue_source_context WHERE id = $1`, contextID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE rerun_of_task_id = $1 OR id = $1`, parentID)
+	})
+
+	svc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
+	child, err := svc.RetrySourceContextQuickCreate(
+		ctx, util.MustParseUUID(workspaceID), util.MustParseUUID(userID), parentID,
+		func(db.Agent) bool { return true },
+	)
+	if err != nil {
+		t.Fatalf("cancelled source-context retry: %v", err)
+	}
+	if child.RerunOfTaskID != parentID || child.Status != "queued" {
+		t.Fatalf("child = (%s, %s), want rerun=%s queued", util.UUIDToString(child.RerunOfTaskID), child.Status, util.UUIDToString(parentID))
+	}
+	stored, err := q.GetIssueSourceContextByID(ctx, db.GetIssueSourceContextByIDParams{
+		WorkspaceID: util.MustParseUUID(workspaceID), ID: contextID,
+	})
+	if err != nil || stored.OriginTaskID != child.ID || stored.State != "pending" {
+		t.Fatalf("transferred context = %+v, err=%v", stored, err)
+	}
+	if _, err := svc.RetrySourceContextQuickCreate(
+		ctx, util.MustParseUUID(workspaceID), util.MustParseUUID(userID), parentID,
+		func(db.Agent) bool { return true },
+	); !errors.Is(err, ErrSourceContextRetryUnavailable) {
+		t.Fatalf("second retry error = %v, want ErrSourceContextRetryUnavailable", err)
+	}
+}
+
 func TestCleanupSourceContextObjectIntentsDeletesOnlyUnreferencedObjects(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()

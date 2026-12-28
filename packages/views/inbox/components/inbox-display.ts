@@ -1,7 +1,11 @@
 import { inboxItemTarget } from "@multica/core/inbox/group";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
-import type { InboxItem } from "@multica/core/types";
+import {
+  isQuickCreateOutcome,
+  isQuickCreateRetryableOutcome,
+  type InboxItem,
+} from "@multica/core/types";
 import { inboxTabHref, type InboxTab } from "./inbox-view";
 
 function singleLine(value: string | null | undefined): string {
@@ -70,9 +74,14 @@ function truncateTitle(value: string): string {
   return `${chars.slice(0, QUICK_CREATE_TITLE_MAX).join("").trimEnd()}…`;
 }
 
-/** The raw runtime error of a failed quick-create. */
+/** The raw runtime error of a failed or cancelled quick-create. */
 export function getQuickCreateFailureTechnicalDetail(item: InboxItem): string {
   const details = item.details ?? {};
+  // Cancelled notices store a fallback sentence in `item.body` for older
+  // clients, so only `details.error` represents an actual server-side error.
+  if (item.type === "quick_create_cancelled") {
+    return (details.error || "").trim();
+  }
   return (details.error || item.body || "").trim();
 }
 
@@ -92,14 +101,7 @@ export function getQuickCreateFailureReason(item: InboxItem): string {
   return Array.from(detail).length <= QUICK_CREATE_REASON_MAX ? detail : "";
 }
 
-/**
- * The two non-success quick-create outcomes. They share a row shape (original
- * prompt + recovery affordance) but must never share failure wording: the
- * unconfirmed outcome means we could not verify the result, not that it failed.
- */
-export function isQuickCreateOutcome(type: InboxItem["type"]): boolean {
-  return type === "quick_create_failed" || type === "quick_create_unconfirmed";
-}
+export { isQuickCreateOutcome, isQuickCreateRetryableOutcome };
 
 export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded";
