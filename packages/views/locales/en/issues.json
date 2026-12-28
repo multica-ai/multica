@@ -692,6 +692,8 @@
     "task_tree_zoom_in": "Zoom in",
     "task_tree_zoom_reset": "Reset zoom to 100%",
     "task_tree_fit_view": "Fit view",
+    "task_tree_layout_horizontal": "Switch to left-to-right layout",
+    "task_tree_layout_vertical": "Switch to top-to-bottom layout",
     "task_tree_node_count_one": "{{count}} issue",
     "task_tree_node_count_other": "{{count}} issues",
     "task_tree_level_count_one": "{{count}} level",

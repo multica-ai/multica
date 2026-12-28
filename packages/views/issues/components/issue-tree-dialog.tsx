@@ -17,6 +17,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { issueTreeOptions } from "@multica/core/issues/queries";
+import { useIssueTreeViewStore, type IssueTreeDirection } from "@multica/core/issues/stores";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { IssueStatusCategory, IssueTreeResponse } from "@multica/core/types";
@@ -27,7 +28,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@multica/ui/components/ui/dialog";
-import { CircleAlert, Minus, Plus, Scan, X } from "@multica/ui/icons";
+import { CircleAlert, Minus, Network, Plus, Scan, X } from "@multica/ui/icons";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { AppLink } from "../../navigation";
@@ -40,8 +41,9 @@ import {
   clampTreeZoom,
   computeDefaultCollapsedIds,
   computeFitZoom,
+  computeOpeningZoom,
+  findTreeFocusNode,
   getTreeLayoutMetrics,
-  INITIAL_FIT_MIN_ZOOM,
   layoutIssueTree,
   MAX_TREE_ZOOM,
   MIN_TREE_ZOOM,
@@ -79,25 +81,41 @@ type PendingScrollTarget =
       zoom: number;
     };
 
-function TreeSkeleton() {
+const SKELETON_CARDS: Record<IssueTreeDirection, { left: string; top: string }[]> = {
+  vertical: [
+    { left: "calc(50% - 108px)", top: "44px" },
+    { left: "calc(50% - 348px)", top: "184px" },
+    { left: "calc(50% - 108px)", top: "184px" },
+    { left: "calc(50% + 132px)", top: "184px" },
+  ],
+  horizontal: [
+    { left: "calc(50% - 250px)", top: "calc(50% - 36px)" },
+    { left: "calc(50% + 34px)", top: "calc(50% - 132px)" },
+    { left: "calc(50% + 34px)", top: "calc(50% - 36px)" },
+    { left: "calc(50% + 34px)", top: "calc(50% + 60px)" },
+  ],
+};
+
+function TreeSkeleton({ direction }: { direction: IssueTreeDirection }) {
   const cardCls =
     "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-3";
+  const [root, first, second, third] = SKELETON_CARDS[direction];
   return (
     <div className="relative h-full min-h-[280px] w-full overflow-hidden">
-      <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 44 }}>
+      <div className={cardCls} style={root}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
         <div className="mt-3 h-2.5 w-40 rounded-xs bg-muted" />
         <div className="mt-1.5 h-2.5 w-28 rounded-xs bg-muted" />
       </div>
-      <div className={cardCls} style={{ left: "calc(50% - 348px)", top: 184 }}>
+      <div className={cardCls} style={first}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
         <div className="mt-3 h-2.5 w-36 rounded-xs bg-muted" />
       </div>
-      <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 184 }}>
+      <div className={cardCls} style={second}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
         <div className="mt-3 h-2.5 w-32 rounded-xs bg-muted" />
       </div>
-      <div className={cardCls} style={{ left: "calc(50% + 132px)", top: 184 }}>
+      <div className={cardCls} style={third}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
         <div className="mt-3 h-2.5 w-40 rounded-xs bg-muted" />
       </div>
@@ -108,6 +126,7 @@ function TreeSkeleton() {
 interface TreeNodeCardProps {
   layoutNode: LayoutTreeNode;
   metrics: TreeLayoutMetrics;
+  direction: IssueTreeDirection;
   href: string;
   statusColor: string | null;
   statusIcon: string | null;
@@ -122,6 +141,7 @@ interface TreeNodeCardProps {
 
 const TreeNodeCardContent = memo(function TreeNodeCardContent({
   layoutNode,
+  direction,
   href,
   statusColor,
   statusIcon,
@@ -212,7 +232,14 @@ const TreeNodeCardContent = memo(function TreeNodeCardContent({
     </div>
   );
 
-  return <DeferredTooltip content={tooltipContent} trigger={card} side="top" />;
+  // Toward the parent, so the tooltip does not cover the siblings.
+  return (
+    <DeferredTooltip
+      content={tooltipContent}
+      trigger={card}
+      side={direction === "horizontal" ? "left" : "top"}
+    />
+  );
 });
 
 interface AnimatedTreeNodeProps extends TreeNodeCardProps {
@@ -224,19 +251,22 @@ const AnimatedTreeNode = memo(function AnimatedTreeNode({
   ...props
 }: AnimatedTreeNodeProps) {
   const isPresent = useIsPresent();
-  const { layoutNode, metrics } = props;
+  const { layoutNode, metrics, direction } = props;
   const { model, x, y } = layoutNode;
   const node = model.data;
+  // Branches unfold away from the parent and fold back toward it.
+  const towardParent = (distance: number) =>
+    direction === "horizontal" ? { x: x - distance, y } : { x, y: y - distance };
 
   return (
     <motion.div
       data-tree-node={node.id}
       data-current={model.isCurrent ? "true" : undefined}
       inert={!isPresent || undefined}
-      initial={animateBranch ? { x, y: y - 10, opacity: 0, scale: 0.96 } : false}
+      initial={animateBranch ? { ...towardParent(10), opacity: 0, scale: 0.96 } : false}
       animate={{ x, y, opacity: 1, scale: 1 }}
       exit={{
-        y: y - 8,
+        ...towardParent(8),
         opacity: 0,
         scale: 0.96,
         transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
@@ -336,6 +366,11 @@ export function IssueTreeDialog({
     return () => window.removeEventListener("resize", update);
   }, [open]);
 
+  const direction = useIssueTreeViewStore((s) => s.direction);
+  const setDirection = useIssueTreeViewStore((s) => s.setDirection);
+  // Fades the tree in after a switch; opening the dialog has its own motion.
+  const [directionSwitched, setDirectionSwitched] = useState(false);
+
   const metrics = useMemo(
     () => getTreeLayoutMetrics(viewport.width, viewport.height),
     [viewport.width, viewport.height],
@@ -414,12 +449,13 @@ export function IssueTreeDialog({
       lastInitializedCanvasRef.current = null;
       userInteractedRef.current = false;
       pendingScrollRef.current = null;
+      setDirectionSwitched(false);
     }
   }, [open]);
 
   const layout = useMemo(
-    () => (model ? layoutIssueTree(model.root, collapsedIds, metrics) : null),
-    [model, collapsedIds, metrics],
+    () => (model ? layoutIssueTree(model.root, collapsedIds, metrics, direction) : null),
+    [model, collapsedIds, metrics, direction],
   );
 
   // Initialize default collapse, fit zoom, and center on current node on open,
@@ -453,14 +489,13 @@ export function IssueTreeDialog({
     if (!shouldInit) return;
 
     const initialCollapsed = computeDefaultCollapsedIds(model);
-    const initialLayout = layoutIssueTree(model.root, initialCollapsed, metrics);
-    const fitZoom = computeFitZoom(
+    const initialLayout = layoutIssueTree(model.root, initialCollapsed, metrics, direction);
+    const fitZoom = computeOpeningZoom(
+      direction,
       cw,
       ch,
       initialLayout.width,
       initialLayout.height,
-      INITIAL_FIT_MIN_ZOOM,
-      1,
     );
 
     initializedIssueIdRef.current = issueId;
@@ -481,7 +516,7 @@ export function IssueTreeDialog({
           focusY: initialLayout.currentNode.y,
         }
       : null;
-  }, [open, issueId, data, model, metrics, canvasSize.width, canvasSize.height]);
+  }, [open, issueId, data, model, metrics, direction, canvasSize.width, canvasSize.height]);
 
   const applyPendingScroll = useCallback((): boolean => {
     const pending = pendingScrollRef.current;
@@ -630,13 +665,17 @@ export function IssueTreeDialog({
     if (!el || !layout) return;
     const cw = el.clientWidth;
     const ch = el.clientHeight;
-    const fit = computeFitZoom(cw, ch, layout.width, layout.height, MIN_TREE_ZOOM, 1);
-    pendingScrollRef.current = {
-      kind: "stage-center",
-      layoutWidth: layout.width,
-      layoutHeight: layout.height,
-      zoom: fit,
-    };
+    // Left-to-right keeps text readable instead of fitting every sibling, so
+    // the tree can overflow: center the current issue, not the stage.
+    const horizontal = direction === "horizontal";
+    const fit = horizontal
+      ? computeOpeningZoom(direction, cw, ch, layout.width, layout.height)
+      : computeFitZoom(cw, ch, layout.width, layout.height, MIN_TREE_ZOOM, 1);
+    const focus = horizontal ? findTreeFocusNode(layout) : null;
+    const target = { layoutWidth: layout.width, layoutHeight: layout.height, zoom: fit };
+    pendingScrollRef.current = focus
+      ? { kind: "focus-node", ...target, focusX: focus.x, focusY: focus.y }
+      : { kind: "stage-center", ...target };
     if (fit === zoom) {
       if (!applyPendingScroll() && typeof window !== "undefined") {
         window.requestAnimationFrame(() => {
@@ -646,7 +685,39 @@ export function IssueTreeDialog({
       return;
     }
     setZoom(fit);
-  }, [layout, zoom, applyPendingScroll]);
+  }, [layout, zoom, direction, applyPendingScroll]);
+
+  const nextDirection: IssueTreeDirection = direction === "horizontal" ? "vertical" : "horizontal";
+
+  // Collapsed branches carry over; the zoom and position are chosen again,
+  // because neither means the same thing once the axes swap.
+  const handleSwitchDirection = useCallback(() => {
+    const el = canvasRef.current;
+    if (!el || !model) return;
+    const nextLayout = layoutIssueTree(model.root, collapsedIds, metrics, nextDirection);
+    const nextZoom = computeOpeningZoom(
+      nextDirection,
+      el.clientWidth,
+      el.clientHeight,
+      nextLayout.width,
+      nextLayout.height,
+    );
+    const focus = findTreeFocusNode(nextLayout);
+    pendingScrollRef.current = focus
+      ? {
+          kind: "focus-node",
+          layoutWidth: nextLayout.width,
+          layoutHeight: nextLayout.height,
+          zoom: nextZoom,
+          focusX: focus.x,
+          focusY: focus.y,
+        }
+      : null;
+    setAnimateBranch(false);
+    setDirectionSwitched(true);
+    setZoom(nextZoom);
+    setDirection(nextDirection);
+  }, [model, collapsedIds, metrics, nextDirection, setDirection]);
 
   // Ctrl / Cmd + wheel zooms around cursor; plain wheel scrolls normally.
   useEffect(() => {
@@ -795,6 +866,7 @@ export function IssueTreeDialog({
       const cardProps: TreeNodeCardProps = {
         layoutNode,
         metrics,
+        direction,
         href: paths.issueDetail(issueRouteRef(node)),
         statusColor,
         statusIcon,
@@ -863,8 +935,15 @@ export function IssueTreeDialog({
 
     return (
       <div
+        // Every node moves when the axes swap, so the tree is replaced and
+        // faded in rather than sent flying across the canvas.
+        key={direction}
         data-slot="task-tree-stage"
-        className="relative overflow-hidden"
+        data-direction={direction}
+        className={cn(
+          "relative overflow-hidden",
+          directionSwitched && !reduceMotion && "animate-inbox-enter-fade",
+        )}
         style={{ width: stageWidth, height: stageHeight }}
       >
         {enableMotionTree ? (
@@ -975,7 +1054,7 @@ export function IssueTreeDialog({
         >
           {showLoading ? (
             <>
-              <TreeSkeleton />
+              <TreeSkeleton direction={direction} />
               <div className="pointer-events-none absolute inset-x-0 bottom-3.5 text-center text-caption text-faint-foreground">
                 {t(($) => $.detail.task_tree_loading)}
               </div>
@@ -1052,6 +1131,21 @@ export function IssueTreeDialog({
               onClick={handleFitView}
             >
               <Scan className="size-3.5" />
+            </IconButton>
+            <IconButton
+              size="icon-xs"
+              label={
+                nextDirection === "horizontal"
+                  ? t(($) => $.detail.task_tree_layout_horizontal)
+                  : t(($) => $.detail.task_tree_layout_vertical)
+              }
+              disabled={controlsDisabled}
+              onClick={handleSwitchDirection}
+            >
+              {/* Shows the layout the button switches to. */}
+              <Network
+                className={cn("size-3.5", nextDirection === "horizontal" && "-rotate-90")}
+              />
             </IconButton>
           </div>
 

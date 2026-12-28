@@ -681,6 +681,8 @@
     "task_tree_zoom_in": "확대",
     "task_tree_zoom_reset": "100% 배율로 재설정",
     "task_tree_fit_view": "화면에 맞추기",
+    "task_tree_layout_horizontal": "왼쪽에서 오른쪽 레이아웃으로 전환",
+    "task_tree_layout_vertical": "위에서 아래 레이아웃으로 전환",
     "task_tree_node_count_other": "태스크 {{count}}개",
     "task_tree_level_count_other": "{{count}}단계",
     "task_tree_summary": "{{nodes}} · {{levels}}",

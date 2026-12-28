@@ -713,6 +713,8 @@
     "task_tree_zoom_in": "Увеличить",
     "task_tree_zoom_reset": "Сбросить масштаб до 100%",
     "task_tree_fit_view": "Вписать в экран",
+    "task_tree_layout_horizontal": "Переключить на расположение слева направо",
+    "task_tree_layout_vertical": "Переключить на расположение сверху вниз",
     "task_tree_node_count_one": "{{count}} задача",
     "task_tree_node_count_few": "{{count}} задачи",
     "task_tree_node_count_many": "{{count}} задач",

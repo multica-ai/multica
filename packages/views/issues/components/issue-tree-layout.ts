@@ -1,17 +1,22 @@
 import { issueBehavesAsAny } from "@multica/core/issues";
+import type { IssueTreeDirection } from "@multica/core/issues/stores";
 import type { IssueTreeNode, IssueTreeResponse } from "@multica/core/types";
 
 export const AUTO_COLLAPSE_THRESHOLD = 40;
 export const MIN_TREE_ZOOM = 0.25;
 export const INITIAL_FIT_MIN_ZOOM = 0.6;
+/** Smallest zoom a left-to-right fit may pick: node text stays readable. */
+export const HORIZONTAL_FIT_MIN_ZOOM = 0.85;
 export const MAX_TREE_ZOOM = 1.5;
 export const TREE_ZOOM_STEP = 0.1;
 
 export interface TreeLayoutMetrics {
   nodeWidth: number;
   nodeHeight: number;
-  gapX: number;
-  gapY: number;
+  /** Space between neighbors on the same level. */
+  siblingGap: number;
+  /** Space between a parent and its children, where the connectors run. */
+  levelGap: number;
   padTop: number;
   padRight: number;
   padBottom: number;
@@ -21,8 +26,8 @@ export interface TreeLayoutMetrics {
 export const DESKTOP_TREE_METRICS: TreeLayoutMetrics = {
   nodeWidth: 216,
   nodeHeight: 72,
-  gapX: 24,
-  gapY: 68,
+  siblingGap: 24,
+  levelGap: 68,
   padTop: 44,
   padRight: 48,
   padBottom: 32,
@@ -32,8 +37,8 @@ export const DESKTOP_TREE_METRICS: TreeLayoutMetrics = {
 export const TABLET_TREE_METRICS: TreeLayoutMetrics = {
   nodeWidth: 196,
   nodeHeight: 72,
-  gapX: 20,
-  gapY: 56,
+  siblingGap: 20,
+  levelGap: 56,
   padTop: 40,
   padRight: 36,
   padBottom: 28,
@@ -43,8 +48,8 @@ export const TABLET_TREE_METRICS: TreeLayoutMetrics = {
 export const NARROW_TREE_METRICS: TreeLayoutMetrics = {
   nodeWidth: 168,
   nodeHeight: 72,
-  gapX: 16,
-  gapY: 48,
+  siblingGap: 16,
+  levelGap: 48,
   padTop: 32,
   padRight: 24,
   padBottom: 24,
@@ -217,15 +222,24 @@ export function layoutIssueTree(
   root: IssueTreeModelNode,
   collapsedIds: ReadonlySet<string>,
   metrics: TreeLayoutMetrics = DESKTOP_TREE_METRICS,
+  direction: IssueTreeDirection = "vertical",
 ): IssueTreeLayoutResult {
+  // Siblings spread along one axis and levels along the other; the direction
+  // only decides which of them is x.
+  const horizontal = direction === "horizontal";
+  const siblingStart = horizontal ? metrics.padTop : metrics.padLeft;
+  const siblingSize = horizontal ? metrics.nodeHeight : metrics.nodeWidth;
+  const levelStart = horizontal ? metrics.padLeft : metrics.padTop;
+  const levelSize = horizontal ? metrics.nodeWidth : metrics.nodeHeight;
+
   const nodes: LayoutTreeNode[] = [];
   const edges: LayoutTreeEdge[] = [];
   const placed = new Set<string>();
-  const ctrlOffset = Math.round(metrics.gapY * 0.58);
+  const ctrlOffset = Math.round(metrics.levelGap * 0.58);
 
   let leafIndex = 0;
   let maxDepth = 0;
-  let maxRight = 0;
+  let siblingEnd = 0;
   let currentNode: LayoutTreeNode | null = null;
 
   function visit(node: IssueTreeModelNode, depth: number): LayoutTreeNode {
@@ -237,10 +251,10 @@ export function layoutIssueTree(
       ? []
       : node.children.filter((c) => !placed.has(c.data.id));
 
-    let x: number;
+    let siblingPos: number;
     const childLayouts: LayoutTreeNode[] = [];
     if (visibleChildren.length === 0) {
-      x = metrics.padLeft + leafIndex * (metrics.nodeWidth + metrics.gapX);
+      siblingPos = siblingStart + leafIndex * (siblingSize + metrics.siblingGap);
       leafIndex += 1;
     } else {
       for (const child of visibleChildren) {
@@ -248,13 +262,13 @@ export function layoutIssueTree(
       }
       const first = childLayouts[0]!;
       const last = childLayouts[childLayouts.length - 1]!;
-      x = (first.x + last.x) / 2;
+      siblingPos = horizontal ? (first.y + last.y) / 2 : (first.x + last.x) / 2;
     }
 
-    const y = metrics.padTop + depth * (metrics.nodeHeight + metrics.gapY);
-    if (x + metrics.nodeWidth > maxRight) {
-      maxRight = x + metrics.nodeWidth;
-    }
+    const levelPos = levelStart + depth * (levelSize + metrics.levelGap);
+    siblingEnd = Math.max(siblingEnd, siblingPos + siblingSize);
+    const x = horizontal ? levelPos : siblingPos;
+    const y = horizontal ? siblingPos : levelPos;
 
     const layoutNode: LayoutTreeNode = {
       model: node,
@@ -268,11 +282,11 @@ export function layoutIssueTree(
       currentNode = layoutNode;
     }
 
-    const sx = x + metrics.nodeWidth / 2;
-    const sy = y + metrics.nodeHeight;
+    const sx = horizontal ? x + metrics.nodeWidth : x + metrics.nodeWidth / 2;
+    const sy = horizontal ? y + metrics.nodeHeight / 2 : y + metrics.nodeHeight;
     for (const childLayout of childLayouts) {
-      const tx = childLayout.x + metrics.nodeWidth / 2;
-      const ty = childLayout.y;
+      const tx = horizontal ? childLayout.x : childLayout.x + metrics.nodeWidth / 2;
+      const ty = horizontal ? childLayout.y + metrics.nodeHeight / 2 : childLayout.y;
       edges.push({
         id: `${node.data.id}->${childLayout.model.data.id}`,
         parentId: node.data.id,
@@ -281,7 +295,9 @@ export function layoutIssueTree(
         sy,
         tx,
         ty,
-        pathD: `M${sx},${sy} C${sx},${sy + ctrlOffset} ${tx},${ty - ctrlOffset} ${tx},${ty}`,
+        pathD: horizontal
+          ? `M${sx},${sy} C${sx + ctrlOffset},${sy} ${tx - ctrlOffset},${ty} ${tx},${ty}`
+          : `M${sx},${sy} C${sx},${sy + ctrlOffset} ${tx},${ty - ctrlOffset} ${tx},${ty}`,
         onCurrentPath: node.onCurrentPath && childLayout.model.onCurrentPath,
       });
     }
@@ -291,11 +307,13 @@ export function layoutIssueTree(
 
   visit(root, 0);
 
+  const levelEnd = levelStart + maxDepth * (levelSize + metrics.levelGap) + levelSize;
+
   return {
     nodes,
     edges,
-    width: Math.max(maxRight + metrics.padRight, metrics.padLeft + metrics.nodeWidth + metrics.padRight),
-    height: metrics.padTop + maxDepth * (metrics.nodeHeight + metrics.gapY) + metrics.nodeHeight + metrics.padBottom,
+    width: (horizontal ? levelEnd : siblingEnd) + metrics.padRight,
+    height: (horizontal ? siblingEnd : levelEnd) + metrics.padBottom,
     visibleCount: nodes.length,
     maxDepth,
     currentNode,
@@ -323,4 +341,43 @@ export function computeFitZoom(
     (canvasHeight - 16) / treeHeight,
   );
   return clampTreeZoom(raw, minZoom, maxZoom);
+}
+
+/**
+ * Zoom used when the tree opens or changes direction. Top-to-bottom fits both
+ * axes. Left-to-right fits the levels only and lets siblings scroll like a
+ * list, so a parent with many children does not shrink the text.
+ */
+export function computeOpeningZoom(
+  direction: IssueTreeDirection,
+  canvasWidth: number,
+  canvasHeight: number,
+  treeWidth: number,
+  treeHeight: number,
+): number {
+  if (direction === "horizontal") {
+    if (canvasWidth <= 0 || treeWidth <= 0) return 1;
+    return clampTreeZoom((canvasWidth - 16) / treeWidth, HORIZONTAL_FIT_MIN_ZOOM, 1);
+  }
+  return computeFitZoom(
+    canvasWidth,
+    canvasHeight,
+    treeWidth,
+    treeHeight,
+    INITIAL_FIT_MIN_ZOOM,
+    1,
+  );
+}
+
+/**
+ * The node a view should center on: the current issue, or its closest visible
+ * ancestor when a collapsed branch hides it.
+ */
+export function findTreeFocusNode(layout: IssueTreeLayoutResult): LayoutTreeNode | null {
+  if (layout.currentNode) return layout.currentNode;
+  let closest: LayoutTreeNode | null = null;
+  for (const node of layout.nodes) {
+    if (node.model.onCurrentPath && (!closest || node.depth > closest.depth)) closest = node;
+  }
+  return closest;
 }
