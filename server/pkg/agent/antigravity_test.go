@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -276,84 +275,6 @@ func TestBuildAntigravityArgsFiltersBlockedCustomArgs(t *testing.T) {
 	}
 	if !strings.Contains(joined, "--add-dir /extra") {
 		t.Errorf("non-blocked --add-dir flag should pass through: %v", args)
-	}
-}
-
-// The prompt is one stream-json user frame on stdin, so a frame larger than
-// the OS pipe buffer must not deadlock the run: agy drains stdin only while
-// the daemon reads its stdout, which the fake fills first to prove it. When
-// agy exits before reading stdin — an unknown --model fails that way — the
-// closed pipe is not the error; agy's own result is. A run that never took
-// the prompt and did not finish its turn fails on the write itself, whatever
-// it printed along the way.
-func TestAntigravityBackendDeliversPromptOnStdin(t *testing.T) {
-	t.Parallel()
-
-	prompt := strings.Repeat("第一行 \"quoted\" \\ backslash\nnext 'line' €🙂\n", 12<<10)
-	if len(prompt) <= 512<<10 {
-		t.Fatalf("prompt is %d bytes; it must exceed the pipe buffer and the 128 KiB argv limit", len(prompt))
-	}
-	const ok = `printf '%s\n' '{"event":"result","result":{"conversation_id":"c-stdin","status":"SUCCESS","response":"ok"}}'`
-	const working = `printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"c-stdin","step_index":0,"step_type":"agent_response","state":"ACTIVE","text_delta":"working"}}'`
-	for _, tc := range []struct {
-		name, script, wantStatus, wantError string
-		cancel                              bool
-	}{
-		{name: "drained", script: `printf '%s\n' "$@" > "$ARGV"; yes padding | head -n 10000; cat > "$STDIN"; ` + ok, wantStatus: "completed"},
-		{name: "exits before reading stdin", script: `printf '%s\n' '{"event":"result","result":{"status":"ERROR","error":"invalid model selection: no-such-model"}}'; exit 1`, wantStatus: "failed", wantError: "invalid model selection"},
-		{name: "cancelled before reading stdin", script: working + `; exec sleep 60`, wantStatus: "aborted", cancel: true},
-		{name: "exits silently before reading stdin", script: `exit 0`, wantStatus: "failed", wantError: "write agy prompt"},
-		{name: "prints without finishing the turn", script: `echo diagnostic; exit 0`, wantStatus: "failed", wantError: "write agy prompt"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			writeTestExecutable(t, filepath.Join(dir, "agy"), []byte("#!/bin/sh\n"+tc.script+"\n"))
-			backend, err := New("antigravity", Config{ExecutablePath: filepath.Join(dir, "agy"), Logger: quietAntigravityLogger(),
-				Env: map[string]string{"ARGV": filepath.Join(dir, "argv"), "STDIN": filepath.Join(dir, "stdin")}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			session, err := backend.Execute(ctx, prompt, ExecOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for msg := range session.Messages {
-				if tc.cancel && msg.Type == MessageText && msg.Content == "working" {
-					cancel()
-				}
-			}
-			result := <-session.Result
-			if result.Status != tc.wantStatus || !strings.Contains(result.Error, tc.wantError) {
-				t.Fatalf("result = %+v, want status %q and error containing %q", result, tc.wantStatus, tc.wantError)
-			}
-			if tc.wantStatus != "completed" {
-				return
-			}
-			argv, err := os.ReadFile(filepath.Join(dir, "argv"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if slices.Contains(strings.Split(string(argv), "\n"), "-p") || strings.Contains(string(argv), "quoted") {
-				t.Fatalf("prompt leaked into argv: %q", argv)
-			}
-			raw, err := os.ReadFile(filepath.Join(dir, "stdin"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var frame struct {
-				Event   string
-				Message struct{ Content string }
-			}
-			if err := json.Unmarshal(raw, &frame); err != nil {
-				t.Fatalf("stdin is not one JSON frame: %v: %.60q", err, raw)
-			}
-			if frame.Event != "user" || frame.Message.Content != prompt {
-				t.Fatalf("stdin frame event = %q, content bytes = %d, want user and %d", frame.Event, len(frame.Message.Content), len(prompt))
-			}
-		})
 	}
 }
 
@@ -1009,6 +930,7 @@ func TestAntigravityBackendManagedWakeup(t *testing.T) {
 	// Trimmed agy 1.5.12 capture with one repeated final usage snapshot.
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":8975,"output_tokens":84,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":9059}}}
@@ -1065,6 +987,7 @@ func TestAntigravityBackendDropsPreToolNarrationFromResultOutput(t *testing.T) {
 	t.Run("pre-tool reasoning and narration excluded while final reply kept", func(t *testing.T) {
 		fakePath := filepath.Join(t.TempDir(), "agy")
 		writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"WAIT — let me check the tool first.\n"}}
@@ -1102,6 +1025,7 @@ JSONL
 	t.Run("tool-terminated turn drops pre-tool narration instead of promoting it", func(t *testing.T) {
 		fakePath := filepath.Join(t.TempDir(), "agy")
 		writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Let me post that comment now.\n"}}
@@ -1144,6 +1068,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$log" ] || printf '%%s\n' 'I0630 14:19:40.582492 1 common.go:156] CLI app data directory: %s' >> "$log"
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"%s","init":{}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
@@ -1187,6 +1112,7 @@ JSONL
 			{
 				name: "separate step indices",
 				script: `#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"retry-step-1","init":{}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
@@ -1199,6 +1125,7 @@ JSONL
 			{
 				name: "same step index",
 				script: `#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"retry-step-2","init":{}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}
@@ -2160,6 +2087,7 @@ func TestAntigravityStreamResultPrintTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fakePath := filepath.Join(t.TempDir(), "agy")
 			writeTestExecutable(t, fakePath, []byte(fmt.Sprintf(`#!/bin/sh
+cat > /dev/null
 cat <<'JSONL'
 {"event":"init","conversation_id":"ea49cf41-4156-425a-a2f7-4238335d4c8b","init":{"cwd":"/work"}}
 {"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}

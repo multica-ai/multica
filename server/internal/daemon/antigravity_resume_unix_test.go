@@ -111,9 +111,10 @@ func TestRunTaskAntigravityMcpDirIsPerConversation(t *testing.T) {
 	fakeBin := filepath.Join(dir, "agy")
 	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
 case " $* " in
-  *" -p "*) ;;
+  *" --input-format "*) ;;
   *) exit 0 ;;
 esac
+cat > /dev/null
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--add-dir" ]; then last="$arg"; fi

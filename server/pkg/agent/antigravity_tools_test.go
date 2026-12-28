@@ -288,6 +288,7 @@ func TestAntigravitySubagentToolLifecycle(t *testing.T) {
 	t.Parallel()
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat > /dev/null
 cat <<'EOF'
 {"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent"}}
