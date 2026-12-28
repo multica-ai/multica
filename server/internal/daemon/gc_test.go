@@ -2364,7 +2364,14 @@ func TestPruneWorktreePreemptionCleansGitArtifactsBeforeTaskStarts(t *testing.T)
 	binDir := t.TempDir()
 	fakeGit := filepath.Join(binDir, "git")
 	script := `#!/bin/sh
-if [ "$3" = "gc" ]; then
+is_gc=0
+for arg in "$@"; do
+  if [ "$arg" = "gc" ]; then
+    is_gc=1
+    break
+  fi
+done
+if [ "$is_gc" = "1" ]; then
   : > "$2/refs/remotes/origin/main.lock"
   : > "$2/objects/pack/tmp_pack_new"
   trap 'exit 143' TERM INT
@@ -2417,6 +2424,253 @@ exec "$MULTICA_TEST_REAL_GIT" "$@"
 	}
 	if err := cache.Fetch(barePath); err != nil {
 		t.Fatalf("fetch did not recover after preempted maintenance cleanup: %v", err)
+	}
+}
+
+func TestPruneWorktree_PartialCloneWithLocalCommitCompletesWithoutTempPackLeak(t *testing.T) {
+	t.Parallel()
+
+	// Build a filterable source repository with two commits so older blobs
+	// remain unfetched on the promisor remote after a linked checkout.
+	srcDir := t.TempDir()
+	runGitForGC(t, srcDir, "init", "-b", "main")
+	runGitForGC(t, srcDir, "config", "uploadpack.allowFilter", "true")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "b.txt"), []byte("initial\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt", "b.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "initial")
+	if err := os.WriteFile(filepath.Join(srcDir, "a.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, srcDir, "add", "a.txt")
+	runGitForGC(t, srcDir, "-c", "commit.gpgsign=false", "commit", "-m", "update a")
+
+	slashSrc := filepath.ToSlash(srcDir)
+	if !strings.HasPrefix(slashSrc, "/") {
+		slashSrc = "/" + slashSrc
+	}
+	remoteURL := "file://" + slashSrc
+
+	// Seed a bare --filter=blob:none cache directly without repack.writeBitmaps
+	// in its config, matching pre-existing partial-clone caches already on disk.
+	barePath := filepath.Join(t.TempDir(), "partial-cache.git")
+	runGitForGC(t, "", "clone", "--bare", "--filter=blob:none", remoteURL, barePath)
+	runGitForGC(t, barePath, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	runGitForGC(t, barePath, "fetch", "--prune", "origin")
+
+	// Create a linked worktree and write a local commit so the bare cache holds
+	// non-promisor objects whose parent lives in the promisor pack. Then remove
+	// the worktree so the repo is idle while keeping the local branch reachable.
+	wtPath := filepath.Join(t.TempDir(), "wt")
+	runGitForGC(t, barePath, "worktree", "add", "-b", "local-work", wtPath, "refs/remotes/origin/main")
+	if err := os.WriteFile(filepath.Join(wtPath, "local.txt"), []byte("local change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, wtPath, "add", "local.txt")
+	runGitForGC(t, wtPath, "-c", "commit.gpgsign=false", "commit", "-m", "local commit")
+	runGitForGC(t, barePath, "worktree", "remove", wtPath)
+
+	// Create a stale agent branch so pruneWorktree deletes it and runs heavy GC.
+	runGitForGC(t, barePath, "branch", "agent/stale/87654321", "refs/remotes/origin/main")
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	d.pruneWorktree(barePath)
+
+	if gitRefExists(t, barePath, "refs/heads/agent/stale/87654321") {
+		t.Fatal("expected stale agent branch to be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); !os.IsNotExist(err) {
+		t.Fatalf("expected heavy maintenance on partial clone bare cache to complete and clear marker, stat err = %v", err)
+	}
+
+	packDir := filepath.Join(barePath, "objects", "pack")
+	entries, err := os.ReadDir(packDir)
+	if err != nil {
+		t.Fatalf("read pack dir: %v", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".tmp-") || strings.HasPrefix(name, "tmp_") {
+			t.Errorf("temporary pack artifact leaked in %s: %s", packDir, name)
+		}
+	}
+
+	countOut := runGitForGC(t, barePath, "count-objects", "-v")
+	if !strings.Contains(countOut, "garbage: 0") {
+		t.Fatalf("expected zero garbage objects after partial-clone maintenance, got:\n%s", countOut)
+	}
+	if !gitRefExists(t, barePath, "refs/heads/local-work") {
+		t.Fatal("expected non-agent local branch to be preserved")
+	}
+}
+
+func TestCleanupNewRepoMaintenanceArtifacts_CleansRepackTempFilesAndPreservesPacks(t *testing.T) {
+	t.Parallel()
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	barePath := t.TempDir()
+	packDir := filepath.Join(barePath, "objects", "pack")
+	midxDir := filepath.Join(packDir, "multi-pack-index.d")
+	if err := os.MkdirAll(midxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	preexisting := []string{
+		filepath.Join(packDir, ".tmp-100-pack-preexisting.pack"),
+		filepath.Join(packDir, "tmp_pack_preexisting"),
+		filepath.Join(packDir, "tmp_idx_preexisting"),
+		filepath.Join(packDir, "pack-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pack"),
+		filepath.Join(packDir, "pack-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.idx"),
+	}
+	for _, path := range preexisting {
+		if err := os.WriteFile(path, []byte("preexisting"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshotRepoMaintenanceArtifacts(barePath)
+
+	// Simulate temp files Git repack / pack-objects / multi-pack-index leave
+	// behind, including read-only (0444) pack/idx/rev artifacts.
+	newTempArtifacts := []string{
+		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pack"),
+		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.idx"),
+		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.rev"),
+		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bitmap"),
+		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.mtimes"),
+		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.promisor"),
+		filepath.Join(packDir, "tmp_pack_abc123"),
+		filepath.Join(packDir, "tmp_idx_abc123"),
+		filepath.Join(packDir, "tmp_rev_abc123"),
+		filepath.Join(packDir, "tmp_bitmap_abc123"),
+		filepath.Join(packDir, "tmp_mtimes_abc123"),
+		filepath.Join(packDir, "tmp_midx_abc123"),
+		filepath.Join(midxDir, "tmp_midx_inc123"),
+	}
+	for _, path := range newTempArtifacts {
+		if err := os.WriteFile(path, []byte("temp"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Finalized packs created during maintenance must never be removed.
+	newFinalizedPacks := []string{
+		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.pack"),
+		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.idx"),
+		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.rev"),
+		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.promisor"),
+		filepath.Join(packDir, "multi-pack-index"),
+		filepath.Join(midxDir, "multi-pack-index-chain"),
+	}
+	for _, path := range newFinalizedPacks {
+		if err := os.WriteFile(path, []byte("finalized"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d.cleanupNewRepoMaintenanceArtifacts(barePath, before)
+
+	for _, path := range newTempArtifacts {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("new temp artifact %s survived cleanup, stat err = %v", filepath.Base(path), err)
+		}
+	}
+	for _, path := range append(preexisting, newFinalizedPacks...) {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("protected file %s was removed: %v", filepath.Base(path), err)
+		}
+	}
+}
+
+func TestPruneWorktree_NonTimeoutFailureCleansNewRepackTempArtifacts(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skipf("requires a POSIX shell: %v", err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skipf("git not found: %v", err)
+	}
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	sourceRepo := createGCGitRepo(t)
+	cache := repocache.New(filepath.Join(d.cfg.WorkspacesRoot, ".repos"), slog.Default())
+	if err := cache.Sync("ws1", []repocache.RepoInfo{{URL: sourceRepo}}); err != nil {
+		t.Fatalf("cache sync failed: %v", err)
+	}
+	d.repoCache = cache
+	barePath := cache.Lookup("ws1", sourceRepo)
+	runGitForGC(t, barePath, "branch", "agent/stale/87654321", "HEAD")
+
+	packDir := filepath.Join(barePath, "objects", "pack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	preexistingTmp := filepath.Join(packDir, ".tmp-1-pack-existing.pack")
+	preexistingPack := filepath.Join(packDir, "pack-existing.pack")
+	for _, p := range []string{preexistingTmp, preexistingPack} {
+		if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	binDir := t.TempDir()
+	fakeGit := filepath.Join(binDir, "git")
+	script := `#!/bin/sh
+is_gc=0
+for arg in "$@"; do
+  if [ "$arg" = "gc" ]; then
+    is_gc=1
+    break
+  fi
+done
+if [ "$is_gc" = "1" ]; then
+  : > "$2/objects/pack/.tmp-4242-pack-deadbeef.pack"
+  : > "$2/objects/pack/.tmp-4242-pack-deadbeef.rev"
+  : > "$2/objects/pack/tmp_pack_leaked"
+  : > "$2/objects/pack/tmp_idx_leaked"
+  : > "$2/objects/pack/pack-finalized.pack"
+  : > "$2/gc.pid"
+  chmod 0444 "$2/objects/pack/.tmp-4242-pack-deadbeef.pack" "$2/objects/pack/tmp_idx_leaked"
+  echo "fatal: simulated gc failure" >&2
+  exit 128
+fi
+exec "$MULTICA_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MULTICA_TEST_REAL_GIT", realGit)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	d.pruneWorktree(barePath)
+
+	// Failed maintenance keeps the marker for retry, but cleans up every new
+	// temporary artifact so retries do not leak disk space.
+	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
+		t.Fatalf("expected pending marker to remain after failed maintenance: %v", err)
+	}
+	for _, leaked := range []string{
+		filepath.Join(packDir, ".tmp-4242-pack-deadbeef.pack"),
+		filepath.Join(packDir, ".tmp-4242-pack-deadbeef.rev"),
+		filepath.Join(packDir, "tmp_pack_leaked"),
+		filepath.Join(packDir, "tmp_idx_leaked"),
+		filepath.Join(barePath, "gc.pid"),
+	} {
+		if _, err := os.Stat(leaked); !os.IsNotExist(err) {
+			t.Errorf("artifact %s leaked after non-timeout git gc failure, stat err = %v", filepath.Base(leaked), err)
+		}
+	}
+	for _, keep := range []string{
+		preexistingTmp,
+		preexistingPack,
+		filepath.Join(packDir, "pack-finalized.pack"),
+	} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("protected file %s was removed: %v", filepath.Base(keep), err)
+		}
 	}
 }
 
