@@ -20,7 +20,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/multica-ai/multica/server/pkg/agent"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
@@ -408,7 +411,7 @@ func TestGHSyncPRHandler_EnforcesPersonalLocalAndNonBotAuth(t *testing.T) {
 	}
 	// ws-1 starts out backing off with no local PRs; only an accepted shim
 	// sync may reset it.
-	d.recordLocalPRPoll("ws-1", true)
+	d.backOffLocalPRPoll("ws-1", localGHPRIdleMaxTicks)
 	backingOff := func() bool {
 		d.localPRPollMu.Lock()
 		defer d.localPRPollMu.Unlock()
@@ -564,7 +567,31 @@ printf '{"number":2,"title":"MUL-2 ok","state":"OPEN","isDraft":false,"url":"htt
 	}
 }
 
-func TestPollLocalGitHubPRsOnce_BacksOffWhileIdle(t *testing.T) {
+// localPRPollHarness runs poll ticks against a fake server and records the
+// ticks that called local-prs. The mode passed to run picks the server's
+// answer: "empty" lists nothing, "pr" lists one PR, "error" fails.
+type localPRPollHarness struct {
+	d      *Daemon
+	mode   atomic.Value
+	calls  atomic.Int32
+	tick   int
+	polled []int
+}
+
+func (h *localPRPollHarness) run(ticks int, mode string) {
+	h.mode.Store(mode)
+	for range ticks {
+		h.tick++
+		before := h.calls.Load()
+		h.d.pollLocalGitHubPRsOnce(context.Background())
+		if h.calls.Load() > before {
+			h.polled = append(h.polled, h.tick)
+		}
+	}
+}
+
+func newLocalPRPollHarness(t *testing.T) *localPRPollHarness {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("unix fake gh script")
 	}
@@ -581,18 +608,12 @@ printf '{"number":7,"title":"MUL-7","state":"OPEN","isDraft":false,"url":"https:
 	}
 	t.Setenv("PATH", fakeBin)
 
-	// mode: "empty" lists nothing, "pr" lists one PR, "error" fails.
-	var mu sync.Mutex
-	mode := "empty"
-	listCalls := 0
+	h := &localPRPollHarness{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/daemon/workspaces/ws-1/github/local-prs":
-			mu.Lock()
-			listCalls++
-			m := mode
-			mu.Unlock()
-			switch m {
+			h.calls.Add(1)
+			switch h.mode.Load() {
 			case "error":
 				http.Error(w, "boom", http.StatusInternalServerError)
 			case "pr":
@@ -613,41 +634,108 @@ printf '{"number":7,"title":"MUL-7","state":"OPEN","isDraft":false,"url":"https:
 	}))
 	t.Cleanup(srv.Close)
 
-	d := New(Config{ServerBaseURL: srv.URL, WorkspacesRoot: filepath.Join(tmp, "ws")}, discardLogger())
-	d.client = NewClient(srv.URL)
-	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", nil, nil)
+	h.d = New(Config{ServerBaseURL: srv.URL, WorkspacesRoot: filepath.Join(tmp, "ws")}, discardLogger())
+	h.d.client = NewClient(srv.URL)
+	h.d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", nil, nil)
+	return h
+}
 
-	var polled []int
-	tick := 0
-	runTicks := func(n int, setMode string) {
-		mu.Lock()
-		mode = setMode
-		mu.Unlock()
-		for i := 0; i < n; i++ {
-			tick++
-			mu.Lock()
-			before := listCalls
-			mu.Unlock()
-			d.pollLocalGitHubPRsOnce(context.Background())
-			mu.Lock()
-			if listCalls > before {
-				polled = append(polled, tick)
-			}
-			mu.Unlock()
+func TestPollLocalGitHubPRsOnce_BacksOffWhileIdle(t *testing.T) {
+	h := newLocalPRPollHarness(t)
+	// Connected to a server that does not push local PR hints.
+	attachHintedWS(h.d, protocol.DaemonCapabilityRPCV1)
+
+	// Empty list: intervals double 1 → 2 → 4 → 8 ticks, then cap at 10 ticks (15m).
+	h.run(35, "empty")
+	// A PR shows up: picked up on the next due tick (45), then polled every tick.
+	h.run(12, "pr")
+	// Errors back off like an empty list.
+	h.run(3, "error")
+
+	want := []int{1, 3, 7, 15, 25, 35, 45, 46, 47, 48, 50}
+	if fmt.Sprint(h.polled) != fmt.Sprint(want) {
+		t.Fatalf("local-prs polled on ticks %v, want %v", h.polled, want)
+	}
+}
+
+func TestPollLocalGitHubPRsOnce_HintedServer(t *testing.T) {
+	expect := func(t *testing.T, h *localPRPollHarness, want ...int) {
+		t.Helper()
+		if fmt.Sprint(h.polled) != fmt.Sprint(want) {
+			t.Fatalf("local-prs polled on ticks %v, want %v", h.polled, want)
 		}
 	}
 
-	// Empty list: intervals double 1 → 2 → 4 → 8 ticks, then cap at 10 ticks (15m).
-	runTicks(35, "empty")
-	// A PR shows up: picked up on the next due tick (45), then polled every tick.
-	runTicks(12, "pr")
-	// Errors back off like an empty list.
-	runTicks(3, "error")
+	t.Run("empty list backs off to 80 ticks (2h)", func(t *testing.T) {
+		h := newLocalPRPollHarness(t)
+		attachHintedWS(h.d, protocol.DaemonCapabilityLocalPRHintV1)
+		h.run(287, "empty")
+		expect(t, h, 1, 3, 7, 15, 31, 63, 127, 207, 287)
+	})
 
-	want := []int{1, 3, 7, 15, 25, 35, 45, 46, 47, 48, 50}
-	if fmt.Sprint(polled) != fmt.Sprint(want) {
-		t.Fatalf("local-prs polled on ticks %v, want %v", polled, want)
+	t.Run("dropped connection returns to 10 ticks (15m)", func(t *testing.T) {
+		h := newLocalPRPollHarness(t)
+		attachHintedWS(h.d, protocol.DaemonCapabilityLocalPRHintV1)
+		h.run(130, "empty") // next poll was due on tick 207
+		h.d.wsRPC.attach(nil)
+		h.run(20, "empty")
+		expect(t, h, 1, 3, 7, 15, 31, 63, 127, 140, 150)
+	})
+
+	t.Run("failing list keeps the 10 tick (15m) cap", func(t *testing.T) {
+		h := newLocalPRPollHarness(t)
+		attachHintedWS(h.d, protocol.DaemonCapabilityLocalPRHintV1)
+		h.run(35, "error")
+		expect(t, h, 1, 3, 7, 15, 25, 35)
+	})
+}
+
+// A hint received over the real connection makes the next tick poll the
+// workspace it names, and only that one.
+func TestRunTaskWakeupConnectionLocalPRHintResetsBackoff(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		payload, _ := json.Marshal(protocol.LocalPRsChangedPayload{WorkspaceID: "ws-1"})
+		_ = conn.WriteJSON(protocol.Message{Type: protocol.EventDaemonLocalPRsChanged, Payload: payload})
+		_, _, _ = conn.ReadMessage() // the first heartbeat
+		_, _, _ = conn.ReadMessage() // blocks until the daemon disconnects
+	}))
+	defer srv.Close()
+
+	d := New(Config{ServerBaseURL: srv.URL, HeartbeatInterval: time.Hour}, discardLogger())
+	for range 3 {
+		d.backOffLocalPRPoll("ws-1", localGHPRHintedIdleMaxTicks)
+		d.backOffLocalPRPoll("ws-2", localGHPRHintedIdleMaxTicks)
 	}
+	backingOff := func(wsID string) bool {
+		d.localPRPollMu.Lock()
+		defer d.localPRPollMu.Unlock()
+		_, ok := d.localPRPollIdle[wsID]
+		return ok
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = d.runTaskWakeupConnection(ctx, []string{"runtime-1"}, make(chan taskWakeup, 2), make(chan struct{}))
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for backingOff("ws-1") {
+		if time.Now().After(deadline) {
+			t.Fatal("local PR hint did not reset the backoff of its workspace")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !d.localPRPollDue("ws-1") || !backingOff("ws-2") {
+		t.Fatal("the hint must make ws-1 due and leave ws-2 backing off")
+	}
+	cancel()
+	<-done
 }
 
 func TestParseGHPRViewJSON_RollupAndCheckRuns(t *testing.T) {

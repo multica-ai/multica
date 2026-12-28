@@ -451,6 +451,12 @@ ORDER BY (
 repo_owner, repo_name, pr_number
 LIMIT sqlc.arg('max_rows');
 
+-- name: ListGitHubPullRequestLinkerIDs :many
+-- Everyone whose daemons ListLocalSyncedOpenGitHubPRsForOwner lists this PR for
+-- while it is an open local PR.
+SELECT DISTINCT linked_by_id::uuid AS linker_id FROM issue_pull_request
+WHERE pull_request_id = $1 AND linked_by_id IS NOT NULL;
+
 -- name: WorkspaceHasLocalGitHubPRSyncSource :one
 -- Reports whether a workspace without a GitHub App or VCS integration has an
 -- observed local gh PR sync source (at least one local-synced GitHub PR row,
