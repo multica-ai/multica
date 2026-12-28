@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -41,7 +42,7 @@ func TestCreateChatSession_PublishesSessionCreated(t *testing.T) {
 		t.Fatalf("decode response: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, response.ID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, response.ID)
 	})
 
 	for {

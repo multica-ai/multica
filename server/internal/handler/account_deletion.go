@@ -19,6 +19,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/twofactor"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -766,6 +767,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		return out, err
 	}
 	if err := qtx.ResetVerificationCodeLockout(ctx, email); err != nil {
+		return out, err
+	}
+	if _, err := twofactor.Remove(ctx, qtx, userID); err != nil {
 		return out, err
 	}
 	rawReport, err := json.Marshal(report)

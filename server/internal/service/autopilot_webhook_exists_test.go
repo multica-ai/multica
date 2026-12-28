@@ -84,7 +84,7 @@ func TestWebhookRecoveryTaskExistenceReadIsBounded(t *testing.T) {
 	}
 	runnable := fx.Issue(t, "repair missing task", testutil.Cols{"status": "todo", "assignee_type": "agent", "assignee_id": agentID})
 	svc.TaskSvc = NewTaskService(q, pool, nil, events.New())
-	fx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", runnable)
+	fx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), runnable)
 	for range 2 {
 		if err := svc.ensureWebhookCreateIssueTask(ctx, db.Autopilot{}, db.AutopilotRun{IssueID: util.MustParseUUID(runnable)}); err != nil {
 			t.Fatal(err)

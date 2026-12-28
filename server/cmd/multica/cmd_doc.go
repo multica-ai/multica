@@ -154,7 +154,8 @@ var docCommentListCmd = &cobra.Command{
 	Use:   "list <doc-id>",
 	Short: "List the comment threads on a doc",
 	Long: "List the comment threads on a doc, each root comment followed by its replies. " +
-		"A root comment's QUOTE (anchor_quote in --output json) is the doc text it was left on.\n\n" +
+		"A root comment's QUOTE (anchor_quote in --output json) is the doc text it was left on, " +
+		"or empty (`-` in the table) for a document-level discussion.\n\n" +
 		"Pass --thread <comment-id> to list one discussion only. " +
 		"Resolved threads are hidden unless you pass --include-resolved or --thread. " +
 		"The table shortens long comments; --output json has the full text.\n\n" +
@@ -750,10 +751,7 @@ func runDocHistory(cmd *cobra.Command, args []string) error {
 		if ref := strVal(v, "action_ref"); action == "restore" && ref != "" {
 			action = "restore of v" + ref
 		}
-		saved := strVal(v, "updated_at")
-		if len(saved) >= 16 {
-			saved = strings.Replace(saved[:16], "T", " ", 1)
-		}
+		saved := tableTime(strVal(v, "updated_at"))
 		rows = append(rows, []string{
 			strVal(v, "number"), saved, docActor(v, "author_type", "author_id"),
 			action, oneLine(strVal(v, "message"), 60),
@@ -850,7 +848,11 @@ func runDocCommentList(cmd *cobra.Command, args []string) error {
 	for _, c := range threads {
 		replyTo, status, quote := strVal(c, "parent_id"), "", ""
 		if replyTo == "" {
-			replyTo, status, quote = "-", "open", oneLine(strVal(c, "anchor_quote"), 40)
+			replyTo, status = "-", "open"
+			quote = oneLine(strVal(c, "anchor_quote"), 40)
+			if quote == "" {
+				quote = "-"
+			}
 			if strVal(c, "resolved_at") != "" {
 				status = "resolved"
 			}

@@ -8,7 +8,9 @@ import { ChannelChatDemo } from "@/components/demos/channel-chat-demo";
 
 Les intégrations de messagerie permettent à l'équipe de poser des questions à un agent en message direct, de le @mentionner dans une conversation de groupe ou de créer des tâches depuis la fenêtre de conversation, sans ouvrir Multica.
 
-Feishu/Lark, Slack, DingTalk, WeCom, Telegram et WeChat sont pris en charge. WeChat accepte uniquement les messages privés du compte qui a scanné le QR code de connexion. Ils partagent les mêmes mécanismes de session, d'identité et d'exécution, mais s'installent différemment.
+Feishu/Lark, Slack, DingTalk, Telegram et WeChat sont pris en charge. WeChat accepte uniquement les messages privés du compte qui a scanné le QR code de connexion. Ils partagent les mêmes mécanismes de session, d'identité et d'exécution, mais s'installent différemment.
+
+WeCom est actuellement indisponible sur Multica Cloud. En auto-hébergement, WeCom apparaît une fois que l’administrateur l’a activé.
 
 ## Choisir une plateforme
 
@@ -107,7 +109,7 @@ MULTICA_TELEGRAM_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler. Multica Cloud est déjà configuré.
+Ces clés chiffrent les identifiants de bot stockés. Consultez [Variables d'environnement](/environment-variables) pour savoir comment les générer, les stocker et les renouveler.
 
 WeCom ne peut envoyer ses réponses que par le WebSocket détenu par un processus. Ce qu'il advient d'une réponse produite sur une autre réplique dépend du mode du relais temps réel :
 

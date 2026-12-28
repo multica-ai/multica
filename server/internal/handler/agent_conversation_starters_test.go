@@ -59,7 +59,7 @@ func TestAgentConversationStartersRoundTrip(t *testing.T) {
 			"prompt": "  Review the most relevant open pull request.  ",
 		}},
 	})).Want(http.StatusCreated).JSON(&created)
-	dbfx.Cleanup(t, `DELETE FROM agent WHERE id = $1`, created.ID)
+	dbfx.Cleanup(t, testutil.DeleteAgentByID, created.ID)
 	if len(created.ConversationStarters) != 1 ||
 		created.ConversationStarters[0].Label != "Review a PR" ||
 		created.ConversationStarters[0].Prompt != "Review the most relevant open pull request." {

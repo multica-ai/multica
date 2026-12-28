@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -148,8 +149,10 @@ const (
 // createUnmeteredAutopilotRun inserts a run that never counts toward the quota,
 // whatever the policy, and never writes the quota tables. Request dedupe stays:
 // the idempotency key is stored on the run, so a retried request reuses its run
-// instead of executing twice. A key the metered path already admitted, such as
-// one a server from before unmetered runs reserved, lives only on its quota
+// instead of executing twice. A run that dispatch ended before it created
+// anything has given its key up (UpdateAutopilotRunTerminalWithQuota), so that
+// request is tried again. A key the metered path already admitted, such as one
+// a server from before unmetered runs reserved, lives only on its quota
 // reservation, so that is checked too. It shares createAutopilotRunWithQuota's
 // signature so dispatch can pick either one.
 func (s *AutopilotService) createUnmeteredAutopilotRun(
@@ -462,6 +465,9 @@ type autopilotRunFailure struct {
 	ID            pgtype.UUID
 	FailureReason pgtype.Text
 	ReasonCode    pgtype.Text
+	// FreeRequestKey lets the same request be tried again if the run created
+	// nothing. Only the dispatch ending its own run may set it.
+	FreeRequestKey bool
 }
 
 func (s *AutopilotService) completeAutopilotRun(ctx context.Context, params autopilotRunCompletion) (db.AutopilotRun, error) {
@@ -480,21 +486,38 @@ func (s *AutopilotService) failAutopilotRun(ctx context.Context, params autopilo
 		FailureReason:  params.FailureReason,
 		ReasonCode:     params.ReasonCode,
 		RunID:          params.ID,
+		FreeRequestKey: params.FreeRequestKey,
 	})
 	return autopilotRunFromTerminalRow(row), err
 }
 
+// skipAutopilotRun records that dispatch refused its run, which it only does
+// before creating anything, so the same request may be tried again.
 func (s *AutopilotService) skipAutopilotRun(ctx context.Context, params db.UpdateAutopilotRunSkippedParams) (db.AutopilotRun, error) {
 	row, err := s.Queries.UpdateAutopilotRunTerminalWithQuota(ctx, db.UpdateAutopilotRunTerminalWithQuotaParams{
 		TerminalStatus: "skipped",
 		FailureReason:  params.FailureReason,
 		ReasonCode:     params.ReasonCode,
 		RunID:          params.ID,
+		FreeRequestKey: true,
 	})
 	return autopilotRunFromTerminalRow(row), err
 }
 
 func autopilotRunFromTerminalRow(row db.UpdateAutopilotRunTerminalWithQuotaRow) db.AutopilotRun {
+	return db.AutopilotRun{
+		ID: row.ID, AutopilotID: row.AutopilotID, TriggerID: row.TriggerID,
+		Source: row.Source, Status: row.Status, IssueID: row.IssueID, TaskID: row.TaskID,
+		TriggeredAt: row.TriggeredAt, CompletedAt: row.CompletedAt,
+		FailureReason: row.FailureReason, TriggerPayload: row.TriggerPayload,
+		Result: row.Result, CreatedAt: row.CreatedAt, SquadID: row.SquadID,
+		PlannedAt: row.PlannedAt, WebhookDeliveryID: row.WebhookDeliveryID,
+		QuotaReservationID: row.QuotaReservationID, ReasonCode: row.ReasonCode,
+		IdempotencyKey: row.IdempotencyKey,
+	}
+}
+
+func autopilotRunFromSettleRow(row db.SettleAutopilotRunFromTaskRow) db.AutopilotRun {
 	return db.AutopilotRun{
 		ID: row.ID, AutopilotID: row.AutopilotID, TriggerID: row.TriggerID,
 		Source: row.Source, Status: row.Status, IssueID: row.IssueID, TaskID: row.TaskID,
@@ -612,22 +635,98 @@ func (s *AutopilotService) ReconcileAutopilotQuotaReservations(
 			if !changed {
 				continue
 			}
-		case (run.Source == "manual" || run.Source == "api") &&
-			!run.IssueID.Valid && !run.TaskID.Valid &&
-			(run.Status == "pending" || run.Status == "issue_created" || run.Status == "running"):
-			changed, err := s.recoverPartialAutopilotRun(ctx, run)
+		case !run.IssueID.Valid && run.Status != "completed" && run.Status != "failed" && run.Status != "skipped":
+			changed, hasTask, err := s.reconcileRunFromTerminalTask(ctx, run, reservation, terminalCreatedBefore)
 			if err != nil {
-				return settled, fmt.Errorf("recover abandoned quota run: %w", err)
+				return settled, fmt.Errorf("reconcile run from terminal task: %w", err)
 			}
-			if !changed {
-				continue
+			if hasTask {
+				if !changed {
+					continue
+				}
+				break
 			}
-		default:
+			if (run.Source == "manual" || run.Source == "api") &&
+				!run.TaskID.Valid &&
+				(run.Status == "pending" || run.Status == "issue_created" || run.Status == "running") &&
+				reservation.CreatedAt.Valid && reservation.CreatedAt.Time.Before(partialCreatedBefore) {
+				changed, err := s.recoverPartialAutopilotRun(ctx, run)
+				if err != nil {
+					return settled, fmt.Errorf("recover abandoned quota run: %w", err)
+				}
+				if !changed {
+					continue
+				}
+				break
+			}
 			// Schedule and webhook retries own their partial-state recovery. The
 			// query excludes them so this branch is only a defensive guard.
+			continue
+		default:
+			// create_issue runs with an active issue or other states outside
+			// recovery scope.
 			continue
 		}
 		settled++
 	}
 	return settled, nil
+}
+
+// reconcileRunFromTerminalTask settles a non-terminal task-backed run
+// (run_only / chat_turn) whose linked task already reached a terminal state
+// past terminalCreatedBefore. Returns (settled, hasTask, err): hasTask=true
+// tells the caller not to fall through to partial-dispatch recovery even when
+// the task is still active or within the grace window.
+func (s *AutopilotService) reconcileRunFromTerminalTask(
+	ctx context.Context,
+	run db.AutopilotRun,
+	reservation db.AutopilotQuotaReservation,
+	terminalCreatedBefore time.Time,
+) (bool, bool, error) {
+	task, err := s.Queries.GetLatestAutopilotTaskByRun(ctx, run.ID)
+	if errors.Is(err, pgx.ErrNoRows) && run.TaskID.Valid {
+		task, err = s.Queries.GetAgentTask(ctx, run.TaskID)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("load linked task for run: %w", err)
+	}
+	if task.Status != "completed" && task.Status != "failed" && task.Status != "cancelled" {
+		return false, true, nil
+	}
+	completedAt := reservation.CreatedAt.Time
+	if task.CompletedAt.Valid {
+		completedAt = task.CompletedAt.Time
+	}
+	if !completedAt.Before(terminalCreatedBefore) {
+		return false, true, nil
+	}
+
+	row, err := s.Queries.SettleAutopilotRunFromTask(ctx, db.SettleAutopilotRunFromTaskParams{
+		RunID:  run.ID,
+		TaskID: task.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, true, fmt.Errorf("settle run from terminal task: %w", err)
+	}
+
+	updatedRun := autopilotRunFromSettleRow(row)
+	if ap, apErr := s.Queries.GetAutopilot(ctx, updatedRun.AutopilotID); apErr == nil {
+		if updatedRun.Status == "completed" {
+			s.captureAutopilotRunCompleted(ap, updatedRun)
+		} else {
+			reason := updatedRun.FailureReason.String
+			if reason == "" {
+				reason = taskFailureReasonForAutopilotRun(task)
+			}
+			s.captureAutopilotRunFailed(ap, updatedRun, updatedRun.Source, reason)
+		}
+		s.publishRunDone(util.UUIDToString(ap.WorkspaceID), updatedRun, updatedRun.Status)
+	}
+	return true, true, nil
 }

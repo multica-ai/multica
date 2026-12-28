@@ -565,3 +565,45 @@ func TestViewDeleteSendsTheResolvedID(t *testing.T) {
 		t.Fatalf("output = %s", out)
 	}
 }
+
+func TestViewCreateListGroupingAndManualSortGuard(t *testing.T) {
+	srv := newViewWriteServer(t)
+	cmd := newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":          {"Flat list"},
+		"view-mode":     {"list"},
+		"list-grouping": {"none"},
+		"sort":          {"updated_at"},
+	})
+	if _, err := captureStdout(t, func() error { return runViewCreate(cmd, nil) }); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	body := srv.recorded(http.MethodPost)[0].body
+	wantDisplay := map[string]any{
+		"viewMode":      "list",
+		"listGrouping":  "none",
+		"sortBy":        "updated_at",
+		"sortDirection": "desc",
+	}
+	if !reflect.DeepEqual(body["display"], wantDisplay) {
+		t.Fatalf("display = %v, want %v", body["display"], wantDisplay)
+	}
+
+	err := runViewCreate(newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":          {"Invalid list grouping"},
+		"view-mode":     {"list"},
+		"list-grouping": {"assignee"},
+	}), nil)
+	if err == nil || !strings.Contains(err.Error(), "list-grouping") {
+		t.Fatalf("invalid list-grouping err = %v", err)
+	}
+
+	err = runViewCreate(newViewWriteTestCmd(t, "create", map[string][]string{
+		"name":          {"Bad manual sort"},
+		"view-mode":     {"list"},
+		"list-grouping": {"none"},
+		"sort":          {"position"},
+	}), nil)
+	if err == nil || !strings.Contains(err.Error(), "--sort position") {
+		t.Fatalf("manual sort err = %v", err)
+	}
+}

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
@@ -10,11 +11,14 @@ const { apiMock, providers, sockets } = vi.hoisted(() => ({
       token: () => Promise<string>;
       onSynced: (e: { state: boolean }) => void;
       onClose: (e: { event: { reason: string } }) => void;
+      onStatus: (e: { status: string }) => void;
+      onUnsyncedChanges: () => void;
       onAuthenticationFailed: (e: { reason: string }) => void;
     };
     destroyed: boolean;
     tokensSent: number;
     syncs: number;
+    hasUnsyncedChanges: boolean;
     awareness: { local: unknown; states: Map<number, unknown>; emit: () => void };
   }>,
   sockets: [] as Array<{ destroyed: boolean }>,
@@ -65,6 +69,7 @@ vi.mock("@hocuspocus/provider", () => {
     }
     tokensSent = 0;
     syncs = 0;
+    hasUnsyncedChanges = false;
     attach() {}
     async sendToken() {
       this.tokensSent++;
@@ -335,6 +340,48 @@ describe("doc sessions", () => {
     stop();
     awareness.emit();
     expect(moves).toHaveBeenCalledTimes(2);
+    releaseDocSession(session, { discard: true });
+  });
+
+  it("reports edits as unsent only once the connection is gone, until the server has them", () => {
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    const unsynced = (value: boolean) => {
+      provider.hasUnsyncedChanges = value;
+      provider.config.onUnsyncedChanges();
+    };
+    provider.config.onStatus({ status: "connected" });
+    unsynced(true);
+    session.ydoc.getText("t").insert(0, "typed");
+    // On its way, as every keystroke is.
+    expect(session.getState().unsent).toBe(false);
+    expect(session.hasUnsentEdits()).toBe(true);
+
+    // The network goes long before the socket notices.
+    onlineManager.setOnline(false);
+    expect(session.getState().unsent).toBe(true);
+    provider.config.onStatus({ status: "disconnected" });
+    onlineManager.setOnline(true);
+    provider.config.onStatus({ status: "connected" });
+    expect(session.getState().unsent).toBe(true);
+    unsynced(false);
+    expect(session.getState().unsent).toBe(false);
+    expect(session.hasUnsentEdits()).toBe(false);
+    releaseDocSession(session, { discard: true });
+  });
+
+  it("has nothing unsent when the connection drops while it is still joining", () => {
+    const { url, docId } = ids();
+    const session = acquireDocSession(url, docId, "u1", `doc:${docId}`);
+    const provider = providers.at(-1)!;
+    // Joining counts as an unsynced change to the provider, and the document
+    // is empty until it is done: keeping it would offer to save an empty one.
+    provider.hasUnsyncedChanges = true;
+    provider.config.onUnsyncedChanges();
+    provider.config.onStatus({ status: "disconnected" });
+    expect(session.getState().unsent).toBe(false);
+    expect(session.hasUnsentEdits()).toBe(false);
     releaseDocSession(session, { discard: true });
   });
 

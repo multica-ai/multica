@@ -11,8 +11,10 @@ RETURNING *;
 
 -- name: CustomizeSystemWakeup :one
 -- A person changed the rule on this issue; it stops following the workspace
--- default. Turning it on clears a platform pause.
-UPDATE issue_wakeup SET enabled= @enabled,instruction= @instruction,customized_at=clock_timestamp(),
+-- default. Turning it on clears a platform pause. Only a changed instruction
+-- takes a new author; turning the rule on or off keeps the last one.
+UPDATE issue_wakeup SET enabled= @enabled,instruction= @instruction,condition= @condition,customized_at=clock_timestamp(),
+ instruction_updated_by=CASE WHEN instruction IS DISTINCT FROM @instruction THEN @updated_by ELSE instruction_updated_by END,
  paused_reason=CASE WHEN @enabled::bool THEN NULL ELSE paused_reason END,
  disabled_at=CASE WHEN @enabled::bool THEN NULL ELSE disabled_at END,
  updated_at=clock_timestamp()
@@ -21,9 +23,9 @@ WHERE id= @id RETURNING *;
 -- name: ApplySystemWakeupDefault :many
 -- The workspace default changed. Rules nobody customized and the platform did
 -- not pause follow it.
-UPDATE issue_wakeup SET enabled= @enabled,updated_at=clock_timestamp()
+UPDATE issue_wakeup SET enabled= @enabled,condition= @condition,updated_at=clock_timestamp()
 WHERE workspace_id= @workspace_id AND system_rule= @system_rule AND customized_at IS NULL
- AND paused_reason IS NULL AND enabled<> @enabled::bool
+ AND paused_reason IS NULL AND (enabled<> @enabled::bool OR condition IS DISTINCT FROM @condition::jsonb)
 RETURNING *;
 
 -- name: CountCustomizedSystemWakeups :one
@@ -58,9 +60,46 @@ WHERE parent_id= @parent_id AND processed_at IS NULL
  AND (claimed_at IS NULL OR claimed_at < clock_timestamp()-interval '5 minutes')
 RETURNING *;
 
--- name: ListUnprocessedClosedChildren :many
--- Sub-issues whose closing is recorded but not processed yet.
-SELECT DISTINCT child_id FROM issue_child_event WHERE parent_id= @parent_id AND kind='closed' AND processed_at IS NULL;
+-- name: GetLastChildEvent :one
+-- The newest change of these kinds on a parent: the ones that can satisfy the
+-- rule asking.
+SELECT * FROM issue_child_event
+WHERE parent_id= @parent_id AND kind=ANY(@kinds::text[])
+ORDER BY created_at DESC,id DESC LIMIT 1;
+
+-- name: ListParentsOfChangedChildren :many
+-- Parents that have not heard yet about a change on one of these sub-issues.
+-- LATERAL with OFFSET 0 looks each id up by its index; with ANY a generic plan
+-- walks every workspace's pending changes instead.
+SELECT DISTINCT e.parent_id FROM unnest(@child_ids::uuid[]) AS ids(id)
+CROSS JOIN LATERAL (
+ SELECT parent_id FROM issue_child_event WHERE child_id=ids.id AND processed_at IS NULL OFFSET 0
+) e;
+
+-- name: ListHeldChildDoneRules :many
+-- The child_done rules of these issues that owe a wake and check again on a
+-- schedule (next_fire_at is only set then). One lookup per id, as above.
+SELECT w.* FROM unnest(@issue_ids::uuid[]) AS ids(id)
+CROSS JOIN LATERAL (
+ SELECT * FROM issue_wakeup WHERE issue_id=ids.id AND system_rule='child_done' AND enabled AND next_fire_at IS NOT NULL OFFSET 0
+) w;
+
+-- name: ListHeldParentChildDoneRules :many
+-- The same for the parent of this issue.
+SELECT w.* FROM issue i JOIN issue_wakeup w ON w.issue_id=i.parent_issue_id
+WHERE i.id= @child_id AND w.system_rule='child_done' AND w.enabled AND w.next_fire_at IS NOT NULL;
+
+-- name: ListIssuePullRequestLinkers :many
+-- Who linked a pull request to this issue, including people who have since left
+-- the workspace. by_agent marks a link recorded under an agent: its run had
+-- nobody behind it, or the link predates recording that person.
+SELECT DISTINCT l.linked_by_id::uuid AS linker_id,
+ EXISTS(SELECT 1 FROM agent a WHERE a.id=l.linked_by_id) AS by_agent
+FROM (
+ SELECT p.linked_by_id FROM issue_pull_request p WHERE p.issue_id= @issue_id
+ UNION ALL
+ SELECT v.linked_by_id FROM issue_vcs_pull_request v WHERE v.issue_id= @issue_id
+) l WHERE l.linked_by_id IS NOT NULL;
 
 -- name: FinishChildEvents :exec
 UPDATE issue_child_event SET processed_at=clock_timestamp() WHERE id=ANY(@ids::uuid[]);

@@ -23,7 +23,7 @@ func TestRuntimeProfile_MachineIsolation(t *testing.T) {
 	var profile RuntimeProfileResponse
 	testutil.Call(t, testHandler.CreateRuntimeProfile, create).Want(http.StatusCreated).JSON(&profile)
 	dbfx.Cleanup(t, `DELETE FROM runtime_profile WHERE id = $1`, profile.ID)
-	dbfx.Cleanup(t, `DELETE FROM agent_runtime WHERE profile_id = $1`, profile.ID)
+	dbfx.Cleanup(t, testutil.DeleteRuntimesWhere(`profile_id = $1`), profile.ID)
 	if profile.DaemonID == nil || *profile.DaemonID != a {
 		t.Fatalf("missing machine binding: %+v", profile)
 	}

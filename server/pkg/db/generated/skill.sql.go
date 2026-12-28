@@ -13,7 +13,9 @@ import (
 
 const addAgentSkill = `-- name: AddAgentSkill :exec
 INSERT INTO agent_skill (agent_id, skill_id)
-VALUES ($1, $2)
+SELECT $1, $2
+WHERE EXISTS (SELECT 1 FROM agent WHERE agent.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM skill WHERE skill.id = $2 FOR KEY SHARE)
 ON CONFLICT DO NOTHING
 `
 
@@ -22,6 +24,10 @@ type AddAgentSkillParams struct {
 	SkillID pgtype.UUID `json:"skill_id"`
 }
 
+// Neither agent_id nor skill_id has a foreign key to lean on (MUL-11572,
+// MUL-11575): the statement takes the FOR KEY SHARE locks on the agent and the
+// skill that the keys used to take, and adds nothing once either is gone; the
+// outcome is the one an add committed just before the delete would have had.
 func (q *Queries) AddAgentSkill(ctx context.Context, arg AddAgentSkillParams) error {
 	_, err := q.db.Exec(ctx, addAgentSkill, arg.AgentID, arg.SkillID)
 	return err
@@ -29,7 +35,8 @@ func (q *Queries) AddAgentSkill(ctx context.Context, arg AddAgentSkillParams) er
 
 const createSkill = `-- name: CreateSkill :one
 INSERT INTO skill (workspace_id, name, description, content, config, created_by, visibility, visible_to)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[])
+SELECT $1, $2, $3, $4, $5, $6, $7, $8::uuid[]
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 RETURNING id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to
 `
 
@@ -44,6 +51,7 @@ type CreateSkillParams struct {
 	VisibleTo   []pgtype.UUID `json:"visible_to"`
 }
 
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSkill(ctx context.Context, arg CreateSkillParams) (Skill, error) {
 	row := q.db.QueryRow(ctx, createSkill,
 		arg.WorkspaceID,
@@ -159,9 +167,27 @@ type DeleteSkillParams struct {
 
 // Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
 // skill_version has no FK, so the skill's history is removed in the same
-// statement.
+// statement. Run DeleteSkillDependents for the skill after this, in the same
+// transaction (MUL-11572).
 func (q *Queries) DeleteSkill(ctx context.Context, arg DeleteSkillParams) error {
 	_, err := q.db.Exec(ctx, deleteSkill, arg.ID, arg.WorkspaceID)
+	return err
+}
+
+const deleteSkillDependents = `-- name: DeleteSkillDependents :exec
+WITH deleted_files AS (
+    DELETE FROM skill_file WHERE skill_file.skill_id = ANY($1::uuid[])
+)
+DELETE FROM agent_skill WHERE agent_skill.skill_id = ANY($1::uuid[])
+`
+
+// Replaces the ON DELETE CASCADE of skill_file.skill_id and agent_skill.skill_id
+// (MUL-11572). Run it after the skills are deleted, as its own statement:
+// the delete waits for a write that locked a skill (AddAgentSkill, or the
+// skill row lock every file write takes first), and only a later statement
+// sees what that write committed.
+func (q *Queries) DeleteSkillDependents(ctx context.Context, skillIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSkillDependents, skillIds)
 	return err
 }
 
@@ -744,8 +770,8 @@ ORDER BY skill_id, path ASC
 // round trip so LoadAgentSkills doesn't issue one query per skill on the
 // task-claim hot path. Ordered by skill_id so the caller can group in a single
 // linear pass. Like ListSkillFiles it returns full file bodies — callers that
-// only need metadata must use ListSkillFileMetadata instead. Uses
-// idx_skill_file_skill.
+// only need metadata must use ListSkillFileMetadata instead. Uses the
+// skill_file (skill_id, path) unique key.
 func (q *Queries) ListSkillFilesBySkillIDs(ctx context.Context, skillIds []pgtype.UUID) ([]SkillFile, error) {
 	rows, err := q.db.Query(ctx, listSkillFilesBySkillIDs, skillIds)
 	if err != nil {
@@ -875,6 +901,54 @@ func (q *Queries) ListSkillVersions(ctx context.Context, arg ListSkillVersionsPa
 			&i.RestoredFromVersion,
 			&i.CreatedBy,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSkillsByIDs = `-- name: ListSkillsByIDs :many
+SELECT id, workspace_id, name, description, content, config, created_by, created_at, updated_at, plugin_installation_id, revision, visibility, visible_to FROM skill
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+ORDER BY name ASC
+`
+
+type ListSkillsByIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	SkillIds    []pgtype.UUID `json:"skill_ids"`
+}
+
+// Batch variant of GetSkill scoped to a workspace so squad export loads all
+// bundled skill bodies in one round trip instead of one query per skill.
+func (q *Queries) ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams) ([]Skill, error) {
+	rows, err := q.db.Query(ctx, listSkillsByIDs, arg.WorkspaceID, arg.SkillIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Skill{}
+	for rows.Next() {
+		var i Skill
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Description,
+			&i.Content,
+			&i.Config,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PluginInstallationID,
+			&i.Revision,
+			&i.Visibility,
+			&i.VisibleTo,
 		); err != nil {
 			return nil, err
 		}

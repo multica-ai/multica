@@ -633,8 +633,20 @@ func (h *Handler) CreateProjectResource(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "this resource is already attached to the project")
 			return
 		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The project was deleted after it was loaded above.
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to create project resource")
 		return
+	}
+
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after create failed", "project_id", uuidToString(project.ID), "error", err)
 	}
 
 	resp := projectResourceToResponse(resource)
@@ -844,6 +856,12 @@ func (h *Handler) UpdateProjectResource(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to update project resource")
 		return
 	}
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after update failed", "project_id", uuidToString(project.ID), "error", err)
+	}
 
 	resp := projectResourceToResponse(updated)
 	h.publish(
@@ -936,6 +954,12 @@ func (h *Handler) DeleteProjectResource(w http.ResponseWriter, r *http.Request) 
 	if err := h.Queries.DeleteProjectResource(r.Context(), resource.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project resource")
 		return
+	}
+	if err := h.Queries.TouchProjectResourcesUpdatedAt(r.Context(), db.TouchProjectResourcesUpdatedAtParams{
+		ID:          project.ID,
+		WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		slog.Warn("touch project resources_updated_at after delete failed", "project_id", uuidToString(project.ID), "error", err)
 	}
 	h.publish(
 		protocol.EventProjectResourceDeleted,

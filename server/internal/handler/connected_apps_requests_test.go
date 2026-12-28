@@ -500,7 +500,7 @@ func TestConnectedApps_PersonalConnectionImpact(t *testing.T) {
 		"owner_id": f.member, "instructions": "",
 		"custom_env": testutil.Raw("'{}'::jsonb"), "custom_args": testutil.Raw("'[]'::jsonb"),
 	})
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, privateAgent) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, privateAgent) })
 	dbfx.Exec(t, `INSERT INTO agent_app (workspace_id, agent_id, toolkit_slug, account_scope, level) VALUES ($1, $2, 'gmail', 'personal', 'write')`, testWorkspaceID, privateAgent)
 
 	var connectionID string

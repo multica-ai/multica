@@ -10,6 +10,7 @@
     "inviter_fallback": "Quelqu'un",
     "invited_admin": "{{inviter}} vous a invité en tant qu'administrateur",
     "invited_member": "{{inviter}} vous a invité en tant que membre",
+    "invited_guest": "{{inviter}} vous a invité en tant qu’invité",
     "accept": "Rejoindre",
     "joining": "Adhésion...",
     "decline": "Refuser",
@@ -23,6 +24,7 @@
     "go_to_dashboard": "Aller à l'espace de travail"
   },
   "linked": {
+    "wrong_account": "Connectez-vous avec le compte invité pour accepter cette invitation.",
     "not_found": "Cette invitation a peut-être expiré, été révoquée, ou n'appartient pas à votre compte.",
     "accepted": "Cette invitation a déjà été acceptée.",
     "declined": "Cette invitation a déjà été refusée.",
@@ -32,6 +34,7 @@
     "accept_failed": "Échec de l'acceptation de l'invitation",
     "decline_failed": "Échec du refus de l'invitation",
     "member_limit_reached": "{{workspace}} est complet. Contactez la personne qui vous a invité ; vous pourrez le rejoindre une fois son forfait mis à niveau.",
+    "guest_plan_required": "{{workspace}} doit passer au forfait Business pour ajouter des invités. Contactez la personne qui vous a invité.",
     "guest_limit_reached": "{{workspace}} a atteint sa limite d'invités. Demandez à un administrateur de retirer un invité ou de révoquer une invitation d'invité en attente."
   },
   "join": {

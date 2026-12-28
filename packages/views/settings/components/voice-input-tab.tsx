@@ -47,7 +47,6 @@ export function VoiceInputTab() {
   return (
     <SettingsTab
       title={t(($) => $.page.tabs.voice_input)}
-      description={t(($) => $.voice_input.description)}
       scope="device"
     >
       <SettingsSection>

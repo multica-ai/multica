@@ -2,8 +2,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_THEMES } from "./built-in-themes";
+import { LEGACY_BUILT_IN_THEMES } from "./legacy-built-in-themes";
 import { checkThemeFiles, checkThemePackage } from "./theme-check";
-import { basePaletteFromTokens, contrastRatio, parseColor, resolveColor } from "./theme-contrast";
+import { basePaletteFromTokens, contrastRatio, paintOver, parseColor, resolveColor } from "./theme-contrast";
 import { exportTheme, themeCopyTarget } from "./theme-export";
 
 const base = basePaletteFromTokens(readFileSync(new URL("../../ui/styles/tokens.css", import.meta.url), "utf8"));
@@ -17,7 +18,7 @@ const errors = (css: string, extra?: Record<string, unknown>) =>
     .map((issue) => issue.message);
 
 describe("theme check", () => {
-  it.each(BUILT_IN_THEMES.map((theme) => [theme.name, theme] as const))(
+  it.each([...BUILT_IN_THEMES, ...LEGACY_BUILT_IN_THEMES].map((theme) => [theme.name, theme] as const))(
     "passes %s, duplicated as a theme folder",
     (_name, theme) => {
       const report = checkThemeFiles(exportTheme(theme, themeCopyTarget(theme, [])), base);
@@ -52,13 +53,54 @@ describe("theme check", () => {
   it("reports variables that are not public, but not the theme's own or its options'", () => {
     const found = errors(
       [
-        ".theme-light { --sidebar-width: 20rem; --paper-tint: #eee; --ring: var(--paper-tint); }",
+        ".theme-light { --sidebar-width: 20rem; --paper-tint: #2563eb; --ring: var(--paper-tint); }",
         ":root { --paper-color: #fff; }",
       ].join("\n"),
       { options: [{ id: "paper-color", type: "color", label: "Paper", default: "#ffffff" }] },
     );
     expect(found).toHaveLength(1);
     expect(found[0]).toMatch(/line 1: --sidebar-width is not a public variable/);
+  });
+
+  it("reports low-contrast --warning and --ring on reading surfaces", () => {
+    const found = errors(
+      ".theme-light { --warning: oklch(0.75 0.16 85); --ring: oklch(0.705 0.015 286.067); }",
+    );
+    expect(found.some((m) => /light mode: --warning/.test(m))).toBe(true);
+    expect(found.some((m) => /light mode: --ring/.test(m))).toBe(true);
+  });
+
+  it("keeps every semantic badge foreground >= 4.5:1 over its composited *-soft fill in light and dark modes", () => {
+    const pairs = [
+      ["--success", "--success-soft"],
+      ["--info", "--info-soft"],
+      ["--warning", "--warning-soft"],
+      ["--destructive", "--destructive-soft"],
+      ["--category", "--category-soft"],
+    ] as const;
+    for (const mode of ["light", "dark"] as const) {
+      const palette = base[mode];
+      for (const [fgName, bgName] of pairs) {
+        const fg = resolveColor(palette, fgName);
+        expect("color" in fg, `${mode} ${fgName}`).toBe(true);
+        if (!("color" in fg)) continue;
+        const rawSoft = palette.get(bgName) ?? "";
+        const mixMatch = /^color-mix\(in oklab,\s*var\((--[a-z-]+)\)\s+(\d+(?:\.\d+)?)%,\s*transparent\)$/.exec(rawSoft);
+        expect(mixMatch, `${mode} ${bgName} should be a color-mix tint: ${rawSoft}`).not.toBeNull();
+        const alpha = Number(mixMatch![2]) / 100;
+        const soft = { ...fg.color, a: fg.color.a * alpha };
+        for (const floorName of ["--surface", "--page-canvas"] as const) {
+          const floor = resolveColor(palette, floorName);
+          if (!("color" in floor)) continue;
+          const composited = paintOver(soft, floor.color);
+          const ratio = contrastRatio(fg.color, composited);
+          expect(
+            ratio,
+            `${mode} ${fgName} on ${bgName} over ${floorName} = ${ratio.toFixed(2)}:1`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
   });
 
   it("reports generic families in Latin font stacks", () => {
@@ -325,7 +367,7 @@ describe("theme check", () => {
         /^Contrast, light mode \(display chip\): --foreground is below 4\.5:1 on --input \(1\.\d\d:1\)\. .*--display-chip-pressed-background/,
       ),
     ]);
-    expect(errors('.theme-dark [data-slot="popover-content"] { --input: oklch(0.985 0 0); }')).toEqual([
+    expect(errors('.theme-dark [data-slot="popover-content"] { --input: oklch(0.945 0.004 286); }')).toEqual([
       expect.stringMatching(/^Contrast, dark mode \(display chip\): --foreground is below 4\.5:1 on --input \(1\.00:1\)/),
     ]);
     const split = ".theme-light { --input: #111111; --display-chip-pressed-background: #e6e6e6; }";
@@ -369,7 +411,7 @@ describe("theme check", () => {
       expect.stringMatching(/^warning: Popover highlight, dark mode: --accent is 1\.00:1 against --popover\b/),
     ]);
     // A theme that colours the popover on its own slot is measured there.
-    expect(warnings('.theme-light [data-slot="popover-content"] { --popover: oklch(0.967 0.001 286.375); }')).toEqual([
+    expect(warnings('.theme-light [data-slot="popover-content"] { --popover: oklch(0.962 0.002 286.375); }')).toEqual([
       expect.stringMatching(/^warning: Popover highlight, light mode: --accent is 1\.00:1 against --popover\b/),
     ]);
     // A translucent --accent is measured over the popover.

@@ -62,7 +62,28 @@
     "status": "Status",
     "priority": "Priority",
     "lead": "Lead",
+    "lead_agent": "Lead Agent",
     "unassigned": "Unassigned"
+  },
+  "chat": {
+    "tab_chat": "Chat",
+    "tab_details": "Details",
+    "lead_agent": "Lead Agent",
+    "activate_title": "Enable project chat",
+    "activate_description": "Choose a Lead Agent to start a private 1:1 project conversation.",
+    "activate_picker_title": "Choose a Lead Agent",
+    "swap_picker_title": "Switch Lead Agent",
+    "swap_picker_hint": "Chat history stays intact when switching Lead Agent.",
+    "private_note": "This conversation is private to you.",
+    "archived_readonly": "Archived project — chat is read-only",
+    "origin_with_lead": "Private project chat with {{name}}.",
+    "starter_plan": "Review this project's goals and suggest next steps",
+    "starter_review": "Summarize current progress and blockers across issues",
+    "swap_failed": "Failed to switch Lead Agent",
+    "swap_blocked_title": "Cannot switch Lead Agent yet",
+    "swap_blocked_unbound_pending": "This agent has no runtime attached. Wait for or stop pending messages before switching so queued messages and attachments are not lost.",
+    "swap_blocked_unbound_unverified": "This agent has no runtime attached, and pending message status could not be confirmed. Retry syncing before switching so queued messages and attachments are not lost.",
+    "activate_failed": "Failed to enable project chat"
   },
   "resources": {
     "title": "Resources",

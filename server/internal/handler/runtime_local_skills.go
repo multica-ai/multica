@@ -978,10 +978,7 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 		// side-effects so the retry lands on a clean slate.
 		slog.Error("local skill import Complete failed — rolling back created skill",
 			"error", err, "request_id", requestID, "skill_id", resp.ID)
-		if delErr := h.Queries.DeleteSkill(r.Context(), db.DeleteSkillParams{
-			ID:          parseUUID(resp.ID),
-			WorkspaceID: rt.WorkspaceID,
-		}); delErr != nil {
+		if delErr := h.rollbackImportedSkill(r.Context(), parseUUID(resp.ID), rt.WorkspaceID); delErr != nil {
 			slog.Warn("orphan skill rollback failed", "error", delErr, "skill_id", resp.ID)
 		}
 		writeError(w, http.StatusInternalServerError, "failed to persist import completion")
@@ -990,6 +987,19 @@ func (h *Handler) ReportLocalSkillImportResult(w http.ResponseWriter, r *http.Re
 	h.publishSkillChanged(protocol.EventSkillCreated, uuidToString(rt.WorkspaceID), "member", req.CreatorID, resp.SkillResponse)
 	slog.Debug("runtime local skill imported", "runtime_id", runtimeID, "request_id", requestID, "skill_id", resp.ID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// rollbackImportedSkill deletes a skill this import just created, with its files.
+func (h *Handler) rollbackImportedSkill(ctx context.Context, skillID, workspaceID pgtype.UUID) error {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := deleteSkillRows(ctx, h.Queries.WithTx(tx), skillID, workspaceID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // failLocalSkillImport marks the request failed and writes the standard daemon

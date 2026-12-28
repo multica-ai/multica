@@ -22,8 +22,32 @@ func TestBuildGitIdentityBlock(t *testing.T) {
 		t.Fatalf("expected empty block in host mode, got %q", got)
 	}
 	got := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "")
-	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: @alice-gh") || !strings.Contains(got, "Issue: MUL-10855") {
+	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: alice-gh ·") || !strings.Contains(got, "Issue: MUL-10855") {
 		t.Fatalf("unexpected bot git identity block:\n%s", got)
+	}
+	for _, login := range []string{"alice-gh", "@alice-gh"} {
+		if block := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", login, "MUL-10855", ""); strings.Contains(block, "@alice-gh") {
+			t.Fatalf("attribution for login %q must not @mention the requester on GitHub:\n%s", login, block)
+		}
+	}
+	if strings.Contains(got, "MULTICA_GH_PATH") {
+		t.Fatalf("default git identity block must not advertise MULTICA_GH_PATH when relay is inactive:\n%s", got)
+	}
+	proxy := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthManagedProxy)
+	if !strings.Contains(proxy, `"$MULTICA_GH_PATH"`) || !strings.Contains(proxy, `"$MULTICA_CLI_PATH" gh`) || !strings.Contains(proxy, "fall back to local `gh` on personal local runtimes") {
+		t.Fatalf("managed proxy git identity block missing proxy entrypoints or fallback guidance:\n%s", proxy)
+	}
+	relay := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthManagedRelay)
+	if !strings.Contains(relay, `"$MULTICA_GH_PATH"`) || !strings.Contains(relay, `"$MULTICA_CLI_PATH" gh`) {
+		t.Fatalf("managed relay git identity block missing managed gh entrypoints:\n%s", relay)
+	}
+	custom := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthCustomEnv)
+	if strings.Contains(custom, "MULTICA_GH_PATH") || !strings.Contains(custom, "configured environment credentials") {
+		t.Fatalf("custom_env git identity block mismatch:\n%s", custom)
+	}
+	unavail := execenv.BuildGitIdentityBlockWithAuth("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "", execenv.GitHubCLIAuthUnavailable)
+	if strings.Contains(unavail, "MULTICA_GH_PATH") || !strings.Contains(unavail, "unavailable") {
+		t.Fatalf("unavailable git identity block mismatch:\n%s", unavail)
 	}
 	autopilot := execenv.BuildGitIdentityBlock("bot", "QA-Bot", "", "", "MUL-42", "Nightly Triage")
 	if !strings.Contains(autopilot, "Triggered by Autopilot: Nightly Triage") {

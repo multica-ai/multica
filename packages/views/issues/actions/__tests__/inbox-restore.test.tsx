@@ -6,14 +6,14 @@ import { toast } from "sonner";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, InboxUnarchiveResult } from "@multica/core/types";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { RESOURCES } from "../../../locales";
+import { getTestResources } from "../../../test/i18n";
 import { InboxRestoreMenuItem, useArchivedInboxItemId } from "../inbox-restore";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -51,7 +51,7 @@ function ClosingHarness() {
 
 function setup(
   archived: InboxItem[],
-  { enabled = true, closing = false, unarchive }: { enabled?: boolean; closing?: boolean; unarchive?: () => Promise<InboxItem> } = {},
+  { enabled = true, closing = false, unarchive }: { enabled?: boolean; closing?: boolean; unarchive?: () => Promise<InboxUnarchiveResult> } = {},
 ) {
   let rows = archived;
   const listArchivedInboxPage = vi.fn(async (_filters: unknown, options: { groupId?: string }) => ({
@@ -63,7 +63,7 @@ function setup(
     unarchive ??
       (async (id: string) => {
         rows = rows.filter((row) => row.id !== id);
-        return notification({ id, archived: false });
+        return { archived: false, count: 1 };
       }),
   );
   setApiInstance({
@@ -77,7 +77,7 @@ function setup(
   });
   render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={RESOURCES}>
+      <I18nProvider locale="en" resources={getTestResources("en")}>
         {closing ? <ClosingHarness /> : <Harness enabled={enabled} />}
       </I18nProvider>
     </QueryClientProvider>,
@@ -117,7 +117,7 @@ describe("inbox restore menu entry", () => {
     let finish!: () => void;
     const api = setup([notification({})], {
       closing: true,
-      unarchive: () => new Promise((resolve) => (finish = () => resolve(notification({ archived: false })))),
+      unarchive: () => new Promise((resolve) => (finish = () => resolve({ archived: false, count: 1 }))),
     });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Restore to inbox" }));
     await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Pin to sidebar" })).toBeNull());
@@ -125,6 +125,16 @@ describe("inbox restore menu entry", () => {
     await act(async () => finish());
 
     expect(toast.success).toHaveBeenCalledWith("Notification restored");
+  });
+
+  it("does not confirm a restore that brought nothing back", async () => {
+    const api = setup([notification({ type: "agent_question" })], {
+      unarchive: async () => ({ archived: true, count: 0 }),
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Restore to inbox" }));
+    // The settle refresh asks for the lookup again once the request is answered.
+    await waitFor(() => expect(api.listArchivedInboxPage).toHaveBeenCalledTimes(2));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("still reports a failed restore after the menu closes", async () => {

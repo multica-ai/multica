@@ -116,18 +116,22 @@ var Targets = []Target{
 	{KeyEnv: "MULTICA_VCS_SECRET_KEY", Table: "vcs_connection", KeyColumns: []string{"id"}, Column: "webhook_secret_encrypted", Encoding: Base64},
 	{KeyEnv: "MULTICA_VCS_SECRET_KEY", Table: "cloud_agent_connection", KeyColumns: []string{"workspace_id", "provider"}, Column: "config_encrypted", Encoding: Base64},
 	{KeyEnv: "MULTICA_VCS_SECRET_KEY", Table: "cloud_agent_connection", KeyColumns: []string{"workspace_id", "provider"}, Column: "journal_encrypted", Encoding: Base64},
+
+	// Two-step verification authenticator secrets
+	{KeyEnv: "MULTICA_TWO_FACTOR_SECRET_KEY", Table: "user_totp", KeyColumns: []string{"user_id"}, Column: "secret_sealed", Encoding: Raw},
 }
 
 // Integrations maps the --integrations names to their key env.
 var Integrations = map[string]string{
-	"lark":     "MULTICA_LARK_SECRET_KEY",
-	"slack":    "MULTICA_SLACK_SECRET_KEY",
-	"dingtalk": "MULTICA_DINGTALK_SECRET_KEY",
-	"wecom":    "MULTICA_WECOM_SECRET_KEY",
-	"weixin":   "MULTICA_WEIXIN_SECRET_KEY",
-	"telegram": "MULTICA_TELEGRAM_SECRET_KEY",
-	"apps":     "MULTICA_APPS_SECRET_KEY",
-	"vcs":      "MULTICA_VCS_SECRET_KEY",
+	"lark":       "MULTICA_LARK_SECRET_KEY",
+	"slack":      "MULTICA_SLACK_SECRET_KEY",
+	"dingtalk":   "MULTICA_DINGTALK_SECRET_KEY",
+	"wecom":      "MULTICA_WECOM_SECRET_KEY",
+	"weixin":     "MULTICA_WEIXIN_SECRET_KEY",
+	"telegram":   "MULTICA_TELEGRAM_SECRET_KEY",
+	"apps":       "MULTICA_APPS_SECRET_KEY",
+	"vcs":        "MULTICA_VCS_SECRET_KEY",
+	"two_factor": "MULTICA_TWO_FACTOR_SECRET_KEY",
 }
 
 // Select returns the targets of the named integrations ("all" selects every
