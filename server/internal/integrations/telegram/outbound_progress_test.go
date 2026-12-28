@@ -163,6 +163,12 @@ func clockless(text string) string { return clockLine.ReplaceAllString(text, "")
 func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
 
+	// What the runtime tells the transcript's reader is not part of the reply.
+	h.o.handleTaskMessage(events.Event{
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
+		Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "notice", Content: "Warning: MCP server docs failed to start."},
+	})
+
 	h.text("I will check the repositories.")
 	if got := h.last(1); got.method != "sendRichMessage" || got.text != "<p>I will check the repositories.</p>" {
 		t.Fatalf("opening frame = %+v", got)
