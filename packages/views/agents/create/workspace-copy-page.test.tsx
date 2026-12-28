@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   previewAgentCopy: vi.fn(),
   copyAgentToWorkspace: vi.fn(),
   listWorkspaces: vi.fn(),
+  listAgents: vi.fn(),
   listRuntimes: vi.fn(),
   listMembers: vi.fn(),
   listSkills: vi.fn(),
@@ -70,6 +71,7 @@ beforeEach(() => {
   mocks.desktop = false;
   mocks.current.mockReturnValue(true);
   mocks.listWorkspaces.mockResolvedValue([]);
+  mocks.listAgents.mockResolvedValue([]);
   mocks.listRuntimes.mockResolvedValue([{ id: "local", status: "online", owner_id: "user", visibility: "public" },
     { id: "qoder", provider: "qoder_cloud", status: "online", owner_id: "user", visibility: "public" }]);
   mocks.listMembers.mockResolvedValue([]);
@@ -85,6 +87,23 @@ const preview = {
 };
 
 afterEach(cleanup);
+
+it.each([
+  { scenario: "archived namesake", name: "Reviewer", archivedAt: "2026-01-01T00:00:00Z", conflict: false },
+  { scenario: "active namesake", name: "Reviewer", archivedAt: null, conflict: true },
+  { scenario: "different name", name: "Writer", archivedAt: null, conflict: false },
+])("checks destination name availability for $scenario", async ({ name, archivedAt, conflict }) => {
+  mocks.listAgents.mockResolvedValue([{ id: "other", name, archived_at: archivedAt }]);
+  renderCopy();
+  fireEvent.click(await screen.findByText("Reviewer"));
+  await screen.findByRole("checkbox", { name: "Review" });
+  const create = screen.getByRole("button", { name: /create agent/i });
+  if (conflict) {
+    expect(create).toBeDisabled();
+  } else {
+    expect(create).toBeEnabled();
+  }
+});
 
 it("requires a destination runtime and explicit skill selection before creating", async () => {
   renderCopy();

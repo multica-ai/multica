@@ -135,7 +135,8 @@ function CopyForm({ source, agentId, preview, leave, owner, pending, restart, re
   const [formError, setFormError] = useState<string | null>(null);
   const runtime = form.selectedRuntime;
   const { data: agents = [] } = useQuery(agentListOptions(target));
-  const conflict = agents.some((agent) => agent.name === form.draft.name.trim());
+  const draftName = form.draft.name.trim();
+  const conflict = agents.some((agent) => !agent.archived_at && agent.name === draftName);
   const catalog = useQuery(runtimeModelsOptions(
     preview.model && runtime?.status === "online" && runtime.provider !== "qoder_cloud" ? runtime.id : null,
   ));
@@ -161,7 +162,7 @@ function CopyForm({ source, agentId, preview, leave, owner, pending, restart, re
   }
 
   const needsSkills = !qoder && (preview.skill_names.length > 0 || form.draft.skillIds.size > 0);
-  const canCreate = (!needsSkills || form.skillsLoaded) && !conflict && !nameError && form.draftReady && !!form.draft.name.trim() && runtime?.status === "online";
+  const canCreate = (!needsSkills || form.skillsLoaded) && !conflict && !nameError && form.draftReady && !!draftName && runtime?.status === "online";
   const submit = useMutation({
     mutationKey: ["copy-agent", owner],
     mutationFn: () => api.copyAgentToWorkspace(source, agentId, target, {
