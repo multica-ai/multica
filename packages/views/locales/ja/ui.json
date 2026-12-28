@@ -6,6 +6,8 @@
   "error_boundary": {
     "title": "このセクションを表示できませんでした。",
     "description": "予期しないエラーが発生しました。",
-    "try_again": "もう一度試す"
+    "try_again": "もう一度試す",
+    "chunk_description": "ページのこの部分を読み込めませんでした。再読み込みして最新の状態にしてください。",
+    "reload": "再読み込み"
   }
 }

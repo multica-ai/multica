@@ -71,10 +71,16 @@ describe("resolveEmergencyLocale", () => {
     expect(document.body).not.toHaveTextContent("Something went wrong");
     expect(onRecoverableError).not.toHaveBeenCalled();
 
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
     await act(async () => {
       document.querySelector("button")?.click();
     });
-    expect(reset).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -92,5 +98,73 @@ describe("resolveEmergencyLocale", () => {
     expect(document.body).not.toHaveTextContent("Something went wrong");
     expect(document.body).not.toHaveTextContent("問題が発生しました");
     expect(onRecoverableError).not.toHaveBeenCalled();
+  });
+});
+
+function chunkLoadError() {
+  const error = new Error("Loading chunk app/due-date failed.");
+  error.name = "ChunkLoadError";
+  return error;
+}
+
+async function hydrateChunkError() {
+  const reset = vi.fn();
+  const element = <GlobalError error={chunkLoadError()} reset={reset} />;
+  document.open();
+  document.write(`<!doctype html>${renderToString(element)}`);
+  document.close();
+  await act(async () => {
+    hydratedRoot = hydrateRoot(document, element);
+  });
+  return { reset };
+}
+
+describe("stale chunk recovery", () => {
+  it("reloads automatically once for a chunk error", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    sessionStorage.clear();
+    await hydrateChunkError();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reload again within the cooldown", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    sessionStorage.setItem("multica:chunk-reload-at", String(Date.now()));
+    await hydrateChunkError();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("reloads the page when the button is clicked", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    sessionStorage.setItem("multica:chunk-reload-at", String(Date.now()));
+    await hydrateChunkError();
+    reload.mockClear();
+    await act(async () => {
+      document.querySelector("button")?.click();
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not automatically reload for a non-chunk error", async () => {
+    const reload = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...window.location, reload },
+    });
+    sessionStorage.clear();
+    await hydrateGlobalError("en-US");
+    expect(reload).not.toHaveBeenCalled();
   });
 });
