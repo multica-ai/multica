@@ -1149,10 +1149,11 @@ describe("InboxPage", () => {
     expect(screen.getByText(prompt)).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("quick-create-resubmit"));
-    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalState.open).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt,
-      agent_id: "agent-1",
+      initial_description: prompt,
+      assignee_type: "agent",
+      assignee_id: "agent-1",
     });
   });
 
@@ -1211,10 +1212,11 @@ describe("InboxPage", () => {
     expect(screen.queryByTestId("retry-source-context")).toBeNull();
 
     fireEvent.click(screen.getByTestId("quick-create-resubmit"));
-    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalState.open).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: "retry expired child",
-      agent_id: "agent-9",
+      initial_description: "retry expired child",
+      assignee_type: "agent",
+      assignee_id: "agent-9",
     });
   });
 
@@ -1241,10 +1243,11 @@ describe("InboxPage", () => {
 
     expect(screen.queryByTestId("retry-source-context")).toBeNull();
     fireEvent.click(screen.getByTestId("quick-create-resubmit"));
-    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalState.open).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: "expired context child",
-      agent_id: "agent-3",
+      initial_description: "expired context child",
+      assignee_type: "agent",
+      assignee_id: "agent-3",
     });
   });
 
@@ -1303,10 +1306,11 @@ describe("InboxPage", () => {
     expect(originalInput.textContent).not.toContain("/api/attachments/");
 
     fireEvent.click(screen.getByTestId("quick-create-resubmit"));
-    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+    expect(modalState.open).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
-      prompt: rawPrompt,
-      agent_id: "agent-7",
+      initial_description: rawPrompt,
+      assignee_type: "agent",
+      assignee_id: "agent-7",
     });
   });
 
