@@ -52,31 +52,79 @@ func TestGitHubSetupRejectsUnverifiedInstallation(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("unverified installation was persisted: %d bindings", len(rows))
 	}
-	// When no OAuth code is present on an unbound installation (#12695, #6280),
-	// the callback refuses to persist anything and redirects through GitHub
-	// user OAuth with a signed install-oauth state.
-	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "/login/oauth/authorize") {
-		t.Fatalf("initial callback = %d %s, want 302 to /login/oauth/authorize", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "github_error=missing_authorization") {
+		t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	loc, err := url.Parse(rec.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("parse redirect location: %v", err)
+}
+
+// Links signed by an earlier server version stay valid for up to 15 minutes, so
+// the callback must refuse the retired state formats without binding anything.
+func TestGitHubSetupRefusesRetiredStateFormats(t *testing.T) {
+	const secret = "ownership-test-secret"
+	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+	for _, prefix := range []string{"bind-existing:", "install-oauth:"} {
+		t.Run(prefix, func(t *testing.T) {
+			installationID := time.Now().UnixNano()
+			workspaceID := dbfx.Workspace(t, "Retired state", fmt.Sprintf("retired-state-%d", installationID))
+			t.Cleanup(func() {
+				testPool.Exec(context.Background(), `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
+			})
+			stubGitHubOwnership(t, func(w http.ResponseWriter, r *http.Request) {
+				if !serveGitHubOwnership(t, w, r, installationID) {
+					http.NotFound(w, r)
+				}
+			})
+			payload := prefix + workspaceID
+			if prefix == "install-oauth:" {
+				payload += fmt.Sprintf(".%d", installationID)
+			}
+			payload += fmt.Sprintf(".%d-nonce", time.Now().Unix())
+			mac := hmac.New(sha256.New, []byte(secret))
+			mac.Write([]byte(payload))
+			state := payload + "." + hex.EncodeToString(mac.Sum(nil))
+
+			req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/github/setup?installation_id=%d&code=valid-code&state=%s", installationID, url.QueryEscape(state)), nil)
+			rec := httptest.NewRecorder()
+			testHandler.GitHubSetupCallback(rec, req)
+			rows, err := testHandler.Queries.ListGitHubInstallationsByInstallationID(req.Context(), installationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 0 {
+				t.Fatalf("retired state created %d bindings", len(rows))
+			}
+			if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "github_error=") {
+				t.Fatalf("callback = %d %s, want an error redirect", rec.Code, rec.Header().Get("Location"))
+			}
+		})
 	}
-	oauthState := loc.Query().Get("state")
-	// If the resumed OAuth callback still arrives without a code (e.g. user
-	// cancelled), it must refuse cleanly with missing_authorization and never loop.
-	req2 := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/github/setup?state=%s", url.QueryEscape(oauthState)), nil)
-	rec2 := httptest.NewRecorder()
-	testHandler.GitHubSetupCallback(rec2, req2)
-	rows2, err := testHandler.Queries.ListGitHubInstallationsByInstallationID(req2.Context(), installationID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows2) != 0 {
-		t.Fatalf("unverified installation was persisted on OAuth resume: %d bindings", len(rows2))
-	}
-	if rec2.Code != http.StatusFound || !strings.Contains(rec2.Header().Get("Location"), "github_error=missing_authorization") {
-		t.Fatalf("resume callback = %d %s, want missing_authorization", rec2.Code, rec2.Header().Get("Location"))
+}
+
+// Installed clients still send mode=existing; every mode gets the install page.
+func TestGitHubConnectAlwaysReturnsInstallURL(t *testing.T) {
+	t.Setenv("GITHUB_APP_SLUG", "multica-test")
+	t.Setenv("GITHUB_APP_ID", "11111")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", "configured-key")
+	t.Setenv("GITHUB_APP_CLIENT_ID", "test-client")
+	t.Setenv("GITHUB_APP_CLIENT_SECRET", "test-client-secret")
+	t.Setenv("GITHUB_WEBHOOK_SECRET", "test-secret-123")
+	workspaceID := dbfx.Workspace(t, "Connect", fmt.Sprintf("connect-%d", time.Now().UnixNano()))
+	for _, query := range []string{"", "?mode=install", "?mode=existing", "?mode=existing&desktop=1"} {
+		req := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+workspaceID+"/github/connect"+query, nil), "id", workspaceID)
+		rec := testutil.Call(t, testHandler.GitHubConnect, req).Want(http.StatusOK)
+		var body GitHubConnectResponse
+		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		installURL, state, _ := strings.Cut(body.URL, "?state=")
+		if !body.Configured || installURL != "https://github.com/apps/multica-test/installations/new" {
+			t.Errorf("connect %q = %+v, want the install page", query, body)
+			continue
+		}
+		gotWorkspace, connectionID, ok := verifyGitHubState(state)
+		if !ok || gotWorkspace != workspaceID || connectionID != body.ConnectionID || strings.HasPrefix(connectionID, "desktop-") != strings.Contains(query, "desktop=1") {
+			t.Errorf("connect %q state = %q, %q, %v", query, gotWorkspace, connectionID, ok)
+		}
 	}
 }
 

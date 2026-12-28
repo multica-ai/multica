@@ -476,6 +476,10 @@ func classifyAgentErrorText(lower string) Reason {
 		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
 		// evidence ahead of it.
 		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
+		// The Codex adapter's tag for a routing timeout in a turn that started
+		// no tool. The bare Codex sentence stays unknown: without the tag
+		// nothing shows that replaying the turn is safe.
+		strings.HasPrefix(lower, CodexRoutingFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -893,6 +897,11 @@ func isAntigravityEligibilityEOF(lower string) bool {
 // Lowercase because Classify matches on lowercased text; the adapter writes it
 // verbatim.
 const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
+
+// CodexRoutingFailurePrefix opens the error the Codex adapter reports when a
+// turn could not reach the provider and started no tool (pkg/agent/codex.go).
+// Lowercase for the same reason as AntigravityTransientFailurePrefix.
+const CodexRoutingFailurePrefix = "codex could not reach its provider before any tool ran"
 
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {

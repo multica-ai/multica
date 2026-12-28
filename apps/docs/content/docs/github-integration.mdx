@@ -167,7 +167,7 @@ Repository permissions:
 | Issues | Optional. Read and write lets agents using **Managed Bot identity** comment on and close GitHub issues. Agent tokens include it only when the installation grants it. |
 | Checks | Read-only; used to show CI status. Also passed on to **Managed Bot identity** agent tokens so agents can read check runs |
 | Commit statuses | Read-only; used to aggregate legacy-status CI. Also passed on to **Managed Bot identity** agent tokens |
-| Actions | Optional, read-only or read and write; lets CI status ignore a cancelled run that a newer run of the same workflow replaced on the same commit. Also lets **Managed Bot identity** agents read workflow runs and their logs; with Read and write, they can also re-run and cancel workflow runs |
+| Actions | Optional, read-only or read and write; lets CI status ignore cancelled runs and failed jobs that a newer run of the same workflow replaced on the same commit. Also lets **Managed Bot identity** agents read workflow runs and their logs; with Read and write, they can also re-run and cancel workflow runs |
 | Workflows | Recommended, Read and write; lets **Managed Bot identity** agents create or update `.github/workflows/` CI files. Included in agent tokens automatically once granted by the installation |
 
 Subscribe to these events:
@@ -175,7 +175,9 @@ Subscribe to these events:
 - **Pull request**;
 - **Check suite**, **Check run**, and **Status**, which trigger CI and mergeability refreshes.
 
-PR snapshots alone use the Pull requests, Checks, and Commit statuses REST APIs and do not require Contents access; **Managed Bot identity** requires Contents and Pull requests write (with Issues write optional). With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run still counts as failed even after a newer run of the same workflow passes. Refreshes triggered by webhooks, CI events, and the periodic sweep read only PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks, so an installation with many other PRs spends correspondingly less of its API rate limit.
+PR snapshots alone use the Pull requests, Checks, and Commit statuses REST APIs and do not require Contents access; **Managed Bot identity** requires Contents and Pull requests write (with Issues write optional). With the optional Actions permission, Multica also reads the commit's workflow runs. Without it, a cancelled run or a failed job still counts as failed even after a newer run of the same workflow passes. Refreshes triggered by webhooks, CI events, and the periodic sweep read only PRs linked to a Multica issue or watched by a chat wakeup waiting for their checks, so an installation with many other PRs spends correspondingly less of its API rate limit.
+
+With Actions access, CI status stays pending while a newer run of the same workflow, for the same event and pull request, is in progress. A failed job stops counting once a job with the same name passes in a newer run. The failure still counts if the newer run skips the job, if a run has several jobs with that name, or if another open pull request uses the same head branch.
 
 <Callout type="warning">
 This is the **Webhook secret**, not the OAuth Client secret. If the two sides have different webhook secrets, GitHub deliveries return `401 invalid signature`.
