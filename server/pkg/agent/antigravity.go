@@ -123,7 +123,7 @@ func antigravityToolInput(parameters map[string]any) map[string]any {
 // only emits DONE/ERROR. The existing daemon uploader handles these messages;
 // tool output must never be appended to the assistant's final answer.
 func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]antigravityToolState) []Message {
-	if step.StepType != "tool" || step.StepIndex == nil || *step.StepIndex < 0 {
+	if (step.StepType != "tool" && step.StepType != "subagent") || step.StepIndex == nil || *step.StepIndex < 0 {
 		return nil
 	}
 	active := strings.EqualFold(step.State, "active")
@@ -146,6 +146,10 @@ func antigravityToolMessages(step *antigravityStreamStepUpdate, states map[int]a
 				name = step.ToolInfo.Name
 			}
 			input = antigravityToolInput(step.ToolInfo.Parameters)
+		}
+		if name == "" && step.StepType == "subagent" {
+			// A dispatch snapshot can identify the call by step type alone.
+			name = "invoke_subagent"
 		}
 		if name == "" {
 			return nil // A later snapshot may provide the missing metadata.
