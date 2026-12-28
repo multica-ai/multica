@@ -134,11 +134,11 @@ Os estados detalhados e as regras de nova tentativa estão em [Execuções](/tas
 
 ## Limites de concorrência [#concurrency-limits]
 
-Um daemon executa no máximo 20 execuções ao mesmo tempo por padrão; cada agente, no máximo 6. A concorrência efetiva é o menor dos dois valores.
+Um daemon executa no máximo 20 execuções ao mesmo tempo por padrão; cada agente, no máximo 6; cada runtime não tem limite próprio por padrão, mas pode limitar o total combinado de execuções de todos os agentes vinculados a ele (1–50). A concorrência efetiva é limitada por todos os limites ativos.
 
 Execuções aguardando um diretório local direto (Direct) não consomem um slot de execução do daemon. Elas readquirem um slot antes de iniciar e continuam contando como trabalho sob responsabilidade do daemon para segurança de desligamento e atualização.
 
-Quando um limite é atingido, novas execuções continuam entrando na fila. As de maior prioridade começam primeiro, e cada hora de espera eleva a execução em um nível de prioridade, então um trabalho urgente mais novo não segura uma execução antiga para sempre. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
+Quando um limite é atingido, novas execuções continuam entrando na fila. As de maior prioridade começam primeiro, e cada hora de espera eleva a execução em um nível de prioridade, então um trabalho urgente mais novo não segura uma execução antiga para sempre. Ajuste a concorrência de um único agente nas configurações do agente, o limite de um runtime em **Concorrência** na página de detalhes ou com `multica runtime concurrency <runtime-id> <limit|none>` (proprietário do runtime ou proprietário/administrador do espaço de trabalho), e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 

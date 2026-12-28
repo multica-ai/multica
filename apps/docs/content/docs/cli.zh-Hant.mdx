@@ -361,6 +361,7 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
@@ -595,7 +596,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `history/restore <doc-id>` | 列出版本或查看某個版本；把早先的版本還原為一個新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（皆必填） |
 | | `comment list/add <doc-id>` | 讀取文件討論並在其中回覆。開始、解決和刪除討論留給人來做。針對整份文件的首則留言在表格的 `QUOTE` 欄顯示 `-`，JSON 中的 `anchor_quote` 為空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文件資料夾；`update` 用於重新命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（資料夾 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，僅成員可用） |
-| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 管理 AI 代理 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（僅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（舊寫法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 複製為新 AI 代理，原 AI 代理不受影響 | `--name`（預設為原名加 ` (copy)`）、`--runtime-id`（複製到其他執行時時必須同時指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等機密配置不會複製，需用與 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 檢視 AI 代理的執行 | |
 | | `avatar <id>` | 上傳頭像 | |
@@ -643,7 +644,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `disk-usage` | 檢視本機磁碟佔用 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | 手動清理守護程序工作區與倉庫快取（守護程序託管任務內不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
 | | `autostart enable/disable/status` | 登記或取消當前 profile 的開機自啟 | `status`：`--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解除 AI 代理的繫結、保留其資料並取消其執行。現有自訂配置的例項不支援此選項。 |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | 檢視和管理執行時 | `usage`：`--days`（預設 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`rename`：`--machine`（在目前工作區內，一般成員只批次改名同電腦上自己擁有的執行時，工作區擁有者或管理員可改同電腦全部執行時）；`concurrency <runtime-id> <limit\|none>`：為繫結到該執行時的所有 AI 代理設定（1–50）或清除（`none`）總併發上限；`delete`：`--cascade` 解除 AI 代理的繫結、保留其資料並取消其執行（現有自訂配置的例項不支援此選項）。 |
 | | `profile list/create/update/delete` | 管理自定義執行時 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或舊的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 陣列）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本機可執行檔案路徑（僅本地生效，不上傳伺服器） | `set-path` 必須用 `--path` 指定絕對路徑 |
 | `env` | `start <name>` / `stop <name>` / `list` | 啟動、停止或列出這條任務的宣告式環境；只能在 AI 代理的執行中使用。見[環境](/environments) | `start`：`--wait`（預設 `true`）；全部：`--output`（`table` 或 `json`） |

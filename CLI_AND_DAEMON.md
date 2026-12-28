@@ -306,6 +306,20 @@ multica daemon gc --output json
 
 Reclaims disk space from daemon workspaces and repository caches on demand. When the daemon for the active profile is running (and `--workspaces-root` is not overridden to another root), the request is delegated to the live daemon so in-memory running-task and local-environment guards remain authoritative; when the daemon is stopped, GC runs directly against the workspaces root. `daemon gc` is unavailable inside a daemon-managed agent task.
 
+### Managing Runtimes
+
+```bash
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"            # Add --machine to relabel runtimes on the same machine
+multica runtime concurrency <runtime-id> 2                  # Cap combined runs across all agents on this runtime (1–50)
+multica runtime concurrency <runtime-id> none               # Remove the runtime-wide concurrency cap
+multica runtime usage <runtime-id> --days 30
+multica runtime activity <runtime-id>
+multica runtime update <runtime-id> --target-version <version> --wait
+```
+
+`runtime concurrency` caps how many runs may be in progress at once across every agent bound to that runtime (unset by default; accepts `1`–`50` or `none`). Each agent's own concurrency limit and the daemon's `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` cap still apply. Only the runtime owner or a workspace owner/admin can rename a runtime or change its concurrency limit; with `rename --machine`, in the current workspace non-admin owners relabel only their own runtimes on that machine while workspace owners/admins relabel every runtime on it.
+
 ### Supported Agents
 
 The daemon auto-detects these AI CLIs on your PATH:
@@ -701,6 +715,7 @@ Passing no `<workspace-id>` resolves to the current default workspace, so `multi
 
 ```bash
 multica workspace member list <workspace-id>
+multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
 ```
 
 ### Repositories & Sparse Checkout
