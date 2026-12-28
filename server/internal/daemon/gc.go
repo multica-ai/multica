@@ -2463,7 +2463,14 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		timeout time.Duration
 	}{
 		{args: []string{"reflog", "expire", "--expire=" + pruneHorizon, "--all"}, timeout: gitCmdTimeout},
-		{args: []string{"gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
+		// Bare repositories default to repack.writeBitmaps=true. On partial-clone
+		// caches (--filter=blob:none), once a linked worktree creates any local
+		// commit, repacking non-promisor objects with bitmap generation enabled
+		// fails with "Packfile doesn't have full closure" / "fatal: failed to
+		// write bitmap index" (exit 128). Local bare caches never serve remote
+		// upload-pack clients, so disabling bitmaps avoids the crash without
+		// affecting checkout performance.
+		{args: []string{"-c", "repack.writeBitmaps=false", "gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
 	}
 	completed := true
 	for _, step := range maintenance {
