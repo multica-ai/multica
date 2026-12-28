@@ -189,7 +189,7 @@ A branch dela é removida em vez de ficar como uma entrada vazia em `git branch`
 </Accordion>
 <Accordion title="A branch e as refs ocultas deixadas no seu repositório" id="what-stays-in-your-repo">
 
-O daemon normalmente remove o worktree ao fim da execução. Se o mesmo agente continuar a conversa no mesmo diretório local, o daemon pode recriar o worktree no caminho anterior para que a CLI retome a sessão. Ele nunca sobrescreve um worktree preservado para recuperação.
+O daemon normalmente remove o worktree ao fim da execução. Se um [ambiente](/environments) iniciado com `multica env start` ainda estiver em execução nele, o worktree permanece até esse ambiente terminar. A branch é liberada imediatamente, então as execuções seguintes continuam a mesma branch, cada uma em seu próprio worktree. Se o mesmo agente continuar a conversa no mesmo diretório local, o daemon pode recriar o worktree no caminho anterior para que a CLI retome a sessão. Ele nunca sobrescreve um worktree preservado para recuperação.
 
 O que persiste no seu repositório é a branch; uma ref oculta por branch em `refs/multica/local-state/`, registrando quem é o dono e como estava o seu diretório na última continuação; e uma ref oculta em `refs/multica/leftovers/` para cada execução que deixou alterações não commitadas após fazer commits próprios.
 

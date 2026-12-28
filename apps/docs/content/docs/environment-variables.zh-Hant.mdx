@@ -316,7 +316,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | 僅 Linux 和 macOS。`run` 在執行結束時停止這次執行啟動的所有程序；`group` 只停止執行環境的程序群組，與舊版本相同。請見[執行啟動的程序](/daemon-runtimes#run-processes) |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 專用靜默閾值 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 與 tool 預算中較大的值；守護程序的 watchdog 關閉時為 `10m` | Codex 語義靜默閾值。Codex 的計時器無法判斷是否正在執行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 為 `0` 且未設定此變數時，Codex 使用自己的預設值 `10m`。Codex `clock.sleep`（最長 `12h`）期間會等到宣告的結束時間再加最多 `1m`，且從 sleep 開始起至少等滿此閾值。 |
-| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 顯式覆蓋 Codex 首輪無進展上限；`0` 保持預設值。實際首輪等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和總執行超時限制——需將 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 設為嚴格大於此值（並留出餘量），否則等待會被截斷至該值，且會跳過模型目錄啟動重試。設為相等還不夠：語義計時器先啟動，兩者相等時仍可能丟失該重試 |
+| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 顯式覆蓋 Codex 首輪無進展上限；`0` 保持預設行為：首輪沒有輸出時每 `60s` 檢查一次，如果 Codex 無法載入模型目錄、一直沒有開始這一輪，或持續斷網已達 `60s`，就結束，否則繼續等待，Codex 帶編號的重試（例如 `Reconnecting... 2/5`）期間也一樣。等待首個輸出的總時長不超過 `6m`。設為正值則是固定上限。實際首輪等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和總執行超時限制——需將 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 設為嚴格大於此值（並留出餘量），否則等待會被截斷至該值，且會跳過模型目錄啟動重試。設為相等還不夠：語義計時器先啟動，兩者相等時仍可能丟失該重試 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 啟動握手上限；顯式設定後會統一覆蓋兩類預算 |
 | `MULTICA_CODEX_MEMORY` | 關閉 | 設為 `1`、`true`、`yes` 或 `on` 時，在守護程序管理的 Codex 執行中保留 Codex 原生記憶；預設按執行關閉，見 [Codex 原生記憶與子 AI 代理](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | 關閉 | 取值同上，保留 Codex 原生子 AI 代理。父執行緒結束時執行即判為結束，子 AI 代理未交回的結果會丟失 |

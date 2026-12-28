@@ -901,9 +901,9 @@ describe("handleInboxNew", () => {
 
   it("skips the banner for a report whose request still waits, but only where the Inbox lists waits", async () => {
     const waiting = inboxItem({ type: "new_comment", details: { squad_result: "true", request_waiting: "true" } });
-    const shown = async (v1: boolean, item: InboxItem) => {
+    const shown = async (flags: Record<string, boolean>, item: InboxItem) => {
       const qc = createQueryClient();
-      qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace({ feature_flags: { multica_v1: v1 } })]);
+      qc.setQueryData<Workspace[]>(workspaceKeys.list(), [workspace({ feature_flags: flags })]);
       qc.setQueryData(notificationPreferenceKeys.all("ws-a"), {
         preferences: { system_notifications: "all" },
       });
@@ -912,12 +912,14 @@ describe("handleInboxNew", () => {
       return showNotification.mock.calls.length;
     };
 
-    expect(await shown(true, waiting)).toBe(0);
-    expect(await shown(true, inboxItem({ type: "new_comment", details: { squad_result: "true" } }))).toBe(1);
-    expect(await shown(false, waiting)).toBe(1);
+    expect(await shown({ multica_v1: true }, waiting)).toBe(0);
+    expect(await shown({ multica_v1: true }, inboxItem({ type: "new_comment", details: { squad_result: "true" } }))).toBe(1);
+    expect(await shown({ multica_v1: false }, waiting)).toBe(1);
+    // Standalone new_project keeps classic Inbox (no Waiting tab), so banners still show.
+    expect(await shown({ new_project: true, multica_v1: false }, waiting)).toBe(1);
     // Someone who went back to the classic layout has no Waiting tab either.
     useV1LayoutOverrideStore.getState().setPreferClassic("member-1", true);
-    expect(await shown(true, waiting)).toBe(1);
+    expect(await shown({ multica_v1: true }, waiting)).toBe(1);
     useV1LayoutOverrideStore.getState().setPreferClassic("member-1", false);
   });
 

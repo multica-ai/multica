@@ -27,7 +27,7 @@ type resolvedChatTurnTarget struct {
 // resolveChatTurnTarget verifies every rollout, target-binding, readiness,
 // invocation, and private-project invariant for an autopilot whose
 // execution_mode is "chat_turn":
-//  1. Workspace flag `multica_v1` must be enabled.
+//  1. Project workbench must be enabled (`new_project` or `multica_v1`).
 //  2. The autopilot must target a non-archived project with an active main chat
 //     session (`is_project_main = true`, matching `project.chat_session_id` and
 //     `session.project_id = project.id`); ordinary chat sessions are rejected.
@@ -49,7 +49,7 @@ func (s *AutopilotService) resolveChatTurnTarget(
 	if s.TaskSvc != nil {
 		ff = s.TaskSvc.FeatureFlags
 	}
-	if !featureflags.MulticaV1Enabled(wsCtx, ff) {
+	if !featureflags.ProjectWorkbenchEnabled(wsCtx, ff) {
 		return out, &errDispatchSkipped{
 			reason: "project workbench is not enabled for this workspace",
 			code:   dispatch.ReasonTargetUnavailable,

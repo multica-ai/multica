@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAuthStore, registerAuthStore, useAuthStore } from "../auth";
 import type { ApiClient } from "../api/client";
-import { MULTICA_V1_FLAG } from "../feature-flags";
+import { MULTICA_V1_FLAG, NEW_PROJECT_FLAG } from "../feature-flags";
 import {
   V1_LAYOUT_OVERRIDE_STORAGE_KEY,
   useV1LayoutOverride,
@@ -12,6 +12,12 @@ import {
 
 const V1_WORKSPACE = { feature_flags: { [MULTICA_V1_FLAG]: true } };
 const CLASSIC_WORKSPACE = { feature_flags: { [MULTICA_V1_FLAG]: false } };
+const NEW_PROJECT_ONLY_WORKSPACE = {
+  feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: false },
+};
+const BOTH_FLAGS_WORKSPACE = {
+  feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: true },
+};
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -79,6 +85,22 @@ describe("v1-layout-override", () => {
     expect(result.current.workspaceV1).toBe(false);
     expect(result.current.v1LayoutEnabled).toBe(false);
     expect(result.current.canToggleLayout).toBe(false);
+  });
+
+  it("keeps classic layout and hides layout toggle when only new_project is enabled", () => {
+    const { result } = renderHook(() => useV1LayoutOverride(NEW_PROJECT_ONLY_WORKSPACE));
+
+    expect(result.current.workspaceV1).toBe(false);
+    expect(result.current.v1LayoutEnabled).toBe(false);
+    expect(result.current.canToggleLayout).toBe(false);
+  });
+
+  it("matches full v1 layout behavior when both new_project and multica_v1 are enabled", () => {
+    const { result } = renderHook(() => useV1LayoutOverride(BOTH_FLAGS_WORKSPACE));
+
+    expect(result.current.workspaceV1).toBe(true);
+    expect(result.current.v1LayoutEnabled).toBe(true);
+    expect(result.current.canToggleLayout).toBe(true);
   });
 
   it("enables v1 layout by default in a multica_v1 workspace and toggles bidirectionally", () => {

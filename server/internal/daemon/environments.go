@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
@@ -54,6 +55,11 @@ type environmentService struct {
 	workspacesRoot string
 	stateDir       string
 	wake           chan struct{}
+	// trashPath is where a released worktree is moved to be deleted; see
+	// execenv.LocalWorktree.TrashPath.
+	trashPath func(string) (string, error)
+	// releasing is set while releaseWorktrees has work in flight.
+	releasing atomic.Bool
 
 	mu sync.Mutex
 	// tasks maps the env root of each running task to its identity, so a
@@ -169,6 +175,49 @@ func (s *environmentService) servesFrom(dir string) bool {
 	return false
 }
 
+// reserveRemoval is execenv.LocalWorktree.ReserveRemoval. Only declared
+// environments keep a worktree: a detected server is stopped with its run.
+func (s *environmentService) reserveRemoval(worktreePath string) (release func(), ok bool) {
+	if s == nil {
+		return func() {}, true
+	}
+	return s.manager.ReserveRemoval(worktreePath)
+}
+
+// releaseWorktrees removes the worktrees Finalize kept for an environment once
+// the last environment in them has ended. It works in the background, because
+// it waits for the repository's git lock. A removal that fails is tried again
+// for as long as the ended environment stays in the snapshot; after that the
+// worktree goes with its task directory, when GC removes that.
+func (s *environmentService) releaseWorktrees() {
+	worktrees := make(map[string]bool) // whether every environment in it has ended
+	for _, env := range s.manager.Snapshot() {
+		root, _, ok := resolveWorktreePriorEnvRoot(s.workspacesRoot, env.Dir)
+		if !ok {
+			continue
+		}
+		path := filepath.Join(root, execenv.LocalWorktreeDirName)
+		othersEnded, seen := worktrees[path]
+		ended := env.State == localenv.StateExited || env.State == localenv.StateStopped
+		worktrees[path] = ended && (othersEnded || !seen)
+	}
+	maps.DeleteFunc(worktrees, func(path string, ended bool) bool {
+		_, err := os.Lstat(path)
+		return !ended || err != nil
+	})
+	if len(worktrees) == 0 || !s.releasing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.releasing.Store(false)
+		for path := range worktrees {
+			if err := execenv.ReleaseRetainedWorktree(path, s.reserveRemoval, s.trashPath, s.logger); err != nil {
+				s.logger.Warn("environments: could not remove the worktree of an ended environment", "path", path, "error", err)
+			}
+		}
+	}()
+}
+
 // hasActive reports whether any supervised or detected local environment is
 // currently running.
 func (s *environmentService) hasActive() bool {
@@ -251,6 +300,7 @@ func (s *environmentService) run(ctx context.Context) {
 	defer ticker.Stop()
 	for tick := 0; ; tick++ {
 		s.manager.Tick()
+		s.releaseWorktrees()
 		if tick%environmentDetectEvery == 0 {
 			s.initialized.Store(s.detect(ctx) && loadErr == nil)
 		}

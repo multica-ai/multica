@@ -360,7 +360,7 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 			return record(outcome, note)
 		}
 		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: util.UUIDToString(proj.WorkspaceID)})
-		if !featureflags.MulticaV1Enabled(wsCtx, s.featureFlags()) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
 			if manual {
 				return ErrCheckinForbidden
 			}
@@ -938,7 +938,7 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 		WorkspaceID: util.UUIDToString(proj.WorkspaceID),
 	})
-	if !featureflags.MulticaV1Enabled(wsCtx, s.featureFlags()) {
+	if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.featureFlags()) {
 		return db.Project{}, fmt.Errorf("%w: project workbench is not enabled for this workspace", ErrProjectCheckinInput)
 	}
 	if !proj.CheckinLastTaskID.Valid || (proj.CheckinLastTaskID != task.ID && proj.CheckinLastTaskID != chatInputOwnerID(task)) {
