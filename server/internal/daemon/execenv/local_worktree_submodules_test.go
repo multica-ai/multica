@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -594,5 +595,59 @@ func TestSubmoduleDurableGitDirAcceptsFileAtPath(t *testing.T) {
 	got, err := localSubmodule{name: "child", path: "child"}.durableGitDir(source, gitDir)
 	if want := filepath.Join(gitDir, "modules", "child"); err != nil || got != want {
 		t.Fatalf("durableGitDir = %q, %v; want %q", got, err, want)
+	}
+}
+
+// An environment can keep writing to a submodule after the run is delivered.
+// Those edits do not change the parent's tree, so releasing the worktree has
+// to save them itself.
+func TestReleaseRetainedWorktreeSavesLateSubmoduleChanges(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	addLocalTestSubmodule(t, repo, newTestRepo(t), "child", "child")
+	task := prepareForTest(t, repo)
+	task.ReserveRemoval = reserveRefused
+	taskChild := filepath.Join(task.Path, "child")
+	writeTestSubmoduleFile(t, taskChild, "new.txt", "delivered\n")
+	outcome := finalizeOK(t, task)
+	if got := readFile(t, filepath.Join(taskChild, "new.txt")); got != "delivered\n" {
+		t.Fatalf("retained submodule checkout changed: %q", got)
+	}
+
+	writeTestSubmoduleFile(t, taskChild, "new.txt", "edited later\n")
+	if err := ReleaseRetainedWorktree(task.Path, reserveGranted, nil, worktreeTestLogger()); err != nil {
+		t.Fatal(err)
+	}
+	refs := leftoverRefs(t, repo, outcome.Branch)
+	if len(refs) != 1 {
+		t.Fatalf("refs saved at removal = %v, want one with the later edit", refs)
+	}
+	sourceChild := filepath.Join(repo, "child")
+	for rev, want := range map[string]string{outcome.Branch: "delivered", refs[0]: "edited later"} {
+		gitlink := gitRun(t, repo, "rev-parse", rev+":child")
+		if got := gitRun(t, sourceChild, "show", gitlink+":new.txt"); got != want {
+			t.Fatalf("submodule file at %s = %q, want %q", rev, got, want)
+		}
+	}
+}
+
+// The daemon can discard a worktree the preparation helper handed back as
+// JSON. It must still know about submodule work a checkout hook left there.
+func TestDiscardKeepsHookSubmoduleWorkAcrossPreparationHelper(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	addLocalTestSubmodule(t, repo, newTestRepo(t), "child", "child")
+	installTestSubmoduleCheckoutHook(t, repo, "printf 'hook edit\\n' > child/hook.txt\n")
+	data, err := json.Marshal(prepareForTest(t, repo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task LocalWorktree
+	if err := json.Unmarshal(data, &task); err != nil {
+		t.Fatal(err)
+	}
+	task.Discard(worktreeTestLogger())
+	if got := readFile(t, filepath.Join(task.Path, "child", "hook.txt")); got != "hook edit\n" {
+		t.Fatalf("hook file = %q", got)
 	}
 }

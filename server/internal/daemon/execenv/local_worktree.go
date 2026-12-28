@@ -250,8 +250,8 @@ type LocalWorktree struct {
 	// Set by the daemon when a pre-commit step failed in a way that would make
 	// the committed branch wrong (see AbortWithReason).
 	aborted error
-	// Only the preparation process calls Discard. Checkout hooks may have
-	// put edits in a submodule before the agent or provider setup runs.
+	// Checkout hooks may have put edits in a submodule before the agent or
+	// provider setup runs, so Discard must keep the worktree.
 	preserveOnDiscard bool
 }
 
@@ -273,22 +273,24 @@ func (w *LocalWorktree) MarshalJSON() ([]byte, error) {
 	type wire LocalWorktree
 	return json.Marshal(struct {
 		*wire
-		CreatedBranch   bool        `json:"created_branch"`
-		UserState       string      `json:"user_state"`
-		PriorState      string      `json:"prior_state"`
-		Owner           branchOwner `json:"owner"`
-		TracksState     bool        `json:"tracks_state"`
-		SnapshotPending bool        `json:"snapshot_pending"`
-		TaskID          string      `json:"task_id"`
+		CreatedBranch     bool        `json:"created_branch"`
+		UserState         string      `json:"user_state"`
+		PriorState        string      `json:"prior_state"`
+		Owner             branchOwner `json:"owner"`
+		TracksState       bool        `json:"tracks_state"`
+		SnapshotPending   bool        `json:"snapshot_pending"`
+		TaskID            string      `json:"task_id"`
+		PreserveOnDiscard bool        `json:"preserve_on_discard"`
 	}{
-		wire:            (*wire)(w),
-		CreatedBranch:   w.createdBranch,
-		UserState:       w.userState,
-		PriorState:      w.priorState,
-		Owner:           w.owner,
-		TracksState:     w.tracksState,
-		SnapshotPending: w.snapshotPending,
-		TaskID:          w.taskID,
+		wire:              (*wire)(w),
+		CreatedBranch:     w.createdBranch,
+		UserState:         w.userState,
+		PriorState:        w.priorState,
+		Owner:             w.owner,
+		TracksState:       w.tracksState,
+		SnapshotPending:   w.snapshotPending,
+		TaskID:            w.taskID,
+		PreserveOnDiscard: w.preserveOnDiscard,
 	})
 }
 
@@ -296,13 +298,14 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 	type wire LocalWorktree
 	aux := struct {
 		*wire
-		CreatedBranch   bool        `json:"created_branch"`
-		UserState       string      `json:"user_state"`
-		PriorState      string      `json:"prior_state"`
-		Owner           branchOwner `json:"owner"`
-		TracksState     bool        `json:"tracks_state"`
-		SnapshotPending bool        `json:"snapshot_pending"`
-		TaskID          string      `json:"task_id"`
+		CreatedBranch     bool        `json:"created_branch"`
+		UserState         string      `json:"user_state"`
+		PriorState        string      `json:"prior_state"`
+		Owner             branchOwner `json:"owner"`
+		TracksState       bool        `json:"tracks_state"`
+		SnapshotPending   bool        `json:"snapshot_pending"`
+		TaskID            string      `json:"task_id"`
+		PreserveOnDiscard bool        `json:"preserve_on_discard"`
 	}{wire: (*wire)(w)}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -314,6 +317,7 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 	w.tracksState = aux.TracksState
 	w.snapshotPending = aux.SnapshotPending
 	w.taskID = aux.TaskID
+	w.preserveOnDiscard = aux.PreserveOnDiscard
 	return nil
 }
 
