@@ -11,6 +11,10 @@ import { useLocale, useT } from "../../../i18n";
 const HEATMAP_WEEKS = 26;
 const CELL_SIZE = 16;
 const CELL_GAP = 3;
+// A month label starts at its column's left edge and can be wider than the
+// column (French "sept.", Russian "февр."), so the last one needs room past
+// the grid or the SVG viewport cuts it off.
+const RIGHT_GUTTER = 8;
 // Monday-first row order, matching ISO 8601 and the rest of the Weekly
 // aggregation (see #MUL-2382). Labelling alternating rows keeps the density
 // readable without tying the chart structure to one language.
@@ -204,7 +208,8 @@ export function ActivityHeatmap({
   }, [usage, pricings, tz, locale]);
 
   const labelWidth = 28;
-  const svgWidth = labelWidth + HEATMAP_WEEKS * (CELL_SIZE + CELL_GAP);
+  const svgWidth =
+    labelWidth + HEATMAP_WEEKS * (CELL_SIZE + CELL_GAP) + RIGHT_GUTTER;
   const svgHeight = 14 + 7 * (CELL_SIZE + CELL_GAP);
 
   // Vertical stack: heatmap centered up top, insights as a 4-cell stat
@@ -215,8 +220,15 @@ export function ActivityHeatmap({
   return (
     <div className="space-y-4">
       <div className="flex flex-col items-center gap-2">
-        <div className="overflow-x-auto">
-          <svg width={svgWidth} height={svgHeight} className="block">
+        {/* `max-w-full` is what makes this scroll: as a centred flex item it
+            would otherwise size to the grid and spill out of a narrow card.
+            The reversed row starts the scroll at the newest week. */}
+        <div className="flex max-w-full flex-row-reverse overflow-x-auto">
+          <svg
+            width={svgWidth}
+            height={svgHeight}
+            className="block shrink-0"
+          >
             {monthLabels.map((m) => (
               <text
                 key={`${m.label}-${m.week}`}

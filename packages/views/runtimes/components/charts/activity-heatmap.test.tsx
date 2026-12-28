@@ -91,3 +91,18 @@ describe("ActivityHeatmap localization", () => {
     expect(titles.some((title) => title?.endsWith(": 无活动"))).toBe(true);
   });
 });
+
+// jsdom has no layout engine, so this pins the constraint rather than pixels:
+// a centred flex item is sized by its content, so without a max width the
+// scroll container grows to the full grid and spills out of a narrow card.
+describe("ActivityHeatmap in a narrow card", () => {
+  it("caps the scroll container at the card width", () => {
+    const { container } = renderWithI18n(
+      <ActivityHeatmap usage={USAGE} tz="Asia/Shanghai" />,
+    );
+
+    const scroller = container.querySelector("svg")?.parentElement;
+    expect(scroller?.classList).toContain("overflow-x-auto");
+    expect(scroller?.classList).toContain("max-w-full");
+  });
+});
