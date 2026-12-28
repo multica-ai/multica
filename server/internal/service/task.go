@@ -9207,7 +9207,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 // recover as badges through the same query, never as replayed notifications.
 func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
 	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
-	if owner == "" || !featureflags.MulticaV1Enabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+	if owner == "" || !featureflags.ProjectWorkbenchEnabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
 		return
 	}
 	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})

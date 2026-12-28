@@ -29,7 +29,7 @@ var (
 	errProjectChatNotOwner          = errors.New("only the project chat owner can manage its Lead Agent")
 )
 
-func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
+func (h *Handler) workspaceFlagEvalContext(r *http.Request) context.Context {
 	ctx := r.Context()
 	if ec := featureflag.EvalContextFrom(ctx); ec.WorkspaceID == "" {
 		if wsID := h.resolveWorkspaceID(r); wsID != "" {
@@ -39,7 +39,23 @@ func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
 			})
 		}
 	}
-	return featureflags.MulticaV1Enabled(ctx, h.FeatureFlags)
+	return ctx
+}
+
+func (h *Handler) multicaV1EnabledForRequest(r *http.Request) bool {
+	return featureflags.MulticaV1Enabled(h.workspaceFlagEvalContext(r), h.FeatureFlags)
+}
+
+func (h *Handler) requireMulticaV1Enabled(w http.ResponseWriter, r *http.Request) bool {
+	if !h.multicaV1EnabledForRequest(r) {
+		writeErrorCode(w, http.StatusForbidden, "feature_disabled", "multica_v1 is not enabled for this workspace")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
+	return featureflags.ProjectWorkbenchEnabled(h.workspaceFlagEvalContext(r), h.FeatureFlags)
 }
 
 func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.Request) bool {
@@ -1152,7 +1168,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 		WorkspaceID: uuidToString(project.WorkspaceID),
 	})
-	if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+	if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
 		return
 	}
 	// Verify Lead Agent invocation permission AND private-project scope for
