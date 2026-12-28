@@ -832,9 +832,9 @@
   },
   "transcript": {
     "load_earlier_messages": "加载更早的消息",
-    "loading_earlier_messages": "正在加载更早的消息…",
+    "loading_earlier_messages": "正在加载更早的消息...",
     "load_full_message": "显示完整消息",
-    "loading_full_message": "正在加载完整消息…",
+    "loading_full_message": "正在加载完整消息...",
     "load_full_message_failed": "无法加载完整消息。",
     "payload_truncated_note": "消息过大，部分内容已省略。",
     "dialog_title": "智能体执行记录",

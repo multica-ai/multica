@@ -832,9 +832,9 @@
   },
   "transcript": {
     "load_earlier_messages": "載入更早的訊息",
-    "loading_earlier_messages": "正在載入更早的訊息…",
+    "loading_earlier_messages": "正在載入更早的訊息...",
     "load_full_message": "顯示完整訊息",
-    "loading_full_message": "正在載入完整訊息…",
+    "loading_full_message": "正在載入完整訊息...",
     "load_full_message_failed": "無法載入完整訊息。",
     "payload_truncated_note": "訊息過大，部分內容已省略。",
     "dialog_title": "AI 代理執行記錄",

@@ -90,7 +90,7 @@ vi.mock("./agent-transcript-dialog", () => ({
           Close
         </button>
         {isFetchingOlderMessages ? (
-          <span role="status">Loading earlier messages…</span>
+          <span role="status">Loading earlier messages...</span>
         ) : hasOlderMessages && onLoadOlderMessages ? (
           <button type="button" onClick={onLoadOlderMessages}>
             Load earlier
@@ -326,7 +326,7 @@ describe("TranscriptButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "View transcript" }));
     await waitFor(() => expect(screen.getAllByTestId("event")).toHaveLength(1));
     expect(screen.getByTestId("transcript-dialog")).toHaveAttribute("data-complete", "false");
-    expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages...");
     // The next page starts automatically without a click.
     await waitFor(() => expect(listTaskMessagesPage).toHaveBeenCalledTimes(2));
     expect(listTaskMessagesPage).toHaveBeenNthCalledWith(

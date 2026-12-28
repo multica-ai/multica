@@ -858,9 +858,9 @@
   },
   "transcript": {
     "load_earlier_messages": "Load earlier messages",
-    "loading_earlier_messages": "Loading earlier messages…",
+    "loading_earlier_messages": "Loading earlier messages...",
     "load_full_message": "Show full message",
-    "loading_full_message": "Loading full message…",
+    "loading_full_message": "Loading full message...",
     "load_full_message_failed": "Couldn't load the full message.",
     "payload_truncated_note": "Some content was omitted because this message is very large.",
     "dialog_title": "Agent execution transcript",

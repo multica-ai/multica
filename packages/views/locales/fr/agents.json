@@ -858,9 +858,9 @@
   },
   "transcript": {
     "load_earlier_messages": "Charger les messages plus anciens",
-    "loading_earlier_messages": "Chargement des messages plus anciens…",
+    "loading_earlier_messages": "Chargement des messages plus anciens...",
     "load_full_message": "Afficher le message complet",
-    "loading_full_message": "Chargement du message complet…",
+    "loading_full_message": "Chargement du message complet...",
     "load_full_message_failed": "Impossible de charger le message complet.",
     "payload_truncated_note": "Une partie du contenu a été omise car ce message est trop volumineux.",
     "dialog_title": "Transcription d'exécution de l'agent",

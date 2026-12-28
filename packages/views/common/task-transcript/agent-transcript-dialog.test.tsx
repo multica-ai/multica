@@ -359,7 +359,7 @@ function codeBlock(text: string) {
       isFetchingOlderMessages: true,
       onLoadOlderMessages: vi.fn(),
     });
-    expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading earlier messages...");
     expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
   });
 
@@ -398,14 +398,14 @@ function codeBlock(text: string) {
     expect(screen.queryByText("1 command")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy all" })).toBeDisabled();
     // The filter dropdown says its option list is still loading.
-    expect(screen.getAllByText("Loading earlier messages…").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Loading earlier messages...").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Copy all" }));
     expect(copyTextMock).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole("textbox", { name: "Search this run..." }), {
       target: { value: "missing" },
     });
     expect(screen.queryByText("No steps match this search.")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Loading earlier messages…").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Loading earlier messages...").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Copy filtered" })).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Search this run..." }), {
       target: { value: "" },

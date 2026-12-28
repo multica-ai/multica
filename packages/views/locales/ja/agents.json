@@ -689,9 +689,9 @@
   },
   "transcript": {
     "load_earlier_messages": "以前のメッセージを読み込む",
-    "loading_earlier_messages": "以前のメッセージを読み込み中…",
+    "loading_earlier_messages": "以前のメッセージを読み込み中...",
     "load_full_message": "メッセージ全体を表示",
-    "loading_full_message": "メッセージ全体を読み込み中…",
+    "loading_full_message": "メッセージ全体を読み込み中...",
     "load_full_message_failed": "メッセージ全体を読み込めませんでした。",
     "payload_truncated_note": "メッセージが大きすぎるため、一部の内容を省略しました。",
     "dialog_title": "エージェント実行トランスクリプト",
