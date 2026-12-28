@@ -784,19 +784,19 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}
 
-	mcpDir, mcpNotice, err := b.prepareAntigravityMcp(opts)
+	mcpRun, err := b.prepareAntigravityMcp(opts)
 	if err != nil {
 		return nil, err
 	}
 	// Execute owns the MCP directory until the process is running; the reader
 	// goroutine then takes it over, so agy can read it until it exits.
-	releaseMcpDir := func() { removeAntigravityMcpDir(mcpDir) }
+	releaseMcpDir := func() { removeAntigravityMcpDir(mcpRun.dir) }
 	defer func() {
 		if releaseMcpDir != nil {
 			releaseMcpDir()
 		}
 	}()
-	opts.antigravityMcpDir = mcpDir
+	opts.antigravityMcpDir = mcpRun.dir
 
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
@@ -812,7 +812,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.SkillInvocation != nil {
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
 	}
-	prompt += mcpNotice
+	prompt += mcpRun.promptNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
 	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
@@ -893,6 +893,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		scanner := newAgentStreamScanner(stdout)
 
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
+		if mcpRun.warning != "" {
+			trySend(msgCh, Message{Type: MessageNotice, Content: mcpRun.warning})
+		}
 		// Announce the conversation id the moment agy names it so the daemon
 		// pins the resume pointer mid-run. A run that is cancelled or killed
 		// never reaches the terminal Result, and without the pin its follow-up
@@ -1025,7 +1028,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		// follow-up run never observes them. The MCP directory goes too: it
 		// holds credentials and agy has exited.
 		supplements.close()
-		removeAntigravityMcpDir(mcpDir)
+		removeAntigravityMcpDir(mcpRun.dir)
 		duration := time.Since(startTime)
 
 		sessionID := streamSessionID
