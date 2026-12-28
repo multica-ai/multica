@@ -60,8 +60,6 @@ export function ChatPage() {
     backToReturnPath,
     returnEntryPath,
     replaceReturnEntry,
-    seedReturnPath,
-    markReturnPath,
   } = useNavigation();
   const workspaceSlug = useRequiredWorkspaceSlug();
   const wsPaths = useWorkspacePaths();
@@ -101,8 +99,6 @@ export function ChatPage() {
   const pendingListSelection = useRef<ChatSession | null>(null);
   // Back or Forward just landed on the bare list entry.
   const steppedToList = useRef(false);
-  // The conversation this page put over a bare Chat entry in place.
-  const replacedList = useRef<string | null>(null);
 
   // "Composing a brand-new chat" — the user hit ⊕ but hasn't sent yet, so no
   // session exists. At compact widths this decides list-vs-conversation; on desktop the
@@ -123,6 +119,7 @@ export function ChatPage() {
   useEffect(() => {
     if (!isCurrentChatRoute || getCurrentSlug() !== workspaceSlug) {
       pendingListSelection.current = null;
+      steppedToList.current = false;
       return;
     }
     const selection = pendingListSelection.current;
@@ -171,41 +168,10 @@ export function ChatPage() {
       // Switching conversations, or a new chat getting its session on first
       // send, keeps the entry's way back to the list.
       if (live && replaceReturnEntry?.(next)) return;
-      if (live && !current) replacedList.current = live;
       replace(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- searchParams is a fresh object per render; urlSession tracks what matters
   }, [isCurrentChatRoute, workspaceSlug, c.activeSessionId, urlSession]);
-
-  // A conversation opened straight from a link, a notification or a new tab
-  // has no list under it in history. At compact widths, where the
-  // conversation replaces the list, put the list there so Back lands on it
-  // instead of leaving Chat. A conversation reached from the list by anything
-  // other than a row tap is marked as opened from it; one reached from
-  // another conversation (a link between chats) keeps its history as is.
-  const seenUrlSession = useRef<string | null | undefined>(undefined);
-  // A seed still waiting for the user's first tap (see `seedReturnPath`).
-  const cancelSeed = useRef<(() => void) | null>(null);
-  // The compact list unmounts while a conversation is open; this keeps its
-  // scroll offset for the way back.
-  const listScroll = useRef(0);
-  useEffect(() => {
-    const before = seenUrlSession.current;
-    const active = isSurfaceActive && isCompact;
-    seenUrlSession.current = active ? urlSession : undefined;
-    if (active && before === urlSession) return;
-    // The layout widened or the URL moved on: a seed for the old one is stale.
-    cancelSeed.current?.();
-    cancelSeed.current = null;
-    const overList = replacedList.current === urlSession;
-    replacedList.current = null;
-    if (!active || !urlSession) return;
-    // A conversation that took over the bare entry (the last chat, resumed)
-    // has no list under it either.
-    if (before === undefined || overList) cancelSeed.current = seedReturnPath?.(wsPaths.chat()) ?? null;
-    else if (before === null) markReturnPath?.(wsPaths.chat());
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the URL and layout, not to path helpers
-  }, [isSurfaceActive, isCompact, urlSession]);
 
   // A new chat has no URL of its own, so at compact widths its history entry
   // repeats the list's URL, marked as pushed from the list. Back closes the
@@ -417,7 +383,7 @@ export function ChatPage() {
         onSelectSession={handleSelect}
         onArchive={handleArchive}
         onPrefetchSession={prefetchSession}
-        scrollMemory={listScroll}
+        scrollRestoration
       />
     </div>
   );

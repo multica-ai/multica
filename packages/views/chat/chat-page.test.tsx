@@ -410,9 +410,8 @@ function renderPage(
   {
     strict = false,
     entry = null,
-    cancelSeed = () => {},
     v1 = false,
-  }: { strict?: boolean; entry?: string | null; cancelSeed?: () => void; v1?: boolean } = {},
+  }: { strict?: boolean; entry?: string | null; v1?: boolean } = {},
 ) {
   const pushWithReturnPath = vi.fn();
   const backToReturnPath = vi.fn((_path: string) => false);
@@ -420,8 +419,6 @@ function renderPage(
   // NavigationAdapter.returnEntryPath); tests move it to model Back/Forward.
   const returnEntryPath = vi.fn((_from: string): string | null => entry);
   const replaceReturnEntry = vi.fn((_path: string) => false);
-  const seedReturnPath = vi.fn((_from: string) => cancelSeed);
-  const markReturnPath = vi.fn();
   const replace = vi.fn();
   let navigation: NavigationAdapter = {
     push: vi.fn(),
@@ -429,8 +426,6 @@ function renderPage(
     backToReturnPath,
     returnEntryPath,
     replaceReturnEntry,
-    seedReturnPath,
-    markReturnPath,
     replace,
     back: vi.fn(),
     pathname: "/acme/chat",
@@ -469,8 +464,6 @@ function renderPage(
     backToReturnPath,
     returnEntryPath,
     replaceReturnEntry,
-    seedReturnPath,
-    markReturnPath,
     replace,
     rerender: (
       { pathname, search }: { pathname?: string; search?: string } = {},
@@ -588,60 +581,6 @@ describe("ChatPage URL synchronization", () => {
     expect(replace).toHaveBeenCalledWith("/acme/chat");
   });
 
-  it("puts the list under a conversation opened directly at compact widths", () => {
-    layout.width = FOLD_INNER_PORTRAIT;
-    const cancelSeed = vi.fn();
-    const { seedReturnPath, markReturnPath } = renderPage("session=session-1", {
-      strict: true,
-      cancelSeed,
-    });
-
-    expect(seedReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
-    expect(markReturnPath).not.toHaveBeenCalled();
-    // Strict Mode's second effect pass keeps the seed waiting for a tap.
-    expect(cancelSeed).not.toHaveBeenCalled();
-  });
-
-  it("drops a seed still waiting for a tap when the layout widens", () => {
-    layout.width = FOLD_INNER_PORTRAIT;
-    const cancelSeed = vi.fn();
-    const { seedReturnPath, rerender } = renderPage("session=session-1", { cancelSeed });
-
-    layout.width = DESKTOP;
-    rerender();
-
-    expect(cancelSeed).toHaveBeenCalledOnce();
-    expect(seedReturnPath).toHaveBeenCalledOnce();
-  });
-
-  it("drops a seed still waiting for a tap when the URL moves to another conversation", () => {
-    layout.width = FOLD_INNER_PORTRAIT;
-    const cancelSeed = vi.fn();
-    const { seedReturnPath, rerender } = renderPage("session=session-1", { cancelSeed });
-
-    rerender({ search: "session=session-2" });
-
-    expect(cancelSeed).toHaveBeenCalledOnce();
-    expect(seedReturnPath).toHaveBeenCalledOnce();
-  });
-
-  it("leaves history alone for a conversation opened directly on desktop", () => {
-    const { seedReturnPath, markReturnPath } = renderPage("session=session-1");
-
-    expect(seedReturnPath).not.toHaveBeenCalled();
-    expect(markReturnPath).not.toHaveBeenCalled();
-  });
-
-  it("marks a conversation a link opened over the compact list", () => {
-    layout.width = FOLD_INNER_PORTRAIT;
-    const { seedReturnPath, markReturnPath, rerender } = renderPage("");
-
-    rerender({ search: "session=session-9" });
-
-    expect(markReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
-    expect(seedReturnPath).not.toHaveBeenCalled();
-  });
-
   it.each([
     { width: FOLD_INNER_PORTRAIT, shown: null },
     { width: DESKTOP, shown: "session-1" },
@@ -657,32 +596,6 @@ describe("ChatPage URL synchronization", () => {
     expect(storeRef.current.activeSessionId).toBe(shown);
     if (shown) expect(replace).toHaveBeenCalledExactlyOnceWith(`/acme/chat?session=${shown}`);
     else expect(replace).not.toHaveBeenCalled();
-  });
-
-  it("puts the list under the last chat a bare 1.0 link returns to", () => {
-    layout.width = FOLD_INNER_PORTRAIT;
-    storeRef.current = { activeSessionId: "session-1" };
-    const { replace, seedReturnPath, markReturnPath, rerender } = renderPage("", {
-      v1: true,
-      strict: true,
-    });
-    expect(replace).toHaveBeenCalledWith("/acme/chat?session=session-1");
-
-    rerender({ search: "session=session-1" });
-
-    expect(seedReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat");
-    expect(markReturnPath).not.toHaveBeenCalled();
-  });
-
-  it("keeps the history of a link from one conversation to another", () => {
-    layout.width = FOLD_INNER_PORTRAIT;
-    const { seedReturnPath, markReturnPath, rerender } = renderPage("session=session-1");
-    seedReturnPath.mockClear();
-
-    rerender({ search: "session=session-2" });
-
-    expect(seedReturnPath).not.toHaveBeenCalled();
-    expect(markReturnPath).not.toHaveBeenCalled();
   });
 
   it("keeps the way back to the list when the conversation switches", () => {

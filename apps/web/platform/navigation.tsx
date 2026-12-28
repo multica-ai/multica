@@ -18,11 +18,9 @@ import { detectWebOS } from "./client-os";
 import {
   backToReturnPath,
   canGoBackInApp,
-  markReturnPath,
   pushWithReturnPath,
   replaceReturnEntry,
   returnEntryPath,
-  seedReturnPath,
 } from "./in-app-history";
 
 /**
@@ -131,8 +129,6 @@ function NavigationProviderInner({
     backToReturnPath,
     returnEntryPath,
     replaceReturnEntry,
-    seedReturnPath,
-    markReturnPath,
     pathname,
     searchParams: new URLSearchParams(searchParams.toString()),
     hash,

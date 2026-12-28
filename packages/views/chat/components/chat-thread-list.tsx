@@ -105,7 +105,7 @@ export function ChatThreadList({
   onSelectSession,
   onArchive,
   onPrefetchSession,
-  scrollMemory,
+  scrollRestoration = false,
 }: {
   sessions: ChatSession[];
   agents: Agent[];
@@ -118,12 +118,8 @@ export function ChatThreadList({
   onArchive: (session: ChatSession) => void;
   /** Warm a session's messages and context on pointer hover or keyboard focus. */
   onPrefetchSession?: (sessionId: string) => void;
-  /**
-   * Holds the history view's scroll offset while the list is unmounted (a
-   * compact layout swaps it for the conversation), so it comes back where the
-   * user left it.
-   */
-  scrollMemory?: { current: number };
+  /** Restore the history view's scroll position for this route (see `SessionHistoryList`). */
+  scrollRestoration?: boolean;
 }) {
   const { t } = useT("chat");
   const { t: tCommon } = useT("common");
@@ -731,7 +727,7 @@ export function ChatThreadList({
         renderRow={renderRow}
         footer={archivedEntry}
         animateExit
-        scrollMemory={scrollMemory}
+        scrollRestoration={scrollRestoration}
       />
       {rowContextMenu}
     </>

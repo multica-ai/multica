@@ -1,12 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Virtuoso, type Components } from "react-virtuoso";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import type { ChatSession } from "@multica/core/types";
+import { useRestoredScrollRef } from "../../platform";
 
 type ListContext = { footer?: ReactNode };
 
@@ -58,7 +59,7 @@ export function SessionHistoryList({
   maxHeight,
   estimatedRowHeight = 56,
   animateExit = false,
-  scrollMemory,
+  scrollRestoration = false,
 }: {
   sessions: ChatSession[];
   renderRow: (session: ChatSession) => ReactNode;
@@ -68,24 +69,20 @@ export function SessionHistoryList({
   /** Smoothly collapse rows as they leave the list (for small/medium lists). */
   animateExit?: boolean;
   /**
-   * With `animateExit`: restore this scroll offset on mount and keep it up to
-   * date from a passive scroll listener (one read per event, no writes).
+   * With `animateExit`: restore the route's saved scroll position on mount.
+   * Off for lists shown over another route (peeks), whose own list has the key.
    */
-  scrollMemory?: { current: number };
+  scrollRestoration?: boolean;
 }) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  useLayoutEffect(() => {
-    if (!scrollEl || !scrollMemory) return;
-    if (scrollMemory.current > 0) scrollEl.scrollTop = scrollMemory.current;
-    // Keep the offset as the user scrolls. Reading it on unmount is too late:
-    // the commit that swaps the list out can first remove the header above
-    // it, and the taller box clamps the offset before cleanup runs.
-    const remember = () => {
-      scrollMemory.current = scrollEl.scrollTop;
-    };
-    scrollEl.addEventListener("scroll", remember, { passive: true });
-    return () => scrollEl.removeEventListener("scroll", remember);
-  }, [scrollEl, scrollMemory]);
+  const restoreScrollRef = useRestoredScrollRef("list");
+  const attachScrollEl = useCallback(
+    (el: HTMLDivElement | null) => {
+      setScrollEl(el);
+      if (scrollRestoration) restoreScrollRef(el);
+    },
+    [restoreScrollRef, scrollRestoration],
+  );
   const height =
     maxHeight == null
       ? "100%"
@@ -95,7 +92,8 @@ export function SessionHistoryList({
     const virtualize = sessions.length > SESSION_LIST_VIRTUALIZE_AFTER;
     return (
       <div
-        ref={setScrollEl}
+        ref={attachScrollEl}
+        data-tab-scroll-root={scrollRestoration ? "list" : undefined}
         data-chat-session-scroller=""
         className={cn(
           "overflow-x-hidden overflow-y-auto",
@@ -107,7 +105,6 @@ export function SessionHistoryList({
           scrollEl ? (
             <Virtuoso
               customScrollParent={scrollEl}
-              initialScrollTop={scrollMemory?.current}
               data={sessions}
               defaultItemHeight={estimatedRowHeight}
               increaseViewportBy={200}

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { describe, expect, it } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { render } from "@testing-library/react";
 import type { ChatSession } from "@multica/core/types";
+import { ScrollRestorationProvider } from "../../platform";
 import { SessionHistoryList } from "./session-history-list";
 
 const at = "2026-01-01T00:00:00Z";
@@ -13,41 +14,33 @@ const sessions = Array.from({ length: 5 }, (_, i) => ({
   created_at: at,
 })) as unknown as ChatSession[];
 
-function renderList(scrollMemory: { current: number }) {
-  return render(
-    <SessionHistoryList
-      sessions={sessions}
-      renderRow={(session) => <div>{session.title}</div>}
-      animateExit
-      scrollMemory={scrollMemory}
-    />,
+function renderList(scrollRestoration?: boolean) {
+  const get = vi.fn((key: string) => (key === "list" ? { top: 240, height: 900 } : undefined));
+  const { container } = render(
+    <ScrollRestorationProvider adapter={{ get }}>
+      <SessionHistoryList
+        sessions={sessions}
+        renderRow={(session) => <div>{session.title}</div>}
+        animateExit
+        scrollRestoration={scrollRestoration}
+      />
+    </ScrollRestorationProvider>,
   );
+  return container.querySelector<HTMLElement>("[data-chat-session-scroller]")!;
 }
 
-const scroller = (container: HTMLElement) =>
-  container.querySelector<HTMLElement>("[data-chat-session-scroller]")!;
+describe("SessionHistoryList scroll restoration", () => {
+  it("restores the route's saved position and marks its scroller for capture", () => {
+    const el = renderList(true);
 
-describe("SessionHistoryList scroll memory", () => {
-  it("keeps the offset the user scrolled to and restores it on the next mount", () => {
-    const memory = { current: 0 };
-    const first = renderList(memory);
-    const el = scroller(first.container);
-    el.scrollTop = 240;
-    fireEvent.scroll(el);
-    expect(memory.current).toBe(240);
-
-    // Whatever happens to the box as the list leaves, the stored offset stays.
-    el.scrollTop = 190;
-    first.unmount();
-    expect(memory.current).toBe(240);
-
-    const second = renderList(memory);
-    expect(scroller(second.container).scrollTop).toBe(240);
+    expect(el.scrollTop).toBe(240);
+    expect(el).toHaveAttribute("data-tab-scroll-root", "list");
   });
 
-  it("leaves a fresh list at the top", () => {
-    const view = renderList({ current: 0 });
+  it("leaves the route's saved position alone unless asked", () => {
+    const el = renderList();
 
-    expect(scroller(view.container).scrollTop).toBe(0);
+    expect(el.scrollTop).toBe(0);
+    expect(el).not.toHaveAttribute("data-tab-scroll-root");
   });
 });
