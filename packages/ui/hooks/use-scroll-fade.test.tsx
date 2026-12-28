@@ -43,17 +43,19 @@ function trackMeasures(el: HTMLElement): () => number {
 function Host({
   box,
   axis,
+  suppressEnd,
   onRender,
   onStyle,
 }: {
   box: { client: number; scroll: number; position?: number };
   axis?: "vertical" | "horizontal";
+  suppressEnd?: boolean;
   onRender?: () => void;
   onStyle?: (style: CSSProperties | undefined) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [, bump] = useState(0);
-  const style = useScrollFade(ref, 32, axis ?? "vertical");
+  const style = useScrollFade(ref, 32, axis ?? "vertical", { suppressEnd });
   onRender?.();
   onStyle?.(style);
   return (
@@ -204,5 +206,27 @@ describe("useScrollFade", () => {
     const mask = String(styles.at(-1)?.maskImage ?? "");
     expect(mask).toContain("transparent 0%");
     expect(mask).toContain("transparent 100%");
+  });
+
+  it("omits the mask at the top when suppressEnd is enabled", () => {
+    const styles: (CSSProperties | undefined)[] = [];
+    render(<Host box={{ client: 100, scroll: 400 }} suppressEnd onStyle={(s) => styles.push(s)} />);
+    act(() => flushRaf());
+    expect(styles.at(-1)).toBeUndefined();
+  });
+
+  it("keeps the start fade and omits the end fade in the middle when suppressEnd is enabled", () => {
+    const styles: (CSSProperties | undefined)[] = [];
+    render(
+      <Host
+        box={{ client: 100, scroll: 400, position: 150 }}
+        suppressEnd
+        onStyle={(s) => styles.push(s)}
+      />,
+    );
+    act(() => flushRaf());
+    const mask = String(styles.at(-1)?.maskImage ?? "");
+    expect(mask).toContain("transparent 0%");
+    expect(mask).not.toContain("transparent 100%");
   });
 });

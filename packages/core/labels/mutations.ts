@@ -9,6 +9,7 @@ import {
   onIssueLabelsChanged,
   patchIssueLabels,
 } from "../issues/ws-updaters";
+import { flushIssueProjectionRefresh } from "../issues/projection-refresh";
 import type {
   Label,
   CreateLabelRequest,
@@ -213,6 +214,7 @@ export function useAttachLabel(issueId: string) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: labelKeys.byIssue(wsId, issueId) });
       invalidateIssueLabelDerivatives(qc, wsId);
+      flushIssueProjectionRefresh(qc, wsId);
     },
   });
 }
@@ -272,6 +274,7 @@ export function useDetachLabel(issueId: string) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: labelKeys.byIssue(wsId, issueId) });
       invalidateIssueLabelDerivatives(qc, wsId);
+      flushIssueProjectionRefresh(qc, wsId);
     },
   });
 }

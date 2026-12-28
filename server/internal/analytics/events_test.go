@@ -47,3 +47,50 @@ func TestOnboardingSourceSubmittedSetOnlyWhenAnswered(t *testing.T) {
 		t.Fatalf("declined: acquisition_source property = %#v, want empty []string", declined.Properties["acquisition_source"])
 	}
 }
+
+func TestCommercializationEventsShapeAndPostHogEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		count int
+		want  string
+	}{
+		{0, ""},
+		{1, "1"},
+		{2, "2-4"},
+		{4, "2-4"},
+		{5, "5+"},
+		{12, "5+"},
+	} {
+		if got := HumanMemberBucket(tc.count); got != tc.want {
+			t.Fatalf("HumanMemberBucket(%d) = %q, want %q", tc.count, got, tc.want)
+		}
+	}
+
+	for _, name := range []string{EventTrialStarted, EventCheckoutStarted, EventCheckoutCompleted} {
+		if IsMetricsOnly(name) {
+			t.Fatalf("%s must ship to PostHog, not be metrics-only", name)
+		}
+	}
+
+	trial := TrialStarted("user-1", "ws-1", "business", "existing_workspace", "web", "launch_offer", 3)
+	if trial.Name != EventTrialStarted || trial.DistinctID != "user-1" || trial.WorkspaceID != "ws-1" ||
+		trial.Properties["plan"] != "business" || trial.Properties["trial_source"] != "existing_workspace" ||
+		trial.Properties["human_member_bucket"] != "2-4" || trial.Properties["$insert_id"] != "trial_started:ws-1" {
+		t.Fatalf("unexpected trial_started event: %+v", trial)
+	}
+
+	started := CheckoutStarted("user-1", "ws-1", "subscription", "pro", "year", "", "desktop", "member_limit", 5, 0, 1)
+	if started.Name != EventCheckoutStarted || started.Properties["plan"] != "pro" ||
+		started.Properties["interval"] != "year" || started.Properties["additional_seats"] != 1 ||
+		started.Properties["human_member_bucket"] != "5+" || started.Properties["client_type"] != "desktop" ||
+		started.Properties["trigger_source"] != "member_limit" {
+		t.Fatalf("unexpected checkout_started event: %+v", started)
+	}
+
+	completed := CheckoutCompleted("", "ws-1", "evt_123", "autopilot_addon", "", "", "autopilot_runs", "USD", "paid", 1, 0, 2, 2000, 2000)
+	if completed.Name != EventCheckoutCompleted || completed.DistinctID != "workspace:ws-1" ||
+		completed.Properties["$insert_id"] != "stripe:evt_123" || completed.Properties["addon"] != "autopilot_runs" ||
+		completed.Properties["currency"] != "usd" || completed.Properties["human_member_bucket"] != "1" ||
+		completed.Properties["packs"] != 2 || completed.Properties["runs"] != 2000 {
+		t.Fatalf("unexpected checkout_completed event: %+v", completed)
+	}
+}

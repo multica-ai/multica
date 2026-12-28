@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { History, Loader2 } from "@multica/ui/icons";
+import { History } from "@multica/ui/icons";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { ChatSession } from "@multica/core/types";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
+import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useT } from "../../i18n";
 import { BOTTOM_BAR_ICON_ITEM_CLASS } from "../../layout/bottom-bar-styles";
 import { AppLink } from "../../navigation";
@@ -58,16 +59,31 @@ export function ChatBarHistory({
   const { t } = useT("chat");
   const p = useWorkspacePaths();
   const [open, setOpen] = useState(false);
+  // Grouped as of when the popover opened: "today" is read off the clock then.
+  // The rows stay until the closing animation ends (packages/ui/docs/motion.md).
+  // Dropping them at once took focus off a picked row mid-exit, and the
+  // popover then pulled focus back from the chat window's compose box.
+  const [openedAt, setOpenedAt] = useState<Date | null>(null);
+  const handleOpenChange = (next: boolean) => {
+    if (next) setOpenedAt(new Date());
+    setOpen(next);
+  };
+  const handleOpenChangeComplete = (next: boolean) => {
+    if (!next) setOpenedAt(null);
+  };
   const formatTimeAgo = useFormatTimeAgo();
-  // Grouped when the popover opens: "today" is read off the clock then.
   const groups = useMemo(
-    () => (open ? groupChatHistory(sessions, new Date()) : []),
-    [open, sessions],
+    () => (openedAt ? groupChatHistory(sessions, openedAt) : []),
+    [openedAt, sessions],
   );
   const label = t(($) => $.bar.history);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={handleOpenChange}
+      onOpenChangeComplete={handleOpenChangeComplete}
+    >
       <TooltipHint label={label}>
         <PopoverTrigger aria-label={label} className={BOTTOM_BAR_ICON_ITEM_CLASS}>
           <History aria-hidden />
@@ -114,7 +130,7 @@ export function ChatBarHistory({
                   >
                     <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
                       {running ? (
-                        <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                        <Spinner aria-hidden className="size-3.5 text-muted-foreground" />
                       ) : session.has_unread ? (
                         <span className="size-1.5 rounded-full bg-brand" />
                       ) : null}

@@ -44,6 +44,7 @@ vi.mock("../navigation/context", () => {
 vi.mock("@multica/ui/components/common/theme-provider", () => ({
   useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
+vi.mock("./issue-shortcuts", () => ({ IssueShortcuts: () => null }));
 
 function SidebarCount() {
   const count = useInboxUnreadCount("ws-1");
@@ -63,6 +64,7 @@ afterEach(() => {
 
 it("a closed, mounted search palette defers hidden inbox events alongside the sidebar", async () => {
   const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
   const view = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { search: enSearch, layout: enLayout, projects: enProjects } }}>

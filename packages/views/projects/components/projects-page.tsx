@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { ProjectReplyMark } from "./project-chat-activity";
+import { useCallback, useId, useMemo, useState } from "react";
+import { motion } from "motion/react";
+import { useReducedMotion } from "@multica/core/appearance";
+import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { ProgressRing as UIProgressRing } from "@multica/ui/components/ui/progress-ring";
+import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
 import {
   Archive,
   ArchiveRestore,
@@ -19,6 +25,7 @@ import {
   projectLastActivityAt,
   useProjectsPagePrefsSync,
   projectListOptions,
+  useShowsProjectActivity,
   useUpdateProject,
   useProjectViewStore,
   type ProjectColumnKey,
@@ -33,7 +40,9 @@ import {
   useCreatePin,
 } from "@multica/core/pins";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIsGuest } from "@multica/core/permissions";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useAppShell } from "../../layout/app-shell-context";
 import { useAuthStore } from "@multica/core/auth";
 import { useActorName } from "@multica/core/workspace/hooks";
 import {
@@ -41,6 +50,7 @@ import {
   memberListOptions,
 } from "@multica/core/workspace/queries";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
+import { folderPathName } from "@multica/core/projects/folder-tree";
 import { useModalStore } from "@multica/core/modals";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { FILTER_ITEM_CLASS, HoverCheck } from "../../common/hover-check";
@@ -84,7 +94,7 @@ import {
 import { ProjectIcon } from "./project-icon";
 import { ProjectsIntro } from "./projects-intro";
 import { useT } from "../../i18n";
-import { DeleteProjectsDialog, ProjectRowActions } from "./project-row-actions";
+import { DeleteProjectsDialog, ProjectRowActions, V1ProjectSidebarToggle } from "./project-row-actions";
 import { useArchiveProjects, useRestoreProjects } from "./project-archive";
 import { getProjectFoldersExtension, useProjectFolders } from "../../extensions";
 import { useFormatRelativeDate } from "./labels";
@@ -133,27 +143,20 @@ function leadFilterValue(p: Project): string | null {
 function ProgressRing({ project }: { project: Project }) {
   const progress = getProjectProgress(project);
   if (progress.scope === 0) return <CollectionEmptyValue />;
-  const pct = progress.percent;
   return (
     <span className="flex items-center gap-1.5">
-      <span className="relative h-3.5 w-3.5">
-        <svg className="h-3.5 w-3.5 -rotate-90" viewBox="0 0 16 16">
-          <circle className="text-muted" strokeWidth="2" stroke="currentColor" fill="none" r="6" cx="8" cy="8" />
-          <circle
-            className="text-info"
-            strokeWidth="2"
-            stroke="currentColor"
-            fill="none"
-            r="6"
-            cx="8"
-            cy="8"
-            strokeDasharray={`${pct * 0.377} 37.7`}
-            strokeLinecap="round"
-          />
-        </svg>
-      </span>
-      <span className="tabular-nums">
-        {progress.completed}/{progress.scope}
+      <UIProgressRing
+        done={progress.completed}
+        total={progress.scope}
+        size={14}
+        strokeWidth={2}
+        activeClassName="text-info"
+        completeClassName="text-info"
+      />
+      <span className="inline-flex items-baseline tabular-nums">
+        <NumberFlow value={progress.completed} format={{ maximumFractionDigits: 0 }} />
+        <span>/</span>
+        <NumberFlow value={progress.scope} format={{ maximumFractionDigits: 0 }} />
       </span>
     </span>
   );
@@ -320,6 +323,9 @@ export function ProjectsPage() {
   const wsId = useWorkspaceId();
   const wsPaths = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
   const { getActorName } = useActorName();
 
   const layout = useProjectViewStore((s) => s.layout);
@@ -351,6 +357,8 @@ export function ProjectsPage() {
   const updateProject = useUpdateProject();
 
   const { data: projects = [], isLoading } = useQuery(projectListOptions(wsId));
+  // Rows sort by and show each project's recent activity.
+  useShowsProjectActivity(wsId);
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: pins = [] } = useQuery({
@@ -526,7 +534,11 @@ export function ProjectsPage() {
       if (field === "folder") {
         const folder = folders.folders.find((f) => f.id === key);
         return folder
-          ? { label: folder.name, icon: <Folder className="size-4 shrink-0 text-muted-foreground" /> }
+          ? {
+              // Subfolders' names repeat across parents, so a group names the whole path.
+              label: folderPathName(folder.id, folders.folders),
+              icon: <Folder className="size-4 shrink-0 text-muted-foreground" />,
+            }
           : {
               label: folders.labels.noFolder,
               icon: <FolderMinus className="size-4 shrink-0 text-muted-foreground" />,
@@ -610,6 +622,7 @@ export function ProjectsPage() {
             icon={<ProjectIcon project={project} size="sm" />}
             title={project.title}
             titleTooltip={project.title}
+            badges={<ProjectReplyMark projectId={project.id} />}
             muted={isProjectArchived(project)}
           />
         ),
@@ -756,8 +769,21 @@ export function ProjectsPage() {
               <span className="tabular-nums">{formatRelativeDate(project.created_at)}</span>
             ),
           },
+      ...(v1Enabled && !guest && scope !== "archived"
+        ? [
+            {
+              key: "sidebar",
+              width: 24,
+              core: true,
+              interactive: true,
+              cell: (project: Project) => (
+                <V1ProjectSidebarToggle project={project} pinned={pinnedProjectIds.has(project.id)} variant="star" />
+              ),
+            },
+          ]
+        : []),
     ],
-    [t, formatRelativeDate, scope, restore],
+    [t, formatRelativeDate, scope, restore, v1Enabled, guest, pinnedProjectIds],
   );
 
   const sort: CollectionSort = {
@@ -769,6 +795,8 @@ export function ProjectsPage() {
   };
 
   const showEmpty = !isLoading && projects.length === 0;
+  const viewToggleIndicatorId = useId();
+  const reduceMotion = useReducedMotion();
   const countBadge = (n: number) => (
     <span className="ml-auto pl-3 text-caption text-muted-foreground">{n}</span>
   );
@@ -923,19 +951,31 @@ export function ProjectsPage() {
                   aria-label={t(($) => $.toolbar.view)}
                   className="grid grid-cols-2 gap-0.5 rounded-lg bg-muted p-0.5"
                 >
-                  {LAYOUTS.map(({ layout: option, Icon }) => (
-                    <Toggle
-                      key={option}
-                      pressed={layout === option}
-                      onPressedChange={() => changeLayout(option)}
-                      className="h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-background"
-                    >
-                      <Icon className="size-4" />
-                      <span className="max-w-full truncate">
-                        {option === "table" ? t(($) => $.page.view_table) : t(($) => $.page.view_board)}
-                      </span>
-                    </Toggle>
-                  ))}
+                  {LAYOUTS.map(({ layout: option, Icon }) => {
+                    const active = layout === option;
+                    return (
+                      <Toggle
+                        key={option}
+                        pressed={active}
+                        onPressedChange={() => changeLayout(option)}
+                        className="relative h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-transparent"
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId={viewToggleIndicatorId}
+                            transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
+                            aria-hidden="true"
+                            data-slot="view-toggle-indicator"
+                            className="pointer-events-none absolute inset-0 rounded-md bg-background shadow-surface"
+                          />
+                        )}
+                        <Icon className="relative z-10 size-4" />
+                        <span className="relative z-10 max-w-full truncate">
+                          {option === "table" ? t(($) => $.page.view_table) : t(($) => $.page.view_board)}
+                        </span>
+                      </Toggle>
+                    );
+                  })}
                 </div>
               }
             />

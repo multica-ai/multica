@@ -27,12 +27,12 @@ jobs:
     steps:
       # Use the reviewed gate on main, including for retries of older tags.
       # Never run code from a caller-supplied tag with the write token.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           ref: main
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v4.3.0
+      - uses: actions/setup-node@v4.4.0
         with:
           node-version: 22
           cache: pnpm

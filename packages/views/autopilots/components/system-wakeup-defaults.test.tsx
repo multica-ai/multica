@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Toaster, toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useUpdateIssueSystemWakeup } from "@multica/core/issues";
@@ -40,17 +42,42 @@ function mount(onShowCustomized = vi.fn(), extra?: ReactNode) {
 }
 
 beforeEach(() => {
+  toast.dismiss();
   role = "admin";
   list.mockReset().mockResolvedValue([
-    { rule: "child_done", enabled: true, instruction: "", builtin_instruction: "Advance the next stage.", customized: 2 },
+    { rule: "child_done", enabled: true, timing: "closed", instruction: "", builtin_instruction: "Advance the next stage.", customized: 2 },
   ]);
   update.mockReset().mockResolvedValue(undefined);
 });
 
+const timing = () => screen.findByRole("combobox", { name: "Wake the parent's assignee" });
+
+async function choose(name: string) {
+  const user = userEvent.setup();
+  await user.click(await timing());
+  await user.click(await screen.findByRole("option", { name }));
+}
+
+it("changes when the workspace wakes a parent's assignee", async () => {
+  mount();
+  expect(await timing()).toHaveTextContent("After all are closed");
+  await choose("After all are delivered");
+  await waitFor(() => expect(update).toHaveBeenCalledWith("child_done", { enabled: true, timing: "delivered" }));
+});
+
+it("offers no timing to a server that would reject one", async () => {
+  list.mockResolvedValue([{ rule: "child_done", enabled: false, instruction: "", builtin_instruction: "", customized: 0 }]);
+  mount();
+  const user = userEvent.setup();
+  await user.click(await timing());
+  expect((await screen.findAllByRole("option")).map((option) => option.getAttribute("aria-label"))).toEqual(["After all are closed", "Don't wake"]);
+  await user.click(screen.getByRole("option", { name: "After all are closed" }));
+  await waitFor(() => expect(update).toHaveBeenCalledWith("child_done", { enabled: true }));
+});
+
 it("turns the sub-issue rule's default off and saves a workspace instruction", async () => {
   mount();
-  const toggle = await screen.findByRole("switch", { name: "On by default" });
-  fireEvent.click(toggle);
+  await choose("Don't wake");
   await waitFor(() => expect(update).toHaveBeenCalledWith("child_done", { enabled: false }));
 
   fireEvent.click(screen.getByRole("button", { name: "Edit default instruction" }));
@@ -74,6 +101,25 @@ it("keeps the dialog and the draft open when saving fails", async () => {
   expect(screen.getByRole("textbox", { name: "Default instruction" })).toHaveValue("Draft");
 });
 
+it("shows a default toggle failure after leaving the wakeup list", async () => {
+  let rejectRequest!: (error: Error) => void;
+  update.mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  renderWithI18n(<Toaster />);
+  const view = renderWithI18n(
+    <QueryClientProvider client={client}>
+      <SystemWakeupDefaults onShowCustomized={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await choose("Don't wake");
+  await waitFor(() => expect(update).toHaveBeenCalled());
+  view.unmount();
+
+  await act(async () => { rejectRequest(new Error("offline")); });
+
+  expect(await screen.findByText("Could not save the default.")).toBeVisible();
+});
+
 it("lists the issues that use their own setting", async () => {
   const onShowCustomized = mount();
   fireEvent.click(
@@ -91,7 +137,7 @@ it("counts an issue that sets its own rule without leaving the page", async () =
     customized = 1;
   });
   mount(vi.fn(), <IssueRuleSwitch />);
-  await screen.findByRole("switch", { name: "On by default" });
+  await timing();
   expect(screen.queryByRole("button", { name: /own setting/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Turn off on this issue" }));
   expect(await screen.findByRole("button", { name: /1 open issue has its own setting/ })).toBeVisible();
@@ -100,7 +146,7 @@ it("counts an issue that sets its own rule without leaving the page", async () =
 it("shows the default read-only to members who cannot change it", async () => {
   role = "member";
   mount();
-  expect(await screen.findByRole("switch", { name: "On by default" })).toHaveAttribute("aria-disabled", "true");
+  expect(await timing()).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "View default instruction" }));
   expect(await screen.findByText("Only owners and admins can change these defaults.")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Default instruction" })).toBeDisabled();

@@ -135,6 +135,18 @@ describe("viewSidebarRequest", () => {
     });
   });
 
+  it("resolves a date preset against the viewer's day", () => {
+    const filters = viewSidebarRequest(
+      { ...workspace, query: { dateFilter: { field: "created_at", preset: "today" } } },
+      TODAY,
+    )?.table.filters;
+    expect(filters?.date).toEqual({
+      field: "created_at",
+      start: new Date(2026, 2, 11).toISOString(),
+      end: new Date(2026, 2, 12).toISOString(),
+    });
+  });
+
   it("keeps the conditions the plain list endpoint could not express", () => {
     const filters = (query: Record<string, unknown>) => viewSidebarRequest({ ...workspace, query }, TODAY)?.table.filters;
     expect(filters({ relationFilters: ["assigned"] })).toMatchObject({ relations: ["assigned"] });
@@ -225,6 +237,28 @@ describe("builtinSidebarRequest", () => {
     }
     const none = { ...DEFAULT_SIDEBAR_ISSUE_SETTINGS, hiddenStatuses: STATUSES.map((s) => s.key) };
     expect(builtinSidebarRequest("all_issues", none, STATUSES)).toBeNull();
+  });
+
+  it("keeps Working unfiltered by sidebar hidden statuses and sub-issue preference, while preserving sort", () => {
+    const defaultHidden = builtinSidebarRequest("working", DEFAULT_SIDEBAR_ISSUE_SETTINGS, STATUSES, ["i2", "i1"]);
+    expect(defaultHidden?.table).toEqual({
+      scope: { kind: "workspace" },
+      filters: { working_issue_ids: ["i1", "i2"], include_sub_issues: true },
+      sort: { field: "updated_at", direction: "desc" },
+    });
+
+    const restricted: SidebarIssueSettings = {
+      sortBy: "priority",
+      sortDirection: "asc",
+      hiddenStatuses: STATUSES.map((s) => s.key),
+      assignee: "me",
+      showSubIssues: false,
+    };
+    expect(builtinSidebarRequest("working", restricted, STATUSES, ["i1"])?.table).toEqual({
+      scope: { kind: "workspace" },
+      filters: { working_issue_ids: ["i1"], include_sub_issues: true },
+      sort: { field: "priority", direction: "asc" },
+    });
   });
 });
 

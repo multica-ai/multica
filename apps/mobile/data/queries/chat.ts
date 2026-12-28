@@ -7,14 +7,13 @@
  *   - pendingTask(sessionId)→ ChatPendingTask, populated when an agent task is
  *                             in flight; refreshed on terminal task events
  *
- * Same shape as web's `chatKeys` in packages/core/chat/queries.ts (mobile
- * owns its own copy per the "mirror, don't import" rule in apps/mobile/CLAUDE.md).
+ * Same shape as web's `chatKeys` in packages/core/chat/queries.ts (mobile-owned copy).
  *
  * Base caches use `staleTime: Infinity` and WS updates. The run detail
  * overrides freshness to backfill whenever its selected task becomes active.
  * Reconnect invalidates are scoped to each owning realtime hook.
  */
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { TaskMessagePayload } from "@multica/core/types";
 import { api } from "@/data/api";
 
@@ -102,3 +101,19 @@ export const runTranscriptMessagesOptions = (taskId: string | null | undefined) 
     // the initial issue/task lookup resolves after this observer mounted.
     staleTime: 0,
   });
+
+/**
+ * Force a server resync of a chat session's messages and pending task despite
+ * `staleTime: Infinity`. Used when re-entering a Project Chat screen or
+ * switching back from Details after WS subscriptions may have been inactive.
+ */
+export function syncChatSessionQueries(
+  qc: QueryClient,
+  sessionId: string | null | undefined,
+): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) }),
+    qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) }),
+  ]).then(() => undefined);
+}

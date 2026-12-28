@@ -11,8 +11,10 @@
     "./react": "./react.js",
     "./next": "./next.js",
     "./control-shape": "./control-shape.js",
+    "./raw-checkbox": "./raw-checkbox.js",
     "./full-page-navigation": "./full-page-navigation.js",
-    "./reduced-motion": "./reduced-motion.js"
+    "./reduced-motion": "./reduced-motion.js",
+    "./no-api-in-zustand-store": "./no-api-in-zustand-store.js"
   },
   "dependencies": {
     "@eslint/js": "^9.28.0",

@@ -152,6 +152,30 @@ const copy = {
     } as Record<Ws, { name: string; tabs: { label: string; pinned?: boolean; active?: boolean }[]; summary: string }>,
     shortcuts: "⌘1–9 onglets · ⌘T nouvel onglet · ⌘W fermer",
   },
+  "pt-BR": {
+    kicker: "ABAS NO DESKTOP",
+    title: "Cada espaço de trabalho mantém sua própria barra de abas",
+    workspaces: {
+      acme: {
+        name: "Acme Engineering",
+        tabs: [
+          { label: "Tarefas", pinned: true },
+          { label: "ACM-142 · Limite de taxa", active: true },
+          { label: "ACM-151 · Checkout Safari" },
+        ],
+        summary: "Abas fixadas permanecem ancoradas na página original; abrir uma tarefa cria uma nova aba sem sobrescrever a lista.",
+      },
+      personal: {
+        name: "Site Pessoal",
+        tabs: [
+          { label: "Caixa de entrada", pinned: true },
+          { label: "SITE-1 · Portfólio", active: true },
+        ],
+        summary: "Alternar entre espaços de trabalho troca toda a barra de abas de forma limpa. Ao voltar para Acme Engineering, todas as abas e posições de rolagem continuam exatamente onde você deixou.",
+      },
+    } as Record<Ws, { name: string; tabs: { label: string; pinned?: boolean; active?: boolean }[]; summary: string }>,
+    shortcuts: "⌘1–9 alternar abas · ⌘T nova aba · ⌘W fechar",
+  },
 };
 
 export function DesktopTabsDemo() {

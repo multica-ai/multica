@@ -9,6 +9,8 @@ import (
 	"time"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
+
+	"github.com/multica-ai/multica/server/internal/querycancel"
 )
 
 // webhookTriggerIDKeyType is unexported so foreign packages cannot collide on
@@ -114,6 +116,29 @@ var softNotFoundMarkers = []string{
 // distinct from both a successful response and a server-side failure.
 const StatusClientClosedRequest = 499
 
+// TrackQueryCancellation attaches a querycancel marker to r unless one is
+// already present, so the request logger and HTTP metrics can share it.
+func TrackQueryCancellation(r *http.Request) *http.Request {
+	ctx := r.Context()
+	if tracked := querycancel.Track(ctx); tracked != ctx {
+		return r.WithContext(tracked)
+	}
+	return r
+}
+
+// RecordedStatus returns the status the request logger and HTTP metrics
+// record for a finished request. A 4xx/5xx written after a database call
+// failed because the client went away is recorded as 499: the handler's error
+// status describes the disconnect, not a server or client fault. Successful
+// statuses are kept, so a download or write that completed still counts as
+// one. r must have passed through TrackQueryCancellation.
+func RecordedStatus(r *http.Request, status int) int {
+	if status >= 400 && querycancel.Observed(r.Context()) {
+		return StatusClientClosedRequest
+	}
+	return status
+}
+
 // RequestLogger is a structured HTTP request logger using slog.
 // It replaces Chi's built-in chimw.Logger with colored, structured output.
 func RequestLogger(next http.Handler) http.Handler {
@@ -124,6 +149,7 @@ func RequestLogger(next http.Handler) http.Handler {
 			return
 		}
 
+		r = TrackQueryCancellation(r)
 		start := time.Now()
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 
@@ -136,7 +162,8 @@ func RequestLogger(next http.Handler) http.Handler {
 		next.ServeHTTP(ww, r)
 
 		duration := time.Since(start)
-		status := ww.Status()
+		writtenStatus := ww.Status()
+		status := RecordedStatus(r, writtenStatus)
 
 		attrs := []any{
 			"method", r.Method,
@@ -144,11 +171,25 @@ func RequestLogger(next http.Handler) http.Handler {
 			"status", status,
 			"duration", duration.Round(time.Microsecond).String(),
 		}
+		if status != writtenStatus {
+			attrs = append(attrs, "original_status", writtenStatus)
+		}
 		if rid := chimw.GetReqID(r.Context()); rid != "" {
 			attrs = append(attrs, "request_id", rid)
 		}
 		if uid := r.Header.Get("X-User-ID"); uid != "" {
 			attrs = append(attrs, "user_id", uid)
+		}
+		if meta := RequestMetaFromContext(r.Context()); meta != nil {
+			if meta.ClientIP.IsValid() {
+				attrs = append(attrs, "client_ip", meta.ClientIP.String())
+			}
+			if p, ok := meta.Principal(); ok {
+				attrs = append(attrs, "credential_type", string(p.CredentialType))
+				if p.Client != "" {
+					attrs = append(attrs, "session_client", p.Client)
+				}
+			}
 		}
 		if tid := webhookTriggerIDFromContext(r.Context()); tid != "" {
 			attrs = append(attrs, "webhook_trigger_id", tid)

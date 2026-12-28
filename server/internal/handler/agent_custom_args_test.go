@@ -36,7 +36,7 @@ func TestCreateAgent_CustomArgs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name := "custom-args-create-" + tc.name
-			dbfx.Cleanup(t, `DELETE FROM agent WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+			dbfx.Cleanup(t, testutil.DeleteAgentsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 			w := testutil.Call(t, testHandler.CreateAgent, newRequest(http.MethodPost, "/api/agents", map[string]any{
 				"name": name, "runtime_id": tc.runtimeID, "custom_args": tc.args,
 			})).Want(tc.want)

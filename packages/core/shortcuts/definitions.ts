@@ -10,16 +10,29 @@ export type ShortcutActionId =
   | "createIssue"
   | "toggleSidebar"
   | "toggleRightSidebar"
+  | "cyclePageWidth"
   | "toggleChat"
   | "newChat"
   | "findInIssue"
   | "archiveInboxItem"
+  | "markDoneArchiveInboxItem"
   | "unsubscribeArchiveInboxItem"
   | "snoozeInboxItem"
   | "markInboxUnread"
   | "nextInboxItem"
   | "prevInboxItem"
   | "undoInboxAction"
+  | "setIssueStatus"
+  | "assignIssue"
+  | "setIssuePriority"
+  | "setIssueLabels"
+  | "setIssueDueDate"
+  | "moveIssueToProject"
+  | "runIssueQuickAction"
+  | "replyToIssue"
+  | "copyIssueLink"
+  | "copyIssueId"
+  | "showShortcuts"
   | "send"
   | "voiceInput"
   | "goBack"
@@ -37,7 +50,7 @@ export type ShortcutActionId =
   | "goSkills"
   | "goSettings";
 
-export type ShortcutCategory = "general" | "navigation";
+export type ShortcutCategory = "general" | "issue" | "navigation";
 
 export interface ShortcutModifiers {
   /** Command on macOS, Control on Windows/Linux. */
@@ -54,6 +67,12 @@ export interface ShortcutChord {
   /** Logical key (`KeyboardEvent.key`), not physical keyboard position. */
   key: string;
   modifiers: ShortcutModifiers;
+  /**
+   * The key pressed after this one, for a two-key sequence such as G then I.
+   * Only navigation actions take sequences (see `isShortcutAllowedForAction`),
+   * and a sequence never matches a single event: `GlobalShortcuts` follows it.
+   */
+  then?: ShortcutChord;
 }
 
 export interface ShortcutActionDefinition {
@@ -81,8 +100,18 @@ export function createShortcutChord(
   };
 }
 
+/** A plain key followed by another, such as G then I. */
+export function createShortcutSequence(
+  first: string,
+  then: ShortcutChord,
+): ShortcutChord {
+  return { ...createShortcutChord(first), then };
+}
+
 const primary = (key: string) =>
   createShortcutChord(key, { primary: true });
+
+const go = (key: string) => createShortcutSequence("G", createShortcutChord(key));
 
 export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   { id: "openSearch", category: "general", defaultShortcut: primary("K"), allowInEditable: true },
@@ -92,6 +121,16 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     id: "toggleRightSidebar",
     category: "general",
     defaultShortcut: primary("/"),
+    // `useRightSidebarShortcut` runs Command/Control chords inside editors too.
+    // This stays false so saved plain-key bindings remain valid outside them.
+    allowInEditable: false,
+  },
+  // Shift+W cycles page reading width (Standard -> Wide -> Full) across
+  // reading surfaces without colliding with Cmd+W / Ctrl+W tab closing.
+  {
+    id: "cyclePageWidth",
+    category: "general",
+    defaultShortcut: createShortcutChord("W", { shift: true }),
     allowInEditable: false,
   },
   // Mod+J follows the "toggle a docked panel" convention, and is one of the few
@@ -114,6 +153,12 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     id: "archiveInboxItem",
     category: "general",
     defaultShortcut: createShortcutChord("E"),
+    allowInEditable: false,
+  },
+  {
+    id: "markDoneArchiveInboxItem",
+    category: "general",
+    defaultShortcut: createShortcutChord("D"),
     allowInEditable: false,
   },
   // Shift on archive: "archive, and stop telling me about this issue".
@@ -153,6 +198,48 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     defaultShortcut: createShortcutChord("Z"),
     allowInEditable: false,
   },
+  // Issue verbs act on the issue in front of the user: a peek, a list
+  // selection, or the open issue (Inbox detail or issue page). The letters
+  // follow Linear, including ⇧P for project (P is priority) and ⇧D for due date.
+  { id: "setIssueStatus", category: "issue", defaultShortcut: createShortcutChord("S"), allowInEditable: false },
+  { id: "assignIssue", category: "issue", defaultShortcut: createShortcutChord("A"), allowInEditable: false },
+  { id: "setIssuePriority", category: "issue", defaultShortcut: createShortcutChord("P"), allowInEditable: false },
+  { id: "setIssueLabels", category: "issue", defaultShortcut: createShortcutChord("L"), allowInEditable: false },
+  {
+    id: "setIssueDueDate",
+    category: "issue",
+    defaultShortcut: createShortcutChord("D", { shift: true }),
+    allowInEditable: false,
+  },
+  {
+    id: "moveIssueToProject",
+    category: "issue",
+    defaultShortcut: createShortcutChord("P", { shift: true }),
+    allowInEditable: false,
+  },
+  { id: "runIssueQuickAction", category: "issue", defaultShortcut: createShortcutChord("Q"), allowInEditable: false },
+  { id: "replyToIssue", category: "issue", defaultShortcut: createShortcutChord("R"), allowInEditable: false },
+  // ⇧L pairs with L (labels) just like ⇧P pairs with P (priority); ⌘. follows
+  // Linear's Copy Issue ID binding and stays free across browsers and desktop.
+  {
+    id: "copyIssueLink",
+    category: "issue",
+    defaultShortcut: createShortcutChord("L", { shift: true }),
+    allowInEditable: false,
+  },
+  {
+    id: "copyIssueId",
+    category: "issue",
+    defaultShortcut: createShortcutChord(".", { primary: true }),
+    allowInEditable: false,
+  },
+  // `?` is Shift+/ on most layouts, and arrives as "?" with Shift held.
+  {
+    id: "showShortcuts",
+    category: "general",
+    defaultShortcut: createShortcutChord("?", { shift: true }),
+    allowInEditable: false,
+  },
   { id: "send", category: "general", defaultShortcut: primary("Enter"), allowInEditable: true },
   // Voice input works where the caret is, so it must fire inside editors. It
   // is matched on keydown AND keyup (holding it is push-to-talk), so the voice
@@ -171,13 +258,14 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
   // away from the page while the caret sits in an input, textarea, or editor.
   { id: "goBack", category: "navigation", defaultShortcut: primary("["), allowInEditable: false },
   { id: "goForward", category: "navigation", defaultShortcut: primary("]"), allowInEditable: false },
-  { id: "goInbox", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goChat", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goMyIssues", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goIssues", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goProjects", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  // G then a letter, as in Linear and GitHub. T is Issues (tasks): I is Inbox.
+  { id: "goInbox", category: "navigation", defaultShortcut: go("I"), allowInEditable: false },
+  { id: "goChat", category: "navigation", defaultShortcut: go("C"), allowInEditable: false },
+  { id: "goMyIssues", category: "navigation", defaultShortcut: go("M"), allowInEditable: false },
+  { id: "goIssues", category: "navigation", defaultShortcut: go("T"), allowInEditable: false },
+  { id: "goProjects", category: "navigation", defaultShortcut: go("P"), allowInEditable: false },
   { id: "goAutopilots", category: "navigation", defaultShortcut: null, allowInEditable: false },
-  { id: "goAgents", category: "navigation", defaultShortcut: null, allowInEditable: false },
+  { id: "goAgents", category: "navigation", defaultShortcut: go("A"), allowInEditable: false },
   { id: "goSquads", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goUsage", category: "navigation", defaultShortcut: null, allowInEditable: false },
   { id: "goRuntimes", category: "navigation", defaultShortcut: null, allowInEditable: false },
@@ -188,6 +276,40 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
 export const SHORTCUT_ACTION_BY_ID = Object.fromEntries(
   SHORTCUT_ACTIONS.map((action) => [action.id, action]),
 ) as Record<ShortcutActionId, ShortcutActionDefinition>;
+
+export type FixedShortcutConflictId =
+  | "listMoveDown"
+  | "listMoveUp"
+  | "listSelect"
+  | "listPeek"
+  | "collectionSearch";
+
+export type ShortcutConflictId = ShortcutActionId | FixedShortcutConflictId;
+
+export interface FixedShortcutDefinition {
+  id: FixedShortcutConflictId;
+  shortcut: ShortcutChord;
+  /** Actions that share this key on a non-overlapping surface (Inbox J/K). */
+  exemptActions?: readonly ShortcutActionId[];
+}
+
+/**
+ * Fixed list/cursor and collection-search shortcuts that cannot be shadowed by
+ * a user-rebound action in Settings › Shortcuts.
+ */
+export const FIXED_CONFLICT_SHORTCUTS: readonly FixedShortcutDefinition[] = [
+  { id: "listMoveDown", shortcut: createShortcutChord("J"), exemptActions: ["nextInboxItem"] },
+  { id: "listMoveUp", shortcut: createShortcutChord("K"), exemptActions: ["prevInboxItem"] },
+  { id: "listSelect", shortcut: createShortcutChord("X") },
+  { id: "listPeek", shortcut: createShortcutChord("Space") },
+  { id: "collectionSearch", shortcut: createShortcutChord("/") },
+] as const;
+
+const FIXED_CONFLICT_IDS = new Set<string>(FIXED_CONFLICT_SHORTCUTS.map((entry) => entry.id));
+
+export function isFixedShortcutConflictId(id: ShortcutConflictId): id is FixedShortcutConflictId {
+  return FIXED_CONFLICT_IDS.has(id);
+}
 
 const MODIFIER_KEYS = new Set([
   "Alt", "AltGraph", "CapsLock", "Control", "Fn", "FnLock", "Hyper",
@@ -270,16 +392,15 @@ export function isShortcutModifierKey(key: unknown): boolean {
   return typeof key === "string" && MODIFIER_KEYS.has(key);
 }
 
-function chordFromEvent(
+function chordWithEventModifiers(
+  key: string | null,
   event: KeyboardEvent,
   platform: ShortcutPlatform,
-  physicalOption: boolean,
 ): ShortcutChord | null {
   const mac = platform === "macos";
   // Firefox on macOS reports Option as AltGraph; elsewhere AltGraph means the
   // key is typing a character, not forming a chord.
   if (!mac && event.getModifierState?.("AltGraph")) return null;
-  const key = eventKey(event, platform, physicalOption);
   if (!key) return null;
   return createShortcutChord(key, {
     primary: mac ? event.metaKey : event.ctrlKey,
@@ -290,12 +411,21 @@ function chordFromEvent(
   });
 }
 
+/** Match the held modifiers before the action key is pressed. */
+export function shortcutModifiersMatchEvent(
+  shortcut: ShortcutChord,
+  event: KeyboardEvent,
+  platform: ShortcutPlatform = getShortcutPlatform(),
+): boolean {
+  return shortcutChordEquals(shortcut, chordWithEventModifiers(shortcut.key, event, platform));
+}
+
 /** Convert a key event into a platform-aware, structured chord. */
 export function shortcutFromEvent(
   event: KeyboardEvent,
   platform: ShortcutPlatform = getShortcutPlatform(),
 ): ShortcutChord | null {
-  return chordFromEvent(event, platform, true);
+  return chordWithEventModifiers(eventKey(event, platform, true), event, platform);
 }
 
 export function shortcutChordEquals(
@@ -303,6 +433,9 @@ export function shortcutChordEquals(
   right: ShortcutChord | null,
 ): boolean {
   if (left === null || right === null) return left === right;
+  if (left.then || right.then) {
+    if (!left.then || !right.then || !shortcutChordEquals(left.then, right.then)) return false;
+  }
   return (
     left.key === right.key &&
     left.modifiers.primary === right.modifiers.primary &&
@@ -311,6 +444,13 @@ export function shortcutChordEquals(
     left.modifiers.alt === right.modifiers.alt &&
     left.modifiers.shift === right.modifiers.shift
   );
+}
+
+/** The first key of a sequence, or the chord itself. */
+export function shortcutFirstStep(shortcut: ShortcutChord): ShortcutChord {
+  if (!shortcut.then) return shortcut;
+  const { then: _then, ...first } = shortcut;
+  return first;
 }
 
 /** Exact matcher: any additional modifier intentionally makes the event differ. */
@@ -324,14 +464,14 @@ export function shortcutMatchesEvent(
   // example pressing Command/Control/Shift by itself). Neither may execute an
   // action, even though `shortcutChordEquals(null, null)` is useful elsewhere
   // when comparing persisted values.
-  if (!shortcut) return false;
+  if (!shortcut || shortcut.then) return false;
   const eventShortcut = shortcutFromEvent(event, platform);
   if (eventShortcut !== null && shortcutChordEquals(shortcut, eventShortcut)) {
     return true;
   }
   // Option chords recorded before they were named by physical key persisted
   // the composed symbol (⌘⌥G as "©") and must keep firing.
-  const composedShortcut = chordFromEvent(event, platform, false);
+  const composedShortcut = chordWithEventModifiers(eventKey(event, platform, false), event, platform);
   return composedShortcut !== null && shortcutChordEquals(shortcut, composedShortcut);
 }
 
@@ -347,6 +487,9 @@ export function formatShortcut(
   platform: ShortcutPlatform = getShortcutPlatform(),
 ): string {
   if (!shortcut) return "—";
+  if (shortcut.then) {
+    return `${formatShortcut(shortcutFirstStep(shortcut), platform)} ${formatShortcut(shortcut.then, platform)}`;
+  }
   const { modifiers } = shortcut;
   const keyLabels: Record<string, string> = {
     Enter: platform === "macos" ? "↵" : "Enter",
@@ -397,6 +540,15 @@ export function isEditableShortcutTarget(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * A control recording a new shortcut (Settings › Shortcuts) marks itself with
+ * `data-shortcut-recorder`: every key pressed there is the binding being
+ * recorded, so no listener that runs before it may take one.
+ */
+export function isShortcutRecorderTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-shortcut-recorder]") !== null;
+}
+
 const PORTAL_LAYER_SELECTOR =
   '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]';
 
@@ -421,10 +573,10 @@ export function isPortalLayerShortcutTarget(target: EventTarget | null): boolean
 type ReservedVariants = "any" | readonly string[];
 
 const PRIMARY_RESERVED_VARIANTS: Record<string, ReservedVariants> = {
-  // Window operations the app itself owns on every runtime: W closes the tab
-  // (Shift+W the window), R/F5 is the reload guard, Q quits (Shift+Q logs out
-  // on macOS).
-  W: "any", R: "any", Q: "any",
+  // Window operations the app itself owns on every runtime: T opens a new tab
+  // (Shift+T reopens the last closed tab), W closes the tab (Shift+W the
+  // window), R/F5 is the reload guard, Q quits (Shift+Q logs out on macOS).
+  T: "any", W: "any", R: "any", Q: "any",
   // Preferences: the desktop app opens Settings from the main process, and on
   // web the browser opens its own settings — neither leaves the chord free for
   // a product action.
@@ -484,16 +636,15 @@ function isReservedIn(
 }
 
 // Accelerators owned by the browser UI around a tab: print, address bar,
-// new tab/window, bookmark, view source. A web page cannot reliably own
-// them, but the Electron renderer receives the bare primary chords as plain
-// keydowns — neither Electron's default menu nor the desktop shell binds
-// any of them — so exactly those are recordable on desktop (MUL-4457).
+// new window, bookmark, view source. A web page cannot reliably own them,
+// but the Electron renderer receives the bare primary chords as plain
+// keydowns — neither the desktop menu nor the desktop shell binds any of
+// them — so exactly those are recordable on desktop (MUL-4457).
 // Variants with extra modifiers stay reserved on both runtimes: several
-// belong to the OS or window manager (Option+Cmd+D toggles the macOS Dock,
-// Ctrl+Alt+T opens a terminal on common Linux desktops), which even the
-// desktop app cannot own.
+// belong to the OS or window manager (Option+Cmd+D toggles the macOS Dock),
+// which even the desktop app cannot own.
 const BROWSER_ONLY_PRIMARY_RESERVED_KEYS = new Set([
-  "P", "L", "T", "N", "D", "U",
+  "P", "L", "N", "D", "U",
 ]);
 
 /** Browser/window/OS accelerators the app cannot reliably own in `runtime`. */
@@ -549,6 +700,14 @@ function hasCommandModifier(shortcut: ShortcutChord): boolean {
 }
 
 /**
+ * Whether a chord can run while the caret is in a field: Command/Control chords
+ * never type a character, while plain, Shift and Option/Alt ones may.
+ */
+export function isShortcutSafeInEditable(shortcut: ShortcutChord | null): boolean {
+  return shortcut !== null && !shortcut.then && hasCommandModifier(shortcut);
+}
+
+/**
  * Product-level safety policy layered on top of OS/browser reservations.
  * Plain text keys are useful for non-editable navigation (for example `C`),
  * but an action allowed inside editors must not fire while the user types.
@@ -560,6 +719,7 @@ export function isShortcutAllowedForAction(
   platform: ShortcutPlatform = getShortcutPlatform(),
   runtime: ShortcutRuntime = getShortcutRuntime(),
 ): boolean {
+  if (shortcut.then) return isSequenceAllowedForAction(actionId, shortcut);
   if (!isShortcutChordActionable(shortcut)) return false;
   if (isReservedShortcut(shortcut, platform, runtime)) return false;
   // Tab is focus navigation (and Ctrl+Tab is browser tab navigation) on every
@@ -584,6 +744,34 @@ export function isShortcutAllowedForAction(
     return hasCommand;
   }
   return hasModifier || !PLAIN_GLOBAL_RESERVED_KEYS.has(shortcut.key);
+}
+
+/**
+ * Whether `first` may start a sequence for `actionId`. A sequence starts with
+ * a bare printable key (G) and goes on with another printable key, Shift
+ * allowed. Both stay out of editors, so only actions that never run there may
+ * take one, and among those only navigation, which `GlobalShortcuts` follows;
+ * other actions are matched one event at a time.
+ */
+export function canStartShortcutSequence(actionId: ShortcutActionId, first: ShortcutChord): boolean {
+  const action = SHORTCUT_ACTION_BY_ID[actionId];
+  if (action.category !== "navigation" || action.allowInEditable) return false;
+  return !first.then && isSequenceKey(first) && !hasShortcutModifier(first);
+}
+
+function isSequenceAllowedForAction(actionId: ShortcutActionId, shortcut: ShortcutChord): boolean {
+  const then = shortcut.then!;
+  return (
+    canStartShortcutSequence(actionId, shortcutFirstStep(shortcut)) &&
+    isSequenceKey(then) &&
+    !then.then &&
+    !hasCommandModifier(then) &&
+    !then.modifiers.alt
+  );
+}
+
+function isSequenceKey(shortcut: ShortcutChord): boolean {
+  return isShortcutChordActionable(shortcut) && shortcut.key.length === 1 && shortcut.key !== " ";
 }
 
 /** One-time parser for v1 string preferences persisted before structured chords. */

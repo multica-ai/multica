@@ -1,0 +1,22 @@
+{
+  "chatbotCorpId": "<chatbotCorpId-1>",
+  "chatbotUserId": "<chatbotUserId-1>",
+  "content": {
+    "chatRecord": "[{\"senderId\":\"<senderId-1>\",\"msgType\":\"text\",\"conversationId\":\"<conversationId-1>\",\"msgId\":\"<msgId-19>\",\"createAt\":1796147829982,\"content\":\"A1\"},{\"msgType\":\"unknownMsgType\"},{\"msgType\":\"unknownMsgType\"},{\"senderId\":\"<senderId-1>\",\"msgType\":\"text\",\"conversationId\":\"<conversationId-1>\",\"msgId\":\"<msgId-25>\",\"createAt\":1796147903989,\"content\":\"A4\"},{\"msgType\":\"unknownMsgType\"}]",
+    "summary": "[\"Alice:A1\",\"Alice:A4\"]"
+  },
+  "conversationId": "<conversationId-1>",
+  "conversationType": "1",
+  "createAt": 1796148022680,
+  "isAdmin": true,
+  "isForwardMsg": "1",
+  "msgId": "<msgId-38>",
+  "msgtype": "chatRecord",
+  "openThreadId": "<conversationId-1>",
+  "robotCode": "<robotCode-1>",
+  "senderCorpId": "<chatbotCorpId-1>",
+  "senderId": "<senderId-1>",
+  "senderNick": "Alice",
+  "senderPlatform": "Mac",
+  "senderStaffId": "<senderStaffId-1>"
+}

@@ -19,6 +19,7 @@ func TestNotifyTaskAvailable(t *testing.T) {
 	for eventType, notify := range map[string]func(*Hub, string, string){
 		protocol.EventDaemonTaskAvailable:           (*Hub).NotifyTaskAvailable,
 		protocol.EventDaemonTaskSupplementAvailable: (*Hub).NotifyTaskSupplementAvailable,
+		protocol.EventDaemonTaskTerminal:            (*Hub).NotifyTaskTerminal,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			M.Reset()
@@ -239,6 +240,7 @@ func TestRelayNotifierPublishesDaemonRuntimeScope(t *testing.T) {
 	for eventType, notify := range map[string]func(*RelayNotifier, string, string){
 		protocol.EventDaemonTaskAvailable:           (*RelayNotifier).NotifyTaskAvailable,
 		protocol.EventDaemonTaskSupplementAvailable: (*RelayNotifier).NotifyTaskSupplementAvailable,
+		protocol.EventDaemonTaskTerminal:            (*RelayNotifier).NotifyTaskTerminal,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			M.Reset()
@@ -349,6 +351,7 @@ func TestRelayNotifierDedupsLocalRedisLoopback(t *testing.T) {
 	for eventType, notify := range map[string]func(*RelayNotifier, string, string){
 		protocol.EventDaemonTaskAvailable:           (*RelayNotifier).NotifyTaskAvailable,
 		protocol.EventDaemonTaskSupplementAvailable: (*RelayNotifier).NotifyTaskSupplementAvailable,
+		protocol.EventDaemonTaskTerminal:            (*RelayNotifier).NotifyTaskTerminal,
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			M.Reset()
@@ -443,6 +446,45 @@ func TestRelayNotifierDedupsWorkspacesChangedLoopback(t *testing.T) {
 	case duplicate := <-client.send:
 		t.Fatalf("expected redis loopback to be deduped, got duplicate %s", duplicate)
 	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+// The local PRs hint reaches only the daemons of the user it names: once on the
+// node that raised it, and through the relay on every other node.
+func TestRelayNotifierDeliversLocalPRsChangedToUser(t *testing.T) {
+	M.Reset()
+	defer M.Reset()
+
+	hub := NewHub()
+	local := attachDaemonUserTestClient(hub, "user-1")
+	other := attachDaemonUserTestClient(hub, "user-2")
+	relay := &recordingRelayPublisher{}
+	NewRelayNotifier(hub, relay).NotifyLocalPRsChanged("user-1", "ws-1")
+	hub.DeliverDaemonRuntime(relay.scopeID, relay.frame, relay.eventID) // Redis loopback
+
+	remoteHub := NewHub()
+	remote := attachDaemonUserTestClient(remoteHub, "user-1")
+	remoteOther := attachDaemonUserTestClient(remoteHub, "user-2")
+	remoteHub.DeliverDaemonRuntime(relay.scopeID, relay.frame, relay.eventID)
+
+	for name, c := range map[string]*client{"local": local, "remote": remote} {
+		if len(c.send) != 1 {
+			t.Fatalf("%s frames for user-1 = %d, want 1", name, len(c.send))
+		}
+		var msg protocol.Message
+		var payload protocol.LocalPRsChangedPayload
+		if err := json.Unmarshal(<-c.send, &msg); err != nil {
+			t.Fatalf("%s: unmarshal frame: %v", name, err)
+		}
+		if err := json.Unmarshal(msg.Payload, &payload); err != nil {
+			t.Fatalf("%s: unmarshal payload: %v", name, err)
+		}
+		if msg.Type != protocol.EventDaemonLocalPRsChanged || payload.WorkspaceID != "ws-1" {
+			t.Fatalf("%s: got %s %+v, want %s for ws-1", name, msg.Type, payload, protocol.EventDaemonLocalPRsChanged)
+		}
+	}
+	if len(other.send) != 0 || len(remoteOther.send) != 0 {
+		t.Fatal("user-2 received a hint meant for user-1")
 	}
 }
 

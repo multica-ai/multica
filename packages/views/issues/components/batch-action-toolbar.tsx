@@ -31,6 +31,7 @@ import {
   type UpdateIssueRequest,
 } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useIssueStatuses } from "@multica/core/issue-statuses";
 import { commonIssueFields } from "@multica/core/issues/batch";
 import { sharedWorkflowStatusKeys, useIssueWorkflows } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -43,6 +44,12 @@ import { BatchMenuItems, sharedPropertyValue, useCopyIssueLinks, type BatchEdito
 import { useBatchResultToast } from "./batch-result-toast";
 import { contextPrimitives, dropdownPrimitives } from "../../common/menu-primitives";
 import { useRegisterIssueBatchMenu } from "../actions/issue-actions-context-menu";
+import { resolveStatusCategory, runConfirmIntent } from "../actions/run-confirm-gate";
+import {
+  captureBatchIssueUndoSnapshot,
+  pushBatchIssueUndo,
+  useOptionalQueryClient,
+} from "../actions/issue-undo";
 import { IssuePickerModal } from "../../modals/issue-picker-modal";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { useT } from "../../i18n";
@@ -53,8 +60,9 @@ import { useRegisterCommandBarContext } from "../../search/register-context";
 
 export function BatchActionToolbar({
   issues,
-  placement = "fixed-bottom",
+  placement = "absolute",
   clearSelectionOnApply = false,
+  compact = false,
 }: {
   /**
    * The universe of selectable issues at this call site (the same list the
@@ -64,12 +72,14 @@ export function BatchActionToolbar({
    */
   issues: Issue[];
   /**
-   * "fixed-bottom" — floats at the bottom of the viewport (default; used by
-   * full-screen issue lists).
+   * "absolute" — floats centred at the bottom of the nearest positioned
+   * content container (default; used by IssueSurface so sidebars or split
+   * panes never pull the bar off-centre).
+   * "fixed" — floats centred on the viewport.
    * "inline" — renders in normal flow so callers can place it adjacent to
    * the selected rows (used inside scrollable sections like sub-issues).
    */
-  placement?: "fixed-bottom" | "inline";
+  placement?: "absolute" | "fixed" | "inline";
   /**
    * Drop the selection once a status / priority / assignee change fully
    * applies. Off for full-screen lists, where the selection stays so several
@@ -78,6 +88,12 @@ export function BatchActionToolbar({
    * failed write keeps the selection so the user can retry.
    */
   clearSelectionOnApply?: boolean;
+  /**
+   * Compact mode for narrow split panes (such as ProjectWorkbench): shows
+   * Status, Assignee, Priority, and More directly on the bar and moves
+   * Labels, Project, and Due date into the More menu so nothing clips.
+   */
+  compact?: boolean;
 }) {
   const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
@@ -118,6 +134,8 @@ export function BatchActionToolbar({
     return first && selectedIssues.every((i) => i.project_id === first) ? first : null;
   }, [selectedIssues]);
   const wsId = useWorkspaceId();
+  const { entryOf, isParked } = useIssueStatuses(wsId);
+  const qc = useOptionalQueryClient();
   const { canDelete, offersDelete } = useIssueDeletion(wsId);
   // A guest (MUL-9420) edits no issue; its selection only copies links.
   const guest = useIsGuest(wsId);
@@ -196,6 +214,13 @@ export function BatchActionToolbar({
     ops: { labels?: BatchIssueLabelOps; properties?: BatchIssuePropertyOps } = {},
     { quiet = false }: { quiet?: boolean } = {},
   ): Promise<boolean> => {
+    const undoSnapshot =
+      !ops.labels && !ops.properties
+        ? captureBatchIssueUndoSnapshot(qc, wsId, ids, updates, selectedIssues)
+        : null;
+    const undoLabel = t(($) => $.undo.action);
+    const undoFailed = t(($) => $.undo.failed);
+
     try {
       const response = surfaceActions
         ? await surfaceActions.batchUpdate(ids, updates, ops)
@@ -203,6 +228,18 @@ export function BatchActionToolbar({
       const applied = report(response, count, {
         onSelectSkipped: selectOnly,
         successMessage: quiet ? null : undefined,
+        onSuccessToast:
+          qc && undoSnapshot
+            ? (message) =>
+                pushBatchIssueUndo({
+                  qc,
+                  wsId,
+                  snapshot: undoSnapshot,
+                  message,
+                  undoLabel,
+                  undoFailedMessage: undoFailed,
+                })
+            : undefined,
       });
       if (applied && clearSelectionOnApply && !quiet) clear();
       return applied;
@@ -233,23 +270,36 @@ export function BatchActionToolbar({
 
   const handleBatchAssignee = (updates: Partial<UpdateIssueRequest>) => {
     if ((updates.assignee_type === "agent" || updates.assignee_type === "squad") && updates.assignee_id) {
-      // Backlog never starts a run on assign (parking lot), so if every selected
-      // issue is in backlog the confirm modal would only render an empty "won't
-      // start" box — apply directly, matching handleBatchStatus's backlog short-
-      // circuit. A mixed selection still routes through the modal: the non-backlog
-      // issues will trigger and need confirmation.
-      // Only the fixed Backlog key parks work; custom Unstarted does not.
-      const allBacklog = selectedIssues.every((i) => i.status === "backlog");
-      if (!allBacklog) {
-        openModal("issue-run-confirm", {
-          issueIds: ids,
-          mode: "assign",
-          assigneeType: updates.assignee_type,
-          assigneeId: updates.assignee_id,
-          onApplied: clearSelectionOnApply ? clear : undefined,
-        });
+      if (selectedIssues.length === 1) {
+        const intent = runConfirmIntent(selectedIssues[0]!, updates, { entryOf });
+        if (intent) {
+          openModal("issue-run-confirm", {
+            ...intent,
+            onApplied: clearSelectionOnApply ? clear : undefined,
+          });
+          return;
+        }
+        void handleBatchUpdate(updates);
         return;
       }
+      const allTerminal = selectedIssues.every((i) => {
+        const cat = resolveStatusCategory(i.status, i.status_category, { entryOf });
+        return cat === "done" || cat === "closed";
+      });
+      if (allTerminal) {
+        void handleBatchUpdate(updates);
+        return;
+      }
+      const parkedIssueIds = selectedIssues.filter((i) => isParked(i.status)).map((i) => i.id);
+      openModal("issue-run-confirm", {
+        issueIds: ids,
+        ...(parkedIssueIds.length > 0 ? { parkedIssueIds } : {}),
+        mode: "assign",
+        assigneeType: updates.assignee_type,
+        assigneeId: updates.assignee_id,
+        onApplied: clearSelectionOnApply ? clear : undefined,
+      });
+      return;
     }
     void handleBatchUpdate(updates);
   };
@@ -311,7 +361,11 @@ export function BatchActionToolbar({
     },
   };
 
-  const barButton = <Button variant="ghost" size="sm" disabled={loading} />;
+  const barButton = compact ? (
+    <Button variant="ghost" size="xs" className="px-2" disabled={loading} />
+  ) : (
+    <Button variant="ghost" size="sm" disabled={loading} />
+  );
   // Editors opened from a menu anchor on the "More" button.
   const editorAnchor = (
     <button
@@ -343,7 +397,7 @@ export function BatchActionToolbar({
         <CollectionBatchBar
           count={count}
           onClear={clear}
-          placement={placement === "fixed-bottom" ? "fixed" : "inline"}
+          placement={placement}
           label={t(($) => $.batch.selected, { count })}
         >
           <CopyLinksButton issues={selectedIssues} />
@@ -358,7 +412,7 @@ export function BatchActionToolbar({
       <CollectionBatchBar
         count={count}
         onClear={clear}
-        placement={placement === "fixed-bottom" ? "fixed" : "inline"}
+        placement={placement}
         label={t(($) => $.batch.selected, { count })}
       >
         {/* Status */}
@@ -400,37 +454,43 @@ export function BatchActionToolbar({
           align="center"
         />
 
-        {/* Labels */}
-        <BatchLabelPicker
-          issues={selectedIssues}
-          onApply={handleLabels}
-          open={labelsOpen}
-          onOpenChange={setLabelsOpen}
-          triggerRender={barButton}
-          trigger={t(($) => $.batch.labels)}
-        />
+        {/* Labels, Project, Due date stay inline on full-width bars and move
+            into the More overflow menu on compact split panes so the bar never clips. */}
+        {!compact && (
+          <>
+            {/* Labels */}
+            <BatchLabelPicker
+              issues={selectedIssues}
+              onApply={handleLabels}
+              open={labelsOpen}
+              onOpenChange={setLabelsOpen}
+              triggerRender={barButton}
+              trigger={t(($) => $.batch.labels)}
+            />
 
-        {/* Project */}
-        <ProjectPicker
-          projectId={sharedProject}
-          onUpdate={handleBatchUpdate}
-          open={projectOpen}
-          onOpenChange={setProjectOpen}
-          triggerRender={barButton}
-          trigger={t(($) => $.batch.project)}
-          align="center"
-        />
+            {/* Project */}
+            <ProjectPicker
+              projectId={sharedProject}
+              onUpdate={handleBatchUpdate}
+              open={projectOpen}
+              onOpenChange={setProjectOpen}
+              triggerRender={barButton}
+              trigger={t(($) => $.batch.project)}
+              align="center"
+            />
 
-        {/* Due date */}
-        <DueDatePicker
-          dueDate={sharedDueDate ?? null}
-          onUpdate={handleBatchUpdate}
-          open={dueOpen}
-          onOpenChange={setDueOpen}
-          triggerRender={barButton}
-          trigger={t(($) => $.batch.due_date)}
-          align="center"
-        />
+            {/* Due date */}
+            <DueDatePicker
+              dueDate={sharedDueDate ?? null}
+              onUpdate={handleBatchUpdate}
+              open={dueOpen}
+              onOpenChange={setDueOpen}
+              triggerRender={barButton}
+              trigger={t(($) => $.batch.due_date)}
+              align="center"
+            />
+          </>
+        )}
 
         {/* More: the remaining fields, copy links and delete */}
         <span className="relative inline-flex">
@@ -439,7 +499,8 @@ export function BatchActionToolbar({
               render={
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size={compact ? "xs" : "sm"}
+                  className={compact ? "px-1.5" : undefined}
                   disabled={loading}
                   aria-label={t(($) => $.batch.more)}
                   title={t(($) => $.batch.more)}
@@ -452,6 +513,7 @@ export function BatchActionToolbar({
               <BatchMenuItems
                 primitives={dropdownPrimitives}
                 variant="more"
+                includeCompactOverflow={compact}
                 {...menuProps}
                 onClose={() => setMoreOpen(false)}
               />

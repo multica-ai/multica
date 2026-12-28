@@ -21,7 +21,7 @@ func TestQoderAgentWritesValidateEffectiveSettings(t *testing.T) {
 		VALUES ($1, 'Qoder settings skill', '', '# Skill', '{}'::jsonb, $2)
 		RETURNING id
 	`, testWorkspaceID, testUserID).Scan(&skillID)
-	dbfx.Cleanup(t, `DELETE FROM skill WHERE id = $1`, skillID)
+	dbfx.Cleanup(t, testutil.DeleteSkillByID, skillID)
 
 	put := func(handler http.HandlerFunc, agentID, path string, body map[string]any) *testutil.Response {
 		return testutil.Call(t, handler, withURLParam(newRequest(http.MethodPut, "/api/agents/"+agentID+path, body), "id", agentID))

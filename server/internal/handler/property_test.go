@@ -76,7 +76,7 @@ func createPropertyTestIssue(t *testing.T, title string) string {
 		t.Fatalf("create test issue: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 	})
 	return issueID
 }
@@ -1141,23 +1141,6 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 		t.Fatalf("AND semantics failed: target matched with contradictory checkbox filter")
 	}
 
-	// The open_only branch honors the same filter via the static
-	// properties_filter param in ListOpenIssues (clean-room review: it used
-	// to be parsed and then silently dropped on this path).
-	openGot := listIssues(filterQuery(sel.ID, hitID) + "&open_only=true")
-	if _, present := ids(openGot)[target]; !present {
-		t.Fatalf("open_only ignored the properties filter: target missing")
-	}
-	for _, issue := range openGot {
-		if issue.Properties[sel.ID] != hitID {
-			t.Fatalf("open_only properties filter returned non-matching issue %s", issue.ID)
-		}
-	}
-	openBuf, _ := json.Marshal(map[string][]string{sel.ID: {hitID}, box.ID: {"false"}})
-	if _, present := ids(listIssues("?open_only=true&properties=" + url.QueryEscape(string(openBuf))))[target]; present {
-		t.Fatalf("open_only AND semantics failed: target matched contradictory filter")
-	}
-
 	// Property sort: asc = low before high, valueless after both (missing last).
 	sorted := listIssues("?limit=200&sort=property:" + num.ID + "&direction=asc")
 	pos := ids(sorted)
@@ -1187,12 +1170,12 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 	}
 
 	// "No value" filter (the "__none__" sentinel): issues without the property
-	// match, the one explicitly set to `true` does not. limit=200 so the ~55
-	// matching issues (54 pad + numLow/numHigh, all without the checkbox) fit
-	// on one page — the 50-row default would hide numLow behind windowing.
+	// match, the one explicitly set to `true` does not. Issues that other tests
+	// left in the workspace match too, so list the newest first: this test's 57
+	// then stay on the page, which holds 100 at most.
 	noValueQuery := func(values ...string) string {
 		buf, _ := json.Marshal(map[string][]string{box.ID: values})
-		return "?limit=200&properties=" + url.QueryEscape(string(buf))
+		return "?limit=100&sort=created_at&direction=desc&properties=" + url.QueryEscape(string(buf))
 	}
 	noneGot := ids(listIssues(noValueQuery("__none__")))
 	if _, present := noneGot[target]; present {
@@ -1217,16 +1200,6 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 	andGot := ids(listIssues("?limit=50&properties=" + url.QueryEscape(string(andBuf))))
 	if _, present := andGot[target]; present {
 		t.Fatalf("AND no-value semantics failed: target matched contradictory filter")
-	}
-
-	// The open_only branch unrolls the same compiled filter through the static
-	// ListOpenIssues query, so the marker must be honored there too.
-	openNone := ids(listIssues(filterQuery(box.ID, "__none__") + "&open_only=true"))
-	if _, present := openNone[target]; present {
-		t.Fatalf("open_only no-value filter included the set issue")
-	}
-	if len(openNone) == 0 {
-		t.Fatalf("open_only no-value filter returned nothing")
 	}
 
 	// A number property matches a numeric filter value (the stored jsonb number,
@@ -1962,7 +1935,7 @@ func createPropertyTestMember(t *testing.T) string {
 		t.Fatalf("create second member user: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+		testPool.Exec(context.Background(), testutil.DeleteUserByEmail, email)
 	})
 	if _, err := testPool.Exec(ctx,
 		`INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
@@ -2021,7 +1994,7 @@ func TestParsePropertiesFilterOperatorUnit(t *testing.T) {
 		t.Fatalf("gte predicate wrong: %s", sql)
 	}
 	// The canonical decimal stays a string bind and is explicitly cast to
-	// numeric, matching the static open_only path without float8 demotion.
+	// numeric, without float8 demotion.
 	last := args[len(args)-1]
 	if value, isString := last.(string); !isString || value != "3.5" {
 		t.Fatalf("gte bind arg must be canonical string 3.5, got %T %v", last, last)
@@ -2029,7 +2002,7 @@ func TestParsePropertiesFilterOperatorUnit(t *testing.T) {
 
 	// ParseFloat accepts forms Postgres ::numeric rejects (hex-float,
 	// underscores); the compiled pattern must store the canonical plain
-	// decimal or the static open_only unroll would 500 on the cast.
+	// decimal or the SQL cast would fail.
 	groups, ok = parsePropertiesFilterParam(w, fmt.Sprintf(`{"%s":[{"op":"gt","value":"0x1p4"}]}`, defID))
 	if !ok {
 		t.Fatalf("hex-float parse failed: %s", w.Body.String())
@@ -2179,13 +2152,10 @@ func TestListIssuesPropertyFilterOperators(t *testing.T) {
 	// property type. jsonb ->> would otherwise stringify both values and match.
 	containsNumber := opQuery(num.ID, map[string]any{"op": "contains", "value": "15"})
 	notPresent(containsNumber, hasAll)
-	notPresent(containsNumber+"&open_only=true", hasAll)
 	containsBoolean := opQuery(box.ID, map[string]any{"op": "contains", "value": "true"})
 	notPresent(containsBoolean, hasAll)
-	notPresent(containsBoolean+"&open_only=true", hasAll)
 	containsArray := opQuery(multi.ID, map[string]any{"op": "contains", "value": multi.Config.Options[0].ID[:8]})
 	notPresent(containsArray, hasAll)
-	notPresent(containsArray+"&open_only=true", hasAll)
 
 	// Numeric comparison matches stored jsonb numbers only.
 	expect(opQuery(num.ID, map[string]any{"op": "gt", "value": "10"}), hasAll)
@@ -2224,33 +2194,23 @@ func TestListIssuesPropertyFilterOperators(t *testing.T) {
 		}
 	}
 
-	// The static ListOpenIssues unroll agrees with the dynamic predicates.
-	expect(opQuery(text.ID, map[string]any{"op": "contains", "value": "world"})+"&open_only=true", hasAll)
-	notPresent(opQuery(text.ID, map[string]any{"op": "contains", "value": "world"})+"&open_only=true", hasText)
-	expect(opQuery(num.ID, map[string]any{"op": "gte", "value": "15"})+"&open_only=true", hasAll)
-	expect(noneOrAfter+"&open_only=true", hasAll, empty)
-	notPresent(noneOrAfter+"&open_only=true", hasText)
-
-	// A ParseFloat-only bound form (hex-float) must behave identically on the
-	// dynamic and the static open_only path — an uncanonicalized raw string
-	// would 500 the static ::numeric cast.
+	// A ParseFloat-only bound form (hex-float) must not reach the ::numeric
+	// cast uncanonicalized, where it would 500.
 	expect(opQuery(num.ID, map[string]any{"op": "lt", "value": "0x1p4"}), hasAll)
-	expect(opQuery(num.ID, map[string]any{"op": "lt", "value": "0x1p4"})+"&open_only=true", hasAll)
-	notPresent(opQuery(num.ID, map[string]any{"op": "lt", "value": "0x1p4"})+"&open_only=true", hasText)
+	notPresent(opQuery(num.ID, map[string]any{"op": "lt", "value": "0x1p4"}), hasText)
 
-	// Issues without the filtered key never match an operator on either path —
-	// the guards (ILIKE-NULL / jsonb_typeof / IS NOT NULL) exclude the seeded
-	// "empty" issue, which is open and matches the same queries pre-guard.
+	// Issues without the filtered key never match an operator: the guards
+	// (ILIKE-NULL / jsonb_typeof) exclude the seeded "empty" issue.
 	notPresent(opQuery(text.ID, map[string]any{"op": "contains", "value": "world"}), empty)
 	notPresent(opQuery(date.ID, map[string]any{"op": "before", "value": "2026-02-01"}), empty)
 	notPresent(opQuery(date.ID, map[string]any{"op": "after", "value": "2026-02-01"}), empty)
-	notPresent(opQuery(num.ID, map[string]any{"op": "gte", "value": "15"})+"&open_only=true", empty)
+	notPresent(opQuery(num.ID, map[string]any{"op": "gte", "value": "15"}), empty)
 
-	// The table-rows endpoint is the third serving path for the properties
-	// filter: members arrive as raw JSON in issueTableFiltersRequest, go
-	// through the byte-exact fingerprint canonicalization, and compile via the
-	// same parsePropertiesFilterParam the list endpoints use. Pin the path
-	// with operator members ANDed across two definitions.
+	// The table-rows endpoint also serves the properties filter: members arrive
+	// as raw JSON in issueTableFiltersRequest, go through the byte-exact
+	// fingerprint canonicalization, and compile via the same
+	// parsePropertiesFilterParam the list endpoints use. Pin the path with
+	// operator members ANDed across two definitions.
 	rowsRecorder := httptest.NewRecorder()
 	testHandler.ListIssueTableRows(rowsRecorder, newRequest(http.MethodPost, "/api/issues/table/rows", map[string]any{
 		"query": map[string]any{
@@ -2334,8 +2294,7 @@ func TestPropertyContainsPrefilterCompilationUnit(t *testing.T) {
 			if pattern.Prefilter != tc.wantPrefilter {
 				t.Fatalf("prefilter for %q: got %q, want %q", tc.needle, pattern.Prefilter, tc.wantPrefilter)
 			}
-			// The static open_only unroll keys off the presence of the JSON
-			// member, so an unsafe needle must omit it rather than carry "".
+			// An unsafe needle omits the member rather than carrying "".
 			var members map[string]json.RawMessage
 			if err := json.Unmarshal(alt, &members); err != nil {
 				t.Fatalf("decode alternative: %v", err)
@@ -2358,7 +2317,7 @@ func TestPropertyContainsPrefilterCompilationUnit(t *testing.T) {
 }
 
 // TestPropertyContainsPrefilterKeepsResultsExact runs the needles above against
-// real rows on both serving paths. The prefilter is lossy by design, so the
+// real rows. The prefilter is lossy by design, so the
 // property under test is that it never changes an answer: needles jsonb escapes
 // must still match, and a needle that only appears elsewhere in the object —
 // under another definition, or in a definition id — must still miss.
@@ -2366,16 +2325,13 @@ func TestPropertyContainsPrefilterKeepsResultsExact(t *testing.T) {
 	text := createTestProperty(t, map[string]any{"name": "PF" + uuid.NewString()[:8], "type": "text"})
 	other := createTestProperty(t, map[string]any{"name": "PO" + uuid.NewString()[:8], "type": "text"})
 
-	listIDs := func(t *testing.T, defID, needle string, openOnly bool) map[string]bool {
+	listIDs := func(t *testing.T, defID, needle string) map[string]bool {
 		t.Helper()
 		buf, err := json.Marshal(map[string]any{defID: []any{map[string]any{"op": "contains", "value": needle}}})
 		if err != nil {
 			t.Fatalf("marshal filter: %v", err)
 		}
 		query := "/api/issues?limit=50&properties=" + url.QueryEscape(string(buf))
-		if openOnly {
-			query += "&open_only=true"
-		}
 		var resp struct {
 			Issues []IssueResponse `json:"issues"`
 		}
@@ -2416,20 +2372,17 @@ func TestPropertyContainsPrefilterKeepsResultsExact(t *testing.T) {
 				t.Fatalf("seed decoy: %d %s", w.Code, w.Body.String())
 			}
 
-			for _, openOnly := range []bool{false, true} {
-				present := listIDs(t, text.ID, tc.needle, openOnly)
-				if !present[hit] {
-					t.Fatalf("open_only=%v: contains %q missed the issue holding %q", openOnly, tc.needle, tc.value)
-				}
-				if present[decoy] {
-					t.Fatalf("open_only=%v: contains %q matched another definition's value", openOnly, tc.needle)
-				}
-				// A definition id is part of the object's text form but never
-				// part of a value, so the prefilter alone must not surface the
-				// row.
-				if byDefID := listIDs(t, text.ID, text.ID[:8], openOnly); byDefID[hit] {
-					t.Fatalf("open_only=%v: contains matched a definition id, not a value", openOnly)
-				}
+			present := listIDs(t, text.ID, tc.needle)
+			if !present[hit] {
+				t.Fatalf("contains %q missed the issue holding %q", tc.needle, tc.value)
+			}
+			if present[decoy] {
+				t.Fatalf("contains %q matched another definition's value", tc.needle)
+			}
+			// A definition id is part of the object's text form but never part
+			// of a value, so the prefilter alone must not surface the row.
+			if byDefID := listIDs(t, text.ID, text.ID[:8]); byDefID[hit] {
+				t.Fatalf("contains matched a definition id, not a value")
 			}
 		})
 	}

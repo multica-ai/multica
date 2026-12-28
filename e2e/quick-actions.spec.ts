@@ -10,7 +10,7 @@ const DATABASE_URL =
   process.env.DATABASE_URL ??
   "postgres://multica:multica@localhost:5432/multica?sslmode=disable";
 
-test("renders assistant quick actions and sends the hidden prompt", async ({
+test("renders assistant quick actions and sends the visible label directly", async ({
   page,
 }) => {
   const api: TestApiClient = await createTestApi();
@@ -121,6 +121,13 @@ test("renders assistant quick actions and sends the hidden prompt", async ({
       page.getByRole("button", { name: "Define the activation metric" }),
     ).toBeVisible();
 
+    const legacyHiddenPrompt =
+      "Draft a focused launch brief with one audience, one promise, one proof point, and one activation goal.";
+
+    await primaryAction.hover();
+    await page.waitForTimeout(600);
+    await expect(page.getByText(legacyHiddenPrompt)).toBeHidden();
+
     if (process.env.QUICK_ACTIONS_SCREENSHOT_PATH) {
       await page.screenshot({
         path: process.env.QUICK_ACTIONS_SCREENSHOT_PATH,
@@ -130,12 +137,12 @@ test("renders assistant quick actions and sends the hidden prompt", async ({
 
     await primaryAction.click();
     await expect(
-      page.getByText(
-        "Draft a focused launch brief with one audience, one promise, one proof point, and one activation goal.",
-        { exact: true },
-      ),
+      page
+        .locator('[data-mc="chat-message"][data-role="user"]')
+        .filter({ hasText: "Draft the launch brief" }),
     ).toBeVisible({ timeout: 15_000 });
-    await expect(primaryAction).toBeDisabled();
+    await expect(page.getByText(legacyHiddenPrompt)).toHaveCount(0);
+    await expect(primaryAction).toBeHidden();
   } finally {
     if (sessionId) {
       await db.query(`DELETE FROM agent_task_queue WHERE chat_session_id = $1`, [

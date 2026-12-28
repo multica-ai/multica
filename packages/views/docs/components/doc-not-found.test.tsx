@@ -2,9 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
-import { configStore } from "@multica/core/config";
 import { docKeys, useDocDraftStore } from "@multica/core/docs";
-import { DOCS_V1_FLAG } from "@multica/core/feature-flags";
 import type { Doc } from "@multica/core/types";
 import { DocPage } from "./doc-page";
 import { DocHistoryPage } from "./doc-history-page";
@@ -52,7 +50,7 @@ vi.mock("@multica/core/paths", async (original) => ({
   }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
-  useActorName: () => ({ getActorName: () => "Reviewer" }),
+  useActorName: () => ({ getActorName: () => "Reviewer", isActorLoading: () => false }),
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ pathname: "/review/docs/runbook", push: vi.fn(), getShareableUrl: (path: string) => path, searchParams: new URLSearchParams() }),
@@ -88,6 +86,8 @@ const doc: Doc = {
   content: "Steps",
   revision: 1,
   versionCount: 1,
+  visibility: "workspace",
+  ownerId: null,
   createdByType: "member",
   createdById: "reviewer",
   updatedByType: "member",
@@ -99,7 +99,6 @@ const gone = () => new ApiError("doc not found", 404);
 let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  configStore.getState().setFeatureFlags({ [DOCS_V1_FLAG]: true });
   useDocDraftStore.getState().clearDraft();
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   apiMock.listDocTree.mockResolvedValue({ folders: [], docs: [] });
@@ -107,7 +106,7 @@ beforeEach(() => {
   apiMock.listMembers.mockResolvedValue([]);
   apiMock.listAgents.mockResolvedValue([]);
 });
-afterEach(() => { cleanup(); qc.clear(); });
+afterEach(() => { vi.useRealTimers(); cleanup(); qc.clear(); });
 
 function mount(children: React.ReactNode) {
   return render(<QueryClientProvider client={qc}><I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>{children}</I18nProvider></QueryClientProvider>);
@@ -119,6 +118,18 @@ it("shows a doc that does not exist as gone, with the way back, not a Retry", as
   expect(await screen.findByText("Doc not found")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/review/docs");
+});
+
+it("removes a stale document from the cached tree after a detail 404", async () => {
+  const treeKey = docKeys.tree("review-ws");
+  const sibling = { ...doc, id: "guide", title: "Team guide" };
+  qc.setQueryData(treeKey, { folders: [], docs: [doc, sibling] });
+  apiMock.getDoc.mockRejectedValue(gone());
+  mount(<DocPage docId="runbook" />);
+
+  await screen.findByText("Doc not found");
+  expect(qc.getQueryData(treeKey)).toEqual({ folders: [], docs: [sibling] });
+  expect(qc.getQueryState(treeKey)?.isInvalidated).toBe(true);
 });
 
 it("control: a load that failed for another reason still offers Retry", async () => {
@@ -151,16 +162,19 @@ it("replaces the open editor when the doc is deleted elsewhere and keeps the uns
 });
 
 it("a save answered with not found turns the editor into the gone state", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   apiMock.getDoc.mockResolvedValueOnce(doc).mockRejectedValue(gone());
   apiMock.updateDoc.mockRejectedValue(gone());
   mount(<DocPage docId="runbook" />);
   fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "More" } });
-  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled(), { timeout: 4000 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  await waitFor(() => expect(apiMock.updateDoc).toHaveBeenCalled());
   expect(await screen.findByText("Doc not found")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Not saved · Retry" })).toBeNull();
 });
 
 it("keeps the conflict backup and newer unsaved edits readable after deletion", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const latest = { ...doc, content: "Steps from another editor", revision: 2 };
   apiMock.getDoc.mockResolvedValueOnce(doc).mockResolvedValue(latest);
   apiMock.updateDoc.mockRejectedValue(
@@ -170,8 +184,9 @@ it("keeps the conflict backup and newer unsaved edits readable after deletion", 
 
   const body = await screen.findByLabelText<HTMLTextAreaElement>("Body");
   fireEvent.change(body, { target: { value: "Edit before the conflict" } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
   fireEvent.click(
-    await screen.findByRole("button", { name: "Reload latest" }, { timeout: 4000 }),
+    await screen.findByRole("button", { name: "Reload latest" }),
   );
   await waitFor(() => expect(body.value).toBe(latest.content));
   fireEvent.change(body, { target: { value: "Edit after reloading" } });

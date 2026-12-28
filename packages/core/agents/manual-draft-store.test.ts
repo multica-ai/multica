@@ -104,9 +104,10 @@ describe("manual agent drafts", () => {
     ).toBeDefined();
   });
 
-  // The runtime is the one field that must not count: the form seeds it on
-  // every visit, so counting it would store a draft for a form nobody touched.
-  it("does not count the auto-seeded runtime", () => {
+  it("does not count the auto-seeded runtime or robot", () => {
+    expect(manualDraftEntryHasContent(entry({
+      defaultAvatarUrl: "/api/agent-avatars/v1/12.png",
+    }))).toBe(false);
     expect(
       manualDraftEntryHasContent({ ...entry(), runtimeId: "runtime-9" }),
     ).toBe(false);

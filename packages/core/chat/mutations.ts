@@ -32,9 +32,21 @@ export function useConsumeChatDraftRestore() {
   return useMutation({
     mutationFn: ({ sessionId, restoreId }: { sessionId: string; restoreId: string }) =>
       api.consumeChatDraftRestore(sessionId, restoreId),
-    retry: 3,
+    // Not past a rate limit: retrying would only spend more of it.
+    retry: (failureCount, error) => failureCount < 3 && (error as { status?: unknown }).status !== 429,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
-    onMutate: ({ sessionId, restoreId }) => {
+    onMutate: async ({ sessionId, restoreId }) => {
+      const key = chatKeys.draftRestores(sessionId);
+      qc.setQueryData<ChatDraftRestoresResponse>(key, (old) =>
+        old
+          ? { ...old, restores: old.restores.filter((r) => r.id !== restoreId) }
+          : old,
+      );
+      await qc.cancelQueries({ queryKey: key });
+    },
+    onSuccess: (_data, { sessionId, restoreId }) => {
+      // Re-prune before caller onSuccess forgets appliedRestoreIds so a racing
+      // GET /draft-restores that landed mid-consume can never re-offer the row.
       qc.setQueryData<ChatDraftRestoresResponse>(
         chatKeys.draftRestores(sessionId),
         (old) =>
@@ -63,20 +75,44 @@ export function useCancelChatWakeup() {
     mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
       api.cancelChatWakeup(sessionId, wakeupId),
     onMutate: async ({ sessionId, wakeupId }) => {
-      await qc.cancelQueries({ queryKey: chatKeys.wakeups(sessionId) });
-      const prev = qc.getQueryData<ChatWakeup[]>(chatKeys.wakeups(sessionId));
-      qc.setQueryData<ChatWakeup[]>(chatKeys.wakeups(sessionId), (old) =>
-        old?.map((w) =>
-          w.id === wakeupId
-            ? { ...w, status: "cancelled", end_reason: "cancelled_by_user", ended_at: new Date().toISOString() }
-            : w,
-        ),
-      );
+      // The conversation's own list and the list across conversations both
+      // show the wakeup.
+      const keys = [chatKeys.wakeups(sessionId), chatKeys.myWakeups(wsId)];
+      await Promise.all(keys.map((queryKey) => qc.cancelQueries({ queryKey })));
+      const prev = keys.map((key) => [key, qc.getQueryData<ChatWakeup[]>(key)] as const);
+      const ended_at = new Date().toISOString();
+      for (const key of keys) {
+        qc.setQueryData<ChatWakeup[]>(key, (old) =>
+          old?.map((w) =>
+            w.id === wakeupId ? { ...w, status: "cancelled", end_reason: "cancelled_by_user", ended_at } : w,
+          ),
+        );
+      }
       return { prev };
     },
     onError: (err, { sessionId }, ctx) => {
       logger.warn("cancelChatWakeup.error", { sessionId, err });
-      if (ctx?.prev) qc.setQueryData(chatKeys.wakeups(sessionId), ctx.prev);
+      for (const [key, rows] of ctx?.prev ?? []) {
+        if (rows) qc.setQueryData(key, rows);
+      }
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+    },
+  });
+}
+
+/** Undo `useCancelChatWakeup`. The server decides whether it still can. */
+export function useRestoreChatWakeup() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
+      api.restoreChatWakeup(sessionId, wakeupId),
+    onError: (err, { sessionId }) => {
+      logger.warn("restoreChatWakeup.error", { sessionId, err });
     },
     onSettled: (_data, _err, { sessionId }) => {
       qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
@@ -123,6 +159,27 @@ export function useRetryChatWakeup() {
     onSettled: (_data, _err, { sessionId }) => {
       qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
       qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+    },
+  });
+}
+
+/**
+ * Trigger an active wakeup immediately ("Wake now") at the user's request.
+ */
+export function useFireChatWakeup() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, wakeupId }: { sessionId: string; wakeupId: string }) =>
+      api.fireChatWakeup(sessionId, wakeupId),
+    onError: (err, { sessionId }) => {
+      logger.warn("fireChatWakeup.error", { sessionId, err });
+    },
+    onSettled: (_data, _err, { sessionId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.wakeups(sessionId) });
+      qc.invalidateQueries({ queryKey: chatKeys.myWakeups(wsId) });
+      qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) });
     },
   });
 }
@@ -181,16 +238,27 @@ export function useUnpinChatAgent() {
 
 export function useCreateChatSession() {
   const qc = useQueryClient();
-  const wsId = useWorkspaceId();
 
   return useMutation({
-    mutationFn: (data: { agent_id: string; title?: string; project_id?: string | null }) => {
+    // The workspace comes in with each call, not from this hook's render: a
+    // pending mutation picks up the options of later renders, so a controller
+    // that survives a workspace switch (Desktop's floating chat) would
+    // otherwise create — or refresh the list of — the newly active workspace.
+    mutationFn: ({
+      workspaceId,
+      ...data
+    }: {
+      workspaceId: string;
+      agent_id: string;
+      title?: string;
+      project_id?: string | null;
+    }) => {
       logger.info("createChatSession.start", {
         agent_id: data.agent_id,
         project_id: data.project_id,
         titleLength: data.title?.length ?? 0,
       });
-      return api.createChatSession(data);
+      return api.createChatSession(data, { workspaceId });
     },
     onSuccess: (session) => {
       logger.info("createChatSession.success", { sessionId: session.id, agentId: session.agent_id });
@@ -198,8 +266,8 @@ export function useCreateChatSession() {
     onError: (err) => {
       logger.error("createChatSession.error", err);
     },
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: chatKeys.sessions(wsId) });
+    onSettled: (_session, _err, { workspaceId }) => {
+      qc.invalidateQueries({ queryKey: chatKeys.sessions(workspaceId) });
     },
   });
 }

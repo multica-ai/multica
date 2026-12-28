@@ -47,15 +47,22 @@ import {
   useUpdateAutopilot,
   useUpdateAutopilotTrigger,
 } from "@multica/core/autopilots/mutations";
-import { buildAutopilotWebhookUrl } from "@multica/core/autopilots";
+import {
+  buildAutopilotWebhookUrl,
+  parseWorkspaceAutomationSettings,
+} from "@multica/core/autopilots";
 import { api } from "@multica/core/api";
 import type {
   AutopilotAssigneeType,
   AutopilotCollaborator,
   AutopilotExecutionMode,
   AutopilotTrigger,
+  CheckinQuietHours,
+  UpdateAutopilotRequest,
 } from "@multica/core/types";
-import { TitleEditor, ContentEditor, type TitleEditorRef } from "../../editor";
+import { QuietHoursOverrideControl } from "./automation-silence-sheet";
+import { useAppShell } from "../../layout/app-shell-context";
+import { TitleEditor, ContentEditor, type TitleEditorRef, type ContentEditorRef } from "../../editor";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { ProjectPicker } from "../../projects/components/project-picker";
@@ -83,6 +90,7 @@ export interface AutopilotInitial {
   assignee_type: AutopilotAssigneeType;
   assignee_id: string;
   execution_mode: AutopilotExecutionMode;
+  quiet_hours?: CheckinQuietHours | null;
   subscriber_user_ids?: string[];
 }
 
@@ -121,7 +129,14 @@ const OUTPUT_MODE_ICONS: Record<AutopilotExecutionMode, typeof FilePlus2> = {
 export function AutopilotDialog(props: AutopilotDialogProps) {
   const { t } = useT("autopilots");
   const { open, onOpenChange } = props;
-  const workspaceName = useCurrentWorkspace()?.name;
+  const shell = useAppShell();
+  const v1Enabled = Boolean(shell?.v1Enabled);
+  const workspace = useCurrentWorkspace();
+  const workspaceName = workspace?.name;
+  const wsDefaultQuiet = useMemo(
+    () => parseWorkspaceAutomationSettings(workspace?.settings).quietHours,
+    [workspace?.settings],
+  );
   const wsId = useWorkspaceId();
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
@@ -133,7 +148,12 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
     ? props.initial ?? {}
     : props.initial;
 
+  // What this form opened with. `initial` follows the server, so a save compares
+  // against this to leave fields the user never touched to whoever changed them.
+  const openedRef = useRef(initial);
+
   const [title, setTitle] = useState(initial.title ?? "");
+  const runbookRef = useRef<ContentEditorRef>(null);
   const [description, setDescription] = useState(initial.description ?? "");
   const [projectId, setProjectId] = useState<string | null>(initial.project_id ?? null);
   const [assigneeType, setAssigneeType] = useState<AutopilotAssigneeType>(
@@ -142,6 +162,9 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const [assigneeId, setAssigneeId] = useState<string>(initial.assignee_id ?? "");
   const [executionMode, setExecutionMode] = useState<AutopilotExecutionMode>(
     initial.execution_mode ?? "create_issue",
+  );
+  const [quietHours, setQuietHours] = useState<CheckinQuietHours | null>(
+    initial.quiet_hours ?? null,
   );
   const [subscriberUserIds, setSubscriberUserIds] = useState<string[]>(
     initial.subscriber_user_ids ?? [],
@@ -297,6 +320,11 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       else assigneeTriggerRef.current?.focus();
       return;
     }
+    // Snapshot before schedule validation awaits. Flushing consumes the
+    // pending update, so keep it in state for a retry as well.
+    const pending = runbookRef.current?.flushPendingUpdate();
+    if (pending != null) setDescription(pending);
+    const runbook = pending ?? description;
     setSubmitting(true);
     try {
       if (scheduleWillBeWritten && !(await scheduleGate.ensureAccepted(schedule))) {
@@ -306,11 +334,12 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       if (isCreate) {
         const autopilot = await createAutopilot.mutateAsync({
           title: title.trim(),
-          description: description.trim() || undefined,
+          description: runbook.trim() || undefined,
           project_id: projectId,
           assignee_type: assigneeType,
           assignee_id: assigneeId,
           execution_mode: executionMode,
+          ...(v1Enabled && quietHours ? { quiet_hours: quietHours } : {}),
           subscribers: subscriberUserIds.map((user_id) => ({
             user_type: "member" as const,
             user_id,
@@ -355,19 +384,26 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           toast.error(formatSchedulePartialFailureToast(t, "create", triggerErrMessage));
         }
       } else {
-        await updateAutopilot.mutateAsync({
-          id: props.autopilotId,
-          title: title.trim(),
-          description: description.trim() || null,
-          project_id: projectId,
-          assignee_type: assigneeType,
-          assignee_id: assigneeId,
-          execution_mode: executionMode,
-          subscribers: subscriberUserIds.map((user_id) => ({
+        const opened = openedRef.current;
+        const changes: UpdateAutopilotRequest = {};
+        if (title !== opened.title) changes.title = title.trim();
+        if (runbook !== opened.description) changes.description = runbook.trim() || null;
+        if (projectId !== opened.project_id) changes.project_id = projectId;
+        if (assigneeType !== opened.assignee_type || assigneeId !== opened.assignee_id) {
+          changes.assignee_type = assigneeType;
+          changes.assignee_id = assigneeId;
+        }
+        if (executionMode !== opened.execution_mode) changes.execution_mode = executionMode;
+        if (v1Enabled && JSON.stringify(quietHours ?? null) !== JSON.stringify(opened.quiet_hours ?? null)) {
+          changes.quiet_hours = quietHours;
+        }
+        if (subscriberUserIds.join() !== (opened.subscriber_user_ids ?? []).join()) {
+          changes.subscribers = subscriberUserIds.map((user_id) => ({
             user_type: "member" as const,
             user_id,
-          })),
-        });
+          }));
+        }
+        await updateAutopilot.mutateAsync({ id: props.autopilotId, ...changes });
         let triggerOk = true;
         let triggerErrMessage: string | null = null;
         // Skip the schedule sync when the autopilot's first trigger is a
@@ -426,10 +462,10 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       onOpenChangeComplete={props.onOpenChangeComplete}
     >
       <DialogContent
+        animateSize
         showCloseButton={false}
         className={cn(
-          "p-0 gap-0 flex flex-col overflow-hidden",
-          "[transition-property:width,max-width,height] [transition-duration:200ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:[transition-duration:0ms] !-translate-y-1/2",
+          "p-0 gap-0 flex flex-col overflow-hidden !-translate-y-1/2",
           "!w-[calc(100%-2rem)]",
           isExpanded
             ? "!max-w-6xl !h-[calc(100%-4rem)]"
@@ -571,6 +607,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
             <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col lg:h-full">
               <div className="min-h-[200px] lg:min-h-0 lg:h-full overflow-y-auto rounded-lg border border-border bg-background transition-colors focus-within:border-input px-4 py-3">
                 <ContentEditor
+                  ref={runbookRef}
                   defaultValue={initial.description ?? ""}
                   placeholder={t(($) => $.dialog.description_placeholder)}
                   onUpdate={setDescription}
@@ -646,6 +683,16 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
                     disabled={submitting}
                   />
                 )}
+                {v1Enabled && (
+                  <div className="mt-4 border-t border-surface-border pt-4">
+                    <QuietHoursOverrideControl
+                      value={quietHours}
+                      workspaceDefault={wsDefaultQuiet}
+                      disabled={submitting}
+                      onSave={setQuietHours}
+                    />
+                  </div>
+                )}
               </div>
             ) : (
               <WebhookSection
@@ -667,7 +714,7 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           <div className="flex items-center gap-1.5 text-caption text-muted-foreground min-w-0">
             {!showScheduleEmptyState && (
               <>
-                <Zap className="size-3.5 text-amber-500 shrink-0" />
+                <Zap className="size-3.5 text-warning shrink-0" />
                 <span className="truncate">{t(($) => $.dialog.auto_run_hint)}</span>
               </>
             )}
@@ -768,7 +815,7 @@ function AgentSection({
             aria-invalid={invalid || undefined}
             aria-describedby={invalid ? errorId : undefined}
             className={cn(
-              "w-full flex items-center gap-2.5 rounded-md border bg-background px-3 py-2 text-left",
+              "w-full flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-left",
               "hover:bg-accent/40 transition-colors cursor-pointer",
               invalid && "border-destructive",
             )}
@@ -829,7 +876,7 @@ function OutputModeSection({
               type="button"
               onClick={() => onChange(key)}
               className={cn(
-                "w-full flex items-start gap-2.5 rounded-md border px-3 py-2 text-left cursor-pointer transition-colors",
+                "w-full flex items-start gap-2 rounded-md border px-3 py-2 text-left cursor-pointer transition-colors",
                 selected
                   ? "border-primary bg-primary/5"
                   : "bg-background hover:bg-accent/40",
@@ -889,7 +936,7 @@ function ProjectSection({
           <button
             type="button"
             className={cn(
-              "w-full flex items-center gap-2.5 rounded-md border bg-background px-3 py-2 text-left",
+              "w-full flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-left",
               "hover:bg-accent/40 transition-colors cursor-pointer",
             )}
           >
@@ -962,7 +1009,7 @@ function ScheduleEmptyState({ onAdd }: { onAdd: () => void }) {
       <p className="text-caption text-muted-foreground">
         {t(($) => $.dialog.schedule_empty)}
       </p>
-      <Button size="sm" variant="outline" className="mt-2.5" onClick={onAdd}>
+      <Button size="sm" variant="outline" className="mt-3" onClick={onAdd}>
         <Plus className="size-3.5 mr-1" />
         {t(($) => $.dialog.schedule_add)}
       </Button>
@@ -1113,7 +1160,7 @@ function WebhookCreatedPanel({
             <WebhookUrlField url={url} size="md" />
           </div>
 
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-caption text-amber-700 dark:text-amber-400 leading-relaxed">
+          <div className="rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-caption text-foreground leading-relaxed">
             {t(($) => $.dialog.webhook_created_warning)}
           </div>
         </div>

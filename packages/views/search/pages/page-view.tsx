@@ -9,6 +9,7 @@ import {
   IssuePriorityPage,
   IssueProjectPage,
   IssueQuickActionPage,
+  IssueSnoozePage,
   IssueStatusPage,
 } from "./issue-pages";
 import {
@@ -36,6 +37,8 @@ export function PageView({ page, query }: { page: PalettePage; query: string }) 
       return <IssueParentPage target={page.target} query={query} />;
     case "issue-quick-action":
       return <IssueQuickActionPage issue={page.issue} query={query} />;
+    case "issue-snooze":
+      return <IssueSnoozePage issue={page.issue} query={query} />;
     case "theme":
       return <ThemePage query={query} />;
     case "project-status":

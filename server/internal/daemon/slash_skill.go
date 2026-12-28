@@ -6,7 +6,7 @@ import (
 )
 
 var slashSkillRe = regexp.MustCompile(
-	`\[/((?:[^\]\\]|\\.)+)\]\(slash://skill/([^)]+)\)`,
+	`\[[/\$]((?:[^\]\\]|\\.)+)\]\(slash://skill/([^)]+)\)`,
 )
 
 type SlashSkillRef struct {

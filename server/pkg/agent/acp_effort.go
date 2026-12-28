@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 )
@@ -225,6 +226,21 @@ func acpOptionsAfterModelSwitch(ctx context.Context, request acpRequestFn, sessi
 	return refreshed, nil
 }
 
+// isACPRPCError reports whether err is a JSON-RPC error frame — the runtime
+// answered with a definite refusal — rather than a transport failure or a
+// timeout, which say nothing about what was asked.
+func isACPRPCError(err error) bool {
+	var rpcErr *acpRPCError
+	return errors.As(err, &rpcErr)
+}
+
+// isACPMethodNotFound reports whether err is the -32601 a runtime answers for
+// a method it does not dispatch.
+func isACPMethodNotFound(err error) bool {
+	var rpcErr *acpRPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == -32601
+}
+
 // probeACPModelEffort fills in the effort catalog for every model other than
 // the session's current one by switching the throwaway discovery session onto
 // each and reading the options it advertises there — the per-model read that
@@ -232,30 +248,50 @@ func acpOptionsAfterModelSwitch(ctx context.Context, request acpRequestFn, sessi
 // whose switch yields no options keeps a nil Thinking rather than borrowing a
 // sibling's levels. A session with no configOptions at all is
 // skipped outright: switching models there cannot surface a catalog.
-func probeACPModelEffort(ctx context.Context, request acpRequestFn, sessionResult json.RawMessage, models []Model) {
+//
+// A runtime without session/set_model is switched through the `model` config
+// option it advertises instead, so both call shapes share this one budget and
+// this one result handling.
+//
+// It returns the model ids the runtime refused outright (a JSON-RPC error) and
+// whether any switch failed for a reason that leaves the catalog unknown.
+func probeACPModelEffort(ctx context.Context, request acpRequestFn, sessionResult json.RawMessage, models []Model) (rejected []string, incomplete bool) {
 	sessionID := extractACPSessionID(sessionResult)
 	if sessionID == "" || !hasACPConfigOptions(sessionResult) {
-		return
+		return nil, false
 	}
+	_, hasModelOption := findACPConfigOption(sessionResult, "model")
 	for i := range models {
 		if models[i].Default {
 			continue
 		}
 		if ctx.Err() != nil {
-			return
+			return rejected, incomplete
 		}
 		switched, err := request(ctx, "session/set_model", map[string]any{
 			"sessionId": sessionID, "modelId": models[i].ID,
 		})
+		if err != nil && hasModelOption && isACPMethodNotFound(err) {
+			switched, err = request(ctx, "session/set_config_option", map[string]any{
+				"sessionId": sessionID, "configId": "model", "value": models[i].ID,
+			})
+		}
 		if err != nil {
+			if isACPRPCError(err) {
+				rejected = append(rejected, models[i].ID)
+			} else {
+				incomplete = true
+			}
 			continue
 		}
 		options, err := acpOptionsAfterModelSwitch(ctx, request, sessionID, models[i].ID, sessionResult, switched)
 		if err != nil {
+			incomplete = true
 			continue
 		}
 		models[i].Thinking = acpModelThinking(options)
 	}
+	return rejected, incomplete
 }
 
 // acpRequestFn is the ACP JSON-RPC call each backend's client already exposes.
