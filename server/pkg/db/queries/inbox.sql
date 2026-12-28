@@ -294,14 +294,15 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
   AND type <> 'agent_question'
   AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR GREATEST(created_at, result_at) < sqlc.narg('arrived_before')::timestamptz);
 
--- name: SettleInboxByIssueKeepingQuestions :execrows
+-- name: SettleInboxByIssue :execrows
 -- The recipient put an agent to work on the issue at acted_at: what its active
--- rows asked of them by then is dealt with. An open question is not, only its
--- answer settles it. A row settled before is left alone unless a snooze brings it
--- back after that.
+-- rows asked of them by then is dealt with. An open question is only when
+-- include_questions says so: then the recipient set it aside, and it can still
+-- be answered. A row settled before is left alone unless a snooze brings it back
+-- after that.
 UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND type <> 'agent_question'
+  AND (type <> 'agent_question' OR sqlc.arg('include_questions')::bool)
   AND GREATEST(created_at, result_at) < sqlc.arg('acted_at')::timestamptz
   AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < sqlc.arg('acted_at')::timestamptz));
 
