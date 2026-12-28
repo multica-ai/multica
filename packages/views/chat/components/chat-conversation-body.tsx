@@ -544,6 +544,7 @@ export function ChatConversationBody({
             onDraftLoaded={onComposerDraftLoaded}
             draftKeyOverride={conversation.draftKeyOverride}
             editorKeyOverride={conversation.editorKeyOverride}
+            chatSessionId={sessionId}
             annotations={annotations}
           />
         </ReplyComposer>

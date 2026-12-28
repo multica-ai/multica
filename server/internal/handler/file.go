@@ -497,6 +497,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			SizeBytes:    int64(len(data)),
 		}
 
+		if (r.FormValue("chat_session_id") != "" || r.FormValue("task_id") != "") &&
+			(r.FormValue("issue_id") != "" || r.FormValue("comment_id") != "") {
+			writeError(w, http.StatusBadRequest, "chat_session_id cannot be combined with issue_id or comment_id")
+			return
+		}
+
 		if issueID := r.FormValue("issue_id"); issueID != "" {
 			issueUUID, ok := parseUUIDOrBadRequest(w, issueID, "issue_id")
 			if !ok {
@@ -552,6 +558,30 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, chatSessionID)
 			if !ok {
 				return
+			}
+			if session.IsProjectMain {
+				if session.Status != "active" {
+					writeError(w, http.StatusBadRequest, "chat session is archived")
+					return
+				}
+				if session.ProjectID.Valid {
+					proj, projErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+						ID:          session.ProjectID,
+						WorkspaceID: session.WorkspaceID,
+					})
+					if projErr != nil {
+						if isNotFound(projErr) {
+							writeError(w, http.StatusNotFound, "chat session not found")
+						} else {
+							writeError(w, http.StatusInternalServerError, "failed to load project")
+						}
+						return
+					}
+					if proj.ArchivedAt.Valid {
+						writeProjectArchived(w)
+						return
+					}
+				}
 			}
 			params.ChatSessionID = session.ID
 		}
@@ -663,17 +693,16 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
-			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
-				// The chat was deleted while the file uploaded (its owner, or
-				// their account, deleted it), or its whole workspace was:
-				// CreateAttachment found no session or workspace to lock and
-				// wrote no row. Nothing can reference the object, so it goes
-				// too. A failed delete leaves an object nothing points at; it is
-				// logged at error level so it can be removed.
+			if params.ChatSessionID.Valid {
 				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
-					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+					slog.Error("chat upload failed after object write: stored object left behind", "key", key, "error", delErr)
 				}
-				writeError(w, http.StatusNotFound, "chat session not found")
+				if errors.Is(err, pgx.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "chat session not found")
+					return
+				}
+				slog.Error("failed to create chat attachment record", "error", err)
+				writeError(w, http.StatusInternalServerError, "failed to create attachment record")
 				return
 			}
 			slog.Error("failed to create attachment record", "error", err)

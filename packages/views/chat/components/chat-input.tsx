@@ -256,6 +256,12 @@ interface ChatInputProps {
    */
   draftKeyOverride?: string;
   editorKeyOverride?: string;
+  /**
+   * Server chat session ID to bind uploaded draft attachments to at upload
+   * time (`POST /api/upload-file` `chat_session_id`). Keeps project-chat
+   * drafts scoped to the owner's private session before send and after removal.
+   */
+  chatSessionId?: string | null;
   /** Mounted but not shown (the closed floating window): voice input is off. */
   hidden?: boolean;
   /** Saved quotes from this session's replies, sent ahead of the typed text. */
@@ -316,6 +322,7 @@ export function ChatInput({
   onDraftLoaded,
   draftKeyOverride,
   editorKeyOverride,
+  chatSessionId,
   hidden = false,
   annotations: annotationSlot,
   optimisticClear = false,
@@ -368,6 +375,12 @@ export function ChatInput({
   // Embedded surfaces (Agent Builder) still pass `editorKeyOverride` to isolate
   // their own composer.
   const draftKey = draftKeyOverride ?? activeSessionId ?? DRAFT_NEW_SESSION;
+  const resolvedChatSessionId =
+    chatSessionId !== undefined
+      ? chatSessionId || undefined
+      : draftKeyOverride
+        ? undefined
+        : activeSessionId || undefined;
   // Select a primitive — empty-string fallback keeps referential stability.
   const inputDraft = useChatStore((s) => s.inputDrafts[draftKey] ?? "");
   const storeUploads = useChatStore(
@@ -426,6 +439,7 @@ export function ChatInput({
   // `draftKey` answers "what is selected"; this answers "what is loaded". Every
   // write the editor drives must use the latter.
   const editorDraftKeyRef = useRef(draftKey);
+  const editorChatSessionIdRef = useRef(resolvedChatSessionId);
   const uploadPlaceholdersRef = useRef(new Map<string, {
     seen: Set<string>;
     present: Set<string>;
@@ -528,14 +542,22 @@ export function ChatInput({
     gate,
     storageRefusal,
     dismissStorageRefusal,
-  } = useCoordinatedUploads(uploadBinding, storeUploads, {}, uploadGate, editorRef, {
-    resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
-    liveRegistryKey: `chat:${loadedDraftKey}`,
-    isUploadPlaceholderDeleted: (id) => {
-      const placeholders = uploadPlaceholdersRef.current.get(editorDraftKeyRef.current);
-      return placeholders?.seen.has(id) === true && !placeholders.present.has(id);
+  } = useCoordinatedUploads(
+    uploadBinding,
+    storeUploads,
+    { chatSessionId: resolvedChatSessionId },
+    uploadGate,
+    editorRef,
+    {
+      resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
+      resolveUploadContext: () => ({ chatSessionId: editorChatSessionIdRef.current }),
+      liveRegistryKey: `chat:${loadedDraftKey}`,
+      isUploadPlaceholderDeleted: (id) => {
+        const placeholders = uploadPlaceholdersRef.current.get(editorDraftKeyRef.current);
+        return placeholders?.seen.has(id) === true && !placeholders.present.has(id);
+      },
     },
-  });
+  );
 
   // Move the editor from the draft it holds to the draft that is selected.
   //
@@ -563,7 +585,12 @@ export function ChatInput({
   const deferredAdoptRef = useRef(false);
   useLayoutEffect(() => {
     const loadedKey = editorDraftKeyRef.current;
-    if (loadedKey === draftKey) return;
+    if (loadedKey === draftKey) {
+      // Keep the upload session id in sync when the draft key stays stable
+      // while its backing session initializes (e.g. picking a Project Lead).
+      editorChatSessionIdRef.current = resolvedChatSessionId;
+      return;
+    }
     if (editorRef.current?.hasActiveUploads() === true) {
       // Pinned. Stay bound to the source draft until the upload settles.
       deferredAdoptRef.current = true;
@@ -581,6 +608,7 @@ export function ChatInput({
     pruneDeletedPendingUploads(loadedKey);
     uploadPlaceholdersRef.current.delete(loadedKey);
     editorDraftKeyRef.current = draftKey;
+    editorChatSessionIdRef.current = resolvedChatSessionId;
     setLoadedDraftKey(draftKey);
     const incoming = useChatStore.getState().inputDrafts[draftKey] ?? "";
     if (!deferredAdoptRef.current) {
@@ -593,7 +621,7 @@ export function ChatInput({
     logger.debug("input.draft adopting after upload settled", { key: draftKey });
     editorRef.current?.adoptContent(incoming);
     setIsEmpty(!incoming.trim());
-  }, [draftKey, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
+  }, [draftKey, resolvedChatSessionId, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
   // started, or a switch to a chat landed) so the user can type immediately.

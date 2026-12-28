@@ -321,16 +321,17 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
 }
 
 // requireAttachmentVisible 404s an attachment on an issue (or a comment on an
-// issue) in a project the caller cannot see.
+// issue) in a project the caller cannot see, or a private project chat file
+// belonging to another member or a project the caller can no longer see.
 func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
+	if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return false
+	} else if !ok {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return false
+	}
 	if !att.IssueID.Valid && !att.CommentID.Valid {
-		if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
-			return false
-		} else if !ok {
-			writeError(w, http.StatusNotFound, "attachment not found")
-			return false
-		}
 		// Outside any issue (docs, chat): a guest (MUL-9420) sees nothing
 		// outside its projects, except what it uploaded itself, such as an
 		// image in a comment it has not posted yet.
@@ -359,15 +360,16 @@ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Reques
 }
 
 // canReadProjectChatAttachment keeps a file in a project chat as private as the
-// chat (MUL-12129): its owner reads it while they can see the project, and so
-// does a run that works for that owner. Other attachments pass.
+// chat (MUL-12129, MUL-12470): from the initial draft upload onward, its owner
+// reads it while they can see the project, and so does a run that works for
+// that owner. Missing sessions fail closed. Other attachments pass.
 func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachment) (bool, error) {
 	if !att.ChatSessionID.Valid {
 		return true, nil
 	}
 	session, err := h.Queries.GetChatSession(r.Context(), att.ChatSessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, err
@@ -376,6 +378,7 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 		return true, nil
 	}
 	readerID := parseUUIDOrInvalid(requestUserID(r))
+	principals := []pgtype.UUID{readerID}
 	if isTaskTokenRequest(r) {
 		task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -387,7 +390,20 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 		if task.ChatSessionID != session.ID && task.OriginatorUserID != session.CreatorID {
 			return false, nil
 		}
+		// An unsent or removed project-chat draft is never readable by a run
+		// outside that project chat session.
+		if task.ChatSessionID != session.ID && !att.ChatMessageID.Valid {
+			return false, nil
+		}
 		readerID = session.CreatorID
+		principals = []pgtype.UUID{session.CreatorID}
+		if agent, err := h.Queries.GetAgent(r.Context(), task.AgentID); err == nil {
+			if agent.OwnerID.Valid {
+				principals = append(principals, agent.OwnerID)
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return false, err
+		}
 	}
 	if readerID != session.CreatorID {
 		return false, nil
@@ -395,7 +411,7 @@ func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachmen
 	if !session.ProjectID.Valid {
 		return true, nil
 	}
-	hidden, err := projectaccess.ForPrincipals(r.Context(), h.Queries, session.WorkspaceID, readerID)
+	hidden, err := projectaccess.ForPrincipals(r.Context(), h.Queries, session.WorkspaceID, principals...)
 	if err != nil {
 		return false, err
 	}
