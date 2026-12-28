@@ -4180,6 +4180,7 @@ export const InboxItemListSchema = z.array(
       snoozed_at: z.string().nullish(),
       settled_at: z.string().nullish().catch(null),
       result_at: z.string().nullish().catch(null),
+      source_context_retry_available: z.boolean().nullish().catch(undefined),
     })
     .loose(),
 );

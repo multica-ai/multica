@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
+import { ApiError } from "@multica/core/api";
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import type { AgentTask, AppRequest, InboxItem, IssueWaitingSummaryRow } from "@multica/core/types";
@@ -84,7 +85,9 @@ vi.mock("@tanstack/react-query", () => ({
       : options.queryKey.includes("issue-waiting-summaries") ? listData.waiting
       : options.queryKey.includes("connected-apps") ? listData.pendingAppRequests
       : options.queryKey.includes("working-agents") ? []
-      : options.queryKey.includes("snoozed") ? NO_SNOOZED : listData.active,
+      : options.queryKey.includes("snoozed") ? NO_SNOOZED
+      : options.queryKey[0] === "inbox" ? listData.active
+      : undefined,
     isLoading:
       (options.queryKey.includes("agent-task-snapshot") && !!listData.tasksLoading) ||
       (options.queryKey.includes("issue-subscribed") && !!listData.subscribedLoading) ||
@@ -244,6 +247,7 @@ let searchParams = new URLSearchParams();
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ searchParams, replace, push }),
   useOptionalNavigation: () => ({ searchParams, replace, push, getShareableUrl: (href: string) => href }),
+  useAppOrigin: () => "https://app.multica.test",
   resolveClickIntent: () => "push",
   // Real hook: reports the detail-pane swap to the shell's progress bar.
   // Nothing here renders that bar, and the page reads nothing back from it.
@@ -1171,6 +1175,139 @@ describe("InboxPage", () => {
     await act(async () => undefined);
     expect(retrySourceContextMutateAsync).toHaveBeenCalledWith("task-cancel-2");
     expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("retry-source-context")).toBeNull();
+    expect(screen.getByTestId("quick-create-resubmit")).toBeTruthy();
+  });
+
+  it("degrades retry-with-context to resubmit when backend returns source_context_retry_unavailable", async () => {
+    reset();
+    modalState.open.mockReset();
+    retrySourceContextMutateAsync.mockRejectedValueOnce(
+      new ApiError("conflict", 409, "Conflict", {
+        code: "source_context_retry_unavailable",
+        error: "This context can no longer be retried.",
+      }),
+    );
+    listData.active = [
+      item({
+        id: "source-context-unavailable",
+        issue_id: null,
+        type: "quick_create_cancelled",
+        details: {
+          task_id: "task-cancel-409",
+          source_context_id: "context-409",
+          original_prompt: "retry expired child",
+          agent_id: "agent-9",
+        },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+    fireEvent.click(screen.getByTestId("retry-source-context"));
+
+    await act(async () => undefined);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("retry-source-context")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("quick-create-resubmit"));
+    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
+      prompt: "retry expired child",
+      agent_id: "agent-9",
+    });
+  });
+
+  it("shows resubmit directly when source_context_retry_available is false", () => {
+    reset();
+    modalState.open.mockReset();
+    listData.active = [
+      item({
+        id: "source-context-already-expired",
+        issue_id: null,
+        type: "quick_create_cancelled",
+        source_context_retry_available: false,
+        details: {
+          task_id: "task-cancel-expired",
+          source_context_id: "context-expired",
+          original_prompt: "expired context child",
+          agent_id: "agent-3",
+        },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    expect(screen.queryByTestId("retry-source-context")).toBeNull();
+    fireEvent.click(screen.getByTestId("quick-create-resubmit"));
+    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
+      prompt: "expired context child",
+      agent_id: "agent-3",
+    });
+  });
+
+  it("keeps retry-with-context on transient retry errors", async () => {
+    reset();
+    retrySourceContextMutateAsync.mockRejectedValueOnce(new Error("network timeout"));
+    listData.active = [
+      item({
+        id: "source-context-transient",
+        issue_id: null,
+        type: "quick_create_failed",
+        details: {
+          task_id: "task-transient",
+          source_context_id: "context-transient",
+          original_prompt: "transient retry",
+        },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+    fireEvent.click(screen.getByTestId("retry-source-context"));
+
+    await act(async () => undefined);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("retry-source-context")).toBeTruthy();
+    expect(screen.queryByTestId("quick-create-resubmit")).toBeNull();
+  });
+
+  it("renders attachment file cards in detail original input while preserving raw prompt for recovery", () => {
+    reset();
+    modalState.open.mockReset();
+    const rawPrompt =
+      "Please check the attached file\n\n!file[release-notes.txt](https://files.example.test/api/attachments/019876ea-9a91-7f21-a5c8-5d95e79f4e11/download)";
+    listData.active = [
+      item({
+        id: "cancelled-with-attachment",
+        issue_id: null,
+        type: "quick_create_cancelled",
+        details: {
+          task_id: "task-att-1",
+          agent_id: "agent-7",
+          original_prompt: rawPrompt,
+          source_context_id: "",
+        },
+      }),
+    ];
+
+    render(<InboxPage />);
+    fireEvent.click(screen.getByTestId("row"));
+
+    const originalInput = screen.getByTestId("quick-create-original-input");
+    expect(originalInput.textContent).toContain("Please check the attached file");
+    expect(originalInput.textContent).toContain("release-notes.txt");
+    expect(originalInput.textContent).not.toContain("!file[");
+    expect(originalInput.textContent).not.toContain("/api/attachments/");
+
+    fireEvent.click(screen.getByTestId("quick-create-resubmit"));
+    expect(modalState.open).toHaveBeenCalledWith("quick-create-issue", {
+      isolated_draft: true,
+      prompt: rawPrompt,
+      agent_id: "agent-7",
+    });
   });
 
   it("lets the autopilot quota notice own its heading", () => {

@@ -2,6 +2,7 @@ import { inboxItemTarget } from "@multica/core/inbox/group";
 import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import {
+  formatQuickCreatePromptPreview,
   isQuickCreateOutcome,
   isQuickCreateRetryableOutcome,
   type InboxItem,
@@ -50,7 +51,7 @@ export function getInboxDisplayTitle(item: InboxItem): string {
     const cleanedTitle = stripQuickCreatePrefix(item.title, details.identifier);
     if (cleanedTitle) return cleanedTitle;
 
-    const prompt = singleLine(details.original_prompt);
+    const prompt = singleLine(formatQuickCreatePromptPreview(details.original_prompt));
     if (prompt) return prompt;
   }
 
@@ -58,7 +59,7 @@ export function getInboxDisplayTitle(item: InboxItem): string {
     // The whole prompt can run to a thousand characters; a title
     // (tab name, delete dialog, kept-row toast) only needs enough to tell
     // which request it was. CSS truncation alone did not cover those surfaces.
-    const prompt = truncateTitle(singleLine(details.original_prompt));
+    const prompt = truncateTitle(singleLine(formatQuickCreatePromptPreview(details.original_prompt)));
     if (prompt) return prompt;
   }
 

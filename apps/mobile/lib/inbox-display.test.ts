@@ -138,6 +138,29 @@ describe("getInboxDisplayTitle", () => {
         }),
       ),
     ).toBe("runtime disconnected");
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_cancelled",
+          issue_id: null,
+          details: {
+            original_prompt:
+              "Check cancelled attachment\n\n!file[release-notes.txt](https://files.example.test/api/attachments/019876ea-9a91-7f21-a5c8-5d95e79f4e11/download)",
+          },
+        }),
+      ),
+    ).toBe("Check cancelled attachment 📎 release-notes.txt");
+    expect(
+      getInboxDisplayTitle(
+        item({
+          type: "quick_create_failed",
+          issue_id: null,
+          details: {
+            original_prompt: "See ![shot.png](https://cdn.example.test/shot.png)",
+          },
+        }),
+      ),
+    ).toBe("See 📎 shot.png");
   });
 
   it("uses the same stable quota title as web instead of backend fallback copy", () => {
