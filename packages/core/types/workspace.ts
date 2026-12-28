@@ -111,6 +111,9 @@ export interface User {
   star_prompt_shown_count?: number;
   star_prompt_last_shown_at?: string | null;
   star_prompt_starred_at?: string | null;
+  /** Workspace-level switches as they stand for this person before they are in
+   *  a workspace. Absent on older servers: every switch is off. */
+  feature_flags?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -144,6 +147,8 @@ export interface Invitation {
   workspace_name?: string;
   /** The projects a guest invitation grants. */
   project_ids?: string[];
+  /** The inviting workspace's switches. Absent on older servers. */
+  feature_flags?: Record<string, boolean>;
 }
 
 export interface ShareLink {

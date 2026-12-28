@@ -61,5 +61,21 @@
     "full_description": "Fale com quem enviou o convite. Este link voltará a funcionar assim que o espaço de trabalho atualizar o plano.",
     "retry": "Tentar novamente",
     "guest_limit_reached": "Este espaço de trabalho atingiu o limite de convidados. Peça a um administrador para remover um convidado ou revogar um convite de convidado pendente."
+  },
+  "v1": {
+    "title": "{{inviter}} convida você para um espaço de trabalho",
+    "as_admin": "Entrar como administrador",
+    "as_member": "Entrar como membro",
+    "as_guest": "Entrar como convidado",
+    "name": "Como seus colegas chamam você",
+    "own_workspace": "Criar meu próprio espaço",
+    "many_title_one": "Você tem {{count}} convite",
+    "many_title_other": "Você tem {{count}} convites",
+    "many_description": "Entre em um agora; os outros ficam guardados",
+    "unusable_title": "Esta conta não pode abrir o convite",
+    "unusable_description": "Ele pode ter sido enviado para outro e-mail, ter expirado ou ter sido cancelado",
+    "signed_in_as": "Conectado como",
+    "switch_account": "Usar outra conta",
+    "ask_again": "Se a conta estiver certa, peça a quem convidou você para enviar de novo."
   }
 }

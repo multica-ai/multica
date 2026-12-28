@@ -61,5 +61,20 @@
     "full_description": "請聯絡邀請你的人。工作區升級後，這個連結會恢復可用。",
     "retry": "重試",
     "guest_limit_reached": "此工作區的訪客數量已達上限，請聯絡管理員移除訪客，或撤回待接受的訪客邀請。"
+  },
+  "v1": {
+    "title": "{{inviter}}邀請你加入工作區",
+    "as_admin": "以管理員身分加入",
+    "as_member": "以成員身分加入",
+    "as_guest": "以訪客身分加入",
+    "name": "同事怎麼稱呼你",
+    "own_workspace": "新建自己的工作區",
+    "many_title_other": "你收到 {{count}} 個邀請",
+    "many_description": "先加入一個，其餘的會保留",
+    "unusable_title": "這個帳號打不開邀請",
+    "unusable_description": "邀請可能寄給了另一個信箱，也可能已過期或被撤回",
+    "signed_in_as": "目前登入",
+    "switch_account": "換個帳號登入",
+    "ask_again": "帳號沒錯的話，請邀請你的人重新寄一次"
   }
 }

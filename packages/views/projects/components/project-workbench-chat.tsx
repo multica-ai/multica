@@ -41,7 +41,7 @@ interface ProjectWorkbenchChatProps {
   project: Project;
   /** This person's own chat; empty until they choose a Lead Agent. */
   sessionId: string;
-  onSwapLeadAgent: (agentId: string) => void;
+  onSwapLeadAgent: (agentId: string) => void | Promise<void>;
   /** Compact status signature of project issues so active wakeup progress refreshes live. */
   projectIssueStatusKey?: string;
   swappingLead?: boolean;

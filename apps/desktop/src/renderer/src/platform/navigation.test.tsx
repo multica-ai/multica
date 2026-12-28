@@ -16,6 +16,7 @@ const overlay = vi.hoisted(() => ({
   overlay: null as null | { type: string },
   open: vi.fn(),
   close: vi.fn(),
+  leaveFor: vi.fn(),
 }));
 
 vi.mock("@/stores/window-overlay-store", () => ({
@@ -54,6 +55,7 @@ afterEach(() => unbindWorkspaces());
 beforeEach(() => {
   overlay.open.mockReset();
   overlay.close.mockReset();
+  overlay.leaveFor.mockReset();
   overlay.overlay = null;
   auth.logout.mockReset();
   useTabStore.getState().reset();
@@ -246,6 +248,15 @@ describe("push", () => {
 
     expect(overlay.open).toHaveBeenCalledWith({ type: "new-workspace" });
     expect(acmeGroup()).toBe(before);
+  });
+
+  it("tells the overlay it closes which page to wait for", () => {
+    const getAdapter = renderProvider();
+    overlay.overlay = { type: "onboarding" };
+
+    getAdapter().push("/acme/projects/p-1");
+
+    expect(overlay.leaveFor).toHaveBeenCalledWith("/acme/projects/p-1");
   });
 });
 

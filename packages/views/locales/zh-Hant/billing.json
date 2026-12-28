@@ -433,6 +433,12 @@
         "after": "到期後既有訪客保留存取權限，邀請新訪客需要 Business。"
       },
       "toggle": "試用結束後的功能說明"
+    },
+    "first_result": {
+      "title": "第一件事做完了",
+      "body": "Business 正在免費試用，到期不會扣款。覺得有用，可以現在選一個方案。",
+      "body_discount": "Business 正在免費試用，到期不會扣款。覺得有用，現在選年付有上線優惠。",
+      "keep_trial": "繼續免費試用"
     }
   },
   "launch": {

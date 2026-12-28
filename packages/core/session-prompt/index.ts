@@ -14,6 +14,12 @@ export type CornerCard =
   | "trial"
   | "tour";
 
+/**
+ * Held in `activeDialogs` by the full-window setup of Multica 1.0. Desktop
+ * keeps the app mounted behind it, where its prompts would float on top.
+ */
+export const SETUP_DIALOG = "setup";
+
 const CORNER_PRIORITY: Record<CornerCard, number> = {
   update: 0,
   "desktop-handoff": 0,

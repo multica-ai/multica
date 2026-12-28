@@ -416,7 +416,7 @@
     "lead_picker_placeholder": "选择 Lead Agent...",
     "lead_swap_hint": "切换 Lead Agent（保留当前对话历史）",
     "lead_chooser_title": "选择你的 Lead Agent",
-    "lead_chooser_hint": "只影响你自己的对话，之后随时可以换。",
+    "lead_chooser_hint": "它陪你推进这个项目。对话只有你能看到，任务和概览与大家共享",
     "lead_chooser_no_agents": "你还没有可用的智能体。可以新建一个，或请智能体的所有者开放给你。",
     "lead_chooser_none_in_project": "你能用的智能体，所有者都不是这个项目的成员。可以新建一个，或把智能体的所有者加入项目。",
     "lead_chooser_placeholder": "先选择一位 Lead Agent",
@@ -442,6 +442,9 @@
     "compact_context_already": "当前上下文已处于整理状态。",
     "compact_context_busy": "请等当前回复结束后再整理上下文。",
     "compact_context_failed": "整理上下文失败，请重试。",
-    "close_panel": "关闭"
+    "close_panel": "关闭",
+    "lead_connect_title": "连接后，就能和 Lead Agent 聊这个项目",
+    "lead_connect_description": "这个工作区还没有你能用的智能体。用你电脑上的 AI 工具创建一个，对话只有你能看到",
+    "lead_connect_optional": "不连接也可以看概览、任务和资料"
   }
 }

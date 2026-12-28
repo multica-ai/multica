@@ -16,6 +16,8 @@ export interface ChatPinnedAgent {
  *   Mika but never rendered as a member message.
  * - "onboarding_opening" — Mika's reply to the kickoff; chat renders the
  *   onboarding starter cards under it instead of quick-action chips.
+ * - "project_opening" — the greeting the product writes into the project
+ *   onboarding creates; an ordinary assistant message to read.
  * - "wakeup" — the input of a turn a chat wakeup started. Its content is
  *   withheld; chat renders a divider naming the wakeup (`wakeup_id`).
  */
@@ -24,6 +26,7 @@ export type ChatMessageKind =
   | "no_response"
   | "onboarding_kickoff"
   | "onboarding_opening"
+  | "project_opening"
   | "wakeup"
   | "project_notice"
   | "project_kickoff"

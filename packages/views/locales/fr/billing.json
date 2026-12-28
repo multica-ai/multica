@@ -445,6 +445,12 @@
         "after": "Les invités existants gardent leur accès après l'essai. Inviter de nouveaux invités nécessite Business."
       },
       "toggle": "Que se passe-t-il après l'essai ?"
+    },
+    "first_result": {
+      "title": "Votre premier travail est terminé",
+      "body": "Business est à l’essai gratuitement, et rien n’est facturé à la fin. S’il vous est utile, choisissez un forfait.",
+      "body_discount": "Business est à l’essai gratuitement, et rien n’est facturé à la fin. S’il vous est utile, les forfaits annuels bénéficient d’une offre de lancement.",
+      "keep_trial": "Continuer l’essai gratuit"
     }
   },
   "launch": {

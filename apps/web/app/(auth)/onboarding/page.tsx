@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@multica/core/auth";
 import {
@@ -61,7 +61,13 @@ export default function OnboardingPage() {
     }
   }, [isLoading, user, hasOnboarded, workspacesReady, workspaces, router]);
 
-  if (isLoading || !user || hasOnboarded) return null;
+  // Finishing marks the account as onboarded before the next page is ready.
+  // Someone who is already in the flow keeps seeing its last step until that
+  // page takes over, instead of a blank screen.
+  const [inFlow, setInFlow] = useState(false);
+  if (!inFlow && !isLoading && user && !hasOnboarded) setInFlow(true);
+
+  if (isLoading || !user || (hasOnboarded && !inFlow)) return null;
 
   // Layout: page owns its own scroll (root layout sets `body {
   // overflow: hidden }` for the app-shell convention). OnboardingFlow
@@ -72,7 +78,9 @@ export default function OnboardingPage() {
       <OnboardingFlow
         onComplete={(ws, destination) => {
           completingRef.current = true;
-          if (ws && destination?.kind === "chat") {
+          if (ws && destination?.kind === "project") {
+            router.push(paths.workspace(ws.slug).projectDetail(destination.projectId));
+          } else if (ws && destination?.kind === "chat") {
             router.push(
               paths.workspace(ws.slug).chatSession(destination.sessionId),
             );

@@ -1566,7 +1566,7 @@ SELECT
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = sqlc.arg('chat_session_id')
-  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (
     sqlc.narg('channel_context_revision')::bigint IS NULL
@@ -1653,7 +1653,7 @@ FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.id = sqlc.arg('id')
   AND message.chat_session_id = sqlc.arg('chat_session_id')
-  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (
     sqlc.narg('channel_context_revision')::bigint IS NULL
@@ -1709,7 +1709,7 @@ SELECT message.*
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = sqlc.arg('chat_session_id')
-  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (message.created_at, message.id) < (sqlc.arg('anchor_created_at')::timestamptz, sqlc.arg('anchor_id')::uuid)
   AND (
@@ -1768,7 +1768,7 @@ SELECT message.*
 FROM chat_message AS message
 LEFT JOIN agent_task_queue AS owner ON owner.id = message.task_id
 WHERE message.chat_session_id = sqlc.arg('chat_session_id')
-  AND message.message_kind IN ('message', 'onboarding_opening', 'project_notice')
+  AND message.message_kind IN ('message', 'onboarding_opening', 'project_opening', 'project_notice')
   AND NOT (message.message_kind = 'project_notice' AND message.content = 'Earlier context organized')
   AND (message.created_at, message.id) > (sqlc.arg('anchor_created_at')::timestamptz, sqlc.arg('anchor_id')::uuid)
   AND (

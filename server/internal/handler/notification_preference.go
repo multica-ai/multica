@@ -168,6 +168,7 @@ func writeNotificationPreferenceResponse(
 	}
 	_, prompt := prefs[autoArchivePromptKey]
 	delete(prefs, autoArchivePromptKey)
+	delete(prefs, "first_result_shown") // A server-owned receipt, never a client setting.
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"workspace_id":        workspaceID,

@@ -7,6 +7,10 @@ allowed-tools: Bash(multica *)
 
 # Onboard a member with Mika
 
+If this conversation has **Guided first project** rules, follow those rules
+instead of this standalone chat walkthrough. The member must see the result
+in the project chat and accept it before the project ends.
+
 Turn one of the member's real goals into one running issue. That single
 completed loop teaches the working model better than any explanation can: the
 member watches chat shape the work and the issue carry it.

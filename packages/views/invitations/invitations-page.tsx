@@ -17,12 +17,15 @@ import {
   resolvePostAuthDestination,
   useHasOnboarded,
 } from "@multica/core/paths";
+import { useAuthStore } from "@multica/core/auth";
+import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import type { Invitation } from "@multica/core/types";
 import { AppLink } from "../navigation";
 import { useLogout } from "../auth";
 import { DragStrip } from "../platform";
 import { useT } from "../i18n";
 import { WorkspaceAvatar } from "../workspace/workspace-avatar";
+import { JoinWorkspace } from "./join-workspace";
 import { useInvitationActions } from "./use-invitation-actions";
 import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
@@ -57,8 +60,13 @@ export interface InvitationsPageProps {
 export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) {
   const { t } = useT("invite");
   const hasOnboarded = useHasOnboarded();
+  const userV1 = useAuthStore((s) => isWorkspaceMulticaV1Enabled(s.user));
   const { accept, decline } = useInvitationActions();
   const [error, setError] = useState<string | null>(null);
+  const [joinedFrom, setJoinedFrom] = useState<{
+    invitations: Invitation[];
+    notice: LinkedNotice | null;
+  } | null>(null);
 
   const { data: pending = [], isLoading } = useQuery(myInvitationListOptions());
   // Read once on arrival so the notice explains why a linked invitation is
@@ -95,9 +103,9 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
     invitationId && !highlighted ? linkedNotice(linked.data, linked.error) : null;
   const busy = accept.isPending || decline.isPending;
 
-  const handleAccept = (invitation: Invitation) => {
+  const handleAccept = (invitation: Invitation, name?: string) => {
     setError(null);
-    accept.mutate(invitation, {
+    accept.mutate({ invitation, name }, {
       onError: (e) => {
         const workspace = invitation.workspace_name || t(($) => $.list.workspace_fallback);
         if (isMemberLimitReachedError(e)) {
@@ -118,6 +126,37 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
       onError: (e) => setError(e instanceof Error ? e.message : t(($) => $.errors.decline_failed)),
     });
   };
+
+  // Joining takes the invitation off the list before the workspace opens. The
+  // card stays as it was clicked until then, instead of turning into another
+  // invitation or an empty page on the way out.
+  const joining = accept.isPending || accept.isSuccess ? accept.variables.invitation : null;
+  const entering =
+    joining && (accept.isPending || accept.data?.some((w) => w.id === joining.workspace_id));
+  const shown = (entering && joinedFrom) || { invitations: rows, notice };
+
+  if (
+    shown.invitations.length > 0
+      ? shown.invitations.some((row) => isWorkspaceMulticaV1Enabled(row))
+      : userV1
+  ) {
+    return (
+      <JoinWorkspace
+        invitations={shown.invitations}
+        notice={shown.notice}
+        joining={entering ? joining.id : null}
+        busy={busy || !!entering}
+        error={error}
+        onJoin={(invitation, name) => {
+          setJoinedFrom(shown);
+          handleAccept(invitation, name);
+        }}
+        onDecline={handleDecline}
+        onBack={onBack}
+        leaveTo={resolvePostAuthDestination(workspaces, hasOnboarded)}
+      />
+    );
+  }
 
   if (rows.length === 0) {
     return (
@@ -177,7 +216,7 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
                 highlighted={inv === highlighted}
                 primary={!highlighted || inv === highlighted}
                 disabled={busy}
-                joining={accept.isPending && accept.variables?.id === inv.id}
+                joining={accept.isPending && accept.variables?.invitation.id === inv.id}
                 declining={decline.isPending && decline.variables?.id === inv.id}
                 onAccept={() => handleAccept(inv)}
                 onDecline={() => handleDecline(inv)}
@@ -201,7 +240,7 @@ export function InvitationsPage({ invitationId, onBack }: InvitationsPageProps) 
   );
 }
 
-type LinkedNotice = "wrong_account" | "not_found" | "accepted" | "declined" | "expired";
+export type LinkedNotice = "wrong_account" | "not_found" | "accepted" | "declined" | "expired";
 
 /**
  * Why a linked invitation is not among the pending ones. A still-pending,

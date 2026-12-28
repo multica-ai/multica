@@ -22,9 +22,10 @@ import {
 import { useChatStore } from "@multica/core/chat";
 import { useFeatureEnabled } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
+import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useCurrentMember } from "@multica/core/permissions";
-import { useSessionPromptStore } from "@multica/core/session-prompt";
+import { SETUP_DIALOG, useSessionPromptStore } from "@multica/core/session-prompt";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   CORNER_NOTICE_WIDTH_CLASS,
@@ -45,6 +46,7 @@ import { useLocale, useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { formatStripeMinorAmount } from "../settings/components/billing-format";
 import { resolveSettingsLocation } from "../settings/components/settings-navigation";
+import { FirstResultDialog, useFirstResult } from "./first-result-dialog";
 import { LaunchOfferDialog } from "./launch-offer";
 
 type ActiveTrial = Extract<WorkspaceTrialView, { kind: "active" }>;
@@ -80,18 +82,22 @@ function formatDate(value: number, locale: string): string {
  * A workspace that predates automatic trials and has never had one gets the
  * launch offer instead, for owners and admins.
  *
- * Each shows once per device. Nothing here decides access; the server does.
+ * Only the first-result dialog is shared across devices. The server decides access.
  */
 export function WorkspaceTrialNotices() {
-  const wsId = useCurrentWorkspace()?.id ?? "";
+  const workspace = useCurrentWorkspace();
+  const wsId = workspace?.id ?? "";
   const enabled = useFeatureEnabled(BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG, false);
   const { userId, role, isLoading } = useCurrentMember(wsId);
   // Guests have no Billing and the server refuses them the summary.
   const trial = useWorkspaceTrial(wsId, enabled && role !== null && role !== "guest");
+  const isManager = role === "owner" || role === "admin";
+  const firstResult = useFirstResult(trial.kind === "active" && isManager);
+  const setupOpen = useSessionPromptStore((s) => s.activeDialogs.includes(SETUP_DIALOG));
+  if (setupOpen) return null;
   // Who sees what depends on the role, and the notices are recorded as seen
   // per device: wait until the role is known rather than guess "member".
   if (!wsId || isLoading || role === null) return null;
-  const isManager = role === "owner" || role === "admin";
   if (trial.kind === "none") {
     // Keyed by workspace + user: a desktop window switches workspaces without
     // remounting, and each workspace decides on its own offer.
@@ -111,7 +117,12 @@ export function WorkspaceTrialNotices() {
             trial={trial}
           />
         ) : null}
-        {trial.day === 1 ? (
+        {firstResult === "accepted" ? (
+          <FirstResultDialog key={`${wsId}:${userId}:first-result`} wsId={wsId} />
+        ) : null}
+        {/* In Multica 1.0 the guided project ends with this news, once there is a result to weigh it
+            by, and people who were invited are not greeted with a plan they do not manage. */}
+        {trial.day === 1 && firstResult === "none" && (isManager || !isWorkspaceMulticaV1Enabled(workspace)) ? (
           <TrialWelcomeCard key={`${wsId}:${trial.endsAt}`} wsId={wsId} userId={userId} trial={trial} />
         ) : null}
       </>

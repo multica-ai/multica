@@ -62,6 +62,7 @@ export type {
   TaskFailureReason,
   AgentRuntime,
   RuntimeDevice,
+  RuntimeTrial,
   RuntimeProfile,
   RuntimeProtocolFamily,
   RuntimeProfileType,

@@ -9,6 +9,7 @@ import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { useAuthStore } from "@multica/core/auth";
 import { isGuestLimitReachedError, isMemberLimitReachedError } from "@multica/core/billing";
+import { isWorkspaceMulticaV1Enabled } from "@multica/core/navigation";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import type { ShareLinkInfo, Workspace } from "@multica/core/types";
 import { useT } from "@multica/views/i18n";
@@ -69,8 +70,12 @@ function JoinInner() {
         setJoined(true);
         const list = await api.listWorkspaces().catch(() => [] as Workspace[]);
         queryClient.setQueryData(workspaceKeys.list(), list);
+        // Multica 1.0 starts from the projects (MUL-11767).
+        const landing = isWorkspaceMulticaV1Enabled(list.find((w) => w.id === result.workspace_id))
+          ? "projects"
+          : "issues";
         setTimeout(() => {
-          router.push(`/${result.workspace_slug || result.workspace_id}/issues`);
+          router.push(`/${result.workspace_slug || result.workspace_id}/${landing}`);
         }, 1200);
       })
       .catch(async (e) => {
