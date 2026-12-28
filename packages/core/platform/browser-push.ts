@@ -137,7 +137,10 @@ export function startBrowserPush(user: string) {
       }
       changes?.postMessage("changed");
       showStatus();
-    } catch {
+    } catch (error) {
+      // Dismissing the permission prompt leaves the site undecided.
+      if (error instanceof DOMException && error.name === "NotAllowedError" &&
+          getWebNotificationPermission() === "default") return showStatus();
       const blocked = unavailable();
       update(blocked ? { mode: blocked } : { mode: "failed", toggle: refresh });
     }

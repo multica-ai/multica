@@ -75,6 +75,19 @@ it("rolls back a provider subscription after server rejection and offers retry",
   expect(result.current.mode).toBe("available");
 });
 
+it("allows retry after dismissing the permission prompt without showing a network error", async () => {
+  vi.stubGlobal("Notification", class { static permission = "default"; });
+  worker.pushManager.subscribe.mockRejectedValueOnce(new DOMException("Dismissed", "NotAllowedError"));
+  stop = startBrowserPush("member");
+  const { result } = renderHook(useBrowserPush);
+  await waitFor(() => expect(result.current.mode).toBe("available"));
+  await act(async () => { await result.current.toggle?.(); });
+  expect(result.current.mode).toBe("available");
+  expect(result.current.busy).toBeFalsy();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: "check" }));
+});
+
 it("keeps online banners when push is not configured", async () => {
   request.mockResolvedValue({ public_key: "", active: false });
   stop = startBrowserPush("member");
