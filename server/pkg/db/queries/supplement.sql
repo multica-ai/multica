@@ -226,12 +226,20 @@ SELECT * FROM task_supplement_capability WHERE task_id = @task_id;
 
 -- name: ListTaskSupplementsByCommentIDs :many
 -- One comment may steer several runs; receipts carry the run's agent so a
--- client can say whose turn received it.
+-- client can say whose turn received it. While a missed comment is accepted
+-- input for the agent's next run it has no failed receipt to act on; a refused
+-- hand-off drops the obligation, and the receipt shows again.
 SELECT s.*, t.agent_id
 FROM task_supplement s
 LEFT JOIN agent_task_queue t ON t.id = s.task_id
 WHERE s.workspace_id = @workspace_id
   AND s.comment_id = ANY(@comment_ids::uuid[])
+  AND NOT (s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed'
+           AND EXISTS (
+               SELECT 1 FROM comment_delivery_obligation o
+               WHERE o.workspace_id = s.workspace_id AND o.comment_id = s.comment_id
+                 AND o.agent_id = t.agent_id
+           ))
 ORDER BY s.created_at, s.task_id;
 
 -- name: ListTaskSupplementCapabilities :many

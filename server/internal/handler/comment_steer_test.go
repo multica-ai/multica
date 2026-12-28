@@ -7,9 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -710,5 +712,57 @@ func TestCreateCommentSteersWithAttachments(t *testing.T) {
 	}
 	if len(broadcast.Attachments) != 2 || !got[referenced] || !got[unreferenced] {
 		t.Fatalf("comment:updated attachments = %+v, want the posted pair", broadcast.Attachments)
+	}
+}
+
+// statementCounter counts the reads that go through a Queries value.
+type statementCounter struct {
+	db.DBTX
+	reads int
+}
+
+func (c *statementCounter) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.reads++
+	return c.DBTX.Query(ctx, sql, args...)
+}
+
+func (c *statementCounter) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	c.reads++
+	return c.DBTX.QueryRow(ctx, sql, args...)
+}
+
+// Receipts and pending hand-offs come from one statement. Reading them apart
+// costs a query per missed receipt, and a hand-off that finishes in between
+// brings back the failure of a comment a run has already taken.
+func TestMissedSteerReceiptsAreReadInOneStatement(t *testing.T) {
+	f, waiting := newMemberSteer(t, "codex")
+	ids := []pgtype.UUID{parseUUID(waiting.ID)}
+	var refused []string
+	for range 2 {
+		var c CommentResponse
+		postSteeredComment(t, f.issueID, "", agentMention("Supplement", f.agentID)+" one more thing", f.taskID).
+			Want(http.StatusCreated).JSON(&c)
+		refused, ids = append(refused, c.ID), append(ids, parseUUID(c.ID))
+	}
+	dbfx.Exec(t, `UPDATE task_supplement SET status = 'failed', failure_reason = 'turn_missed' WHERE task_id = $1`, f.taskID)
+	if _, err := testHandler.Queries.HandOffMissedSteers(t.Context(), []pgtype.UUID{parseUUID(f.taskID)}); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `DELETE FROM comment_delivery_obligation WHERE issue_id = $1 AND comment_id <> $2`, f.issueID, waiting.ID)
+
+	counter := &statementCounter{DBTX: testPool}
+	h := *testHandler
+	h.Queries = db.New(counter)
+	receipts := h.listCommentSupplements(t.Context(), parseUUID(testWorkspaceID), ids)
+	if counter.reads != 1 {
+		t.Errorf("reading 3 receipts took %d statements, want 1", counter.reads)
+	}
+	if got := receipts[waiting.ID]; len(got) != 0 {
+		t.Errorf("a waiting hand-off offers a resend: %+v", got)
+	}
+	for _, id := range refused {
+		if got := receipts[id]; len(got) != 1 || got[0].Status != "failed" {
+			t.Errorf("a refused hand-off lost its receipt: %+v", got)
+		}
 	}
 }

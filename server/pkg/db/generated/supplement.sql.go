@@ -867,6 +867,12 @@ FROM task_supplement s
 LEFT JOIN agent_task_queue t ON t.id = s.task_id
 WHERE s.workspace_id = $1
   AND s.comment_id = ANY($2::uuid[])
+  AND NOT (s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed'
+           AND EXISTS (
+               SELECT 1 FROM comment_delivery_obligation o
+               WHERE o.workspace_id = s.workspace_id AND o.comment_id = s.comment_id
+                 AND o.agent_id = t.agent_id
+           ))
 ORDER BY s.created_at, s.task_id
 `
 
@@ -892,7 +898,9 @@ type ListTaskSupplementsByCommentIDsRow struct {
 }
 
 // One comment may steer several runs; receipts carry the run's agent so a
-// client can say whose turn received it.
+// client can say whose turn received it. While a missed comment is accepted
+// input for the agent's next run it has no failed receipt to act on; a refused
+// hand-off drops the obligation, and the receipt shows again.
 func (q *Queries) ListTaskSupplementsByCommentIDs(ctx context.Context, arg ListTaskSupplementsByCommentIDsParams) ([]ListTaskSupplementsByCommentIDsRow, error) {
 	rows, err := q.db.Query(ctx, listTaskSupplementsByCommentIDs, arg.WorkspaceID, arg.CommentIds)
 	if err != nil {

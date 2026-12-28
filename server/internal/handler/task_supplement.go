@@ -175,16 +175,6 @@ func (h *Handler) listCommentSupplements(ctx context.Context, workspaceID pgtype
 		return out
 	}
 	for _, row := range rows {
-		if row.Status == "failed" && row.FailureReason.String == protocol.TaskSupplementFailureTurnMissed && row.AgentID.Valid {
-			// While the comment is accepted input for the agent's next run it
-			// has no failed receipt to act on. A refused hand-off drops the
-			// obligation, and the receipt shows again.
-			if _, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
-				WorkspaceID: workspaceID, CommentID: row.CommentID, AgentID: row.AgentID,
-			}); !errors.Is(err, pgx.ErrNoRows) {
-				continue
-			}
-		}
 		id := uuidToString(row.CommentID)
 		out[id] = append(out[id], CommentSupplementResponse{
 			TaskID:        uuidToString(row.TaskID),
