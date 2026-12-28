@@ -156,3 +156,54 @@ describe("api.sendChatMessage steering", () => {
     expect(body.content).toBe("use the new path");
   });
 });
+
+describe("api.getAttachmentForDownload & subscribeToken", () => {
+  afterEach(() => {
+    api.setToken(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("fetches /api/attachments/:id/download-metadata with Bearer auth and parses capability URLs", async () => {
+    const id = "01a2bbbd-052c-70bb-b4bd-1c4249b5d480";
+    api.setToken("jwt-mobile-1");
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json({
+        id,
+        filename: "spec.pdf",
+        url: `/api/attachments/${id}/download`,
+        download_url: `/api/attachments/${id}/signed-download?exp=1700000060&uid=u1&sig=abc`,
+        attachment_download_url: `/api/attachments/${id}/signed-download?dl=1&exp=1700000060&uid=u1&sig=def`,
+        content_type: "application/pdf",
+        size_bytes: 1024,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const meta = await api.getAttachmentForDownload(id);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://api.example.test/api/attachments/${id}/download-metadata`,
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer jwt-mobile-1" }),
+      }),
+    );
+    expect(meta.download_url).toBe(
+      `/api/attachments/${id}/signed-download?exp=1700000060&uid=u1&sig=abc`,
+    );
+    expect(meta.attachment_download_url).toBe(
+      `/api/attachments/${id}/signed-download?dl=1&exp=1700000060&uid=u1&sig=def`,
+    );
+  });
+
+  it("notifies token subscribers on setToken changes and stops after unsubscribe", () => {
+    const listener = vi.fn();
+    const unsubscribe = api.subscribeToken(listener);
+    api.setToken("tok-a");
+    api.setToken("tok-a");
+    api.setToken("tok-b");
+    unsubscribe();
+    api.setToken("tok-c");
+
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+});

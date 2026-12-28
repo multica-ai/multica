@@ -138,6 +138,7 @@ import {
 } from "./schemas";
 import type { ZodType } from "zod";
 import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
+import { getApiToken, setApiToken, subscribeApiToken } from "./auth-token";
 import { parseWithFallback } from "@/lib/parse-response";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
@@ -197,19 +198,22 @@ export interface ApiClientOptions {
 }
 
 class ApiClient {
-  private token: string | null = null;
   private options: ApiClientOptions = {};
 
   setToken(token: string | null) {
-    this.token = token;
+    setApiToken(token);
   }
 
   /** The bearer token in use, or null when signed out. Session renewal reads
    *  it to confirm the session it started from is still the live one, and the
    *  WS client reads it so a reconnect uses the current credential. */
   getToken(): string | null {
-    return this.token;
+    return getApiToken();
   }
+
+  /** Subscribe to bearer-token transitions (login, renewal, logout) so
+   *  authenticated native image views stay in sync. */
+  subscribeToken = subscribeApiToken;
 
   setOptions(options: ApiClientOptions) {
     this.options = { ...this.options, ...options };
@@ -231,8 +235,9 @@ class ApiClient {
       "X-Request-ID": rid,
       ...((init.headers as Record<string, string>) ?? {}),
     };
-    if (this.token) {
-      headers["Authorization"] = `Bearer ${this.token}`;
+    const token = getApiToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
     }
     // Backend middleware (server/internal/middleware/workspace.go) resolves
     // slug → ws UUID and gates membership. Mirrors packages/core/api/client.ts.
@@ -1375,7 +1380,8 @@ class ApiClient {
       "X-Client-Version": "0.1.0",
       "X-Request-ID": rid,
     };
-    if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
+    const token = getApiToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
     const slug = getCurrentSlug();
     if (slug) {
       headers["X-Workspace-Slug"] = slug;
@@ -1441,6 +1447,26 @@ class ApiClient {
         error: parsed.error.message,
       });
       throw new ApiError("Upload response invalid", res.status, json);
+    }
+    return parsed.data;
+  }
+
+  /** Fetch fresh attachment download metadata (workspace-self-resolving).
+   *  Used when opening an auth-gated `/api/attachments/{id}/download` link in
+   *  the system browser, which cannot attach the app's Bearer token — the
+   *  server mints a short-lived, revocable capability URL on demand. */
+  async getAttachmentForDownload(
+    attachmentId: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<Attachment> {
+    const path = `/api/attachments/${encodeURIComponent(attachmentId)}/download-metadata`;
+    const raw = await this.fetch<unknown>(path, { signal: opts?.signal });
+    const parsed = AttachmentSchema.safeParse(raw);
+    if (!parsed.success) {
+      console.error(`[api] ← shape mismatch GET ${path}`, {
+        issues: parsed.error.issues,
+      });
+      throw new ApiError("Attachment download metadata invalid", 0, raw);
     }
     return parsed.data;
   }
