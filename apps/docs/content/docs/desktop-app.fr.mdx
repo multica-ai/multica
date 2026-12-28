@@ -224,7 +224,7 @@ C:\Users\<you>\AppData\Local\Programs\@multicadesktop\resources\app.asar.unpacke
 
 Il s'agit d'un faux positif. Le suffixe `!ml` signifie que le verdict provient des heuristiques d'apprentissage automatique de Defender, et non d'une signature de logiciel malveillant. Les builds Windows de Multica ne sont pas encore signées avec Authenticode, et un binaire non signé tout juste publié, qui lance des processus en arrière-plan et ouvre des connexions réseau, est facilement jugé suspect par ces heuristiques. Chaque artefact Windows est construit par GitHub Actions à partir du code source public de ce dépôt.
 
-Vous pouvez le vérifier vous-même : chaque release GitHub publie un fichier `checksums.txt` couvrant toutes les archives du CLI.
+Vous pouvez le vérifier vous-même : chaque release GitHub publie un fichier `checksums.txt` couvrant toutes les archives du CLI et tous les paquets Desktop.
 
 ```powershell
 Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256

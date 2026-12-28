@@ -290,7 +290,7 @@ echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"replaceme
 		ResumeSessionID:            "original",
 		ResumeExpected:             true,
 		ResumeContinuityNotice:     "Previous context unavailable.\n",
-		FreshFallbackPrompt:        "Full prompt.",
+		FreshFallbackPrompt:        func() (string, *SkillInvocation) { return "Full prompt.", nil },
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -68,7 +68,7 @@ Multica 當前會檢測以下命令：
 
 | 工具 | 最低版本 |
 | --- | --- |
-| Antigravity | 1.1.10 |
+| Antigravity | 1.1.15 |
 | Claude Code | 2.0.0 |
 | Codex | 0.100.0 |
 | Copilot | 1.0.0 |
@@ -119,7 +119,7 @@ Multica 使用 `amp --execute --stream-json --executor local`，透過標準輸�
 </Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
-先安裝 Node.js 20+ 並執行 `npm install -g @deepseek-ai/dsh`，再為它安裝 Multica 執行時 profile。這個 bundle 實現了 Multica 驅動的 `--stdio` 協議，單獨的 `dsh` 因此無法直接使用。啟動守護程序前，設定 `DEEPSEEK_API_KEY`（或儲存在 dsh 自身的設定中）。
+DSH CLI 有兩種安裝方式：安裝 Node.js 20+ 後執行 `npm install -g @deepseek-ai/dsh`，或者安裝下文介紹的桌面應用程式，它們自帶 CLI。如果終端機的 `PATH` 上沒有 `dsh`，請把下面命令裡的 `dsh` 換成應用程式內啟動指令碼的絕對路徑。然後為它安裝 Multica 執行時 profile。這個 bundle 實現了 Multica 驅動的 `--stdio` 協議，單獨的 `dsh` 因此無法直接使用。啟動守護程序前，設定 `DEEPSEEK_API_KEY`（或儲存在 dsh 自身的設定中）。
 
 **安裝 profile。** 把 `MULTICA_DSH_PROFILE_BUNDLE` 設為要安裝的 bundle，守護程序會替你安裝；也可以自己執行 `dsh plugin --profile multica add <bundle>`。`<bundle>` 可以是 `dsh plugin` 接受的任意形式：npm 包名、目錄，或打包好的 tarball。Multica 自己的橋接實現在 [multica-ai/dsh-multica-runtime](https://github.com/multica-ai/dsh-multica-runtime)，目前還沒有釋出到公共 npm registry（[multica#6936](https://github.com/multica-ai/multica/issues/6936)）。現階段自託管團隊從該倉庫自行構建，把變數指向構建產物目錄；執行守護程序的機器和構建機器不是同一臺時，指向 `npm pack` 產出的 tarball。橋接釋出之後，直接填包名最省事。
 
@@ -129,7 +129,15 @@ Multica 使用 `amp --execute --stream-json --executor local`，透過標準輸�
 優先使用你們自己釋出或構建的產物。這個值會在沒有二次確認的情況下裝進每一臺守護程序宿主的 DSH 家目錄，填一個未經審查的第三方包，就是做了一次供應鏈決策。
 </Callout>
 
-**DSH Desktop。** 裝的是 DeepSeek Harness Desktop 而不是 npm 包時，守護程序也會去找這個應用生成的 CLI shim，位置在它自己的使用者級資料目錄下：macOS 是 `~/Library/Application Support/DSH Desktop`，Windows 是 `%APPDATA%\DSH Desktop`。Windows 上這是漫遊應用資料目錄，不是安裝目錄：應用本身裝在 Program Files 或 `%LOCALAPPDATA%\Programs`，它驅動的 CLI 則和其他使用者級狀態放在一起。這些路徑裡的版本層是生成的 id，守護程序會逐個列舉，優先取最新的一份。PATH 上不需要別的東西，生成的 shim 會用絕對路徑呼叫應用自帶的執行時。DSH Desktop 裝在非預設位置時，用 `MULTICA_DSH_PATH` 指向那個 shim。
+**官方 DeepSeek Harness 桌面版**。在 macOS 上，守護程序會在 `/Applications` 和 `~/Applications` 下尋找應用程式內建的 `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，所以不必在應用程式裡註冊 `dsh` 命令。沒有註冊時，手動安裝、遷移或探測 profile 都要使用這個啟動指令碼的絕對路徑，並加上引號。例如：
+
+```bash
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" --profile multica --probe
+```
+
+`PATH` 上的 `dsh` 和社群版應用程式都優先於這個啟動指令碼。如果仍想使用它，或者應用程式安裝在其他位置，請將 `MULTICA_DSH_PATH` 設為它的絕對路徑。
+
+**社群版 DSH Desktop**。守護程序也會尋找這個應用程式產生的 CLI shim，位置在它自己的使用者級資料目錄下：macOS 是 `~/Library/Application Support/DSH Desktop`，Windows 是 `%APPDATA%\DSH Desktop`。Windows 上這是漫遊應用資料目錄，不是安裝目錄：應用本身裝在 Program Files 或 `%LOCALAPPDATA%\Programs`，它驅動的 CLI 則和其他使用者級狀態放在一起。這些路徑裡的版本層是生成的 id，守護程序會逐個列舉，優先取最新的一份。PATH 上不需要別的東西，生成的 shim 會用絕對路徑呼叫應用自帶的執行時。DSH Desktop 裝在非預設位置時，用 `MULTICA_DSH_PATH` 指向那個 shim。
 
 **升級 DSH 後。** 如果探測指出 profile 中的核心套件不相容，先備份守護程序診斷中列出的設定檔。檢查 `@deepseek-ai/dsh-agent`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-llm` 的本機覆寫：盡量使用應用程式內附的核心套件，或讓覆寫版本與已安裝的 DSH 版本一致。保留需要的獨立外掛和鉤子，不要刪除所有相依套件。修復後重新執行 `dsh --profile multica --probe`。Multica 會將這種已確認的相容性拒絕回報為需要手動修復 profile，不會覆寫現有設定。
 
@@ -259,4 +267,4 @@ multica daemon restart
 - [守護程序與執行時](/daemon-runtimes) — 瞭解線上狀態、併發和自定義執行時。
 - [AI 程式設計工具對照](/providers) — 比較各工具在 Multica 中的能力。
 
-ZCode Desktop 的 macOS 應用程式包可被自動發現，需要同時安裝 Node.js。Linux 下，守護程序透過 PATH 中的 `zcode` 或 `/opt/ZCode/zcode` 自動發現 ZCode Desktop，在背景執行內建 CLI，不開啟桌面視窗，無需額外安裝 Node.js 或手動設定環境變數。請在桌面端啟用可用的 API 連線。模型與思考強度由 ZCode 原生目錄提供。詳見[執行時對照](/providers#zcode)。
+ZCode Desktop 的 macOS 應用程式包可被自動發現，需要同時安裝 Node.js。Linux 下，守護程序透過 PATH 中的 `zcode` 或 `/opt/ZCode/zcode` 自動發現 ZCode Desktop，在背景執行內建 CLI，不開啟桌面視窗，無需額外安裝 Node.js 或手動設定環境變數。Windows 下，守護程序只使用 PATH 中的 `zcode`，不會尋找 ZCode Desktop。請在 ZCode 中啟用可用的 API key 連線；透過登入 ZCode 帳號取得的模型無法在 Multica 中執行。模型與思考強度由 ZCode 原生目錄提供。詳見[執行時對照](/providers#zcode)。
