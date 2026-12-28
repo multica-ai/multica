@@ -551,8 +551,9 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	// status` shows in the user's checkout, which is theirs, not ours. Instead
 	// the daemon runs the existing CleanupRuntimeConfig + CleanupSidecars pass
 	// over the worktree before Finalize, so the sidecars are simply gone by the
-	// time the daemon commits. ProtectRuntimeConfig separately hides tracked
-	// instruction files from commits the agent makes while the brief is present.
+	// time the daemon commits. For commits the agent makes while they are still
+	// there, ProtectRuntimeConfig hides a tracked instruction file and
+	// RuntimeFileGitExcludes covers the untracked files.
 
 	// Materialize configured gitignored dependencies/caches (`.multica/worktree.toml`
 	// or `.worktreeinclude`) from the user's gitRoot using CoW or controlled
