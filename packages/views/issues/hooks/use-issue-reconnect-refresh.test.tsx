@@ -11,7 +11,7 @@ import type { WSClient } from "@multica/core/api/ws-client";
 import { setCurrentWorkspace } from "@multica/core/platform";
 import { useRealtimeSync, type RealtimeSyncStores } from "@multica/core/realtime";
 
-vi.mock("../../i18n", () => ({ useT: () => ({ t: () => "" }) }));
+vi.mock("../../i18n", () => ({ useLocale: () => "en", useT: () => ({ t: () => "" }) }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
