@@ -7,7 +7,7 @@
     "title": "Algo deu errado ao exibir esta seção.",
     "description": "Ocorreu um erro inesperado.",
     "try_again": "Tentar novamente",
-    "chunk_description": "Não foi possível carregar esta parte da página. Recarregue para obter a versão mais recente.",
+    "chunk_description": "Não foi possível carregar esta parte da página. Recarregue a página e tente novamente.",
     "reload": "Recarregar"
   }
 }

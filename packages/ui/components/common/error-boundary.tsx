@@ -25,35 +25,75 @@ interface ErrorBoundaryState {
 
 const INITIAL_STATE: ErrorBoundaryState = { error: null };
 
-const CHUNK_RELOAD_KEY = "multica:chunk-reload-at";
-export const CHUNK_RELOAD_COOLDOWN_MS = 10_000;
+const CHUNK_RELOAD_KEY = "multica:chunk-reloaded-errors";
+const MAX_RECORDED_CHUNK_ERRORS = 20;
+
+function chunkErrorKey(error: unknown): string {
+  if (error == null) return "unknown";
+  if (typeof error === "string") return error.trim() || "unknown";
+  if (typeof error === "object") {
+    const name =
+      "name" in error ? String((error as { name?: unknown }).name ?? "") : "";
+    const message =
+      error instanceof Error
+        ? error.message
+        : "message" in error
+          ? String((error as { message?: unknown }).message ?? "")
+          : "";
+    const key = `${name}:${message}`.trim();
+    return key && key !== ":" ? key : "unknown";
+  }
+  return String(error);
+}
 
 /** True when a lazy route or UI chunk failed to load, usually after a deploy replaced hashed files. */
 export function isChunkLoadError(error: unknown): boolean {
   if (error == null) return false;
-  const name = typeof error === "object" && error !== null && "name" in error ? String((error as { name?: unknown }).name ?? "") : "";
-  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const name =
+    typeof error === "object" && error !== null && "name" in error
+      ? String((error as { name?: unknown }).name ?? "")
+      : "";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
   if (name === "ChunkLoadError") return true;
-  return /Loading chunk [\w-]+ failed|Loading CSS chunk [\w-]+ failed|Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i.test(message);
+  return /Failed to load chunk\b|Loading chunk [\w-]+ failed|Loading CSS chunk [\w-]+ failed|Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i.test(
+    message,
+  );
 }
 
-/** Reload once for a stale chunk, unless a reload already happened inside the cooldown. */
-export function reloadOnceForStaleChunk(now = Date.now()): boolean {
+/** Reload once for a given stale chunk error, staying on the error screen if the same error recurs or storage is unavailable. */
+export function reloadOnceForStaleChunk(error?: unknown): boolean {
   if (typeof window === "undefined") return false;
+  const key = chunkErrorKey(error);
   try {
     const raw = window.sessionStorage.getItem(CHUNK_RELOAD_KEY);
-    const last = raw ? Number(raw) : 0;
-    if (Number.isFinite(last) && last > 0 && now - last < CHUNK_RELOAD_COOLDOWN_MS) {
+    let seen: string[] = [];
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          seen = parsed.filter((item): item is string => typeof item === "string");
+        }
+      } catch {
+        seen = [];
+      }
+    }
+    if (seen.includes(key)) {
       return false;
     }
-    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+    const next = [...seen, key].slice(-MAX_RECORDED_CHUNK_ERRORS);
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, JSON.stringify(next));
   } catch {
-    // Storage can be unavailable; still try a reload rather than leaving the user stuck.
+    // Without storage we cannot guard against an infinite reload loop; leave the manual button.
+    return false;
   }
   window.location.reload();
   return true;
 }
-
 
 /**
  * Section-level error boundary. Wrap individual UI sections (the timeline,

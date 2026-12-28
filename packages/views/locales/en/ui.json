@@ -7,7 +7,7 @@
     "title": "Something went wrong displaying this section.",
     "description": "An unexpected error occurred.",
     "try_again": "Try again",
-    "chunk_description": "This part of the page could not be loaded. Reload to get the latest version.",
+    "chunk_description": "This part of the page could not be loaded. Reload the page and try again.",
     "reload": "Reload"
   }
 }

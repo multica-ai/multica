@@ -31,7 +31,7 @@ export default function GlobalError({
     captureException(error, { source: "global-error", digest: error.digest });
     setLocale(resolveEmergencyLocale());
     if (isChunkLoadError(error)) {
-      reloadOnceForStaleChunk();
+      reloadOnceForStaleChunk(error);
     }
   }, [error]);
 
