@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -1397,6 +1398,156 @@ func TestParseCodexSessionFileSinceAllMissingTimestamps(t *testing.T) {
 	want := TokenUsage{InputTokens: 100, OutputTokens: 10}
 	if got.usage != want {
 		t.Fatalf("fresh usage = %+v, want %+v", got.usage, want)
+	}
+}
+
+func TestParseCodexSessionFileSinceSurvivesOversizedRecords(t *testing.T) {
+	t.Parallel()
+	startTime := time.Date(2026, time.July, 13, 0, 0, 10, 0, time.UTC)
+
+	writeRolloutWithBlob := func(t *testing.T, beforeBlob []string, blobBytes int, afterBlob []string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "rollout.jsonl")
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatalf("create rollout: %v", err)
+		}
+		defer f.Close()
+		w := bufio.NewWriterSize(f, 256*1024)
+		for _, line := range beforeBlob {
+			if _, err := w.WriteString(line + "\n"); err != nil {
+				t.Fatalf("write before line: %v", err)
+			}
+		}
+		if _, err := w.WriteString(`{"type":"response_item","payload":{"output":"`); err != nil {
+			t.Fatalf("write blob prefix: %v", err)
+		}
+		chunk := bytes.Repeat([]byte("a"), 64*1024)
+		for remaining := blobBytes; remaining > 0; {
+			n := len(chunk)
+			if remaining < n {
+				n = remaining
+			}
+			if _, err := w.Write(chunk[:n]); err != nil {
+				t.Fatalf("write blob body: %v", err)
+			}
+			remaining -= n
+		}
+		if _, err := w.WriteString("\"}}\n"); err != nil {
+			t.Fatalf("write blob suffix: %v", err)
+		}
+		for _, line := range afterBlob {
+			if _, err := w.WriteString(line + "\n"); err != nil {
+				t.Fatalf("write after line: %v", err)
+			}
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatalf("flush rollout: %v", err)
+		}
+		return path
+	}
+
+	t.Run("fresh rollout past 1MiB record", func(t *testing.T) {
+		t.Parallel()
+		path := writeRolloutWithBlob(
+			t,
+			[]string{`{"type":"session_meta","payload":{"id":"thread-1"}}`},
+			2*1024*1024,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:11Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
+				`{"timestamp":"2026-07-13T00:00:12Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"cached_input_tokens":100,"output_tokens":45}}}}`,
+			},
+		)
+		got := parseCodexSessionFile(path)
+		if got == nil {
+			t.Fatal("expected usage after >1MiB record")
+		}
+		if got.model != "gpt-5.4" {
+			t.Fatalf("model = %q, want %q", got.model, "gpt-5.4")
+		}
+		want := TokenUsage{InputTokens: 400, CacheReadTokens: 100, OutputTokens: 45}
+		if got.usage != want {
+			t.Fatalf("usage = %+v, want %+v", got.usage, want)
+		}
+	})
+
+	t.Run("resumed rollout past 1MiB prior record", func(t *testing.T) {
+		t.Parallel()
+		path := writeRolloutWithBlob(
+			t,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:05Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}}`,
+			},
+			2*1024*1024,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:12Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
+				`{"timestamp":"2026-07-13T00:00:13Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":180,"output_tokens":35}}}}`,
+			},
+		)
+		got := parseCodexSessionFileSince(path, startTime, true)
+		if got == nil {
+			t.Fatal("expected resumed delta usage after >1MiB record")
+		}
+		if got.model != "gpt-5.4" {
+			t.Fatalf("model = %q, want %q", got.model, "gpt-5.4")
+		}
+		want := TokenUsage{InputTokens: 80, OutputTokens: 25}
+		if got.usage != want {
+			t.Fatalf("usage = %+v, want %+v", got.usage, want)
+		}
+	})
+
+	t.Run("record exceeding agentStreamMaxLineBytes is discarded and scanning continues", func(t *testing.T) {
+		t.Parallel()
+		path := writeRolloutWithBlob(
+			t,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:05Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}}`,
+			},
+			agentStreamMaxLineBytes+4096,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:12Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
+				`{"timestamp":"2026-07-13T00:00:13Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":220,"output_tokens":50}}}}`,
+			},
+		)
+		got := parseCodexSessionFileSince(path, startTime, true)
+		if got == nil {
+			t.Fatal("expected usage after >agentStreamMaxLineBytes record")
+		}
+		if got.model != "gpt-5.4" {
+			t.Fatalf("model = %q, want %q", got.model, "gpt-5.4")
+		}
+		want := TokenUsage{InputTokens: 120, OutputTokens: 40}
+		if got.usage != want {
+			t.Fatalf("usage = %+v, want %+v", got.usage, want)
+		}
+	})
+}
+
+func TestReadCodexRolloutThreadIDSurvivesOversizedLeadingRecord(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create rollout: %v", err)
+	}
+	w := bufio.NewWriterSize(f, 256*1024)
+	if _, err := w.WriteString(`{"type":"preamble","payload":"` + strings.Repeat("x", 2*1024*1024) + `"}` + "\n"); err != nil {
+		t.Fatalf("write preamble: %v", err)
+	}
+	if _, err := w.WriteString(`{"type":"session_meta","payload":{"id":"thread-after-blob"}}` + "\n"); err != nil {
+		t.Fatalf("write session_meta: %v", err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	got, ok := readCodexRolloutThreadID(path)
+	if !ok || got != "thread-after-blob" {
+		t.Fatalf("readCodexRolloutThreadID() = (%q, %v), want (%q, true)", got, ok, "thread-after-blob")
 	}
 }
 

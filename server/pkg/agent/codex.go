@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -5009,15 +5010,19 @@ func readCodexRolloutThreadID(path string) (string, bool) {
 			ID string `json:"id"`
 		} `json:"payload"`
 	}
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for lineCount := 0; lineCount < 64 && scanner.Scan(); lineCount++ {
-		line := scanner.Bytes()
-		if !bytesContainsStr(line, "session_meta") {
-			continue
+	reader := bufio.NewReaderSize(f, 64*1024)
+	for lineCount := 0; lineCount < 64; lineCount++ {
+		line, err := readAgentStreamLine(reader)
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
+			break
 		}
-		if err := json.Unmarshal(line, &evt); err == nil && evt.Type == "session_meta" && evt.Payload != nil && evt.Payload.ID != "" {
-			return evt.Payload.ID, true
+		if line != nil && bytesContainsStr(line, "session_meta") {
+			if unmarshalErr := json.Unmarshal(line, &evt); unmarshalErr == nil && evt.Type == "session_meta" && evt.Payload != nil && evt.Payload.ID != "" {
+				return evt.Payload.ID, true
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
 		}
 	}
 	return "", false
@@ -5114,58 +5119,59 @@ func parseCodexSessionFileSince(path string, startTime time.Time, resumed bool) 
 	finalUsageFound := false
 	afterStartBoundary := false
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
+	// Walk with readAgentStreamLine rather than bufio.Scanner: a rollout line
+	// carrying a large tool result or image easily exceeds 1 MiB (and can even
+	// exceed agentStreamMaxLineBytes), and must be discarded rather than ending
+	// the scan and hiding every later turn_context and token_count record.
+	reader := bufio.NewReaderSize(f, 256*1024)
 
-	for scanner.Scan() {
-		line := scanner.Bytes()
-
-		// Fast pre-filter.
-		if !bytesContainsStr(line, "token_count") && !bytesContainsStr(line, "turn_context") {
-			continue
+	for {
+		line, err := readAgentStreamLine(reader)
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
+			break
 		}
-
-		var evt codexSessionTokenCount
-		if err := json.Unmarshal(line, &evt); err != nil || evt.Payload == nil {
-			continue
-		}
-		timestampAfterStart := !startTime.IsZero() && !evt.Timestamp.IsZero() && evt.Timestamp.After(startTime)
-		if timestampAfterStart {
-			afterStartBoundary = true
-		}
-
-		// Track model from turn_context events.
-		if evt.Type == "turn_context" && evt.Payload.Model != "" {
-			result.model = evt.Payload.Model
-			continue
-		}
-
-		// Extract token usage from token_count events.
-		if evt.Payload.Type == "token_count" && evt.Payload.Info != nil {
-			afterStart := startTime.IsZero() || timestampAfterStart ||
-				(evt.Timestamp.IsZero() && (!resumed || afterStartBoundary))
-			if usage := evt.Payload.Info.TotalTokenUsage; usage != nil {
-				current := normalizeCodexRawTokenUsage(*usage)
-				if afterStart {
-					delta := current
-					if previousTotalFound {
-						delta = subtractCodexRawTokenUsage(current, previousTotal)
-					}
-					accumulated = addCodexRawTokenUsage(accumulated, delta)
-					finalUsage = accumulated
-					finalUsageFound = true
+		if line != nil && (bytesContainsStr(line, "token_count") || bytesContainsStr(line, "turn_context")) {
+			var evt codexSessionTokenCount
+			if unmarshalErr := json.Unmarshal(line, &evt); unmarshalErr == nil && evt.Payload != nil {
+				timestampAfterStart := !startTime.IsZero() && !evt.Timestamp.IsZero() && evt.Timestamp.After(startTime)
+				if timestampAfterStart {
+					afterStartBoundary = true
 				}
-				previousTotal = current
-				previousTotalFound = true
-			} else if usage := evt.Payload.Info.LastTokenUsage; usage != nil && afterStart {
-				// Preserve event order: a later last_token_usage is the same
-				// fallback the old whole-file parser would have selected.
-				finalUsage = normalizeCodexRawTokenUsage(*usage)
-				finalUsageFound = true
+
+				// Track model from turn_context events.
+				if evt.Type == "turn_context" && evt.Payload.Model != "" {
+					result.model = evt.Payload.Model
+				} else if evt.Payload.Type == "token_count" && evt.Payload.Info != nil {
+					// Extract token usage from token_count events.
+					afterStart := startTime.IsZero() || timestampAfterStart ||
+						(evt.Timestamp.IsZero() && (!resumed || afterStartBoundary))
+					if usage := evt.Payload.Info.TotalTokenUsage; usage != nil {
+						current := normalizeCodexRawTokenUsage(*usage)
+						if afterStart {
+							delta := current
+							if previousTotalFound {
+								delta = subtractCodexRawTokenUsage(current, previousTotal)
+							}
+							accumulated = addCodexRawTokenUsage(accumulated, delta)
+							finalUsage = accumulated
+							finalUsageFound = true
+						}
+						previousTotal = current
+						previousTotalFound = true
+					} else if usage := evt.Payload.Info.LastTokenUsage; usage != nil && afterStart {
+						// Preserve event order: a later last_token_usage is the same
+						// fallback the old whole-file parser would have selected.
+						finalUsage = normalizeCodexRawTokenUsage(*usage)
+						finalUsageFound = true
+					}
+					if evt.Payload.Info.Model != "" {
+						result.model = evt.Payload.Info.Model
+					}
+				}
 			}
-			if evt.Payload.Info.Model != "" {
-				result.model = evt.Payload.Info.Model
-			}
+		}
+		if errors.Is(err, io.EOF) {
+			break
 		}
 	}
 
