@@ -112,8 +112,8 @@ func TestEphemeralSkillKeepsBriefByteIdenticalRefPath(t *testing.T) {
 	if later.Agent.Skills[1].Ephemeral {
 		t.Fatal("ephemeral flag leaked into the shared bundle cache")
 	}
-	if brief := renderBrief(t, later); !strings.Contains(brief, "- **skill-eph**") {
-		t.Fatalf("resident skill missing from brief: %q", brief)
+	if brief := renderBrief(t, later); strings.Contains(brief, "- **skill-eph**") {
+		t.Fatalf("native-discovery brief should omit the skill index: %q", brief)
 	}
 }
 

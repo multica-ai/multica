@@ -90,10 +90,8 @@ func TestPreparationHelperReturnsAllocatedSkillNames(t *testing.T) {
 			} {
 				kind.AgentSkills = prepared.AgentSkills
 				brief := buildMetaSkillContent(params.Provider, kind)
-				for i, name := range want {
-					if got := strings.Contains(brief, "**"+name+"**"); got != (i != 1) {
-						t.Errorf("brief lists %q = %v, want %v", name, got, i != 1)
-					}
+				if strings.Contains(brief, "## Skills") {
+					t.Errorf("native-discovery brief should omit the skill index:\n%s", brief)
 				}
 			}
 			if mode == "reuse" {
@@ -199,8 +197,8 @@ func TestPreparedSkillNamesMatchPrivateDiscoveryDirectories(t *testing.T) {
 				}
 				brief := buildMetaSkillContent(provider, ApplyPreparedSkillNames(params.Task, env.PreparedSkillNames))
 				for i, name := range want {
-					if !strings.Contains(brief, "**"+name+"**") {
-						t.Errorf("%s: runtime brief does not list allocated name %q", phase, name)
+					if strings.Contains(brief, "**"+name+"**") {
+						t.Errorf("%s: native-discovery brief should not list allocated name %q", phase, name)
 					}
 					data, err := os.ReadFile(filepath.Join(discoveryRoot, "skills", name, "SKILL.md"))
 					if err != nil {
@@ -291,8 +289,8 @@ func TestPrepareQwenpawKeepsPrivateSkillNamesIndependent(t *testing.T) {
 					t.Errorf("%s: workdir collision changed the independent private skill name: %s, %v", phase, data, err)
 				}
 				brief := buildMetaSkillContent(params.Provider, ApplyPreparedSkillNames(params.Task, env.PreparedSkillNames))
-				if !strings.Contains(brief, "**review**") || strings.Contains(brief, "**review-multica**") {
-					t.Errorf("%s: runtime brief does not advertise the private discovery name", phase)
+				if strings.Contains(brief, "## Skills") || strings.Contains(brief, "**review**") || strings.Contains(brief, "**review-multica**") {
+					t.Errorf("%s: native-discovery brief should not list private skill names", phase)
 				}
 				if _, err := os.Stat(filepath.Join(skillsDir, "review-multica", "SKILL.md")); err != nil {
 					t.Errorf("%s: workdir sidecar did not use a collision-free name: %v", phase, err)
@@ -489,10 +487,6 @@ func TestReuseKeepsProjectResourceWriteFailureBestEffort(t *testing.T) {
 				if err != nil || !strings.Contains(string(data), "Assigned review.") {
 					t.Fatalf("assigned Pi skill unavailable: %q, %v", data, err)
 				}
-				brief := buildMetaSkillContent(provider, ApplyPreparedSkillNames(task, reused.PreparedSkillNames))
-				if !strings.Contains(brief, "**review**") {
-					t.Error("brief does not advertise the loaded Pi skill")
-				}
 			}
 		})
 	}
@@ -529,13 +523,12 @@ func TestReuseKeepsClaudeSkillPolicyFailureBestEffort(t *testing.T) {
 	if reused == nil || !reflect.DeepEqual(reused.PreparedSkillNames, []string{"review-multica"}) {
 		t.Fatalf("best-effort Claude policy failure lost the allocated skill names: %#v", reused)
 	}
-	brief := buildMetaSkillContent(params.Provider, ApplyPreparedSkillNames(task, reused.PreparedSkillNames))
-	if !strings.Contains(brief, "**review-multica**") || strings.Contains(brief, "**review**") {
-		t.Error("Claude policy failure changed the assigned skill's advertised identity")
-	}
 	data, err := os.ReadFile(filepath.Join(env.WorkDir, ".claude", "skills", "review-multica", "SKILL.md"))
 	if err != nil || !strings.Contains(string(data), "Assigned review.") {
 		t.Fatalf("materialized workspace skill unavailable: %q, %v", data, err)
+	}
+	if !frontmatterNameIs(string(data), "review-multica") {
+		t.Errorf("Claude policy failure changed the assigned skill's advertised identity: %s", data)
 	}
 	if got, err := os.ReadFile(userSkill); err != nil || string(got) != "User-owned skill." {
 		t.Fatalf("failed Claude policy refresh changed the user skill: %q, %v", got, err)

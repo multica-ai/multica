@@ -101,7 +101,7 @@ func TestPlatformSkillHintsFollowPreparedDirectories(t *testing.T) {
 						t.Fatal(err)
 					}
 					assertPlatformSkillHints(t, provider, brief, wantSlug)
-					if !strings.Contains(brief, "**"+wantSlug+"**") {
+					if !providerDiscoversSkillsNatively(provider) && !strings.Contains(brief, "**"+wantSlug+"**") {
 						t.Fatal("allocated platform skill missing from listing")
 					}
 					data, err := os.ReadFile(filepath.Join(skillsDirPath(workDir, provider), wantSlug, "SKILL.md"))

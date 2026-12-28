@@ -1403,16 +1403,15 @@ func TestInjectRuntimeConfigClaude(t *testing.T) {
 		"Multica Agent Runtime",
 		"multica issue get",
 		"multica issue comment list",
-		// Skills are listed by on-disk slug: that is the directory
-		// writeSkillFiles creates and the only identifier the model can
-		// actually invoke (MUL-5529).
-		"go-conventions",
-		"pr-review",
-		"discovered automatically",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("CLAUDE.md missing %q", want)
 		}
+	}
+	// Claude discovers .claude/skills/ natively, so the brief no longer
+	// repeats the installed skill index.
+	if strings.Contains(s, "## Skills") {
+		t.Error("CLAUDE.md should omit the skill index for native discovery")
 	}
 	// The display names must not leak into the listing — a model that reads
 	// "PR Review" and invokes it by that name gets nothing.
@@ -1665,9 +1664,8 @@ func TestInjectRuntimeConfigCodex(t *testing.T) {
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("AGENTS.md missing meta skill header")
 	}
-	// Listed by on-disk slug rather than the display name (MUL-5529).
-	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
+	if strings.Contains(s, "## Skills") {
+		t.Error("AGENTS.md should omit the skill index for native discovery")
 	}
 }
 
@@ -2168,12 +2166,8 @@ func TestInjectRuntimeConfigOpencode(t *testing.T) {
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("AGENTS.md missing meta skill header")
 	}
-	// Listed by on-disk slug rather than the display name (MUL-5529).
-	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
-	}
-	if !strings.Contains(s, "discovered automatically") {
-		t.Error("AGENTS.md missing native skill discovery hint")
+	if strings.Contains(s, "## Skills") {
+		t.Error("AGENTS.md should omit the skill index for native discovery")
 	}
 
 	// CLAUDE.md should NOT exist.
@@ -2204,12 +2198,8 @@ func TestInjectRuntimeConfigKiro(t *testing.T) {
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("AGENTS.md missing meta skill header")
 	}
-	// Listed by on-disk slug rather than the display name (MUL-5529).
-	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
-	}
-	if !strings.Contains(s, "discovered automatically") {
-		t.Error("AGENTS.md missing native skill discovery hint")
+	if strings.Contains(s, "## Skills") {
+		t.Error("AGENTS.md should omit the skill index for native discovery")
 	}
 }
 
@@ -2235,12 +2225,8 @@ func TestInjectRuntimeConfigQoder(t *testing.T) {
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("AGENTS.md missing meta skill header")
 	}
-	// Listed by on-disk slug rather than the display name (MUL-5529).
-	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
-	}
-	if !strings.Contains(s, "discovered automatically") {
-		t.Error("AGENTS.md missing native skill discovery hint")
+	if strings.Contains(s, "## Skills") {
+		t.Error("AGENTS.md should omit the skill index for native discovery")
 	}
 }
 
@@ -2295,12 +2281,8 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("rule files missing meta skill header")
 	}
-	// Listed by on-disk slug rather than the display name (MUL-5529).
-	if !strings.Contains(s, "coding") {
-		t.Error("rule files missing skill name")
-	}
-	if !strings.Contains(s, "discovered automatically") {
-		t.Error("Antigravity brief should advertise native skill discovery")
+	if strings.Contains(s, "## Skills") {
+		t.Error("Antigravity brief should omit the skill index for native discovery")
 	}
 	if strings.Contains(s, ".agent_context/skills/") {
 		t.Error("Antigravity brief must not reference the .agent_context/skills/ fallback")
@@ -2853,16 +2835,11 @@ func TestInjectRuntimeConfigHermes(t *testing.T) {
 	if !strings.Contains(s, "Multica Agent Runtime") {
 		t.Error("AGENTS.md missing meta skill header")
 	}
-	// Listed by on-disk slug rather than the display name (MUL-5529).
-	if !strings.Contains(s, "coding") {
-		t.Error("AGENTS.md missing skill name")
-	}
-	// Hermes now discovers skills from the daemon-seeded per-task
-	// HERMES_HOME/skills (see hermes_home.go), so AGENTS.md must use the
-	// "discovered automatically" framing and must NOT point the agent at the
-	// old .agent_context/skills/ fallback it never read (issue #5242).
-	if !strings.Contains(s, "discovered automatically") {
-		t.Error("AGENTS.md for Hermes should describe skills as discovered automatically")
+	// Hermes discovers skills from the daemon-seeded per-task HERMES_HOME/skills
+	// (see hermes_home.go), so the brief omits the skill index and must NOT
+	// point at the old .agent_context/skills/ fallback it never read (#5242).
+	if strings.Contains(s, "## Skills") {
+		t.Error("AGENTS.md for Hermes should omit the skill index for native discovery")
 	}
 	if strings.Contains(s, ".agent_context/skills/") {
 		t.Error("AGENTS.md for Hermes should not reference the .agent_context/skills/ fallback path")
