@@ -102,6 +102,53 @@ describe("useIssueWorkflowPresence", () => {
     await refresh();
     await waitFor(() => expect(result.current).toBe("gone"));
   });
+
+  it("updates the cached list with the answer instead of asking twice", async () => {
+    listIssueWorkflows.mockResolvedValue(list("wf-default", "wf-new"));
+    const { qc, result } = render("wf-new");
+    await waitFor(() => expect(result.current).toBe("present"));
+    expect(qc.getQueryData(issueWorkflowKeys.list("ws-1"))).toEqual(list("wf-default", "wf-new"));
+    expect(listIssueWorkflows).toHaveBeenCalledTimes(1);
+  });
+
+  // Desktop and web keep every workspace's cache while the user switches.
+  it("keeps each workspace's own list when the user switches during a check", async () => {
+    const lists: Record<string, ReturnType<typeof list>> = {
+      "ws-1": list("default-1", "wf-new"),
+      "ws-2": list("default-2"),
+    };
+    let current = "ws-1";
+    const slow = later();
+    // Like the server: without a workspace of its own, a request goes to the open one.
+    listIssueWorkflows.mockImplementation(async (options?: { workspaceId?: string }) => lists[options?.workspaceId ?? current]);
+    listIssueWorkflows.mockReturnValueOnce(slow.promise);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const cached = (wsId: string) => qc.getQueryData(issueWorkflowKeys.list(wsId));
+    qc.setQueryData(issueWorkflowKeys.list("ws-1"), list("default-1"));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result, rerender } = renderHook(
+      ({ wsId, id }: { wsId: string; id: string | null }) => useIssueWorkflowPresence(wsId, id),
+      { wrapper, initialProps: { wsId: "ws-1", id: "wf-new" as string | null } },
+    );
+    expect(result.current).toBe("checking");
+
+    current = "ws-2";
+    rerender({ wsId: "ws-2", id: null });
+    await waitFor(() => expect(cached("ws-2")).toEqual(lists["ws-2"]));
+    await act(async () => slow.resolve(lists["ws-1"]));
+    expect(cached("ws-1")).toEqual(list("default-1"));
+    // The late answer starts nothing more.
+    expect(listIssueWorkflows).toHaveBeenCalledTimes(2);
+
+    current = "ws-1";
+    rerender({ wsId: "ws-1", id: "wf-new" });
+    await waitFor(() => expect(result.current).toBe("present"));
+    expect(cached("ws-1")).toEqual(lists["ws-1"]);
+    expect(cached("ws-2")).toEqual(lists["ws-2"]);
+  });
 });
 
 describe("useIssueWorkflowPresence with nothing cached", () => {
@@ -134,6 +181,13 @@ describe("useIssueWorkflowPresence with nothing cached", () => {
 
     act(() => onlineManager.setOnline(true));
     await waitFor(() => expect(result.current).toBe("gone"));
+  });
+
+  it("fills the list when the first response was unreadable and the workflow is gone", async () => {
+    listIssueWorkflows.mockResolvedValueOnce(list()).mockResolvedValue(list("wf-default", "wf-other"));
+    const { qc, result } = render("wf-gone", null);
+    await waitFor(() => expect(result.current).toBe("gone"));
+    expect(qc.getQueryData(issueWorkflowKeys.list("ws-1"))).toEqual(list("wf-default", "wf-other"));
   });
 
   it("never blocks a new workflow", () => {
