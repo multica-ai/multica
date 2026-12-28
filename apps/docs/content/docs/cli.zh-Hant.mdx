@@ -237,6 +237,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` 只返回頂層評論，每條附帶回複數和最近活動時間。
+- 不帶範圍參數的 `comment list` 預設返回最新 200 條評論（保留回覆所需的祖先評論，並在 stderr 輸出 `--before` / `--before-id` 翻頁游標，跨頁讀取時按 `id` 去重）；需要更大視窗時可傳 `--limit`（最大 2000）。
 - `--summary` 把每條內容截成預覽。
 - `--compact` 只作用於 JSON 輸出，去掉不帶資訊的欄位（例如重複的 `issue_id`、空陣列）。
 - 使用 `--compact` 時，JSON 還會省略 `question` 和 `question_answer`，但保留提問卡片的狀態。`question_open: true` 表示待回答，`question_answer_comment_id` 指向回答，`question_dismissed: true` 表示未回答就關閉了卡片。
@@ -558,7 +559,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `pull-requests <id>` | 列出關聯的 PR | |
 | | `pull-requests link <id> <pr-url>` | 關聯一個已同步、但標題和分支裡沒有任務編號的 PR | 也能恢復用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除關聯的 PR，之後不會再自動關聯 | `<pr>` 可以是 PR 連結、編號或 id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置頂或取消置頂任務評論 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`：置頂或取消置頂任務評論 |
 | | `question ask <issue-id>` | 送出一張提問卡片，智能體下一輪等它的回答；參見[回答智能體的提問](/comments#回答智能體的提問) | `--file`（必填，JSON 格式的問題）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |

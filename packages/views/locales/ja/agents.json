@@ -73,7 +73,8 @@
     "no_description": "説明なし",
     "fallback_runtime_cloud": "クラウド",
     "actions_aria": "行の操作",
-    "task_count_other": "{{count}} 件の実行"
+    "task_count_other": "{{count}} 件の実行",
+    "queued_count_other": "待機中 {{count}} 件"
   },
   "activity_tooltip": {
     "last_7_days": "過去7日",

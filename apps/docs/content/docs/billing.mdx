@@ -33,10 +33,13 @@ When someone leaves, their seat stays free for someone else until the renewal. T
 
 ## Business trial [#business-trial]
 
-Each workspace can try Business for 14 days, once, without a card:
+Each person can try Business for 14 days, once, without a card. The trial goes to one workspace:
 
-- A new workspace starts the trial automatically when it is created.
-- An existing workspace that has never had a paid subscription starts it from **Settings → Billing** with **Start Business trial**. An `owner` or `admin` can also start it where a Free limit stops them: **Start trial and invite** when the member limit blocks an invitation, or **Try free for 14 days** when the storage limit refuses an upload.
+- The first workspace you create starts the trial automatically. Workspaces you create after that start on Free and can subscribe at any time.
+- A workspace created before trials became automatic, which has never had a trial or a paid subscription, starts it from **Settings → Billing** with **Start Business trial**, as long as the `owner` or `admin` starting it has not used their own trial. They can also start it where a Free limit stops them: **Start trial and invite** when the member limit blocks an invitation, or **Try free for 14 days** when the storage limit refuses an upload.
+- Joining a workspace someone else created does not use your trial, and a workspace gets only one trial, whoever starts it.
+
+During the trial the workspace has every Business feature, with its own allowance for app calls and file storage: the whole workspace shares it, it does not grow as members join, and app calls are counted across the whole trial rather than per month. **Settings → Billing** shows both.
 
 If the trial offer is no longer available, your invitation stays unsent. For a blocked upload, you can retry in place if the editor still has the file and the updated storage limit allows it.
 
@@ -44,7 +47,7 @@ Subscribing to Pro, Business, or Scale ends the trial right away, and it does no
 
 - Nothing is deleted.
 - Business features you set up during the trial keep working, and you can still remove them, but you can't add more. See [Business features](#business-features).
-- Free limits apply from then on, including the member limit. Usage during the trial counts toward the rest of that month.
+- Free limits apply from then on, including the member limit. Autopilot runs used during the trial count toward the rest of that month; app calls start counting again.
 - Guests with pending invitations can only join once the workspace has Business or Scale. Contact the person who invited you.
 
 ## Upgrade, downgrade, and cancel [#plan-changes]
@@ -80,13 +83,13 @@ Existing members always stay.
 
 ### App calls [#app-calls]
 
-- Calls agents make in connected apps are counted per workspace and reset at the start of each UTC calendar month. On Pro and Business the allowance grows with seats; on Scale it is fixed for the whole workspace.
+- Calls agents make in connected apps are counted per workspace and reset at the start of each UTC calendar month. On Pro and Business the allowance grows with seats; on Scale it is fixed for the whole workspace. During a [Business trial](#business-trial) the workspace has one fixed allowance for the whole trial instead.
 - A call counts when the agent makes it, even if the app then fails it.
-- Over the limit, the agent's app calls are rejected. If subscribing for the first time, upgrading, or adding seats leaves calls available, they work again right away; otherwise they resume when the count resets next month. The first time a call is rejected at that limit, `owner` and `admin` get an inbox notification.
+- Over the limit, the agent's app calls are rejected. If subscribing for the first time, upgrading, or adding seats leaves calls available, they work again right away; otherwise they resume when the count resets: next month, or when a trial ends. The first time a call is rejected at that limit, `owner` and `admin` get an inbox notification.
 
 ### File storage [#file-storage]
 
-- Attachments count toward a storage limit that does not reset. On Pro and Business it grows with seats; on Scale it is fixed for the whole workspace.
+- Attachments count toward a storage limit that does not reset. On Pro and Business it grows with seats; on Scale and during a Business trial it is fixed for the whole workspace.
 - Over the limit, uploading new files is blocked. Existing attachments can still be viewed and downloaded.
 - There is no extra storage to buy; add seats or upgrade instead.
 - When an upload is blocked, the editor compares the file and current usage with the storage available after upgrading. If Pro is too small, it shows the plans side by side. For upgrades started here, check the projected storage before confirming. After cleanup, use **Upload again** if the editor still has the file and there is enough space.

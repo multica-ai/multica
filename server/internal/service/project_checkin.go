@@ -848,7 +848,7 @@ func buildProjectCheckinPrompt(proj db.Project, changes projectCheckinChangeSumm
 	} else {
 		fmt.Fprintf(&b, "- Start from the signals above, then use `multica issue list --project %s` and `multica issue get` for anything else the instructions ask about.\n", projectID)
 	}
-	b.WriteString("- `multica issue runs <issue-id>` shows whether work is running, `multica issue pull-requests <issue-id>` shows checks and conflicts, and `multica issue comment list <issue-id>` shows earlier nudges.\n")
+	b.WriteString("- `multica issue runs <issue-id>` shows whether work is running, `multica issue pull-requests <issue-id>` shows checks and conflicts, and `multica issue comment list <issue-id> --roots-only --summary --compact --output json` shows earlier nudges.\n")
 	b.WriteString("- To nudge an assignee, comment on that issue and mention them once: `[@Name](mention://agent/<agent-id>)`, or `mention://squad/<squad-id>` or `mention://member/<user-id>`. An agent or squad only starts working when it is mentioned.\n")
 	b.WriteString("- Do not create issues or edit the Project Overview during a check-in, and do not change the check-in settings. Propose changes in the brief and wait for explicit user confirmation in a separate chat turn.\n")
 	b.WriteString("- Link every issue in the brief as `[IDENTIFIER](mention://issue/<issue-id>)`. Send at most one brief.\n")

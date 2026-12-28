@@ -180,6 +180,11 @@ services:
       # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
       # = unlimited; see .env.example for what each one counts.
       RATE_LIMIT_API_PAT_PER_HOUR: ${RATE_LIMIT_API_PAT_PER_HOUR:-}
+      RATE_LIMIT_API_PAT_UNIT_BYTES: ${RATE_LIMIT_API_PAT_UNIT_BYTES:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR: ${RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST: ${RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES: ${RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION: ${RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION:-}
       RATE_LIMIT_API_SESSION_PER_HOUR: ${RATE_LIMIT_API_SESSION_PER_HOUR:-}
       RATE_LIMIT_API_TASK_PER_HOUR: ${RATE_LIMIT_API_TASK_PER_HOUR:-}
       RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR: ${RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR:-}
@@ -272,11 +277,9 @@ services:
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
       # default. Live issue descriptions are off until
-      # FF_ISSUE_DESCRIPTION_LIVE=true and two-step verification until
-      # FF_TWO_FACTOR_AUTH=true; the others are kill switches for features
-      # that are on by default.
+      # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
+      # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
-      FF_TWO_FACTOR_AUTH:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
       # Encrypts authenticator secrets for two-step verification at rest.

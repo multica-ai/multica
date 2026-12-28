@@ -1515,21 +1515,32 @@ html[data-resizing] [data-right-sidebar-panel] [data-sidebar-scroller] {
   }
 }
 
-/* Rings the places the current layout-tour step talks about. The tour writes
- * the active names on <html>, so a ring follows its element through re-renders
- * and scrolling. Names: `TourAnchor` in packages/core/layout-tour/store.ts. */
+/* Soft brand tint for the places the current layout-tour step talks about.
+ * The tour writes the active names on <html>, so the tint follows its elements
+ * through re-renders and scrolling. Names: `TourAnchor` in packages/core/layout-tour/store.ts. */
+:root[data-layout-tour~="new-issue"] [data-tour-anchor="new-issue"],
+:root[data-layout-tour~="inbox"] [data-tour-anchor="inbox"],
 :root[data-layout-tour~="chat"] [data-tour-anchor="chat"],
 :root[data-layout-tour~="agents"] [data-tour-anchor="agents"],
-:root[data-layout-tour~="inbox"] [data-tour-anchor="inbox"],
 :root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"],
 :root[data-layout-tour~="lead"] [data-tour-anchor="lead"],
 :root[data-layout-tour~="conversation"] [data-tour-anchor="conversation"],
 :root[data-layout-tour~="board"] [data-tour-anchor="board"] {
-  outline: 2px solid var(--brand);
-  outline-offset: 0;
+  background: color-mix(in oklab, var(--brand) 11%, transparent) !important;
+}
+:root[data-layout-tour~="new-issue"] [data-tour-anchor="new-issue"],
+:root[data-layout-tour~="inbox"] [data-tour-anchor="inbox"] svg,
+:root[data-layout-tour~="chat"] [data-tour-anchor="chat"] svg,
+:root[data-layout-tour~="agents"] [data-tour-anchor="agents"] a,
+:root[data-layout-tour~="agents"] [data-tour-anchor="agents"] button,
+:root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"],
+:root[data-layout-tour~="create-project"] [data-tour-anchor="create-project"] svg,
+:root[data-layout-tour~="conversation"] [data-tour-anchor="conversation"],
+:root[data-layout-tour~="board"] [data-tour-anchor="board"] button {
+  color: var(--brand) !important;
 }
 :root[data-layout-tour~="lead-chooser"] [data-tour-anchor="lead-chooser"] {
   border-radius: 2px;
-  outline: 2px solid var(--brand);
-  outline-offset: 10px;
+  background: color-mix(in oklab, var(--brand) 6%, transparent);
+  box-shadow: 0 0 0 12px color-mix(in oklab, var(--brand) 6%, transparent);
 }

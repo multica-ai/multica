@@ -228,7 +228,7 @@ describe("ActorAvatar profile link", () => {
       1,
       `https://app.example${HREF}`,
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
     expect(push).not.toHaveBeenCalled();
   });

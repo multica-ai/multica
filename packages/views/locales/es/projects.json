@@ -195,6 +195,7 @@
     "section_activity": "Actividad reciente",
     "activity": {
       "empty": "Las incidencias de este proyecto aún no tienen actividad.",
+      "load_failed": "No se pudo cargar la actividad.",
       "load_more": "Cargar más",
       "view_all": "Ver todo",
       "hint": "Cambios de estado, responsable, prioridad y fechas en las incidencias de este proyecto."
@@ -449,6 +450,7 @@
     "compact_context_done": "Contexto anterior organizado. Las próximas respuestas continuarán en una sesión nueva.",
     "compact_context_already": "El contexto ya está al día.",
     "compact_context_busy": "Espera a que termine la respuesta actual antes de organizar el contexto.",
-    "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo."
+    "compact_context_failed": "No se pudo organizar el contexto. Inténtalo de nuevo.",
+    "close_panel": "Cerrar"
   }
 }

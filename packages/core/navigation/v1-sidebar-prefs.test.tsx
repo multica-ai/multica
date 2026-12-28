@@ -170,7 +170,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     expect(hookB.result.current.inboxWorkingCollapsed).toBe(false);
   });
 
-  it("persists inboxWorkingCompact and inboxWorkingScope across refresh and isolates across users", async () => {
+  it("persists independent notification and Working densities across refresh and isolates across users", async () => {
     const qcA1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const hookA1 = renderHook(
       () => ({
@@ -180,19 +180,22 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
       { wrapper: makeWrapper(qcA1) },
     );
     await waitFor(() => expect(hookA1.result.current.prefs.loaded).toBe(true));
+    expect(hookA1.result.current.prefs.inboxNotificationsCompact).toBe(false);
     expect(hookA1.result.current.prefs.inboxWorkingCompact).toBe(true);
     expect(hookA1.result.current.prefs.inboxWorkingScope).toBe("mine");
     expect(hookA1.result.current.prefs.inboxWorkingShowInSidebar).toBe(true);
 
     await act(async () => {
+      hookA1.result.current.actions.setInboxNotificationsCompact(true);
       hookA1.result.current.actions.setInboxWorkingCompact(false);
       hookA1.result.current.actions.setInboxWorkingScope("workspace");
       hookA1.result.current.actions.setInboxWorkingShowInSidebar(false);
     });
-    await waitFor(() => expect(mockState.puts).toHaveLength(3));
-    expect(mockState.puts[2]?.prefs.inboxWorkingCompact).toBe(false);
-    expect(mockState.puts[2]?.prefs.inboxWorkingScope).toBe("workspace");
-    expect(mockState.puts[2]?.prefs.inboxWorkingShowInSidebar).toBe(false);
+    await waitFor(() => expect(mockState.puts).toHaveLength(4));
+    expect(mockState.puts[0]?.prefs.inboxWorkingCompact).toBe(true);
+    expect(mockState.puts[3]?.prefs.inboxWorkingCompact).toBe(false);
+    expect(mockState.puts[3]?.prefs.inboxWorkingScope).toBe("workspace");
+    expect(mockState.puts[3]?.prefs.inboxWorkingShowInSidebar).toBe(false);
 
     // Full reload for User A restores all working preferences
     hookA1.unmount();
@@ -200,6 +203,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const qcA2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const hookA2 = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcA2) });
     await waitFor(() => expect(hookA2.result.current.loaded).toBe(true));
+    expect(hookA2.result.current.inboxNotificationsCompact).toBe(true);
     expect(hookA2.result.current.inboxWorkingCompact).toBe(false);
     expect(hookA2.result.current.inboxWorkingScope).toBe("workspace");
     expect(hookA2.result.current.inboxWorkingShowInSidebar).toBe(false);
@@ -211,6 +215,7 @@ describe("useV1SidebarPrefs / useV1SidebarActions account isolation", () => {
     const qcB = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const hookB = renderHook(() => useV1SidebarPrefs("ws-1"), { wrapper: makeWrapper(qcB) });
     await waitFor(() => expect(hookB.result.current.loaded).toBe(true));
+    expect(hookB.result.current.inboxNotificationsCompact).toBe(false);
     expect(hookB.result.current.inboxWorkingCompact).toBe(true);
     expect(hookB.result.current.inboxWorkingScope).toBe("mine");
     expect(hookB.result.current.inboxWorkingShowInSidebar).toBe(true);

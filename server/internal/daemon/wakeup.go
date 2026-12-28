@@ -375,6 +375,8 @@ func (d *Daemon) handleWSHeartbeatAckForConnection(ctx context.Context, ack *Hea
 			d.wsRPC.markRPCV1Supported(wsRPCGeneration)
 		case protocol.DaemonCapabilityTaskTerminalHintV1:
 			d.wsRPC.markTaskTerminalHintsSupported(wsRPCGeneration)
+		case protocol.DaemonCapabilityTaskCheckV1:
+			d.wsRPC.markTaskCheckSupported(wsRPCGeneration)
 		}
 	}
 	d.recordWSHeartbeatAck(ack.RuntimeID)

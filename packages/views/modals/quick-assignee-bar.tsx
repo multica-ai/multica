@@ -61,7 +61,9 @@ export function QuickAssigneeBar({
   assigneeType,
   assigneeId,
   onChange,
+  shortcutScope,
 }: {
+  shortcutScope?: React.RefObject<HTMLElement | null>;
   assigneeType?: IssueAssigneeType;
   assigneeId?: string;
   onChange: (type?: IssueAssigneeType, id?: string) => void;
@@ -148,6 +150,7 @@ export function QuickAssigneeBar({
   // Idempotent: pressing ⌥1 always selects chip 1 without toggling it off.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (shortcutScope && !shortcutScope.current?.contains(document.activeElement)) return;
       if (e.defaultPrevented || isImeComposing(e)) return;
       const index = QUICK_SWITCH_SHORTCUTS.findIndex((s) => shortcutMatchesEvent(s, e));
       const next = frequentActors[index];
@@ -158,7 +161,7 @@ export function QuickAssigneeBar({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [frequentActors, onChange]);
+  }, [frequentActors, onChange, shortcutScope]);
 
   const selected: ActorChoice | null =
     assigneeType && assigneeId ? { type: assigneeType, id: assigneeId } : null;

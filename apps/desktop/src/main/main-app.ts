@@ -469,10 +469,13 @@ function handleDeepLink(url: string): void {
       return;
     }
 
-    // multica://open/issue?url=… and multica://open/chat?url=…
+    // multica://open/{issue,chat,project,doc}?url=…
     if (
       parsed.hostname === "open" &&
-      (parsed.pathname === "/issue" || parsed.pathname === "/chat")
+      (parsed.pathname === "/issue" ||
+        parsed.pathname === "/chat" ||
+        parsed.pathname === "/project" ||
+        parsed.pathname === "/doc")
     ) {
       // Keep the source instance in the payload. The authenticated renderer
       // validates it against runtime config before opening a workspace tab.
@@ -765,7 +768,10 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
     log: devLog,
   });
 
-  installContextMenu(window.webContents);
+  installContextMenu(window.webContents, {
+    getAppUrl: () =>
+      runtimeConfigResult.ok ? runtimeConfigResult.config.appUrl : null,
+  });
   installNavigationGestures(window);
 
   loadRenderer(window);
@@ -873,7 +879,10 @@ function createEntityWindow(context: EntityWindowContext): void {
     log: devLog,
   });
 
-  installContextMenu(window.webContents);
+  installContextMenu(window.webContents, {
+    getAppUrl: () =>
+      runtimeConfigResult.ok ? runtimeConfigResult.config.appUrl : null,
+  });
   loadRenderer(window);
 }
 

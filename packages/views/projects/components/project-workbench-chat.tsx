@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Minimize2, MoreHorizontal, Sparkles } from "@multica/ui/icons";
+import { Minimize2, MoreHorizontal } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -102,11 +102,7 @@ function ProjectConversationHeader({
           />
         ) : (
           <div className="flex size-9 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
-            {project.icon ? (
-              <ProjectIcon project={project} size="md" />
-            ) : (
-              <Sparkles className="size-4 text-muted-foreground" />
-            )}
+            <ProjectIcon project={project} size="md" />
           </div>
         )}
       </div>

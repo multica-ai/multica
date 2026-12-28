@@ -81,6 +81,7 @@ const INBOX_ROW_ESTIMATED_HEIGHT = 58;
  */
 export function InboxList({
   items,
+  compact = false,
   section,
   view,
   selectedKey,
@@ -99,6 +100,7 @@ export function InboxList({
   listRef,
 }: {
   items: InboxItem[];
+  compact?: boolean;
   section?: InboxListSection;
   view: InboxView;
   selectedKey: string;
@@ -151,6 +153,7 @@ export function InboxList({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const plainRowRefs = useRef(new Map<string, HTMLDivElement>());
   const isArchivedView = view === "archived";
+  const estimatedHeight = compact ? 36 : INBOX_ROW_ESTIMATED_HEIGHT;
   const usePlainMotion =
     Boolean(liveMotion) &&
     !isArchivedView &&
@@ -315,6 +318,7 @@ export function InboxList({
                   }}
                 >
                   <InboxListItem
+                    compact={compact}
                     item={item}
                     view={view}
                     isSelected={rowKey === selectedKey}
@@ -379,6 +383,7 @@ export function InboxList({
     const row = (
       <div className="relative">
         <InboxListItem
+          compact={compact}
           item={item}
           view={view}
           isSelected={rowKey === selectedKey}
@@ -422,7 +427,7 @@ export function InboxList({
             endReached={loadMore}
             computeItemKey={computeItemKey}
             initialItemCount={Math.min(items.length, VIRTUOSO_SEED_COUNT)}
-            defaultItemHeight={INBOX_ROW_ESTIMATED_HEIGHT}
+            defaultItemHeight={estimatedHeight}
             increaseViewportBy={{ top: 400, bottom: 400 }}
             itemContent={itemContent}
             components={{ Footer }}
@@ -432,7 +437,7 @@ export function InboxList({
             data={items}
             itemContent={itemContent}
             computeItemKey={computeItemKey}
-            estimatedItemHeight={INBOX_ROW_ESTIMATED_HEIGHT}
+            estimatedItemHeight={estimatedHeight}
           />
         )}
       </div>
