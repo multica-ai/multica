@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -456,4 +457,372 @@ func TestStorageCleanRepoCacheValidationAndArtifactsLock(t *testing.T) {
 	}
 
 	d.trash.DrainOnce(context.Background())
+}
+
+func TestScanDiskUsageContextCancelsPromptly(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsDir := filepath.Join(wsRoot, "11111111-1111-1111-1111-111111111111")
+	if err := os.MkdirAll(filepath.Join(wsDir, "task-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsDir, "task-a", "file.bin"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := ScanDiskUsageContext(ctx, wsRoot, nil)
+	if err == nil {
+		t.Fatalf("expected cancelled context error, got nil")
+	}
+	if err != context.Canceled {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestBuildStorageReportSingleflightAndBaseSnapshotReuse(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsID := "11111111-1111-1111-1111-111111111111"
+	taskDir := filepath.Join(wsRoot, wsID, "mul-300-555555555555")
+	if err := os.MkdirAll(taskDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskDir, "payload.bin"), bytes.Repeat([]byte("a"), 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(Config{
+		WorkspacesRoot:     wsRoot,
+		GCArtifactPatterns: []string{"node_modules"},
+		GCClaudeSessionTTL: 0,
+	}, slog.Default())
+	defer d.stopStorageScan()
+
+	// Concurrent callers share one in-flight scan cleanly under -race.
+	const callers = 4
+	results := make([]DiskUsageReport, callers)
+	errs := make([]error, callers)
+	done := make(chan int, callers)
+	for i := range callers {
+		go func(idx int) {
+			results[idx], errs[idx] = d.BuildStorageReport(context.Background(), StorageReportOptions{
+				IncludeGit: true,
+				Refresh:    false,
+			})
+			done <- idx
+		}(i)
+	}
+	for range callers {
+		<-done
+	}
+	for i := range callers {
+		if errs[i] != nil {
+			t.Fatalf("caller %d failed: %v", i, errs[i])
+		}
+		if results[i].TotalTaskCount != 1 {
+			t.Fatalf("caller %d got %d tasks, want 1", i, results[i].TotalTaskCount)
+		}
+	}
+
+	// Invalidate cache, build base snapshot (IncludeGit: false), then request full
+	// snapshot (IncludeGit: true) and verify Stage 2 reuses the base snapshot
+	// instead of re-scanning (same GeneratedAt timestamp).
+	d.invalidateStorageCache()
+	baseReport, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false})
+	if err != nil {
+		t.Fatalf("base BuildStorageReport: %v", err)
+	}
+	if baseReport.Tasks[0].GitState != "unknown" {
+		t.Fatalf("expected unknown git state on base snapshot, got %q", baseReport.Tasks[0].GitState)
+	}
+	fullReport, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: true})
+	if err != nil {
+		t.Fatalf("full BuildStorageReport: %v", err)
+	}
+	if !fullReport.GeneratedAt.Equal(baseReport.GeneratedAt) {
+		t.Fatalf("expected full report to reuse base snapshot GeneratedAt=%v, got %v", baseReport.GeneratedAt, fullReport.GeneratedAt)
+	}
+	if fullReport.Tasks[0].GitState != "no_repo" {
+		t.Fatalf("expected enriched git state no_repo, got %q", fullReport.Tasks[0].GitState)
+	}
+}
+
+func TestDiskUsageHandlerAsyncStateMachine(t *testing.T) {
+	wsRoot := t.TempDir()
+	wsID := "11111111-1111-1111-1111-111111111111"
+	taskDir := filepath.Join(wsRoot, wsID, "mul-400-666666666666")
+	if err := os.MkdirAll(taskDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskDir, "payload.bin"), bytes.Repeat([]byte("b"), 4096), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := New(Config{
+		WorkspacesRoot:     wsRoot,
+		GCArtifactPatterns: []string{"node_modules"},
+		GCClaudeSessionTTL: 0,
+	}, slog.Default())
+	defer d.stopStorageScan()
+
+	callAsync := func(query string) DiskUsageReport {
+		req := httptest.NewRequest(http.MethodGet, "/disk-usage?"+query, nil)
+		rec := httptest.NewRecorder()
+		d.diskUsageHandler()(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /disk-usage?%s status=%d body=%s", query, rec.Code, rec.Body.String())
+		}
+		var rep DiskUsageReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+			t.Fatalf("decode async report: %v", err)
+		}
+		return rep
+	}
+
+	// First async request starts a background scan and responds immediately.
+	first := callAsync("include_git=false&refresh=false&async=true")
+	if !first.Scanning && (first.HasSnapshot == nil || !*first.HasSnapshot) {
+		t.Fatalf("expected first async call to either scan or return a snapshot, got %+v", first)
+	}
+
+	// Poll until complete.
+	var final DiskUsageReport
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		rep := callAsync("include_git=true&refresh=false&async=true")
+		if !rep.Scanning {
+			final = rep
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if final.HasSnapshot == nil || !*final.HasSnapshot {
+		t.Fatalf("expected completed snapshot after polling, got %+v", final)
+	}
+	if final.WithGit == nil || !*final.WithGit {
+		t.Fatalf("expected with_git=true on completed async snapshot, got %+v", final)
+	}
+	if final.TotalTaskCount != 1 {
+		t.Fatalf("expected 1 task in async report, got %d", final.TotalTaskCount)
+	}
+
+	// Invalidate while a background refresh runs; stale generation must not block new scans.
+	d.invalidateStorageCache()
+	afterInvalidate := callAsync("include_git=true&refresh=false&async=true")
+	if !afterInvalidate.Scanning {
+		t.Fatalf("expected scanning=true after cache invalidation, got %+v", afterInvalidate)
+	}
+	d.stopStorageScan()
+}
+
+func TestGetStorageReportAsyncSurfacesErrorsWithSnapshots(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	waitIdle := func(d *Daemon) {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			d.storageCache.mu.Lock()
+			busy := d.storageCache.inFlight != nil
+			d.storageCache.mu.Unlock()
+			if !busy {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for background storage scan to finish")
+	}
+
+	t.Run("1a stale fullReport surfaces error instead of looping", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: notADir, GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		d.storageCache.mu.Lock()
+		d.storageCache.fullReport = DiskUsageReport{WorkspacesRoot: notADir, TotalTaskCount: 2}
+		d.storageCache.fullGeneratedAt = time.Now().Add(-3 * time.Minute)
+		d.storageCache.mu.Unlock()
+
+		first := d.GetStorageReportAsync(StorageReportOptions{Refresh: false})
+		if !first.Scanning || first.HasSnapshot == nil || !*first.HasSnapshot {
+			t.Fatalf("expected scanning with stale snapshot, got %+v", first)
+		}
+		waitIdle(d)
+
+		second := d.GetStorageReportAsync(StorageReportOptions{Refresh: false})
+		if second.Scanning {
+			t.Fatalf("expected scanning=false on surfaced error, got %+v", second)
+		}
+		if second.ScanError == "" {
+			t.Fatalf("expected non-empty scan_error for stale snapshot failure, got %+v", second)
+		}
+		if second.HasSnapshot == nil || !*second.HasSnapshot || second.TotalTaskCount != 2 {
+			t.Fatalf("expected stale snapshot preserved alongside error, got %+v", second)
+		}
+	})
+
+	t.Run("1b fresh fullReport surfaces manual refresh error", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: notADir, GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		d.storageCache.mu.Lock()
+		d.storageCache.fullReport = DiskUsageReport{WorkspacesRoot: notADir, TotalTaskCount: 3}
+		d.storageCache.fullGeneratedAt = time.Now()
+		d.storageCache.mu.Unlock()
+
+		first := d.GetStorageReportAsync(StorageReportOptions{Refresh: true})
+		if !first.Scanning {
+			t.Fatalf("expected scanning=true on manual refresh, got %+v", first)
+		}
+		waitIdle(d)
+
+		second := d.GetStorageReportAsync(StorageReportOptions{Refresh: false})
+		if second.Scanning {
+			t.Fatalf("expected scanning=false after failed refresh, got %+v", second)
+		}
+		if second.ScanError == "" {
+			t.Fatalf("expected refresh error surfaced on fresh snapshot, got %+v", second)
+		}
+		if second.TotalTaskCount != 3 {
+			t.Fatalf("expected fresh snapshot preserved, got %+v", second)
+		}
+
+		// After consuming the error once, the next read returns the fresh snapshot cleanly.
+		third := d.GetStorageReportAsync(StorageReportOptions{Refresh: false})
+		if third.Scanning || third.ScanError != "" {
+			t.Fatalf("expected clean fresh snapshot after error consumed, got %+v", third)
+		}
+	})
+
+	t.Run("1c fresh baseReport surfaces Stage 2 timeout with scan_timeout code", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		d.storageCache.mu.Lock()
+		d.storageCache.baseReport = DiskUsageReport{WorkspacesRoot: d.cfg.WorkspacesRoot, TotalTaskCount: 4}
+		d.storageCache.baseGeneratedAt = time.Now()
+		d.storageCache.lastError = context.DeadlineExceeded.Error()
+		d.storageCache.lastErrorCode = "scan_timeout"
+		d.storageCache.lastErrorAt = time.Now()
+		d.storageCache.mu.Unlock()
+
+		rep := d.GetStorageReportAsync(StorageReportOptions{IncludeGit: true, Refresh: false})
+		if rep.Scanning {
+			t.Fatalf("expected scanning=false instead of restarting Stage 2, got %+v", rep)
+		}
+		if rep.ScanError != context.DeadlineExceeded.Error() || rep.ScanErrorCode != "scan_timeout" {
+			t.Fatalf("expected scan_timeout error surfaced, got error=%q code=%q", rep.ScanError, rep.ScanErrorCode)
+		}
+		if rep.HasSnapshot == nil || !*rep.HasSnapshot || rep.WithGit == nil || *rep.WithGit {
+			t.Fatalf("expected base snapshot metadata preserved, got %+v", rep)
+		}
+	})
+}
+
+func TestBuildStorageReportSyncWaiterSurvivesSupersedeAndInvalidate(t *testing.T) {
+	wsRoot := t.TempDir()
+
+	t.Run("survives Refresh supersede without returning context.Canceled", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: wsRoot, GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		firstStarted := make(chan struct{})
+		var calls int32
+		d.storageCache.scanDiskUsageFn = func(ctx context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d.storageCache.mu.Lock()
+			calls++
+			n := calls
+			d.storageCache.mu.Unlock()
+			if n == 1 {
+				close(firstStarted)
+				<-ctx.Done()
+				return DiskUsageReport{}, ctx.Err()
+			}
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 7}, nil
+		}
+
+		waiterErr := make(chan error, 1)
+		waiterRep := make(chan DiskUsageReport, 1)
+		go func() {
+			rep, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false})
+			waiterRep <- rep
+			waiterErr <- err
+		}()
+
+		<-firstStarted
+		refreshed, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false, Refresh: true})
+		if err != nil {
+			t.Fatalf("refresh BuildStorageReport failed: %v", err)
+		}
+		if refreshed.TotalTaskCount != 7 {
+			t.Fatalf("expected refreshed report TotalTaskCount=7, got %d", refreshed.TotalTaskCount)
+		}
+		if err := <-waiterErr; err != nil {
+			t.Fatalf("superseded sync waiter returned error: %v", err)
+		}
+		if rep := <-waiterRep; rep.TotalTaskCount != 7 {
+			t.Fatalf("expected waiter to receive new report TotalTaskCount=7, got %d", rep.TotalTaskCount)
+		}
+	})
+
+	t.Run("survives invalidateStorageCache without returning HTTP 500", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: wsRoot, GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		firstStarted := make(chan struct{})
+		var calls int
+		d.storageCache.scanDiskUsageFn = func(ctx context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d.storageCache.mu.Lock()
+			calls++
+			n := calls
+			d.storageCache.mu.Unlock()
+			if n == 1 {
+				close(firstStarted)
+				<-ctx.Done()
+				return DiskUsageReport{}, ctx.Err()
+			}
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 9}, nil
+		}
+
+		respCode := make(chan int, 1)
+		go func() {
+			req := httptest.NewRequest(http.MethodGet, "/disk-usage?include_git=false", nil)
+			rec := httptest.NewRecorder()
+			d.diskUsageHandler()(rec, req)
+			respCode <- rec.Code
+		}()
+
+		<-firstStarted
+		d.invalidateStorageCache()
+
+		if code := <-respCode; code != http.StatusOK {
+			t.Fatalf("expected HTTP 200 after cache invalidation, got %d", code)
+		}
+	})
+
+	t.Run("returns context.Canceled when caller ctx is cancelled", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: wsRoot, GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		started := make(chan struct{})
+		d.storageCache.scanDiskUsageFn = func(ctx context.Context, _ string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			close(started)
+			<-ctx.Done()
+			return DiskUsageReport{}, ctx.Err()
+		}
+
+		callerCtx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := d.BuildStorageReport(callerCtx, StorageReportOptions{IncludeGit: false})
+			errCh <- err
+		}()
+		<-started
+		cancel()
+		if err := <-errCh; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled when caller ctx cancelled, got %v", err)
+		}
+	})
 }
