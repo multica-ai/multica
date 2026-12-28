@@ -218,6 +218,7 @@ services:
       # at rest, so this single deployment-wide key is all the operator needs
       # to set here.
       MULTICA_DINGTALK_SECRET_KEY: ${MULTICA_DINGTALK_SECRET_KEY:-}
+      MULTICA_ISSUE_DONE_PR_GUARD: ${MULTICA_ISSUE_DONE_PR_GUARD:-false}
       # Self-hosted Git provider integration (Forgejo / Gitea / GitLab). This
       # is a self-host-only feature, so the compose file turns it on by default;
       # the managed cloud leaves it unset (off). It still needs a valid

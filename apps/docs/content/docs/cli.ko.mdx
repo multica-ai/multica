@@ -153,6 +153,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 여러 PR을 순서대로 만드는 태스크는 `issue create --title "..." --pr-auto-complete off` 또는 `issue update <id> --pr-auto-complete off`로 병합 후에도 상태를 유지할 수 있습니다. `--pr-auto-complete on`으로 워크스페이스 규칙을 복원하면 다음 PR 이벤트부터 적용됩니다. `issue pull-requests <id>`는 연결된 PR이 없어도 태스크 설정, 워크스페이스 설정, 대상 상태와 판단 결과를 표시합니다. PR을 워크스페이스의 태스크에 연결할 수 없으면 `Auto-link` 줄에 이유를 표시합니다. [GitHub 연동](/github-integration)과 [자체 호스팅 Git 코드 호스팅](/vcs-integration)이 모두 연결되지 않았거나, 워크스페이스 설정에서 자동 연결이 꺼진 경우입니다. 지원 서버는 생성 트랜잭션 안에서 설정을 저장하고, 이전 서버에는 추가 PUT을 보냅니다. 실패하면 생성된 태스크 ID와 재시도할 update 명령이 표시되므로 create를 반복하지 마세요.
 
+**`MULTICA_ISSUE_DONE_PR_GUARD`** — 활성화하면 태스크를 완료하기 전에 연결된 모든 PR을 병합하거나 닫아야 합니다. 예외로 처리하려면 `issue update`, `issue status` 또는 `issue batch update`에 `--pr-not-needed-reason "다른 경로로 이미 배포됨"`을 지정하세요. 사유는 태스크 활동에 기록됩니다.
+
 ### 일괄 업데이트
 
 여러 태스크에 같은 변경을 적용합니다. `--ids-stdin`을 사용하면 표준 입력에서 태스크 번호나 UUID를 한 줄씩 읽을 수 있습니다.

@@ -52,6 +52,7 @@ func addIssueBatchUpdateFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.Bool("ids-stdin", false, "Read issue ids from stdin, one per line (in addition to arguments)")
 	f.String("status", "", "New status")
+	addPRNotNeededFlag(cmd)
 	f.String("priority", "", "New priority")
 	f.String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
 	f.String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
@@ -133,6 +134,9 @@ func buildIssueBatchUpdateBody(ctx context.Context, client *cli.APIClient, cmd *
 			return nil, err
 		}
 		updates["status"] = v
+	}
+	if err := addPRNotNeededReason(cmd, updates); err != nil {
+		return nil, err
 	}
 	if flags.Changed("priority") {
 		v, _ := flags.GetString("priority")

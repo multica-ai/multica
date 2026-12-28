@@ -333,7 +333,8 @@ type IssueWorkflowWriteRequest struct {
 	// StatusMapping moves issues off statuses an edit removes, keyed by the
 	// removed status. Required for every removed status that issues of the
 	// workflow's projects still use.
-	StatusMapping map[string]string `json:"status_mapping,omitempty"`
+	StatusMapping     map[string]string `json:"status_mapping,omitempty"`
+	PRNotNeededReason string            `json:"pr_not_needed_reason,omitempty"`
 	// DryRun validates the edit and returns the mapping plan without writing.
 	DryRun bool `json:"dry_run,omitempty"`
 }
@@ -629,7 +630,7 @@ func writeMappingRequired(w http.ResponseWriter, plan workflowMappingPlan, msg s
 // An issue it moves into a done or closed status ends its wakeups, as any
 // status write does; the returned runs are for the caller's post-commit
 // broadcast.
-func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string) ([]db.Issue, []db.AgentTaskQueue, error) {
+func (h *Handler) remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string, reason string) ([]db.Issue, []db.AgentTaskQueue, error) {
 	var changed []db.Issue
 	var cancelled []db.AgentTaskQueue
 	for _, req := range plan.Required {
@@ -643,6 +644,9 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 			return nil, nil, err
 		}
 		for _, issue := range rows {
+			if err := h.guardIssueDone(ctx, qtx, issue, req.StatusKey, issue.Status, reason, false); err != nil {
+				return nil, nil, err
+			}
 			stopped, err := service.StopClosedIssueWakeups(ctx, qtx, issue)
 			if err != nil {
 				return nil, nil, err
@@ -673,7 +677,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	ctx := r.Context()
+	ctx := h.withWakeupActor(r).Context()
 
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -803,8 +807,19 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
 	}
-	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
+	changed, cancelledWakeups, err := h.remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping, req.PRNotNeededReason)
 	if err != nil {
+		var conflict *openPullRequestsError
+		if errors.As(err, &conflict) {
+			// A shared workflow can also move issues in projects hidden from its owner.
+			hidden, lookupErr := h.hiddenProjects(r, workspaceID)
+			if lookupErr != nil || !hidden.CanSeeProject(conflict.projectID) {
+				writeErrorCode(w, http.StatusConflict, "open_pull_requests", "A linked pull request prevents this workflow change. Choose another destination or provide pr_not_needed_reason.")
+			} else {
+				writeOpenPullRequestsError(w, err)
+			}
+			return
+		}
 		slog.Warn("UpdateIssueWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
 		return
@@ -943,9 +958,10 @@ func (h *Handler) loadProjectForWorkflowWrite(w http.ResponseWriter, r *http.Req
 type SetProjectWorkflowRequest struct {
 	// WorkflowID is the workflow to use; null switches back to the workspace
 	// Default workflow.
-	WorkflowID    *string           `json:"workflow_id"`
-	StatusMapping map[string]string `json:"status_mapping,omitempty"`
-	DryRun        bool              `json:"dry_run,omitempty"`
+	WorkflowID        *string           `json:"workflow_id"`
+	StatusMapping     map[string]string `json:"status_mapping,omitempty"`
+	PRNotNeededReason string            `json:"pr_not_needed_reason,omitempty"`
+	DryRun            bool              `json:"dry_run,omitempty"`
 }
 
 // SetProjectWorkflow switches the workflow a project uses. Issues on statuses
@@ -971,7 +987,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = id
 	}
-	ctx := r.Context()
+	ctx := h.withWakeupActor(r).Context()
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
@@ -1059,8 +1075,11 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
 	}
-	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
+	changed, cancelledWakeups, err := h.remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping, req.PRNotNeededReason)
 	if err != nil {
+		if writeOpenPullRequestsError(w, err) {
+			return
+		}
 		slog.Warn("SetProjectWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
 		return

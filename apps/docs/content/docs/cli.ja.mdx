@@ -153,6 +153,8 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 複数の PR を順番に作成するタスクでは、`issue create --title "..." --pr-auto-complete off` または `issue update <id> --pr-auto-complete off` で、マージ時も状態を維持できます。`--pr-auto-complete on` はワークスペースのルールを復元し、次の PR イベントから有効になります。`issue pull-requests <id>` は、PR が未関連付けでもタスクとワークスペースの設定、移行先の状態、判定結果を表示します。PR をワークスペースのタスクに関連付けられない場合は、`Auto-link` 行で理由を示します（[GitHub 連携](/github-integration)も[セルフホスト Git ホスティング](/vcs-integration)も接続されていない、またはワークスペース設定で自動関連付けがオフ）。対応サーバーは作成トランザクション内で設定を保存し、旧サーバーには追加の PUT を送ります。失敗時は作成済み ID と再試行用の update コマンドが表示されるため、create を繰り返さないでください。
 
+**`MULTICA_ISSUE_DONE_PR_GUARD`** — 有効にすると、タスクを完了にする前に、関連するすべての PR をマージまたはクローズする必要があります。例外として完了にするには、`issue update`、`issue status`、`issue batch update` に `--pr-not-needed-reason "別の方法で提供済み"` を指定します。理由はタスクの履歴に記録されます。
+
 ### 一括更新
 
 複数のタスクに同じ変更を適用できます。`--ids-stdin` ではタスク番号または UUID を標準入力から1行ずつ読み取ります。

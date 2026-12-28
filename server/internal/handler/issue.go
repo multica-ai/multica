@@ -294,7 +294,7 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 // updateIssueWithStatusGuard writes params under the status-archive guard,
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
-func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, db.Issue, error) {
+func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, reason string) (db.Issue, db.Issue, error) {
 	var issue, current db.Issue
 	var cancelledWakeups []db.AgentTaskQueue
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
@@ -308,7 +308,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
+		issue, cancelledWakeups, innerErr = h.updateIssueStoppingWakeups(ctx, q, current, params, reason)
 		return innerErr
 	})
 	if err != nil {
@@ -337,7 +337,12 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 // into a done/closed status, ends its wakeups with the same queries. Callers
 // run it inside the status write's transaction and broadcast the returned runs
 // after commit.
-func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
+func (h *Handler) updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, current db.Issue, params db.UpdateIssueParams, reason string) (db.Issue, []db.AgentTaskQueue, error) {
+	if params.Status.Valid {
+		if err := h.guardIssueDone(ctx, q, current, current.Status, params.Status.String, reason, false); err != nil {
+			return db.Issue{}, nil, err
+		}
+	}
 	issue, err := q.UpdateIssue(ctx, params)
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
@@ -3957,6 +3962,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
 // read only through parseIssueBlockerEdit.
 type UpdateIssueRequest struct {
+	PRNotNeededReason  string          `json:"pr_not_needed_reason,omitempty"`
 	MergeReturnCustody json.RawMessage `json:"merge_return_custody,omitempty"`
 	ExpectedRevision   *int64          `json:"expected_revision,omitempty"`
 	WaitCondition      *string         `json:"wait_condition,omitempty"`
@@ -4105,7 +4111,7 @@ var errIssueFieldConflict = errors.New("issue text field conflict")
 // session that could merge it.
 var errIssueDescriptionRevisionConflict = errors.New("issue description revision conflict")
 
-func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, wait *statusWaitRegistration) (db.Issue, db.Issue, bool, error) {
+func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, wait *statusWaitRegistration, reason string) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -4196,7 +4202,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
-	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
+	issue, cancelledWakeups, err := h.updateIssueStoppingWakeups(ctx, qtx, current, params, reason)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4639,14 +4645,14 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request, requireWai
 	} else if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) || wait != nil {
 		var lockedPrev db.Issue
 		issue, lockedPrev, attachmentsChanged, err = h.updateIssueAtomically(
-			writeCtx, prevIssue.WorkspaceID, params, rawFields, blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil, wait,
+			writeCtx, prevIssue.WorkspaceID, params, rawFields, blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil, wait, req.PRNotNeededReason,
 		)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	} else {
 		var lockedPrev db.Issue
-		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil)
+		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil, req.PRNotNeededReason)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
@@ -4654,6 +4660,9 @@ func (h *Handler) updateIssue(w http.ResponseWriter, r *http.Request, requireWai
 	if err != nil {
 		if preparingReturn {
 			writeError(w, http.StatusConflict, "merge-return custody unreadable or changed; no ownership write: "+err.Error())
+			return
+		}
+		if writeOpenPullRequestsError(w, err) {
 			return
 		}
 		if errors.Is(err, service.ErrWakeupInput) || errors.Is(err, service.ErrWakeupForbidden) {
@@ -5553,11 +5562,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		if req.DryRun {
-			results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeWouldUpdate})
-			continue
-		}
-
 		writeCtx := r.Context()
 		if hasFieldUpdate {
 			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
@@ -5565,20 +5569,26 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
 		switch {
+		case req.DryRun:
+			err = h.guardIssueDone(r.Context(), h.Queries, prevIssue, prevIssue.Status, issueStatusGuard, req.Updates.PRNotNeededReason, true)
+			if err == nil {
+				results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeWouldUpdate})
+				continue
+			}
 		case req.Updates.Description != nil || (issueBlockerGraphTouched(rawUpdates) && !hasLabelOps && !hasPropertyOps):
 			// One batch-level base cannot describe multiple issue documents.
 			// Preserve every marked channel-media block conservatively, matching
 			// legacy single-update clients that omit description_base.
 			var lockedPrev db.Issue
 			issue, lockedPrev, _, err = h.updateIssueAtomically(
-				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, blockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil, nil,
+				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, blockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil, nil, req.Updates.PRNotNeededReason,
 			)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
 		case labelPlan == nil && propertyPlan == nil:
 			var lockedPrev db.Issue
-			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil)
+			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil, req.Updates.PRNotNeededReason)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
@@ -5590,13 +5600,18 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				issueStatusGuard = ""
 			}
 			var written batchIssueWrite
-			written, err = h.writeBatchIssue(writeCtx, wsUUID, prevIssue, fieldParams, rawUpdates, handoff != nil, issueStatusGuard, labelPlan, propertyPlan)
+			written, err = h.writeBatchIssue(writeCtx, wsUUID, prevIssue, fieldParams, rawUpdates, handoff != nil, issueStatusGuard, labelPlan, propertyPlan, req.Updates.PRNotNeededReason)
 			if err == nil {
 				prevIssue = written.prev
 			}
 			issue, labelsChanged, propertiesChanged = written.issue, written.labelsChanged, written.propertiesChanged
 		}
 		if err != nil {
+			var conflict *openPullRequestsError
+			if errors.As(err, &conflict) {
+				skip(issueID, identifier, "open_pull_requests", conflict.Error())
+				continue
+			}
 			if message, ok := issueBlockerConflict(err); ok {
 				skip(issueID, identifier, "blocker_conflict", message)
 				continue

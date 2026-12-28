@@ -785,6 +785,7 @@ func init() {
 	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see `issue create --stage`")
 	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer `issue reorder` for relative moves")
 	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
+	addPRNotNeededFlag(issueUpdateCmd)
 	issueUpdateCmd.Flags().Int64("expected-revision", 0, "Apply only at this positive issue revision (reject stale custody)")
 	issueUpdateCmd.Flags().String("merge-return-custody", "", "Atomically validate custody JSON before a no-start original-implementer return")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
@@ -800,6 +801,7 @@ func init() {
 
 	// issue status
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
+	addPRNotNeededFlag(issueStatusCmd)
 	issueStatusCmd.Flags().Int64("expected-revision", 0, "Require this issue revision before changing status")
 	issueStatusCmd.Flags().String("wait-condition", "", "Register one pr:, issue:, property:, anx: or time: condition with the status change")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
@@ -2112,6 +2114,22 @@ func activeDuplicateIssueCreateMessage(err error) (string, bool) {
 	return payload.Error, true
 }
 
+func addPRNotNeededFlag(cmd *cobra.Command) {
+	cmd.Flags().String("pr-not-needed-reason", "", "Record why open linked PRs are not needed to mark this issue done")
+}
+
+func addPRNotNeededReason(cmd *cobra.Command, body map[string]any) error {
+	if !cmd.Flags().Changed("pr-not-needed-reason") {
+		return nil
+	}
+	reason, _ := cmd.Flags().GetString("pr-not-needed-reason")
+	if _, ok := body["status"]; !ok || strings.TrimSpace(reason) == "" {
+		return fmt.Errorf("--pr-not-needed-reason requires a status change and a non-empty reason")
+	}
+	body["pr_not_needed_reason"] = strings.TrimSpace(reason)
+	return nil
+}
+
 func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	expectedRevision, _ := cmd.Flags().GetInt64("expected-revision")
 	if cmd.Flags().Changed("expected-revision") && expectedRevision < 1 {
@@ -2211,6 +2229,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	}
 	if statusChanged {
 		body["status"] = statusFlag
+	}
+	if err := addPRNotNeededReason(cmd, body); err != nil {
+		return err
 	}
 	if priorityChanged {
 		body["priority"] = priorityFlag
@@ -2580,6 +2601,9 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	body := map[string]any{"status": status}
+	if err := addPRNotNeededReason(cmd, body); err != nil {
+		return err
+	}
 	if cmd.Flags().Changed("expected-revision") {
 		revision, _ := cmd.Flags().GetInt64("expected-revision")
 		if revision < 1 {
