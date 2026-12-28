@@ -4,9 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,31 +22,32 @@ func TestSetIssuePropertyActorValueFitsOneConnection(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	cfg, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
-	if err != nil {
-		t.Skip("DATABASE_URL required")
-	}
-	cfg.MaxConns = 1
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	one := New(db.New(pool), pool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
-
 	owner := createTestProperty(t, map[string]any{
 		"name": "Pool Owner " + uuid.NewString()[:8], "type": "actor",
 	})
 	issueID := createPropertyTestIssue(t, "one-connection actor property")
 	memberRef := "member:" + createPropertyTestMember(t)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	cfg := testPool.Config()
+	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = triggerPoolTracer{cancel: cancel}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	one := New(db.New(pool), pool, testHandler.Hub, events.New(), service.NewEmailService(), nil, nil, analytics.NoopClient{}, Config{})
+
 	req := newRequest("PUT", "/api/issues/"+issueID+"/properties/"+owner.ID, map[string]any{"value": memberRef})
 	req = req.WithContext(ctx)
 	req = withIssuePropertyParams(req, issueID, owner.ID)
 	w := httptest.NewRecorder()
 	one.SetIssueProperty(w, req)
+	if ctx.Err() != nil {
+		t.Fatal("property update requested a second connection while holding the transaction")
+	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("SetIssueProperty on a one-connection pool: %d %s", w.Code, w.Body.String())
 	}
