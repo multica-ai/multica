@@ -689,11 +689,16 @@ func TestGetStorageReportAsyncSurfacesErrorsWithSnapshots(t *testing.T) {
 			t.Fatalf("expected fresh snapshot preserved, got %+v", second)
 		}
 
-		// After consuming the error once, the next read returns the fresh snapshot cleanly.
+		// Every poller within TTL sees the failure; explicit refresh clears it and starts a new scan.
 		third := d.GetStorageReportAsync(StorageReportOptions{Refresh: false})
-		if third.Scanning || third.ScanError != "" {
-			t.Fatalf("expected clean fresh snapshot after error consumed, got %+v", third)
+		if third.Scanning || third.ScanError != second.ScanError {
+			t.Fatalf("expected second poller to also see ScanError=%q, got %+v", second.ScanError, third)
 		}
+		retried := d.GetStorageReportAsync(StorageReportOptions{Refresh: true})
+		if !retried.Scanning || retried.ScanError != "" {
+			t.Fatalf("expected explicit refresh to clear error and start scanning, got %+v", retried)
+		}
+		waitIdle(d)
 	})
 
 	t.Run("1c fresh baseReport surfaces Stage 2 timeout with scan_timeout code", func(t *testing.T) {
@@ -823,6 +828,488 @@ func TestBuildStorageReportSyncWaiterSurvivesSupersedeAndInvalidate(t *testing.T
 		cancel()
 		if err := <-errCh; !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled when caller ctx cancelled, got %v", err)
+		}
+	})
+}
+
+func TestStorageReviewRegressions(t *testing.T) {
+	t.Run("disk-only caller wakes on baseDone without waiting for upgraded Git stage", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		stage1Started := make(chan struct{})
+		releaseStage1 := make(chan struct{})
+		stage2Started := make(chan struct{})
+		releaseStage2 := make(chan struct{})
+		t.Cleanup(func() {
+			select {
+			case <-releaseStage1:
+			default:
+				close(releaseStage1)
+			}
+			select {
+			case <-releaseStage2:
+			default:
+				close(releaseStage2)
+			}
+		})
+
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			close(stage1Started)
+			<-releaseStage1
+			return DiskUsageReport{
+				WorkspacesRoot: root,
+				TotalTaskCount: 2,
+				Tasks:          []TaskDiskUsage{{Path: filepath.Join(root, "ws", "t1")}},
+			}, nil
+		}
+		d.storageCache.enrichGitFn = func(_ context.Context, base DiskUsageReport, _ func(int, int)) (DiskUsageReport, error) {
+			close(stage2Started)
+			<-releaseStage2
+			out := cloneDiskUsageReport(base)
+			out.TotalTaskCount = 2
+			out.Tasks[0].GitState = "clean"
+			return out, nil
+		}
+
+		diskDone := make(chan DiskUsageReport, 1)
+		diskErr := make(chan error, 1)
+		go func() {
+			rep, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false})
+			diskDone <- rep
+			diskErr <- err
+		}()
+
+		<-stage1Started
+		gitDone := make(chan DiskUsageReport, 1)
+		gitErr := make(chan error, 1)
+		go func() {
+			rep, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: true})
+			gitDone <- rep
+			gitErr <- err
+		}()
+
+		// Wait until the Git caller has attached and upgraded the in-flight job.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			d.storageCache.mu.Lock()
+			upgraded := d.storageCache.inFlight != nil && d.storageCache.inFlight.includeGit
+			d.storageCache.mu.Unlock()
+			if upgraded {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		close(releaseStage1)
+		<-stage2Started
+
+		select {
+		case err := <-diskErr:
+			if err != nil {
+				t.Fatalf("disk-only caller failed: %v", err)
+			}
+			rep := <-diskDone
+			if rep.TotalTaskCount != 2 {
+				t.Fatalf("expected disk-only base report TotalTaskCount=2, got %d", rep.TotalTaskCount)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("disk-only caller blocked waiting for Stage 2 Git enrichment")
+		}
+
+		// Git caller must still be waiting while Stage 2 is blocked.
+		select {
+		case <-gitErr:
+			t.Fatal("git caller returned before Stage 2 finished")
+		default:
+		}
+
+		close(releaseStage2)
+		if err := <-gitErr; err != nil {
+			t.Fatalf("git caller failed: %v", err)
+		}
+		if rep := <-gitDone; len(rep.Tasks) != 1 || rep.Tasks[0].GitState != "clean" {
+			t.Fatalf("expected git caller to receive enriched report, got %+v", rep.Tasks)
+		}
+	})
+
+	t.Run("newer base report is not hidden by older full report and superseded refresh never returns pre-refresh cache", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		var scanCount int
+		stage1Block := make(chan struct{})
+		close(stage1Block)
+		stage2Started := make(chan struct{}, 4)
+		stage2Release := make(chan struct{})
+		var blockStage2 bool
+
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d.storageCache.mu.Lock()
+			scanCount++
+			n := scanCount
+			d.storageCache.mu.Unlock()
+			<-stage1Block
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: n}, nil
+		}
+		d.storageCache.enrichGitFn = func(ctx context.Context, base DiskUsageReport, _ func(int, int)) (DiskUsageReport, error) {
+			d.storageCache.mu.Lock()
+			shouldBlock := blockStage2
+			d.storageCache.mu.Unlock()
+			if shouldBlock {
+				stage2Started <- struct{}{}
+				select {
+				case <-stage2Release:
+				case <-ctx.Done():
+					return base, ctx.Err()
+				}
+			}
+			return cloneDiskUsageReport(base), nil
+		}
+
+		// Prime full report with seq=1, TotalTaskCount=1.
+		full1, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: true})
+		if err != nil || full1.TotalTaskCount != 1 {
+			t.Fatalf("expected initial full report count=1, got count=%d err=%v", full1.TotalTaskCount, err)
+		}
+
+		// Run refresh=true, include_git=false -> base report has TotalTaskCount=2.
+		base2, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false, Refresh: true})
+		if err != nil || base2.TotalTaskCount != 2 {
+			t.Fatalf("expected refreshed base report count=2, got count=%d err=%v", base2.TotalTaskCount, err)
+		}
+
+		// Sync disk-only read must return newer base (2), not older full (1).
+		gotSync, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false})
+		if err != nil || gotSync.TotalTaskCount != 2 {
+			t.Fatalf("expected sync read to see newer base count=2, got count=%d err=%v", gotSync.TotalTaskCount, err)
+		}
+
+		// Async read must expose newer base (2, with_git=false) while scheduling Git enrichment.
+		d.storageCache.mu.Lock()
+		blockStage2 = true
+		d.storageCache.mu.Unlock()
+		gotAsync := d.GetStorageReportAsync(StorageReportOptions{Refresh: false})
+		if gotAsync.TotalTaskCount != 2 || gotAsync.WithGit == nil || *gotAsync.WithGit {
+			t.Fatalf("expected async read to return newer base count=2 with_git=false, got count=%d withGit=%v", gotAsync.TotalTaskCount, gotAsync.WithGit)
+		}
+		// Let that background Stage 2 finish cleanly so fullReport matches seq=2.
+		<-stage2Started
+		d.storageCache.mu.Lock()
+		blockStage2 = false
+		d.storageCache.mu.Unlock()
+		close(stage2Release)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			d.storageCache.mu.Lock()
+			idle := d.storageCache.inFlight == nil
+			d.storageCache.mu.Unlock()
+			if idle {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		// While a new refresh is still in Stage 1, async read may keep showing the previous full report.
+		stage1Block = make(chan struct{})
+		asyncRefresh := d.GetStorageReportAsync(StorageReportOptions{Refresh: true})
+		if !asyncRefresh.Scanning || asyncRefresh.WithGit == nil || !*asyncRefresh.WithGit || asyncRefresh.TotalTaskCount != 2 {
+			t.Fatalf("expected existing full report while Stage 1 runs, got scanning=%v withGit=%v count=%d", asyncRefresh.Scanning, asyncRefresh.WithGit, asyncRefresh.TotalTaskCount)
+		}
+		close(stage1Block)
+		deadline = time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			d.storageCache.mu.Lock()
+			idle := d.storageCache.inFlight == nil
+			d.storageCache.mu.Unlock()
+			if idle {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		// Superseded refresh must never return a pre-refresh report.
+		d.storageCache.mu.Lock()
+		preRefreshCount := d.storageCache.fullReport.TotalTaskCount
+		blockStage2 = true
+		stage2Release = make(chan struct{})
+		d.storageCache.mu.Unlock()
+
+		refreshErr := make(chan error, 1)
+		refreshRep := make(chan DiskUsageReport, 1)
+		go func() {
+			rep, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: true, Refresh: true})
+			refreshRep <- rep
+			refreshErr <- err
+		}()
+		<-stage2Started
+
+		// Supersede with invalidation mid-Stage 2, then unblock subsequent enrichments.
+		d.storageCache.mu.Lock()
+		blockStage2 = false
+		d.storageCache.mu.Unlock()
+		d.invalidateStorageCache()
+		close(stage2Release)
+
+		if err := <-refreshErr; err != nil {
+			t.Fatalf("superseded refresh failed: %v", err)
+		}
+		if rep := <-refreshRep; rep.TotalTaskCount <= preRefreshCount {
+			t.Fatalf("superseded refresh returned stale count=%d (pre-refresh was %d)", rep.TotalTaskCount, preRefreshCount)
+		}
+	})
+
+	t.Run("enrichStorageReportGitAndOrphans resets IsActive when task ends between stages", func(t *testing.T) {
+		wsRoot := t.TempDir()
+		taskDir := filepath.Join(wsRoot, "ws-1", "task-1")
+		if err := os.MkdirAll(taskDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		d := New(Config{WorkspacesRoot: wsRoot, GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		activeKey, err := envRootGuardKey(taskDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.activeEnvRootsMu.Lock()
+		d.activeEnvRoots[activeKey] = 1
+		d.activeEnvRootsMu.Unlock()
+
+		base := DiskUsageReport{
+			WorkspacesRoot: wsRoot,
+			Tasks: []TaskDiskUsage{
+				{
+					Path:             taskDir,
+					ReclaimableBytes: 4096,
+					SizeBytes:        4096,
+				},
+			},
+		}
+		d.applyActiveTaskFlags(&base)
+		if !base.Tasks[0].IsActive || base.Tasks[0].GitState != "running" {
+			t.Fatalf("expected Stage 1 to mark task active, got %+v", base.Tasks[0])
+		}
+
+		// Task finishes before Stage 2 starts.
+		d.activeEnvRootsMu.Lock()
+		delete(d.activeEnvRoots, activeKey)
+		d.activeEnvRootsMu.Unlock()
+
+		full, err := d.enrichStorageReportGitAndOrphans(context.Background(), base, nil)
+		if err != nil {
+			t.Fatalf("enrichStorageReportGitAndOrphans failed: %v", err)
+		}
+		task := full.Tasks[0]
+		if task.IsActive {
+			t.Fatalf("expected IsActive reset to false after task stopped, got %+v", task)
+		}
+		if task.GitState != "no_repo" || !task.SafeToDelete {
+			t.Fatalf("expected no_repo and SafeToDelete=true, got %+v", task)
+		}
+		if full.SafeReclaimableBytes < 4096 {
+			t.Fatalf("expected SafeReclaimableBytes to include 4096, got %d", full.SafeReclaimableBytes)
+		}
+	})
+
+	t.Run("RunManualGC ArtifactsOnly invalidates cache on real delete but not dry run", func(t *testing.T) {
+		wsRoot := t.TempDir()
+		wsID := "22222222-2222-2222-2222-222222222222"
+		taskID := "44444444-4444-4444-4444-444444444444"
+		taskDir := filepath.Join(wsRoot, wsID, "mul-200-444444444444")
+		artifactDir := filepath.Join(taskDir, "workdir", "node_modules")
+		if err := os.MkdirAll(artifactDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(artifactDir, "pkg.js"), bytes.Repeat([]byte("x"), 1024), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := New(Config{
+			WorkspacesRoot:     wsRoot,
+			GCArtifactPatterns: []string{"node_modules"},
+			GCClaudeSessionTTL: 0,
+		}, slog.Default())
+		defer d.stopStorageScan()
+		ownerBytes, err := json.Marshal(execenv.EnvRootOwner{WorkspaceID: wsID, TaskID: taskID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(taskDir, ".task_owner"), ownerBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := execenv.WriteGCMeta(taskDir, execenv.GCMeta{
+			Kind:        execenv.GCKindIssue,
+			WorkspaceID: wsID,
+			IssueID:     "issue-" + taskID,
+			CompletedAt: time.Now().Add(-48 * time.Hour),
+		}, slog.Default()); err != nil {
+			t.Fatal(err)
+		}
+
+		// Prime cache.
+		d.storageCache.mu.Lock()
+		d.storageCache.generation = 5
+		d.storageCache.baseGeneratedAt = time.Now()
+		d.storageCache.fullGeneratedAt = time.Now()
+		d.storageCache.mu.Unlock()
+
+		dryRep := d.RunManualGC(context.Background(), ManualGCOptions{ArtifactsOnly: true, DryRun: true})
+		if len(dryRep.Items) == 0 {
+			t.Fatalf("expected dry-run to preview artifact removal, got %+v", dryRep)
+		}
+		d.storageCache.mu.Lock()
+		genAfterDry := d.storageCache.generation
+		fullAfterDry := d.storageCache.fullGeneratedAt
+		d.storageCache.mu.Unlock()
+		if genAfterDry != 5 || fullAfterDry.IsZero() {
+			t.Fatalf("dry-run must not invalidate storage cache: gen=%d full=%v", genAfterDry, fullAfterDry)
+		}
+		if _, err := os.Stat(artifactDir); err != nil {
+			t.Fatalf("dry-run removed artifact dir: %v", err)
+		}
+
+		// Start an in-flight scan that would otherwise write stale sizes back.
+		scanStarted := make(chan struct{})
+		releaseScan := make(chan struct{})
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			close(scanStarted)
+			<-releaseScan
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 99}, nil
+		}
+		staleDone := make(chan struct{})
+		go func() {
+			defer close(staleDone)
+			_, _ = d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false, Refresh: true})
+		}()
+		<-scanStarted
+
+		realRep := d.RunManualGC(context.Background(), ManualGCOptions{ArtifactsOnly: true, DryRun: false})
+		if len(realRep.Items) == 0 {
+			t.Fatalf("expected real artifacts-only GC to remove artifact, got %+v", realRep)
+		}
+		d.storageCache.mu.Lock()
+		genAfterReal := d.storageCache.generation
+		baseAfterReal := d.storageCache.baseGeneratedAt
+		fullAfterReal := d.storageCache.fullGeneratedAt
+		d.storageCache.mu.Unlock()
+		if genAfterReal <= 5 || !baseAfterReal.IsZero() || !fullAfterReal.IsZero() {
+			t.Fatalf("expected cache invalidated after real delete: gen=%d base=%v full=%v", genAfterReal, baseAfterReal, fullAfterReal)
+		}
+
+		// Ensure the stale in-flight scan cannot repopulate cached sizes after release.
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 1}, nil
+		}
+		close(releaseScan)
+		<-staleDone
+		d.storageCache.mu.Lock()
+		staleCount := d.storageCache.baseReport.TotalTaskCount
+		d.storageCache.mu.Unlock()
+		if staleCount == 99 {
+			t.Fatalf("stale scan overwrote cache after artifacts-only GC invalidation")
+		}
+	})
+
+	t.Run("stopStorageScanWithTimeout returns promptly when scan blocks on mount", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		started := make(chan struct{})
+		unblock := make(chan struct{})
+		t.Cleanup(func() {
+			close(unblock)
+		})
+
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, _ string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			close(started)
+			<-unblock
+			return DiskUsageReport{}, errors.New("unblocked")
+		}
+
+		_ = d.GetStorageReportAsync(StorageReportOptions{Refresh: true})
+		<-started
+
+		start := time.Now()
+		d.stopStorageScanWithTimeout(50 * time.Millisecond)
+		elapsed := time.Since(start)
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("stopStorageScanWithTimeout hung for %v", elapsed)
+		}
+	})
+
+	t.Run("concurrent refreshes share Stage 1 and superseded refresh never reuses stale baseSeq", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		var scanCalls int
+		started := make(chan struct{}, 4)
+		release := make(chan struct{})
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d.storageCache.mu.Lock()
+			scanCalls++
+			n := scanCalls
+			d.storageCache.mu.Unlock()
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: n}, nil
+		}
+		d.storageCache.enrichGitFn = func(_ context.Context, base DiskUsageReport, _ func(int, int)) (DiskUsageReport, error) {
+			return cloneDiskUsageReport(base), nil
+		}
+
+		res1 := make(chan DiskUsageReport, 1)
+		err1 := make(chan error, 1)
+		go func() {
+			r, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false, Refresh: true})
+			res1 <- r
+			err1 <- err
+		}()
+		<-started
+
+		res2 := make(chan DiskUsageReport, 1)
+		err2 := make(chan error, 1)
+		go func() {
+			r, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: true, Refresh: true})
+			res2 <- r
+			err2 <- err
+		}()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			d.storageCache.mu.Lock()
+			shared := d.storageCache.inFlight != nil && d.storageCache.inFlight.includeGit && d.storageCache.inFlight.waiters >= 2
+			d.storageCache.mu.Unlock()
+			if shared {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		close(release)
+
+		if err := <-err1; err != nil {
+			t.Fatalf("refresh 1 failed: %v", err)
+		}
+		if err := <-err2; err != nil {
+			t.Fatalf("refresh 2 failed: %v", err)
+		}
+		r1, r2 := <-res1, <-res2
+		if r1.TotalTaskCount != 1 || r2.TotalTaskCount != 1 {
+			t.Fatalf("expected concurrent refreshes to share single Stage 1 scan (count=1), got r1=%d r2=%d", r1.TotalTaskCount, r2.TotalTaskCount)
+		}
+
+		// Verify ensureStorageScanLocked ignores stale precomputed base and supersedes stale in-flight base for wantFresh callers.
+		d.storageCache.mu.Lock()
+		minSeq := d.storageCache.seq
+		staleBase := DiskUsageReport{WorkspacesRoot: d.cfg.WorkspacesRoot, TotalTaskCount: 1}
+		staleJob := d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), false, true, false, &staleBase, minSeq)
+		job := d.ensureStorageScanLocked(time.Now(), false, true, false, true, minSeq)
+		superseded := staleJob.superseded
+		d.storageCache.mu.Unlock()
+		if !superseded || job == staleJob || job.fromPrecomputedBase {
+			t.Fatalf("expected wantFresh to supersede stale precomputed job: superseded=%v same=%v precomputed=%v", superseded, job == staleJob, job.fromPrecomputedBase)
+		}
+		<-job.done
+		if job.baseSeq <= minSeq {
+			t.Fatalf("expected new job baseSeq > %d, got %d", minSeq, job.baseSeq)
 		}
 	})
 }

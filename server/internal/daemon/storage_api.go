@@ -18,36 +18,47 @@ import (
 )
 
 const (
-	storageReportCacheTTL = 2 * time.Minute
-	storageBgScanTimeout  = 5 * time.Minute
-	storageLastErrorTTL   = 5 * time.Second
-	diskUsageGitWorkers   = 4
+	storageReportCacheTTL  = 2 * time.Minute
+	storageBgScanTimeout   = 5 * time.Minute
+	storageLastErrorTTL    = 5 * time.Second
+	storageStopWaitTimeout = 3 * time.Second
+	diskUsageGitWorkers    = 4
 )
 
 type storageScanJob struct {
-	gen        uint64
-	done       chan struct{}
-	cancel     context.CancelFunc
-	async      bool
-	includeGit bool
-	superseded bool
-	waiters    int
-	phase      string
-	scanned    int
-	total      int
-	baseReport DiskUsageReport
-	hasBase    bool
-	fullReport DiskUsageReport
-	hasFull    bool
-	err        error
+	gen                 uint64
+	done                chan struct{}
+	baseDone            chan struct{}
+	baseDoneOnce        sync.Once
+	cancel              context.CancelFunc
+	async               bool
+	includeGit          bool
+	isRefresh           bool
+	fromPrecomputedBase bool
+	superseded          bool
+	waiters             int
+	phase               string
+	scanned             int
+	total               int
+	baseReport          DiskUsageReport
+	baseSeq             uint64
+	hasBase             bool
+	baseErr             error
+	fullReport          DiskUsageReport
+	fullSeq             uint64
+	hasFull             bool
+	err                 error
 }
 
 type storageReportCache struct {
 	mu              sync.Mutex
 	generation      uint64
+	seq             uint64
 	baseReport      DiskUsageReport
+	baseSeq         uint64
 	baseGeneratedAt time.Time
 	fullReport      DiskUsageReport
+	fullSeq         uint64
 	fullGeneratedAt time.Time
 	inFlight        *storageScanJob
 	lastError       string
@@ -57,6 +68,9 @@ type storageReportCache struct {
 	// scanDiskUsageFn overrides scanDiskUsage in unit tests for deterministic
 	// concurrency/cancellation testing; nil uses scanDiskUsage.
 	scanDiskUsageFn func(ctx context.Context, workspacesRoot string, artifactPatterns, excludedRoots []string, onProgress func(scanned, total int)) (DiskUsageReport, error)
+	// enrichGitFn overrides enrichStorageReportGitAndOrphans in unit tests for
+	// deterministic Stage 2 coordination testing; nil uses the default enricher.
+	enrichGitFn func(ctx context.Context, base DiskUsageReport, onProgress func(scanned, total int)) (DiskUsageReport, error)
 }
 
 // StorageReportOptions controls how BuildStorageReport computes the report.
@@ -117,16 +131,27 @@ func (d *Daemon) storageBgContextLocked() context.Context {
 	return d.storageCache.bgCtx
 }
 
-// stopStorageScan cancels any in-flight storage scan and waits for it to exit.
+// stopStorageScan cancels any in-flight storage scan and waits briefly for it to exit.
 func (d *Daemon) stopStorageScan() {
+	d.stopStorageScanWithTimeout(storageStopWaitTimeout)
+}
+
+func (d *Daemon) stopStorageScanWithTimeout(timeout time.Duration) {
 	d.storageCache.mu.Lock()
 	d.storageCache.generation++
 	job := d.storageCache.inFlight
 	d.storageCache.inFlight = nil
 	d.storageCache.mu.Unlock()
-	if job != nil {
-		job.cancel()
-		<-job.done
+	if job == nil {
+		return
+	}
+	job.cancel()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-job.done:
+	case <-timer.C:
+		d.logger.Warn("storage scan did not exit before shutdown timeout", "timeout", timeout)
 	}
 }
 
@@ -172,6 +197,7 @@ func (d *Daemon) applyActiveTaskFlags(report *DiskUsageReport) {
 			t.SafeToDelete = false
 			continue
 		}
+		t.IsActive = false
 		t.GitState = "unknown"
 		t.ProtectionReason = ""
 		t.SafeToDelete = false
@@ -217,6 +243,7 @@ func (d *Daemon) enrichStorageReportGitAndOrphans(
 			t.SafeToDelete = false
 			continue
 		}
+		t.IsActive = false
 		toCheck = append(toCheck, i)
 	}
 
@@ -302,28 +329,87 @@ func (d *Daemon) enrichStorageReportGitAndOrphans(
 	return report, nil
 }
 
-func (d *Daemon) startStorageScanJobLocked(gen uint64, parentCtx context.Context, async bool, includeGit bool, precomputedBase *DiskUsageReport) *storageScanJob {
+func (d *Daemon) storageCacheStateLocked(now time.Time) (hasBase, baseFresh, hasFull, fullFresh bool) {
+	hasBase = !d.storageCache.baseGeneratedAt.IsZero()
+	hasFull = !d.storageCache.fullGeneratedAt.IsZero()
+	baseFresh = hasBase && now.Sub(d.storageCache.baseGeneratedAt) < storageReportCacheTTL
+	fullFresh = hasFull &&
+		now.Sub(d.storageCache.fullGeneratedAt) < storageReportCacheTTL &&
+		(!hasBase || d.storageCache.fullSeq >= d.storageCache.baseSeq)
+	return hasBase, baseFresh, hasFull, fullFresh
+}
+
+func (d *Daemon) storageSnapshotLocked(now time.Time) (DiskUsageReport, bool, bool) {
+	hasBase := !d.storageCache.baseGeneratedAt.IsZero()
+	hasFull := !d.storageCache.fullGeneratedAt.IsZero()
+	if hasBase && (!hasFull || d.storageCache.baseSeq > d.storageCache.fullSeq) {
+		return cloneDiskUsageReport(d.storageCache.baseReport), true, false
+	}
+	if hasFull {
+		return cloneDiskUsageReport(d.storageCache.fullReport), true, true
+	}
+	return DiskUsageReport{
+		WorkspacesRoot: d.cfg.WorkspacesRoot,
+		GeneratedAt:    now.UTC(),
+		MaxBytes:       d.cfg.GCMaxBytes,
+	}, false, false
+}
+
+func (d *Daemon) pickCachedStorageReportLocked(now time.Time, includeGit, wantFresh bool, minSeq uint64) (DiskUsageReport, bool) {
+	_, baseFresh, _, fullFresh := d.storageCacheStateLocked(now)
+	if fullFresh && (!wantFresh || d.storageCache.fullSeq > minSeq) {
+		return cloneDiskUsageReport(d.storageCache.fullReport), true
+	}
+	if !includeGit && baseFresh && (!wantFresh || d.storageCache.baseSeq > minSeq) {
+		return cloneDiskUsageReport(d.storageCache.baseReport), true
+	}
+	return DiskUsageReport{}, false
+}
+
+func (d *Daemon) startStorageScanJobLocked(
+	gen uint64,
+	parentCtx context.Context,
+	async bool,
+	includeGit bool,
+	isRefresh bool,
+	precomputedBase *DiskUsageReport,
+	precomputedBaseSeq uint64,
+) *storageScanJob {
 	jobCtx, cancel := context.WithTimeout(parentCtx, storageBgScanTimeout)
 	phase := "disk"
 	total := 0
 	hasBase := false
+	fromPrecomputed := false
 	var initialBase DiskUsageReport
+	var baseSeq uint64
+	baseDone := make(chan struct{})
 	if precomputedBase != nil {
 		phase = "git"
 		total = len(precomputedBase.Tasks)
 		hasBase = true
+		fromPrecomputed = true
+		baseSeq = precomputedBaseSeq
 		initialBase = cloneDiskUsageReport(*precomputedBase)
+		close(baseDone)
 	}
 	job := &storageScanJob{
-		gen:        gen,
-		done:       make(chan struct{}),
-		cancel:     cancel,
-		async:      async,
-		includeGit: includeGit,
-		phase:      phase,
-		total:      total,
-		baseReport: initialBase,
-		hasBase:    hasBase,
+		gen:                 gen,
+		done:                make(chan struct{}),
+		baseDone:            baseDone,
+		cancel:              cancel,
+		async:               async,
+		includeGit:          includeGit,
+		isRefresh:           isRefresh,
+		fromPrecomputedBase: fromPrecomputed,
+		phase:               phase,
+		total:               total,
+		baseReport:          initialBase,
+		baseSeq:             baseSeq,
+		hasBase:             hasBase,
+	}
+	if fromPrecomputed {
+		// Mark baseDoneOnce consumed so defer never attempts to close baseDone twice.
+		job.baseDoneOnce.Do(func() {})
 	}
 	d.storageCache.inFlight = job
 
@@ -331,7 +417,60 @@ func (d *Daemon) startStorageScanJobLocked(gen uint64, parentCtx context.Context
 	return job
 }
 
+func (d *Daemon) ensureStorageScanLocked(now time.Time, async, includeGit, refresh, wantFresh bool, minSeq uint64) *storageScanJob {
+	_, baseFresh, _, _ := d.storageCacheStateLocked(now)
+	if refresh {
+		d.storageCache.lastError = ""
+		d.storageCache.lastErrorCode = ""
+		d.storageCache.lastErrorAt = time.Time{}
+		if job := d.storageCache.inFlight; job != nil &&
+			job.gen == d.storageCache.generation &&
+			job.isRefresh &&
+			!job.fromPrecomputedBase &&
+			!job.hasBase {
+			// Concurrent refreshes share a fresh Stage 1 scan rather than cancelling each other.
+			job.async = job.async || async
+			job.includeGit = job.includeGit || includeGit
+			return job
+		}
+		if old := d.storageCache.inFlight; old != nil {
+			d.storageCache.generation++
+			old.superseded = true
+			d.storageCache.inFlight = nil
+			old.cancel()
+		}
+		return d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), async, includeGit, true, nil, 0)
+	}
+
+	if job := d.storageCache.inFlight; job != nil {
+		if !wantFresh || (job.gen == d.storageCache.generation && (!job.hasBase || job.baseSeq > minSeq)) {
+			job.async = job.async || async
+			job.includeGit = job.includeGit || includeGit
+			return job
+		}
+		d.storageCache.generation++
+		job.superseded = true
+		d.storageCache.inFlight = nil
+		job.cancel()
+		return d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), async, includeGit, true, nil, 0)
+	}
+
+	var preBase *DiskUsageReport
+	var preBaseSeq uint64
+	if includeGit && baseFresh && (!wantFresh || d.storageCache.baseSeq > minSeq) {
+		copied := cloneDiskUsageReport(d.storageCache.baseReport)
+		preBase = &copied
+		preBaseSeq = d.storageCache.baseSeq
+	}
+	return d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), async, includeGit, wantFresh, preBase, preBaseSeq)
+}
+
 func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) {
+	closeBaseDone := func() {
+		job.baseDoneOnce.Do(func() {
+			close(job.baseDone)
+		})
+	}
 	defer func() {
 		job.cancel()
 		d.storageCache.mu.Lock()
@@ -348,6 +487,7 @@ func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) 
 			d.storageCache.lastErrorAt = time.Now()
 		}
 		d.storageCache.mu.Unlock()
+		closeBaseDone()
 		close(job.done)
 	}()
 
@@ -371,6 +511,7 @@ func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) 
 		})
 		if err != nil {
 			d.storageCache.mu.Lock()
+			job.baseErr = err
 			job.err = err
 			d.storageCache.mu.Unlock()
 			return
@@ -383,6 +524,9 @@ func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) 
 		job.baseReport = cloneDiskUsageReport(base)
 		job.hasBase = true
 		if d.storageCache.generation == job.gen {
+			d.storageCache.seq++
+			job.baseSeq = d.storageCache.seq
+			d.storageCache.baseSeq = job.baseSeq
 			d.storageCache.baseReport = cloneDiskUsageReport(base)
 			d.storageCache.baseGeneratedAt = time.Now()
 			d.storageCache.lastError = ""
@@ -401,12 +545,20 @@ func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) 
 		}
 		d.storageCache.mu.Unlock()
 
+		// Wake disk-only callers immediately without waiting for Stage 2.
+		closeBaseDone()
 		if !needGit {
 			return
 		}
 	}
 
-	fullReport, err := d.enrichStorageReportGitAndOrphans(jobCtx, base, func(scanned, total int) {
+	d.storageCache.mu.Lock()
+	enrichFn := d.storageCache.enrichGitFn
+	d.storageCache.mu.Unlock()
+	if enrichFn == nil {
+		enrichFn = d.enrichStorageReportGitAndOrphans
+	}
+	fullReport, err := enrichFn(jobCtx, base, func(scanned, total int) {
 		d.storageCache.mu.Lock()
 		job.scanned = scanned
 		job.total = total
@@ -421,8 +573,10 @@ func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) 
 
 	d.storageCache.mu.Lock()
 	job.fullReport = cloneDiskUsageReport(fullReport)
+	job.fullSeq = job.baseSeq
 	job.hasFull = true
 	if d.storageCache.generation == job.gen {
+		d.storageCache.fullSeq = job.baseSeq
 		d.storageCache.fullReport = cloneDiskUsageReport(fullReport)
 		d.storageCache.fullGeneratedAt = time.Now()
 		d.storageCache.lastError = ""
@@ -432,15 +586,14 @@ func (d *Daemon) runStorageScanJob(jobCtx context.Context, job *storageScanJob) 
 	d.storageCache.mu.Unlock()
 }
 
-const maxStorageSupersededRetries = 4
-
 // BuildStorageReport scans local workspace storage and enriches each task with
 // active-task protection and (optionally) Git working-tree state. Concurrent
-// callers share the in-flight scan (singleflight), and include_git=true reuses
-// a fresh base disk snapshot instead of re-walking the filesystem. If a job is
+// callers share the in-flight scan (singleflight), disk-only callers wake as
+// soon as Stage 1 publishes a base report, and include_git=true reuses a fresh
+// base disk snapshot instead of re-walking the filesystem. If a job is
 // superseded by Refresh or cache invalidation while a caller with a live ctx is
-// waiting, the caller transparently retries against the next job instead of
-// returning context.Canceled.
+// waiting, the caller keeps retrying until a scan newer than its request
+// completes instead of returning context.Canceled or a pre-refresh snapshot.
 func (d *Daemon) BuildStorageReport(ctx context.Context, opts StorageReportOptions) (DiskUsageReport, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -449,87 +602,89 @@ func (d *Daemon) BuildStorageReport(ctx context.Context, opts StorageReportOptio
 		return DiskUsageReport{}, err
 	}
 
+	wantFresh := opts.Refresh
 	refresh := opts.Refresh
-	for attempt := 0; attempt <= maxStorageSupersededRetries; attempt++ {
+	var minSeq uint64
+	if wantFresh {
+		d.storageCache.mu.Lock()
+		minSeq = d.storageCache.seq
+		d.storageCache.mu.Unlock()
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return DiskUsageReport{}, err
+		}
+
 		now := time.Now()
 		d.storageCache.mu.Lock()
-		baseFresh := !d.storageCache.baseGeneratedAt.IsZero() && now.Sub(d.storageCache.baseGeneratedAt) < storageReportCacheTTL
-		fullFresh := !d.storageCache.fullGeneratedAt.IsZero() && now.Sub(d.storageCache.fullGeneratedAt) < storageReportCacheTTL
-
+		if err := d.storageBgContextLocked().Err(); err != nil {
+			d.storageCache.mu.Unlock()
+			return DiskUsageReport{}, err
+		}
 		if !refresh {
-			if opts.IncludeGit && fullFresh {
-				cached := cloneDiskUsageReport(d.storageCache.fullReport)
-				d.storageCache.mu.Unlock()
-				return cached, nil
-			}
-			if !opts.IncludeGit && fullFresh {
-				cached := cloneDiskUsageReport(d.storageCache.fullReport)
-				d.storageCache.mu.Unlock()
-				return cached, nil
-			}
-			if !opts.IncludeGit && baseFresh {
-				cached := cloneDiskUsageReport(d.storageCache.baseReport)
+			if cached, ok := d.pickCachedStorageReportLocked(now, opts.IncludeGit, wantFresh, minSeq); ok {
 				d.storageCache.mu.Unlock()
 				return cached, nil
 			}
 		}
 
-		var job *storageScanJob
-		if refresh {
-			if d.storageCache.inFlight != nil {
-				d.storageCache.generation++
-				old := d.storageCache.inFlight
-				old.superseded = true
-				d.storageCache.inFlight = nil
-				old.cancel()
-			}
-			d.storageCache.lastError = ""
-			d.storageCache.lastErrorCode = ""
-			d.storageCache.lastErrorAt = time.Time{}
-			job = d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), false, opts.IncludeGit, nil)
-			job.waiters++
-		} else if d.storageCache.inFlight != nil {
-			job = d.storageCache.inFlight
-			if opts.IncludeGit {
-				job.includeGit = true
-			}
-			job.waiters++
-		} else {
-			var preBase *DiskUsageReport
-			if opts.IncludeGit && baseFresh {
-				copied := cloneDiskUsageReport(d.storageCache.baseReport)
-				preBase = &copied
-			}
-			job = d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), false, opts.IncludeGit, preBase)
-			job.waiters++
+		job := d.ensureStorageScanLocked(now, false, opts.IncludeGit, refresh, wantFresh, minSeq)
+		job.waiters++
+		waitCh := job.done
+		if !opts.IncludeGit {
+			waitCh = job.baseDone
 		}
 		d.storageCache.mu.Unlock()
 
 		select {
-		case <-job.done:
+		case <-waitCh:
 			d.storageCache.mu.Lock()
 			job.waiters--
-			err := job.err
 			superseded := job.superseded
+			if !opts.IncludeGit {
+				err := job.baseErr
+				hasBase := job.hasBase
+				baseSeq := job.baseSeq
+				var result DiskUsageReport
+				if hasBase {
+					result = cloneDiskUsageReport(job.baseReport)
+				}
+				d.storageCache.mu.Unlock()
+				if err != nil {
+					if superseded && errors.Is(err, context.Canceled) && ctx.Err() == nil {
+						refresh = false
+						continue
+					}
+					return result, err
+				}
+				if hasBase && (!wantFresh || baseSeq > minSeq) {
+					return result, nil
+				}
+				refresh = false
+				continue
+			}
+
+			err := job.err
 			hasFull := job.hasFull
-			hasBase := job.hasBase
+			fullSeq := job.fullSeq
 			var result DiskUsageReport
-			if opts.IncludeGit && hasFull {
-				result = cloneDiskUsageReport(job.fullReport)
-			} else if !opts.IncludeGit && hasBase {
-				result = cloneDiskUsageReport(job.baseReport)
-			} else if hasFull {
+			if hasFull {
 				result = cloneDiskUsageReport(job.fullReport)
 			}
 			d.storageCache.mu.Unlock()
 			if err != nil {
-				if superseded && errors.Is(err, context.Canceled) && ctx.Err() == nil && attempt < maxStorageSupersededRetries {
+				if superseded && errors.Is(err, context.Canceled) && ctx.Err() == nil {
 					refresh = false
 					continue
 				}
 				return result, err
 			}
-			return result, nil
+			if hasFull && (!wantFresh || fullSeq > minSeq) {
+				return result, nil
+			}
+			refresh = false
+			continue
 		case <-ctx.Done():
 			d.storageCache.mu.Lock()
 			job.waiters--
@@ -544,7 +699,6 @@ func (d *Daemon) BuildStorageReport(ctx context.Context, opts StorageReportOptio
 			return DiskUsageReport{}, ctx.Err()
 		}
 	}
-	return DiskUsageReport{}, context.Canceled
 }
 
 // GetStorageReportAsync returns immediately with the best available snapshot
@@ -559,38 +713,9 @@ func (d *Daemon) GetStorageReportAsync(opts StorageReportOptions) DiskUsageRepor
 	d.storageCache.mu.Lock()
 	defer d.storageCache.mu.Unlock()
 
-	baseFresh := !d.storageCache.baseGeneratedAt.IsZero() && now.Sub(d.storageCache.baseGeneratedAt) < storageReportCacheTTL
-	fullFresh := !d.storageCache.fullGeneratedAt.IsZero() && now.Sub(d.storageCache.fullGeneratedAt) < storageReportCacheTTL
-	hasFull := !d.storageCache.fullGeneratedAt.IsZero()
-	hasBase := !d.storageCache.baseGeneratedAt.IsZero()
-
-	snapshotLocked := func() (DiskUsageReport, bool, bool) {
-		if hasFull {
-			return cloneDiskUsageReport(d.storageCache.fullReport), true, true
-		}
-		if hasBase {
-			return cloneDiskUsageReport(d.storageCache.baseReport), true, false
-		}
-		return DiskUsageReport{
-			WorkspacesRoot: d.cfg.WorkspacesRoot,
-			GeneratedAt:    now.UTC(),
-			MaxBytes:       d.cfg.GCMaxBytes,
-		}, false, false
-	}
-
 	if opts.Refresh {
-		if d.storageCache.inFlight != nil {
-			d.storageCache.generation++
-			old := d.storageCache.inFlight
-			old.superseded = true
-			d.storageCache.inFlight = nil
-			old.cancel()
-		}
-		d.storageCache.lastError = ""
-		d.storageCache.lastErrorCode = ""
-		d.storageCache.lastErrorAt = time.Time{}
-		job := d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), true, true, nil)
-		out, hasSnap, withGit := snapshotLocked()
+		job := d.ensureStorageScanLocked(now, true, true, true, true, 0)
+		out, hasSnap, withGit := d.storageSnapshotLocked(now)
 		out.Scanning = true
 		out.HasSnapshot = boolPtr(hasSnap)
 		out.WithGit = boolPtr(withGit)
@@ -603,7 +728,7 @@ func (d *Daemon) GetStorageReportAsync(opts StorageReportOptions) DiskUsageRepor
 	if job := d.storageCache.inFlight; job != nil {
 		job.async = true
 		job.includeGit = true
-		out, hasSnap, withGit := snapshotLocked()
+		out, hasSnap, withGit := d.storageSnapshotLocked(now)
 		out.Scanning = true
 		out.HasSnapshot = boolPtr(hasSnap)
 		out.WithGit = boolPtr(withGit)
@@ -613,24 +738,20 @@ func (d *Daemon) GetStorageReportAsync(opts StorageReportOptions) DiskUsageRepor
 		return out
 	}
 
-	// Surface recent scan errors even when a stale, fresh, or base snapshot is
-	// present so polling stops instead of silently swallowing errors or looping.
+	// Keep recent scan errors visible to every poller until TTL expiry or an
+	// explicit refresh / cache invalidation / subsequent successful scan clears it.
 	if d.storageCache.lastError != "" && now.Sub(d.storageCache.lastErrorAt) < storageLastErrorTTL {
-		errMsg := d.storageCache.lastError
-		errCode := d.storageCache.lastErrorCode
-		d.storageCache.lastError = ""
-		d.storageCache.lastErrorCode = ""
-		d.storageCache.lastErrorAt = time.Time{}
-		out, hasSnap, withGit := snapshotLocked()
+		out, hasSnap, withGit := d.storageSnapshotLocked(now)
 		out.Scanning = false
 		out.HasSnapshot = boolPtr(hasSnap)
 		out.WithGit = boolPtr(withGit)
-		out.ScanError = errMsg
-		out.ScanErrorCode = errCode
+		out.ScanError = d.storageCache.lastError
+		out.ScanErrorCode = d.storageCache.lastErrorCode
 		return out
 	}
 
-	if fullFresh && hasFull {
+	_, _, _, fullFresh := d.storageCacheStateLocked(now)
+	if fullFresh {
 		out := cloneDiskUsageReport(d.storageCache.fullReport)
 		out.Scanning = false
 		out.HasSnapshot = boolPtr(true)
@@ -638,13 +759,8 @@ func (d *Daemon) GetStorageReportAsync(opts StorageReportOptions) DiskUsageRepor
 		return out
 	}
 
-	out, hasSnap, withGit := snapshotLocked()
-	var preBase *DiskUsageReport
-	if baseFresh && hasBase {
-		copied := cloneDiskUsageReport(d.storageCache.baseReport)
-		preBase = &copied
-	}
-	job := d.startStorageScanJobLocked(d.storageCache.generation, d.storageBgContextLocked(), true, true, preBase)
+	out, hasSnap, withGit := d.storageSnapshotLocked(now)
+	job := d.ensureStorageScanLocked(now, true, true, false, false, 0)
 	out.Scanning = true
 	out.HasSnapshot = boolPtr(hasSnap)
 	out.WithGit = boolPtr(withGit)
@@ -657,8 +773,11 @@ func (d *Daemon) GetStorageReportAsync(opts StorageReportOptions) DiskUsageRepor
 func (d *Daemon) invalidateStorageCache() {
 	d.storageCache.mu.Lock()
 	d.storageCache.generation++
+	d.storageCache.seq++
 	d.storageCache.baseGeneratedAt = time.Time{}
+	d.storageCache.baseSeq = 0
 	d.storageCache.fullGeneratedAt = time.Time{}
+	d.storageCache.fullSeq = 0
 	d.storageCache.lastError = ""
 	d.storageCache.lastErrorCode = ""
 	d.storageCache.lastErrorAt = time.Time{}

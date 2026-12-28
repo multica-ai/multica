@@ -326,7 +326,7 @@ describe("StorageSettingsTab", () => {
     expect(screen.queryByText("0 B")).toBeNull();
     expect(screen.queryByText("desktop.storage.empty_title")).toBeNull();
 
-    // Retry while no report exists should return to skeleton without forcing refresh=true.
+    // Retry while no report exists should return to skeleton and force refresh=true to clear any sticky daemon error.
     let resolveRetry!: (value: unknown) => void;
     getStorage.mockImplementationOnce(
       () =>
@@ -337,7 +337,7 @@ describe("StorageSettingsTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "desktop.storage.retry" }));
     expect(getStorage).toHaveBeenLastCalledWith({
       includeGit: false,
-      refresh: false,
+      refresh: true,
       async: true,
     });
     expect(screen.getByRole("status")).toBeTruthy();

@@ -495,7 +495,7 @@ export function StorageSettingsTab() {
             variant="outline"
             onClick={() =>
               void loadStorage(
-                report ? { refresh: true } : { progressive: true, refresh: false },
+                report ? { refresh: true } : { progressive: true, refresh: true },
               )
             }
           >
@@ -512,7 +512,7 @@ export function StorageSettingsTab() {
               : t(($) => $.desktop.storage.loading)
           }
         >
-          <div className="space-y-3 px-5 py-4">
+          <div className="space-y-3.5 px-5 py-4.5">
             {scanProgress && (
               <p className="text-caption text-muted-foreground tabular-nums">
                 {t(($) => $.desktop.storage.scanning_progress, scanProgress)}

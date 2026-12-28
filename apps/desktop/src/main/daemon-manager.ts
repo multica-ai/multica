@@ -29,7 +29,6 @@ import type {
   StorageCleanResult,
   StorageFetchOptions,
   StorageFetchResult,
-  StorageReport,
   StorageRevealResult,
 } from "../shared/daemon-types";
 import { daemonStatusAlive } from "../shared/daemon-types";
@@ -73,7 +72,11 @@ import {
 } from "./daemon-auth-probe";
 import { daemonSpawnEnv } from "./daemon-spawn-env";
 import { focusEnvironmentAt, type FocusEnvironmentResult } from "./environment-focus";
-import { classifyCliStorageError, fetchStorageReportAt } from "./storage-client";
+import {
+  classifyCliStorageError,
+  fetchStorageReportAt,
+  parseStorageReport,
+} from "./storage-client";
 
 const POLL_INTERVAL_MS = 5_000;
 const PREFS_PATH = join(homedir(), ".multica", "desktop_prefs.json");
@@ -411,7 +414,14 @@ async function fetchStorageReport(opts?: StorageFetchOptions): Promise<StorageFe
         (err, out) => (err ? rej(err) : res(out)),
       );
     });
-    const report = JSON.parse(stdout) as StorageReport;
+    const report = parseStorageReport(JSON.parse(stdout), "CLI daemon disk-usage");
+    if (!report) {
+      return {
+        ok: false,
+        source: "cli",
+        error: "Invalid storage report response from CLI.",
+      };
+    }
     if (report.workspaces_root) {
       lastObservedWorkspacesRoot = report.workspaces_root;
     }

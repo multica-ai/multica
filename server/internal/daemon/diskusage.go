@@ -125,11 +125,11 @@ type DiskUsageReport struct {
 	MaxBytes               int64 `json:"max_bytes,omitempty"`
 	SafeReclaimableBytes   int64 `json:"safe_reclaimable_bytes,omitempty"`
 	// Async snapshot metadata (populated only by GET /disk-usage?async=true).
-	Scanning     bool   `json:"scanning,omitempty"`
-	HasSnapshot  *bool  `json:"has_snapshot,omitempty"`
-	WithGit      *bool  `json:"with_git,omitempty"`
-	ScannedTasks int    `json:"scanned_tasks,omitempty"`
-	TotalTasks   int    `json:"total_tasks,omitempty"`
+	Scanning      bool   `json:"scanning,omitempty"`
+	HasSnapshot   *bool  `json:"has_snapshot,omitempty"`
+	WithGit       *bool  `json:"with_git,omitempty"`
+	ScannedTasks  int    `json:"scanned_tasks,omitempty"`
+	TotalTasks    int    `json:"total_tasks,omitempty"`
 	ScanPhase     string `json:"scan_phase,omitempty"`
 	ScanError     string `json:"scan_error,omitempty"`
 	ScanErrorCode string `json:"scan_error_code,omitempty"`

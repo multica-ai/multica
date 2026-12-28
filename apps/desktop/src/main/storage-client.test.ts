@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { classifyCliStorageError, fetchStorageReportAt } from "./storage-client";
+import {
+  classifyCliStorageError,
+  fetchStorageReportAt,
+  parseStorageReport,
+} from "./storage-client";
 import type { StorageReport } from "../shared/daemon-types";
 
 const minimalReport: StorageReport = {
@@ -170,6 +174,90 @@ describe("fetchStorageReportAt", () => {
 
     const res = await fetchStorageReportAt(19514, { async: true }, fetchImpl as unknown as typeof fetch);
     expect(res).toEqual({ ok: true, report: reportWithSnap, source: "daemon" });
+  });
+
+  it("parses older-daemon payloads with null slices and extra fields while keeping async fields undefined", async () => {
+    const legacyPayload = {
+      ...minimalReport,
+      tasks: null,
+      workspaces: null,
+      repo_caches: null,
+      future_field: "ignored",
+    };
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify(legacyPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const res = await fetchStorageReportAt(19514, undefined, fetchImpl as unknown as typeof fetch);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.report.tasks).toEqual([]);
+    expect(res.report.workspaces).toEqual([]);
+    expect(res.report.repo_caches).toBeUndefined();
+    expect(res.report.scanning).toBeUndefined();
+    expect(res.report.has_snapshot).toBeUndefined();
+    expect(res.report.with_git).toBeUndefined();
+  });
+
+  it("rejects null and malformed responses without throwing", async () => {
+    const invalidPayloads: unknown[] = [
+      null,
+      "oops",
+      [],
+      { ...minimalReport, tasks: { bad: true } },
+      { ...minimalReport, tasks: ["not-an-object"] },
+    ];
+    for (const payload of invalidPayloads) {
+      const fetchImpl = vi.fn(async () =>
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      const res = await fetchStorageReportAt(19514, { async: true }, fetchImpl as unknown as typeof fetch);
+      expect(res).toEqual({
+        ok: false,
+        source: "daemon",
+        error: "Invalid storage report response from daemon.",
+      });
+    }
+  });
+
+  it("degrades unknown future enum values instead of rejecting valid reports", () => {
+    const parsed = parseStorageReport(
+      {
+        ...minimalReport,
+        scan_phase: "repos",
+        scan_error_code: "future_code",
+        tasks: [
+          {
+            workspace_id: "ws-1",
+            workspace_short: "ws1",
+            task_short: "t1",
+            path: "/tmp/t1",
+            kind: "task",
+            parent_status: "done",
+            age_seconds: 10,
+            size_bytes: 100,
+            artifact_size_bytes: 0,
+            physical_bytes: 100,
+            reclaimable_bytes: 100,
+            artifact_reclaimable_bytes: 0,
+            git_state: "some_future_state",
+          },
+        ],
+      },
+      "GET /disk-usage",
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed?.scan_phase).toBeUndefined();
+    expect(parsed?.scan_error_code).toBeUndefined();
+    expect(parsed?.tasks[0]?.git_state).toBe("unknown");
+    expect(parseStorageReport(null, "CLI daemon disk-usage")).toBeNull();
+    expect(parseStorageReport({ ...minimalReport, tasks: { bad: true } }, "CLI daemon disk-usage")).toBeNull();
   });
 });
 
