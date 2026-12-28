@@ -158,6 +158,11 @@ type ExecOptions struct {
 	CustomArgs       []string        // per-agent CLI arguments appended after ExtraArgs
 	QwenpawWorkspace string          // per-task QwenPaw workspace directory (passed as --workspace to qwenpaw acp); empty when not applicable
 	McpConfig        json.RawMessage // if non-nil, MCP server config to pass via --mcp-config
+	// InjectedMcpServers names the servers in McpConfig that Multica added to
+	// the run itself (Connected Apps, plugins) rather than the user. They act
+	// with the run's own account, so a backend whose CLI may start a same-name
+	// entry of its own must refuse the run instead. Only antigravity needs it.
+	InjectedMcpServers []string
 	// ThinkingLevel is the runtime-native reasoning/effort value (e.g.
 	// Claude's "low|medium|high|xhigh|max", Codex's "none|minimal|low|
 	// medium|high|xhigh", OpenCode's model variant names). Empty means

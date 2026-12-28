@@ -966,7 +966,8 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
 
       /** jsdom has no layout: give the list one, resting at the live end. */
       function layOut() {
-        const el = document.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+        // The message list, not the Chat page's session list beside it.
+        const el = document.querySelector<HTMLElement>("[data-tab-scroll-root]:not([data-chat-session-scroller])")!;
         const at = { top: EXTENT - VIEWPORT, height: EXTENT };
         Object.defineProperties(el, {
           scrollHeight: { configurable: true, get: () => at.height },

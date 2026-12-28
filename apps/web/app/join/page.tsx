@@ -52,6 +52,12 @@ function JoinInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- load the preview once per code
   }, [code]);
 
+  // Joining marks a new user onboarded on the server. The local copy has to
+  // follow before entering the workspace, or its layout sends them back to
+  // onboarding.
+  const refreshUser = () =>
+    useAuthStore.getState().refreshMe().catch(() => {});
+
   const handleJoin = () => {
     if (!code) return;
     if (!user) {
@@ -67,7 +73,10 @@ function JoinInner() {
       .joinByShareLink(code)
       .then(async (result) => {
         setJoined(true);
-        const list = await api.listWorkspaces().catch(() => [] as Workspace[]);
+        const [list] = await Promise.all([
+          api.listWorkspaces().catch(() => [] as Workspace[]),
+          refreshUser(),
+        ]);
         queryClient.setQueryData(workspaceKeys.list(), list);
         setTimeout(() => {
           router.push(`/${result.workspace_slug || result.workspace_id}/issues`);
@@ -77,6 +86,7 @@ function JoinInner() {
         const code = errorCode(e);
         const msg = e instanceof Error ? e.message : "";
         if (msg.includes("already a member")) {
+          await refreshUser();
           // Already joined: go straight to the workspace this invite points at
           // rather than the account's first workspace.
           if (info?.workspace_slug) {

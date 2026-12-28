@@ -1446,6 +1446,15 @@ describe("DuplicateIssueErrorBodySchema", () => {
     const { error: _omit, ...without } = valid;
     expect(DuplicateIssueErrorBodySchema.safeParse(without).success).toBe(true);
   });
+
+  it.each([
+    ["present", { assignee_type: "member", assignee_id: "u-1" }, { assignee_type: "member", assignee_id: "u-1" }],
+    ["missing", {}, { assignee_type: null, assignee_id: null }],
+    ["malformed", { assignee_type: 7, assignee_id: {} }, { assignee_type: null, assignee_id: null }],
+  ])("reads a %s assignee without failing the body", (_case, assignee, expected) => {
+    const body = { ...valid, issue: { ...valid.issue, ...assignee } };
+    expect(DuplicateIssueErrorBodySchema.parse(body).issue).toMatchObject(expected);
+  });
 });
 
 // `user.timezone` (Viewing tz) was added in the timezone-architecture RFC.
