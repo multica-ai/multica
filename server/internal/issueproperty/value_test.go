@@ -98,3 +98,20 @@ func TestSelectValueHintsAreBounded(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateValueRejectsNULOnlyText(t *testing.T) {
+	for _, propType := range []string{"text", "multi_text"} {
+		def := db.IssueProperty{Type: propType}
+		for _, sample := range []string{"\u0000", "  \u0000  ", "\u0000\u0000"} {
+			var raw json.RawMessage
+			if propType == "text" {
+				raw = json.RawMessage(`"` + sample + `"`)
+			} else {
+				raw = json.RawMessage(`["` + sample + `"]`)
+			}
+			if got, err := ValidateValue(def, raw); err == nil {
+				t.Fatalf("%s accepted %s as %s, want error", propType, raw, got)
+			}
+		}
+	}
+}
