@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -1109,13 +1110,24 @@ func isCapError(err error) bool {
 // returns an error when either the file count or aggregate byte budget would
 // be exceeded so the caller fails the import instead of silently truncating.
 //
-// Binary files (images, fonts, archives) are silently skipped: their bytes
-// can't survive a PG TEXT column (SQLSTATE 22021), and they're reference
-// assets the agent never reads as text anyway. Logging the skip leaves a
-// breadcrumb if a user expected one of these to import.
+// Known binary formats and byte-unsafe content are skipped: supporting files
+// must round-trip unchanged through text storage and JSON. Logging the skip
+// leaves a breadcrumb if a user expected one of these to import.
 func (s *importedSkill) addFile(path, content string) error {
 	if skillpkg.IsLikelyBinaryFilePath(path) {
 		slog.Info("skill import: skipping binary file", "path", path, "size", len(content))
+		return nil
+	}
+	// Extension checks miss unknown formats and disguised text files. Neither
+	// invalid UTF-8 nor NUL survives the text storage pipeline unchanged.
+	reason := ""
+	if !utf8.ValidString(content) {
+		reason = "invalid_utf8"
+	} else if strings.IndexByte(content, 0) >= 0 {
+		reason = "embedded_nul"
+	}
+	if reason != "" {
+		slog.Info("skill import: skipping binary file", "path", path, "size", len(content), "reason", reason)
 		return nil
 	}
 	if len(s.files) >= maxImportFileCount {
