@@ -50,7 +50,7 @@ func NewCloudFrontSignerFromEnv() *CloudFrontSigner {
 		return nil
 	}
 
-	domain := os.Getenv("CLOUDFRONT_DOMAIN")
+	domain := strings.TrimRight(os.Getenv("CLOUDFRONT_DOMAIN"), "/")
 	if domain == "" {
 		slog.Error("CLOUDFRONT_DOMAIN not set")
 		return nil
@@ -183,7 +183,7 @@ func (s *CloudFrontSigner) signPolicy(resource string, expiry time.Time) (policy
 
 // SignedCookies generates the three CloudFront signed cookies with the given expiry.
 func (s *CloudFrontSigner) SignedCookies(expiry time.Time) []*http.Cookie {
-	policy, signature, err := s.signPolicy("https://"+s.domain+"/*", expiry)
+	policy, signature, err := s.signPolicy("https://"+strings.TrimRight(s.domain, "/")+"/*", expiry)
 	if err != nil {
 		slog.Error("failed to sign CloudFront policy", "error", err)
 		return nil

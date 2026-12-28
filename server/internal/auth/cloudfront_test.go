@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -155,5 +157,47 @@ func TestCloudFrontSignedURLEncodesObjectKey(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCloudFrontSignerTrailingSlashDomain(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(key),
+	})
+	t.Setenv("CLOUDFRONT_KEY_PAIR_ID", "K123")
+	t.Setenv("CLOUDFRONT_DOMAIN", "static.example.test/")
+	t.Setenv("COOKIE_DOMAIN", ".example.test")
+	t.Setenv("CLOUDFRONT_PRIVATE_KEY_SECRET", "")
+	t.Setenv("CLOUDFRONT_PRIVATE_KEY", base64.StdEncoding.EncodeToString(pemBytes))
+
+	signer := NewCloudFrontSignerFromEnv()
+	if signer == nil {
+		t.Fatal("NewCloudFrontSignerFromEnv() returned nil")
+	}
+	if signer.domain != "static.example.test" {
+		t.Fatalf("signer.domain = %q, want static.example.test", signer.domain)
+	}
+
+	expiry := time.Unix(1893456000, 0)
+	want := `{"Statement":[{"Resource":"https://static.example.test/*","Condition":{"DateLessThan":{"AWS:EpochTime":1893456000}}}]}`
+
+	for name, s := range map[string]*CloudFrontSigner{
+		"env":    signer,
+		"direct": {keyPairID: "K123", privateKey: key, domain: "static.example.test/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cookies := map[string]string{}
+			for _, c := range s.SignedCookies(expiry) {
+				cookies[c.Name] = c.Value
+			}
+			if got := verifiedPolicy(t, s, cookies["CloudFront-Policy"], cookies["CloudFront-Signature"]); got != want {
+				t.Fatalf("cookie policy = %s, want %s", got, want)
+			}
+		})
 	}
 }

@@ -878,3 +878,28 @@ func TestS3StorageCloudFrontTrailingSlash(t *testing.T) {
 		t.Fatalf("KeyFromURL(%q) = %q, want workspaces/ws1/abc.png", wantURL, gotKey)
 	}
 }
+
+func TestNewS3StorageFromEnvTrimsCloudFrontTrailingSlash(t *testing.T) {
+	t.Setenv("S3_BUCKET", "test-bucket")
+	t.Setenv("S3_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_ENDPOINT_URL", "")
+	t.Setenv("CLOUDFRONT_DOMAIN", "cdn.example.com/")
+
+	store := NewS3StorageFromEnv()
+	if store == nil {
+		t.Fatal("NewS3StorageFromEnv() returned nil")
+	}
+	if store.CdnDomain() != "cdn.example.com" {
+		t.Fatalf("CdnDomain() = %q, want cdn.example.com", store.CdnDomain())
+	}
+	gotURL := store.uploadedURL("workspaces/ws1/abc.png")
+	wantURL := "https://cdn.example.com/workspaces/ws1/abc.png"
+	if gotURL != wantURL {
+		t.Fatalf("uploadedURL = %q, want %q", gotURL, wantURL)
+	}
+	if gotKey := store.KeyFromURL(wantURL); gotKey != "workspaces/ws1/abc.png" {
+		t.Fatalf("KeyFromURL(%q) = %q, want workspaces/ws1/abc.png", wantURL, gotKey)
+	}
+}
