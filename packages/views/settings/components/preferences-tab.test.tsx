@@ -64,8 +64,9 @@ vi.mock("@multica/core/chat", () => ({
 // Reads the workspace's agents; covered by its own test.
 vi.mock("./quick-chat-agent-row", () => ({ QuickChatAgentRow: () => null }));
 
+const flags = vi.hoisted(() => ({ multica_v1: false }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", feature_flags: flags }),
 }));
 
 vi.mock("@multica/core/api", () => ({
@@ -128,6 +129,35 @@ type JsdomVirtualConsole = {
 const jsdomWindow = window as Window & {
   jsdom?: { virtualConsole: JsdomVirtualConsole };
 };
+
+describe("PreferencesTab — layout", () => {
+  afterEach(() => {
+    cleanup();
+    flags.multica_v1 = false;
+    userRef.current = null;
+  });
+
+  it("only offers the personal override during rollout and restores it on remount", async () => {
+    const user = userEvent.setup();
+    userRef.current = { id: "layout-user" };
+    const option = { name: "Use classic layout" };
+    const view = render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("switch", option)).toBeNull();
+
+    flags.multica_v1 = true;
+    view.rerender(<PreferencesTab />);
+    const toggle = screen.getByRole("switch", option);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    view.unmount();
+
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const restored = screen.getByRole("switch", option);
+    expect(restored.getAttribute("aria-checked")).toBe("true");
+    await user.click(restored);
+    expect(restored.getAttribute("aria-checked")).toBe("false");
+  });
+});
 
 describe("PreferencesTab — Language switcher", () => {
   const originalLang = document.documentElement.lang;
@@ -428,6 +458,29 @@ describe("PreferencesTab — Create-issue fields", () => {
 describe("PreferencesTab — Sections & issue opening", () => {
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    useIssueOpeningStore.setState({ newTabTarget: "create" });
+  });
+
+  it("omits the new-tab preference on web", () => {
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("group", { name: "New tabs open" })).toBeNull();
+  });
+
+  it("lets desktop users change the new-tab destination without changing card clicks", async () => {
+    vi.stubGlobal("desktopAPI", { pickDirectory: vi.fn() });
+    useIssueOpeningStore.setState({ newTabTarget: "create", openMode: "peek" });
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    const group = within(screen.getByRole("group", { name: "New tabs open" }));
+    const create = group.getByRole("button", { name: "New issue" });
+    const issues = group.getByRole("button", { name: "All issues" });
+    expect(create).toHaveAttribute("aria-pressed", "true");
+    await user.click(issues);
+    expect(issues).toHaveAttribute("aria-pressed", "true");
+    expect(useIssueOpeningStore.getState()).toMatchObject({ newTabTarget: "issues", openMode: "peek" });
+    await user.click(create);
+    expect(useIssueOpeningStore.getState().newTabTarget).toBe("create");
   });
 
   it("organizes preferences into four clean sections without noisy per-section scope badges", () => {
@@ -453,5 +506,43 @@ describe("PreferencesTab — Sections & issue opening", () => {
     await user.click(preview);
     expect(useIssueOpeningStore.getState().openMode).toBe("peek");
     expect(preview).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("PreferencesTab — Desktop auto-open (web only)", () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+    delete (window as { desktopAPI?: unknown }).desktopAPI;
+  });
+
+  it("renders the auto-open switch on web, defaults to on, and persists changes to localStorage", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", {
+      name: "Automatically open links in Desktop",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(window.localStorage.getItem("multica_desktop_auto_open")).toBe("false");
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(window.localStorage.getItem("multica_desktop_auto_open")).toBe("true");
+  });
+
+  it("hides the auto-open switch in Desktop shell", () => {
+    (window as { desktopAPI?: unknown }).desktopAPI = {
+      pickDirectory: vi.fn(),
+    };
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+    expect(
+      screen.queryByRole("switch", {
+        name: "Automatically open links in Desktop",
+      }),
+    ).toBeNull();
   });
 });

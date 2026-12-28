@@ -301,6 +301,19 @@ describe("InlineCommentRun", () => {
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "false");
   });
+  it("loads an ended run's log once however often it is reopened", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    setup(task({ status: "completed", completed_at: "2026-09-07T00:01:23Z" }));
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
+    const toggle = screen.getByRole("button", { name: /View activity/ });
+    fireEvent.click(toggle);
+    await screen.findByText("Checking navigation.");
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
+    await act(async () => {});
+    expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
+  });
   it.each(["running", "completed", "failed"] as const)("opens the full log from the %s run row without expanding it", async (status) => {
     vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     setup(task({ status, completed_at: status === "running" ? null : "2026-09-07T00:01:23Z" }));
@@ -473,7 +486,7 @@ describe("InlineCommentRun", () => {
   it("keeps the raw error in view when recovery needs a configuration change", () => {
     setup(task({ status: "failed", failure_reason: "agent_error.provider_auth_or_access",
       error: "Invalid API key · Please run /login", completed_at: "2026-09-07T00:00:06Z" }));
-    expect(screen.getByText("Provider auth failed")).toBeInTheDocument();
+    expect(screen.getByText("Provider authentication or access failed")).toBeInTheDocument();
     expect(screen.getByText("Invalid API key · Please run /login")).toBeInTheDocument();
   });
 

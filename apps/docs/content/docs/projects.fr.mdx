@@ -44,7 +44,7 @@ La barre latérale droite reste affichée sur chaque onglet : **Propriétés** e
 
 ## Projets et tâches
 
-Un projet peut contenir un nombre quelconque de tâches ; une tâche appartient à un projet au plus. Créez des tâches directement dans le projet, ou choisissez ou changez le projet depuis les propriétés de la tâche.
+Un projet peut contenir un nombre quelconque de tâches ; une tâche appartient à un projet au plus. Créez des tâches directement dans le projet, ou choisissez ou changez le projet depuis les propriétés de la tâche. Dans la section Projets de la barre latérale, vous pouvez aussi faire glisser une tâche sur le bloc d'un autre projet — sa ligne ou n'importe quelle ligne de sa liste de tâches dépliée — pour l'y déposer ; la déposer sur son propre projet ne fait rien.
 
 L'avancement du projet est calculé automatiquement à partir des tâches liées :
 
@@ -91,6 +91,7 @@ L'**Accès** d'un projet est soit **Tout l’espace de travail**, soit **Membres
 
 - **Les personnes de la liste des membres, et personne d'autre.** Un rôle dans l'espace de travail n'ouvre rien : un `owner` ou un `admin` absent de la liste ne voit pas le projet. Il y est ajouté comme n'importe qui, et peut en être retiré.
 - **Les agents** suivent les personnes pour qui ils travaillent. Une exécution d'agent ne voit un projet privé que si la personne qui l'a déclenchée et le propriétaire de l'agent sont tous deux sur la liste. Une tâche d'un projet privé ne peut être assignée qu'à un agent dont le propriétaire est sur la liste.
+- **La perte d'accès est immédiate.** Quand une personne est retirée de la liste, ou qu'un projet devient privé sans elle, les pages qu'elle a ouvertes affichent aussitôt que le projet est introuvable. Les exécutions en file d'attente qui dépendent de son accès sont annulées et affichent **Accès au projet perdu** ; celles qui ont déjà commencé ne sont pas annulées.
 - Un membre qui quitte l'espace de travail quitte aussi tous ses projets privés.
 
 <Callout type="info">

@@ -54,4 +54,15 @@ describe("VoiceInputTab", () => {
     expect(screen.getByRole("switch", { name: "Enable voice input" })).toBeChecked();
     expect(screen.getByText("Speech model")).toBeInTheDocument();
   });
+
+  it("adds no vocabulary word from a half-typed one when the page goes away", async () => {
+    useVoiceSettingsStore.getState().update({ enabled: true });
+    renderWithI18n(<VoiceInputTab />);
+    await userEvent.type(screen.getByRole("textbox", { name: "Vocabulary" }), "Mult");
+
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new Event("popstate"));
+
+    expect(useVoiceSettingsStore.getState().vocabulary).toEqual([]);
+  });
 });

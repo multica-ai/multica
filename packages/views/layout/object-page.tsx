@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { useDefaultLayout, usePanelRef } from "react-resizable-panels";
+import { useDefaultLayout } from "react-resizable-panels";
 import { useReducedMotion } from "@multica/core/appearance";
 import { ChevronRight, type IconComponent } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
@@ -79,16 +79,16 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
   const { t } = useT("layout");
   const isMobile = useIsMobile();
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: layoutId });
-  const panelRef = usePanelRef();
   const shortcutTargetRef = useRef<HTMLDivElement | null>(null);
   // Desktop and mobile keep separate state: a mobile sheet that shared the
   // desktop's open default would mount open over the page.
   const {
     open: desktopOpen,
-    visualOpen,
-    motionEnabled,
-    beginToggle,
-    handleResize,
+    defaultOpen: sidebarDefaultOpen,
+    toggle: toggleDesktopSidebar,
+    panelRef: sidebarRef,
+    contentRef: sidebarContentRef,
+    handleResize: handleDesktopSidebarResize,
   } = useAnimatedRightSidebarState(getAnimatedRightSidebarInitialOpen(true, defaultLayout));
   const [mobileOpen, setMobileOpen] = useState(false);
   const open = isMobile ? mobileOpen : desktopOpen;
@@ -102,15 +102,8 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
       setMobileOpen((value) => !value);
       return;
     }
-    const sidebar = panelRef.current;
-    if (!sidebar) return;
-    const nextOpen = sidebar.isCollapsed();
-    beginToggle(nextOpen);
-    window.requestAnimationFrame(() => {
-      if (nextOpen) sidebar.expand();
-      else sidebar.collapse();
-    });
-  }, [beginToggle, isMobile, panelRef]);
+    toggleDesktopSidebar();
+  }, [toggleDesktopSidebar, isMobile]);
 
   useRightSidebarShortcut(shortcutTargetRef, toggle);
 
@@ -189,16 +182,15 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
           <ResizablePanel
             id="sidebar"
             {...rightSidebarPanelMotionProps}
-            data-right-sidebar-motion={motionEnabled ? "enabled" : undefined}
-            defaultSize={desktopOpen ? 300 : 0}
+            defaultSize={sidebarDefaultOpen ? 300 : 0}
             minSize={260}
             maxSize={420}
             collapsible
             groupResizeBehavior="preserve-pixel-size"
-            panelRef={panelRef}
-            onResize={handleResize}
+            panelRef={sidebarRef}
+            onResize={handleDesktopSidebarResize}
           >
-            <AnimatedRightSidebar open={visualOpen} motionEnabled={motionEnabled}>
+            <AnimatedRightSidebar open={desktopOpen} contentRef={sidebarContentRef}>
               {panel}
             </AnimatedRightSidebar>
           </ResizablePanel>

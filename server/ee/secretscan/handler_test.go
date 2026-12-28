@@ -29,6 +29,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -455,13 +456,39 @@ func TestQuestionCardAutoAndManualRedactCleanStructuredFields(t *testing.T) {
 		}
 	})
 
-	var qComment handler.CommentResponse
-	testutil.Call(t, testHandler.CreateComment, agentPost(tok1)).Want(http.StatusCreated).JSON(&qComment)
+	// An agent's card is masked as it is saved even in notify mode, and the
+	// finding says so.
+	var masked handler.CommentResponse
+	testutil.Call(t, testHandler.CreateComment, agentPost(tok1)).Want(http.StatusCreated).JSON(&masked)
+	if strings.Contains(renderMarkdown(t, masked.Content), tok1) || strings.Contains(string(masked.Question), tok1) {
+		t.Fatalf("agent question kept the secret: content=%q question=%s", masked.Content, masked.Question)
+	}
+	if status := e.statusOf(t, masked.ID); status != StatusRedacted {
+		t.Fatalf("agent question finding = %q, want %q", status, StatusRedacted)
+	}
+
+	// A card stored before agent comments were masked still holds its secret.
+	card, err := agentquestion.Normalize(agentquestion.Payload{Text: "Choose an environment.", Questions: []agentquestion.Question{{
+		ID: "env", Title: "Which environment?",
+		Options: []agentquestion.Option{{ID: "yes", Label: "Yes", Description: "Token " + tok1}, {ID: "no", Label: "No"}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardJSON, _ := json.Marshal(card)
+	write := handler.CommentWrite{Content: agentquestion.RenderQuestion(card), Question: cardJSON}
+	storedID := e.fx.Comment(t, e.issueID, write.Content, testutil.Cols{"author_type": "agent", "author_id": agentID, "question": string(cardJSON)})
+	qComment, err := testHandler.Queries.GetComment(context.Background(), util.MustParseUUID(storedID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, saved := testService.ScanComment(context.Background(), qComment.WorkspaceID, write, false)
+	saved(context.Background(), qComment)
 	// Seed an inbox notification copy carrying the escaped Markdown body.
 	e.fx.Insert(t, "inbox_item", testutil.Cols{
 		"workspace_id": e.workspaceID, "recipient_type": "member", "recipient_id": e.ownerID,
 		"type": "new_comment", "issue_id": e.issueID, "title": "New comment",
-		"body": qComment.Content, "details": fmt.Sprintf(`{"comment_id":"%s"}`, qComment.ID),
+		"body": qComment.Content, "details": fmt.Sprintf(`{"comment_id":"%s"}`, storedID),
 	})
 	findings := e.issueFindings(t, e.ownerID)
 	if len(findings) != 1 {
@@ -472,18 +499,18 @@ func TestQuestionCardAutoAndManualRedactCleanStructuredFields(t *testing.T) {
 
 	var storedContent string
 	var storedQuestion []byte
-	e.fx.QueryRow(t, `SELECT content, question FROM comment WHERE id = $1`, qComment.ID).Scan(&storedContent, &storedQuestion)
+	e.fx.QueryRow(t, `SELECT content, question FROM comment WHERE id = $1`, storedID).Scan(&storedContent, &storedQuestion)
 	renderedManual := renderMarkdown(t, storedContent)
 	if strings.Contains(storedContent, tok1) || strings.Contains(renderedManual, tok1) || strings.Contains(string(storedQuestion), tok1) {
 		t.Fatalf("manual redact left secret in question card: content=%q rendered=%q question=%s", storedContent, renderedManual, storedQuestion)
 	}
 	var inboxBody string
-	e.fx.QueryRow(t, `SELECT body FROM inbox_item WHERE details->>'comment_id' = $1`, qComment.ID).Scan(&inboxBody)
+	e.fx.QueryRow(t, `SELECT body FROM inbox_item WHERE details->>'comment_id' = $1`, storedID).Scan(&inboxBody)
 	if strings.Contains(renderMarkdown(t, inboxBody), tok1) {
 		t.Fatalf("manual redact left escaped secret in inbox copy: %q", inboxBody)
 	}
 	broadcastMu.Lock()
-	broadcast := broadcastByID[qComment.ID]
+	broadcast := broadcastByID[storedID]
 	broadcastMu.Unlock()
 	if strings.Contains(renderMarkdown(t, broadcast.Content), tok1) || strings.Contains(string(broadcast.Question), tok1) || !strings.Contains(string(broadcast.Question), "[REDACTED GITHUB TOKEN]") {
 		t.Fatalf("broadcast question not redacted: content=%q question=%s", broadcast.Content, broadcast.Question)

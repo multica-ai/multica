@@ -393,6 +393,9 @@ func TestCommentSubIssueAutoTitle_UsesSourceContextBackground(t *testing.T) {
 	if created.Description == nil || *created.Description != desc {
 		t.Fatalf("sub-issue description not preserved verbatim")
 	}
+	if n := unprocessedChildEvents(t, sourceID); n != 0 {
+		t.Fatalf("creating a sub-issue from a comment left %d changes to the sweep", n)
+	}
 	if !strings.Contains(capturedUserPrompt, "Checkout payment flow") || !strings.Contains(capturedUserPrompt, "Stripe webhook timeout spikes") {
 		t.Fatalf("expected source context background in LLM prompt, got %q", capturedUserPrompt)
 	}

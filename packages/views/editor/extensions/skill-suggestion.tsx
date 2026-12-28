@@ -20,14 +20,14 @@ import { skillListOptions, workspaceKeys } from "@multica/core/workspace/queries
 import { isSlashPickableSkill } from "@multica/core/agents";
 import { isDollarSkillQueryValid, isMentionBoundaryAfter } from "@multica/core/markdown";
 import { isImeComposing } from "@multica/core/utils";
-import type { AgentSkillSummary, MemberWithUser, SkillSummary } from "@multica/core/types";
-import { Sparkles } from "@multica/ui/icons";
+import type { AgentSkillRef, MemberWithUser, SkillSummary } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import {
   isPickerAcceptKey,
   pickerNavigationDirection,
 } from "../../common/picker-keys";
 import { useT } from "../../i18n";
+import { SkillIcon } from "../../skills/lib/skill-icon";
 import { matchesPinyin } from "./pinyin-match";
 import {
   createSuggestionPopupRender,
@@ -110,13 +110,21 @@ function skillMatchRank(item: { label: string; description: string }, q: string)
   return NO_MATCH;
 }
 
+/**
+ * An agent's skills arrive from the agent list as id and name only, so their
+ * descriptions are looked up in the workspace skills. Until those are loaded
+ * an agent's skill is offered by name alone.
+ */
 export function buildSkillPickerItems(
-  targetSkills: readonly AgentSkillSummary[],
+  targetSkills: readonly AgentSkillRef[],
   workspaceSkills: readonly Pick<SkillSummary, "id" | "name" | "description">[],
   query: string,
 ): SkillPickerItem[] {
   const q = query.trim().toLowerCase();
 
+  const descriptions = new Map(
+    workspaceSkills.map((s) => [s.id, s.description ?? ""]),
+  );
   const seen = new Set<string>();
   const agentItems: SkillPickerItem[] = [];
   for (const s of targetSkills) {
@@ -125,7 +133,7 @@ export function buildSkillPickerItems(
     agentItems.push({
       id: s.id,
       label: s.name,
-      description: s.description ?? "",
+      description: descriptions.get(s.id) ?? "",
       group: "agent",
     });
   }
@@ -265,7 +273,7 @@ export const SkillPickerList = forwardRef<SkillPickerListRef, SkillPickerListPro
                   onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.id))}
                   onClick={() => selectItem(index)}
                 >
-                  <Sparkles className="mt-0.5 size-3.5 shrink-0 text-info" />
+                  <SkillIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-mono font-medium text-foreground">
                       ${item.label}
@@ -322,7 +330,7 @@ export interface SkillSuggestionExtensionOptions {
   /** "execute" for Chat & Issue comments (ephemeral mounting); "reference" elsewhere. */
   mode?: SkillPickerMode;
   /** Enabled skills of the target agent(s), read lazily on every keystroke. */
-  getTargetSkills?: (editor: Editor) => AgentSkillSummary[];
+  getTargetSkills?: (editor: Editor) => AgentSkillRef[];
   /** Live invalidation hook when target agent skills change while the menu is open. */
   subscribeTargetSkills?: (refresh: () => void) => () => void;
 }

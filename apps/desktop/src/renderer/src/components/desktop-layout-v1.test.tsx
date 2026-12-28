@@ -16,6 +16,7 @@ import type { AppMenuCommand } from "../../../shared/app-menu";
 
 const state = vi.hoisted(() => ({
   v1Enabled: true,
+  newProjectEnabled: false,
   os: "macos" as "macos" | "windows" | "linux",
   fullScreen: false,
   navPush: vi.fn(),
@@ -74,7 +75,7 @@ vi.mock("@multica/core/workspace", () => ({
   workspaceListOptions: () => ({
     queryKey: ["workspace-list"],
     queryFn: async () => [
-      { id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled } },
+      { id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled, new_project: state.newProjectEnabled } },
     ],
   }),
 }));
@@ -111,6 +112,7 @@ vi.mock("@multica/views/layout", () => ({
   GlobalShortcuts: () => null,
   KeptRowsRelease: () => null,
   NavigationProgress: () => null,
+  PreferenceSaveFailureToast: () => null,
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
   SpacePanel: () => <div data-testid="space-panel" />,
   V1DocsTreeColumn: () => null,
@@ -146,6 +148,7 @@ vi.mock("@multica/views/chat/floating-chat", () => ({
 vi.mock("@multica/views/star-prompt", () => ({ StarPrompt: () => null }));
 vi.mock("@multica/views/billing", () => ({ WorkspaceTrialNotices: () => null }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
+vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
 vi.mock("./tab-bar", () => ({
   TabBar: ({ v1 }: { v1?: boolean }) => (
     <div data-testid="tab-bar" data-v1={v1 ? "true" : "false"} />
@@ -183,7 +186,7 @@ function renderDesktopShell() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(
     ["workspace-list"],
-    [{ id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled } }],
+    [{ id: "ws-1", slug: "acme", feature_flags: { multica_v1: state.v1Enabled, new_project: state.newProjectEnabled } }],
   );
   return render(
     <QueryClientProvider client={qc}>
@@ -197,6 +200,7 @@ function renderDesktopShell() {
 describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
   beforeEach(() => {
     state.v1Enabled = true;
+    state.newProjectEnabled = false;
     state.os = "macos";
     state.fullScreen = false;
     state.navPush.mockReset();
@@ -312,7 +316,7 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     act(() => {
       state.menuHandler!("toggle-chat");
     });
-    expect(state.navPush).toHaveBeenCalledWith("/acme/chat?session=s-existing");
+    expect(state.navPush).toHaveBeenCalledWith("/acme/chat");
     expect(state.chat.toggle).not.toHaveBeenCalled();
 
     state.navPush.mockClear();
@@ -391,5 +395,17 @@ describe("DesktopShell Multica 1.0 frameless layout (1A)", () => {
     expect(getByTestId("v1-sidebar")).toBeInTheDocument();
     expect(state.tabContentMounts).toBe(1);
     expect(getByLabelText("Draft editor")).toHaveValue("unsaved agent instructions");
+  });
+
+  it("keeps the classic desktop shell when only new_project is enabled", () => {
+    state.v1Enabled = false;
+    state.newProjectEnabled = true;
+    const { queryByTestId, getByTestId } = renderDesktopShell();
+
+    expect(queryByTestId("v1-sidebar")).toBeNull();
+    expect(getByTestId("app-rail")).toBeInTheDocument();
+    expect(getByTestId("app-bottom-bar")).toBeInTheDocument();
+    expect(getByTestId("floating-chat")).toBeInTheDocument();
+    expect(getByTestId("tab-bar")).toHaveAttribute("data-v1", "false");
   });
 });

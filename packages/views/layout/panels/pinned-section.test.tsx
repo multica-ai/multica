@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses/queries";
 import type { IssueUnread, IssueWaitingSummaryRow, PinnedItem } from "@multica/core/types";
 import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-store";
 import { renderWithI18n } from "../../test/i18n";
 import { IssueContextMenuProvider } from "../../issues/actions";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
 import { PinnedSection, usePanelPins } from "./pinned-section";
 
 vi.mock("../../issues/actions/issue-actions-menu-items", () => ({
@@ -23,6 +25,13 @@ const state = vi.hoisted(() => ({
   unread: [] as IssueUnread[],
   waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
+  replies: [] as string[],
+}));
+
+vi.mock("../../projects/components/project-chat-activity", () => ({
+  useHasProjectReply: (id: string) => state.replies.includes(id),
+  ProjectReplyMark: ({ projectId, className }: { projectId: string; className?: string }) =>
+    state.replies.includes(projectId) ? <span role="img" aria-label="New reply from lead" className={className} /> : null,
 }));
 
 vi.mock("@multica/core/workspace/hooks", () => ({ useActorName: () => ({ getActorName: () => "Agent A" }) }));
@@ -30,7 +39,14 @@ vi.mock("../../common/use-viewing-timezone", () => ({ useViewingTimezone: () => 
 vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (s: { user: { id: string } }) => unknown) => selector({ user: { id: "user-1" } }),
+}));
+vi.mock("../app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: true }) }));
 vi.mock("../../navigation", () => ({
+  useIntentNavigate: () => vi.fn(),
+  useNavigation: () => ({ getShareableUrl: (path: string) => path }),
   AppLink: ({ children, href, ...props }: { children: ReactNode; href: string } & React.ComponentProps<"a">) => (
     <a href={href} {...props}>
       {children}
@@ -47,6 +63,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
 });
 vi.mock("@multica/core/pins/queries", () => ({ pinListOptions: () => ({ queryKey: ["pins"] }) }));
 vi.mock("@multica/core/pins/mutations", () => ({
+  useCreatePin: () => ({ mutate: vi.fn() }),
   useDeletePin: () => ({ mutate: state.deletePin }),
   useReorderPins: () => ({ mutate: vi.fn() }),
 }));
@@ -99,6 +116,7 @@ beforeEach(() => {
   state.pins = [pin(1)];
   state.detail = { isPending: false, isError: false, data: null, error: null };
   state.unread = [];
+  state.replies = [];
   state.waiting = [];
   state.deletePin.mockReset();
   activePinnedRoute = false;
@@ -228,6 +246,28 @@ describe("PinnedSection", () => {
     await waitFor(() => expect(screen.queryByText("Keep this pin")).toBeNull());
   });
 
+  it("opens the project menu inside Pinned without opening the sidebar menu", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail.data = { id: "project-1", title: "Rocket launch" };
+    const sidebarMenu = vi.fn();
+    renderWithI18n(
+      <QueryClientProvider client={new QueryClient()}>
+        <div onContextMenu={sidebarMenu}>
+          <Harness pathname="/acme/issues" variant="v1" />
+        </div>
+      </QueryClientProvider>,
+    );
+    fireEvent.contextMenu(await screen.findByText("Rocket launch"), { clientX: 30, clientY: 60 });
+    expect(sidebarMenu).not.toHaveBeenCalled();
+    const menu = within(await screen.findByRole("menu"));
+    expect(menu.getAllByRole("menuitem")[0]).toHaveTextContent("New issue in this project");
+    expect(menu.queryByText(/Add to sidebar|Remove from sidebar|Delete/)).toBeNull();
+    fireEvent.contextMenu(menu.getByRole("menuitem", { name: "Unpin" }));
+    expect(sidebarMenu).not.toHaveBeenCalled();
+    fireEvent.click(menu.getByRole("menuitem", { name: "Unpin" }));
+    expect(state.deletePin).toHaveBeenCalledWith({ itemType: "project", itemId: "project-1" });
+  });
+
   it("shows a pinned project's chosen icon, keeping the folder when it has none", async () => {
     state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
     state.detail = { isPending: false, isError: false, data: { title: "Rocket launch", icon: "🚀" }, error: null };
@@ -255,6 +295,23 @@ describe("PinnedSection", () => {
     renderWithI18n(<Harness pathname="/acme/issues" />);
     await screen.findByText("Fundraise");
     expect(screen.queryByRole("img", { name: "Visible to project members only" })).toBeNull();
+  });
+
+  it("puts a pinned project's unread dot in the same row-end slot as a pinned issue's", async () => {
+    state.pins = [{ ...pin(1), item_type: "project", item_id: "project-1" }];
+    state.detail = { isPending: false, isError: false, data: { id: "project-1", title: "Rocket launch", icon: null }, error: null };
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    await screen.findByText("Rocket launch");
+    expect(screen.queryByRole("img", { name: "New reply from lead" })).toBeNull();
+    unmount();
+
+    state.replies = ["project-1"];
+    renderWithI18n(<Harness pathname="/acme/issues" variant="v1" />);
+    const label = await screen.findByText("Rocket launch");
+    const mark = screen.getByRole("img", { name: "New reply from lead" });
+    expect(label.parentElement).not.toContainElement(mark);
+    expect(label.closest("a")!.lastElementChild).toContainElement(mark);
+    expect(mark).toHaveClass(...V1_UNREAD_DOT_SLOT_CLASS.split(" "));
   });
 
   // dnd-kit stops the release's click at the document without cancelling

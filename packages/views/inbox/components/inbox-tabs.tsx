@@ -3,7 +3,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { animate, motion, useMotionValue, type AnimationPlaybackControls, type MotionValue } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { AlarmClock, Archive, Hourglass, Inbox } from "@multica/ui/icons";
+import { AlarmClock, Archive, Check, Hourglass, Inbox } from "@multica/ui/icons";
 import { NumberFlow } from "@multica/ui/components/ui/number-flow";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { UI_EASE_OUT, UI_INDICATOR_SPRING, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -41,6 +41,7 @@ export function InboxTabs({
   onSelect,
   onPrefetch,
   unread,
+  needsMeCaughtUp,
   waiting,
   snoozed,
   expanded,
@@ -54,6 +55,8 @@ export function InboxTabs({
   onPrefetch?: (tab: InboxTab) => void;
   /** Left out (or 0) to show no count. */
   unread?: number;
+  /** Set only alongside Updates. A read request still needs attention, even with no unread count. */
+  needsMeCaughtUp?: boolean;
   /** Left out to have no Waiting tab; 0 shows the tab without a count. */
   waiting?: number;
   snoozed?: number;
@@ -114,6 +117,9 @@ export function InboxTabs({
         const iconOnly = folds && !active;
         const countStays = id === "inbox" || id === "waiting" || !section;
         const countClass = cn("shrink-0 tabular-nums", id === "inbox" ? "text-brand" : "text-faint-foreground");
+        const reserveCheck = id === "inbox" && active && needsMeCaughtUp !== undefined;
+        const caughtUp = reserveCheck && needsMeCaughtUp && count === 0;
+        const showCount = !reserveCheck && count > 0;
         const Icon = TAB_ICONS[id];
         const button = (
           <button
@@ -121,6 +127,7 @@ export function InboxTabs({
             role="tab"
             data-inbox-tab={id}
             aria-selected={active}
+            aria-description={caughtUp ? t(($) => $.list.needs_me_caught_up) : undefined}
             aria-expanded={active ? expanded : undefined}
             tabIndex={active ? 0 : -1}
             onClick={() => onSelect(id)}
@@ -153,17 +160,31 @@ export function InboxTabs({
                 </span>
                 <span data-tab-label className={cn("flex min-w-0 items-center overflow-hidden", !active && "w-0 opacity-0")}>
                   <span className="truncate px-0.5">{labels[id]}</span>
-                  {!countStays && count > 0 && <span className={cn(countClass, "ml-0.5 pr-0.5")}>{count}</span>}
+                  {!countStays && showCount && <span className={cn(countClass, "ml-0.5 pr-0.5")}>{count}</span>}
                 </span>
-                {countStays && count > 0 && <span className={cn(countClass, active ? "px-0.5" : "ml-1")}>{count}</span>}
+                {countStays && showCount && <span className={cn(countClass, active ? "px-0.5" : "ml-1")}>{count}</span>}
               </>
             ) : (
               <>
                 <span className="relative z-10 truncate">{labels[id]}</span>
-                {count > 0 && (
+                {showCount && (
                   <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} className={cn("relative z-10", countClass)} />
                 )}
               </>
+            )}
+            {reserveCheck && (
+              // One slot for a digit, a read-but-pending request, or the check.
+              <span className={cn(countClass, "relative grid min-w-4 place-items-center")}>
+                {count > 0 && count}
+                <Check
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute size-4 text-success",
+                    caughtUp ? "opacity-100" : "opacity-0",
+                    caughtUp && !reduceMotion && "transition-opacity duration-150 ease-ui-out",
+                  )}
+                />
+              </span>
             )}
           </button>
         );

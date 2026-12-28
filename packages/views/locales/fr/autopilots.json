@@ -14,7 +14,8 @@
       "created": "Création"
     },
     "no_matches": "Aucune automatisation correspondante",
-    "retry": "Réessayer"
+    "retry": "Réessayer",
+    "next_run_after": "Après le {{date}}"
   },
   "status": {
     "active": "Active",
@@ -597,10 +598,10 @@
       }
     },
     "defaults": {
-      "title": "À la fin des sous-tâches",
+      "title": "Réveiller le responsable de la tâche parente",
       "description": "Réveille le responsable de la tâche parente quand une étape se termine alors qu’une étape suivante attend, puis une fois de plus quand toutes les sous-tâches sont fermées. Un responsable humain reçoit une notification à la place.",
+      "description_delivered": "Réveille le responsable de la tâche parente quand plus personne ne travaille sur une sous-tâche, y compris celles qui sont bloquées ou en échec. Une sous-tâche reprise le réveille à nouveau. Un responsable humain reçoit une notification à la place.",
       "badge": "Valeur par défaut de l’espace",
-      "enabled": "Activé par défaut",
       "instruction": "Instruction par défaut",
       "instruction_hint": "Envoyée à l’agent réveillé. Laissez vide pour utiliser l’instruction intégrée ci-dessous.",
       "instruction_placeholder": "Laisser vide pour l’instruction intégrée",
@@ -689,6 +690,7 @@
     "rules": {
       "title": "Règles par défaut",
       "child_done_on": "Réveil du responsable de la tâche parente à la fin des sous-tâches : activé",
+      "child_done_delivered": "Le responsable de la tâche parente est réveillé une fois les sous-tâches livrées",
       "child_done_off": "Réveil du responsable de la tâche parente à la fin des sous-tâches : désactivé",
       "adjust": "Ajuster les règles",
       "view": "Voir les règles",

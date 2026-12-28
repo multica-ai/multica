@@ -4,11 +4,16 @@ import { useId, useMemo, useRef, useState } from "react";
 import { isImeComposing } from "@multica/core/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Plus, Search } from "@multica/ui/icons";
+import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { matchesPinyin } from "../../editor/extensions/pinyin-match";
+import { deriveAgentPresenceDetail } from "@multica/core/agents";
+import { useCurrentMember } from "@multica/core/permissions";
+import { canAssignAgentToIssue } from "@multica/core/permissions/rules";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { runtimeListOptions } from "@multica/core/runtimes";
-import type { Agent } from "@multica/core/types";
+import { projectMembersOptions } from "@multica/core/projects/queries";
+import type { Agent, Project } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
 
@@ -46,17 +51,45 @@ export interface WorkbenchLeadAgentOption {
   subtitle: string;
 }
 
-export function useWorkbenchLeadAgents(wsId: string): WorkbenchLeadAgentOption[] {
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
+export interface WorkbenchLeadAgents {
+  options: WorkbenchLeadAgentOption[];
+  /** This person has agents, but none whose owner is in this private project. */
+  onlyOutsideProject: boolean;
+  /** Agents this person could pick if their owner were in this private project. */
+  outsideProject: Agent[];
+  /** Only an initial read failure blocks selection. Keep cached options on refresh errors. */
+  retryLoad: (() => void) | null;
+  isPending: boolean;
+}
+
+/**
+ * The agents this person may pick as their Lead Agent; the server refuses any
+ * other. `privateTo` is who is in a private project: an agent works there only
+ * if its owner is one of them. Null means the project is open to the workspace.
+ */
+export function useWorkbenchLeadAgents(
+  wsId: string,
+  privateTo: readonly string[] | null,
+): WorkbenchLeadAgents {
+  const { data: agents = [], isPending: agentsPending, isLoadingError, refetch } = useQuery(agentListOptions(wsId));
+  const { data: runtimes = [], isPending: runtimesPending } = useQuery(runtimeListOptions(wsId));
+  const { userId, role, isLoading: memberLoading } = useCurrentMember(wsId);
+  const isPending = agentsPending || runtimesPending || memberLoading;
 
   return useMemo(() => {
     const runtimeById = new Map(runtimes.map((rt) => [rt.id, rt]));
-    const active = agents
-      .filter((a) => !a.archived_at)
+    const usable = agents.filter(
+      (a) => !a.archived_at && canAssignAgentToIssue(a, { userId, role }).allowed,
+    );
+    const inProject = (a: Agent) => !privateTo || !a.owner_id || privateTo.includes(a.owner_id);
+    const active = usable
+      .filter(inProject)
       .map((agent) => {
         const runtime = agent.runtime_id ? runtimeById.get(agent.runtime_id) : undefined;
-        const isOnline = runtime?.status === "online";
+        // Also right for a teammate's agent on a runtime this person cannot see.
+        const isOnline =
+          deriveAgentPresenceDetail({ agent, runtime: runtime ?? null, tasks: [], now: Date.now() })
+            .availability === "online";
         const providerLabel = runtime?.provider
           ? runtime.provider.charAt(0).toUpperCase() + runtime.provider.slice(1)
           : null;
@@ -68,8 +101,46 @@ export function useWorkbenchLeadAgents(wsId: string): WorkbenchLeadAgentOption[]
       if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
       return a.agent.name.localeCompare(b.agent.name);
     });
-    return active;
-  }, [agents, runtimes]);
+    return {
+      options: active,
+      onlyOutsideProject: active.length === 0 && usable.length > 0,
+      outsideProject: usable.filter((a) => !inProject(a)),
+      isPending,
+      retryLoad: isLoadingError ? () => { void refetch(); } : null,
+    };
+  }, [agents, runtimes, userId, role, privateTo, isPending, isLoadingError, refetch]);
+}
+
+/** `useWorkbenchLeadAgents` for a project that exists. */
+export function useProjectLeadAgents(
+  wsId: string,
+  project: Pick<Project, "id" | "visibility">,
+): WorkbenchLeadAgents & { isLoading: boolean } {
+  const isPrivate = project.visibility === "private";
+  const { data, isLoading } = useQuery({
+    ...projectMembersOptions(wsId, project.id),
+    enabled: isPrivate,
+  });
+  // A private project always has a member, so an empty list means the read
+  // failed: list everything and let the server decide.
+  const privateTo = useMemo(
+    () => (isPrivate && data?.members.length ? data.members.map((m) => m.user_id) : null),
+    [isPrivate, data],
+  );
+  return { ...useWorkbenchLeadAgents(wsId, privateTo), isLoading };
+}
+
+export function LeadAgentLoadError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useT("agents");
+  const { t: tProjects } = useT("projects");
+  return (
+    <div className="flex h-12 items-center justify-between gap-3 rounded-lg border border-border px-3 text-caption text-muted-foreground">
+      <span role="alert">{t(($) => $.page.list_load_failed)}</span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {tProjects(($) => $.access.retry)}
+      </Button>
+    </div>
+  );
 }
 
 interface LeadAgentSelectorListProps {
@@ -81,6 +152,8 @@ interface LeadAgentSelectorListProps {
   /** Keep compact height inside popovers vs fuller height inside modals. */
   listMaxHeightClassName?: string;
   autoFocusSearch?: boolean;
+  /** Said instead of "no match" when there is nothing to list at all. */
+  emptyHint?: string;
 }
 
 /**
@@ -95,6 +168,7 @@ export function LeadAgentSelectorList({
   onCreateAgent,
   listMaxHeightClassName = "max-h-[268px]",
   autoFocusSearch = false,
+  emptyHint,
 }: LeadAgentSelectorListProps) {
   const { t } = useT("projects");
   const [search, setSearch] = useState("");
@@ -166,6 +240,9 @@ export function LeadAgentSelectorList({
             <span className="min-w-0 truncate text-caption text-muted-foreground">{item.subtitle}</span>
           )}
         </div>
+        {!item.isOnline && (
+          <span className="shrink-0 text-caption text-faint-foreground">{t(($) => $.workbench.agent_offline)}</span>
+        )}
         {selected && <Check className="size-4 shrink-0 text-foreground" />}
       </button>
     );
@@ -224,7 +301,7 @@ export function LeadAgentSelectorList({
       >
         {filtered.length === 0 ? (
           <div className="px-2 py-6 text-center text-caption text-muted-foreground">
-            {t(($) => $.workbench.lead_picker_empty)}
+            {(options.length === 0 && emptyHint) || t(($) => $.workbench.lead_picker_empty)}
           </div>
         ) : recentOptions.length > 0 ? (
           <div className="space-y-3">

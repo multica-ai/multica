@@ -33,6 +33,7 @@ export type {
 } from "./issue-workflow";
 export type {
   Agent,
+  AgentDetail,
   AgentConversationStarter,
   AgentStatus,
   AgentRuntimeMode,
@@ -83,6 +84,7 @@ export type {
   Skill,
   SkillSummary,
   SkillVisibility,
+  AgentSkillRef,
   AgentSkillSummary,
   DisabledRuntimeSkill,
   SetAgentRuntimeSkillEnabledRequest,
@@ -143,6 +145,21 @@ export type {
   AccountDeletionPreflight,
   AccountDeletionErrorCode,
 } from "./account-deletion";
+export type {
+  TwoFactorMethod,
+  TwoFactorCodeMethod,
+  TwoFactorChallenge,
+  TwoFactorVerification,
+  TwoFactorSetupAuthorization,
+  TwoFactorStatus,
+  TwoFactorPasskey,
+  TwoFactorTotpSetup,
+  TwoFactorErrorCode,
+  PasskeyCeremony,
+  PasskeyCredentialJSON,
+  PasskeyRegistration,
+  PasskeySignInAnswer,
+} from "./two-factor";
 export type {
   PluginInstallation,
   PluginConfigField,
@@ -506,7 +523,7 @@ export type {
   AppCallUsage,
   AppCallMemberUsage,
 } from "./billing";
-export type { IssueWakeup, IssueWakeupInput, SystemWakeup, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, IssueWaitingSource, IssueWaitingSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
+export type { IssueWakeup, IssueWakeupInput, SystemWakeup, SystemWakeupInput, SubIssueWakeTiming, SubIssueWait, WorkspaceSystemWakeup, WakeupPreview, IssueWakeupSummaryRow, IssueWaitingSource, IssueWaitingSummaryRow, WakeupCondition, WakeupPausedReason, WakeupRun, PausedWakeup, WakeupSource } from "./issue-wakeup";
 
 export type { WorkspaceWakeup, WorkspaceWakeupPage, WorkspaceWakeupFilters, WakeupScope } from "./issue-wakeup";
 

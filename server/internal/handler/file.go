@@ -469,7 +469,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	filename := id.String() + path.Ext(header.Filename)
+	filename := id.String() + storage.KeyExt(header.Filename)
 	var key string
 	if workspaceID != "" {
 		key = "workspaces/" + workspaceID + "/" + filename

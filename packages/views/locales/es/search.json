@@ -52,6 +52,12 @@
     "update_failed": "La actualización falló",
     "assigned": "{{identifier}} asignada a {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "No se han podido buscar todos los comentarios, así que pueden faltar tareas.",
+    "no_title_matches": "No hay coincidencias en títulos ni descripciones. No se han podido buscar todos los comentarios.",
+    "failed": "La búsqueda no se ha completado.",
+    "retry": "Reintentar"
+  },
   "empty": {
     "no_results": "No se encontraron resultados.",
     "no_labels": "Sin etiquetas",
@@ -101,7 +107,7 @@
     "copy_link": "Copiar enlace del proyecto"
   },
   "agent": {
-    "chat": "Chatear con {{name}}",
+    "chat": "Nuevo chat con {{name}}",
     "assign_issue": "Asignar una tarea a {{name}}...",
     "new_issue": "Nueva tarea para {{name}}",
     "pin_in_chat": "Fijar en el chat",
@@ -151,7 +157,7 @@
   },
   "best": {
     "assign": "Asignar {{subject}} a {{name}}",
-    "chat": "Chatear con {{name}}",
+    "chat": "Nuevo chat con {{name}}",
     "new_issue_in": "Nueva tarea en {{name}}"
   },
   "types": {

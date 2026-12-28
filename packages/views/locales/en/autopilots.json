@@ -14,7 +14,8 @@
       "created": "Created"
     },
     "no_matches": "No autopilots match",
-    "retry": "Retry"
+    "retry": "Retry",
+    "next_run_after": "After {{date}}"
   },
   "status": {
     "active": "Active",
@@ -597,10 +598,10 @@
       }
     },
     "defaults": {
-      "title": "When sub-issues finish",
+      "title": "Wake the parent's assignee",
       "description": "Wakes the parent's assignee when a stage finishes and a later stage is waiting, and once more when every sub-issue is closed. A member assignee gets an inbox notification instead.",
+      "description_delivered": "Wakes the parent's assignee once nobody is working on a sub-issue any more, including ones that got blocked or failed. Reworked sub-issues wake it again. A member assignee gets an inbox notification instead.",
       "badge": "Workspace default",
-      "enabled": "On by default",
       "instruction": "Default instruction",
       "instruction_hint": "Sent to the woken agent. Leave empty to use the built-in instruction below.",
       "instruction_placeholder": "Leave empty to use the built-in instruction",
@@ -689,6 +690,7 @@
     "rules": {
       "title": "Default rules",
       "child_done_on": "Parent issue’s assignee is woken when sub-issues finish",
+      "child_done_delivered": "Parent issue’s assignee is woken when sub-issues are delivered",
       "child_done_off": "Parent issue’s assignee is not woken when sub-issues finish",
       "adjust": "Adjust default rules",
       "view": "View default rules",

@@ -194,13 +194,62 @@ func TestProjectCheckinDailyTimeSchedule(t *testing.T) {
 
 func TestBuildProjectCheckinPrompt_Manual(t *testing.T) {
 	prompt := buildProjectCheckinPrompt(db.Project{ID: util.MustParseUUID("01020304-0000-0000-0000-000000000000"), Title: "Launch"},
-		projectCheckinChangeSummary{Manual: true, Instructions: defaultCheckinInstructions()}, time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC))
-	for _, want := range []string{"Manual review", "including unchanged issues", "Send at most one brief", "Write the brief in this order"} {
+		projectCheckinChangeSummary{Manual: true, Instructions: defaultCheckinInstructions(), MemberLanguageLabel: "Simplified Chinese (zh-Hans)"}, time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC))
+	for _, want := range []string{
+		"Manual review",
+		"including unchanged issues",
+		"Send at most one brief",
+		"Write the brief in this order",
+		"- Language: write this private brief in the language of this member's project conversation",
+		"fall back to the member's UI language: Simplified Chinese (zh-Hans)",
+		"Do not let this English prompt, default check-in instructions, previous briefs",
+		"project's existing language convention",
+	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("missing %q in:\n%s", want, prompt)
 		}
 	}
 	if strings.Contains(prompt, "previous_brief") {
 		t.Errorf("no previous brief to show:\n%s", prompt)
+	}
+
+	// Scheduled check-in with no saved user.language and no HTTP locale hints
+	// leaves MemberLanguageLabel empty and uses the honest English fallback.
+	unsetPrompt := buildProjectCheckinPrompt(db.Project{ID: util.MustParseUUID("01020304-0000-0000-0000-000000000000"), Title: "Launch"},
+		projectCheckinChangeSummary{Manual: false, Instructions: defaultCheckinInstructions()}, time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC))
+	if !strings.Contains(unsetPrompt, "fall back to English (no saved UI language is set for this member)") {
+		t.Errorf("unset language scheduled prompt missing honest English fallback:\n%s", unsetPrompt)
+	}
+}
+
+func TestResolveSupportedUILocale(t *testing.T) {
+	for _, tc := range []struct {
+		in        []string
+		wantTag   string
+		wantLabel string
+	}{
+		{nil, "en", "English (en)"},
+		{[]string{"", ""}, "en", "English (en)"},
+		{[]string{"zh-Hans"}, "zh-Hans", "Simplified Chinese (zh-Hans)"},
+		{[]string{"zh-Hant"}, "zh-Hant", "Traditional Chinese (zh-Hant)"},
+		{[]string{"ja"}, "ja", "Japanese (ja)"},
+		{[]string{"ko"}, "ko", "Korean (ko)"},
+		{[]string{"fr"}, "fr", "French (fr)"},
+		{[]string{"es"}, "es", "Spanish (es)"},
+		{[]string{"ru"}, "ru", "Russian (ru)"},
+		{[]string{"pt-BR"}, "pt-BR", "Brazilian Portuguese (pt-BR)"},
+		// Saved user language wins over cookie and Accept-Language.
+		{[]string{"en", "zh-Hans", "zh-CN,zh;q=0.9"}, "en", "English (en)"},
+		{[]string{"zh-Hans", "en", "en-US,en;q=0.9"}, "zh-Hans", "Simplified Chinese (zh-Hans)"},
+		// Without saved user language, cookie beats Accept-Language.
+		{[]string{"", "zh-Hans", "en-US,en;q=0.9"}, "zh-Hans", "Simplified Chinese (zh-Hans)"},
+		{[]string{"", "", "zh-CN,zh;q=0.9,en;q=0.8"}, "zh-Hans", "Simplified Chinese (zh-Hans)"},
+		{[]string{"", "", "zh-TW"}, "zh-Hant", "Traditional Chinese (zh-Hant)"},
+		{[]string{"", "", "de-DE"}, "en", "English (en)"},
+	} {
+		tag, label := ResolveSupportedUILocale(tc.in...)
+		if tag != tc.wantTag || label != tc.wantLabel {
+			t.Errorf("ResolveSupportedUILocale(%q) = (%q, %q), want (%q, %q)", tc.in, tag, label, tc.wantTag, tc.wantLabel)
+		}
 	}
 }

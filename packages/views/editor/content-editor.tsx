@@ -51,7 +51,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { issueIdentifierOptions } from "@multica/core/issues/queries";
 import { workspaceListOptions } from "@multica/core/workspace/queries";
 import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
-import type { AgentSkillSummary, Attachment } from "@multica/core/types";
+import type { AgentSkillRef, Attachment } from "@multica/core/types";
 import {
   parseMarkdownChunked,
   MARKDOWN_CHUNK_THRESHOLD,
@@ -252,7 +252,7 @@ interface ContentEditorBaseProps {
   /** "execute" for Chat & Issue comments; "reference" elsewhere (descriptions, docs, autopilots). */
   skillPickerMode?: "execute" | "reference";
   /** Target agent's enabled skills pinned first in the `$` picker. */
-  slashSkills?: AgentSkillSummary[];
+  slashSkills?: AgentSkillRef[];
   /**
    * Show a hover handle beside each block: "+" opens the block menu on a new
    * line below, and the grip drags the block or opens turn-into, duplicate and
@@ -512,7 +512,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
     // set is built once at mount, so a directly-captured options object would
     // freeze whatever closures existed then and stop seeing new quick actions.
     const quickActionMenuRef = useRef<BuiltinCommandSuggestionOptions | undefined>(quickActionMenu);
-    const slashSkillsRef = useRef<AgentSkillSummary[]>(slashSkills ?? []);
+    const slashSkillsRef = useRef<AgentSkillRef[]>(slashSkills ?? []);
     const quickActionMenuListeners = useRef(new Set<() => void>());
     const lastEmittedRef = useRef<string | null>(null);
     // `content` already consumes the initial synchronized value when Tiptap

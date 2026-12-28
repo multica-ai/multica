@@ -474,6 +474,12 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		// requires the standard ACP `prompt` field. Send both so either wire
 		// shape can drive the turn.
 		// TODO: drop one field once Kiro lands on a single canonical payload.
+		// Session pin for the daemon (PinTaskSession keys off
+		// MessageStatus+SessionID), so a daemon shutdown mid-turn can resume this
+		// session instead of starting the task over. Sent only once setup has
+		// succeeded and the prompt is about to go out, as in hermes.go: a pinned id
+		// cannot be taken back if set_model then fails (GH #8116).
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		streamingCurrentTurn.Store(true)
 		// promptCtx lets a live runtime panic abort the in-flight prompt.
 		// Without it a Kiro that panicked in its agent loop but kept the ACP

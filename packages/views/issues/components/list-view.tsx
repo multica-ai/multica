@@ -169,6 +169,25 @@ interface ListViewProps {
 
 const EMPTY_STATUS_PAGINATION = {} as IssueStatusPagination;
 
+function useListScrollerProps(issues: Issue[], compact: boolean) {
+  // Rows share a workspace prefix and tabular digits. Size against the longest
+  // loaded identifier across groups, even when its row is outside the viewport.
+  const sample = useMemo(() => {
+    let longest = "";
+    for (const { identifier } of issues) {
+      if (identifier.length > longest.length) longest = identifier;
+    }
+    return longest;
+  }, [issues]);
+
+  return {
+    className: compact
+      ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-2 @container/workbench-list"
+      : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-4 pt-2",
+    style: { "--issue-identifier-sample": JSON.stringify(sample) } as React.CSSProperties,
+  };
+}
+
 function FlatListView({
   issues,
   childProgressMap = EMPTY_PROGRESS_MAP,
@@ -238,9 +257,7 @@ function FlatListView({
     [childProgressMap, compact, projectId, projectMap],
   );
 
-  const scrollerClass = compact
-    ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-2 @container/workbench-list"
-    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-4 pt-2";
+  const scrollerProps = useListScrollerProps(issues, compact);
 
   const usePlainRows =
     !flatPagination.hasMore && issues.length <= LIST_VIRTUALIZE_THRESHOLD;
@@ -280,6 +297,10 @@ function FlatListView({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}
@@ -299,7 +320,7 @@ function FlatListView({
       ref={attachScroller}
       data-tab-scroll-root="list"
       data-slot="issue-flat-list"
-      className={scrollerClass}
+      {...scrollerProps}
     >
       {content}
     </div>
@@ -809,16 +830,14 @@ function GroupedListView({
     </>
   );
 
-  const scrollerClass = compact
-    ? "flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] pb-20 pt-2 @container/workbench-list"
-    : "flex-1 min-h-0 overflow-y-auto scrollbar-gutter-panel pb-4 pt-2";
+  const scrollerProps = useListScrollerProps(issues, compact);
 
   if (!dragEnabled) {
     return (
       <div
         ref={attachScroller}
         data-tab-scroll-root="list"
-        className={scrollerClass}
+        {...scrollerProps}
       >
         {content}
       </div>
@@ -837,7 +856,7 @@ function GroupedListView({
       <div
         ref={attachScroller}
         data-tab-scroll-root="list"
-        className={scrollerClass}
+        {...scrollerProps}
       >
         {content}
       </div>
@@ -1026,6 +1045,11 @@ function StatusAccordionItem({
       wasVirtualized: false,
     };
   }
+  // On a restored tab, Base UI measures an already-open panel before
+  // marking it settled. Capping that first measurement to one viewport
+  // clamps the scroll root. Only cap after a real collapse or expand.
+  const [openSinceMount, setOpenSinceMount] = useState(isExpanded);
+  if (openSinceMount && !isExpanded) setOpenSinceMount(false);
   const isVirtualizedPanel = isExpanded
     ? !usePlainRows
     : closingSnapshotRef.current.wasVirtualized;
@@ -1111,6 +1135,10 @@ function StatusAccordionItem({
         data={issues}
         computeItemKey={computeItemKey}
         initialItemCount={Math.min(issues.length, VIRTUOSO_SEED_COUNT)}
+        // During the seed handoff Virtuoso briefly renders just its first
+        // window without spacers. Preserve the rows' CSS minimum so the
+        // browser cannot clamp a restored offset. Compact rows can grow.
+        style={{ minHeight: `calc(${issues.length} * ${LIST_ROW_HEIGHT})` }}
         defaultItemHeight={rowHeight}
         increaseViewportBy={{ top: 400, bottom: 400 }}
         components={listComponents}
@@ -1192,7 +1220,7 @@ function StatusAccordionItem({
       </div>
       <AccordionPanel
         animated={canAnimatePanel}
-        maxTransitionHeight={isVirtualizedPanel ? virtualMaxTransitionHeight : undefined}
+        maxTransitionHeight={isVirtualizedPanel && !openSinceMount ? virtualMaxTransitionHeight : undefined}
         onTransitionEnd={(e) => {
           if (e.target === e.currentTarget && e.propertyName === "height" && !isExpanded) {
             closingSnapshotRef.current = {

@@ -20,7 +20,7 @@ import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { WorkspaceLaunchDiscount } from "@multica/core/types";
-import { Gauge, Gift, Shield, Sparkles } from "@multica/ui/icons";
+import { Clock, Gauge, Gift, Shield } from "@multica/ui/icons";
 import type { IconComponent } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@multica/ui/components/ui/dialog";
@@ -133,7 +133,7 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   const markSeen = () => markSeenKey(launchOfferNoticeKey(wsId, userId));
   const surveyPending = useSessionPromptStore((s) => s.surveyPending);
   const sessionDialogOpen = useSessionPromptStore((s) => s.activeDialogs.length > 0);
-  const modalOpen = useModalStore((s) => s.modal !== null || s.limitRecoveryWorkspaceId !== null);
+  const modalOpen = useModalStore((s) => s.modal !== null);
   const blocked = surveyPending || sessionDialogOpen || modalOpen;
   const { data: summary } = useQuery(workspaceSubscriptionSummaryOptions(wsId));
   const eligible = summary?.availableActions.startTrial === true;
@@ -181,7 +181,7 @@ export function LaunchOfferDialog({ wsId, userId }: { wsId: string; userId?: str
   if (!visible) return null;
   const rows: { icon: IconComponent; title: string; body: string }[] = [
     {
-      icon: Sparkles,
+      icon: Clock,
       title: t(($) => $.launch.trial_title, { count: LAUNCH_TRIAL_DAYS }),
       body: t(($) => $.launch.trial_body),
     },

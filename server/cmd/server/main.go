@@ -839,6 +839,7 @@ func main() {
 
 	// Start background workers.
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	h.StartBrowserPush(sweepCtx, bus)
 	autopilotCtx, autopilotCancel := context.WithCancel(context.Background())
 	telemetryWorker := selfhosttelemetry.New(pool, version, telemetryConfig, slog.Default())
 	// Reuse the router's services here. In particular, the router wires the
@@ -1035,6 +1036,13 @@ func main() {
 		return sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
 	})); err != nil {
 		slog.Error("scheduler: register delegated failure recovery", "error", err)
+	}
+	// MUL-12400: expires queued tasks whose runtime is gone; the scan reads every
+	// long-queued task, so one replica runs each bucket.
+	if err := schedulerMgr.Register(scheduler.QueuedTaskExpiryJob(func(ctx context.Context) (int, error) {
+		return sweepExpiredQueuedTasks(ctx, taskSvc, runtimeReconnectGrace, queuedExpireBatchSize)
+	})); err != nil {
+		slog.Error("scheduler: register queued task expiry", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

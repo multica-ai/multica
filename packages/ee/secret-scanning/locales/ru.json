@@ -45,9 +45,13 @@
   "rule_gitlab_token": "токен GitLab",
   "rule_multica_token": "токен Multica",
   "rule_google_api_key": "API-ключ Google",
+  "rule_google_oauth_token": "токен Google OAuth",
   "rule_stripe_key": "ключ Stripe",
   "rule_npm_token": "токен npm",
   "rule_huggingface_token": "токен Hugging Face",
+  "rule_xai_api_key": "API-ключ xAI",
+  "rule_digitalocean_token": "токен DigitalOcean",
+  "rule_shopify_token": "токен Shopify",
   "rule_connection_string_password": "пароль базы данных",
   "rule_unknown": "секрет"
 }

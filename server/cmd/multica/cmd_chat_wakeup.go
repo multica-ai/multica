@@ -119,7 +119,7 @@ func newChatWakeupCommand() *cobra.Command {
 			}
 			return runChatWakeupAction(cmd, args[0], "finish", nil)
 		}}
-	finish.Flags().Bool("silent", false, "End this wakeup turn quietly without posting a reply (requires --note)")
+	finish.Flags().Bool("silent", false, "End this wakeup quietly without posting a reply (requires --note)")
 	finish.Flags().String("note", "", "Brief reason for silent dismissal (required with --silent, up to 500 characters)")
 	checkin := &cobra.Command{Use: "checkin <wakeup-id>", Args: cobra.ExactArgs(1), Short: "End a check turn quietly: nothing is sent to the user",
 		Long: "Run this from a turn a check (--every) started, when nothing needs the user's attention yet. The note is shown on the wakeup, this turn's reply is not delivered, and the next check runs on schedule.",

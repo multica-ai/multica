@@ -139,6 +139,8 @@ Open the issue's **execution log** and check the run's current status and what i
 3. Does the agent still have concurrency headroom?
 4. Does the daemon still have global execution capacity?
 
+The bottom status bar only alerts you about runs waiting on your own offline machines. If the runtime belongs to a teammate, ask them to bring it back online.
+
 An agent executes at most 6 runs concurrently by default; a single daemon executes at most 20. At the limit, new runs stay in the queue until an active one finishes. Runs also keep queueing while the runtime is offline; they only fail once that runtime has stopped heartbeating for longer than the reconnect grace and the run has itself waited that long, so a long queue behind a busy runtime is never expired for waiting, and assigning work to a machine that is already offline still leaves a full grace to bring it back.
 
 ```bash
@@ -182,6 +184,24 @@ If an AI coding tool such as Grok works in a terminal but times out in Multica D
 For a single agent, add the proxy variables its tool needs under [Environment variables](/agents-create#environment-variables-and-credentials), for example `HTTPS_PROXY=http://127.0.0.1:7897` for a local HTTP proxy. Use your actual proxy address. If you host Multica locally, add the local hosts that should connect directly to `NO_PROXY`, for example `localhost,127.0.0.1,::1`. Start a new run to apply the changes.
 
 These settings apply only to that agent's tool process, not to the daemon. If the daemon needs the proxy to reach the Multica server, or to fetch up-to-date model lists (it fetches them with its own environment), configure the daemon's launch environment separately. For a daemon that starts at login, see [Start at login](/daemon-runtimes#autostart).
+
+</Accordion>
+<Accordion title="CLI update fails with permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+If `multica update`, **Update** on the Runtimes page, or the daemon's auto-update fails with `create temp file: open /usr/local/bin/multica-update-…: permission denied`, your user cannot write to the directory the CLI is in. An update replaces the CLI in its own directory, as the user running it. Earlier versions of the install script used `sudo` to put the CLI in `/usr/local/bin`.
+
+**If only you use this CLI**, move it to your home directory. Wait for running tasks to finish, then run:
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Add the `export` line to `~/.bashrc` or `~/.zshrc` so new terminals can find the CLI. The restart also updates the path used by [start at login](/daemon-runtimes#autostart). If you use named profiles, run `multica daemon restart --profile <name>` for each one.
+
+**If several accounts share this CLI**, leave it where it is and have an administrator run the [install script](/cli) again. It upgrades the CLI in place with `sudo`. To stop the failing auto-updates, each account can run `multica config set disable_auto_update true` and then `multica daemon restart`.
 
 </Accordion>
 <Accordion title="Runs hang on macOS after a CLI upgrade" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
@@ -263,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: no email is sent; verification codes and invitation links are only written to the backend log.
+- **DEV mode**: no email is sent; verification codes and invitation links are written to the backend log. Owners and admins can also copy a pending [invitation link](/members-roles) in Settings → Members.
 - **Resend**: confirm the API key is valid and the sender address's domain is verified.
 - **SMTP**: confirm the host, port, credentials, and sender address, and use the error log to tell whether the failure happened at the connection, TLS, authentication, or delivery stage.
 

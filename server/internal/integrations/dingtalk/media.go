@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/publicip"
@@ -420,6 +421,7 @@ func (m *mediaResolver) ingest(ctx, fetchCtx context.Context, creds credentials,
 	if _, err := m.store.Upload(ctx, key, data, contentType, filename); err != nil {
 		return fail(mediaFailureDownload, fmt.Errorf("upload media: %w", err))
 	}
+	imageSize, _ := imagemetadata.Dimensions(data)
 	return channel.MediaRef{
 		Type:              res.kind(),
 		StorageKey:        key,
@@ -427,6 +429,7 @@ func (m *mediaResolver) ingest(ctx, fetchCtx context.Context, creds credentials,
 		Filename:          filename,
 		MimeType:          contentType,
 		SizeBytes:         int64(len(data)),
+		ImageSize:         imageSize,
 		InlinePlaceholder: res.placeholder(),
 		InlineIndex:       res.InlineIndex,
 	}, nil, nil

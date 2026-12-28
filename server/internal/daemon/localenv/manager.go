@@ -133,6 +133,9 @@ type record struct {
 type entry struct {
 	rec      record
 	stopping bool
+	// restarting keeps the checkout in place while Restart has stopped this
+	// environment and not started its successor yet.
+	restarting bool
 	// leaderDone is closed once the start command's own process has exited.
 	// It is nil for an environment adopted after a daemon restart, whose
 	// liveness is checked on its process group instead.
@@ -148,18 +151,21 @@ type Manager struct {
 	now    func() time.Time
 	client *http.Client
 
-	mu          sync.Mutex
-	envs        map[string]*entry
+	mu   sync.Mutex
+	envs map[string]*entry
+	// removing holds the checkouts being removed; nothing may start in them.
+	removing    map[string]bool
 	lastLogSwep time.Time
 }
 
 func NewManager(dir string, logger *slog.Logger) *Manager {
 	return &Manager{
-		dir:    dir,
-		logger: logger,
-		now:    time.Now,
-		client: &http.Client{Timeout: 2 * time.Second},
-		envs:   make(map[string]*entry),
+		dir:      dir,
+		logger:   logger,
+		now:      time.Now,
+		client:   &http.Client{Timeout: 2 * time.Second},
+		envs:     make(map[string]*entry),
+		removing: make(map[string]bool),
 	}
 }
 
@@ -251,6 +257,11 @@ func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, erro
 	for _, e := range m.envs {
 		if e.live() && !e.stopping && sameOwner(e.rec, task) && e.rec.Name == name && e.rec.RepoRoot == cfg.RepoRoot {
 			return m.viewLocked(e), nil
+		}
+	}
+	for removing := range m.removing {
+		if within(cfg.RepoRoot, removing) {
+			return Environment{}, ErrGone
 		}
 	}
 	port, err := m.allocatePortLocked()
@@ -368,6 +379,46 @@ func (m *Manager) Snapshot() []Environment {
 	}
 	sortEnvironments(out)
 	return out
+}
+
+// ReserveRemoval asks to remove the checkout at dir. It reports false while an
+// environment runs from inside it or is being restarted there. Otherwise no
+// environment can start in it until release is called.
+func (m *Manager) ReserveRemoval(dir string) (release func(), ok bool) {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removing[dir] {
+		return nil, false
+	}
+	for _, e := range m.envs {
+		if (e.live() || e.restarting) && within(e.rec.RepoRoot, dir) {
+			return nil, false
+		}
+	}
+	m.removing[dir] = true
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.removing, dir)
+	}, true
+}
+
+// HasActive never holds up a health probe behind a start or stop. While
+// the manager is changing, callers cannot safely assume it is idle.
+func (m *Manager) HasActive() bool {
+	if !m.mu.TryLock() {
+		return true
+	}
+	defer m.mu.Unlock()
+	for _, e := range m.envs {
+		if e.live() {
+			return true
+		}
+	}
+	return false
 }
 
 // Tick expires environments past their TTL, notices adopted ones that died,

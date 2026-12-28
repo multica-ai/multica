@@ -122,10 +122,6 @@ vi.mock("../../navigation", () => ({
 vi.mock("../../common/use-app-foreground", () => ({
   useAppForeground: () => true,
 }));
-vi.mock("../../layout/page-header", () => ({
-  CollapsedNavTrigger: () => <button type="button" data-testid="mock-collapsed-nav-trigger" />,
-  usePageHeaderTitleBar: () => ({ className: "", style: undefined }),
-}));
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: () => <span data-testid="mock-avatar" />,
 }));
@@ -187,10 +183,13 @@ vi.mock("../../voice", () => ({
   VoiceStrip: () => null,
 }));
 vi.mock("./project-wakeup-control", () => ({
-  ProjectWakeupControl: () => null,
+  ProjectWakeupControl: () => <div data-testid="wakeup-control" />,
 }));
 vi.mock("./project-workbench-lead-picker", () => ({
   ProjectWorkbenchLeadPicker: () => null,
+  ProjectLeadChooser: ({ onSelect }: { onSelect: (id: string) => void }) => (
+    <button data-testid="lead-chooser" onClick={() => onSelect("agent-c")} />
+  ),
 }));
 vi.mock("./project-icon", () => ({
   ProjectIcon: () => null,
@@ -303,15 +302,16 @@ function makeQueryClient() {
   return qc;
 }
 
-function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true) {
+function renderWorkbenchChat(qc: QueryClient, project: Project = PROJECT_BASE, visible = true, onSwapLeadAgent = vi.fn()) {
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en" resources={{ en: { chat, common, editor, issues, projects } }}>
         <ProjectWorkbenchChat
           visible={visible}
           project={project}
-          sessionId={SESSION_ID}
-          onSwapLeadAgent={vi.fn()}
+          sessionId={project.chat_session_id ?? ""}
+          onSwapLeadAgent={onSwapLeadAgent}
+          onToggleRightPanel={vi.fn()}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -349,6 +349,21 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
         steered: opts?.queue !== true,
       }),
     );
+  });
+
+  it("asks a member without a chat to choose, and does not let them write before", async () => {
+    const onSelect = vi.fn();
+    const project = { ...PROJECT_BASE, lead_agent_id: null, chat_session_id: null };
+    renderWorkbenchChat(makeQueryClient(), project, true, onSelect);
+
+    expect(screen.getByText(/Only you can see this conversation/)).toBeInTheDocument();
+    expect(screen.queryByTestId("wakeup-control")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("project-chat-starter-0")).not.toBeInTheDocument();
+    expect(mocks.editorProps.last).toMatchObject({ placeholder: "Choose a Lead Agent to start" });
+    expect(screen.getByTestId("workbench-chat-editor").closest("[aria-disabled=true]")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("lead-chooser"));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("agent-c");
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
   });
 
   it("loads recent context only for a visible workbench chat", () => {
@@ -574,12 +589,13 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     ]);
   });
 
-  it("renders CollapsedNavTrigger in the workbench chat header so mobile and collapsed-sidebar users can reopen navigation", () => {
-    const qc = makeQueryClient();
-    renderWorkbenchChat(qc);
-
-    const header = screen.getByTestId("project-workbench-chat").querySelector("header");
-    expect(header?.querySelector('[data-testid="mock-collapsed-nav-trigger"]')).toBeTruthy();
+  it("shows the shortcut in the right sidebar button's tooltip", async () => {
+    renderWorkbenchChat(makeQueryClient());
+    const button = screen.getByTestId("project-workbench-toggle-right-btn");
+    expect(button).toHaveAccessibleName("Toggle right sidebar");
+    act(() => button.focus());
+    const keycap = await screen.findByTitle("Enter");
+    expect(keycap.closest('[data-slot="tooltip-content"]')).toHaveTextContent("Toggle right sidebar");
   });
 
   it("MUL-11913: triggers manual Organize context from the header menu and appends the divider notice", async () => {

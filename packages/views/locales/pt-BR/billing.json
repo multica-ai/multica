@@ -467,7 +467,7 @@
     "started_one": "Seu teste de {{count}} dia do Business começou",
     "started_other": "Seu teste de {{count}} dias do Business começou",
     "unavailable_title": "Este espaço de trabalho não pode iniciar um teste",
-    "unavailable_body": "Ele já teve um teste ou tem um plano pago.",
+    "unavailable_body": "Ele já teve um teste ou tem um plano pago, ou você já usou o seu próprio teste.",
     "failed": "Não foi possível iniciar o teste. Tente de novo.",
     "card_title": "Teste o Business grátis",
     "card_description_one": "{{count}} dia de Business sem cartão. O espaço de trabalho volta ao Free quando o teste termina.",
@@ -549,5 +549,26 @@
     "success": "{{size}} liberados",
     "partial": "{{size}} liberados. Ainda restam alguns anexos; execute a limpeza de novo para liberar o resto.",
     "error": "Não foi possível liberar espaço. Tente novamente."
+  },
+  "autopilot_limit": {
+    "stopped": "As {{limit}} execuções de automação deste mês foram usadas, então as execuções agendadas e por webhook pararam.",
+    "stopped_no_figures": "As execuções de automação deste mês acabaram, então as execuções agendadas e por webhook pararam.",
+    "resumes": "Elas voltam em {{date}}. Você ainda pode executar automações manualmente.",
+    "stopped_until": "As {{limit}} execuções de automação deste mês foram usadas, então as execuções agendadas e por webhook ficam paradas até {{date}}.",
+    "manual_runs": "Você ainda pode executar automações manualmente.",
+    "subscribe_business": "Assinar o Business",
+    "buy_runs": "Comprar mais execuções",
+    "trial_note": "Sem cartão. As execuções voltam assim que o teste começa.",
+    "subscribe_note": "Ao assinar, a cota deste mês recomeça e as execuções voltam na hora.",
+    "admins_notified": "Os administradores do espaço de trabalho foram avisados.",
+    "ask_admin": "Peça mais execuções a um administrador do espaço de trabalho.",
+    "check_failed": "Não foi possível carregar as opções de upgrade.",
+    "recovered_title": "As automações voltaram a funcionar",
+    "recovered_trial": "Seu teste do Business começou e termina em {{date}}. A partir de agora, as execuções agendadas e por webhook iniciam normalmente.",
+    "recovered_body": "A partir de agora, as execuções agendadas e por webhook iniciam normalmente.",
+    "missed": "Não foi executada porque o limite foi atingido",
+    "ran_since": "Já foi executada novamente",
+    "run_missed": "Executar agora",
+    "view_autopilot": "Ver automação"
   }
 }

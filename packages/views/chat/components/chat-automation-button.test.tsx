@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast, Toaster } from "sonner";
 import { api } from "@multica/core/api";
 import { autopilotDetailOptions, autopilotListOptions } from "@multica/core/autopilots/queries";
-import type { Autopilot, AutopilotTrigger, ChatWakeup } from "@multica/core/types";
+import type { Autopilot, AutopilotQuotaUsage, AutopilotTrigger, ChatWakeup } from "@multica/core/types";
 import { NavigationProvider } from "../../navigation";
 import { renderWithI18n } from "../../test/i18n";
 import { ChatAutomationButton, V1ChatFollowupStrip } from "./chat-automation-button";
@@ -13,6 +13,7 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
   api: {
     listAutopilots: vi.fn(() => new Promise(() => {})),
+    getAutopilotQuotaUsage: vi.fn(() => new Promise<AutopilotQuotaUsage>(() => {})),
     getAutopilot: vi.fn(() => new Promise(() => {})),
     previewCron: vi.fn(() => new Promise(() => {})),
     updateAutopilot: vi.fn(async () => ({})),
@@ -123,6 +124,17 @@ describe("ChatAutomationButton", () => {
   it("is absent while the agent has nothing to come back for", () => {
     mount(button(), [routine("Other agent", { assignee_id: "agent-2" }), routine("Gone", { status: "archived" })]);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("does not promise a routine's next run that the used-up allowance will skip", async () => {
+    vi.mocked(api.getAutopilotQuotaUsage).mockResolvedValue({
+      action: "enforce", used: 10, reserved: 0, total: 10, limit: 10, reached: true,
+      period_start: null, period_end: null, reset_at: "2099-02-01T12:00:00Z", blocked_counts: null,
+    });
+    mount(button(), [routine("Digest", { next_run_at: "2099-01-02T09:00:00Z" })]);
+    open();
+
+    expect(await screen.findByText(/next After Feb 1/)).toBeVisible();
   });
 
   it("counts waiting follow-ups on the button and cancels one with Undo", async () => {

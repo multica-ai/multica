@@ -687,6 +687,43 @@ func (q *Queries) ListWorkspaceProjectIDs(ctx context.Context, arg ListWorkspace
 	return items, nil
 }
 
+const listWorkspaceUserIDsOutsideProject = `-- name: ListWorkspaceUserIDsOutsideProject :many
+SELECT m.user_id FROM member m
+WHERE m.workspace_id = $1 AND m.role <> 'guest'
+  AND NOT EXISTS (
+      SELECT 1 FROM project_member pm
+      WHERE pm.workspace_id = m.workspace_id
+        AND pm.project_id = $2 AND pm.user_id = m.user_id
+  )
+`
+
+type ListWorkspaceUserIDsOutsideProjectParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+// Who loses sight of a project when it becomes private. Guests are left out:
+// they saw it only as members, and hold no realtime connection.
+func (q *Queries) ListWorkspaceUserIDsOutsideProject(ctx context.Context, arg ListWorkspaceUserIDsOutsideProjectParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceUserIDsOutsideProject, arg.WorkspaceID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var user_id pgtype.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removeUserFromProjectsExcept = `-- name: RemoveUserFromProjectsExcept :execrows
 DELETE FROM project_member
 WHERE workspace_id = $1
@@ -706,6 +743,59 @@ func (q *Queries) RemoveUserFromProjectsExcept(ctx context.Context, arg RemoveUs
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const runMayReadProjects = `-- name: RunMayReadProjects :one
+WITH target AS (
+    SELECT unnest($3::uuid[]) AS project_id
+    UNION
+    SELECT i.project_id FROM issue i
+    WHERE i.workspace_id = $1 AND i.id = ANY($4::uuid[])
+    UNION
+    SELECT a.project_id FROM autopilot_run r
+    JOIN autopilot a ON a.id = r.autopilot_id
+    WHERE a.workspace_id = $1 AND r.id = $5::uuid
+      AND a.project_id IS NOT NULL
+)
+SELECT (NOT EXISTS (
+    SELECT 1 FROM target
+    LEFT JOIN project p ON p.workspace_id = $1 AND p.id = target.project_id
+    WHERE (p.visibility = 'private' AND cardinality($2::uuid[]) = 0)
+       OR EXISTS (
+           SELECT 1 FROM unnest($2::uuid[]) AS person(user_id)
+           LEFT JOIN member m ON m.workspace_id = $1 AND m.user_id = person.user_id
+           LEFT JOIN project_member pm ON pm.workspace_id = m.workspace_id
+               AND pm.project_id = target.project_id AND pm.user_id = m.user_id
+           WHERE (p.visibility = 'private' OR m.role = 'guest') AND pm.user_id IS NULL
+       )
+))::boolean AS allowed
+`
+
+type RunMayReadProjectsParams struct {
+	WorkspaceID    pgtype.UUID   `json:"workspace_id"`
+	UserIds        []pgtype.UUID `json:"user_ids"`
+	ProjectIds     []pgtype.UUID `json:"project_ids"`
+	IssueIds       []pgtype.UUID `json:"issue_ids"`
+	AutopilotRunID pgtype.UUID   `json:"autopilot_run_id"`
+}
+
+// Whether every person in user_ids may see everything a run reads: project_ids
+// (NULL means content outside any project), the current projects of issue_ids,
+// and the project of a run-only autopilot. The rule is that of
+// projectaccess.ForPrincipals. It is one statement so the answer comes from one
+// snapshot: with separate reads, removing one person and then adding the other
+// could pass although they never had access at the same time.
+func (q *Queries) RunMayReadProjects(ctx context.Context, arg RunMayReadProjectsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runMayReadProjects,
+		arg.WorkspaceID,
+		arg.UserIds,
+		arg.ProjectIds,
+		arg.IssueIds,
+		arg.AutopilotRunID,
+	)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
 }
 
 const touchProjectSearchIndexEntries = `-- name: TouchProjectSearchIndexEntries :exec

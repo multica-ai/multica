@@ -3,6 +3,8 @@ export * from "./mutations";
 export * from "./workspace-subscription-queries";
 export * from "./workspace-subscription-mutations";
 export * from "./recovery";
+export * from "./availability";
+export * from "./autopilot-limit";
 export * from "./plan-pricing";
 export * from "./paid-features";
 export * from "./plan-reads";

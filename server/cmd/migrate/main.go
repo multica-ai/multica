@@ -170,6 +170,17 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1062_browser_push_expires_idx":                             "idx_browser_push_expires",
+	"1061_browser_push_user_idx":                                "idx_browser_push_user",
+	"1059_comment_source_task_id_idx":                           "idx_comment_source_task_id",
+	"1054_project_member_chat_workspace_idx":                    "idx_project_member_chat_workspace",
+	"1051_agent_task_queue_claim_rank_idx":                      "idx_agent_task_queue_claim_rank",
+	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
+	"1046_agent_task_queue_issue_unfinished_idx":                "idx_agent_task_queue_issue_unfinished",
+	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1042_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1038_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1037_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
 	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
 	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
 	"1032_project_channel_session":                              "project_channel_session_idx",
@@ -554,6 +565,7 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"1052_drop_agent_task_queue_claim_candidates_index":     "idx_agent_task_queue_claim_candidates",
 	"885_drop_redundant_agent_task_queue_issue_id_index":    "idx_agent_task_queue_issue_id",
 	"886_drop_redundant_issue_project_index":                "idx_issue_project",
 	"887_drop_redundant_issue_workspace_index":              "idx_issue_workspace",

@@ -1932,7 +1932,12 @@ export function IssueDisplayControls({
   hideFilter = false,
   hideCardProperties = false,
   iconOnly = false,
+  iconClassName,
+  displayTrigger,
+  onLayoutSelect,
 }: {
+  displayTrigger?: React.ReactElement;
+  onLayoutSelect?: (mode: ViewMode) => void;
   scopedIssues: Issue[];
   hideViewToggle?: boolean;
   /** The host renders its own filter trigger (the view header's chip row). */
@@ -1941,6 +1946,8 @@ export function IssueDisplayControls({
   hideCardProperties?: boolean;
   /** A ghost icon button named only by its tooltip, for the issue view header. */
   iconOnly?: boolean;
+  /** Styles the icon-only trigger's glyph without changing the button's hit area. */
+  iconClassName?: string;
   dateFilter?: IssueDateFilter | null;
   onDateFilterChange?: (filter: IssueDateFilter | null) => void;
   /** Open saved view: menu marks the view's values checked-and-disabled;
@@ -2181,14 +2188,14 @@ export function IssueDisplayControls({
               render={
                 <TooltipTrigger
                   render={
-                    iconOnly ? (
+                    displayTrigger ?? (iconOnly ? (
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         className="text-muted-foreground"
                         aria-label={t(($) => $.display.button)}
                       >
-                        <LayoutIcon />
+                        <LayoutIcon className={iconClassName} />
                       </Button>
                     ) : (
                       <Button
@@ -2201,7 +2208,7 @@ export function IssueDisplayControls({
                         <span className={controlLabelClass}>{t(($) => $.display.button)}</span>
                         <ChevronDown className={cn("size-3 text-muted-foreground", controlLabelClass)} />
                       </Button>
-                    )
+                    ))
                   }
                 />
               }
@@ -2225,7 +2232,10 @@ export function IssueDisplayControls({
                     <Toggle
                       key={mode}
                       pressed={active}
-                      onPressedChange={() => act.setViewMode(mode)}
+                      onPressedChange={() => {
+                        act.setViewMode(mode);
+                        onLayoutSelect?.(mode);
+                      }}
                       title={t(($) => $.view[mode])}
                       className="relative h-auto min-w-0 flex-col gap-1 rounded-md px-0.5 py-1.5 text-caption font-normal text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:bg-transparent aria-pressed:text-foreground aria-pressed:hover:bg-transparent"
                     >

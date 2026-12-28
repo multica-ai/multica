@@ -417,6 +417,16 @@ function element(props: Partial<React.ComponentProps<typeof ChatInput>>) {
   );
 }
 
+it("exposes the editor area and the add menu separately from submit", () => {
+  const { container } = renderInput();
+  const composer = container.querySelector('[data-mc="chat-input"]')!;
+  const add = composer.querySelector<HTMLButtonElement>('[data-mc="chat-add"]');
+  expect(add).toHaveAttribute("aria-haspopup", "menu");
+  const editor = composer.querySelector('[data-mc="chat-input-editor"]');
+  expect(editor).toBeInTheDocument();
+  expect(editor).not.toContainElement(add);
+});
+
 it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
   renderInput({ slashSkills: skills });
@@ -797,6 +807,20 @@ describe("ChatInput focusRequest", () => {
     renderInput();
     expect(editorState.focused).toBe(0);
   });
+
+  it("reports each handled request, including one it mounts with", () => {
+    // The Chat page mounts its composer in the same commit as a switch on a
+    // narrow screen; that request still lands, and is reported so the page can
+    // stop passing it to a later composer.
+    const onFocusRequestApplied = vi.fn();
+    const { rerender } = renderInput({ focusRequest: 3, onFocusRequestApplied });
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenLastCalledWith(3);
+
+    rerender(element({ focusRequest: 0, onFocusRequestApplied }));
+    expect(editorState.focused).toBe(1);
+    expect(onFocusRequestApplied).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("ChatInput conversation starter send", () => {
@@ -989,6 +1013,19 @@ describe("ChatInput page context", () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
+  });
+
+  it("sends an attached private document without its title", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Salary review", group: "current", privateDoc: true } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Salary review");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Private doc](mention://doc/doc-1)\n\nSummarize this");
   });
 
   describe("with the open document read from the cache", () => {
@@ -1335,26 +1372,6 @@ describe("ChatInput project context", () => {
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
-  });
-
-  it("keeps leftAdornment above its avatar floor during a run", () => {
-    renderInput({
-      isRunning: true,
-      allowSubmitWhileRunning: true,
-      canSteerWhileRunning: true,
-      leftAdornment: <button type="button">Fixture Agent</button>,
-    });
-
-    const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
-    const leftAdornmentSlot = agentTrigger.parentElement!;
-    expect(leftAdornmentSlot).toHaveClass(
-      "min-w-12",
-      "max-w-max",
-      "basis-12",
-      "grow",
-      "shrink-0",
-      "overflow-hidden",
-    );
   });
 
   it("queues one message from the send button's context menu, then returns to steering", async () => {

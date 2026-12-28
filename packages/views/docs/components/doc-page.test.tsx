@@ -13,6 +13,7 @@ import {
 } from "../../platform/scroll-restoration";
 import { DOC_COMMENT_SHORTCUT, DocPage } from "./doc-page";
 import enDocs from "../../locales/en/docs.json";
+import enCommon from "../../locales/en/common.json";
 import enEditor from "../../locales/en/editor.json";
 import enIssues from "../../locales/en/issues.json";
 
@@ -30,13 +31,17 @@ const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditi
   }
   return {
     ApiError,
-    editorProps: { selectionAction: undefined as undefined | { onSelect: () => boolean | void } },
+    editorProps: {
+      selectionAction: undefined as undefined | { onSelect: () => boolean | void },
+      docIssueCreate: undefined as undefined | { docId: string; docTitle: string },
+    },
     editorMode: { buffered: false, consumeLiveAnswerOnCollab: false },
     liveEditingOff: new Set<string>(),
     toastError: vi.fn(),
     composerFocusCalls: [] as string[],
     navMock: {
       pathname: "/review/docs/runbook",
+      hash: "",
       push: vi.fn(),
       getShareableUrl: (path: string) => `https://app.multica.ai${path}`,
       searchParams: new URLSearchParams(),
@@ -46,6 +51,7 @@ const { apiMock, ApiError, live, collabState, editorProps, editorMode, liveEditi
       openDocInNewWindow: undefined as
         | undefined
         | ((path: string, title: string) => void),
+      openInDesktop: undefined as undefined | ((path: string) => void),
     },
     apiMock: {
       getDoc: vi.fn(), updateDoc: vi.fn(), deleteDoc: vi.fn(), listDocTree: vi.fn(),
@@ -79,7 +85,7 @@ vi.mock("@multica/core/paths", async (original) => ({
   }),
 }));
 vi.mock("@multica/core/workspace/hooks", () => ({
-  useActorName: () => ({ getActorName: () => "Reviewer" }),
+  useActorName: () => ({ getActorName: () => "Reviewer", isActorLoading: () => false }),
 }));
 vi.mock("../../navigation", () => ({
   useNavigation: () => navMock,
@@ -95,7 +101,9 @@ vi.mock("../../editor", () => ({
     placeholder?: string;
     onUpdate?: (value: string) => void;
     selectionAction?: { onSelect: () => boolean | void };
-  }>(function ContentEditor({ value, defaultValue = "", placeholder, onUpdate, selectionAction }, ref) {
+    docIssueCreate?: { docId: string; docTitle: string };
+  }>(function ContentEditor({ value, defaultValue = "", placeholder, onUpdate, selectionAction, docIssueCreate }, ref) {
+    if (docIssueCreate) editorProps.docIssueCreate = docIssueCreate;
     const [text, setText] = useState(value ?? defaultValue);
     const pending = useRef<string | null>(null);
     const current = !editorMode.buffered && value !== undefined ? value : text;
@@ -194,8 +202,10 @@ let qc: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
   navMock.pathname = "/review/docs/runbook";
+  navMock.hash = "";
   navMock.openInNewTab = undefined;
   navMock.openDocInNewWindow = undefined;
+  navMock.openInDesktop = undefined;
   composerFocusCalls.length = 0;
   editorMode.buffered = false;
   editorMode.consumeLiveAnswerOnCollab = false;
@@ -216,7 +226,7 @@ function mount(content: string, children = <DocPage docId={doc.id} />) {
   apiMock.getDoc.mockResolvedValue({ ...doc, content });
   return render(
     <QueryClientProvider client={qc}>
-      <I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor, issues: enIssues } }}>
+      <I18nProvider locale="en" resources={{ en: { common: enCommon, docs: enDocs, editor: enEditor, issues: enIssues } }}>
         {children}
       </I18nProvider>
     </QueryClientProvider>,
@@ -242,6 +252,20 @@ it("refuses to start a discussion on a selection longer than the server accepts"
   toastError.mockClear();
   expect(select(4000)).toBe(true);
   expect(toastError).not.toHaveBeenCalled();
+});
+
+it("keeps a private doc's title out of issues created from it", async () => {
+  collabState.value = { mode: "solo" };
+  mount("Steps");
+  await screen.findByTestId("prose");
+  expect(editorProps.docIssueCreate).toEqual({ docId: "runbook", docTitle: "Release runbook" });
+
+  act(() => {
+    qc.setQueryData<Doc>(docKeys.detail("review-ws", doc.id), (old) => ({ ...old!, visibility: "private", ownerId: "reviewer" }));
+  });
+  await waitFor(() =>
+    expect(editorProps.docIssueCreate).toEqual({ docId: "runbook", docTitle: "Private doc" }),
+  );
 });
 
 it("shows the doc readonly until its editor does", async () => {
@@ -689,6 +713,20 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     expect(storedBody()).toBe("Steps and the last words");
   });
 
+  // Safari closes a tab after `beforeunload`, without a `pagehide`.
+  it.each([["beforeunload"], ["pagehide"], ["beforeunload", "pagehide"]])("saves text typed inside the editor's pause when the page goes away (%s %s)", async (...events) => {
+    mount(doc.content);
+    fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps and the last words" } });
+    expect(apiMock.updateDoc).not.toHaveBeenCalled();
+
+    for (const type of events) window.dispatchEvent(new Event(type));
+
+    expect(apiMock.updateDoc).toHaveBeenCalledExactlyOnceWith(
+      doc.id,
+      expect.objectContaining({ content: "Steps and the last words" }),
+    );
+  });
+
   it("keeps text typed inside the pause in the backup when the latest copy is loaded after a conflict", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const latest = { ...doc, content: "Steps from another editor", revision: 2 };
@@ -753,9 +791,23 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     expect(openSpy).toHaveBeenCalledWith(
       "https://app.multica.ai/review/docs/runbook",
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
     webView.unmount();
+
+    // Web with openInDesktop: exposes Open in Desktop and forwards current path + hash.
+    const openInDesktop = vi.fn();
+    navMock.openInDesktop = openInDesktop;
+    navMock.pathname = "/review/docs/runbook";
+    navMock.hash = "#comment-c1";
+    const webDesktopView = mount(doc.content);
+    await screen.findByDisplayValue("Release runbook");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in Desktop" }));
+    expect(openInDesktop).toHaveBeenCalledWith("/review/docs/runbook#comment-c1");
+    navMock.openInDesktop = undefined;
+    navMock.hash = "";
+    webDesktopView.unmount();
 
     // Desktop main window: both actions available.
     const openInNewTab = vi.fn();

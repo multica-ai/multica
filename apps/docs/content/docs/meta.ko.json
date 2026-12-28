@@ -12,6 +12,7 @@
     "workspaces",
     "workspace-docs",
     "members-roles",
+    "two-step-verification",
     "delete-account",
     "team-agent-pool",
     "analytics",

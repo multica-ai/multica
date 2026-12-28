@@ -122,9 +122,9 @@ On the agent's detail page you can keep adjusting:
 | **Environment variables** | Inject variables when the AI coding tool starts. |
 | **Custom arguments** | Appended item by item to the AI coding tool's CLI arguments. |
 | **MCP** | Configure MCP servers for AI coding tools that support them: add one just for this agent, or pick from the workspace's shared MCP servers. |
-| **Messaging** | Connect this agent to chat platforms such as Feishu, Slack, DingTalk, WeCom, or Telegram. |
+| **Messaging** | Connect this agent to chat platforms such as Feishu, Slack, DingTalk, WeCom (self-hosted only), or Telegram. |
 
-The daemon hosting the runtime also has a global concurrency cap (default 20); the effective concurrency is the smaller of the two.
+The runtime can also set its own concurrency limit across all agents bound to it (no limit by default), and the daemon hosting it has a global concurrency cap (default 20); effective concurrency is bounded by every active limit.
 
 Editing configuration does not change runs already running. Later runs use the agent configuration saved at the time the runtime picks them up.
 
@@ -162,7 +162,7 @@ An agent's **MCP** tab lists the MCP servers it can use in three groups:
 | **From the workspace library** | Shared workspace servers assigned to this agent; see the next section. |
 | **Inherited from runtime** | The AI coding tool's own user configuration on the runtime's machine, read-only. It can be read only while a local runtime is online. |
 
-When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**. Antigravity is the exception: its own server wins over a Multica server with the same name, so the runtime server is marked **Name conflict** and the run fails before it starts; see [Local MCP configuration](/daemon-runtimes#local-mcp).
+When names collide, the agent's own entry wins over an assigned workspace server, and both win over a runtime server with the same name. The entry that loses is marked **Overridden** or **Overridden by Multica**. Antigravity is the exception: its own server wins over a Multica server with the same name, so the runtime server is marked **Name conflict** and the run uses it; see [Local MCP configuration](/daemon-runtimes#local-mcp).
 
 ### Shared workspace MCP servers
 

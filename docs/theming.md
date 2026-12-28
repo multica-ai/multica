@@ -256,6 +256,13 @@ those change without notice. Anchors, slots and hooks stay until the next
 | `[data-mc="nav-item"]` | A row in the sidebar; `data-active` is `true` on the current one. |
 | `[data-mc="panel-section"]` | A labelled group of rows, headed by an `h3`, in the sidebar or a detail page's property panel. Scope it with `[data-mc="sidebar"] [data-mc="panel-section"]` for the sidebar only. |
 | `[data-mc="page"]` | The rounded canvas that holds the current page. |
+| `[data-mc="pill-button"]` | A property or context pill. On a clearable pill the anchor covers the trigger and its clear action together. |
+| `[data-mc="assignee-bar"]` | The quick assignment row, including the label and the full picker. |
+| `[data-mc="assignee-track"]` | The scrollable group of frequent and pinned assignees, excluding the full picker. |
+| `[data-mc="issue-form-section"]` | A section of the new issue form. `data-section` is `header`, `assignees`, `title`, `description`, `properties` or `footer`. The header carries `data-expanded` (`true` or `false`) for the form or its source preview. |
+| `[data-mc="assignee-chip"]` | A quick assignee choice, including its clear action. `data-selected` is `true` or `false`. |
+| `[data-mc="segmented-toggle"]` | The track of a segmented control. |
+| `[data-mc="segmented-toggle-indicator"]` | The moving background of the selected segment. |
 | `[data-mc="page-header"]` | The bar at the top of a page, with its title and actions. |
 | `[data-mc="window-toolbar"]` | Desktop only: the toolbar above the rail. |
 | `[data-mc="tab-bar"]` | Desktop only: the tab strip above the page. |
@@ -273,6 +280,8 @@ those change without notice. Anchors, slots and hooks stay until the next
 | `[data-mc="comment-composer"]` | The box for writing a new comment. |
 | `[data-mc="chat-window"]` | The chat panel. |
 | `[data-mc="chat-input"]` | The message box in chat. |
+| `[data-mc="chat-input-editor"]` | The editable area of the chat composer, excluding context pills and actions. |
+| `[data-mc="chat-add"]` | The button for adding a file or project context to a chat message. |
 | `[data-mc="chat-message"]` | One message in a chat; `data-role` is `user` or `assistant`. |
 | `[data-mc="chat-bubble"]` | The bubble around a user message. Assistant replies have none: they are full-width rich text. |
 | `[data-mc="inbox-item"]` | One notification in the inbox; `data-read` is `true` or `false`, and `data-selected` is `true` on the one open in the detail pane. |
@@ -309,12 +318,15 @@ selectors:
 ```
 
 UI primitives carry a `data-slot`; these are public too: `button` (also
-`data-variant` and `data-size`), `input`, `textarea`, `switch`, `checkbox`,
+`data-variant` and `data-size`), `input`, `textarea`, `switch`, `switch-thumb`, `checkbox`,
 `select-trigger`, `select-content`, `select-item`,
 `dropdown-menu-content`, `dropdown-menu-item`, `popover-content`,
 `tooltip-content`, `dialog-overlay`, `dialog-content`,
-`alert-dialog-content`, `sheet-content`, `tabs-list`, `tabs-trigger`,
+`alert-dialog-content`, `sheet-content`, `tabs-list`, `tabs-trigger`, `tabs-indicator`,
 `card`, `kbd`, `separator`. Line icons are `svg.icon`.
+
+On a `tabs-list`, `data-variant` is `default` for a filled track or `line`
+for an underline. Scope the indicator to the variant you want to style.
 
 Every button is `[data-slot="button"]`, including one that opens a menu,
 popover, tooltip or dialog. `data-variant` is `default`, `outline`, `brand`,
@@ -663,6 +675,8 @@ and dark differ, both defaults are given.
 | `--status-backlog` | `var(--muted-foreground)` | Backlog status icon. |
 | `--status-todo` | `var(--muted-foreground)` | Todo status icon. |
 | `--status-in-progress` | `var(--warning)` | In progress status icon. |
+| `--status-started` | `var(--warning)` | In progress projects, and custom in progress statuses without a colour of their own. A mark or a fill, not text. |
+| `--status-started-foreground` | `white` | Text on a `status-started` fill, such as the project status badge. |
 | `--status-in-review` | `var(--success)` | In review status icon. |
 | `--status-done` | `var(--info)` | Done status icon. |
 | `--status-blocked` | `var(--destructive)` | Blocked status icon. |
@@ -951,7 +965,7 @@ and dark differ, both defaults are given.
 | `--code-background` | `color-mix(in srgb, var(--foreground) 3%, transparent)` | Inline code fill. |
 | `--code-border-color` | `color-mix(in srgb, var(--foreground) 5%, transparent)` | Inline code border. |
 | `--code-color` | `color-mix(in srgb, var(--foreground) 75%, transparent)` | Inline code text. |
-| `--code-padding` | `0.125rem 0.375rem` | Inline code padding. |
+| `--code-padding` | `0 0.375rem` | Inline code padding. |
 | `--code-radius` | `var(--radius-sm)` | Inline code corners. |
 | `--code-block-background` | `var(--muted)` | Code block fill. |
 | `--code-block-border` | `none` | Code block border, e.g. `1px solid var(--border)`. |

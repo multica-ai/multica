@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -28,7 +29,7 @@ var (
 	errProjectChatNotOwner          = errors.New("only the project chat owner can manage its Lead Agent")
 )
 
-func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
+func (h *Handler) workspaceFlagEvalContext(r *http.Request) context.Context {
 	ctx := r.Context()
 	if ec := featureflag.EvalContextFrom(ctx); ec.WorkspaceID == "" {
 		if wsID := h.resolveWorkspaceID(r); wsID != "" {
@@ -38,7 +39,23 @@ func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
 			})
 		}
 	}
-	return featureflags.MulticaV1Enabled(ctx, h.FeatureFlags)
+	return ctx
+}
+
+func (h *Handler) multicaV1EnabledForRequest(r *http.Request) bool {
+	return featureflags.MulticaV1Enabled(h.workspaceFlagEvalContext(r), h.FeatureFlags)
+}
+
+func (h *Handler) requireMulticaV1Enabled(w http.ResponseWriter, r *http.Request) bool {
+	if !h.multicaV1EnabledForRequest(r) {
+		writeErrorCode(w, http.StatusForbidden, "feature_disabled", "multica_v1 is not enabled for this workspace")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) projectWorkbenchEnabledForRequest(r *http.Request) bool {
+	return featureflags.ProjectWorkbenchEnabled(h.workspaceFlagEvalContext(r), h.FeatureFlags)
 }
 
 func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.Request) bool {
@@ -49,15 +66,90 @@ func (h *Handler) requireProjectWorkbenchEnabled(w http.ResponseWriter, r *http.
 	return true
 }
 
-func (h *Handler) fillProjectChatOwner(ctx context.Context, resp *ProjectResponse, project db.Project) {
-	if !project.ChatSessionID.Valid {
+// projectChatViewer is the person whose own lead, chat and check-in a project
+// response carries: the caller, or for a run in somebody's project chat the
+// owner of that chat. Any other agent request gets nobody's.
+func (h *Handler) projectChatViewer(r *http.Request, workspaceID pgtype.UUID) pgtype.UUID {
+	userID := requestUserID(r)
+	if ok, err := h.requestRepresentsUser(r, userID, workspaceID); err == nil && ok {
+		return parseUUIDOrInvalid(userID)
+	}
+	if !isTaskTokenRequest(r) {
+		return pgtype.UUID{}
+	}
+	task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
+	if err != nil || !task.ChatSessionID.Valid {
+		return pgtype.UUID{}
+	}
+	session, err := h.Queries.GetChatSession(r.Context(), task.ChatSessionID)
+	if err != nil || !session.IsProjectMain || session.WorkspaceID != workspaceID {
+		return pgtype.UUID{}
+	}
+	return session.CreatorID
+}
+
+func (h *Handler) fillProjectChat(r *http.Request, resp *ProjectResponse, project db.Project) {
+	resps := []ProjectResponse{*resp}
+	h.fillProjectChats(r, resps, []db.Project{project})
+	*resp = resps[0]
+}
+
+// fillProjectChats gives each response the caller's own lead, chat and check-in
+// (MUL-12129). Another member's never appear, not even when the lookup fails.
+func (h *Handler) fillProjectChats(r *http.Request, resps []ProjectResponse, projects []db.Project) {
+	if len(projects) == 0 {
 		return
 	}
-	rows, err := h.Queries.ListChatSessionCreators(ctx, []pgtype.UUID{project.ChatSessionID})
-	if err != nil || len(rows) == 0 {
+	ctx, workspaceID := r.Context(), projects[0].WorkspaceID
+	viewer := h.projectChatViewer(r, workspaceID)
+	sessions, err := h.projectChatSessions(ctx, projects)
+	var views []db.Project
+	if err == nil {
+		creators := make(map[pgtype.UUID]pgtype.UUID, len(sessions))
+		for id, session := range sessions {
+			creators[id] = session.CreatorID
+		}
+		views, err = service.ProjectChatsForUser(ctx, h.Queries, workspaceID, viewer, projects, creators)
+	}
+	if err != nil {
+		slog.Warn("load project chats failed", append(logger.RequestAttrs(r), "error", err)...)
+		for i := range resps {
+			setProjectChatFields(&resps[i], service.WithoutProjectChat(projects[i]))
+		}
 		return
 	}
-	applyProjectChatBinding(resp, rows[0])
+	for i := range resps {
+		setProjectChatFields(&resps[i], views[i])
+		if !views[i].ChatSessionID.Valid {
+			continue
+		}
+		resps[i].ChatSessionOwnerID = uuidToPtr(viewer)
+		if session, ok := sessions[views[i].ChatSessionID]; ok {
+			applyProjectChatBinding(&resps[i], session)
+		}
+	}
+}
+
+// projectChatSessions loads the original chats of the projects by session id.
+func (h *Handler) projectChatSessions(ctx context.Context, projects []db.Project) (map[pgtype.UUID]db.ListChatSessionCreatorsRow, error) {
+	var ids []pgtype.UUID
+	for _, p := range projects {
+		if p.ChatSessionID.Valid {
+			ids = append(ids, p.ChatSessionID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := h.Queries.ListChatSessionCreators(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[pgtype.UUID]db.ListChatSessionCreatorsRow, len(rows))
+	for _, row := range rows {
+		out[row.ID] = row
+	}
+	return out, nil
 }
 
 func applyProjectChatBinding(resp *ProjectResponse, session db.ListChatSessionCreatorsRow) {
@@ -70,32 +162,21 @@ func applyProjectChatBinding(resp *ProjectResponse, session db.ListChatSessionCr
 	}
 }
 
-func (h *Handler) fillProjectChatOwners(ctx context.Context, resps []ProjectResponse, projects []db.Project) {
-	sessionIDs := make([]pgtype.UUID, 0, len(projects))
-	for _, p := range projects {
-		if p.ChatSessionID.Valid {
-			sessionIDs = append(sessionIDs, p.ChatSessionID)
+// broadcastProject is resp for everyone in the workspace. One payload reaches
+// every member, so it leaves out the check-in, which is one person's. It keeps
+// the ids of the original chat: installed mobile clients replace their cached
+// project with this payload, and its owner would lose the chat until the next
+// load.
+func (h *Handler) broadcastProject(ctx context.Context, resp ProjectResponse, project db.Project) ProjectResponse {
+	resp.ChatSessionOwnerID = nil
+	setProjectChatFields(&resp, service.WithoutProjectChat(project))
+	resp.LeadAgentID, resp.ChatSessionID = uuidToPtr(project.LeadAgentID), uuidToPtr(project.ChatSessionID)
+	if sessions, err := h.projectChatSessions(ctx, []db.Project{project}); err == nil {
+		if session, ok := sessions[project.ChatSessionID]; ok {
+			applyProjectChatBinding(&resp, session)
 		}
 	}
-	if len(sessionIDs) == 0 {
-		return
-	}
-	rows, err := h.Queries.ListChatSessionCreators(ctx, sessionIDs)
-	if err != nil {
-		return
-	}
-	bySession := make(map[string]db.ListChatSessionCreatorsRow, len(rows))
-	for _, row := range rows {
-		bySession[uuidToString(row.ID)] = row
-	}
-	for i := range resps {
-		if resps[i].ChatSessionID == nil {
-			continue
-		}
-		if session, ok := bySession[*resps[i].ChatSessionID]; ok {
-			applyProjectChatBinding(&resps[i], session)
-		}
-	}
+	return resp
 }
 
 // truncateRunesWithEllipsis clips s to at most maxRunes Unicode code points so
@@ -163,7 +244,7 @@ func (h *Handler) validateProjectLeadAgent(
 }
 
 type projectWorkbenchBindingResult struct {
-	Project         db.Project
+	Chat            service.ProjectChat
 	Session         *db.ChatSession
 	SessionCreated  bool
 	SessionUpdated  bool
@@ -173,7 +254,8 @@ type projectWorkbenchBindingResult struct {
 	RestoredDrafts  []service.RestoredChatDraft
 }
 
-// bindOrSwapProjectLeadAgentTx attaches or hot-swaps a Project's Lead Agent
+// bindOrSwapProjectLeadAgentTx attaches or hot-swaps one person's Lead Agent
+// in a Project, and touches nobody else's (MUL-12129). It works
 // inside the caller's transaction while isolating CLI resume pointers per
 // (chat_session_id, agent_id) so the new Lead never resumes the previous Lead's
 // provider session. Queued human follow-up tasks on the outgoing Lead are
@@ -183,12 +265,13 @@ type projectWorkbenchBindingResult struct {
 func (h *Handler) bindOrSwapProjectLeadAgentTx(
 	ctx context.Context,
 	qtx *db.Queries,
-	project db.Project,
+	chat service.ProjectChat,
 	agent db.Agent,
 	creatorUserID pgtype.UUID,
 	preparedSwap ...service.PreparedChatTaskEnqueue,
 ) (projectWorkbenchBindingResult, error) {
 	var out projectWorkbenchBindingResult
+	project := chat.Project
 
 	// Private-project scope check: the Lead Agent's owner must be able to see
 	// the private project (evaluated against the in-tx member list so a
@@ -217,16 +300,10 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		if err != nil {
 			return out, fmt.Errorf("create project main chat session: %w", err)
 		}
-		updated, err := qtx.SetProjectLeadAgentAndChatSession(ctx, db.SetProjectLeadAgentAndChatSessionParams{
-			ID:            project.ID,
-			WorkspaceID:   project.WorkspaceID,
-			LeadAgentID:   agent.ID,
-			ChatSessionID: session.ID,
-		})
-		if err != nil {
+		if err := chat.SetLead(ctx, qtx, agent.ID, session.ID); err != nil {
 			return out, fmt.Errorf("bind project lead agent: %w", err)
 		}
-		out.Project = updated
+		out.Chat = chat
 		out.Session = &session
 		out.SessionCreated = true
 		return out, nil
@@ -235,16 +312,16 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 	if _, err := qtx.LockChatSessionForRuntimeBind(ctx, project.ChatSessionID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Prior session was deleted; create a fresh main chat session cleanly.
-			project.ChatSessionID = pgtype.UUID{Valid: false}
-			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, project, agent, creatorUserID)
+			chat.Project.ChatSessionID = pgtype.UUID{Valid: false}
+			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, chat, agent, creatorUserID)
 		}
 		return out, fmt.Errorf("lock project chat session: %w", err)
 	}
 	session, err := qtx.GetChatSession(ctx, project.ChatSessionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			project.ChatSessionID = pgtype.UUID{Valid: false}
-			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, project, agent, creatorUserID)
+			chat.Project.ChatSessionID = pgtype.UUID{Valid: false}
+			return h.bindOrSwapProjectLeadAgentTx(ctx, qtx, chat, agent, creatorUserID)
 		}
 		return out, fmt.Errorf("load project chat session: %w", err)
 	}
@@ -493,16 +570,10 @@ func (h *Handler) bindOrSwapProjectLeadAgentTx(
 		out.NoticeMessage = &notice
 	}
 
-	updated, err := qtx.SetProjectLeadAgentAndChatSession(ctx, db.SetProjectLeadAgentAndChatSessionParams{
-		ID:            project.ID,
-		WorkspaceID:   project.WorkspaceID,
-		LeadAgentID:   agent.ID,
-		ChatSessionID: session.ID,
-	})
-	if err != nil {
+	if err := chat.SetLead(ctx, qtx, agent.ID, session.ID); err != nil {
 		return out, fmt.Errorf("update project lead agent: %w", err)
 	}
-	out.Project = updated
+	out.Chat = chat
 	out.Session = &session
 	return out, nil
 }
@@ -679,8 +750,8 @@ func (h *Handler) EditProjectDescription(w http.ResponseWriter, r *http.Request)
 	resp := projectToResponse(updated)
 	h.fillProjectIssueStats(ctx, &resp, updated)
 	resp.ResourceCount = h.loadProjectResourceCount(ctx, updated.ID)
-	h.fillProjectChatOwner(ctx, &resp, updated)
-	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": resp})
+	h.fillProjectChat(r, &resp, updated)
+	h.publish(protocol.EventProjectUpdated, workspaceID, actorType, actorID, map[string]any{"project": h.broadcastProject(ctx, resp, updated)})
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -738,7 +809,7 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
-	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost)
+	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost, requestCookieLocale(r))
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, status)
@@ -796,6 +867,16 @@ func (h *Handler) CompactProjectChat(w http.ResponseWriter, r *http.Request) {
 	if !h.requireProjectVisible(w, r, workspaceID, project.ID, http.StatusNotFound, "project not found") {
 		return
 	}
+	chat, err := service.ProjectChatForUser(r.Context(), h.Queries, project, user)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load project chat")
+		return
+	}
+	if !chat.IsOriginal() && !chat.Project.ChatSessionID.Valid {
+		writeErrorCode(w, http.StatusForbidden, "chat_forbidden", "only the project chat owner can organize context")
+		return
+	}
+	project = chat.Project
 	if project.ArchivedAt.Valid || !project.ChatSessionID.Valid {
 		writeErrorCode(w, http.StatusConflict, "chat_unavailable", "project chat is not active")
 		return
@@ -864,7 +945,6 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	resp := projectToResponse(updated)
-	h.fillProjectChatOwner(r.Context(), &resp, updated)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -971,9 +1051,9 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 
 	var b strings.Builder
 	if hasRollingSummary {
-		b.WriteString("[Project Conversation Rolling Summary — earlier decisions and context]\n")
+		b.WriteString("[Project Conversation Rolling Summary — working recap, not authoritative]\n")
 		b.WriteString(rollingSummary)
-		b.WriteString("\n[Note: Full earlier messages remain stored in this session. If you need an exact detail omitted from this summary, search them with `multica chat search \"<keywords>\"` and inspect surrounding turns with `multica chat history --around <message_id>`.]\n[End Rolling Summary]")
+		b.WriteString("\n[Note: This summary is a non-authoritative recap and may be incomplete, outdated, or wrong. Whenever it conflicts with explicit records (Project Overview, issues, or recent verbatim turns), or when a high-impact action (merge, deploy, permissions, or scope override) is supported only by this summary, verify the original messages in this private chat with `multica chat search \"<keywords>\"` and `multica chat history --around <message_id>` (confirming member, target, action, and conditions) before acting. Full earlier messages remain stored in this session.]\n[End Rolling Summary]")
 		if len(selectedLines) > 0 {
 			b.WriteString("\n\n")
 		}
@@ -1035,6 +1115,40 @@ type projectKickoffTaskContext struct {
 	ProjectID      string `json:"project_id"`
 }
 
+// requestCookieLocale reads the web client's `multica-locale` cookie when
+// present so users without a saved `"user".language` still get their active UI
+// locale on HTTP-triggered project actions.
+func requestCookieLocale(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	c, err := r.Cookie("multica-locale")
+	if err != nil || c == nil {
+		return ""
+	}
+	decoded, err := url.QueryUnescape(strings.TrimSpace(c.Value))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(decoded)
+}
+
+// requestPreferredLocales returns the caller's HTTP locale hints in priority
+// order (explicit `multica-locale` cookie before browser `Accept-Language`).
+func requestPreferredLocales(r *http.Request) []string {
+	if r == nil {
+		return nil
+	}
+	var out []string
+	if cookie := requestCookieLocale(r); cookie != "" {
+		out = append(out, cookie)
+	}
+	if al := strings.TrimSpace(r.Header.Get("Accept-Language")); al != "" {
+		out = append(out, al)
+	}
+	return out
+}
+
 // tryEnqueueProjectLeadKickoff best-effort enqueues a single, hidden,
 // context-aware opening turn for a Project's newly bound Lead Agent (MUL-11612).
 // Runs in its own short transaction after project commit so kickoff eligibility
@@ -1046,6 +1160,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	session db.ChatSession,
 	createdResources []db.ProjectResource,
 	isLegacyAdoption bool,
+	requestLocales ...string,
 ) {
 	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
 		return
@@ -1053,7 +1168,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 		WorkspaceID: uuidToString(project.WorkspaceID),
 	})
-	if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+	if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
 		return
 	}
 	// Verify Lead Agent invocation permission AND private-project scope for
@@ -1102,7 +1217,18 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 		}
 	}
 
-	prompt := buildProjectLeadKickoffPrompt(project, resources, existingIssues, issuePrefix, isLegacyAdoption)
+	localePrefs := make([]string, 0, 1+len(requestLocales))
+	if session.CreatorID.Valid {
+		if owner, uerr := h.Queries.GetUser(ctx, session.CreatorID); uerr == nil {
+			if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+				localePrefs = append(localePrefs, lang)
+			}
+		}
+	}
+	localePrefs = append(localePrefs, requestLocales...)
+	_, memberLanguageLabel := service.ResolveSupportedUILocale(localePrefs...)
+
+	prompt := buildProjectLeadKickoffPrompt(project, resources, existingIssues, issuePrefix, isLegacyAdoption, memberLanguageLabel)
 	ctxJSON, _ := json.Marshal(projectKickoffTaskContext{
 		ProjectKickoff: true,
 		ProjectID:      uuidToString(project.ID),
@@ -1194,7 +1320,11 @@ func buildProjectLeadKickoffPrompt(
 	existingIssues []db.ListIssuesRow,
 	issuePrefix string,
 	isLegacyAdoption bool,
+	memberLanguageLabel string,
 ) string {
+	if strings.TrimSpace(memberLanguageLabel) == "" {
+		_, memberLanguageLabel = service.ResolveSupportedUILocale()
+	}
 	desc := strings.TrimSpace(project.Description.String)
 	hasDesc := desc != ""
 	hasResources := len(resources) > 0
@@ -1231,7 +1361,7 @@ func buildProjectLeadKickoffPrompt(
 	}
 
 	b.WriteString("\nOpening Discipline (strictly follow):\n")
-	b.WriteString("1. Respond in the same language as the project title/context (e.g. Chinese if the project uses Chinese, otherwise English).\n")
+	fmt.Fprintf(&b, "1. Respond in the member's UI language: %s — even if the project title, overview, resources, or existing issues are in another language. Keep exact project names, issue identifiers, and technical terms as written rather than translating them.\n", memberLanguageLabel)
 	b.WriteString("2. READ-ONLY opening turn: do NOT create, update, or dispatch any issues, and do NOT modify the Project Overview yet. Wait for the user to confirm before taking write actions.\n")
 	b.WriteString("3. Stay fast and lightweight: do NOT run deep repository scans or heavy shell commands during this opening greeting.\n")
 

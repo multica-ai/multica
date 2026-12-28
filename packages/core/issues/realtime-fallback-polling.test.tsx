@@ -9,6 +9,7 @@ import {
   issueKeys,
   useIssueRealtimeFallbackPolling,
 } from "./queries";
+import { issueSystemWakeupsOptions, issueWakeupsOptions } from "./wakeups";
 
 function fakeSocket(initial: WSStatus) {
   let status: WSStatus = initial;
@@ -112,6 +113,38 @@ describe("useIssueRealtimeFallbackPolling", () => {
     expect(tasksFn).toHaveBeenCalledTimes(2);
     expect(timelineFn).toHaveBeenCalledTimes(2);
     expect(detailFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("covers the issue's wakeup lists, which do not poll themselves", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    const socket = fakeSocket("reconnecting");
+    const rules = vi.fn().mockResolvedValue([]);
+    const systemRules = vi.fn().mockResolvedValue([]);
+    function Wakeups() {
+      useQuery({ ...issueWakeupsOptions(WS_ID, ISSUE_ID), queryFn: rules });
+      useQuery({ ...issueSystemWakeupsOptions(WS_ID, ISSUE_ID), queryFn: systemRules });
+      useIssueRealtimeFallbackPolling(WS_ID, ISSUE_ID);
+      return null;
+    }
+    render(
+      <QueryClientProvider client={qc}>
+        <WSContext.Provider value={socket.value}>
+          <Wakeups />
+        </WSContext.Provider>
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ISSUE_REALTIME_FALLBACK_POLL_MS);
+    });
+    expect(rules).toHaveBeenCalledTimes(2);
+    expect(systemRules).toHaveBeenCalledTimes(2);
+
+    act(() => socket.set("connected"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(rules).toHaveBeenCalledTimes(2);
+    expect(systemRules).toHaveBeenCalledTimes(2);
   });
 
   it("costs zero requests when WS is connected or offline", async () => {

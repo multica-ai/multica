@@ -13,7 +13,7 @@ import { useT } from "../../i18n";
 export interface ChatTurnMinimapItem {
   /** Stable identifier of the user message that starts this turn. */
   id: string;
-  /** Row index inside `renderItems` to jump to via Virtuoso. */
+  /** Row index inside `renderItems` to jump to in the list. */
   renderIndex: number;
   /** 1-based human turn number. */
   turnNumber: number;

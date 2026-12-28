@@ -19,7 +19,7 @@ import {
   ContextMenuSeparator,
 } from "@multica/ui/components/ui/context-menu";
 import type { InboxView } from "./inbox-view";
-import { useInboxItemActions, type InboxRowActions } from "./inbox-item-actions";
+import { useInboxItemActions, type InboxRowActions, type InboxRowMenuOptions } from "./inbox-item-actions";
 
 /**
  * Right-click actions for inbox rows.
@@ -41,13 +41,13 @@ import { useInboxItemActions, type InboxRowActions } from "./inbox-item-actions"
 interface ActiveMenu {
   item: InboxItem;
   position: { x: number; y: number };
-  settled?: boolean;
+  options?: InboxRowMenuOptions;
 }
 
 type OpenInboxContextMenu = (
   item: InboxItem,
   event: MouseEvent,
-  options?: { settled?: boolean },
+  options?: InboxRowMenuOptions,
 ) => void;
 
 interface InboxContextMenuValue {
@@ -82,7 +82,7 @@ export function InboxContextMenuProvider({
     setActive({
       item,
       position: { x: event.clientX, y: event.clientY },
-      settled: options?.settled,
+      options,
     });
     setOpen(true);
   }, []);
@@ -109,7 +109,7 @@ export function InboxContextMenuProvider({
         <InboxContextMenuSingleton
           item={active.item}
           position={active.position}
-          settled={active.settled}
+          options={active.options}
           view={view}
           actions={actions}
           open={open}
@@ -140,7 +140,7 @@ export function useInboxRowActions(): InboxRowActions | null {
 function InboxContextMenuSingleton({
   item,
   position,
-  settled,
+  options,
   view,
   actions,
   open,
@@ -151,7 +151,7 @@ function InboxContextMenuSingleton({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const groups = useInboxItemActions(item, view, actions, { settled });
+  const groups = useInboxItemActions(item, view, actions, options);
 
   // Point-sized virtual anchor at the right-click position, so the menu opens
   // at the cursor rather than at the row's top-left corner.

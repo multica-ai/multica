@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -196,6 +197,7 @@ type antigravityStreamResult struct {
 	Status         string                  `json:"status"`
 	Response       string                  `json:"response"`
 	Error          string                  `json:"error"`
+	FinishedReason string                  `json:"finished_reason"`
 	Usage          *antigravityStreamUsage `json:"usage"`
 }
 
@@ -211,7 +213,6 @@ type antigravityStreamEvent struct {
 
 type antigravityStepSummary struct {
 	kind, state string
-	hasText     bool
 }
 
 type antigravityTurn struct {
@@ -220,11 +221,85 @@ type antigravityTurn struct {
 	// guidance was in flight; checkTranscript is set until the transcript
 	// shows which guidance they carried, and rescanTranscript until the next
 	// check has read it from the start.
-	injected         map[int]bool
-	checkTranscript  bool
-	rescanTranscript bool
-	steps            map[int]antigravityStepSummary
-	invalid          bool
+	injected           map[int]bool
+	checkTranscript    bool
+	rescanTranscript   bool
+	steps              map[int]antigravityStepSummary
+	stepText           map[int]*strings.Builder
+	droppedRetryNotice bool
+	invalid            bool
+}
+
+// antigravityRetryNotice is the warning line agy 1.5+ emits on empty-output
+// retries before producing a valid answer. It belongs in the live transcript
+// but must never leak into the final deliverable output.
+const antigravityRetryNotice = "⚠ Model produced invalid output."
+
+func isAntigravityRetryNotice(text string) bool {
+	return strings.TrimSpace(text) == antigravityRetryNotice
+}
+
+func (t *antigravityTurn) observeAgentText(index int, delta string) {
+	if delta == "" {
+		return
+	}
+	if isAntigravityRetryNotice(delta) {
+		t.droppedRetryNotice = true
+		return
+	}
+	if t.stepText == nil {
+		t.stepText = make(map[int]*strings.Builder)
+	}
+	buf := t.stepText[index]
+	if buf == nil {
+		buf = &strings.Builder{}
+		t.stepText[index] = buf
+	}
+	buf.WriteString(delta)
+}
+
+// finalDeliverable selects only the final user-facing agent_response step's
+// text after the latest tool, subagent, system_message, user_input, or
+// error_message boundary (#6006). droppedEarlier reports whether any earlier
+// non-empty agent_response step or retry notice was excluded (pre-tool
+// narration, background wait messages, empty-output retry notices, or
+// superseded partial attempts), which tells the caller not to adopt agy's
+// concatenated result.response verbatim on completed turns.
+func (t *antigravityTurn) finalDeliverable() (text string, droppedEarlier bool) {
+	droppedEarlier = t.droppedRetryNotice
+	lastBoundary := -1
+	for index, step := range t.steps {
+		switch step.kind {
+		case "tool", "subagent", "system_message", "user_input", "error_message":
+			if index > lastBoundary {
+				lastBoundary = index
+			}
+		}
+	}
+	latestAfterBoundary := -1
+	nonEmptyCount := 0
+	for index, buf := range t.stepText {
+		if buf == nil || strings.TrimSpace(buf.String()) == "" {
+			continue
+		}
+		if isAntigravityRetryNotice(buf.String()) {
+			droppedEarlier = true
+			continue
+		}
+		nonEmptyCount++
+		if index <= lastBoundary {
+			droppedEarlier = true
+		} else if index > latestAfterBoundary {
+			latestAfterBoundary = index
+		}
+	}
+	if nonEmptyCount > 1 {
+		droppedEarlier = true
+	}
+	if latestAfterBoundary >= 0 {
+		return t.stepText[latestAfterBoundary].String(), droppedEarlier
+	}
+	return "", droppedEarlier
 }
 
 // observeUserInput classifies a user_input step. The first one opens the turn;
@@ -308,7 +383,14 @@ func (t *antigravityTurn) toolSeen() bool {
 func (t *antigravityTurn) completed(response string) bool {
 	latest := t.settledResponse()
 	return !t.invalid && strings.TrimSpace(response) != "" && t.start != nil && t.steps[*t.start].state == "DONE" &&
-		latest > *t.start && t.steps[latest].state == "DONE" && t.steps[latest].hasText
+		latest > *t.start && t.steps[latest].state == "DONE" && t.hasAnswer(latest)
+}
+
+// hasAnswer reports whether the step's accumulated agent text is more than
+// whitespace or the empty-output retry notice.
+func (t *antigravityTurn) hasAnswer(index int) bool {
+	buf := t.stepText[index]
+	return buf != nil && strings.TrimSpace(buf.String()) != "" && !isAntigravityRetryNotice(buf.String())
 }
 
 // antigravityNetworkIssueError is the provider sentence some agy releases
@@ -485,14 +567,195 @@ func readAntigravitySelectedModel(logPath, streamModel, configuredModel string) 
 // runtime CLI that replaces itself underneath a running task is unwanted for
 // its own sake; grok gets `--no-auto-update` for the same reason. agy only
 // honours the exact lowercase "true".
-const antigravityDisableAutoUpdateEnv = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+const (
+	antigravityDisableAutoUpdateEnv     = "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+	antigravityForceFileTokenStorageKey = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+	antigravityForceFileTokenStorageEnv = antigravityForceFileTokenStorageKey + "=true"
+)
 
-// antigravityEnv returns env with agy's auto-updater disabled unless env
-// already carries a non-empty AGY_CLI_DISABLE_AUTO_UPDATE — an explicit
-// `=false` from the agent's custom_env or the daemon's environment is the
-// user's choice and is kept.
+// Overridable in tests so headless-Linux token storage rules can be verified
+// on any host OS without touching the host's D-Bus session.
+var (
+	antigravityGOOS                      = runtime.GOOS
+	antigravitySecretServiceAvailable    = probeLinuxSecretServiceAvailable
+	antigravitySecretServiceProbeTimeout = time.Second
+)
+
+// antigravityEnv returns env with agy's default guards applied:
+//   - AGY_CLI_DISABLE_AUTO_UPDATE=true unless env already sets a non-empty value.
+//   - On headless Linux hosts without an available org.freedesktop.secrets D-Bus
+//     service where the unified file token exists,
+//     AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true unless env already sets a non-empty
+//     value. Without SSH_*, agy 1.6.x otherwise fails D-Bus lookup and falls
+//     back to the legacy antigravity-oauth-token path instead of the unified
+//     file (google-antigravity/antigravity-cli#2802, #13615).
 func antigravityEnv(env []string) []string {
-	return withDefaultEnv(env, antigravityDisableAutoUpdateEnv)
+	return antigravityEnvWith(antigravityGOOS, env, antigravitySecretServiceAvailable)
+}
+
+func antigravityEnvWith(goos string, env []string, secretServiceAvailable func([]string) bool) []string {
+	return withDefaultEnv(env, antigravityDefaultEnv(goos, env, secretServiceAvailable)...)
+}
+
+func antigravityDefaultEnv(goos string, env []string, secretServiceAvailable func([]string) bool) []string {
+	defaults := []string{antigravityDisableAutoUpdateEnv}
+	if shouldForceAntigravityFileTokenStorage(goos, env, secretServiceAvailable) {
+		defaults = append(defaults, antigravityForceFileTokenStorageEnv)
+	}
+	return defaults
+}
+
+// antigravityMissingDefaults returns only the default KEY=VALUE entries from
+// antigravityDefaultEnv that are not already set to a non-empty value in env.
+// Callers that append extra env entries to an inherited environment (such as
+// runProbeCommand) use this so explicit user overrides in the daemon
+// environment are never clobbered.
+func antigravityMissingDefaults(env []string) []string {
+	defaults := antigravityDefaultEnv(antigravityGOOS, env, antigravitySecretServiceAvailable)
+	var missing []string
+	for _, kv := range defaults {
+		key, _, _ := strings.Cut(kv, "=")
+		if !hasNonEmptyEnv(env, key) {
+			missing = append(missing, kv)
+		}
+	}
+	return missing
+}
+
+func shouldForceAntigravityFileTokenStorage(goos string, env []string, secretServiceAvailable func([]string) bool) bool {
+	if goos != "linux" {
+		return false
+	}
+	if hasNonEmptyEnv(env, antigravityForceFileTokenStorageKey) {
+		return false
+	}
+	if !antigravityUnifiedTokenExists(env) {
+		return false
+	}
+	if secretServiceAvailable != nil && secretServiceAvailable(env) {
+		return false
+	}
+	return true
+}
+
+func antigravityUnifiedTokenExists(env []string) bool {
+	home := envValue(env, "HOME")
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil || home == "" {
+			return false
+		}
+	}
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified")
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func hasNonEmptyEnv(env []string, key string) bool {
+	return envValue(env, key) != ""
+}
+
+// envValue returns the last trimmed value for key in env (matching execve
+// semantics when a key appears more than once), or "" if absent or blank.
+func envValue(env []string, key string) string {
+	val := ""
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || !envKeyEqual(k, key) {
+			continue
+		}
+		val = strings.TrimSpace(v)
+	}
+	return val
+}
+
+func hasLinuxSessionBus(env []string) bool {
+	if envValue(env, "DBUS_SESSION_BUS_ADDRESS") != "" {
+		return true
+	}
+	if xdg := envValue(env, "XDG_RUNTIME_DIR"); xdg != "" {
+		if _, err := os.Stat(filepath.Join(xdg, "bus")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets is
+// currently owned or activatable on the user's D-Bus session bus. It returns
+// false only when no session bus is reachable or D-Bus confirms the service is
+// absent. Every inconclusive outcome (a probe timeout, a bus that answers one
+// query but not the next, neither busctl nor dbus-send installed) fails safe
+// to true: forcing file storage on a desktop host would bypass the keyring and
+// could run agy as whichever account the token file holds.
+func probeLinuxSecretServiceAvailable(env []string) bool {
+	if !hasLinuxSessionBus(env) {
+		return false
+	}
+	if busctl, err := exec.LookPath("busctl"); err == nil {
+		owned, err := runSecretServiceProbe(env, busctl, "--user", "call",
+			"org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.secrets")
+		if err != nil {
+			return errors.Is(err, context.DeadlineExceeded)
+		}
+		if parseBusctlNameHasOwner(owned) {
+			return true
+		}
+		activatable, err := runSecretServiceProbe(env, busctl, "--user", "call",
+			"org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus", "ListActivatableNames")
+		return err != nil || parseBusctlListActivatableNames(activatable)
+	}
+	if dbusSend, err := exec.LookPath("dbus-send"); err == nil {
+		owned, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus.NameHasOwner", "string:org.freedesktop.secrets")
+		if err != nil {
+			return errors.Is(err, context.DeadlineExceeded)
+		}
+		if parseDbusSendNameHasOwner(owned) {
+			return true
+		}
+		activatable, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+			"org.freedesktop.DBus.ListActivatableNames")
+		return err != nil || parseDbusSendListActivatableNames(activatable)
+	}
+	return true
+}
+
+// runSecretServiceProbe returns the probe's stdout. A probe killed by the
+// timeout reports context.DeadlineExceeded rather than its exit status, so
+// callers can tell a slow bus from an unreachable one.
+func runSecretServiceProbe(env []string, bin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), antigravitySecretServiceProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return string(out), err
+}
+
+func parseBusctlNameHasOwner(out string) bool {
+	fields := strings.Fields(out)
+	return len(fields) >= 2 && fields[0] == "b" && fields[1] == "true"
+}
+
+func parseBusctlListActivatableNames(out string) bool {
+	return strings.Contains(out, `"org.freedesktop.secrets"`)
+}
+
+func parseDbusSendNameHasOwner(out string) bool {
+	return strings.Contains(out, "boolean true")
+}
+
+func parseDbusSendListActivatableNames(out string) bool {
+	return strings.Contains(out, `"org.freedesktop.secrets"`)
 }
 
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
@@ -521,19 +784,19 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}
 
-	mcpDir, mcpNotice, err := b.prepareAntigravityMcp(opts)
+	mcpRun, err := b.prepareAntigravityMcp(opts)
 	if err != nil {
 		return nil, err
 	}
 	// Execute owns the MCP directory until the process is running; the reader
 	// goroutine then takes it over, so agy can read it until it exits.
-	releaseMcpDir := func() { removeAntigravityMcpDir(mcpDir) }
+	releaseMcpDir := func() { removeAntigravityMcpDir(mcpRun.dir) }
 	defer func() {
 		if releaseMcpDir != nil {
 			releaseMcpDir()
 		}
 	}()
-	opts.antigravityMcpDir = mcpDir
+	opts.antigravityMcpDir = mcpRun.dir
 
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
@@ -549,7 +812,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.SkillInvocation != nil {
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
 	}
-	prompt += mcpNotice
+	prompt += mcpRun.promptNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
 	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
@@ -615,12 +878,14 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamSessionID string
 		var streamResultStatus string
 		var streamResultError string
+		var streamResultFinishedReason string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
 		var mayHaveModelWork bool
 		streamStepUsage := make(map[int]TokenUsage)
 		streamTools := make(map[int]antigravityToolState)
 		turn := antigravityTurn{steps: make(map[int]antigravityStepSummary)}
+		var unindexedAgentText bool
 		transcript := &antigravityTranscript{logPath: logPath}
 		finalStatus := "completed"
 		var finalError string
@@ -628,6 +893,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		scanner := newAgentStreamScanner(stdout)
 
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
+		if mcpRun.warning != "" {
+			trySend(msgCh, Message{Type: MessageNotice, Content: mcpRun.warning})
+		}
 		// Announce the conversation id the moment agy names it so the daemon
 		// pins the resume pointer mid-run. A run that is cancelled or killed
 		// never reaches the terminal Result, and without the pin its follow-up
@@ -673,7 +941,6 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						}
 						turn.steps[*idx] = antigravityStepSummary{
 							kind: step.StepType, state: strings.ToUpper(step.State),
-							hasText: turn.steps[*idx].hasText || strings.TrimSpace(step.TextDelta) != "",
 						}
 					}
 					if event.StepUpdate.ConversationID != "" {
@@ -693,6 +960,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						}
 					}
 					if event.StepUpdate.StepType == "agent_response" && event.StepUpdate.TextDelta != "" {
+						if idx := event.StepUpdate.StepIndex; idx != nil && *idx >= 0 {
+							turn.observeAgentText(*idx, event.StepUpdate.TextDelta)
+						} else if strings.TrimSpace(event.StepUpdate.TextDelta) != "" {
+							unindexedAgentText = true
+						}
 						output.WriteString(event.StepUpdate.TextDelta)
 						trySend(msgCh, Message{Type: MessageText, Content: event.StepUpdate.TextDelta})
 					}
@@ -717,6 +989,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 					streamResultStatus = event.Result.Status
 					streamResultError = event.Result.Error
+					streamResultFinishedReason = event.Result.FinishedReason
 					streamResponse = event.Result.Response
 					if event.Result.Usage != nil && event.Result.Usage.hasTokens() {
 						streamResultUsage = event.Result.Usage
@@ -755,7 +1028,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		// follow-up run never observes them. The MCP directory goes too: it
 		// holds credentials and agy has exited.
 		supplements.close()
-		removeAntigravityMcpDir(mcpDir)
+		removeAntigravityMcpDir(mcpRun.dir)
 		duration := time.Since(startTime)
 
 		sessionID := streamSessionID
@@ -763,16 +1036,39 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			sessionID = readAntigravityConversationID(logPath)
 		}
 
+		// Structured step_updates can show that earlier agent_response subturns
+		// (pre-tool narration, background-wakeup wait messages, or retried
+		// partial attempts) were superseded by a later boundary.
+		deliverable, droppedEarlier := turn.finalDeliverable()
+		useDeliverable := droppedEarlier && !unindexedAgentText
+
 		if runCtx.Err() == context.DeadlineExceeded {
 			finalStatus = "timeout"
 			finalError = fmt.Sprintf("agy timed out after %s", timeout)
 		} else if runCtx.Err() == context.Canceled {
 			finalStatus = "aborted"
 			finalError = "execution cancelled"
+		} else if strings.EqualFold(strings.TrimSpace(streamResultFinishedReason), "print_timeout") {
+			// agy 1.4.11+ marks print-mode timeouts explicitly in result.finished_reason.
+			// Handle it before result.status recovery so a partial response is never
+			// promoted to completed or misclassified as a generic failure.
+			finalStatus = "timeout"
+			finalError = strings.TrimSpace(streamResultError)
+			if finalError == "" {
+				finalError = fmt.Sprintf(
+					"agy --print-timeout elapsed after %s waiting for the agent response; a long-running command likely outlived the print timeout",
+					antigravityPrintTimeout(timeout),
+				)
+			}
 		} else if status := antigravityResultStatus(streamResultStatus); finalStatus == "completed" && status != "completed" {
 			recovered := strings.EqualFold(strings.TrimSpace(streamResultStatus), "ERROR") && waitErr == nil && turn.completed(streamResponse)
 			if latest := turn.settledResponse(); turn.start == nil && latest >= 0 {
 				recovered = antigravityCompletedDespiteTrailingNetworkError(streamResultError, streamResponse, turn.steps[latest].state == "DONE", waitErr == nil)
+			}
+			if useDeliverable && deliverable == "" {
+				// Nothing but superseded text or a retry notice: recovering
+				// would hide the error behind a blank completed run.
+				recovered = false
 			}
 			if recovered {
 				b.cfg.Logger.Warn("agy reported an error after a completed response", "err", streamResultError)
@@ -830,7 +1126,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 
 		finalOutput := output.String()
-		if streamResponse != "" {
+		if finalStatus == "completed" && useDeliverable {
+			// Do not replace the final slice with result.response, which agy
+			// builds by concatenating every agent_response step in the turn.
+			finalOutput = deliverable
+		} else if streamResponse != "" {
 			// result.response is agy's canonical complete reply. Deltas normally
 			// reconstruct it exactly; if none arrived, emit the response now so
 			// the task transcript and final result both receive the answer.
@@ -1040,17 +1340,26 @@ var antigravityAppDataDirRe = regexp.MustCompile(`CLI app data directory:\s*(.+)
 // step — it is RawMessage so a null or non-string value is skipped rather than
 // failing the whole line.
 type antigravityTranscriptRecord struct {
-	Type    string          `json:"type"`
-	Source  string          `json:"source"`
-	Status  string          `json:"status"`
-	Content json.RawMessage `json:"content"`
+	Type      string          `json:"type"`
+	Source    string          `json:"source"`
+	Status    string          `json:"status"`
+	Content   json.RawMessage `json:"content"`
+	ToolCalls json.RawMessage `json:"tool_calls"`
 }
 
-// readAntigravityTranscriptOutput recovers the assistant's text from agy's
-// per-conversation transcript when stdout carried nothing. agy 1.0.14's print
-// mode can finish a turn (tools executed, final reply produced) while emitting
-// zero bytes to stdout, leaving the daemon with a blank but "completed" run
-// (MUL-3726, #4595). The full reply is still durably written to:
+func antigravityHasToolCalls(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var calls []json.RawMessage
+	return json.Unmarshal(raw, &calls) == nil && len(calls) > 0
+}
+
+// readAntigravityTranscriptOutput recovers the assistant's final deliverable
+// text from agy's per-conversation transcript when stdout carried nothing. agy
+// 1.0.14's print mode can finish a turn (tools executed, final reply produced)
+// while emitting zero bytes to stdout, leaving the daemon with a blank but
+// "completed" run (MUL-3726, #4595). The reply is durably written to:
 //
 //	<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl
 //
@@ -1058,15 +1367,12 @@ type antigravityTranscriptRecord struct {
 //
 // The transcript is per-conversation and ACCUMULATES across resumed turns
 // (daemon reuses the conversation via --conversation / ResumeSessionID), so we
-// must return only the CURRENT turn's reply — otherwise a later empty-stdout
-// turn would re-emit prior turns' answers. Each turn opens with a USER_INPUT
-// record, so we reset on every USER_INPUT and keep only the model text that
-// follows the last one. We also require status=DONE to skip any future
-// streaming/partial planner records. The remaining text is joined in order
-// (intermediate narration + final reply), mirroring what stdout would have
-// streamed for this turn. Best-effort: returns "" if the app data dir or
-// conversation id is unknown, the transcript is missing, or it holds no model
-// text for the current turn.
+// reset on every USER_INPUT, SYSTEM_MESSAGE, or tool/action record and keep
+// only the final non-empty MODEL/DONE PLANNER_RESPONSE after the latest tool
+// or wakeup boundary (excluding pre-tool narration and tool-calling planner
+// steps, matching #6006). Best-effort: returns "" if the app data dir or
+// conversation id is unknown, the transcript is missing, or it holds no final
+// model text for the current turn.
 func readAntigravityTranscriptOutput(logPath, conversationID string) string {
 	if logPath == "" || conversationID == "" {
 		return ""
@@ -1084,7 +1390,7 @@ func readAntigravityTranscriptOutput(logPath, conversationID string) string {
 	}
 	defer f.Close()
 
-	var parts []string
+	var finalAnswer string
 	scanner := newAgentStreamScanner(f)
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -1095,13 +1401,21 @@ func readAntigravityTranscriptOutput(logPath, conversationID string) string {
 		if err := json.Unmarshal(line, &rec); err != nil {
 			continue
 		}
-		if rec.Type == "USER_INPUT" {
-			// New turn boundary: drop anything collected for prior turns so a
-			// resumed conversation yields only the current turn's reply.
-			parts = parts[:0]
+		if rec.Type != "PLANNER_RESPONSE" {
+			if rec.Type != "" && rec.Type != "CHECKPOINT" {
+				// Turn, wakeup, or tool execution boundary: drop earlier
+				// turns' answers and pre-tool/pre-wakeup narration.
+				finalAnswer = ""
+			}
 			continue
 		}
-		if rec.Type != "PLANNER_RESPONSE" || rec.Source != "MODEL" || rec.Status != "DONE" {
+		if rec.Source != "MODEL" || rec.Status != "DONE" {
+			continue
+		}
+		if antigravityHasToolCalls(rec.ToolCalls) {
+			// A planner step that invokes tools is intermediate even if it
+			// carries narration text.
+			finalAnswer = ""
 			continue
 		}
 		var text string
@@ -1110,11 +1424,11 @@ func readAntigravityTranscriptOutput(logPath, conversationID string) string {
 		if err := json.Unmarshal(rec.Content, &text); err != nil {
 			continue
 		}
-		if strings.TrimSpace(text) != "" {
-			parts = append(parts, text)
+		if strings.TrimSpace(text) != "" && !isAntigravityRetryNotice(text) {
+			finalAnswer = text
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return finalAnswer
 }
 
 // antigravityTranscriptLineLimit bounds the transcript line the receipt scan

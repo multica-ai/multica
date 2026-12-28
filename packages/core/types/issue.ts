@@ -285,6 +285,11 @@ export interface Issue {
   source_context?: IssueSourceContext;
   /** Present only on issue detail responses for issues created by an autopilot. */
   autopilot_origin?: IssueAutopilotOrigin;
+  /**
+   * Detail reads only: the size of the sub-issue list when the issue was read,
+   * for reserving its space. Not kept current, so never decide from it.
+   */
+  sub_issue_layout?: { total: number; groups: number };
 }
 
 export interface IssueTreeNode {

@@ -86,9 +86,10 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	}
 
 	const (
-		clearOnBehalfOfBlock  = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
-		clearGitIdentityBlock = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
-		clearConnectedApps    = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+		clearOnBehalfOfBlock   = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
+		clearMemberLocaleBlock = "## Member UI Language\n\nNo saved UI language is set for this member; follow their explicit language instruction or current conversation language.\n\n"
+		clearGitIdentityBlock  = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
+		clearConnectedApps     = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
 	)
 
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
@@ -105,6 +106,23 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 			b.WriteString(onBehalfOf)
 		} else {
 			b.WriteString(clearOnBehalfOfBlock)
+		}
+	}
+
+	if task.IsProjectMainChat {
+		memberLocale := execenv.BuildProjectChatMemberLanguageBlock(task.ProjectChatMemberLocale)
+		memberLocaleHash := hashNonEmptyContext(memberLocale)
+		switch {
+		case prior == nil:
+			if memberLocale != "" {
+				b.WriteString(memberLocale)
+			}
+		case memberLocaleHash != prior.MemberLocaleHash:
+			if memberLocale != "" {
+				b.WriteString(memberLocale)
+			} else {
+				b.WriteString(clearMemberLocaleBlock)
+			}
 		}
 	}
 
@@ -1134,7 +1152,11 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 			}
 		}
 		b.WriteString("Use `multica attachment download <id>` to fetch each file locally before referring to it.\n")
-		b.WriteString("When creating an issue that should preserve one of these attachments, pass `--attachment-id <id>` to `multica issue create` in addition to keeping the attachment markdown inline.\n")
+		if task.IsProjectMainChat {
+			b.WriteString("These files are private to this chat, so `--attachment-id` cannot move them to an issue and a link to them does not open for others. When the user wants one on an issue, pass the downloaded copy with `--attachment <path>` to `multica issue create`.\n")
+		} else {
+			b.WriteString("When creating an issue that should preserve one of these attachments, pass `--attachment-id <id>` to `multica issue create` in addition to keeping the attachment markdown inline.\n")
+		}
 	}
 	// Outbound attachments: how the agent puts an image/file INTO its reply.
 	// This is the DELIVERY layer of the channel policy, and it has three

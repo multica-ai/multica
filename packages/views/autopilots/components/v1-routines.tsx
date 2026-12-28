@@ -10,6 +10,7 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useAuthStore } from "@multica/core/auth";
+import { isRunSkippedByLimit } from "@multica/core/billing";
 import { parseWorkspaceAutomationSettings, useUpdateAutopilot } from "@multica/core/autopilots";
 import { autopilotListOptions } from "@multica/core/autopilots/queries";
 import { useAutopilotsViewStore, type AutopilotListFilters } from "@multica/core/autopilots/stores";
@@ -19,6 +20,11 @@ import { useRunProjectCheckin, useUpdateProject } from "@multica/core/projects/m
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { Autopilot, CheckinQuietHours, Project } from "@multica/core/types";
 import { useT } from "../../i18n";
+import {
+  AutopilotLimitBanner,
+  useAutopilotLimit,
+  useFormatLimitDate,
+} from "../../billing/autopilot-limit";
 import { useNavigation } from "../../navigation";
 import { CollectionNoMatches, CollectionPageState } from "../../layout/collection-page";
 import { CollectionRowMenu } from "../../layout/collection-list";
@@ -69,11 +75,14 @@ export function V1Routines({ onCreate }: { onCreate: (template?: AutopilotTempla
   const { data: autopilots, error, refetch } = useQuery({ ...autopilotListOptions(wsId), enabled: !!wsId });
   const { data: projects = [], isPending: projectsPending } = useQuery({ ...projectListOptions(wsId), enabled: !!wsId });
 
-  const { all, routines } = useMemo(() => {
+  const limit = useAutopilotLimit(wsId);
+
+  const { all, listed, routines } = useMemo(() => {
     const listed = (autopilots ?? []).filter((a) => a.status !== "archived");
     const checkins = projects.filter(hasCheckin);
     return {
       all: listed.length + checkins.length,
+      listed: listed.length,
       routines: [
         ...listed
           .filter((a) => matchesAutopilotFilters(a, filters))
@@ -119,13 +128,18 @@ export function V1Routines({ onCreate }: { onCreate: (template?: AutopilotTempla
   if (all === 0) {
     return <AutopilotsIntro onCreate={onCreate} createLabel={t(($) => $.automation.routines.new_routine)} />;
   }
+  // Project check-ins have no allowance: alone, they have nothing to say about it.
+  const banner = listed > 0 && <AutopilotLimitBanner wsId={wsId} limit={limit} />;
   if (routines.length === 0) {
     return (
-      <CollectionNoMatches
-        title={t(($) => $.automation.routines.no_matches)}
-        onReset={clearFilters}
-        hasFilters={countActiveFilterDimensions(filters) > 0}
-      />
+      <>
+        {banner}
+        <CollectionNoMatches
+          title={t(($) => $.automation.routines.no_matches)}
+          onReset={clearFilters}
+          hasFilters={countActiveFilterDimensions(filters) > 0}
+        />
+      </>
     );
   }
 
@@ -133,28 +147,36 @@ export function V1Routines({ onCreate }: { onCreate: (template?: AutopilotTempla
   const paused = routines.filter((r) => !r.on);
   const row = (routine: Routine) =>
     routine.kind === "autopilot" ? (
-      <AutopilotRoutine key={routine.id} autopilot={routine.autopilot} workspaceQuiet={workspaceQuiet} />
+      <AutopilotRoutine
+        key={routine.id}
+        autopilot={routine.autopilot}
+        workspaceQuiet={workspaceQuiet}
+        resumeAt={limit.resumeAt}
+      />
     ) : (
       <CheckinRoutine key={routine.id} project={routine.project} workspaceQuiet={workspaceQuiet} />
     );
   return (
-    <AutomationList>
-      {active.length > 0 && (
-        <AutomationSection
-          label={t(($) => $.automation.routines.active)}
-          count={active.length}
-          timeLabel={t(($) => $.page.table.next_run)}
-          hasSwitch
-        >
-          {active.map(row)}
-        </AutomationSection>
-      )}
-      {paused.length > 0 && (
-        <AutomationSection label={t(($) => $.status.paused)} count={paused.length} hasSwitch>
-          {paused.map(row)}
-        </AutomationSection>
-      )}
-    </AutomationList>
+    <>
+      {banner}
+      <AutomationList>
+        {active.length > 0 && (
+          <AutomationSection
+            label={t(($) => $.automation.routines.active)}
+            count={active.length}
+            timeLabel={t(($) => $.page.table.next_run)}
+            hasSwitch
+          >
+            {active.map(row)}
+          </AutomationSection>
+        )}
+        {paused.length > 0 && (
+          <AutomationSection label={t(($) => $.status.paused)} count={paused.length} hasSwitch>
+            {paused.map(row)}
+          </AutomationSection>
+        )}
+      </AutomationList>
+    </>
   );
 }
 
@@ -242,9 +264,12 @@ function RoutineSwitch({
 function AutopilotRoutine({
   autopilot,
   workspaceQuiet,
+  resumeAt,
 }: {
   autopilot: Autopilot;
   workspaceQuiet: CheckinQuietHours | null;
+  /** When a used-up run allowance resets; runs due before that are skipped. */
+  resumeAt: string | null;
 }) {
   const { t } = useT("autopilots");
   const paths = useWorkspacePaths();
@@ -259,7 +284,10 @@ function AutopilotRoutine({
   const scheduled = kinds.includes("schedule");
   const eventOnly = !scheduled && kinds.length > 0;
   const { schedule, deferral } = summary(autopilot, workspaceQuiet);
+  const formatLimitDate = useFormatLimitDate();
+  const skipped = !!autopilot.next_run_at && isRunSkippedByLimit(autopilot.next_run_at, resumeAt);
   const failed = active && autopilot.last_run_status === "failed";
+  const lastSkipped = active && autopilot.last_run_status === "skipped";
   const runningNow = active && autopilot.last_run_status === "running";
   const pausedReason =
     autopilot.pause_reason === "agent_runtime_required"
@@ -278,7 +306,15 @@ function AutopilotRoutine({
             aria-hidden="true"
             className={cn(
               "size-2 rounded-full",
-              !active ? "bg-muted-foreground/40" : failed ? "bg-destructive" : runningNow ? "bg-info" : "bg-success",
+              !active
+                ? "bg-muted-foreground/40"
+                : failed
+                  ? "bg-destructive"
+                  : lastSkipped
+                    ? "bg-warning"
+                    : runningNow
+                      ? "bg-info"
+                      : "bg-success",
             )}
           />
         )
@@ -291,16 +327,19 @@ function AutopilotRoutine({
         kinds.includes("webhook") && t(($) => $.automation.routines.webhook),
         kinds.includes("api") && t(($) => $.automation.routines.api),
         kinds.length === 0 && t(($) => $.automation.routines.no_trigger),
-        deferral,
+        !skipped && deferral,
         runningNow && <span className="text-info">{t(($) => $.run_status.running)}</span>,
         failed && <span className="text-destructive">{t(($) => $.automation.routines.last_failed)}</span>,
+        lastSkipped && <span className="text-warning">{t(($) => $.run_status.skipped)}</span>,
         !active && pausedReason && <span className="text-warning">{pausedReason}</span>,
       ]}
       actor={{ type: autopilot.assignee_type, id: autopilot.assignee_id }}
       time={
         !active
           ? t(($) => $.status.paused)
-          : time(autopilot.next_run_at) || (eventOnly ? t(($) => $.automation.routines.on_event) : "–")
+          : skipped
+            ? t(($) => $.page.next_run_after, { date: formatLimitDate(resumeAt) })
+            : time(autopilot.next_run_at) || (eventOnly ? t(($) => $.automation.routines.on_event) : "–")
       }
       actions={
         canWrite && (

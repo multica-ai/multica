@@ -81,6 +81,7 @@ import { useQuickCreateStore } from "@multica/core/issues/stores/quick-create-st
 import { QuickAssigneeBar } from "./quick-assignee-bar";
 
 function renderBar(props: {
+  shortcutScope?: React.RefObject<HTMLElement | null>;
   assigneeType?: "member" | "agent" | "squad";
   assigneeId?: string;
   onChange?: (type?: "member" | "agent" | "squad", id?: string) => void;
@@ -93,6 +94,7 @@ function renderBar(props: {
     <I18nProvider locale="en" resources={{ en: { modals: enModals, issues: enIssues } }}>
       <QueryClientProvider client={qc}>
         <QuickAssigneeBar
+          shortcutScope={props.shortcutScope}
           assigneeType={props.assigneeType}
           assigneeId={props.assigneeId}
           onChange={props.onChange ?? vi.fn()}
@@ -130,14 +132,34 @@ describe("QuickAssigneeBar", () => {
     renderBar({ assigneeType: "squad", assigneeId: "squad-1", onChange });
 
     const group = screen.getByRole("group", { name: "Frequently assigned" });
+    expect(group).toHaveAttribute("data-mc", "assignee-track");
+    expect(group.closest('[data-mc="assignee-bar"]')).not.toBeNull();
     const chips = Array.from(group.querySelectorAll("button[aria-pressed]")).map(
       (b) => b.textContent,
     );
     expect(chips).toEqual(["Alice", "JSquad", "Emacs"]);
+    const selected = group.querySelector('[data-mc="assignee-chip"][data-selected="true"]');
+    expect(selected).toHaveTextContent("JSquad");
+    expect(selected?.querySelectorAll("button")).toHaveLength(2);
+    expect(group.querySelectorAll('[data-mc="assignee-chip"][data-selected="false"]')).toHaveLength(2);
     expect(screen.getByRole("button", { name: "JSquad", pressed: true })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Alice", pressed: false }));
     expect(onChange).toHaveBeenCalledWith("member", "user-1");
+  });
+
+  it("leaves shortcuts to a dialog while focus is outside the tab", () => {
+    const onChange = vi.fn();
+    const shortcutScope = { current: null as HTMLElement | null };
+    const { container } = renderBar({ shortcutScope, onChange });
+    shortcutScope.current = container;
+    const shortcut = { key: "1", code: "Digit1", altKey: true };
+    fireEvent.keyDown(document, shortcut);
+    expect(onChange).not.toHaveBeenCalled();
+    const chip = container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+    chip.focus();
+    fireEvent.keyDown(chip, shortcut);
+    expect(onChange).toHaveBeenCalledOnce();
   });
 
   it("supports idempotent Alt+1..3 shortcuts and clearing the selected chip to unassigned", () => {

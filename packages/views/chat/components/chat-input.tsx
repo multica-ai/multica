@@ -42,7 +42,7 @@ import { shortcutModifiersMatchEvent, useShortcut, type ShortcutChord } from "@m
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
 import { escapeMarkdownLabel } from "../../editor/utils/escape-markdown-label";
-import type { AgentSkillSummary, Attachment, ChatQuotedMessage, ChatSendOptions, Project } from "@multica/core/types";
+import type { AgentSkillRef, Attachment, ChatQuotedMessage, ChatSendOptions, Project } from "@multica/core/types";
 import { ProjectPicker } from "../../projects/components/project-picker";
 import { ClearablePillButton } from "../../common/pill-button";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
@@ -197,6 +197,8 @@ interface ChatInputProps {
    *  surfaces a distinct placeholder. Kept separate from `disabled` so
    *  archived-session copy stays untouched. */
   noAgent?: boolean;
+  /** Replaces the "create an agent" placeholder shown with `noAgent`. */
+  noAgentPlaceholder?: string;
   /** True when `disabled` is because the bound agent was archived (retired),
    *  as opposed to the session itself being archived — swaps the placeholder
    *  copy so the read-only reason reads accurately. */
@@ -216,7 +218,7 @@ interface ChatInputProps {
   /** Target agent's enabled skills pinned first in the `$` picker. Omitted
    *  for composers that are not talking to a workspace agent (Agent Builder),
    *  which then have no `$` skill picker. */
-  slashSkills?: AgentSkillSummary[];
+  slashSkills?: AgentSkillRef[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
   /** Current page and recent entries for chat @ suggestions. */
@@ -235,10 +237,18 @@ interface ChatInputProps {
    *  project submenu. */
   projectContextUnsupported?: boolean;
   /** Monotonic nonce bumped by the owner whenever the compose box should grab
-   *  keyboard focus — currently on "new chat" so the user can type right away.
-   *  0 (the initial value) is inert, so a plain deep-link open never steals
-   *  focus; only an explicit bump does. */
+   *  keyboard focus — on a new chat, or once a switch to a chat has landed
+   *  with its draft loaded (`useComposerFocusRequest`), so the user can type
+   *  right away. 0 (the initial value) is inert, so a plain deep-link open
+   *  never steals focus; only an explicit bump does. */
   focusRequest?: number;
+  /** Called with `focusRequest` once it has been handled. An owner that
+   *  outlives this composer passes 0 afterwards so a remounted composer
+   *  doesn't replay it. */
+  onFocusRequestApplied?: (request: number) => void;
+  /** Reports the draft the editor holds (`null` once unmounted). It lags the
+   *  selected chat while an in-flight upload pins the previous draft. */
+  onDraftLoaded?: (draftKey: string | null) => void;
   /**
    * Optional storage/identity isolation for embedded chat surfaces that use
    * the shared composer without participating in the global chat selection
@@ -286,6 +296,7 @@ export function ChatInput({
   hasOrderedFollowUps,
   disabled,
   noAgent,
+  noAgentPlaceholder,
   agentArchived,
   agentAccessRevoked,
   agentRuntimeRequired,
@@ -301,6 +312,8 @@ export function ChatInput({
   isProjectUpdating,
   projectContextUnsupported,
   focusRequest,
+  onFocusRequestApplied,
+  onDraftLoaded,
   draftKeyOverride,
   editorKeyOverride,
   hidden = false,
@@ -583,13 +596,23 @@ export function ChatInput({
   }, [draftKey, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
-  // started) so the user can type immediately. The editor's `focus()` latches
-  // through to `onCreate` when it isn't mounted yet, so this works even on the
-  // first render of a freshly-mounted compose box. `0` is inert on purpose.
+  // started, or a switch to a chat landed) so the user can type immediately.
+  // The editor's `focus()` latches through to `onCreate` when it isn't mounted
+  // yet, so this works even on the first render of a freshly-mounted compose
+  // box. `0` is inert on purpose. Handled requests are reported back so the
+  // owner can stop passing them to a later composer.
   useEffect(() => {
     if (!focusRequest) return;
     editorRef.current?.focus();
+    onFocusRequestApplied?.(focusRequest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [focusRequest]);
+
+  useEffect(() => {
+    if (!onDraftLoaded) return;
+    onDraftLoaded(loadedDraftKey);
+    return () => onDraftLoaded(null);
+  }, [loadedDraftKey, onDraftLoaded]);
 
   // Flush into the subscribed draft before waiting. Reading the live editor
   // alone can miss the next change if a character is typed and erased inside
@@ -909,7 +932,7 @@ export function ChatInput({
       // The page goes ahead of the message as a mention, which is how chat
       // already hands the agent an issue, project, or doc to read.
       const sent = attachedPage
-        ? `[${escapeMarkdownLabel(attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
+        ? `[${escapeMarkdownLabel(attachedPage.privateDoc ? tEditor(($) => $.mention.private_doc) : attachedPage.label)}](mention://${attachedPage.type}/${attachedPage.id})\n\n${content}`
         : content;
       const sendArgs = [
         sent,
@@ -1009,6 +1032,7 @@ export function ChatInput({
           queue: !!queue,
           preserveOrder: !forcedMode && defaultRunReply === "steer" && !skill,
           quotedMessage: quoteAtSend,
+          keepReadingPosition: Boolean(quoteAtSend) || sentAnnotationIds.length > 0 || undefined,
         }),
       );
 
@@ -1131,7 +1155,7 @@ export function ChatInput({
   const placeholder = agentAccessRevoked
     ? t(($) => $.input.placeholder_access_revoked)
     : noAgent
-    ? t(($) => $.input.placeholder_no_agent)
+    ? (noAgentPlaceholder ?? t(($) => $.input.placeholder_no_agent))
     : disabled
       ? agentArchived
         ? t(($) => $.input.placeholder_archived_agent)
@@ -1425,7 +1449,7 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.

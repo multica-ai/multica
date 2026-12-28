@@ -82,6 +82,11 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 		return out, ChatDeleteStepError{"failed to lock chat agent", err}
 	}
 
+	if err := qtx.DeleteProjectMemberChatBySession(ctx, db.DeleteProjectMemberChatBySessionParams{
+		ChatSessionID: session.ID, WorkspaceID: session.WorkspaceID,
+	}); err != nil {
+		return out, ChatDeleteStepError{"failed to delete project chat binding", err}
+	}
 	if err := qtx.DeleteChatTaskSupplementsBySession(ctx, session.ID); err != nil {
 		return out, ChatDeleteStepError{"failed to delete chat supplements", err}
 	}

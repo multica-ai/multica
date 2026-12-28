@@ -21,7 +21,47 @@ import {
 // fields, selected text, links, images, code, tables, attachments — and main
 // forwards every one to the renderer, which adds what only the page knows
 // (the code, the comment around it) and skips a menu with nothing in it.
-export function installContextMenu(webContents: WebContents): void {
+const OPEN_IN_WEB_QUERY_PARAM = "open_in_web";
+
+export interface InstallContextMenuOptions {
+  /** Public web app URL for this desktop instance, when configured. */
+  getAppUrl?: () => string | null;
+}
+
+/**
+ * Mark a same-instance link opened explicitly from Desktop ("Open link") so
+ * the browser tab stays on the web instead of immediately bouncing back into
+ * Desktop via auto-handoff. External links and other instances stay untouched.
+ */
+export function withOpenInWebParam(
+  linkUrl: string,
+  appUrl?: string | null,
+): string {
+  if (!appUrl) return linkUrl;
+  try {
+    const link = new URL(linkUrl);
+    if (!["http:", "https:"].includes(link.protocol)) return linkUrl;
+    const app = new URL(appUrl);
+    const basePath = app.pathname.replace(/\/+$/, "");
+    if (
+      link.origin !== app.origin ||
+      (basePath !== "" &&
+        link.pathname !== basePath &&
+        !link.pathname.startsWith(`${basePath}/`))
+    ) {
+      return linkUrl;
+    }
+    link.searchParams.set(OPEN_IN_WEB_QUERY_PARAM, "1");
+    return link.toString();
+  } catch {
+    return linkUrl;
+  }
+}
+
+export function installContextMenu(
+  webContents: WebContents,
+  options?: InstallContextMenuOptions,
+): void {
   // The latest right-click and the params it came with. A command answers
   // only this one, once; anything older or repeated is dropped.
   let pending: { request: ContextMenuRequest; params: ContextMenuParams } | null = null;
@@ -39,7 +79,7 @@ export function installContextMenu(webContents: WebContents): void {
     if (!command || !pending || !isOfferedCommand(pending.request, command)) return;
     const { params } = pending;
     pending = null;
-    runCommand(webContents, params, command);
+    runCommand(webContents, params, command, options?.getAppUrl?.() ?? null);
   });
 }
 
@@ -75,6 +115,7 @@ function runCommand(
   webContents: WebContents,
   params: ContextMenuParams,
   command: ContextMenuCommand,
+  appUrl: string | null,
 ): void {
   switch (command.type) {
     case "cut":
@@ -98,8 +139,10 @@ function runCommand(
       webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord);
       return;
     case "openLink":
-      // openExternalSafely re-validates the scheme.
-      void openExternalSafely(params.linkURL);
+      // openExternalSafely re-validates the scheme. Append a one-time param
+      // for links pointing back at this Multica instance so opening in the
+      // browser from Desktop does not bounce right back into Desktop.
+      void openExternalSafely(withOpenInWebParam(params.linkURL, appUrl));
       return;
     case "copyLink":
       // Electron 44 made clipboard writes async; catch so a failed write

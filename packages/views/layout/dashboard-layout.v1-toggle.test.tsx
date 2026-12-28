@@ -47,11 +47,15 @@ vi.mock("./dashboard-guard", () => ({
 }));
 vi.mock("../common/appearance-sync", () => ({ AppearanceSync: () => null }));
 vi.mock("../billing/trial-notices", () => ({ WorkspaceTrialNotices: () => null }));
+vi.mock("../projects/components/project-chat-activity", () => ({
+  ProjectActivityProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 vi.mock("../modals/registry", () => ({ ModalRegistry: () => null }));
 vi.mock("../onboarding", () => ({ SourceBackfillModal: () => null }));
 vi.mock("./global-shortcuts", () => ({ GlobalShortcuts: () => null }));
 vi.mock("./navigation-progress", () => ({ NavigationProgress: () => null }));
 vi.mock("./panels/work-panel", () => ({ KeptRowsRelease: () => null }));
+vi.mock("./preference-save-failure-toast", () => ({ PreferenceSaveFailureToast: () => null }));
 vi.mock("./route-data-prefetch", () => ({
   ShellRouteDataPrefetch: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

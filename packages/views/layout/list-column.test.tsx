@@ -137,13 +137,13 @@ describe("ListColumn", () => {
     expect(container.querySelector("[data-slot='space-panel-resize']")).toBeNull();
   });
 
-  // Collapsing animates the width rather than unmounting, like the space panel.
   it("stays mounted and inert while collapsed", () => {
     const { container } = renderWithI18n(<ListColumn collapsed>list</ListColumn>);
     const column = container.querySelector("[data-slot='list-column']");
     expect(column).toHaveAttribute("data-state", "collapsed");
     expect(column).toHaveAttribute("inert");
-    expect(column).toHaveClass("w-0", "transition-[width]");
+    expect(column).toHaveClass("w-0");
+    expect(column).not.toHaveClass("transition-[width]");
     expect(column).toHaveTextContent("list");
   });
 
@@ -173,16 +173,14 @@ describe("ListColumn", () => {
     }
   });
 
-  it("keeps the list visible while it collapses, so the edge clips it instead of a fade", async () => {
+  it("releases the layout width once and slides the fixed-size list away", async () => {
     const { container, rerender } = renderWithI18n(<ListColumn>list</ListColumn>);
     rerender(<ListColumn collapsed>list</ListColumn>);
     const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
     const inner = column.firstElementChild as HTMLElement;
-    expect(column).toHaveClass("w-0", "overflow-hidden");
-    // Motion applies instant transitions on its next frame.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(inner.style.opacity).toBe("1");
-    expect(inner).not.toHaveClass("pointer-events-none");
+    expect(column).toHaveClass("w-0");
+    expect(inner).toHaveClass("w-(--sidebar-width)");
+    await waitFor(() => expect(inner.style.transform).toContain("-100%"));
   });
 
   it("keeps floating through the peek exit, then tucks back once it has slid out", async () => {
@@ -198,16 +196,16 @@ describe("ListColumn", () => {
     const column = container.querySelector<HTMLElement>("[data-slot='list-column']")!;
     const inner = column.firstElementChild as HTMLElement;
     act(() => shell!.requestPeek("chat"));
-    await waitFor(() => expect(column).not.toHaveClass("overflow-hidden"));
+    await waitFor(() => expect(inner).toHaveAttribute("data-slot", "list-column-peek"));
 
     act(() => shell!.closePeek());
     // The same commit that ends the peek still floats the column.
     expect(column).not.toHaveClass("overflow-hidden");
     expect(inner).toHaveClass("pointer-events-none");
 
-    await waitFor(() => expect(column).toHaveClass("overflow-hidden"));
-    expect(inner).not.toHaveClass("pointer-events-none");
-    await waitFor(() => expect(inner.style.opacity).toBe("1"));
+    await waitFor(() => expect(inner).not.toHaveClass("pointer-events-none"));
+    expect(inner).not.toHaveAttribute("data-slot");
+    await waitFor(() => expect(inner.style.opacity).toBe("0"));
   });
 
   it("tucks back at once under reduced motion", () => {
@@ -226,7 +224,7 @@ describe("ListColumn", () => {
       act(() => shell!.requestPeek("chat"));
       act(() => vi.advanceTimersByTime(200));
       act(() => shell!.closePeek());
-      expect(column).toHaveClass("overflow-hidden");
+      expect(column).toHaveAttribute("inert");
       expect(column.firstElementChild).not.toHaveClass("pointer-events-none");
     } finally {
       vi.useRealTimers();
