@@ -682,6 +682,11 @@ func (s *Service) publishChange(req db.AppActionRequest) {
 	s.bus.Publish(e)
 }
 
+// AppLabel returns the user-facing display name for a toolkit slug.
+func AppLabel(slug string) string {
+	return appLabel(slug)
+}
+
 func appLabel(slug string) string {
 	if app, ok := Curated(slug); ok {
 		return app.Name

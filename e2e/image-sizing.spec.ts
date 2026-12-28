@@ -120,3 +120,34 @@ test("a user-resized image keeps its chosen width past the height cap", async ({
   expect(resized.box.width).toBeCloseTo(300, 0);
   expect(resized.box.height).toBeCloseTo(900, 0);
 });
+
+test.describe("in Chinese", () => {
+  // Chinese can break between any two characters; "Uploading..." cannot.
+  test.use({ locale: "zh-CN" });
+
+  test("an uploading image smaller than its label keeps the label on one line", async ({ page }) => {
+    const issue = await api.createIssue("Small image upload");
+    // Never answered, so the image stays in its uploading state.
+    await page.route("**/api/upload-file*", () => {});
+    await page.goto(`/${slug}/issues/${issue.identifier}`);
+
+    const editor = page.locator(".ProseMirror[contenteditable=true]").first();
+    await editor.click();
+    await editor.evaluate((element) => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="teal"/></svg>';
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([svg], "icon.svg", { type: "image/svg+xml" }));
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+
+    const image = await renderedImage(page, "icon.svg");
+    expect(image.box.width).toBeCloseTo(24, 0);
+    const label = page.locator(".image-upload-pill > span").last();
+    const lines = await label.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    });
+    expect(lines).toBe(1);
+  });
+});

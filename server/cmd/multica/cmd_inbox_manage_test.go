@@ -599,3 +599,75 @@ func TestParseInboxTime(t *testing.T) {
 		t.Errorf("skipped DST wall time 2027-03-14 02:30 accepted as %v", got)
 	}
 }
+
+func TestParseInboxTimeDSTSkippedWallTimes(t *testing.T) {
+	nyc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load America/New_York: %v", err)
+	}
+	jerusalem, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Fatalf("load Asia/Jerusalem: %v", err)
+	}
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatalf("load Europe/Berlin: %v", err)
+	}
+
+	// 2027-03-14 is Sunday DST spring-forward in America/New_York (02:00-02:59 skipped).
+	nycBeforeGap := time.Date(2027, 3, 14, 1, 0, 0, 0, nyc)
+	nycJustBeforeGap := time.Date(2027, 3, 14, 1, 45, 0, 0, nyc)
+	nycAfterGap := time.Date(2027, 3, 14, 10, 0, 0, 0, nyc)
+
+	// 2027-03-26 is Friday DST spring-forward in Asia/Jerusalem (02:00-02:59 skipped).
+	jerusalemBeforeGap := time.Date(2027, 3, 26, 1, 0, 0, 0, jerusalem)
+	jerusalemAfterGap := time.Date(2027, 3, 26, 10, 0, 0, 0, jerusalem)
+
+	// 2030-03-31 is month-end Sunday DST spring-forward in Europe/Berlin (02:00-02:59 skipped).
+	berlinMidMonth := time.Date(2030, 3, 15, 10, 0, 0, 0, berlin)
+	berlinBeforeGap := time.Date(2030, 3, 31, 1, 0, 0, 0, berlin)
+	berlinAfterGap := time.Date(2030, 3, 31, 10, 0, 0, 0, berlin)
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		now   time.Time
+	}{
+		{"bare clock before gap", "02:30", nycBeforeGap},
+		{"bare clock am/pm just before gap", "2:30am", nycJustBeforeGap},
+		{"same-day weekday before gap", "sunday 02:30", nycBeforeGap},
+		{"eod before gap", "eod 02:30", nycBeforeGap},
+		{"end of day before gap", "end of day 02:30", nycJustBeforeGap},
+		{"eow on Friday before gap", "eow 02:30", jerusalemBeforeGap},
+		{"end of week on Friday before gap", "end of week 02:30", jerusalemBeforeGap},
+		{"eom mid-month targeting DST month-end", "eom 02:30", berlinMidMonth},
+		{"end of month mid-month targeting DST month-end", "end of month 02:30", berlinMidMonth},
+		{"eom on month-end before gap", "eom 02:30", berlinBeforeGap},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			if got, err := parseInboxTime(tc.value, tc.now, false); err == nil {
+				t.Errorf("parseInboxTime(%q, %v) accepted skipped DST wall time as %v; want error", tc.value, tc.now, got)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		now   time.Time
+		want  time.Time
+	}{
+		{"bare clock after gap advances to tomorrow", "02:30", nycAfterGap, time.Date(2027, 3, 15, 2, 30, 0, 0, nyc)},
+		{"same-day weekday after gap advances to next week", "sunday 02:30", nycAfterGap, time.Date(2027, 3, 21, 2, 30, 0, 0, nyc)},
+		{"eod after gap advances to tomorrow", "eod 02:30", nycAfterGap, time.Date(2027, 3, 15, 2, 30, 0, 0, nyc)},
+		{"eow after gap advances to next Friday", "eow 02:30", jerusalemAfterGap, time.Date(2027, 4, 2, 2, 30, 0, 0, jerusalem)},
+		{"eom on month-end after gap advances to next month", "eom 02:30", berlinAfterGap, time.Date(2030, 4, 30, 2, 30, 0, 0, berlin)},
+	} {
+		t.Run("advance_"+tc.name, func(t *testing.T) {
+			got, err := parseInboxTime(tc.value, tc.now, false)
+			if err != nil || !got.Equal(tc.want) {
+				t.Errorf("parseInboxTime(%q, %v) = %v, %v; want %v", tc.value, tc.now, got, err, tc.want)
+			}
+		})
+	}
+}

@@ -25,6 +25,10 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useMobileHandoffExpandStore } from "@/data/stores/handoff-expand-store";
+import {
+  useMobileRunningAgentReplyStore,
+  type RunningAgentReply,
+} from "@/data/stores/running-agent-reply-store";
 import { workspaceListOptions } from "@/data/queries/workspaces";
 import { useAuthStore } from "@/data/auth-store";
 import { useWorkspaceStore } from "@/data/workspace-store";
@@ -38,6 +42,7 @@ import { cn } from "@/lib/utils";
 import { resolveAttachmentUrl } from "@/lib/attachment-url";
 
 const THEME_OPTIONS: ThemePreference[] = ["light", "dark", "system"];
+const RUNNING_REPLY_OPTIONS: RunningAgentReply[] = ["steer", "after_run"];
 const LANGUAGE_OPTIONS: LocalePreference[] = [
   "system",
   "en",
@@ -73,9 +78,13 @@ export default function SettingsPage() {
   const autoFoldAgentHandoffs = useMobileHandoffExpandStore((s) => s.autoFoldAgentHandoffs);
   const setAutoFoldAgentHandoffs = useMobileHandoffExpandStore((s) => s.setAutoFoldAgentHandoffs);
   const hydrateHandoffPref = useMobileHandoffExpandStore((s) => s.hydratePreference);
+  const runningAgentReply = useMobileRunningAgentReplyStore((s) => s.runningAgentReply);
+  const setRunningAgentReply = useMobileRunningAgentReplyStore((s) => s.setRunningAgentReply);
+  const hydrateRunningAgentReply = useMobileRunningAgentReplyStore((s) => s.hydratePreference);
   useEffect(() => {
     hydrateHandoffPref();
-  }, [hydrateHandoffPref]);
+    hydrateRunningAgentReply();
+  }, [hydrateHandoffPref, hydrateRunningAgentReply]);
   const mutedFg = THEME[colorScheme].mutedForeground;
   const avatarUrl = resolveAttachmentUrl(user?.avatar_url);
   const localeLabels = {
@@ -229,6 +238,38 @@ export default function SettingsPage() {
             accessibilityLabel={t("preferences.auto_fold_agent_handoffs.title")}
           />
         </Pressable>
+        <Separator />
+        <View className="px-4 pt-3.5 pb-1">
+          <Text className="text-base font-medium text-foreground">
+            {t("preferences.running_agent_reply.title")}
+          </Text>
+          <Text className="text-sm text-muted-foreground mt-0.5">
+            {t("preferences.running_agent_reply.hint")}
+          </Text>
+        </View>
+        <RadioGroup
+          value={runningAgentReply}
+          onValueChange={(v) => setRunningAgentReply(v as RunningAgentReply)}
+          className="gap-0"
+        >
+          {RUNNING_REPLY_OPTIONS.map((opt, idx) => {
+            const isLast = idx === RUNNING_REPLY_OPTIONS.length - 1;
+            return (
+              <View key={opt}>
+                <Pressable
+                  onPress={() => setRunningAgentReply(opt)}
+                  className="flex-row items-center px-4 py-3 active:bg-secondary gap-3"
+                >
+                  <RadioGroupItem value={opt} />
+                  <Text className="flex-1 text-base text-foreground">
+                    {t(`preferences.running_agent_reply.${opt}`)}
+                  </Text>
+                </Pressable>
+                {!isLast ? <Separator /> : null}
+              </View>
+            );
+          })}
+        </RadioGroup>
       </SectionGroup>
 
       <SectionGroup title={t("language.title")}>

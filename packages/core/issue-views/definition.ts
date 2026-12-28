@@ -50,6 +50,7 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
       showSubIssues: state.showSubIssues,
       viewMode: state.viewMode,
       grouping: state.grouping,
+      listGrouping: state.listGrouping,
       sortBy: state.sortBy,
       sortDirection: state.sortDirection,
       cardProperties: state.cardProperties,

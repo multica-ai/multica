@@ -1,10 +1,32 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { parse, stringify } from "yaml";
 import { channels, isNewer, promoteRelease, validateRelease } from "./promote-release.mjs";
 
-function fixture(tag = "v0.10.0") {
+// The incompressible first entry keeps the file list away from the start of the
+// archive, so the gate has to work from the tail alone.
+function macZip(files) {
+  const dir = mkdtempSync(join(tmpdir(), "promote-release-test-"));
+  try {
+    for (const [path, contents] of [["Multica.app/Contents/MacOS/Multica", randomBytes(64 * 1024)], ...Object.entries(files)]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), contents);
+    }
+    execFileSync("zip", ["-qr", "app.zip", "Multica.app"], { cwd: dir });
+    return readFileSync(join(dir, "app.zip"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const updateConfig = "Multica.app/Contents/Resources/app-update.yml";
+const goodMacZip = macZip({ [updateConfig]: "provider: github\n" });
+
+function fixture(tag = "v0.10.0", zip = goodMacZip) {
   const version = tag.slice(1);
   const assets = [];
   const metadata = new Map();
@@ -13,6 +35,7 @@ function fixture(tag = "v0.10.0") {
     add(name);
     const cpu = platform === "linux" && arch === "x64" ? "x86_64" : arch;
     const file = add(`multica-desktop-${version}-${platform}-${cpu}.${ext}`);
+    if (platform === "mac") file.size = zip.length;
     const files = [{ url: file.name, size: file.size, sha512: "hash" }];
     if (platform === "linux") {
       const rpm = add(`multica-desktop-${version}-linux-${arch === "x64" ? "x86_64" : "aarch64"}.rpm`);
@@ -31,7 +54,7 @@ function fixture(tag = "v0.10.0") {
   const calls = [];
   const release = { id: 42, tag_name: tag, draft: false, prerelease: false };
   const options = { tag, getRelease: async () => release, getAssets: async () => assets,
-    readMetadata: async (asset) => metadata.get(asset.name), getLatest: async () => "v0.9.0",
+    readMetadata: async (asset) => metadata.get(asset.name), readZipTail: async () => zip.subarray(-4096), getLatest: async () => "v0.9.0",
     promote: async (tag) => { calls.push(tag); } };
   return { tag, assets, metadata, release, calls, options };
 }
@@ -86,6 +109,22 @@ test("bad metadata and incomplete assets cannot promote", async () => {
   assert.equal((await promoteRelease(f.options)).status, "waiting");
 });
 
+test("a macOS update that could never update itself again cannot promote", async () => {
+  for (const [zip, expected] of [
+    [macZip({ "Multica.app/Contents/Resources/app.asar": "app" }), /missing .*app-update\.yml/],
+    [macZip({ [updateConfig]: "" }), /empty .*app-update\.yml/],
+    [randomBytes(64 * 1024), /unreadable ZIP file list/],
+  ]) {
+    const f = fixture("v0.10.0", zip);
+    const { status, problems } = await promoteRelease(f.options);
+    assert.equal(status, "waiting");
+    assert.deepEqual(problems.map((p) => p.split(":")[0]),
+      ["multica-desktop-0.10.0-mac-arm64.zip", "multica-desktop-0.10.0-mac-x64.zip"]);
+    for (const problem of problems) assert.match(problem, expected);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
 test("semantic version ordering prevents a late older release and repeated promotion", async () => {
   assert.equal(isNewer("v0.10.0", "v0.9.9"), true);
   assert.equal(isNewer("v1.0.0", "v0.99.99"), true);
@@ -102,7 +141,7 @@ test("semantic version ordering prevents a late older release and repeated promo
 });
 
 test("API failures and unpublished releases fail closed", async () => {
-  for (const key of ["getRelease", "getAssets", "readMetadata", "getLatest", "promote"]) {
+  for (const key of ["getRelease", "getAssets", "readMetadata", "readZipTail", "getLatest", "promote"]) {
     const f = fixture();
     f.options[key] = async () => { throw new Error("API unavailable"); };
     await assert.rejects(promoteRelease(f.options), /API unavailable/);

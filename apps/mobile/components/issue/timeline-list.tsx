@@ -125,8 +125,15 @@ export function TimelineList({
   // passes through to comment cards / chip rows / reactions normally.
   const selectingId = useCommentSelectStore((s) => s.selectingId);
 
+  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
+  const { data: issueAttachments } = useQuery(
+    issueAttachmentsOptions(wsId, issue.id),
+  );
+  const { data: issueTasks = [] } = useQuery(issueTasksOptions(wsId, issue.id));
+
   // Server already returns ASC oldest-first. Pipeline:
-  //   1. coalesceTimeline → merge consecutive identical activities
+  //   1. coalesceTimeline → merge consecutive identical activities & hide
+  //      wakeup_triggered rows only once their checked-in run completed quietly
   //   2. buildTimelineRows → reorder so replies sit adjacent to their parent
   //      and tag each reply with `replyTo` for the card to render the
   //      "↪ Replying to" header + thread-line border. This is the mobile
@@ -134,8 +141,8 @@ export function TimelineList({
   const data = useMemo<TimelineRow[]>(() => {
     if (!entries) return [];
     const { entries: normalized } = normalizeDelegatedFailureTimeline(entries);
-    return buildTimelineRows(coalesceTimeline(normalized));
-  }, [entries]);
+    return buildTimelineRows(coalesceTimeline(normalized, issueTasks));
+  }, [entries, issueTasks]);
   const handoffsByComment = useMemo(
     () => indexSquadHandoffs(entries ?? []),
     [entries],
@@ -147,11 +154,6 @@ export function TimelineList({
   //
   // The description's attachments come from the same query IssueDescription
   // uses — TanStack Query dedupes it, so this adds no request.
-  const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
-  const { data: issueAttachments } = useQuery(
-    issueAttachmentsOptions(wsId, issue.id),
-  );
-  const { data: issueTasks = [] } = useQuery(issueTasksOptions(wsId, issue.id));
   const handoffTasks = useMemo<readonly HandoffTaskRef[]>(
     () =>
       issueTasks.map((task) => ({

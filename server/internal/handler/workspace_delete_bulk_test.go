@@ -10,6 +10,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 type bulkDeleteFixture struct {
@@ -71,7 +73,7 @@ VALUES ($1, 'member', $2, 'new_comment', 'info', $3, 'bulk delete', 'body', 'mem
 		bg := context.Background()
 		_, _ = testPool.Exec(bg, `DELETE FROM task_usage WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)`, f.agentID)
 		_, _ = testPool.Exec(bg, `DELETE FROM task_message WHERE task_id IN (SELECT id FROM agent_task_queue WHERE agent_id = $1)`, f.agentID)
-		_, _ = testPool.Exec(bg, `DELETE FROM agent_task_queue WHERE agent_id = $1`, f.agentID)
+		_, _ = testPool.Exec(bg, testutil.DeleteTasksWhere(`agent_id = $1`), f.agentID)
 		_, _ = testPool.Exec(bg, `DELETE FROM activity_log WHERE workspace_id = $1`, f.wsID)
 		_, _ = testPool.Exec(bg, `DELETE FROM inbox_item WHERE workspace_id = $1`, f.wsID)
 		_, _ = testPool.Exec(bg, `DELETE FROM workspace_object_purge WHERE workspace_id = $1`, f.wsID)
@@ -115,9 +117,9 @@ func TestDeleteWorkspace_InterruptedDeleteKeepsWorkspaceAndResumes(t *testing.T)
 	}
 	ctx := context.Background()
 	setWorkspaceDeleteLockTimeoutForTest(t, 300*time.Millisecond)
-	prevPageSize := workspaceDeleteTaskPageSize
-	workspaceDeleteTaskPageSize = 2
-	t.Cleanup(func() { workspaceDeleteTaskPageSize = prevPageSize })
+	prevPageSize := service.TaskDeletePageSize
+	service.TaskDeletePageSize = 2
+	t.Cleanup(func() { service.TaskDeletePageSize = prevPageSize })
 
 	f := newBulkDeleteFixture(t, "handler-tests-delete-bulk-resume")
 

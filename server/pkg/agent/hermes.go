@@ -640,7 +640,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		waitOnce.Do(func() {
 			go func() {
 				defer close(waitDone)
-				_ = cmd.Wait()
+				_ = waitOwnedProcessLeader(cmd)
 			}()
 		})
 		<-waitDone
@@ -918,7 +918,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": hermesTurnText(prompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
+				{"type": "text", "text": hermesTurnTextWithFallback(prompt, opts.FreshFallbackPrompt, opts.ResumeExpected, resumeLanded, opts.ResumeContinuityNotice) + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -1292,9 +1292,13 @@ type hermesClient struct {
 	terminalCtx     context.Context
 	terminalCwd     string
 	terminalEnv     []string
-	terminalMu      sync.Mutex
-	terminals       map[string]*acpTerminal
-	nextTerminalID  int
+	// terminalOwner is the runtime the terminals run for. Its run scope
+	// covers them, so the session's end stops a terminal the agent never
+	// released, and whatever a terminal left behind.
+	terminalOwner  *exec.Cmd
+	terminalMu     sync.Mutex
+	terminals      map[string]*acpTerminal
+	nextTerminalID int
 }
 
 // pendingToolCall buffers state for a tool call while its arguments
@@ -1804,8 +1808,7 @@ func isACPSessionErrorCode(code int) bool {
 
 // isACPSessionNotFound reports whether err is the agent rejecting a
 // session id it no longer knows. Runtimes signal this with codes and
-// wording that vary — Hermes says "Session not found" under -32603
-// (Internal error), Kiro puts "No session found with id ..." in
+// wording that vary — Kiro puts "No session found with id ..." in
 // `data` under -32603, and kimi-cli raises invalid_params (-32602)
 // with {"session_id": "Session not found"} in `data` for every
 // unknown-session path (src/kimi_cli/acp/server.py), Reasonix says
@@ -1815,6 +1818,11 @@ func isACPSessionErrorCode(code int) bool {
 // wording is discriminating and all of them are matched. The wording check
 // still carries the decision: -32000 is a generic server-error code, and a
 // transient failure reported under it must not read as a lost session.
+// Hermes no longer reports a lost session in words: at resume time see
+// isHermesResumeNotFound, at prompt time hermesResumeSessionLost. Its
+// structured not_found is deliberately not matched here, because this predicate
+// also serves set_model and prompt for every ACP backend, and at prompt time
+// that token does not prove the turn never started.
 func isACPSessionNotFound(err error) bool {
 	var rpcErr *acpRPCError
 	if !errors.As(err, &rpcErr) {
@@ -2815,8 +2823,16 @@ func extractACPProvenanceSessionID(result json.RawMessage) string {
 // the daemon's own prompt already carries it, so a turn can never pay for the
 // paragraph twice.
 func hermesTurnText(prompt string, resumeExpected, resumeLanded bool, notice string) string {
+	return hermesTurnTextWithFallback(prompt, "", resumeExpected, resumeLanded, notice)
+}
+
+func hermesTurnTextWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumeLanded bool, notice string) string {
 	if resumeExpected && !resumeLanded {
-		return notice + prompt
+		base := prompt
+		if freshFallbackPrompt != "" {
+			base = freshFallbackPrompt
+		}
+		return notice + base
 	}
 	return prompt
 }

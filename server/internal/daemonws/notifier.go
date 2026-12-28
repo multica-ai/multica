@@ -113,6 +113,33 @@ func (n *RelayNotifier) NotifyWorkspacesChanged(userID string) {
 	M.WakeupPublishedTotal.Add(1)
 }
 
+// NotifyLocalPRsChanged is relayed like NotifyWorkspacesChanged, with the user
+// as the scope ID. The frame names the workspace, and the receiving hub skips
+// the user's connections that are not authorized for it.
+func (n *RelayNotifier) NotifyLocalPRsChanged(userID, workspaceID string) {
+	if userID == "" || workspaceID == "" {
+		return
+	}
+	eventID := ulid.Make().String()
+	if n.local != nil {
+		n.local.notifyLocalPRsChanged(userID, workspaceID, eventID)
+	}
+	if n.relay == nil {
+		return
+	}
+	frame, err := localPRsChangedFrame(workspaceID)
+	if err != nil {
+		M.WakeupPublishErrors.Add(1)
+		return
+	}
+	if err := n.relay.PublishWithID(realtime.ScopeDaemonRuntime, userID, "", frame, eventID); err != nil {
+		M.WakeupPublishErrors.Add(1)
+		slog.Warn("daemon websocket local PRs hint publish failed", "error", err, "user_id", userID, "workspace_id", workspaceID)
+		return
+	}
+	M.WakeupPublishedTotal.Add(1)
+}
+
 // NotifyPendingWork fans a runtime-scoped "heartbeat now" hint out to the local
 // hub and, when Redis is configured, through the relay so the API node that
 // actually holds the daemon's WebSocket delivers it (MUL-5444). Shard key is the

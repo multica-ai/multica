@@ -51,6 +51,22 @@ func TestCloudBillingAnalyticsHandlers(t *testing.T) {
 		}
 	})
 
+	t.Run("manual trial started names its paywall in the query", func(t *testing.T) {
+		spy.events = nil
+		req := httptest.NewRequest(http.MethodPost, "/api/cloud-subscriptions/trial?trigger_source=storage_limit", nil)
+		h.recordManualTrialStarted(req.Context(), req, wsID, userID, []byte(`{"human_members":1,"trial":{"plan":"business","state":"active"}}`))
+		if len(spy.events) != 1 || spy.events[0].Properties["trigger_source"] != "storage_limit" {
+			t.Fatalf("events = %+v; want trigger_source storage_limit", spy.events)
+		}
+
+		spy.events = nil
+		req = httptest.NewRequest(http.MethodPost, "/api/cloud-subscriptions/trial?trigger_source=not_a_surface", nil)
+		h.recordManualTrialStarted(req.Context(), req, wsID, userID, []byte(`{"human_members":1}`))
+		if len(spy.events) != 1 || spy.events[0].Properties["trigger_source"] != "billing_tab" {
+			t.Fatalf("events = %+v; an unknown source falls back to billing_tab", spy.events)
+		}
+	})
+
 	t.Run("auto trial started deduplicates per workspace", func(t *testing.T) {
 		spy.events = nil
 		autoWS := uuid.NewString()

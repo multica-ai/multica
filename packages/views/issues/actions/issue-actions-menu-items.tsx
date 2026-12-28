@@ -20,8 +20,6 @@ import {
   LocateFixed,
   Monitor,
   Network,
-  Pin,
-  PinOff,
   Pencil,
   Plus,
   Square,
@@ -31,6 +29,7 @@ import {
   UserMinus,
   Zap,
 } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { useIssueDeletion } from "@multica/core/issues/use-issue-deletion";
 import { useIsGuest } from "@multica/core/permissions";
 import type { AgentTask, Issue } from "@multica/core/types";
@@ -420,11 +419,7 @@ export function IssueActionsMenuItems({
         </P.Item>
       )}
       <P.Item onClick={togglePin}>
-        {isPinned ? (
-          <PinOff className="h-3.5 w-3.5" />
-        ) : (
-          <Pin className="h-3.5 w-3.5" />
-        )}
+        <PinToggleIcon pinned={isPinned} className="size-3.5" />
         {isPinned ? t(($) => $.actions.unpin_from_sidebar) : t(($) => $.actions.pin_to_sidebar)}
       </P.Item>
       <IssueSnoozeMenuItem issue={issue} primitives={P} onClose={onClose} />

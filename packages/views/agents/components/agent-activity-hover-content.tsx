@@ -269,13 +269,13 @@ export function WorkspaceAgentActivityHoverContent({
   }
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-2">
       <div className="text-caption font-medium text-muted-foreground">
         {`${t(($) => $.agent_activity.issues_count, {
           count: issues.length,
         })} · ${t(($) => $.agent_activity.tasks_count, { count: taskCount })}`}
       </div>
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2">
         {issues.map((issue) => (
           <div key={issue.id} className="flex flex-col gap-1.5">
             <div className="flex items-baseline gap-1.5 text-caption">

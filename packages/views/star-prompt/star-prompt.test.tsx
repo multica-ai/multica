@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setApiInstance, type ApiClient } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useDevPromptStore, useSessionPromptStore } from "@multica/core/session-prompt";
+import { useCornerNoticeStackSlot } from "@multica/ui/components/ui/corner-notice";
 import {
   claimStarPromptShowing,
   dismissStarPromptPermanently,
@@ -902,5 +903,82 @@ describe("StarPrompt on Web with personal online local daemon relay", () => {
       "href",
       "https://github.com/multica-ai/multica",
     );
+  });
+
+  it("stacks behind a higher-priority trial notice, ignores Escape while behind, and dismisses via Escape only after promotion", async () => {
+    reducedMotionMock.value = true;
+
+    function FrontTrialCard({ onDismiss }: { onDismiss: () => void }) {
+      const ref = useRef<HTMLElement>(null);
+      const slot = useCornerNoticeStackSlot("trial", 1, ref, true);
+      return (
+        <section ref={ref} data-slot="trial-welcome" data-depth={slot.depth}>
+          <button type="button" onClick={onDismiss}>
+            Close trial
+          </button>
+        </section>
+      );
+    }
+
+    function DualNoticeHost() {
+      const [showTrial, setShowTrial] = useState(true);
+      return (
+        <>
+          {showTrial && (
+            <FrontTrialCard
+              onDismiss={() => {
+                setShowTrial(false);
+                useSessionPromptStore.getState().releaseCorner("trial");
+              }}
+            />
+          )}
+          <StarPrompt />
+        </>
+      );
+    }
+
+    useSessionPromptStore.getState().claimCorner("trial");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider
+          locale="en"
+          resources={{
+            en: { common: enCommon, layout: enLayout, onboarding: enOnboarding },
+          }}
+        >
+          <DualNoticeHost />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+
+    await userCompletesThreeAgentIssues("stack-");
+
+    // StarPrompt joins the stack behind `trial` (depth="1", inert).
+    expect(useSessionPromptStore.getState().corner).toBe("trial");
+    expect(useSessionPromptStore.getState().cornerStack).toEqual(["trial", "star"]);
+    const starBehind = document.querySelector('[data-slot="star-prompt"]');
+    expect(starBehind).toBeInTheDocument();
+    expect(starBehind).toHaveAttribute("data-depth", "1");
+    expect(starBehind).toHaveAttribute("inert");
+
+    // Pressing Escape while behind must NOT dismiss the unread back card.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector('[data-slot="star-prompt"]')).toBeInTheDocument();
+    expect(useSessionPromptStore.getState().cornerStack).toEqual(["trial", "star"]);
+
+    // Closing the front trial card promotes StarPrompt to depth="0".
+    fireEvent.click(screen.getByRole("button", { name: "Close trial" }));
+    expect(useSessionPromptStore.getState().corner).toBe("star");
+    expect(useSessionPromptStore.getState().cornerStack).toEqual(["star"]);
+    const starFront = document.querySelector('[data-slot="star-prompt"]');
+    expect(starFront).toHaveAttribute("data-depth", "0");
+    expect(starFront).not.toHaveAttribute("inert");
+
+    // Once promoted to front, Escape dismisses StarPrompt cleanly.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector('[data-slot="star-prompt"]')).not.toBeInTheDocument();
+    expect(useSessionPromptStore.getState().corner).toBeNull();
+    expect(useSessionPromptStore.getState().cornerStack).toEqual([]);
   });
 });

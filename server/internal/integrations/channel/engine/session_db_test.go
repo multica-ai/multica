@@ -245,7 +245,7 @@ func TestChannelIssueCommandIsExcludedFromLaterChatTaskBatch(t *testing.T) {
 		t.Fatalf("create chat task: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		_, _ = pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 	if err := db.New(pool).LinkUnownedChannelChatMessagesToTask(context.Background(), db.LinkUnownedChannelChatMessagesToTaskParams{
 		TaskID: taskID, ChatSessionID: fixture.sessionID,
@@ -395,7 +395,7 @@ func TestBindMediaRefs_IssueAttachmentSurvivesChatSessionDeletion(t *testing.T) 
 		t.Fatalf("issue description = %q, want %q", description, wantDescription)
 	}
 
-	if _, err := pool.Exec(ctx, `DELETE FROM chat_session WHERE id = $1`, fixture.sessionID); err != nil {
+	if _, err := pool.Exec(ctx, testutil.DeleteChatSessionByID, fixture.sessionID); err != nil {
 		t.Fatalf("delete chat session: %v", err)
 	}
 	var remaining int

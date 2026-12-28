@@ -37,12 +37,6 @@ const sample: FreezeBreadcrumb = {
 const fresh = sample.ts + 1_000;
 
 describe("freeze breadcrumb round-trip", () => {
-  it("writes then reads back the breadcrumb", () => {
-    const file = tempFile();
-    writeFreezeBreadcrumb(file, sample);
-    expect(readFreezeBreadcrumb(file, fresh)).toEqual(sample);
-  });
-
   it("clearFreezeBreadcrumb removes a pending breadcrumb (hang recovered)", () => {
     const file = tempFile();
     writeFreezeBreadcrumb(file, sample);

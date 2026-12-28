@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -593,9 +594,8 @@ export function AttachmentPreviewModal({
     if (open && !inline && !hidden) panelRef.current?.focus({ preventScroll: true });
   }, [open, inline, hidden]);
 
-  useEffect(() => {
-    if (!open || hidden) return;
-    const handler = (e: KeyboardEvent) => {
+  const handleKey = useCallback(
+    (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       // The conversation and its editor stay interactive beside a preview.
       if (inline && e.target instanceof Element) {
@@ -644,10 +644,45 @@ export function AttachmentPreviewModal({
         e.preventDefault();
         onNext();
       }
+    },
+    [onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline],
+  );
+
+  useEffect(() => {
+    if (!open || hidden) return;
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [open, hidden, handleKey]);
+
+  // Focus can also fall back to the body (a click on non-focusable content,
+  // a control that disables itself). That Escape never passes the panel, and
+  // the dialog's `document` listener runs before ours, so the top fullscreen
+  // viewer claims it in the capture phase. Keys aimed at a real element are
+  // left alone so inner controls still handle them first.
+  useEffect(() => {
+    if (!open || hidden || inline) return;
+    const claimBodyEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (e.target !== document.body && e.target !== document.documentElement) return;
+      const layers = document.querySelectorAll('[data-preview-fullscreen]:not([aria-hidden="true"])');
+      if (layers[layers.length - 1] !== panelRef.current) return;
+      handleKey(e);
+      if (e.defaultPrevented) e.stopPropagation();
     };
-    document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
-  }, [open, onClose, onPrev, onNext, onOpenOverview, onToggleInfo, dock, inline, hidden]);
+    document.addEventListener("keydown", claimBodyEscape, true);
+    return () => document.removeEventListener("keydown", claimBodyEscape, true);
+  }, [open, hidden, inline, handleKey]);
+
+  // The viewer is the top layer, so an Escape it handles must end here. It is
+  // often opened from inside a dialog (an attachment in the create-issue
+  // editor): that dialog dismisses on Escape both from its React `onKeyDown`
+  // and from a `document` listener registered before ours, so without this
+  // one press would close the dialog, and the viewer with it.
+  const handlePanelKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.nativeEvent.defaultPrevented) return;
+    handleKey(e.nativeEvent);
+    if (e.nativeEvent.defaultPrevented) e.stopPropagation();
+  };
 
   const kind = state.kind;
 
@@ -709,13 +744,17 @@ export function AttachmentPreviewModal({
           // Blurred as well as dimmed: at any opacity that still reads as a
           // backdrop, the page's text shows through behind the top bar. The
           // backdrop runs to the screen edge; the controls stay in the safe area.
+          // Where a host draws native window controls over the page (Windows
+          // caption buttons), the viewer starts below them, so the window's
+          // close button never reads as the viewer's own. The host publishes
+          // their height; it is unset, so 0, everywhere else.
           ref={panelRef}
           data-preview-fullscreen={inline ? undefined : ""}
           className={cn(
             "flex flex-col",
             inline
               ? "absolute inset-y-0 right-0 z-30 border-l border-border"
-              : "fixed inset-0 z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
+              : "fixed inset-0 top-[var(--window-controls-inset-top,0px)] z-50 bg-black/95 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur-xl",
             dock?.fullscreen && "z-60",
             inline && "bg-background",
             dock?.details && "invisible",
@@ -727,6 +766,7 @@ export function AttachmentPreviewModal({
           aria-modal={inline ? undefined : true}
           aria-keyshortcuts={dockShortcuts || undefined}
           aria-label={state.filename}
+          onKeyDown={handlePanelKeyDown}
           inert={hidden}
           aria-hidden={hidden || undefined}
           style={inline ? { ...NO_DRAG, width: dock.width } : NO_DRAG}
@@ -746,6 +786,16 @@ export function AttachmentPreviewModal({
             },
           }}
         >
+          {/* The title bar left visible above the viewer is behind a modal
+              like the rest of the page: dimmed, and a click closes. */}
+          {!inline && (
+            <div
+              aria-hidden
+              data-slot="preview-title-bar-scrim"
+              className="absolute inset-x-0 bottom-full h-[var(--window-controls-inset-top,0px)] bg-backdrop-scrim"
+              {...backdrop}
+            />
+          )}
           {/* Below the `open &&` gate on purpose: the panel's zoom state is
               destroyed on close, so every open re-fits instead of restoring
               a stale zoom from the last time this image was viewed.
@@ -1171,10 +1221,6 @@ function PreviewPanel({
         className={cn(
           "@container grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center pr-2 text-foreground",
           inline ? "pointer-events-auto h-12 gap-1 border-b bg-background pl-2" : "dark h-14 gap-4 pl-3",
-          // The viewer covers the whole window, including the corner where a
-          // host draws native window controls (Windows caption buttons). The
-          // host publishes their width; it is unset, so 0, everywhere else.
-          !inline && surface === "viewer" && "pr-[calc(0.5rem+var(--window-controls-inset-end,0px))]",
         )}
         style={!inline && surface === "viewer" ? DRAG : undefined}
       >
@@ -1188,7 +1234,7 @@ function PreviewPanel({
             files={files}
           />
         ) : (
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {onBack && (
               <ChromeButton label={t(($) => $.attachment.back)} onClick={onBack}>
                 <ArrowLeft className="size-4" />

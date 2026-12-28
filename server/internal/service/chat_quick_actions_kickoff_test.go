@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -32,7 +33,7 @@ func TestAdoptOrphanOnboardingKickoff(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	// The kickoff as OpenMikaOnboardingChat writes it: a user row with no task.
@@ -110,7 +111,7 @@ func TestWriteChatCompletionOutcomeNeverStampsOnboardingOpening(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	// The member's first real turn, shaped exactly as the send path leaves it:
@@ -171,7 +172,7 @@ func TestWriteChatCompletionOutcomeStampsAPreDeployKickoffTurn(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	var taskID string
@@ -222,7 +223,7 @@ func TestOnboardingKickoffSurvivesCancelAndReanchor(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	var taskID string
@@ -300,7 +301,7 @@ func TestFailedFirstTurnReleasesTheOnboardingKickoff(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	var taskID string
@@ -369,8 +370,8 @@ func TestFailedFirstTurnHandsTheKickoffToAQueuedSuccessor(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	// Both turns own their own input batch, as a direct send always does.
@@ -457,8 +458,8 @@ func TestReleaseSkipsAnAlreadyStartedSuccessor(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		pool.Exec(context.Background(), `DELETE FROM chat_message WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, chatSessionID)
-		pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), chatSessionID)
+		pool.Exec(context.Background(), testutil.DeleteChatSessionByID, chatSessionID)
 	})
 
 	seedTask := func(status string) string {

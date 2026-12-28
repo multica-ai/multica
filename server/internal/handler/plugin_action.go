@@ -532,7 +532,14 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
 		if err == nil && !hidden.Empty() {
 			var projects []pgtype.UUID
-			if projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task); err == nil && !hidden.CanSeeProjects(projects) {
+			projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task)
+			if err == nil && task.ChatSessionID.Valid {
+				var projectID pgtype.UUID
+				if projectID, err = h.projectChatProjectID(r.Context(), task.ChatSessionID); projectID.Valid {
+					projects = append(projects, projectID)
+				}
+			}
+			if err == nil && !hidden.CanSeeProjects(projects) {
 				publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 				return
 			}

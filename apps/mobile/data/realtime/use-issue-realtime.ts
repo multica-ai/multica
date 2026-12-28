@@ -40,6 +40,7 @@ import {
   addCommentReaction,
   addIssueReaction,
   onIssueAuxiliaryRevision,
+  appendCreatedComment,
   appendTimelineEntry,
   clearIssueDetail,
   commentToTimelineEntry,
@@ -130,7 +131,9 @@ export function useIssueRealtime(
         // ----- Comments / activity -----
         ws.on("comment:created", (payload) => {
           if (payload.comment.issue_id !== issueId) return;
-          appendTimelineEntry(
+          // The server broadcasts before it answers the POST, so the author's
+          // own comment arrives while its optimistic row is still cached.
+          appendCreatedComment(
             qc,
             wsId,
             issueId,

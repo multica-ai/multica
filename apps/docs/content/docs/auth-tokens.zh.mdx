@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 ## 浏览器登录会话
 
-通过邮箱验证码或 Google 登录后，Multica 会把 JWT 保存到名为 `multica_auth` 的 HttpOnly cookie 中。浏览器自动携带它，JavaScript 无法直接读取。
+通过邮箱验证码、Google 或[通行密钥](/two-step-verification)登录后，Multica 会把 JWT 保存到名为 `multica_auth` 的 HttpOnly cookie 中。浏览器自动携带它，JavaScript 无法直接读取。
 
 会话默认有效 30 天，但这不是从登录起算的倒计时：持续使用的会话会在到期前自动续期，所以不需要每隔一段时间重新登录一次。续期只在剩余有效期过半之后才发生，因此闲置的会话可能在最后一次使用后不到 30 天就失效。自托管管理员可以通过 `AUTH_TOKEN_TTL` 调整有效期，见[登录与注册](/auth-setup#登录有效期)。退出登录会清除当前浏览器的认证与 CSRF cookie。
 
@@ -19,7 +19,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 个人访问令牌（PAT）以 `mul_` 开头，代表你的账号。它可以访问你有权访问的全部工作区和 API，需要像密码一样保管。
 
-在 **设置 → API Token** 中创建令牌时，需要填写名称，并选择 30 天、90 天、1 年或永不过期，默认选中 90 天。完整令牌只显示一次；收起后，Multica 只保留：
+在 **设置 → 开发者接入 → API Token** 中创建令牌时，需要填写名称，并选择 30 天、90 天、1 年或永不过期，默认选中 90 天。完整令牌只显示一次；收起后，Multica 只保留：
 
 - 令牌的哈希值；
 - 用于辨认它的开头几位；
@@ -27,7 +27,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 完整值无法找回，丢失时吊销旧令牌并创建新的。
 
-仅限 [Multica MCP](/multica-mcp) 使用的静态 `mul_` 令牌（权限限定为 `mcp:read` 或 `mcp:read` + `mcp:write`，并绑定到单个工作区）在 **设置 → Multica MCP** 中生成与吊销，不显示在 **设置 → API Token** 中，且无法调用常规 REST、守护进程或 WebSocket 接口。
+仅限 [Multica MCP](/multica-mcp) 使用的静态 `mul_` 令牌（权限限定为 `mcp:read` 或 `mcp:read` + `mcp:write`，并绑定到单个工作区）在 **设置 → 开发者接入 → 外部客户端 (MCP)** 中生成与吊销，不显示在 **设置 → 开发者接入 → API Token** 中，且无法调用常规 REST、守护进程或 WebSocket 接口。
 
 <Callout type="warning">
 不要把 PAT 写入仓库、任务、评论、截图或日志，也不要直接放进会被保存的 shell 命令中。
@@ -79,7 +79,7 @@ API 请求按调用方限流，算法是漏桶：每个桶装得下一小时的�
 
 - **个人访问令牌**：每人在每个工作区一个桶，这个人的所有令牌共用。工作区取令牌绑定的工作区，或 `X-Workspace-ID` header、`workspace_id` 查询参数指定的工作区。不带工作区的请求，每人另有一个共用的桶；用 slug 指定工作区、或指定了两个不同 ID 的请求，也计入这个桶。
 - **登录会话**（网页、桌面端、移动端）：和令牌分开计，脚本用完自己的额度，不会把你锁在应用之外。
-- **智能体执行**：每次执行的临时令牌各有一个桶。
+- **智能体执行**：每位智能体所有者在每个工作区一个桶，这个人名下所有智能体的每次执行共用，和他的令牌分开计。没有所有者的智能体，计到它所在运行时的所有者名下。
 - **认证失败**：按 IP 地址计。
 
 在 Multica Cloud 上，个人访问令牌的额度取决于工作区的套餐。自托管实例默认不限流，除非管理员设置了额度，见[环境变量](/environment-variables)。
@@ -91,6 +91,9 @@ API 请求按调用方限流，算法是漏桶：每个桶装得下一小时的�
 | `X-RateLimit-Requests-Limit` | 每小时允许的请求数 |
 | `X-RateLimit-Requests-Remaining` | 现在还能发出的请求数 |
 | `X-RateLimit-Requests-Reset` | 桶重新装满的时间，UTC 毫秒时间戳 |
+| `X-RateLimit-Requests-Cost` | 大响应个人访问令牌请求消耗的额度单位（大于 `1` 时返回） |
+
+对个人访问令牌而言，不超过 64 KiB 的响应计为 `1` 次请求，更大的响应按每 64 KiB（未压缩）折算 `1` 个额度单位；对同一 issue 反复拉取大体积评论列表还受单独的单 issue 小时限额约束，请改用 `--since <RFC3339>` 或 `--roots-only --summary` 增量/摘要读取。
 
 超出额度的请求会收到 HTTP `429`，带有以秒为单位的 `Retry-After` header，正文类似：
 
@@ -104,11 +107,11 @@ API 请求按调用方限流，算法是漏桶：每个桶装得下一小时的�
 
 `multica auth logout` 只删除当前 CLI profile 中保存的 PAT；Web 退出登录只删除当前浏览器的 cookie。它们不会吊销服务器上的个人访问令牌。
 
-如果令牌可能泄露，到 **设置 → API Token** 中立即吊销。吊销后，这个 PAT 无法再次使用，已经保存它的其他电脑和脚本也会失去访问权限。
+如果令牌可能泄露，到 **设置 → 开发者接入 → API Token** 中立即吊销。吊销后，这个 PAT 无法再次使用，已经保存它的其他电脑和脚本也会失去访问权限。
 
 ## Multica MCP OAuth 2.1 令牌
 
-通过 [Multica MCP](/multica-mcp) OAuth 2.1 连接的外部 MCP 客户端会获得有效期 1 小时的 `moa_` 访问令牌与有效期 30 天的轮换式 `mor_` 刷新令牌（重放已轮换或已吊销的刷新令牌会立即吊销整组授权）。`moa_` 令牌仅可用于 MCP 端点，常规 REST 与守护进程接口会拒绝它；随时可在 **设置 → Multica MCP → 连接** 断开以立即吊销对应授权和全部令牌。
+通过 [Multica MCP](/multica-mcp) OAuth 2.1 连接的外部 MCP 客户端会获得有效期 1 小时的 `moa_` 访问令牌与有效期 30 天的轮换式 `mor_` 刷新令牌（重放已轮换或已吊销的刷新令牌会立即吊销整组授权）。`moa_` 令牌仅可用于 MCP 端点，常规 REST 与守护进程接口会拒绝它；随时可在 **设置 → 开发者接入 → 外部客户端 (MCP)** 断开以立即吊销对应授权和全部令牌。
 
 ## 智能体执行的临时令牌
 
