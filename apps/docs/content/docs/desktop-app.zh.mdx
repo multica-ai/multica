@@ -224,7 +224,7 @@ C:\Users\<你>\AppData\Local\Programs\@multicadesktop\resources\app.asar.unpacke
 
 这是误报。`!ml` 后缀表示结论来自 Defender 的机器学习启发式判断，不是病毒特征库匹配。Multica 的 Windows 构建目前还没有做 Authenticode 代码签名，一个刚发布、没有签名、又会拉起后台进程并建立网络连接的二进制，很容易被这类启发式判为可疑。所有 Windows 产物都由 GitHub Actions 从本仓库的公开源码构建。
 
-你可以自己校验：每个 GitHub release 都发布了覆盖全部 CLI 压缩包的 `checksums.txt`。
+你可以自己校验：每个 GitHub release 都发布了覆盖全部 CLI 压缩包和桌面安装包的 `checksums.txt`。
 
 ```powershell
 Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256
