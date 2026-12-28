@@ -112,6 +112,9 @@ func (k *Keyring) NewestKeyID() uint32 {
 // loaded now, without reloading. Maintenance runs use it so every value they
 // rewrite lands under the one key they checked at the start.
 func (k *Keyring) Pinned(keyID uint32) (*Keyring, error) {
+	if k == nil {
+		return nil, ErrKeyUnavailable
+	}
 	set := k.keys.Load()
 	if set.boxes[keyID] == nil {
 		return nil, ErrKeyUnavailable

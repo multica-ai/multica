@@ -95,3 +95,10 @@ func TestPinnedSealsWithTheGivenKeyOnly(t *testing.T) {
 		t.Fatalf("Pinned(unloaded) err = %v, want ErrKeyUnavailable", err)
 	}
 }
+
+func TestNilKeyringPinnedReturnsErrKeyUnavailable(t *testing.T) {
+	var k *Keyring
+	if _, err := k.Pinned(1); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("nil.Pinned(1) err = %v, want ErrKeyUnavailable", err)
+	}
+}
