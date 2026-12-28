@@ -1034,9 +1034,9 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 
 	var b strings.Builder
 	if hasRollingSummary {
-		b.WriteString("[Project Conversation Rolling Summary — earlier decisions and context]\n")
+		b.WriteString("[Project Conversation Rolling Summary — working recap, not authoritative]\n")
 		b.WriteString(rollingSummary)
-		b.WriteString("\n[Note: Full earlier messages remain stored in this session. If you need an exact detail omitted from this summary, search them with `multica chat search \"<keywords>\"` and inspect surrounding turns with `multica chat history --around <message_id>`.]\n[End Rolling Summary]")
+		b.WriteString("\n[Note: This summary is a non-authoritative recap and may be incomplete, outdated, or wrong. Whenever it conflicts with explicit records (Project Overview, issues, or recent verbatim turns), or when a high-impact action (merge, deploy, permissions, or scope override) is supported only by this summary, verify the original messages in this private chat with `multica chat search \"<keywords>\"` and `multica chat history --around <message_id>` (confirming member, target, action, and conditions) before acting. Full earlier messages remain stored in this session.]\n[End Rolling Summary]")
 		if len(selectedLines) > 0 {
 			b.WriteString("\n\n")
 		}

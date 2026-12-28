@@ -31,6 +31,14 @@ func TestWriteWorkflowChatIncludesProjectLeadContractOnlyForProjectMainChat(t *t
 		"multica project checkin-silent",
 		`multica chat search "<keywords>"`,
 		`multica chat history --around <message_id>`,
+		"Treat conversation rolling summaries as working notes, not authoritative decisions",
+		"Authorizations do not carry over across members, issues, or actions",
+		"pause only the disputed action and continue uncontested work",
+		"when clear, applicable authorization is already verified, act without re-asking",
+		"label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope)",
+		"handling routine implementation details normally",
+		"Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills",
+		"Never paste private chat excerpts, private chat attachments/links, or private-chat lookup pointers",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("project main chat brief missing %q:\n%s", want, got)

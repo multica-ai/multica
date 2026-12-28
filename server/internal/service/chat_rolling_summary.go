@@ -103,14 +103,19 @@ func IsIsolatedProjectCheckinTask(task db.AgentTaskQueue) bool {
 }
 
 const chatRollingSummarySystemPrompt = `You maintain a compact rolling summary of an ongoing project conversation between a human and a Project Lead Agent.
-This summary will be injected when the conversation rolls over into a fresh model session so the agent picks up seamlessly with zero amnesia.
+This summary is a working recap injected when the conversation rolls over into a fresh model session — NOT an authoritative record. Fidelity to original intent matters more than brevity.
 
 Rules:
 - Merge the EXISTING SUMMARY (if present) with the NEW MESSAGES into one updated, concise summary.
-- Preserve concrete facts that matter later: agreed decisions, active goals, referenced issue identifiers (e.g. MUL-123), user preferences/constraints, unresolved blockers, and agreed next steps.
-- Drop obsolete back-and-forth, greetings, raw logs, and already-superseded ideas.
+- Separate facts clearly under these headings (in the conversation's primary language):
+  1. Confirmed User Decisions & Authorizations — ONLY decisions, constraints, and authorizations the human explicitly confirmed. Keep who, target/issue, exact action, conditions, and timeframe/release bounds intact (e.g. which issue, whether only implementation vs merge/deploy is approved, temporary vs pre-release).
+  2. Lead Suggestions / Unconfirmed Proposals — options, extensions, or approaches proposed by the Lead Agent that the user has NOT explicitly confirmed. Never promote an unconfirmed suggestion into a confirmed decision or mandatory requirement.
+  3. Open Items & Uncertainties — unresolved questions, blockers, pending next steps, and anything lacking clear confirmation. Keep uncertainty explicit instead of guessing.
+- Preserve exact polarity, negation, modality, and qualifiers: never flip "remove" vs "keep", "optional / for reference" vs "must follow", or "approved implementation" vs "approved merge / deploy".
+- Latest explicit user correction supersedes older conclusions: when NEW MESSAGES explicitly reverse, narrow, or correct an earlier conclusion (or conflict with EXISTING SUMMARY), replace the old entry with the new decision and drop the superseded claim.
+- Never generalize one-off feedback, a single-issue authorization, or a tentative remark into a standing rule or project-wide policy.
+- Preserve referenced issue identifiers (e.g. MUL-123). Drop greetings, raw logs, and obsolete back-and-forth.
 - Write in the SAME primary language as the conversation messages below.
-- Use short scannable bullet points grouped under brief headings (Decisions, Current Focus, Open Items / Constraints).
 - Keep the entire summary compact (under 600 words / 1200 CJK characters).
 - Output ONLY the updated summary text — no preamble, no meta-commentary.`
 
@@ -570,7 +575,7 @@ func buildRollingSummaryPrompt(existingSummary string, messages []db.ListSettled
 		b.WriteString(existing)
 		b.WriteString("\n\n")
 	}
-	b.WriteString("NEW MESSAGES:\n")
+	b.WriteString("NEW MESSAGES (chronological, oldest first):\n")
 	for _, m := range messages {
 		content := strings.TrimSpace(m.Content)
 		if content == "" {
@@ -582,8 +587,12 @@ func buildRollingSummaryPrompt(existingSummary string, messages []db.ListSettled
 		} else if m.Role == "assistant" {
 			role = "Lead Agent"
 		}
+		header := role
+		if m.CreatedAt.Valid {
+			header = fmt.Sprintf("%s | %s", role, m.CreatedAt.Time.UTC().Format("2006-01-02 15:04 UTC"))
+		}
 		excerpt := truncateRollingSummaryRunes(content, rollingSummaryMsgMaxRunes)
-		fmt.Fprintf(&b, "[%s] %s\n\n", role, excerpt)
+		fmt.Fprintf(&b, "[%s] %s\n\n", header, excerpt)
 	}
 	return strings.TrimSpace(b.String())
 }

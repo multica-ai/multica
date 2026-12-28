@@ -20,24 +20,30 @@ import (
 )
 
 type stubRollingSummaryLLM struct {
-	enabled bool
-	calls   int
-	prompts []string
-	reply   string
-	err     error
-	onCall  func(call int)
+	enabled       bool
+	calls         int
+	systemPrompts []string
+	prompts       []string
+	reply         string
+	replies       []string
+	err           error
+	onCall        func(call int)
 }
 
 func (s *stubRollingSummaryLLM) Enabled() bool { return s.enabled }
 
-func (s *stubRollingSummaryLLM) GenerateText(_ context.Context, _, _, userPrompt string) (string, error) {
+func (s *stubRollingSummaryLLM) GenerateText(_ context.Context, _, systemPrompt, userPrompt string) (string, error) {
 	s.calls++
+	s.systemPrompts = append(s.systemPrompts, systemPrompt)
 	s.prompts = append(s.prompts, userPrompt)
 	if s.onCall != nil {
 		s.onCall(s.calls)
 	}
 	if s.err != nil {
 		return "", s.err
+	}
+	if len(s.replies) >= s.calls {
+		return s.replies[s.calls-1], nil
 	}
 	return s.reply, nil
 }
@@ -674,4 +680,84 @@ func TestRolloverAndManualCompact_RecheckCoverageUnderLockAfterConcurrentTurn(t 
 			t.Fatalf("expected 0 divider notices when manual compact aborted for coverage gap, got %d", noticeCount)
 		}
 	})
+}
+
+func TestChatRollingSummaryPromptContractAndTwoPassFolding(t *testing.T) {
+	for _, want := range []string{
+		"NOT an authoritative record",
+		"Confirmed User Decisions & Authorizations",
+		"Lead Suggestions / Unconfirmed Proposals",
+		"Open Items & Uncertainties",
+		`never flip "remove" vs "keep"`,
+		`"optional / for reference" vs "must follow"`,
+		`"approved implementation" vs "approved merge / deploy"`,
+		"Latest explicit user correction supersedes older conclusions",
+		"Never generalize one-off feedback",
+	} {
+		if !strings.Contains(chatRollingSummarySystemPrompt, want) {
+			t.Fatalf("chatRollingSummarySystemPrompt missing %q:\n%s", want, chatRollingSummarySystemPrompt)
+		}
+	}
+
+	ts1 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	ts2 := time.Date(2026, 12, 26, 10, 5, 0, 0, time.UTC)
+	prompt := buildRollingSummaryPrompt("Existing recap", []db.ListSettledChatMessagesAfterCursorRow{
+		{Role: "user", Content: "Remove the legacy banner widget; approved implementation only, do not merge.", MessageKind: protocol.ChatMessageKindMessage, CreatedAt: pgtype.Timestamptz{Time: ts1, Valid: true}},
+		{Role: "assistant", Content: "Suggestion: we could also reference DEMO-201 as an optional example.", MessageKind: protocol.ChatMessageKindMessage, CreatedAt: pgtype.Timestamptz{Time: ts2, Valid: true}},
+	})
+	for _, want := range []string{
+		"EXISTING SUMMARY:\nExisting recap",
+		"NEW MESSAGES (chronological, oldest first):",
+		"[User | 2026-12-26 10:00 UTC]",
+		"[Lead Agent | 2026-12-26 10:05 UTC]",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("buildRollingSummaryPrompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	// Verify two consecutive folding passes feed the first pass's output into
+	// EXISTING SUMMARY for the second pass along with newer corrections.
+	llmStub := &stubRollingSummaryLLM{
+		enabled: true,
+		replies: []string{
+			"已确认决定：\n- 移除旧版横幅和底部提示条。\n- DEMO-200 仅同意实现，未允许合并。\n主管建议：\n- 可参考 DEMO-201 的旧方案（非必须照做）。",
+			"已确认决定：\n- 保留底部提示条（用户更正替代旧决定）；仍移除旧版横幅。\n- DEMO-200 仅同意实现，未允许合并。\n主管建议：\n- 可参考 DEMO-201 的旧方案（非必须照做）。",
+		},
+	}
+	f := newRollingSummaryFixture(t, llmStub)
+
+	// Pass 1: 5 exchanges (10 msgs) -> folds first 4 messages (exchanges 1-2).
+	var lastTask db.AgentTaskQueue
+	lastTask = f.addCompletedExchange(t, "决定移除旧版横幅和底部提示条；DEMO-200 同意实现，不允许合并。", "收到。建议：可以参考 DEMO-201 的旧方案，不要求照做。", "prov-sess-1")
+	for i := 2; i <= 5; i++ {
+		lastTask = f.addCompletedExchange(t, fmt.Sprintf("Follow-up %d", i), fmt.Sprintf("Ack %d", i), "prov-sess-1")
+	}
+	if err := f.svc.MaintainProjectChatContext(t.Context(), lastTask, "prov-sess-1"); err != nil {
+		t.Fatalf("pass 1 failed: %v", err)
+	}
+	if llmStub.calls != 1 {
+		t.Fatalf("expected 1 LLM call after pass 1, got %d", llmStub.calls)
+	}
+
+	// Pass 2: add user correction + 4 more exchanges so the correction enters the foldable window.
+	f.addCompletedExchange(t, "更正一下：保留底部提示条，旧版横幅仍然移除。", "已更新：保留底部提示条，移除旧版横幅。", "prov-sess-1")
+	for i := 7; i <= 10; i++ {
+		lastTask = f.addCompletedExchange(t, fmt.Sprintf("Later turn %d", i), fmt.Sprintf("Later reply %d", i), "prov-sess-1")
+	}
+	if err := f.svc.MaintainProjectChatContext(t.Context(), lastTask, "prov-sess-1"); err != nil {
+		t.Fatalf("pass 2 failed: %v", err)
+	}
+	if llmStub.calls != 2 {
+		t.Fatalf("expected 2 LLM calls after pass 2, got %d", llmStub.calls)
+	}
+	if llmStub.systemPrompts[0] != chatRollingSummarySystemPrompt || llmStub.systemPrompts[1] != chatRollingSummarySystemPrompt {
+		t.Fatalf("expected chatRollingSummarySystemPrompt on both passes")
+	}
+	if !strings.Contains(llmStub.prompts[1], "EXISTING SUMMARY:\n已确认决定：") {
+		t.Fatalf("pass 2 must include pass 1 output as EXISTING SUMMARY:\n%s", llmStub.prompts[1])
+	}
+	if !strings.Contains(llmStub.prompts[1], "更正一下：保留底部提示条") {
+		t.Fatalf("pass 2 must include the newer user correction:\n%s", llmStub.prompts[1])
+	}
 }
