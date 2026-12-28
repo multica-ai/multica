@@ -923,7 +923,6 @@
     "close_step": "關閉詳情",
     "image_result": "圖片",
     "steps_count_other": "{{count}} 個步驟",
-    "steps_so_far_one": "已載入 {{count}} 步",
     "steps_so_far_other": "已載入 {{count}} 步",
     "steps_filtered": "{{shown}} / {{total}} 個步驟",
     "tool_kind_command": "命令",

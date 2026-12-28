@@ -780,7 +780,6 @@
     "close_step": "세부 정보 닫기",
     "image_result": "이미지",
     "steps_count_other": "{{count}}단계",
-    "steps_so_far_one": "{{count}}개 단계 불러옴",
     "steps_so_far_other": "{{count}}개 단계 불러옴",
     "steps_filtered": "{{total}}단계 중 {{shown}}단계",
     "tool_kind_command": "명령",

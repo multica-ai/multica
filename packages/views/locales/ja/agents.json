@@ -780,7 +780,6 @@
     "close_step": "詳細を閉じる",
     "image_result": "画像",
     "steps_count_other": "{{count}} ステップ",
-    "steps_so_far_one": "{{count}} ステップ読み込み済み",
     "steps_so_far_other": "{{count}} ステップ読み込み済み",
     "steps_filtered": "{{total}} 件中 {{shown}} ステップ",
     "tool_kind_command": "コマンド",
