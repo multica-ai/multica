@@ -37,19 +37,6 @@ func Init() {
 	slog.SetDefault(slog.New(handler))
 }
 
-// NewLogger creates a named slog logger. Colors follow the same
-// TTY-detection rule as Init. Useful for standalone processes (daemon,
-// migrate) that want a component prefix.
-func NewLogger(component string) *slog.Logger {
-	level := parseLevel(os.Getenv("LOG_LEVEL"))
-	handler := tint.NewHandler(os.Stderr, &tint.Options{
-		Level:      level,
-		TimeFormat: "15:04:05.000",
-		NoColor:    !isTerminal(os.Stderr),
-	})
-	return slog.New(handler).With("component", component)
-}
-
 // StderrIsTerminal reports whether this process's stderr is attached to a
 // terminal. The daemon uses it to distinguish a user running
 // `daemon start --foreground` in a shell (log live to the terminal) from a
@@ -71,6 +58,30 @@ func NewWriterLoggerDefault(component string, w io.Writer, level string, noColor
 	base := slog.New(handler)
 	slog.SetDefault(base)
 	return base.With("component", component)
+}
+
+// NewWriterLogger is NewWriterLoggerDefault without replacing the global slog
+// default, for a one-off sink.
+func NewWriterLogger(component string, w io.Writer, level string, noColor bool) *slog.Logger {
+	handler := tint.NewHandler(w, &tint.Options{
+		Level:      parseLevel(level),
+		TimeFormat: "15:04:05.000",
+		NoColor:    noColor,
+	})
+	return slog.New(handler).With("component", component)
+}
+
+// NewTeeLoggerDefault is NewWriterLoggerDefault writing to two sinks at once:
+// colored output on terminal and plain output on file. It also installs the
+// shared handler as the global slog default. The returned fileOnly logger
+// writes to file alone, for lines the terminal already shows another way.
+func NewTeeLoggerDefault(component string, terminal, file io.Writer, level string) (logger, fileOnly *slog.Logger) {
+	lvl := parseLevel(level)
+	termHandler := tint.NewHandler(terminal, &tint.Options{Level: lvl, TimeFormat: "15:04:05.000"})
+	fileHandler := tint.NewHandler(file, &tint.Options{Level: lvl, TimeFormat: "15:04:05.000", NoColor: true})
+	base := slog.New(slog.NewMultiHandler(termHandler, fileHandler))
+	slog.SetDefault(base)
+	return base.With("component", component), slog.New(fileHandler).With("component", component)
 }
 
 // RequestAttrs extracts request_id, user_id, and X-Client-* metadata from

@@ -162,6 +162,7 @@ const GUEST_ISSUE_MENU = [
   "Open in new tab",
   "Open in Desktop",
   "Pin to sidebar",
+  "Snooze",
   "Copy link",
   "Copy link with title",
   "Copy issue ID",
@@ -172,6 +173,7 @@ const GUEST_ISSUE_COMMANDS = [
   "issue-copy-link",
   "issue-copy-identifier",
   "issue-pin",
+  "issue-snooze",
   "issue-subscribe",
   "issue-fold-comments",
   "issue-unfold-comments",
@@ -209,6 +211,9 @@ test.describe("as a guest", () => {
     await expectNoMemberActions(page);
 
     await inbox.getByText(fixture.issues.review.title, { exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/${slug}/inbox\\?issue=${fixture.issues.review.id}`));
+    await expect(page.getByRole("button", { name: "Mark as done & archive" })).toHaveCount(0);
+    await page.keyboard.press("d");
     await expect(page).toHaveURL(new RegExp(`/${slug}/inbox\\?issue=${fixture.issues.review.id}`));
     await page.getByRole("button", { name: "Toggle right sidebar" }).click();
     await expect(page.getByText("Guests can view and comment, but cannot change issue properties.")).toBeVisible();
@@ -324,6 +329,43 @@ test.describe("as a guest", () => {
     // The doc search fires DOC_SEARCH_DEBOUNCE_MS (300 ms) after the last keystroke.
     await page.waitForTimeout(500);
     await expectClean(seen);
+
+    // Settings search in ⌘K keeps personal settings and hides workspace settings.
+    await input.fill("Git");
+    const settingHits = page.locator('[cmdk-item][data-value^="setting:"]');
+    await expect
+      .poll(() => settingHits.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-value"))))
+      .toEqual(["setting:profile#git-identity"]);
+    await expectClean(seen);
+  });
+
+  test("a guest can annotate a read-only description without editing it", async ({ page }) => {
+    const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.export.identifier}`);
+    const description = page.locator('[data-comment-content^="description:"]');
+    await expect(description).toBeVisible({ timeout: 30_000 });
+    await expect(description.locator("[contenteditable=true]")).toHaveCount(0);
+    await expectClean(seen);
+
+    await description.locator("p").last().click({ clickCount: 3 });
+    const overlay = page.locator("[data-reply-annotation-overlay]");
+    const add = overlay.getByRole("button", { name: "Add to comment" });
+    await expect(add).toBeVisible();
+    await add.click();
+    await expect(overlay.locator("[contenteditable=true]")).toBeVisible();
+    await expectClean(seen);
+  });
+
+  test("a guest can annotate the last paragraph of a reply", async ({ page }) => {
+    const seen = await openAsGuest(page, `/${slug}/issues/${fixture.issues.form.identifier}`);
+    const paragraph = page.getByText("Not on purpose. The second field goes away in the next build.", { exact: true });
+    await expect(paragraph).toBeVisible({ timeout: 30_000 });
+    await expectClean(seen);
+
+    // Chromium includes the paragraph break when triple-clicking the last line.
+    await paragraph.click({ clickCount: 3 });
+    await page.getByRole("button", { name: "Add to reply" }).click();
+    await expect(page.locator("[data-reply-annotation-overlay] [contenteditable=true]")).toBeVisible();
+    await expectClean(seen);
   });
 
   test("an issue's field shortcuts do nothing for a guest, while R still focuses the composer", async ({ page }) => {
@@ -351,7 +393,7 @@ test.describe("as a guest", () => {
     const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(sheet.getByText("Go to Inbox", { exact: true })).toBeVisible();
     await expect(sheet.getByText("Reply", { exact: true })).toBeVisible();
-    for (const name of ["Go to Chat", "Go to Agents", "Create issue", "Change status", "Toggle chat window"]) {
+    for (const name of ["Go to Chat", "Go to Agents", "Create issue", "Change status", "Mark as done & archive", "Toggle chat window"]) {
       await expect(sheet.getByText(name, { exact: true })).toHaveCount(0);
     }
     await page.keyboard.press("Escape");

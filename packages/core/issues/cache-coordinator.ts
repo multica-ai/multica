@@ -23,6 +23,7 @@ import {
   removeIssueFromBuckets,
 } from "./cache-helpers";
 import { NO_PROJECT_SIDEBAR_SOURCE } from "./sidebar-list";
+import { refreshIssueQueries, refreshSidebarIssueQueries } from "./projection-refresh";
 import {
   issueMatchesListFilter,
   listFilterDependsOn,
@@ -539,7 +540,7 @@ export function applyIssueChange(
   let prevInboxList: InboxItem[] | undefined;
   let prevArchivedInboxCaches: [QueryKey, ArchivedInboxCache | undefined][] | undefined;
   const inboxFields = ["project_id", "assignee_type", "assignee_id", "due_date"] as const;
-  if (patch.status !== undefined || patch.priority !== undefined || inboxFields.some((field) => patch[field] !== undefined)) {
+  if (patch.status !== undefined || patch.priority !== undefined || patch.title !== undefined || inboxFields.some((field) => patch[field] !== undefined)) {
     prevInboxList = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
     prevArchivedInboxCaches = qc.getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) });
     // Membership and facets are server-owned; callers refresh after commit.
@@ -557,6 +558,7 @@ export function applyIssueChange(
     patchInboxIssueProjection(qc, wsId, id, {
       status: patch.status,
       priority: patch.priority,
+      title: patch.title,
       project_id: patch.project_id,
       assignee_type: patch.assignee_type,
       assignee_id: patch.assignee_id,
@@ -636,7 +638,7 @@ export function invalidateIssueDerivatives(
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
   }
   if (opts.refreshSidebar ?? opts.statusOrProjectChanged) {
-    qc.invalidateQueries({ queryKey: issueKeys.sidebarAll(wsId) });
+    refreshSidebarIssueQueries(qc, wsId);
   }
 }
 
@@ -657,15 +659,12 @@ export function invalidateSidebarListsForIssue(
     projectIds.flatMap((id) => (id ? [`project:${id}`] : id === null ? [NO_PROJECT_SIDEBAR_SOURCE] : [])),
   );
   const prefix = issueKeys.sidebarAll(wsId);
-  qc.invalidateQueries({
-    queryKey: prefix,
-    predicate: (query) => {
-      const source = query.queryKey[prefix.length];
-      if (typeof source !== "string") return false;
-      if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
-      const data = query.state.data as ListIssuesResponse | undefined;
-      return !!data?.issues?.some((issue) => issue.id === issueId);
-    },
+  refreshSidebarIssueQueries(qc, wsId, (query) => {
+    const source = query.queryKey[prefix.length];
+    if (typeof source !== "string") return false;
+    if (source.startsWith("view:") || source.startsWith("builtin:") || projectSources.has(source)) return true;
+    const data = query.state.data as ListIssuesResponse | undefined;
+    return !!data?.issues?.some((issue) => issue.id === issueId);
   });
 }
 
@@ -703,10 +702,7 @@ export function invalidateUpdatedAtSortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "updated_at"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "updated_at"));
 }
 
 /** Refetch only issue surfaces ordered by semantic activity. Auxiliary
@@ -716,10 +712,7 @@ export function invalidateLastActivitySortedIssueLists(
   qc: QueryClient,
   wsId: string,
 ): void {
-  qc.invalidateQueries({
-    queryKey: issueKeys.all(wsId),
-    predicate: (query) => queryKeyHasSort(query.queryKey, "last_activity"),
-  });
+  refreshIssueQueries(qc, wsId, (query) => queryKeyHasSort(query.queryKey, "last_activity"));
 }
 
 /** Invalidate the stale keys reported by {@link applyIssueChange}, deduped —

@@ -131,6 +131,23 @@ describe("StatusPicker trigger color", () => {
     expect(trigger?.querySelector("line")).not.toBeNull();
     expect(row?.innerHTML).toBe(trigger?.innerHTML);
   });
+
+  it("plays a 150ms spring confirmation only when status changes after mount", () => {
+    const { container, rerender } = renderWithI18n(
+      <StatusPicker status="todo" onUpdate={() => {}} open={false} onOpenChange={() => {}} />,
+    );
+    const initialIcon = iconOf(container);
+    expect(initialIcon?.getAttribute("class")).not.toContain("animate-in");
+
+    rerender(
+      <StatusPicker status="done" onUpdate={() => {}} open={false} onOpenChange={() => {}} />,
+    );
+    const updatedIcon = iconOf(container);
+    expect(updatedIcon?.getAttribute("class")).toContain("animate-in");
+    expect(updatedIcon?.getAttribute("class")).toContain("duration-150");
+    expect(updatedIcon?.getAttribute("class")).toContain("ease-ui-spring");
+    expect(updatedIcon?.getAttribute("class")).toContain("motion-reduce:animate-none");
+  });
 });
 
 describe("StatusPicker mark-as-duplicate action", () => {

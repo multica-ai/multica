@@ -85,7 +85,7 @@ describe("AgentAccessSettings plan access", () => {
   it("marks a locked plan read-only for an agent that already has members", async () => {
     feature = "locked";
     renderSettings(agent({ permission_mode: "public_to", invocation_targets: [{ target_type: "member", target_id: "u1" }] }));
-    expect(await screen.findByText("Read-only. Upgrade to edit.")).toBeInTheDocument();
+    expect(await screen.findByText("You can still remove, but adding needs an upgrade.")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Alice/i })).toBeChecked();
     expect(screen.queryByRole("checkbox", { name: /Bob/i })).not.toBeInTheDocument();
   });

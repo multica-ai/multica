@@ -94,7 +94,7 @@ export const metadata: Metadata = {
     template: TITLE_TEMPLATE,
   },
   description:
-    "Source-available platform that turns coding agents into real teammates. Assign tasks, track progress, compound skills.",
+    "The team workspace for coding agents. Connect Antigravity, Claude Code, Codex, and more to one shared board — run recurring engineering work and review every result.",
   icons: {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
     shortcut: ["/favicon.svg"],
@@ -123,8 +123,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "@multica_hq",
-    creator: "@multica_hq",
+    site: "@MulticaAI",
+    creator: "@MulticaAI",
   },
   alternates: {
     canonical: "/",
@@ -159,7 +159,7 @@ export default async function RootLayout({
     <html
       lang={HTML_LANG[locale]}
       suppressHydrationWarning
-      className={cn("antialiased font-sans h-full", inter.variable, geistMono.variable, jetbrainsMono.variable, sourceSerif.variable)}
+      className={cn("font-sans h-full", inter.variable, geistMono.variable, jetbrainsMono.variable, sourceSerif.variable)}
     >
       <body className="h-full overflow-hidden">
         {/*
@@ -188,8 +188,8 @@ export default async function RootLayout({
             devToolbarApiUrl={devToolbarApiUrl}
           >
             {children}
+            <Toaster />
           </WebProviders>
-          <Toaster />
         </ThemeProvider>
         {googleAnalyticsId && <GoogleAnalytics measurementId={googleAnalyticsId} />}
       </body>

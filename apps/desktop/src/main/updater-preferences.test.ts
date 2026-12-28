@@ -49,4 +49,30 @@ describe("updater preferences", () => {
       automaticUpdates: false,
     });
   });
+
+  it("round-trips dismissedVersion alongside automaticUpdates", async () => {
+    const filePath = await makePreferencesPath();
+
+    await saveUpdaterPreferences(filePath, {
+      automaticUpdates: true,
+      dismissedVersion: "0.14.3",
+    });
+
+    await expect(loadUpdaterPreferences(filePath)).resolves.toEqual({
+      automaticUpdates: true,
+      dismissedVersion: "0.14.3",
+    });
+  });
+
+  it("drops empty or non-string dismissedVersion values when loading", async () => {
+    const filePath = await makePreferencesPath();
+    await writeFile(
+      filePath,
+      JSON.stringify({ automaticUpdates: false, dismissedVersion: "   " }),
+    );
+
+    await expect(loadUpdaterPreferences(filePath)).resolves.toEqual({
+      automaticUpdates: false,
+    });
+  });
 });

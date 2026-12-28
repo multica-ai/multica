@@ -141,7 +141,10 @@ function IssueRunsDialogContent({
   includeDescendants = false,
 }: Omit<IssueRunsDialogProps, "open" | "onOpenChange">) {
   const { t } = useT("issues");
-  const [includeChildren, setIncludeChildren] = useState(includeDescendants);
+  // Follows the sidebar, whose scope can still settle while this is open, until
+  // the reader picks one here.
+  const [pickedScope, setPickedScope] = useState<boolean>();
+  const includeChildren = pickedScope ?? includeDescendants;
   const scopeLabelId = useId();
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeChildren, "history"),
@@ -185,7 +188,7 @@ function IssueRunsDialogContent({
                 <Checkbox
                   className="size-3 [&_svg]:size-2.5"
                   checked={includeChildren}
-                  onCheckedChange={setIncludeChildren}
+                  onCheckedChange={setPickedScope}
                   aria-labelledby={scopeLabelId}
                 />
                 <span id={scopeLabelId}>{t(($) => $.execution_log.include_children)}</span>
@@ -556,7 +559,7 @@ function RunActivityChart({
                       className={cn(
                         "w-[70%] max-w-10 min-w-px rounded-t-xs transition-opacity",
                         run.active
-                          ? "bg-info animate-pulse"
+                          ? "bg-info animate-pulse motion-reduce:animate-none"
                           : "border border-b-0 border-dashed border-faint-foreground",
                         dimmed && "opacity-35",
                       )}
@@ -588,7 +591,7 @@ function RunActivityChart({
             <div
               aria-hidden
               data-hover-card
-              className="pointer-events-none absolute top-0 z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-[var(--menu-shadow)]"
+              className="pointer-events-none absolute top-0 z-20 w-max max-w-72 rounded-lg border bg-popover px-2.5 py-1.5 text-caption text-popover-foreground shadow-menu"
               style={{
                 left: `${((cardOnLeft ? hover.index : hover.index + 1) / n) * 100}%`,
                 transform: cardOnLeft ? "translateX(calc(-100% - 8px))" : "translateX(8px)",
@@ -863,7 +866,14 @@ function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; i
 }
 
 function useStatusReason(task: AgentTask): string | null {
+  const { t } = useT("issues");
   const { t: tAgents } = useT("agents");
+  const { getActorName } = useActorName();
+  if (task.status === "cancelled" && task.reassigned_to_agent_id) {
+    return t(($) => $.inline_run.reassigned_to_agent, {
+      name: getActorName("agent", task.reassigned_to_agent_id),
+    });
+  }
   // Same localized reason the sidebar rows show — never the raw `task.error`,
   // which is operator-facing English (#7411).
   const reason =
@@ -1005,9 +1015,9 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
                 aria-controls={detailsId}
                 aria-label={t(($) => $.runs_timeline.details_toggle)}
                 onClick={() => setExpanded((v) => !v)}
-                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
-                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none", expanded && "rotate-90")} />
+                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
               </button>
             }
           />
@@ -1071,7 +1081,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
           <div className="mb-2 text-micro font-medium uppercase tracking-wider text-muted-foreground">
             {t(($) => $.runs_timeline.detail_breakdown)}
           </div>
-          <div aria-hidden className="mb-2.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+          <div aria-hidden className="mb-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
             {COST_PARTS.map((part) =>
               breakdown[part.key] > 0 ? (
                 <span

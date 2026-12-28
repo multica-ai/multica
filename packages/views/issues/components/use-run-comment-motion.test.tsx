@@ -31,14 +31,15 @@ function Slot({ entering = false, replyId, status = "queued" }: { entering?: boo
   const ref = useRunCommentMotion(entering, replyId, status);
   return <div ref={ref}><span data-run-status>{status}</span><div data-comment-content={replyId}>Reply</div></div>;
 }
-function Disclosure() {
-  const [open, setOpen] = useState(false);
+function Disclosure({ externalOpen }: { externalOpen?: boolean } = {}) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = externalOpen ?? internalOpen;
   const motion = useRunDisclosureMotion(open);
   return <>
-    <button key={String(open)} onClick={(event) => { motion.onTrigger(event); setOpen(!open); }}>
+    <button key={String(open)} onClick={(event) => { motion.onTrigger(event); setInternalOpen(!open); }}>
       <svg ref={motion.chevronRef} style={{ rotate: open ? "90deg" : "0deg" }} />Toggle
     </button>
-    {open && <div>Activity</div>}
+    {open && <div ref={motion.contentRef}>Activity</div>}
   </>;
 }
 function Visibility() {
@@ -130,6 +131,9 @@ describe("run comment motion", () => {
       fireEvent.click(screen.getByRole("button", { name: "Toggle" }), { detail: 1 });
       expect(animate).not.toHaveBeenCalled();
       expect(screen.getByText("Activity")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Toggle" }), { detail: 0 });
+      expect(animate).not.toHaveBeenCalled();
+      expect(screen.queryByText("Activity")).not.toBeInTheDocument();
     } finally {
       useAppearanceStore.getState().reset();
     }
@@ -182,25 +186,56 @@ describe("run comment motion", () => {
     expect(screen.getByTestId("visibility")).toHaveAttribute("data-visible", "false");
   });
 
-  it("rotates pointer disclosure with shared timing and keeps keyboard disclosure immediate", () => {
+  it("animates both pointer and keyboard disclosure with shared timing and restores keyboard focus", () => {
     render(<Disclosure />);
     const toggle = () => screen.getByRole("button", { name: "Toggle" });
     fireEvent.click(toggle(), { detail: 1 });
     expect(screen.getByText("Activity")).toBeInTheDocument();
-    expect(animate).toHaveBeenCalledTimes(1);
-    expect(animate).toHaveBeenCalledWith([{ rotate: "0deg" }, { rotate: "90deg" }], expect.objectContaining({ duration: 150 }));
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(animate).toHaveBeenNthCalledWith(1, [{ rotate: "0deg" }, { rotate: "90deg" }], expect.objectContaining({ duration: 150 }));
+    expect(animate).toHaveBeenNthCalledWith(
+      2,
+      [{ opacity: 0, transform: "translateY(-3px)" }, { opacity: 1, transform: "translateY(0)" }],
+      expect.objectContaining({ duration: 150 }),
+    );
     fireEvent.click(toggle(), { detail: 1 });
-    expect(animate).toHaveBeenCalledWith([{ rotate: "90deg" }, { rotate: "0deg" }], expect.objectContaining({ duration: 100 }));
+    expect(animate).toHaveBeenLastCalledWith([{ rotate: "90deg" }, { rotate: "0deg" }], expect.objectContaining({ duration: 100 }));
     animate.mockClear();
+
+    // Keyboard Enter/Space dispatches click with detail === 0.
+    toggle().focus();
     fireEvent.click(toggle(), { detail: 0 });
+    expect(screen.getByText("Activity")).toBeInTheDocument();
+    expect(toggle()).toHaveFocus();
+    expect(animate).toHaveBeenCalledTimes(2);
+    expect(animate).toHaveBeenNthCalledWith(1, [{ rotate: "0deg" }, { rotate: "90deg" }], expect.objectContaining({ duration: 150 }));
+    expect(animate).toHaveBeenNthCalledWith(
+      2,
+      [{ opacity: 0, transform: "translateY(-3px)" }, { opacity: 1, transform: "translateY(0)" }],
+      expect.objectContaining({ duration: 150 }),
+    );
+    animate.mockClear();
+
+    toggle().focus();
+    fireEvent.click(toggle(), { detail: 0 });
+    expect(toggle()).toHaveFocus();
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animate).toHaveBeenCalledWith([{ rotate: "90deg" }, { rotate: "0deg" }], expect.objectContaining({ duration: 100 }));
+  });
+
+  it("keeps non-triggered disclosure state changes instant", () => {
+    const view = render(<Disclosure externalOpen={false} />);
+    view.rerender(<Disclosure externalOpen />);
     expect(screen.getByText("Activity")).toBeInTheDocument();
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it("disables pointer disclosure motion when reduced motion is requested", () => {
+  it("disables pointer and keyboard disclosure motion when reduced motion is requested", () => {
     reduced = true;
     render(<Disclosure />);
     fireEvent.click(screen.getByRole("button", { name: "Toggle" }), { detail: 1 });
+    expect(animate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Toggle" }), { detail: 0 });
     expect(animate).not.toHaveBeenCalled();
   });
 

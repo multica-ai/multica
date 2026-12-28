@@ -292,7 +292,7 @@ function CatalogList({
       </div>
       {loading ? (
         <div className="flex h-40 items-center justify-center">
-          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none text-muted-foreground" />
         </div>
       ) : (
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -331,7 +331,7 @@ function CatalogList({
           <section aria-labelledby="runtime-profile-builtin-section">
             <button
               type="button"
-              className="flex w-full items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex w-full items-center justify-between gap-3 rounded-md border bg-muted/30 p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-expanded={builtinsOpen}
               aria-controls="runtime-profile-builtin-list"
               onClick={() =>
@@ -440,7 +440,7 @@ function CatalogRow({
       aria-selected={active}
       onClick={onClick}
       className={cn(
-        "flex w-full min-w-0 items-center gap-2.5 rounded-md px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex w-full min-w-0 items-center gap-2 rounded-md px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         active && "bg-accent",
         !active && !isBuiltin && "hover:bg-accent/50",
         isBuiltin && !active && "text-muted-foreground hover:bg-muted/40",
@@ -698,7 +698,7 @@ function ProfileFormView({
                 key={option}
                 type="button"
                 onClick={() => onPickFamily(option)}
-                className="flex items-center gap-2 rounded-md border bg-background px-3 py-2.5 text-left text-body transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="flex items-center gap-2 rounded-md border bg-background p-3 text-left text-body transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <ProviderLogo provider={option} className="h-4 w-4 shrink-0" />
                 <span className="truncate capitalize">
@@ -1101,7 +1101,7 @@ function ProfileDetailsForm({
           </Button>
           <Button type="submit" size="sm" form={formId} disabled={submitting}>
             {submitting && (
-              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
             )}
             {mode === "create"
               ? submitting

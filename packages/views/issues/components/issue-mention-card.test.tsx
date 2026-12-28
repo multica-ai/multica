@@ -11,6 +11,10 @@ import {
 } from "../current-issue-render-context";
 import {
   IssuePeekActionsContext,
+  IssuePeekAnchorContext,
+  IssuePeekAnchorScope,
+  IssuePeekIdContext,
+  IssuePeekPreferPlainClickContext,
   type IssuePeekActions,
 } from "../surface/peek-context";
 
@@ -26,13 +30,19 @@ vi.mock("./issue-chip", () => ({
   IssueChip: ({
     fallbackLabel,
     children,
+    className,
+    selected,
   }: {
     fallbackLabel?: string;
     children?: ReactNode;
+    className?: string;
+    selected?: boolean;
   }) => (
     <span
       data-testid="issue-chip"
       data-current={children !== undefined ? "true" : "false"}
+      data-selected={selected ? "true" : "false"}
+      className={className}
     >
       {children ?? fallbackLabel ?? "chip"}
     </span>
@@ -179,9 +189,137 @@ describe("IssueMentionCard", () => {
         shiftKey: true,
       });
       expect(defaultNotPrevented).toBe(false);
-      expect(peek.toggle).toHaveBeenCalledWith("issue-1");
+      // The peek grows out of the chip that was clicked and anchors only that chip.
+      expect(peek.toggle).toHaveBeenCalledWith("issue-1", {
+        origin: expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+        anchorId: expect.any(String),
+      });
       expect(push).not.toHaveBeenCalled();
       expect(openInNewTab).not.toHaveBeenCalled();
+    });
+
+    it("highlights only the single anchored mention with neutral styling, never sibling mentions or non-anchored peeks", () => {
+      const { rerender } = renderWithI18n(
+        <NavigationProvider value={makeAdapter()}>
+          <IssuePeekActionsContext.Provider value={makePeek()}>
+            <IssuePeekIdContext.Provider value="issue-1">
+              <IssuePeekAnchorContext.Provider value={null}>
+                <IssuePeekAnchorScope scope="msg-1">
+                  <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="10" />
+                </IssuePeekAnchorScope>
+                <IssuePeekAnchorScope scope="msg-2">
+                  <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="10" />
+                </IssuePeekAnchorScope>
+              </IssuePeekAnchorContext.Provider>
+            </IssuePeekIdContext.Provider>
+          </IssuePeekActionsContext.Provider>
+        </NavigationProvider>,
+      );
+
+      // Opened from a non-mention trigger (e.g. right-pane issue list): zero mentions highlight.
+      let [first, second] = screen.getAllByRole("link");
+      expect(first).not.toHaveAttribute("data-peeked");
+      expect(second).not.toHaveAttribute("data-peeked");
+
+      // Anchored to the second mention: ONLY the second highlights, with neutral restrained styling.
+      rerender(
+        <NavigationProvider value={makeAdapter()}>
+          <IssuePeekActionsContext.Provider value={makePeek()}>
+            <IssuePeekIdContext.Provider value="issue-1">
+              <IssuePeekAnchorContext.Provider value="msg-2:10">
+                <IssuePeekAnchorScope scope="msg-1">
+                  <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="10" />
+                </IssuePeekAnchorScope>
+                <IssuePeekAnchorScope scope="msg-2">
+                  <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="10" />
+                </IssuePeekAnchorScope>
+              </IssuePeekAnchorContext.Provider>
+            </IssuePeekIdContext.Provider>
+          </IssuePeekActionsContext.Provider>
+        </NavigationProvider>,
+      );
+
+      [first, second] = screen.getAllByRole("link");
+      const [firstChip, secondChip] = screen.getAllByTestId("issue-chip");
+      expect(first).not.toHaveAttribute("data-peeked");
+      expect(firstChip).toHaveAttribute("data-selected", "false");
+      expect(second).toHaveAttribute("data-peeked");
+      expect(secondChip).toHaveAttribute("data-selected", "true");
+      expect(secondChip).toHaveClass("border-foreground/35", "bg-surface-selected");
+      expect(secondChip!.className).not.toContain("ring-");
+      expect(secondChip!.className).not.toContain("brand");
+    });
+
+    it("never highlights a self-referencing mention, keeps plain click from stealing chat anchor, and preserves unanchored Shift+Click toggle", () => {
+      const peek = makePeek();
+      renderWithI18n(
+        <NavigationProvider value={makeAdapter()}>
+          <CurrentIssueRenderContextProvider value={{ id: "issue-1", identifier: "MUL-7" }}>
+            <IssuePeekActionsContext.Provider value={peek}>
+              <IssuePeekIdContext.Provider value="issue-1">
+                <IssuePeekAnchorContext.Provider value="msg-1:0">
+                  <IssuePeekPreferPlainClickContext.Provider value={true}>
+                    <IssuePeekAnchorScope scope="msg-1">
+                      <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="0" />
+                    </IssuePeekAnchorScope>
+                  </IssuePeekPreferPlainClickContext.Provider>
+                </IssuePeekAnchorContext.Provider>
+              </IssuePeekIdContext.Provider>
+            </IssuePeekActionsContext.Provider>
+          </CurrentIssueRenderContextProvider>
+        </NavigationProvider>,
+      );
+
+      const link = screen.getByRole("link");
+      const chip = screen.getByTestId("issue-chip");
+      expect(link).not.toHaveAttribute("data-peeked");
+      expect(chip).toHaveAttribute("data-selected", "false");
+
+      // Plain clicking a self-reference inside split-pane detail does not clobber the active chat anchor.
+      fireEvent.click(chip);
+      expect(peek.open).not.toHaveBeenCalled();
+      expect(peek.toggle).not.toHaveBeenCalled();
+
+      // Shift+Clicking a self-reference toggles the side peek without anchoring any mention highlight.
+      const defaultNotPrevented = fireEvent.click(chip, { shiftKey: true });
+      expect(defaultNotPrevented).toBe(false);
+      expect(peek.toggle).toHaveBeenCalledTimes(1);
+      expect(peek.toggle).toHaveBeenCalledWith("issue-1", {
+        origin: expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+      });
+      const toggleOptions = vi.mocked(peek.toggle).mock.calls[0]?.[1];
+      expect(toggleOptions).not.toHaveProperty("anchorId");
+      expect(link).not.toHaveAttribute("data-peeked");
+    });
+
+    it("passes distinct stable anchorIds across same-issue mentions in preferPlainClick mode", () => {
+      const peek = makePeek();
+      renderWithI18n(
+        <NavigationProvider value={makeAdapter()}>
+          <IssuePeekActionsContext.Provider value={peek}>
+            <IssuePeekPreferPlainClickContext.Provider value={true}>
+              <IssuePeekAnchorScope scope="task:1">
+                <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="5" />
+                <IssueMentionCard issueId="issue-1" fallbackLabel="MUL-7" anchorKey="42" />
+              </IssuePeekAnchorScope>
+            </IssuePeekPreferPlainClickContext.Provider>
+          </IssuePeekActionsContext.Provider>
+        </NavigationProvider>,
+      );
+
+      const [firstChip, secondChip] = screen.getAllByTestId("issue-chip");
+      fireEvent.click(firstChip!);
+      fireEvent.click(secondChip!);
+      expect(peek.open).toHaveBeenNthCalledWith(
+        1,
+        "issue-1",
+        expect.objectContaining({ anchorId: "task:1:5" }),
+      );
+      expect(peek.open).toHaveBeenNthCalledWith(
+        2,
+        "issue-1",
+        expect.objectContaining({ anchorId: "task:1:42" }),
+      );
     });
 
     it("keeps shift-mousedown from extending the text selection", () => {

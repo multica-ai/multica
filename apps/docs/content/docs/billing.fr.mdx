@@ -1,0 +1,133 @@
+---
+title: Forfaits et facturation
+description: Fonctionnement des sièges, de l'essai Business, des changements de forfait et des limites d'utilisation sur Multica Cloud.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+<Callout type="info">
+Cette page concerne uniquement **Multica Cloud**. Les instances auto-hébergées n'ont ni forfaits, ni facturation, ni limites d'utilisation.
+</Callout>
+
+Chaque espace de travail est sur un forfait : Free, Pro, Business ou Scale. Les prix et les limites de chaque forfait figurent sur la [page des tarifs](https://multica.ai/pricing) ; cette page explique le fonctionnement de la facturation. Tout ce qui suit s'applique par espace de travail : chaque espace de travail a son propre forfait, ses propres sièges et sa propre consommation.
+
+## Qui gère la facturation [#who-manages-billing]
+
+La facturation se trouve dans **Paramètres → Facturation**. Les membres peuvent y consulter le forfait et la consommation de l'espace de travail ; les invités ne peuvent pas ouvrir cette page. Seuls `owner` et `admin` peuvent démarrer un essai, souscrire un abonnement, changer de forfait, ajouter des sièges ou acheter des exécutions d'automatisation supplémentaires.
+
+**Facturation et factures** ouvre un portail de facturation distinct pour les moyens de paiement, les factures et la résiliation. Le changement de forfait et l'ajout de sièges se font dans Multica, pas dans le portail.
+
+## Sièges [#seats]
+
+Pro et Business sont facturés par siège, et un siège correspond à une personne :
+
+- Chaque membre ayant le rôle `owner`, `admin` ou `member` occupe un siège, de même que chaque invitation `admin` ou `member` en attente, jusqu'à ce qu'elle soit acceptée ou expire.
+- Les agents, runtimes, squads et skills n'occupent jamais de siège.
+- Sur Business, les [invités](/members-roles#invités) n'occupent pas de siège.
+
+Scale est facturé par espace de travail : un prix fixe, sans sièges à acheter ni limite de membres. La suite de cette section concerne uniquement Pro et Business.
+
+Votre premier abonnement Pro ou Business achète un siège pour chaque membre et chaque invitation en attente. Pour en ajouter, cliquez sur **Ajouter des sièges** dans **Paramètres → Facturation**, ou sur **Gérer les sièges** dans **Paramètres → Membres**. Multica affiche d'abord le montant calculé au prorata pour le reste de la période en cours, et ne débite votre carte qu'après votre confirmation.
+
+Quand quelqu'un part, son siège reste disponible pour une autre personne jusqu'au renouvellement. Le renouvellement ne facture alors que les sièges utilisés, en comptant les membres et les invitations en attente, sans jamais dépasser ce que vous avez payé pour la période qui se termine. Les sièges non renouvelés emportent aussi leur part des allocations par siège (exécutions d'automatisation, appels d'apps et stockage de fichiers). Le retrait d'un membre en cours de période n'est pas remboursé.
+
+## Essai Business [#business-trial]
+
+Chaque personne peut essayer Business pendant 14 jours, une seule fois, sans carte. L'essai s'applique à un seul espace de travail :
+
+- Le premier espace de travail que vous créez démarre l'essai automatiquement. Ceux que vous créez ensuite commencent sur Free et peuvent s'abonner à tout moment.
+- Un espace de travail créé avant que l'essai ne devienne automatique, qui n'a jamais eu d'essai ni d'abonnement payant, le démarre depuis **Paramètres → Facturation** avec **Essayer Business**, à condition que l'`owner` ou l'`admin` qui le démarre n'ait pas déjà utilisé son propre essai. Il peut aussi le démarrer là où une limite Free l'arrête : **Essayer et inviter** quand la limite de membres bloque une invitation, ou **Essayer gratuitement 14 jours** quand la limite de stockage refuse un import.
+- Rejoindre un espace de travail créé par quelqu'un d'autre n'utilise pas votre essai, et un espace de travail n'a droit qu'à un seul essai, quelle que soit la personne qui le démarre.
+
+Pendant l'essai, l'espace de travail dispose de toutes les fonctionnalités Business, avec une allocation propre à l'essai pour les appels d'apps et le stockage de fichiers : elle est partagée par tout l'espace de travail, n'augmente pas avec le nombre de membres, et les appels d'apps sont comptés sur toute la durée de l'essai plutôt que par mois. **Paramètres → Facturation** affiche les deux.
+
+Si l’offre d’essai n’est plus disponible, l’invitation n’est pas envoyée. En cas de blocage, vous pouvez relancer l’import si l’éditeur a conservé le fichier et si l’espace disponible après actualisation est suffisant.
+
+Souscrire à Pro, Business ou Scale met fin à l'essai immédiatement, et il ne revient pas si vous résiliez plus tard. Lorsqu'un essai se termine sans abonnement, l'espace de travail passe sur Free :
+
+- Rien n'est supprimé.
+- Les fonctionnalités Business configurées pendant l'essai continuent de fonctionner et vous pouvez toujours les retirer, mais vous ne pouvez plus en ajouter. Voir [Fonctionnalités Business](#business-features).
+- Les limites de Free s'appliquent dès lors, y compris la limite de membres. Les exécutions d'automatisation utilisées pendant l'essai comptent pour le reste de ce mois ; le compteur d'appels d'apps repart de zéro.
+- Pour accepter une invitation en attente en tant qu’invité, l’espace de travail doit disposer du forfait Business ou Scale. Contactez la personne qui vous a invité.
+
+## Mise à niveau, rétrogradation et résiliation [#plan-changes]
+
+- **Premier abonnement** : les exécutions d'automatisation et les appels d'apps recommencent à être comptés à partir du moment où vous payez, pour le reste de ce mois UTC. Cela n'arrive qu'une fois par espace de travail ; les changements de forfait ultérieurs, les sièges ajoutés ou un nouvel abonnement après une résiliation ne réinitialisent pas la consommation.
+- **Facturation annuelle** : les nouveaux abonnements annuels Pro, Business et Scale bénéficient d'une remise de lancement la première année, jusqu'à la date indiquée sur la [page des tarifs](https://multica.ai/pricing).
+- **Mise à niveau** de Pro vers Business : prend effet immédiatement, et la différence calculée au prorata est facturée tout de suite.
+- **Rétrogradation** de Scale vers Business ou Pro, ou de Business vers Pro : prend effet à la fin de la période payée, en facturation mensuelle comme annuelle. Vous gardez votre forfait actuel jusque-là, le prochain renouvellement est facturé au nouveau forfait, et rien n'est remboursé ni crédité. La page de facturation indique la date, et vous pouvez choisir de garder votre forfait actuel jusque-là. Après le changement, les fonctionnalités Business suivent les [règles ci-dessous](#business-features).
+- **Passage à Scale ou depuis Scale** : le prix de Scale ne dépend pas de la taille de l'équipe. Le passage à Scale prend effet immédiatement, et la différence calculée au prorata est soit facturée tout de suite, soit créditée sur votre prochaine facture. En passant de Scale à Pro ou Business, vous payez de nouveau un siège pour chaque membre et chaque invitation en attente, comptés le jour où le nouveau forfait commence ; la page de facturation indique le nombre et le montant actuels. Si le total dépasse le prix de Scale, le changement prend effet immédiatement et la différence calculée au prorata est facturée tout de suite.
+- **Résiliation** dans le portail de facturation : le forfait reste actif jusqu'à la fin de la période payée, puis l'espace de travail passe sur Free.
+
+Les remboursements suivent la politique indiquée dans la [FAQ des tarifs](https://multica.ai/pricing).
+
+## Limites d'utilisation [#usage-limits]
+
+Les limites ne bloquent que les nouveaux ajouts. Rien de ce que vous avez déjà n'est supprimé ni masqué lorsque vous en atteignez une. Si une limite commence à s'appliquer en cours de mois, l'utilisation déjà enregistrée ce mois-là continue de compter.
+
+### Membres [#members]
+
+- **Free** : une fois que les membres et les invitations en attente atteignent la limite de Free, plus aucune invitation ne peut être envoyée et les liens de partage ne permettent plus de rejoindre l'espace de travail. Une invitation en attente peut encore être acceptée, sauf si l'espace de travail compte déjà autant de membres que la limite de Free le permet ; elle reste alors en attente jusqu'à ce qu'une place se libère ou qu'elle expire.
+- **Pro et Business** : les membres sont limités aux sièges que vous avez achetés. Une invitation en attente occupe déjà son siège et peut donc toujours être acceptée. Quand tous les sièges sont pris, les nouvelles invitations sont bloquées, et Multica propose à `owner` et `admin` d'acheter un siège et d'envoyer l'invitation en une seule étape.
+- **Scale** : aucune limite de membres.
+
+Les membres existants restent toujours.
+
+### Exécutions d'automatisation [#autopilot-runs]
+
+- Comptées par espace de travail et réinitialisées au début de chaque mois civil UTC. Sur Pro et Business, l'allocation mensuelle augmente avec le nombre de sièges ; sur Scale, elle est fixe pour tout l'espace de travail.
+- Comptées : les exécutions qu'une automatisation lance selon une planification ou depuis un webhook, et **Exécuter maintenant** utilisé par un agent pour le compte de quelqu'un.
+- Non comptées : **Exécuter maintenant** cliqué par un membre, et tout ce que vous lancez vous-même en assignant une tâche, en discutant avec un agent ou en le mentionnant.
+- Au-delà de la limite, chaque exécution planifiée est ignorée et enregistrée comme `quota_exceeded`. L'automatisation n'est pas mise en pause : ses planifications reprennent dès que des exécutions sont de nouveau disponibles. Une livraison de webhook renvoie HTTP 200 avec le statut `ignored` et le `reason_code` `quota_exceeded`, et aucune exécution n'est créée. `owner` et `admin` reçoivent une notification dans leur boîte de réception, et la page des automatisations indique quand les exécutions reprennent. Depuis l'une ou l'autre, ils peuvent obtenir tout de suite plus d'exécutions, puis lancer celle qui a été manquée.
+- Avec un abonnement Pro, Business ou Scale actif (pas pendant un essai), `owner` et `admin` peuvent acheter 1 000 exécutions supplémentaires depuis **Paramètres → Facturation**. Les exécutions supplémentaires ne comptent que pour le mois UTC de leur achat et ne sont pas reportées.
+
+### Appels d'apps [#app-calls]
+
+- Les appels que les agents font dans les apps connectées sont comptés par espace de travail et réinitialisés au début de chaque mois civil UTC. Sur Pro et Business, l'allocation augmente avec le nombre de sièges ; sur Scale, elle est fixe pour tout l'espace de travail. Pendant un [essai Business](#business-trial), l'espace de travail dispose d'une allocation fixe pour toute la durée de l'essai.
+- Un appel compte dès que l'agent l'effectue, même si l'app le fait ensuite échouer.
+- Au-delà de la limite, les appels d'apps de l'agent sont refusés. Si un premier abonnement, un passage à un forfait supérieur ou l'ajout de sièges laisse des appels disponibles, ils fonctionnent de nouveau immédiatement ; sinon, ils reprennent lorsque le compteur est réinitialisé : le mois suivant, ou à la fin d'un essai. La première fois qu'un appel est refusé à cause de cette limite, `owner` et `admin` reçoivent une notification dans leur boîte de réception.
+
+### Stockage de fichiers [#file-storage]
+
+- Les pièces jointes comptent dans une limite de stockage qui n'est pas réinitialisée. Sur Pro et Business, elle augmente avec le nombre de sièges ; sur Scale et pendant un essai Business, elle est fixe pour tout l'espace de travail.
+- Au-delà de la limite, l'envoi de nouveaux fichiers est bloqué. Les pièces jointes existantes restent consultables et téléchargeables.
+- Il n'est pas possible d'acheter du stockage supplémentaire ; ajoutez des sièges ou passez à un forfait supérieur.
+- Si un envoi est bloqué, l’éditeur compare l’espace utilisé et la taille du fichier au stockage prévu après la mise à niveau. Si Pro ne suffit pas, les forfaits sont affichés côte à côte. Vérifiez la capacité avant de confirmer. Après le nettoyage, vous pouvez réessayer si le fichier est toujours dans l’éditeur et que l’espace suffit.
+
+### Historique des statistiques [#analytics-history]
+
+Les périodes proposées sur la page [Statistiques](/analytics) dépendent du forfait : Free propose `1d`, `7d` et `30d` ; Pro ajoute `90d` ; Business et Scale ajoutent `180d` et `365d`.
+
+### Invités [#guests]
+
+Les invités sont disponibles sur Business et Scale, avec jusqu'à 50 invités par espace de travail. Les invitations d'invités en attente comptent aussi dans ces 50. Ajouter des sièges ne relève pas cette limite.
+
+## Fonctionnalités Business [#business-features]
+
+Ces fonctionnalités sont disponibles sur Business et Scale, ainsi que pendant l'essai Business :
+
+- [Projets privés](/projects#private-projects)
+- [Invités](/members-roles#invités)
+- [Accès des agents limité à des personnes précises](/agents#permissions-et-accès)
+- [Partage des runtimes avec des membres spécifiques](/daemon-runtimes#runtimes-privés-et-publics)
+- [Accès aux skills limité à des membres précis](/skills#access)
+- Comptes d'applications d'équipe
+- [Détection de secrets dans les commentaires](/comments#publier-des-commentaires-et-des-réponses)
+
+Lorsque le forfait de l'espace de travail ne les inclut pas, par exemple après la fin d'un essai ou une rétrogradation :
+
+- Ce qui est déjà configuré continue de fonctionner.
+- Vous pouvez toujours le retirer : retirer des personnes d'une liste, rendre un projet, un runtime ou un skill visible par tout l'espace de travail, ou le supprimer.
+- Vous ne pouvez pas l'étendre : créer un nouveau projet privé, ajouter des personnes à une liste, inviter un invité ou partager davantage de projets avec un invité.
+
+La détection de secrets dans les commentaires fait exception : l'analyse des commentaires nouveaux ou modifiés, y compris le masquage automatique, est en pause jusqu'au retour sur Business ou Scale. Les détections existantes peuvent toujours être masquées ou ignorées.
+
+## Supprimer un espace de travail avec un abonnement [#delete-workspace]
+
+Un espace de travail ne peut pas être supprimé tant que son abonnement se renouvelle encore. Résiliez-le d'abord dans **Paramètres → Facturation** ; un abonnement dont la résiliation est déjà programmée, ou un essai, n'empêche pas la suppression. Voir [Espaces de travail](/workspaces#supprimer-un-espace-de-travail).
+
+## Étapes suivantes [#next-steps]
+
+- [Membres et rôles](/members-roles) — inviter des membres et des invités.
+- [Automatisations](/autopilots) — les planifications et webhooks qui consomment des exécutions d'automatisation.
+- [Supprimer votre compte](/delete-account) — que faire des abonnements avant de supprimer votre compte.

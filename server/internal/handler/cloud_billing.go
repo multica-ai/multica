@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/util"
 )
@@ -56,7 +59,7 @@ const maxCloudSubscriptionPlanChangeIdempotencyKeyLength = 200
 // check out or switch to. Free is never purchased: it is what a workspace falls
 // back to without an active subscription.
 func isCloudSubscriptionPaidPlan(plan string) bool {
-	return plan == "pro" || plan == "business"
+	return plan == "pro" || plan == "business" || plan == "scale"
 }
 
 type cloudSubscriptionCheckoutRequest struct {
@@ -66,7 +69,11 @@ type cloudSubscriptionCheckoutRequest struct {
 	// AdditionalSeats buys seats beyond the current members and pending
 	// invitations, so an invitation the Free member limit held back fits
 	// right after checkout (MUL-9488).
-	AdditionalSeats int `json:"additional_seats,omitempty"`
+	AdditionalSeats      int   `json:"additional_seats,omitempty"`
+	ExpectedStorageBytes int64 `json:"expected_storage_bytes,omitempty"`
+	// TriggerSource is optional client-supplied funnel attribution (not
+	// forwarded to Cloud).
+	TriggerSource string `json:"trigger_source,omitempty"`
 }
 
 // maxCheckoutAdditionalSeats bounds the extra seats one checkout may add. The
@@ -76,16 +83,19 @@ const maxCheckoutAdditionalSeats = 100
 // This is an intentional allowlist: additive cloud fields are not forwarded
 // until the main repository explicitly reviews and adds them here.
 type cloudSubscriptionCheckoutUpstreamRequest struct {
-	WorkspaceID     string `json:"workspace_id"`
-	Plan            string `json:"plan"`
-	Interval        string `json:"interval"`
-	IdempotencyKey  string `json:"idempotency_key,omitempty"`
-	CustomerEmail   string `json:"customer_email,omitempty"`
-	AdditionalSeats int    `json:"additional_seats,omitempty"`
+	WorkspaceID          string `json:"workspace_id"`
+	Plan                 string `json:"plan"`
+	Interval             string `json:"interval"`
+	IdempotencyKey       string `json:"idempotency_key,omitempty"`
+	CustomerEmail        string `json:"customer_email,omitempty"`
+	AdditionalSeats      int    `json:"additional_seats,omitempty"`
+	ExpectedStorageBytes int64  `json:"expected_storage_bytes,omitempty"`
 }
 
 type cloudSubscriptionPlanChangePreviewRequest struct {
 	Plan string `json:"plan"`
+	// Sent by clients that can show a downgrade waiting for the period to end.
+	AcceptPeriodEnd bool `json:"accept_period_end,omitempty"`
 }
 
 type cloudSubscriptionPlanChangeRequest struct {
@@ -95,6 +105,8 @@ type cloudSubscriptionPlanChangeRequest struct {
 	AcceptedProrationAmount     int64     `json:"accepted_proration_amount"`
 	Currency                    string    `json:"currency"`
 	IdempotencyKey              string    `json:"idempotency_key,omitempty"`
+	// Set when the quote was for the end of the paid period.
+	EffectiveAt *time.Time `json:"effective_at,omitempty"`
 }
 
 type cloudSubscriptionSeatPurchasePreviewRequest struct {
@@ -146,10 +158,21 @@ func (h *Handler) requireCloudSubscriptionWorkspace(w http.ResponseWriter, r *ht
 	return util.UUIDToString(workspaceUUID), userID, true
 }
 
-func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) {
+func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) *cloudclient.Response {
+	resp := h.callCloudSubscription(w, r, method, path, userID, body, headers)
+	if resp != nil {
+		writeCloudUserResponse(w, r, resp)
+	}
+	return resp
+}
+
+// callCloudSubscription sends the request to Cloud without writing Cloud's
+// answer, for a handler with work to finish before the client hears back. It
+// writes the failure itself and returns nil when Cloud could not answer.
+func (h *Handler) callCloudSubscription(w http.ResponseWriter, r *http.Request, method, path, userID string, body []byte, headers http.Header) *cloudclient.Response {
 	if h.CloudClient == nil || !h.CloudClient.Enabled() {
 		writeFeatureDisabled(w, "cloud_runtime_not_configured", "Multica Cloud is not configured")
-		return
+		return nil
 	}
 	resp, err := h.CloudClient.Do(r.Context(), cloudclient.Request{
 		Method:    method,
@@ -162,9 +185,9 @@ func (h *Handler) proxyCloudSubscription(w http.ResponseWriter, r *http.Request,
 	})
 	if err != nil {
 		writeCloudError(w, r, err)
-		return
+		return nil
 	}
-	writeCloudResponse(w, resp)
+	return resp
 }
 
 func cloudSubscriptionIdempotencyHeaders(r *http.Request) http.Header {
@@ -204,7 +227,9 @@ func (h *Handler) GetCloudWorkspaceSubscriptionSummary(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodGet, "/api/v1/subscriptions/"+workspaceID+"/summary", userID, nil, nil)
+	if resp := h.proxyCloudSubscription(w, r, http.MethodGet, "/api/v1/subscriptions/"+workspaceID+"/summary", userID, nil, nil); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.maybeRecordAutoTrialStarted(r.Context(), r, workspaceID, userID, resp.Body)
+	}
 }
 
 // GetCloudWorkspaceSubscriptionPrices forwards cloud's validated per-seat price
@@ -242,11 +267,15 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		return
 	}
 	if !isCloudSubscriptionPaidPlan(in.Plan) {
-		writeError(w, http.StatusBadRequest, "plan must be pro or business")
+		writeError(w, http.StatusBadRequest, "plan must be pro, business, or scale")
 		return
 	}
 	if in.Interval != "month" && in.Interval != "year" {
 		writeError(w, http.StatusBadRequest, "interval must be month or year")
+		return
+	}
+	if in.ExpectedStorageBytes < 0 {
+		writeError(w, http.StatusBadRequest, "expected_storage_bytes cannot be negative")
 		return
 	}
 	if in.AdditionalSeats < 0 || in.AdditionalSeats > maxCheckoutAdditionalSeats {
@@ -272,42 +301,62 @@ func (h *Handler) CreateCloudWorkspaceSubscriptionCheckout(w http.ResponseWriter
 		return
 	}
 	upstreamBody, err := json.Marshal(cloudSubscriptionCheckoutUpstreamRequest{
-		WorkspaceID:     workspaceID,
-		Plan:            in.Plan,
-		Interval:        in.Interval,
-		IdempotencyKey:  idempotencyKey,
-		CustomerEmail:   customerEmail,
-		AdditionalSeats: in.AdditionalSeats,
+		WorkspaceID:          workspaceID,
+		Plan:                 in.Plan,
+		Interval:             in.Interval,
+		IdempotencyKey:       idempotencyKey,
+		CustomerEmail:        customerEmail,
+		AdditionalSeats:      in.AdditionalSeats,
+		ExpectedStorageBytes: in.ExpectedStorageBytes,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build subscription request")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/checkout-sessions", userID, upstreamBody, cloudSubscriptionIdempotencyHeaders(r))
+	if resp := h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/checkout-sessions", userID, upstreamBody, cloudSubscriptionIdempotencyHeaders(r)); resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordSubscriptionCheckoutStarted(r.Context(), r, workspaceID, userID, in)
+	}
 }
 
 // ReconcileCloudWorkspaceSubscriptionSeats is a hint only: neither this
 // handler nor its caller supplies a seat quantity. Cloud re-counts human
-// members from its least-privilege product-database connection.
+// members from its least-privilege product-database connection. It also settles
+// a plan change that is still confirming, so the plan may differ afterwards.
 func (h *Handler) ReconcileCloudWorkspaceSubscriptionSeats(w http.ResponseWriter, r *http.Request) {
 	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/seats/reconcile", userID, nil, nil)
+	h.proxyCloudPlanWrite(w, r, "/api/v1/subscriptions/"+workspaceID+"/seats/reconcile", workspaceID, userID, nil, nil)
 }
 
 // StartCloudWorkspaceSubscriptionTrial starts the Business trial of a
-// workspace created before automatic trials launched, from the launch popup or
-// the Billing page. Nothing is sent: Cloud decides whether the workspace may
-// start one (once, never after paying) and answers with the summary, or 409
-// trial_unavailable.
+// workspace created before automatic trials launched, from the launch popup,
+// the Billing page, or a member-limit or storage-limit paywall. Nothing is
+// sent: Cloud decides whether the workspace may start one (once, never after
+// paying) and answers with the summary, or 409 trial_unavailable.
+//
+// A paywall starts the trial to retry what the limit just refused (send the
+// invitation, upload the file). That refusal re-read Cloud's policy moments
+// ago, and a gate reuses a policy that recent instead of fetching it again, so
+// the started trial's policy is fetched here before the client hears back.
 func (h *Handler) StartCloudWorkspaceSubscriptionTrial(w http.ResponseWriter, r *http.Request) {
 	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
 	if !ok {
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil)
+	resp := h.callCloudSubscription(w, r, http.MethodPost, "/api/v1/subscriptions/"+workspaceID+"/trial", userID, nil, nil)
+	if resp == nil {
+		return
+	}
+	started := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if started {
+		h.refreshCloudPolicy(r.Context(), workspaceID)
+	}
+	writeCloudUserResponse(w, r, resp)
+	if started {
+		h.recordManualTrialStarted(r.Context(), r, workspaceID, userID, resp.Body)
+	}
 }
 
 // PreviewCloudWorkspaceSubscriptionSeatPurchase accepts only an additive seat
@@ -400,7 +449,7 @@ func (h *Handler) PreviewCloudWorkspaceSubscriptionPlanChange(w http.ResponseWri
 		return
 	}
 	if !isCloudSubscriptionPaidPlan(in.Plan) {
-		writeError(w, http.StatusBadRequest, "plan must be pro or business")
+		writeError(w, http.StatusBadRequest, "plan must be pro, business, or scale")
 		return
 	}
 	upstreamBody, err := json.Marshal(in)
@@ -450,9 +499,48 @@ func (h *Handler) ChangeCloudWorkspaceSubscriptionPlan(w http.ResponseWriter, r 
 		writeError(w, http.StatusInternalServerError, "failed to build plan change request")
 		return
 	}
-	h.proxyCloudSubscription(w, r, http.MethodPost,
-		"/api/v1/subscriptions/"+workspaceID+"/plan-changes", userID, upstreamBody,
-		http.Header{idempotencyKeyHeader: []string{key}})
+	h.proxyCloudPlanWrite(w, r, "/api/v1/subscriptions/"+workspaceID+"/plan-changes",
+		workspaceID, userID, upstreamBody, http.Header{idempotencyKeyHeader: []string{key}})
+}
+
+// proxyCloudPlanWrite forwards a POST that can change the workspace's plan and,
+// when Cloud accepts it, refreshes the cached policy before answering.
+func (h *Handler) proxyCloudPlanWrite(w http.ResponseWriter, r *http.Request, path, workspaceID, userID string, body []byte, headers http.Header) {
+	resp := h.callCloudSubscription(w, r, http.MethodPost, path, userID, body, headers)
+	if resp == nil {
+		return
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.refreshCloudPolicy(r.Context(), workspaceID)
+	}
+	writeCloudUserResponse(w, r, resp)
+}
+
+// refreshCloudPolicy re-reads the workspace's policy after a request that
+// changed its plan. Call it before answering: the client refetches its limits
+// and paid features as soon as it hears back.
+func (h *Handler) refreshCloudPolicy(ctx context.Context, workspaceID string) {
+	refresher, ok := h.Entitlements.(entitlement.PolicyRefresher)
+	if !ok {
+		return
+	}
+	wsUUID, err := uuid.Parse(workspaceID)
+	if err != nil {
+		return
+	}
+	refresher.RefreshPolicy(ctx, wsUUID)
+}
+
+// CancelCloudWorkspaceScheduledPlanChange keeps the workspace on its current
+// plan when the paid period ends. Cloud answers 204, also when nothing is
+// scheduled.
+func (h *Handler) CancelCloudWorkspaceScheduledPlanChange(w http.ResponseWriter, r *http.Request) {
+	workspaceID, userID, ok := h.requireCloudSubscriptionWorkspace(w, r, "owner", "admin")
+	if !ok {
+		return
+	}
+	h.proxyCloudSubscription(w, r, http.MethodDelete,
+		"/api/v1/subscriptions/"+workspaceID+"/plan-changes/scheduled", userID, nil, nil)
 }
 
 func isASCIICurrency(value string) bool {
@@ -632,12 +720,16 @@ func (h *Handler) CreateCloudBillingPortalSession(w http.ResponseWriter, r *http
 //
 // Two pre-checks happen BEFORE we read the body:
 //
-//   - Per-IP rate limit (mirrors HandleAutopilotWebhook). The
-//     endpoint is public; without rate limiting an attacker spraying
-//     bogus payloads forces an upstream round-trip per request and
-//     burns the cloud's webhook handling budget. A spray of bad
-//     signatures still counts toward this limit, so the fast-path
-//     429 stops the bleed.
+//   - Per-IP rate limits (mirrors HandleAutopilotWebhook). Every
+//     request consumes the high absolute ceiling. The low per-IP
+//     limiter only tracks bad-credential debt: a request is charged
+//     to it when the signature header is missing or the upstream
+//     rejects the signature (401), and the pre-check here never
+//     consumes it. Real Stripe deliveries share a handful of egress
+//     IPs — or, without MULTICA_TRUSTED_PROXIES, the load balancer's
+//     single IP — so charging every delivery would throttle real
+//     payments after a few checkouts a minute, while a spray of bad
+//     signatures still trips the fast-path 429.
 //
 //   - Mandatory `Stripe-Signature` header. Real Stripe deliveries
 //     always include it; absence ≡ not from Stripe. Returning 401
@@ -652,17 +744,22 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		return
 	}
 
-	// Per-IP rate limit BEFORE reading the body or hitting upstream.
-	// We deliberately reuse the same limiter as the autopilot
-	// webhook: both are public unauthenticated ingress with the same
-	// abuse profile, and budgeting them together gives a single knob
-	// to tune.
-	if h.WebhookIPRateLimiter != nil {
-		if ip := h.clientIPForRateLimit(r); ip != "" {
-			if !h.WebhookIPRateLimiter.Allow(r.Context(), ip) {
-				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
-				return
-			}
+	// Per-IP rate limits BEFORE reading the body or hitting upstream.
+	// We deliberately reuse the autopilot webhook's limiters: both are
+	// public unauthenticated ingress with the same abuse profile, and
+	// budgeting them together gives a single knob to tune.
+	ip := h.clientIPForRateLimit(r)
+	if ip != "" && h.WebhookAbsoluteIPRateLimiter != nil && !h.WebhookAbsoluteIPRateLimiter.Allow(r.Context(), ip) {
+		writeWebhookRateLimit(w, r, h.WebhookAbsoluteIPRateLimiter, ip, "absolute_ip", h.Metrics)
+		return
+	}
+	if ip != "" && h.WebhookIPRateLimiter != nil && !slidingWindowLimiterCheck(r.Context(), h.WebhookIPRateLimiter, ip) {
+		writeWebhookRateLimit(w, r, h.WebhookIPRateLimiter, ip, "bad_credential_ip", h.Metrics)
+		return
+	}
+	chargeBadCredential := func() {
+		if ip != "" && h.WebhookIPRateLimiter != nil {
+			h.WebhookIPRateLimiter.Allow(r.Context(), ip)
 		}
 	}
 
@@ -672,6 +769,7 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 	// presence rather than Get, so a header explicitly set to "" still
 	// counts as missing (matches the upstream's interpretation).
 	if len(r.Header.Values(stripeSignatureHeader)) == 0 {
+		chargeBadCredential()
 		writeError(w, http.StatusUnauthorized, "missing Stripe-Signature header")
 		return
 	}
@@ -729,5 +827,12 @@ func (h *Handler) HandleCloudBillingStripeWebhook(w http.ResponseWriter, r *http
 		writeCloudError(w, r, err)
 		return
 	}
+	// Cloud answers 401 only when Stripe-Signature fails verification.
+	if resp.StatusCode == http.StatusUnauthorized {
+		chargeBadCredential()
+	}
 	writeCloudResponse(w, resp)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.recordStripeCheckoutCompleted(r.Context(), body)
+	}
 }

@@ -1,0 +1,142 @@
+---
+title: Multica MCP
+description: 透過 OAuth 2.1、精選工具集、唯讀 Resources 與呼叫稽核日誌，將外部 AI 程式設計工具與任意 MCP 用戶端連接到 Multica 工作區。
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Multica 提供對外 **Streamable HTTP MCP 伺服器**，讓外部 AI 程式設計工具與各類 agent harness（如 OpenCode、Claude Code、Codex、Cursor、Claude.ai、Windsurf、Cline 與自建 MCP 用戶端）直接讀寫工作區中的任務、文件、專案、智能體與小隊上下文。
+
+## 通用端點 URL
+
+開啟工作區內的 **設定 → 開發者存取 → 外部用戶端 (MCP)**，複製目前工作區綁定的端點 URL：
+
+```text
+https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+- `/w/<workspace-slug>/mcp` 會將連線鎖定於單一工作區（建議）。
+- `/mcp` 可在瀏覽器授權確認頁中選擇目標工作區。
+- 自託管實例請將 `https://api.multica.ai` 替換為你的對外存取網址（`MULTICA_PUBLIC_URL` 或單一網域 Web 網址）。
+
+## 透過 OAuth 2.1 免金鑰連線（建議）
+
+Multica 完整實作標準 MCP **OAuth 2.1** 協定，包含 RFC 9728 受保護資源中繼資料、RFC 8414 授權伺服器中繼資料、RFC 7591 動態用戶端註冊（支援 HTTPS、本機回環 `http://127.0.0.1` / `localhost` 及 RFC 8252 合法原生自訂 scheme）、PKCE `S256` 與 Refresh Token 輪換重放偵測。首次連線時用戶端會開啟瀏覽器進行授權確認，無需複製靜態金鑰。
+
+自訂用戶端在註冊、授權及換取權杖時，請使用完全相同的 `redirect_uri`，包括中文網域名稱的寫法。Multica 會在授權時重新驗證本次使用的回呼網址。
+
+如果回呼網址遭拒，請更新 MCP 用戶端後重新連線。自訂用戶端可改用已為該用戶端註冊的其他有效回呼網址，也可以重新註冊用戶端。回呼網址不能包含片段，包括結尾單獨的 `#`。
+
+### 通用 MCP JSON（OpenCode、Windsurf、Cline、Cursor 及自建 harness）
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp"
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport http multica https://api.multica.ai/w/<workspace-slug>/mcp
+```
+
+加入後在 Claude Code 中執行 `/mcp` 開啟瀏覽器授權頁面。
+
+### Codex
+
+寫入 `~/.codex/config.toml`：
+
+```toml
+[mcp_servers.multica]
+url = "https://api.multica.ai/w/<workspace-slug>/mcp"
+```
+
+### Cursor 與 Claude.ai
+
+- **Cursor**：在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 點擊 **添加到 Cursor**，或將上方通用 JSON 寫入 `mcp.json`。
+- **Claude.ai**：在 **Settings → Connectors → Add custom connector** 貼上端點 URL。
+
+### 本機 CLI（stdio）
+
+若本機已完成 `multica login`，支援 stdio 的用戶端可直接沿用本機登入狀態，無需額外設定 OAuth 或靜態金鑰：
+
+```bash
+multica mcp --workspace <workspace-slug>
+```
+
+傳入 slug 會將連線限定在一個工作區。UUID 只設定預設工作區。在金鑰授權範圍內，工具可用 `workspace` 參數選擇其他工作區。綁定工作區的金鑰仍只能存取該工作區。
+
+## 靜態金鑰備援（無瀏覽器或腳本環境）
+
+在 CI、腳本或不支援瀏覽器 OAuth 的用戶端中，可在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 展開 **無瀏覽器環境？改用靜態金鑰**，建立綁定單一工作區的唯讀（`mcp:read`）或讀寫（`mcp:read` + `mcp:write`）`mul_` 金鑰。此金鑰無法存取一般 REST API 或其他工作區。
+
+```json
+{
+  "mcpServers": {
+    "multica": {
+      "url": "https://api.multica.ai/w/<workspace-slug>/mcp",
+      "headers": {
+        "Authorization": "Bearer mul_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    }
+  }
+}
+```
+
+<Callout type="warning">
+靜態 MCP 金鑰僅會顯示一次。請勿提交到程式碼儲存庫或輸出到日誌；若懷疑外洩，請立即在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 中斷開連線。
+</Callout>
+
+## 工具集與唯讀 MCP Resources
+
+### 14 個精選工具
+
+唯讀工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_members`。
+
+任務評論來不及全部搜尋完時，`search` 會傳回 `comments_incomplete: true`。這時 `issues` 只包含標題和描述符合的任務，評論裡符合的任務可能沒有列出。
+
+`list_members` 可依姓名或電子郵件（`query`）尋找可見的工作區成員，並傳回 `current_user_id`。建立或更新任務時，將成員的 `user_id` 用作 `assignee_id` 並設定 `assignee_type: member`；篩選任務時也使用同一個 `user_id`。成員關係記錄的 ID 不是負責人 ID。
+
+用 `list_docs` 分頁時，保持 `scope` 不變，把傳回的 `next_offset` 當作下次呼叫的 `offset`，直到回應中不再有 `next_offset`。這裡的偏移量按文件數計算。每頁都會傳回資料夾清單，翻頁期間增刪文件可能導致遺漏或重複。
+
+寫入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+
+`create_issue` 和 `update_issue` 可用 `YYYY-MM-DD` 格式設定 `start_date` 和 `due_date`。呼叫 `update_issue` 時，傳入 `null` 或 `""` 可清除對應日期，省略欄位則保留原值。同時提交 `description_edits` 和其他欄位時，會先套用描述修改。若第二次寫入失敗，請先重新讀取任務再試一次。
+
+所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
+
+`content[0].text` 中的 JSON 上限為 60,000 位元組。結果超過此限制時，伺服器會縮短較長的文字和清單，將 `truncated` 設為 `true`，在 `truncated_fields` 列出受影響的頂層欄位，並在 `continuation` 說明如何查看其餘內容，例如在 Multica 中開啟任務。部分工具會自行控制結果大小：`list_docs`、`get_doc` 和 `get_issue` 會傳回 `next_offset` 或 `next_cursor` 供讀取其餘內容，`list_members` 只設定 `truncated`。如果讀取時無法在此限制內傳回有用的資料，工具會將 `isError` 設為 `true` 並傳回錯誤碼 `result_too_large`。成功的寫入不會被回報為錯誤：如果連簡短預覽都放不下，結果只保留已寫入物件的 ID 和版本。不要因為結果被縮短而重複寫入。
+
+### 讀取長文件和討論
+
+`resources/read` 會截斷超過 60,000 位元組的 Markdown。要讀取完整內容，請改用對應工具，每次傳入同一個文件或任務 ID。
+
+- 讀取**文件**時，用 `doc_id` 呼叫 `get_doc`。將傳回的 `next_offset` 當作下次呼叫的 `offset`，直到回應中不再有 `next_offset`。
+- 查看**討論**時，用 `issue` 呼叫 `get_issue` 取得討論串摘要。要展開討論串，將根評論 ID 傳給 `thread_id`。要讀取較早的討論串或回覆，把 `next_cursor` 當作 `cursor` 傳回，保持 `thread_id` 不變。較早的置頂評論需另外請求，把 `pinned_next_cursor` 傳給 `cursor`。
+- 要接著讀取**任務描述或評論**，呼叫 `get_issue` 時，將 `content_of` 設為 `"description"` 或評論 ID，分別用 `description_next_offset` 或 `content_next_offset` 作為 `offset`。讀取 `omitted_issue_fields` 列出的欄位時，將欄位名稱傳給 `content_of`，從位移量 0 開始，之後每次都帶上第一段傳回的 `digest`。依 `next_offset` 繼續讀取，直到它不再出現。
+
+`get_doc` 和 `get_issue` 的文字位移量以位元組計算。如果版本號變更或摘要不符，請捨棄已讀的片段，從位移量 0 重新讀取。
+
+### 唯讀 MCP Resources
+
+支援 `@` 引用或資源瀏覽的用戶端可透過 `resources/templates/list`、`resources/list`（最多 10 個任務、5 份文件和 5 個專案）與 `resources/read` 讀取 Markdown 內容：
+
+- `multica://w/{slug}/issues/{identifier}` — 任務中繼資料、描述、置頂留言與近期討論摘要
+- `multica://w/{slug}/docs/{id}` — 文件中繼資料與 Markdown 內容
+- `multica://w/{slug}/projects/{id}` — 專案概覽、關聯文件與進行中任務
+
+## 已連線的用戶端與呼叫日誌
+
+- **已連線的用戶端**：在 **設定 → 開發者存取 → 外部用戶端 (MCP)** 統一管理 OAuth 2.1 授權與 MCP 靜態金鑰；點擊 **中斷連線** 會立即撤銷對應授權與所有權杖。
+- **呼叫日誌**：在 **設定 → 開發者存取 → 呼叫日誌** 檢視最近 30 天的外部 MCP 工具呼叫與資源讀取。每位成員皆可檢視自己的呼叫記錄，並依 **全部**、**僅寫入**、**僅失敗**（包含權限拒絕與失敗）與用戶端篩選；工作區 **Owner** 與 **Admin** 還可切換 **我的** 與 **全工作區** 視角。點擊任一列可展開診斷中繼資料與簡短摘要（如標題或評論摘錄），系統不會保存完整請求與回應內容及任何憑證。透過 `add_comment` 寫入的評論會在任務時間軸顯示 `via MCP`（或 `via MCP · <client>`）標記，評論作者（非訪客）點擊即可直達對應日誌項目。
+
+## 下一步
+
+- [認證與權杖](/auth-tokens) — 了解登入工作階段、PAT 與機器憑證邊界。
+- [使用 CLI](/cli) — 本機登入與 `multica mcp` 指令用法。
+- [安全模型](/security-model) — 工作區隔離與權限保護機制。

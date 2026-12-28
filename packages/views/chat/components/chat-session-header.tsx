@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Archive, ArchiveRestore, ChevronDown, Monitor, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
   DropdownMenu,
@@ -30,10 +32,17 @@ import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
+import { useAppShell } from "../../layout/app-shell-context";
 import { BreadcrumbHeader } from "../../layout/breadcrumb-header";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
+import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
+import { ChatPreviewDockContext } from "../../editor/preview-dock";
+import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
+import { ChatAutomationButton } from "./chat-automation-button";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
 /**
@@ -44,11 +53,13 @@ import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 export function ChatSessionHeader({
   session,
   agent,
+  agentLoading,
   onArchive,
   leading,
 }: {
   session: ChatSession;
   agent: Agent | null;
+  agentLoading?: boolean;
   // Archiving the open conversation must move the pane off it (advance to the
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
@@ -62,16 +73,18 @@ export function ChatSessionHeader({
   const { t } = useT("chat");
   const { t: tCommon } = useT("common");
   const wsPaths = useWorkspacePaths();
-  const { push } = useNavigation();
+  const { push, openInDesktop } = useNavigation();
   const updateSession = useUpdateChatSession();
   const deleteSession = useDeleteChatSession();
   const setArchived = useSetChatSessionArchived();
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const wakeups = useChatWakeups(session.id);
+  const v1Enabled = useAppShell()?.v1Enabled ?? false;
 
   const isArchived = session.status === "archived";
 
   const [editing, setEditing] = useState(false);
+  const [titleMenuOpen, setTitleMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState(session.title ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -80,6 +93,7 @@ export function ChatSessionHeader({
   // that intent so the final composed value is committed, not the draft.
   const commitAfterCompositionRef = useRef(false);
   const blurCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   const title = session.title?.trim() || t(($) => $.window.untitled);
 
@@ -88,6 +102,7 @@ export function ChatSessionHeader({
     isComposingRef.current = false;
     commitAfterCompositionRef.current = false;
     setEditing(false);
+    setTitleMenuOpen(false);
     setConfirmDelete(false);
     setDraft(session.title ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset transient header UI only when switching sessions
@@ -119,6 +134,7 @@ export function ChatSessionHeader({
     clearPendingBlurCommit();
     isComposingRef.current = false;
     commitAfterCompositionRef.current = false;
+    setTitleMenuOpen(false);
     setDraft(session.title ?? "");
     setEditing(true);
   };
@@ -144,6 +160,56 @@ export function ChatSessionHeader({
       ? onArchive(session)
       : setArchived.mutate({ sessionId: session.id, archived: true });
   const doUnarchive = () => setArchived.mutate({ sessionId: session.id, archived: false });
+
+  const sessionMenuItems = (
+    <>
+      <DropdownMenuItem onClick={startRename}>
+        <Pencil className="h-4 w-4" />
+        {t(($) => $.header.rename)}
+      </DropdownMenuItem>
+      {agent && (
+        <DropdownMenuItem
+          onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
+        >
+          <Settings2 className="h-4 w-4" />
+          {t(($) => $.header.agent_settings)}
+        </DropdownMenuItem>
+      )}
+      {agent && !session.is_project_main && (
+        <V1AgentSidebarMenuItem
+          entry={{ kind: "agent", agent }}
+          iconClassName="h-4 w-4"
+        />
+      )}
+      {openInDesktop && (
+        <DropdownMenuItem
+          onClick={() => openInDesktop(wsPaths.chatSession(session.id))}
+        >
+          <Monitor className="h-4 w-4" />
+          {tCommon(($) => $.navigation.open_in_desktop)}
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuSeparator />
+      {isArchived ? (
+        <>
+          <DropdownMenuItem onClick={doUnarchive}>
+            <ArchiveRestore className="h-4 w-4" />
+            {t(($) => $.header.unarchive)}
+          </DropdownMenuItem>
+          {/* Hard delete is offered only once a chat is archived. */}
+          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
+            <Trash2 className="h-4 w-4" />
+            {t(($) => $.header.delete)}
+          </DropdownMenuItem>
+        </>
+      ) : (
+        <DropdownMenuItem onClick={doArchive}>
+          <Archive className="h-4 w-4" />
+          {t(($) => $.header.archive)}
+        </DropdownMenuItem>
+      )}
+    </>
+  );
 
   const leaf = editing ? (
     <input
@@ -202,15 +268,29 @@ export function ChatSessionHeader({
       className="min-w-0 max-w-96 flex-1 rounded-sm bg-background px-1 py-0.5 text-body font-medium outline-none ring-1 ring-border focus-visible:ring-brand"
     />
   ) : (
-    <TooltipHint label={t(($) => $.header.rename)}>
-      <button
-        type="button"
-        onClick={startRename}
-        className="min-w-0 truncate text-left text-body font-medium text-foreground outline-none hover:text-foreground/80 focus-visible:text-foreground/80"
-      >
-        {title}
-      </button>
-    </TooltipHint>
+    <DropdownMenu modal={false} open={titleMenuOpen} onOpenChange={setTitleMenuOpen}>
+      <TooltipHint label={t(($) => $.header.title_menu_hint)}>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startRename();
+              }}
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-left text-body font-medium text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:bg-surface-hover"
+            />
+          }
+        >
+          <span className="min-w-0 truncate">{title}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </DropdownMenuTrigger>
+      </TooltipHint>
+      <DropdownMenuContent align="start" className="w-auto">
+        {sessionMenuItems}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 
   return (
@@ -239,10 +319,14 @@ export function ChatSessionHeader({
               ]
             : []
         }
-        leaf={leaf}
+        leaf={agentLoading && !agent ? <Skeleton className="h-5 w-40" /> : leaf}
         actions={
           <div className="flex items-center gap-0.5">
-          <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          {v1Enabled ? (
+            <ChatAutomationButton sessionId={session.id} wakeups={wakeups} agentId={session.agent_id} />
+          ) : (
+            <ChatWakeupHeaderButton sessionId={session.id} wakeups={wakeups} />
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -256,39 +340,10 @@ export function ChatSessionHeader({
               <MoreHorizontal className="h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto">
-              <DropdownMenuItem onClick={startRename}>
-                <Pencil className="h-4 w-4" />
-                {t(($) => $.header.rename)}
-              </DropdownMenuItem>
-              {agent && (
-                <DropdownMenuItem
-                  onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
-                >
-                  <Settings2 className="h-4 w-4" />
-                  {t(($) => $.header.agent_settings)}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              {isArchived ? (
-                <>
-                  <DropdownMenuItem onClick={doUnarchive}>
-                    <ArchiveRestore className="h-4 w-4" />
-                    {t(($) => $.header.unarchive)}
-                  </DropdownMenuItem>
-                  {/* Hard delete is offered only once a chat is archived. */}
-                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
-                    <Trash2 className="h-4 w-4" />
-                    {t(($) => $.header.delete)}
-                  </DropdownMenuItem>
-                </>
-              ) : (
-                <DropdownMenuItem onClick={doArchive}>
-                  <Archive className="h-4 w-4" />
-                  {t(($) => $.header.archive)}
-                </DropdownMenuItem>
-              )}
+              {sessionMenuItems}
             </DropdownMenuContent>
           </DropdownMenu>
+          <ChatSidebarToggle />
           </div>
         }
       />
@@ -311,5 +366,33 @@ export function ChatSessionHeader({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function ChatSidebarToggle() {
+  const dock = use(ChatPreviewDockContext);
+  return dock && (dock.active || dock.hasDetails) ? (
+    <SidebarButton collapsed={dock.collapsed} onToggle={dock.toggle} />
+  ) : null;
+}
+
+function SidebarButton({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+  const { t } = useT("issues");
+  const ref = useRef<HTMLButtonElement>(null);
+  useRightSidebarShortcut(ref, onToggle);
+  return (
+    <IconButton
+      ref={ref}
+      label={t(($) => $.detail.sidebar_tooltip)}
+      shortcut={<ActionShortcutKeycaps action="toggleRightSidebar" />}
+      tooltipSide="bottom"
+      variant="ghost"
+      className={collapsed ? "text-muted-foreground" : "text-foreground"}
+      aria-expanded={!collapsed}
+      data-sidebar-open={!collapsed ? "true" : "false"}
+      onClick={onToggle}
+    >
+      <SidebarToggleIcon side="right" open={!collapsed} />
+    </IconButton>
   );
 }

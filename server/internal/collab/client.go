@@ -84,7 +84,9 @@ const (
 	StatusStale      = "stale"
 	StatusEditFailed = "edit_failed"
 	StatusGone       = "gone"
-	// StatusTooLarge: the write would make the doc larger than the API stores.
+	// StatusSolo asks the API to apply the change outside the live session.
+	StatusSolo = "solo"
+	// StatusTooLarge: the write exceeds the live service's limit.
 	// The live document is left as it was.
 	StatusTooLarge = "too_large"
 )
@@ -120,6 +122,20 @@ func (c *Client) Flush(ctx context.Context, document string) (loaded bool, err e
 	return result.Loaded, err
 }
 
+// Detach flushes pending changes and closes a doc before it grows past the
+// live limit. Require an explicit acknowledgement, including during rollout
+// when older services return 404 for this operation.
+func (c *Client) Detach(ctx context.Context, document string) error {
+	result, err := c.call(ctx, document, "detach", struct{}{})
+	if err != nil {
+		return err
+	}
+	if result.Status != "detached" {
+		return fmt.Errorf("detach returned %q", result.Status)
+	}
+	return nil
+}
+
 // RevalidateRequest names the editors a revocation may affect. WorkspaceID
 // is required; the other fields narrow it down.
 type RevalidateRequest struct {
@@ -134,6 +150,11 @@ type RevalidateRequest struct {
 	// issued earlier are refused from then on, so a client cannot keep its
 	// access by showing the ticket it already holds. Zero means now.
 	NotBefore int64 `json:"not_before,omitempty"`
+	// Close drops the matching connections at once instead of asking them
+	// for fresh tickets within a grace period: for access that is gone for
+	// good, such as a deleted account's. A service that predates the field
+	// ignores it and falls back to the grace period.
+	Close bool `json:"close,omitempty"`
 }
 
 // Revalidate asks the editors connected under req for fresh tickets, which

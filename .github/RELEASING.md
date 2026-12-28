@@ -13,8 +13,12 @@ job starts. The vulnerability scan is fail-closed by default.
 Release notes use GoReleaser's GitHub changelog to credit commit authors and
 recognized co-authors between the previous and current tags. Keep all commits,
 including documentation, tests, and chores, so their authors are credited too.
-Squash commits take their message from the PR description, so co-authors are
-recognized from the `Co-authored-by:` lines at its end.
+Squash commits take their message from the PR description, and GitHub appends
+`Co-authored-by:` trailers collected from the branch's commits under a
+`---------` separator. Add co-authors to a branch commit (see
+`CONTRIBUTING.md#crediting-co-authors`) rather than only in the PR description,
+and do not override the merge body with `-b`/`--body` unless every
+`Co-authored-by:` line is preserved at its end.
 Commit-subject `@` characters are separated from the following text with an HTML
 comment; only the generated author mentions populate GitHub's Contributors list.
 
@@ -77,12 +81,20 @@ The gate checks all six update metadata files (`latest-mac.yml`,
 artifact's architecture, upload status, and byte size. It also requires all six
 CLI targets in both legacy and versioned archive names plus `checksums.txt`.
 macOS update metadata must reference the ZIP; Windows requires EXE and Linux
-AppImage. Missing blockmaps do not block promotion. The macOS `afterSign` hook
-runs `spctl` and `stapler validate` after notarization and before packaging/upload
-for explicit publishing builds. The release skill requires code signing so an
-unsigned build cannot skip that hook. These host checks do not run for unsigned
-local builds or other platforms. The gate does not download large binaries to
-recalculate SHA-512.
+AppImage. Missing blockmaps do not block promotion.
+
+Each macOS ZIP must also contain a non-empty
+`Multica.app/Contents/Resources/app-update.yml`. Installed apps read their update
+feed from it, so a build without it can never update itself again. The gate reads
+the file list at the end of the uploaded ZIP, so the check applies however the
+build was packaged. If the file is reported missing, rebuild and re-upload the
+macOS artifacts.
+
+The macOS `afterSign` hook runs `spctl` and `stapler validate` after notarization
+and before packaging/upload for explicit publishing builds. The release skill
+requires code signing so an unsigned build cannot skip that hook. These host
+checks do not run for unsigned local builds or other platforms. The gate does not
+download large binaries to recalculate SHA-512.
 
 Missing or inconsistent assets produce a `waiting` result with a list of blockers
 and leave Latest unchanged. This is normal when macOS and CI finish in either

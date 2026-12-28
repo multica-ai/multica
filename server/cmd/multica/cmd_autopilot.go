@@ -1098,13 +1098,15 @@ func requireWebhookPayloadConditionsSupport(ctx context.Context, client *cli.API
 			continue
 		}
 		var config struct {
-			Supported bool `json:"webhook_payload_conditions_supported"`
+			Supported     bool   `json:"webhook_payload_conditions_supported"`
+			ServerVersion string `json:"server_version"`
 		}
 		if err := client.GetJSON(ctx, "/api/config", &config); err != nil {
 			return fmt.Errorf("check webhook payload condition support: %w", err)
 		}
 		if !config.Supported {
-			return fmt.Errorf("this server version does not support webhook payload conditions; update the server before saving them")
+			return fmt.Errorf("this server version does not support webhook payload conditions%s; update the server before saving them",
+				cli.ServerVersionDetail(config.ServerVersion, cli.ClientVersion))
 		}
 		break
 	}

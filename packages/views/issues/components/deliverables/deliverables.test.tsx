@@ -293,6 +293,15 @@ describe("DeliverablesOverview", () => {
     expect(within(groups[1]!).getByTitle("report.md")).toHaveTextContent("v2");
   });
 
+  it("starts below the host's window controls", () => {
+    renderOverview();
+    const dialog = screen.getByRole("dialog", { name: "MUL-7588 deliverables" });
+    expect(dialog).toHaveClass(
+      "top-[var(--window-controls-inset-top,0px)]",
+      "h-[calc(100%-var(--window-controls-inset-top,0px))]",
+    );
+  });
+
   it("filters by kind", () => {
     renderOverview();
     fireEvent.click(screen.getByRole("button", { name: /^Images\s*1$/ }));

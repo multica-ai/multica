@@ -211,6 +211,29 @@ func resolveIssueRef(ctx context.Context, client *cli.APIClient, input string) (
 	)
 }
 
+// resolveIssuePathRef is resolveIssueRef for read commands whose issue ID only
+// goes into the URL path of an /api/issues/{id}/... endpoint. Those handlers
+// load the issue with loadIssueForUser, which accepts the issue key, so a key
+// is passed through as the ID instead of paying a GET to learn the UUID — that
+// GET doubled the request count of `issue runs MUL-123` and friends
+// (MUL-11037). A key that does not exist now fails on the command's own
+// request (404 issue not found) rather than in the resolver.
+//
+// Keep resolveIssueRef wherever the ID leaves the URL path: request bodies,
+// comparisons with other IDs, or output that prints the issue UUID.
+func resolveIssuePathRef(ctx context.Context, client *cli.APIClient, input string) (resolvedID, error) {
+	trimmed := strings.TrimSpace(input)
+	if looksLikeIssueIdentifier(trimmed) {
+		// Canonical PREFIX-N: matches how the server prints the key, and
+		// leaves only [A-Z0-9-] to splice into the path.
+		dash := strings.LastIndex(trimmed, "-")
+		n, _ := parsePositiveInt(trimmed[dash+1:])
+		key := strings.ToUpper(trimmed[:dash]) + "-" + strconv.Itoa(n)
+		return resolvedID{ID: key, Display: key}, nil
+	}
+	return resolveIssueRef(ctx, client, input)
+}
+
 func fetchIssueRef(ctx context.Context, client *cli.APIClient, ref string) (resolvedID, error) {
 	var issue map[string]any
 	if err := client.GetJSON(ctx, "/api/issues/"+url.PathEscape(ref), &issue); err != nil {

@@ -10,6 +10,7 @@
     "inviter_fallback": "Alguien",
     "invited_admin": "{{inviter}} te invitó como administrador",
     "invited_member": "{{inviter}} te invitó como miembro",
+    "invited_guest": "{{inviter}} te invitó como invitado",
     "accept": "Unirse",
     "joining": "Uniéndose...",
     "decline": "Rechazar",
@@ -23,6 +24,7 @@
     "go_to_dashboard": "Ir al espacio de trabajo"
   },
   "linked": {
+    "wrong_account": "Inicia sesión con la cuenta invitada para aceptar la invitación.",
     "not_found": "Es posible que esta invitación haya caducado, se haya revocado o no pertenezca a tu cuenta.",
     "accepted": "Esta invitación ya se ha aceptado.",
     "declined": "Esta invitación ya se ha rechazado.",
@@ -32,7 +34,8 @@
     "accept_failed": "No se ha podido aceptar la invitación",
     "decline_failed": "No se ha podido rechazar la invitación",
     "member_limit_reached": "{{workspace}} está lleno. Habla con quien te invitó; podrás unirte cuando el espacio de trabajo mejore su plan.",
-    "guest_limit_reached": "{{workspace}} alcanzó su límite de invitados. Pide a un administrador que añada puestos."
+    "guest_plan_required": "{{workspace}} necesita el plan Business para añadir invitados. Contacta con quien te invitó.",
+    "guest_limit_reached": "{{workspace}} alcanzó su límite de invitados. Pide a un administrador que elimine a un invitado o revoque una invitación de invitado pendiente."
   },
   "join": {
     "no_code": "No se encontró ningún código de invitación. Usa un enlace para compartir válido.",
@@ -57,6 +60,6 @@
     "full_title": "{{workspace}} está lleno",
     "full_description": "Habla con quien te invitó. Este enlace volverá a funcionar cuando el espacio de trabajo mejore su plan.",
     "retry": "Volver a intentarlo",
-    "guest_limit_reached": "Este espacio de trabajo alcanzó su límite de invitados. Pide a un administrador que añada puestos."
+    "guest_limit_reached": "Este espacio de trabajo alcanzó su límite de invitados. Pide a un administrador que elimine a un invitado o revoque una invitación de invitado pendiente."
   }
 }

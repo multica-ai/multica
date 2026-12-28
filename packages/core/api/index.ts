@@ -9,17 +9,26 @@ export {
   isAccessNotAllowedError,
   PreviewTooLargeError,
   PreviewUnsupportedError,
+  WORKSPACE_SUBSCRIPTION_ACTIVE_CODE,
 } from "./client";
 export type {
   ApiClientOptions,
   SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,
+  RecentDesktopClient,
+  RecentDesktopClientsResponse,
 } from "./client";
 export { parseWithFallback, setSchemaLogger } from "./schema";
+export type { ProjectChatActivity } from "./schemas";
 export type { ParseOptions } from "./schema";
-export { DuplicateIssueErrorBodySchema } from "./schemas";
-export type { DuplicateIssueErrorBody } from "./schemas";
+export {
+  DuplicateIssueErrorBodySchema,
+  parseAccountDeletionBlockers,
+  parseAccountDeletionChanged,
+  parseTwoFactorRequired,
+} from "./schemas";
+export type { RuntimeRestart, DuplicateIssueErrorBody } from "./schemas";
 export { WSClient } from "./ws-client";
 export { setApiRequestObserver } from "./request-observer";
 export type { ApiRequestObserver } from "./request-observer";

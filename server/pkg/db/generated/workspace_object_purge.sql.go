@@ -139,6 +139,23 @@ func (q *Queries) DeleteWorkspaceObjectPurge(ctx context.Context, arg DeleteWork
 	return result.RowsAffected(), nil
 }
 
+const deleteWorkspaceUsageRollupLeftovers = `-- name: DeleteWorkspaceUsageRollupLeftovers :exec
+WITH deleted_dirty AS (
+    DELETE FROM task_usage_hourly_dirty dirty WHERE dirty.workspace_id = $1
+)
+DELETE FROM task_usage_hourly hourly WHERE hourly.workspace_id = $1
+`
+
+// Runs in a deleted workspace's final purge pass, at least redelete_delay (1 h)
+// after the delete committed — longer than the scheduler lets a rollup tick run
+// (25 min). By then no tick can still write this workspace's rows, so what is
+// left here is final: rows the teardown skipped because a tick held them, and
+// rows a tick that overlapped the delete wrote back after it.
+func (q *Queries) DeleteWorkspaceUsageRollupLeftovers(ctx context.Context, workspaceID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteWorkspaceUsageRollupLeftovers, workspaceID)
+	return err
+}
+
 const recordWorkspaceObjectPurge = `-- name: RecordWorkspaceObjectPurge :exec
 
 INSERT INTO workspace_object_purge (workspace_id)

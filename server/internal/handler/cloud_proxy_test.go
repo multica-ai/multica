@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 )
 
 type fakeCloudProxy struct {
@@ -162,5 +163,55 @@ func TestCloudProxyProxyRejectsLargeBody(t *testing.T) {
 	}
 	if proxy.called {
 		t.Fatal("cloud proxy should not be called")
+	}
+}
+
+// Cloud answers a signed-in user's request with 401 only when it rejects this
+// server's service token. Relayed as is, the client would sign the user out,
+// so every user-facing proxy turns it into a 502.
+func TestCloudProxyUserRoutesDoNotRelayCloud401(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.BillingWorkspaceSubscriptions, true)
+	cases := []struct {
+		name   string
+		invoke func(http.ResponseWriter, *http.Request)
+		req    func() *http.Request
+	}{
+		{
+			name:   "cloud billing",
+			invoke: testHandler.GetCloudBillingBalance,
+			req: func() *http.Request {
+				return newRequest(http.MethodGet, "/api/cloud-billing/balance", nil)
+			},
+		},
+		{
+			name:   "workspace subscription",
+			invoke: testHandler.GetCloudWorkspaceSubscriptionSummary,
+			req: func() *http.Request {
+				return withCloudSubscriptionWorkspace(newRequest(http.MethodGet, "/api/cloud-subscriptions/summary", nil), "member")
+			},
+		},
+		{
+			name:   "autopilot add-on",
+			invoke: testHandler.GetCloudWorkspaceAutopilotAddonCheckout,
+			req: func() *http.Request {
+				return withURLParam(withCloudSubscriptionWorkspace(
+					newRequest(http.MethodGet, "/api/cloud-subscriptions/autopilot-addon/checkout-sessions/cs_test_1", nil), "owner"),
+					"sessionId", "cs_test_1")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := &fakeCloudProxy{enabled: true, resp: &cloudclient.Response{
+				StatusCode: http.StatusUnauthorized,
+				Body:       []byte(`{"error":"valid service token is required"}`),
+			}}
+			useCloudProxy(t, proxy)
+			w := httptest.NewRecorder()
+			tc.invoke(w, tc.req())
+			if !proxy.called || w.Code != http.StatusBadGateway {
+				t.Fatalf("called = %v, status = %d, body = %s", proxy.called, w.Code, w.Body.String())
+			}
+		})
 	}
 }

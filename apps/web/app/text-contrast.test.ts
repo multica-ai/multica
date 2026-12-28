@@ -469,6 +469,11 @@ describe("text contrast", () => {
       ]);
     });
 
+    it("Default's in progress badge is legible in light mode", () => {
+      const palette = themePalette("light", BUILT_IN_THEMES[0]!.tokens.light);
+      expectTonePasses(palette, "--status-started-foreground", WCAG_AA_NORMAL_TEXT, ["--status-started"]);
+    });
+
     it.each(cases.filter(([, mode, theme]) => theme.frame?.[mode]))(
       "%s's frame is legible in %s mode",
       (_name, mode, theme) => {

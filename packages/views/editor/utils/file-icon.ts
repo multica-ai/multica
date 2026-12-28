@@ -12,6 +12,7 @@ import {
   FileText,
   FileVideo,
   ImageIcon,
+  Workflow,
   type IconComponent,
 } from "@multica/ui/icons";
 import { getPreviewKind } from "./preview";
@@ -53,10 +54,18 @@ export function fileIcon(contentType: string, filename: string): IconComponent {
       return FileAudio;
     case "pdf":
     case "markdown":
+    case "docx":
       return FileText;
     case "table":
+    case "spreadsheet":
       return FileSpreadsheet;
+    case "archive":
+      return FileArchive;
+    case "mermaid":
+      return Workflow;
     case "html":
+    case "diff":
+    case "notebook":
     case "structured":
     case "text":
       return FileCode;

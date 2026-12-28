@@ -1,4 +1,33 @@
 import type { AgentTask, CommentSupplementReceipt, TimelineEntry } from "../types";
+import { isDeletedComment } from "./comment-deletion";
+
+/** A comment delivered to a running turn, with its receipt's delivery time. */
+export interface DeliveredSteer {
+  id: string;
+  actorType: string;
+  actorId: string;
+  content: string;
+  deliveredAt: string;
+}
+
+export function deliveredSteersForTask(timeline: readonly TimelineEntry[], taskId: string): DeliveredSteer[] {
+  const steers: DeliveredSteer[] = [];
+  for (const entry of timeline) {
+    if (entry.type !== "comment" || isDeletedComment(entry)) continue;
+    const receipt = commentSupplementReceipts(entry).find((receipt) =>
+      receipt.task_id === taskId && receipt.status === "delivered" && receipt.delivered_at,
+    );
+    if (!receipt?.delivered_at) continue;
+    steers.push({
+      id: entry.id,
+      actorType: entry.actor_type,
+      actorId: entry.actor_id,
+      content: entry.content ?? "",
+      deliveredAt: receipt.delivered_at,
+    });
+  }
+  return steers;
+}
 
 /** The run-scoped capability that lets a running turn take additional input. */
 export const TASK_SUPPLEMENT_CAPABILITY = "task-supplement-v1";
@@ -75,7 +104,7 @@ export type RecipientAction =
   | "skip";
 
 export interface RecipientActionOptions {
-  /** False while editing, or when the message carries files: a running turn takes text only. */
+  /** False while editing (or when the recipient's turn cannot take input). */
   canSteer: boolean;
   /** False while editing: an edit never stops a run. */
   canRestart: boolean;

@@ -7,7 +7,7 @@
  * runtime coupling. Zod schemas + fallbacks are imported from
  * @multica/core/api/schemas (pure data, on the mobile sharing whitelist).
  *
- * Design checklist (apps/mobile/CLAUDE.md "Lessons → ApiClient capability list"):
+ * Design checklist:
  *   1. Zod parseWithFallback for endpoints with schemas (drift defense)
  *   2. onUnauthorized callback on 401 (auto sign-out, avoids retry loops)
  *   3. X-Request-ID per request + structured logger (debug + tracing)
@@ -57,6 +57,7 @@ import type {
   UpdateMeRequest,
   UpdateProjectRequest,
   User,
+  WorkflowHandoffPreview,
   Workspace,
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
@@ -64,6 +65,7 @@ import {
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
+  EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   RefreshSessionResponseSchema,
   EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
@@ -72,6 +74,7 @@ import {
   ListIssuesResponseSchema,
   ListIssueStatusesResponseSchema,
   TimelineEntriesSchema,
+  WorkflowHandoffPreviewSchema,
   WorkspaceSubscriptionSummarySchema,
 } from "@multica/core/api/schemas";
 import type {
@@ -134,8 +137,10 @@ import {
   WorkspaceListSchema,
 } from "./schemas";
 import type { ZodType } from "zod";
-import { getCurrentSlug } from "./workspace-store";
+import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
+import { getApiToken, setApiToken } from "./auth-token";
 import { parseWithFallback } from "@/lib/parse-response";
+import { encodeMultipartFormData } from "@/lib/multipart";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
 
@@ -163,8 +168,7 @@ export interface FileAsset {
   type: string;
 }
 
-/** Web mirrors this from `packages/core/constants/upload.ts`. Mobile keeps
- *  its own copy per the `mirror, don't import` rule in apps/mobile/CLAUDE.md. */
+/** Mirrors `packages/core/constants/upload.ts` locally for mobile. */
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 
 /** Hard ceiling for every HTTP request. Mobile-specific because iOS may
@@ -195,18 +199,17 @@ export interface ApiClientOptions {
 }
 
 class ApiClient {
-  private token: string | null = null;
   private options: ApiClientOptions = {};
 
   setToken(token: string | null) {
-    this.token = token;
+    setApiToken(token);
   }
 
   /** The bearer token in use, or null when signed out. Session renewal reads
    *  it to confirm the session it started from is still the live one, and the
    *  WS client reads it so a reconnect uses the current credential. */
   getToken(): string | null {
-    return this.token;
+    return getApiToken();
   }
 
   setOptions(options: ApiClientOptions) {
@@ -229,14 +232,19 @@ class ApiClient {
       "X-Request-ID": rid,
       ...((init.headers as Record<string, string>) ?? {}),
     };
-    if (this.token) {
-      headers["Authorization"] = `Bearer ${this.token}`;
+    const token = getApiToken();
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
     }
     // Backend middleware (server/internal/middleware/workspace.go) resolves
     // slug → ws UUID and gates membership. Mirrors packages/core/api/client.ts.
     const slug = getCurrentSlug();
     if (slug && !headers["X-Workspace-Slug"]) {
       headers["X-Workspace-Slug"] = slug;
+      // The server counts a request against a workspace's rate limit by its
+      // id; the slug still decides which workspace the request acts on.
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
     }
 
     // Timeout + caller-signal forwarding.
@@ -666,9 +674,19 @@ class ApiClient {
    *  workspace resolved by the `X-Workspace-Slug` middleware (same as
    *  `listIssues`). Caller passes its own `AbortController.signal` so the
    *  search modal can cancel an in-flight request when the user types
-   *  again — see app/(app)/[workspace]/search.tsx. */
+   *  again — see app/(app)/[workspace]/search.tsx.
+   *  `allow_partial` accepts title and description matches when the comments
+   *  cannot be searched in time; without it that search fails with a 503.
+   *  Only set it where `comments_incomplete` is shown, or where comment
+   *  matches do not matter. */
   async searchIssues(
-    params: { q: string; limit?: number; include_closed?: boolean; offset?: number },
+    params: {
+      q: string;
+      limit?: number;
+      include_closed?: boolean;
+      offset?: number;
+      allow_partial?: boolean;
+    },
     opts?: { signal?: AbortSignal },
   ): Promise<SearchIssuesResponse> {
     const search = new URLSearchParams();
@@ -986,6 +1004,23 @@ class ApiClient {
       ListIssueStatusesResponseSchema,
       EMPTY_LIST_ISSUE_STATUSES_RESPONSE,
       { ...opts, endpoint: "GET /api/issue-statuses" },
+    );
+  }
+
+  async previewWorkflowHandoff(
+    issueId: string,
+    status: string,
+    projectId?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<WorkflowHandoffPreview> {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (projectId) params.set("project_id", projectId);
+    return this.fetchValidated(
+      `/api/issues/${issueId}/workflow-handoff?${params.toString()}`,
+      WorkflowHandoffPreviewSchema,
+      EMPTY_WORKFLOW_HANDOFF_PREVIEW,
+      { ...opts, endpoint: "GET /api/issues/{id}/workflow-handoff" },
     );
   }
 
@@ -1310,58 +1345,81 @@ class ApiClient {
   // --- File Upload ---
 
   /**
-   * Multipart-stream a file to `/api/upload-file`. Mirrors the web
-   * implementation in `packages/core/api/client.ts:uploadFile` but with the
-   * RN-shaped `FileAsset` instead of a browser `File`. The fetch FormData
-   * polyfill recognises `{ uri, name, type }` and reads the file off disk.
+   * Multipart-upload a picked local file to `/api/upload-file`. Mirrors the
+   * web implementation in `packages/core/api/client.ts:uploadFile` for
+   * mobile `FileAsset` (`file://` URI from `expo-image-picker` or
+   * `expo-document-picker`).
    *
-   * `opts.issueId` / `opts.commentId` link the attachment record. Pass
-   * `issueId` when uploading from a comment composer / reply input; leave
-   * both empty when uploading from a not-yet-created issue (the attachment
-   * is hooked to the issue once it's created — same flow as web).
+   * Reads the local file bytes via `fetch(fileUri)` (Expo 57's native
+   * `URLSession` handles `file://` URIs zero-copy via `arrayBuffer()`) and
+   * encodes an RFC 7578 `multipart/form-data` `Uint8Array` body directly.
+   * Expo 57's `expo/fetch` passes `Uint8Array` straight through to native
+   * `Data`, avoiding its `FormData` part-type restriction on `{ uri, name, type }`
+   * objects while keeping `chat_session_id` / `issue_id` / `comment_id` and
+   * UTF-8 filenames intact.
    *
-   * Does NOT use `this.fetch` because:
-   *   - FormData must not have a `Content-Type` header preset (the browser /
-   *     RN fetch needs to set the multipart boundary itself).
-   *   - `this.fetch` hard-codes `application/json`.
-   *
-   * So we re-implement the auth + slug + logging shell inline.
+   * Does NOT use `this.fetch` because `this.fetch` hard-codes
+   * `application/json` and applies the 30s JSON timeout.
    */
   async uploadFile(
     asset: FileAsset,
-    opts?: { issueId?: string; commentId?: string },
+    opts?: { issueId?: string; commentId?: string; chatSessionId?: string },
   ): Promise<Attachment> {
+    if (!asset.uri) {
+      throw new ApiError("Missing local file URI", 0);
+    }
+
     const rid = createRequestId();
     const start = Date.now();
     const path = "/api/upload-file";
 
+    const localUrl = asset.uri.startsWith("/") ? `file://${asset.uri}` : asset.uri;
+    const localRes = await fetch(localUrl);
+    if (!localRes.ok) {
+      throw new ApiError(`Failed to read local file: ${localRes.status}`, localRes.status);
+    }
+    const bytes = new Uint8Array(await localRes.arrayBuffer());
+    if (bytes.byteLength > MAX_FILE_SIZE) {
+      throw new ApiError("File exceeds maximum upload size", 413);
+    }
+
+    const fields = [
+      ...(opts?.issueId ? [{ name: "issue_id", value: opts.issueId }] : []),
+      ...(opts?.commentId ? [{ name: "comment_id", value: opts.commentId }] : []),
+      ...(opts?.chatSessionId ? [{ name: "chat_session_id", value: opts.chatSessionId }] : []),
+    ];
+    const encoded = encodeMultipartFormData(
+      {
+        fieldName: "file",
+        filename: asset.name,
+        contentType: asset.type || "application/octet-stream",
+        bytes,
+      },
+      fields,
+    );
+
     const headers: Record<string, string> = {
-      // No Content-Type — let fetch set the multipart boundary.
+      "Content-Type": encoded.contentType,
       "X-Client-Platform": "mobile",
       "X-Client-OS": "ios",
       "X-Client-Version": "0.1.0",
       "X-Request-ID": rid,
     };
-    if (this.token) headers["Authorization"] = `Bearer ${this.token}`;
+    const token = getApiToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
     const slug = getCurrentSlug();
-    if (slug) headers["X-Workspace-Slug"] = slug;
-
-    const formData = new FormData();
-    // RN's FormData accepts `{ uri, name, type }` as the file value.
-    // `as never` quiets TS (the global FormData type expects `Blob | string`).
-    formData.append(
-      "file",
-      { uri: asset.uri, name: asset.name, type: asset.type } as never,
-    );
-    if (opts?.issueId) formData.append("issue_id", opts.issueId);
-    if (opts?.commentId) formData.append("comment_id", opts.commentId);
+    if (slug) {
+      headers["X-Workspace-Slug"] = slug;
+      const wsId = getCurrentWorkspaceId();
+      if (wsId) headers["X-Workspace-ID"] = wsId;
+    }
 
     console.log(`[api] → POST ${path}`, { rid, filename: asset.name });
 
     const res = await fetch(`${API_URL}${path}`, {
       method: "POST",
       headers,
-      body: formData,
+      body: encoded.body,
     });
     const duration = Date.now() - start;
 
@@ -1403,6 +1461,26 @@ class ApiClient {
         error: parsed.error.message,
       });
       throw new ApiError("Upload response invalid", res.status, json);
+    }
+    return parsed.data;
+  }
+
+  /** Fetch fresh attachment download metadata (workspace-self-resolving).
+   *  Used when opening an auth-gated `/api/attachments/{id}/download` link in
+   *  the system browser, which cannot attach the app's Bearer token — the
+   *  server mints a short-lived, revocable capability URL on demand. */
+  async getAttachmentForDownload(
+    attachmentId: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<Attachment> {
+    const path = `/api/attachments/${encodeURIComponent(attachmentId)}/download-metadata`;
+    const raw = await this.fetch<unknown>(path, { signal: opts?.signal });
+    const parsed = AttachmentSchema.safeParse(raw);
+    if (!parsed.success) {
+      console.error(`[api] ← shape mismatch GET ${path}`, {
+        issues: parsed.error.issues,
+      });
+      throw new ApiError("Attachment download metadata invalid", 0, raw);
     }
     return parsed.data;
   }

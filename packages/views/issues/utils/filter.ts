@@ -5,6 +5,10 @@ import type {
   NegatableFilterDimension,
 } from "@multica/core/issues/stores/view-store";
 import {
+  assigneeTypesForActorKind,
+  type WorkspaceIssueActorKind,
+} from "@multica/core/issues/surface/scope";
+import {
   dueDateMatches,
   FILTER_NONE_VALUE,
   isPropertyCondition,
@@ -19,6 +23,7 @@ import type { IssueActivityState } from "../surface/activity";
 import { isIssueWaiting } from "./waiting";
 
 export interface IssueFilters {
+  assigneeTypeFilter?: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   priorityFilters: IssuePriority[];
   assigneeFilters: ActorFilterValue[];
@@ -70,6 +75,7 @@ export interface IssueFilters {
 }
 
 export interface IssueFilterState {
+  assigneeTypeFilter?: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   priorityFilters: IssuePriority[];
   assigneeFilters: ActorFilterValue[];
@@ -265,6 +271,7 @@ export function applyIssueFilters(
   context: IssueFilterContext = {},
 ): Issue[] {
   const { statusFilters, priorityFilters, assigneeFilters, includeNoAssignee, creatorFilters, projectFilters, includeNoProject, labelFilters, workingOnly } = filters;
+  const assigneeTypes = assigneeTypesForActorKind(filters.assigneeTypeFilter);
   const hasAssigneeFilter =
     filters.assigneeFilterActive === true ||
     assigneeFilters.length > 0 ||
@@ -306,6 +313,13 @@ export function applyIssueFilters(
       return false;
 
     if (hideSubIssues && issue.parent_issue_id) return false;
+
+    if (
+      assigneeTypes &&
+      (!issue.assignee_type || !assigneeTypes.includes(issue.assignee_type))
+    ) {
+      return false;
+    }
 
     if (statusFilters.length > 0 && !passes("status", statusFilters.includes(issue.status)))
       return false;
@@ -519,6 +533,7 @@ export function filterIssues(issues: Issue[], filters: IssueFilters): Issue[] {
   return applyIssueFilters(
     issues,
     {
+      assigneeTypeFilter: filters.assigneeTypeFilter,
       statusFilters: filters.statusFilters,
       priorityFilters: filters.priorityFilters,
       assigneeFilters: filters.assigneeFilters,

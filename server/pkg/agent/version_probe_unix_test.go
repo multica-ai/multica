@@ -41,6 +41,32 @@ func readProbeInvocations(t *testing.T, record string) []string {
 	return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 }
 
+func TestDetectVersionPreservesPublicTraeInstallation(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, want string
+		loadsProjectFile   bool
+	}{
+		{"public release", "traecli 0.209.1\ninstallation: public", "traecli 0.209.1(public edition)", true},
+		{"older public release", "traecli 0.209.0\ninstallation: public", "traecli 0.209.0(public edition)", false},
+		{"missing installation marker", "traecli 0.216.0", "traecli 0.216.0", false},
+		{"different CLI", "mock-cli 0.216.0\ninstallation: public", "mock-cli 0.216.0", false},
+		{"legacy CLI", "trae-cli version 0.121.3", "trae-cli version 0.121.3", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "traecli")
+			script := "#!/bin/sh\ncat <<'VERSION'\n" + tc.output + "\nVERSION\n"
+			writeTestExecutable(t, path, []byte(script))
+			got, err := DetectVersion(t.Context(), NewCommand(path, nil))
+			if err != nil || got != tc.want {
+				t.Fatalf("version = %q, error = %v; want %q", got, err, tc.want)
+			}
+			if loads := TraeLoadsProjectInstructions(got); loads != tc.loadsProjectFile {
+				t.Fatalf("TraeLoadsProjectInstructions(%q) = %v; want %v", got, loads, tc.loadsProjectFile)
+			}
+		})
+	}
+}
+
 // MUL-9132: `hermes --version` runs an update check against GitHub, so the
 // Hermes probe must go through `acp --version`, and a Hermes that answers it
 // must never see the root `--version`.
@@ -148,5 +174,42 @@ func TestDetectVersionOtherProvidersKeepRootVersion(t *testing.T) {
 	}
 	if got, want := readProbeInvocations(t, record), []string{"--version"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("invocations = %q, want %q", got, want)
+	}
+}
+
+func TestDetectVersionFailureIncludesStderr(t *testing.T) {
+	script, _ := fakeHermesForVersionProbe(t, `
+printf 'GitHub Copilot CLI was not found.\n  Run copilot to install it.\napi_key=hunter2\nproxy https://user:example-pass@proxy.invalid:8080 and http://example-token@proxy.invalid failed\n' >&2
+exit 127`)
+	_, err := DetectVersion(context.Background(), Command{Path: script})
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 127 {
+		t.Fatalf("version probe error = %v, want exit status 127 in the chain", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "exit status 127; stderr: GitHub Copilot CLI was not found. Run copilot to install it.") {
+		t.Errorf("version probe error = %q, want the stderr on one line", msg)
+	}
+	for _, secret := range []string{"hunter2", "example-pass", "example-token"} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("version probe error leaked %q: %q", secret, msg)
+		}
+	}
+	if !strings.Contains(msg, "@proxy.invalid:8080") {
+		t.Errorf("version probe error = %q, want the proxy host kept", msg)
+	}
+}
+
+func TestDetectVersionFailureBoundsStderr(t *testing.T) {
+	script, _ := fakeHermesForVersionProbe(t, `
+i=0; while [ $i -lt 400 ]; do echo "noise noise noise" >&2; i=$((i+1)); done
+echo "the actual reason" >&2
+exit 1`)
+	_, err := DetectVersion(context.Background(), Command{Path: script})
+	if err == nil || !strings.HasSuffix(err.Error(), "the actual reason") {
+		t.Fatalf("version probe error = %v, want the end of stderr", err)
+	}
+	if _, excerpt, _ := strings.Cut(err.Error(), "stderr: "); len(excerpt) > versionProbeStderrBytes+len("...") {
+		t.Errorf("stderr excerpt is %d bytes, want at most %d", len(excerpt), versionProbeStderrBytes)
 	}
 }

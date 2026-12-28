@@ -147,10 +147,10 @@ func TestRecordHeartbeatLeaseThrottlesDBScheduling(t *testing.T) {
 	h := &Handler{LivenessStore: fake, HeartbeatScheduler: scheduler}
 	lease := daemonws.NewRuntimeLease("workspace-1", "online", time.Now().Add(-2*runtimeHeartbeatDBFlushInterval), true)
 
-	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease); err != nil {
+	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease, nil); err != nil {
 		t.Fatalf("first recordHeartbeatLease: %v", err)
 	}
-	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease); err != nil {
+	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease, nil); err != nil {
 		t.Fatalf("second recordHeartbeatLease: %v", err)
 	}
 
@@ -175,7 +175,7 @@ func TestRecordHeartbeatLeaseScheduleFailureKeepsStaleWatermark(t *testing.T) {
 	stale := time.Now().Add(-2 * runtimeHeartbeatDBFlushInterval)
 	lease := daemonws.NewRuntimeLease("workspace-1", "online", stale, true)
 
-	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease); !errors.Is(err, injected) {
+	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease, nil); !errors.Is(err, injected) {
 		t.Fatalf("recordHeartbeatLease error = %v, want injected failure", err)
 	}
 	if got := lease.Snapshot().LastSeenAt; !got.Equal(stale) {
@@ -196,7 +196,7 @@ func TestRecordHeartbeatLeaseOfflineTransitionIsSynchronous(t *testing.T) {
 	h.HeartbeatScheduler = scheduler
 	lease := daemonws.NewRuntimeLease(testWorkspaceID, "offline", time.Now(), true)
 
-	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease); err != nil {
+	if err := h.recordHeartbeatLease(context.Background(), runtimeID, lease, nil); err != nil {
 		t.Fatalf("recordHeartbeatLease: %v", err)
 	}
 
@@ -233,7 +233,7 @@ func TestRecordHeartbeat_NoopStoreAlwaysWritesDB(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 
-	if err := testHandler.recordHeartbeat(context.Background(), rt); err != nil {
+	if err := testHandler.recordHeartbeat(context.Background(), rt, nil); err != nil {
 		t.Fatalf("recordHeartbeat: %v", err)
 	}
 
@@ -262,7 +262,7 @@ func TestRecordHeartbeat_RedisAvailableSkipsDBWithinFlushWindow(t *testing.T) {
 	rt := loadRuntime(t, runtimeID)
 	before := rt.LastSeenAt.Time
 
-	if err := testHandler.recordHeartbeat(context.Background(), rt); err != nil {
+	if err := testHandler.recordHeartbeat(context.Background(), rt, nil); err != nil {
 		t.Fatalf("recordHeartbeat: %v", err)
 	}
 
@@ -294,7 +294,7 @@ func TestRecordHeartbeat_DBFlushOnStaleRow(t *testing.T) {
 	setRuntimeLastSeenAt(t, runtimeID, stale)
 	rt := loadRuntime(t, runtimeID)
 
-	if err := testHandler.recordHeartbeat(context.Background(), rt); err != nil {
+	if err := testHandler.recordHeartbeat(context.Background(), rt, nil); err != nil {
 		t.Fatalf("recordHeartbeat: %v", err)
 	}
 
@@ -327,7 +327,7 @@ func TestRecordHeartbeat_OfflineToOnlineForcesDBWrite(t *testing.T) {
 		t.Fatalf("setup: status = %q, want offline", rt.Status)
 	}
 
-	if err := testHandler.recordHeartbeat(context.Background(), rt); err != nil {
+	if err := testHandler.recordHeartbeat(context.Background(), rt, nil); err != nil {
 		t.Fatalf("recordHeartbeat: %v", err)
 	}
 
@@ -357,7 +357,7 @@ func TestRecordHeartbeat_RecoveryPublishesOnce(t *testing.T) {
 		refreshes = append(refreshes, event)
 	})
 
-	if err := h.recordHeartbeat(context.Background(), loadRuntime(t, runtimeID)); err != nil {
+	if err := h.recordHeartbeat(context.Background(), loadRuntime(t, runtimeID), nil); err != nil {
 		t.Fatalf("recovery recordHeartbeat: %v", err)
 	}
 	if len(refreshes) != 1 {
@@ -370,7 +370,7 @@ func TestRecordHeartbeat_RecoveryPublishesOnce(t *testing.T) {
 		t.Fatalf("refresh payload = %#v, want heartbeat_recovery", refreshes[0].Payload)
 	}
 
-	if err := h.recordHeartbeat(context.Background(), loadRuntime(t, runtimeID)); err != nil {
+	if err := h.recordHeartbeat(context.Background(), loadRuntime(t, runtimeID), nil); err != nil {
 		t.Fatalf("ordinary recordHeartbeat: %v", err)
 	}
 	if len(refreshes) != 1 {
@@ -421,7 +421,7 @@ func TestRecordHeartbeat_TouchErrorFallsBackToDB(t *testing.T) {
 
 	time.Sleep(50 * time.Millisecond)
 
-	if err := testHandler.recordHeartbeat(context.Background(), rt); err != nil {
+	if err := testHandler.recordHeartbeat(context.Background(), rt, nil); err != nil {
 		t.Fatalf("recordHeartbeat: %v", err)
 	}
 
@@ -463,7 +463,7 @@ func TestRecordHeartbeat_SweeperRaceRecoversOnline(t *testing.T) {
 	// snapshot and the heartbeat's UPDATE.
 	setRuntimeStatus(t, runtimeID, "offline")
 
-	if err := testHandler.recordHeartbeat(context.Background(), rt); err != nil {
+	if err := testHandler.recordHeartbeat(context.Background(), rt, nil); err != nil {
 		t.Fatalf("recordHeartbeat: %v", err)
 	}
 

@@ -638,6 +638,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		var output strings.Builder
 		finalStatus := "completed"
 		var finalError string
+		// Track the latest explicit stop reason without arming the error guard:
+		// Pi and OMP may compact and continue after a truncated turn.
+		var lastStopReason string
 		usage := make(map[string]TokenUsage)
 
 		// Pi message_update events can be large (they embed the full message
@@ -690,6 +693,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			case "turn_start":
 				output.Reset()
 				textBuffer.Reset()
+				lastStopReason = ""
+
+			case "auto_retry_start":
+				lastStopReason = ""
 
 			case "message_update":
 				if evt.AssistantMessageEvent == nil {
@@ -731,6 +738,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				if msg == nil {
 					continue
 				}
+				// Each turn_end describes the latest turn, so an omitted stop
+				// reason must not inherit an earlier truncated turn's.
+				lastStopReason = msg.StopReason
 				if msg.Usage != nil {
 					model := msg.Model
 					if model == "" {
@@ -770,7 +780,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				// print mode still exits 0. Record it like a turn_end error, so
 				// an automatic retry or a later successful turn still clears it.
 				msg := lastPiAssistantMessage(evt.Messages)
-				if msg == nil || msg.StopReason != "error" {
+				if msg == nil {
+					continue
+				}
+				if msg.StopReason != "" {
+					lastStopReason = msg.StopReason
+				}
+				if msg.StopReason != "error" {
 					continue
 				}
 				runError := msg.ErrorMessage
@@ -790,6 +806,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			case "auto_retry_end":
 				if evt.Success {
 					turnErrors.clear()
+					lastStopReason = ""
 				} else if finalStatus == "completed" {
 					finalStatus = "failed"
 					if evt.FinalError != "" {
@@ -799,6 +816,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 					}
 				}
 			}
+		}
+		// stdout has ended, so Pi can no longer consume steering. Close it now
+		// rather than after process cleanup and Wait.
+		if rpcMode {
+			supplements.stop()
 		}
 		scanErr := scanner.Err()
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
@@ -852,8 +874,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 		<-stderrDone
 
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		waitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(startTime)
 		lastTurnError, turnErrorGraceExpired := turnErrors.finish()
 		if cleanupErr == nil {
@@ -924,6 +945,10 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			// this the run reports success with no output.
 			finalStatus = "failed"
 			finalError = lastTurnError
+		} else if lastStopReason == "length" && finalStatus == "completed" {
+			authoritativeTerminal = true
+			finalStatus = "failed"
+			finalError = label + " response was cut off at the model's output length limit"
 		} else if runCtx.Err() == nil {
 			authoritativeTerminal = true
 		}
@@ -936,7 +961,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				finalError = fmt.Sprintf("omp session file: %v", sessionErr)
 			}
 		}
+		var residualProcesses []ProcessIdentity
 		if cleanupErr != nil {
+			residualProcesses = cleanup.residualProcesses()
 			finalStatus = "cleanup_unconfirmed"
 			finalError = fmt.Sprintf("%s process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task. %s", label, cleanupErr, finalError)
 			authoritativeTerminal = true
@@ -962,6 +989,8 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			DurationMs: duration.Milliseconds(),
 			SessionID:  sessionPath,
 			Usage:      usage,
+
+			ResidualProcesses: residualProcesses,
 			// Only a run that asked to resume can have had a resume refused.
 			// On a cold run the phrase cannot appear anyway, but stating the
 			// precondition keeps this honest against Result.ResumeRejected's

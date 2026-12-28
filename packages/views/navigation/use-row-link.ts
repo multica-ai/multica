@@ -39,7 +39,7 @@ export function useRowLink() {
           }
           return;
         }
-        window.open(getShareableUrl(href), "_blank", "noopener,noreferrer");
+        window.open(getShareableUrl(href), "_blank", "noopener");
       };
       return {
         onClick: (e: React.MouseEvent) => {

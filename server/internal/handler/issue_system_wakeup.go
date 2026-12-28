@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -39,6 +40,10 @@ type systemWakeupResponse struct {
 	DefaultInstruction string  `json:"default_instruction"`
 	Customized         bool    `json:"customized"`
 	PausedReason       *string `json:"paused_reason"`
+	// Timing is when the rule wakes: "closed" or "delivered". A rule that waits
+	// for delivery is never staged: Total leaves out sub-issues nobody started,
+	// NotStarted counts those, and Remaining are the ones still worked on.
+	Timing string `json:"timing"`
 	// Staged is true while a stage is open; Stage is the lowest open one.
 	// Otherwise the rule waits for every sub-issue.
 	Staged    bool   `json:"staged"`
@@ -46,14 +51,26 @@ type systemWakeupResponse struct {
 	Total     int    `json:"total"`
 	Remaining int    `json:"remaining"`
 	// Identifiers of the unfinished sub-issues in scope, at most five.
-	Waiting []string            `json:"waiting"`
-	Target  *systemWakeupTarget `json:"target"`
+	Waiting []string `json:"waiting"`
+	// WaitingOn says what each of Waiting is doing; only with timing
+	// "delivered": running, queued, member, wakeup or sub_issues.
+	WaitingOn []systemWakeupWait `json:"waiting_on"`
+	// Undelivered are the sub-issues in Total that stopped without delivering.
+	Undelivered int                 `json:"undelivered"`
+	NotStarted  int                 `json:"not_started"`
+	Target      *systemWakeupTarget `json:"target"`
 	// Blocked says why the rule would not start a run right now: "backlog",
 	// "member_assignee" (it notifies the member instead) or "no_assignee".
 	Blocked string `json:"blocked"`
 	// WorkspaceDefault is the rule's workspace-wide setting, which applies
 	// until the issue sets its own.
-	WorkspaceDefault bool `json:"workspace_default"`
+	WorkspaceDefault bool   `json:"workspace_default"`
+	WorkspaceTiming  string `json:"workspace_timing"`
+}
+
+type systemWakeupWait struct {
+	Identifier string `json:"identifier"`
+	Reason     string `json:"reason"`
 }
 
 // childDoneSystemWakeup describes what the parent is waiting for, counting
@@ -104,33 +121,14 @@ func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*syst
 	if len(open) == 0 {
 		return nil, nil
 	}
-	out := &systemWakeupResponse{Rule: service.SystemRuleChildDone, Staged: stage.Valid, Waiting: []string{}}
-	if stage.Valid {
-		out.Stage = &stage.Int32
-	}
-	prefix := h.getIssuePrefix(ctx, parent.WorkspaceID)
-	for _, c := range children {
-		if stage.Valid && (!c.Stage.Valid || c.Stage.Int32 != stage.Int32) {
-			continue
-		}
-		out.Total++
-	}
-	for _, c := range open {
-		if stage.Valid && (!c.Stage.Valid || c.Stage.Int32 != stage.Int32) {
-			continue
-		}
-		out.Remaining++
-		if len(out.Waiting) < 5 {
-			out.Waiting = append(out.Waiting, prefix+"-"+strconv.Itoa(int(c.Number)))
-		}
-	}
 	ws, err := h.Queries.GetWorkspace(ctx, parent.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
+	out := &systemWakeupResponse{Rule: service.SystemRuleChildDone, Waiting: []string{}, WaitingOn: []systemWakeupWait{}}
 	out.WorkspaceDefault, _ = service.SystemWakeupDefault(ws.Settings)
-	out.Enabled = out.WorkspaceDefault
-	out.DefaultInstruction = service.ChildDoneInstruction("", ws.Settings)
+	out.WorkspaceTiming = service.SystemWakeupTiming(ws.Settings)
+	out.Enabled, out.Timing = out.WorkspaceDefault, out.WorkspaceTiming
 	rule, err := h.Queries.GetSystemWakeup(ctx, db.GetSystemWakeupParams{IssueID: parent.ID, SystemRule: pgtype.Text{String: service.SystemRuleChildDone, Valid: true}})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
@@ -138,8 +136,35 @@ func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*syst
 	if err == nil {
 		out.ID, out.Revision, out.Enabled, out.Instruction = uuidToString(rule.ID), rule.Revision, rule.Enabled, rule.Instruction
 		out.Customized = rule.CustomizedAt.Valid
+		out.Timing = service.ChildDoneTiming(rule)
 		if rule.PausedReason.Valid {
 			out.PausedReason = &rule.PausedReason.String
+		}
+	}
+	out.DefaultInstruction = service.ChildDoneInstruction("", ws.Settings, out.Timing)
+	if out.Timing == service.ChildDoneTimingDelivered {
+		if err := h.describeDelivery(ctx, out, parent, children, ws.IssuePrefix); err != nil {
+			return nil, err
+		}
+	} else {
+		out.Staged = stage.Valid
+		if stage.Valid {
+			out.Stage = &stage.Int32
+		}
+		inScope := func(c db.Issue) bool { return !stage.Valid || c.Stage.Valid && c.Stage.Int32 == stage.Int32 }
+		for _, c := range children {
+			if inScope(c) {
+				out.Total++
+			}
+		}
+		for _, c := range open {
+			if !inScope(c) {
+				continue
+			}
+			out.Remaining++
+			if len(out.Waiting) < 5 {
+				out.Waiting = append(out.Waiting, ws.IssuePrefix+"-"+strconv.Itoa(int(c.Number)))
+			}
 		}
 	}
 	switch {
@@ -159,13 +184,48 @@ func (h *Handler) childDoneSystemWakeup(r *http.Request, parent db.Issue) (*syst
 			out.Target = &systemWakeupTarget{Type: "squad", ID: uuidToString(squad.ID), Name: squad.Name}
 		}
 	}
-	if out.Blocked == "" && issuestatus.Effective(ctx, h.Queries, parent.WorkspaceID, parent.Status) == "backlog" {
+	if out.Blocked == "" && issuestatus.IsParked(r.Context(), h.Queries, parent.WorkspaceID, parent.Status) {
 		out.Blocked = "backlog"
 	}
 	if out.Blocked == "" && out.Target == nil {
 		out.Blocked = "no_assignee"
 	}
 	return out, nil
+}
+
+// describeDelivery fills in which of the visible sub-issues are still worked on.
+func (h *Handler) describeDelivery(ctx context.Context, out *systemWakeupResponse, parent db.Issue, visible []db.Issue, prefix string) error {
+	children, err := service.ReadSubIssueDelivery(ctx, h.DB, h.Queries, parent.WorkspaceID, parent.ID)
+	if err != nil {
+		return err
+	}
+	shown := make(map[pgtype.UUID]bool, len(visible))
+	for _, c := range visible {
+		shown[c.ID] = true
+	}
+	for _, c := range children {
+		if !shown[c.ID] {
+			continue
+		}
+		if c.State == service.SubIssueNotStarted {
+			out.NotStarted++
+			continue
+		}
+		out.Total++
+		if c.Undelivered() {
+			out.Undelivered++
+		}
+		if c.State != service.SubIssueWaiting {
+			continue
+		}
+		out.Remaining++
+		if len(out.Waiting) < 5 {
+			identifier := prefix + "-" + strconv.Itoa(int(c.Number))
+			out.Waiting = append(out.Waiting, identifier)
+			out.WaitingOn = append(out.WaitingOn, systemWakeupWait{Identifier: identifier, Reason: c.Reason})
+		}
+	}
+	return nil
 }
 
 func (h *Handler) listSystemWakeups(r *http.Request, issue db.Issue) ([]systemWakeupResponse, error) {
@@ -195,9 +255,9 @@ func (h *Handler) ListIssueSystemWakeups(w http.ResponseWriter, r *http.Request)
 }
 
 // systemWakeupHuman requires a person: agents cannot change platform rules.
-// Any workspace member who can see the issue may change it on that issue:
-// the rule wakes the issue's own assignee, whose invocation was already
-// authorized when the issue was assigned.
+// Any workspace member who can see the issue may turn a rule on or off there.
+// Its instruction reaches the assigned agent, so UpdateChildDoneRule also asks
+// whether the member may run that agent before it changes.
 func (h *Handler) systemWakeupHuman(w http.ResponseWriter, r *http.Request, workspaceID string) (db.Member, bool) {
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 	if actorType != "member" {
@@ -213,8 +273,8 @@ func (h *Handler) systemWakeupHuman(w http.ResponseWriter, r *http.Request, work
 }
 
 // UpdateIssueSystemWakeup turns a platform rule on or off for one issue and
-// sets its instruction. Omitted fields keep their value, so a list can toggle
-// the rule without reading its instruction.
+// sets its timing and instruction. Omitted fields keep their value, so a list
+// can toggle the rule without reading its instruction.
 func (h *Handler) UpdateIssueSystemWakeup(w http.ResponseWriter, r *http.Request) {
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
@@ -231,12 +291,13 @@ func (h *Handler) UpdateIssueSystemWakeup(w http.ResponseWriter, r *http.Request
 		writeError(w, 400, "invalid system wakeup body")
 		return
 	}
-	if _, ok := h.systemWakeupHuman(w, r, uuidToString(issue.WorkspaceID)); !ok {
+	member, ok := h.systemWakeupHuman(w, r, uuidToString(issue.WorkspaceID))
+	if !ok {
 		return
 	}
-	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, in); err != nil {
-		if errors.Is(err, service.ErrWakeupInput) {
-			writeError(w, 400, err.Error())
+	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).UpdateChildDoneRule(r.Context(), issue.ID, member.UserID, in); err != nil {
+		if errors.Is(err, service.ErrWakeupInput) || errors.Is(err, service.ErrWakeupAgentNotInvocable) {
+			wakeupError(w, err)
 			return
 		}
 		slog.Warn("update system wakeup failed", "error", err, "issue_id", uuidToString(issue.ID))
@@ -254,6 +315,8 @@ func (h *Handler) UpdateIssueSystemWakeup(w http.ResponseWriter, r *http.Request
 type workspaceSystemWakeupResponse struct {
 	Rule    string `json:"rule"`
 	Enabled bool   `json:"enabled"`
+	// Timing is "closed" or "delivered"; BuiltinInstruction depends on it.
+	Timing string `json:"timing"`
 	// Instruction is the workspace's; empty means runs get BuiltinInstruction.
 	Instruction        string `json:"instruction"`
 	BuiltinInstruction string `json:"builtin_instruction"`
@@ -272,9 +335,10 @@ func (h *Handler) workspaceSystemWakeups(r *http.Request, workspaceID pgtype.UUI
 		return nil, err
 	}
 	enabled, instruction := service.SystemWakeupDefault(ws.Settings)
+	timing := service.SystemWakeupTiming(ws.Settings)
 	return []workspaceSystemWakeupResponse{{
-		Rule: service.SystemRuleChildDone, Enabled: enabled, Instruction: instruction,
-		BuiltinInstruction: service.ChildDoneDefaultInstruction, Customized: customized,
+		Rule: service.SystemRuleChildDone, Enabled: enabled, Timing: timing, Instruction: instruction,
+		BuiltinInstruction: service.ChildDoneBuiltinInstruction(timing), Customized: customized,
 	}}, nil
 }
 
@@ -315,7 +379,7 @@ func (h *Handler) UpdateWorkspaceSystemWakeup(w http.ResponseWriter, r *http.Req
 		writeError(w, 403, "only owners and admins can change workspace defaults")
 		return
 	}
-	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).SetChildDoneDefault(r.Context(), parseUUID(workspaceID), in.Enabled, in.Instruction); err != nil {
+	if _, err := (&service.IssueWakeupService{Tasks: h.TaskService}).SetChildDoneDefault(r.Context(), parseUUID(workspaceID), in); err != nil {
 		if errors.Is(err, service.ErrWakeupInput) {
 			writeError(w, 400, err.Error())
 			return

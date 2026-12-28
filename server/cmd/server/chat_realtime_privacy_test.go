@@ -113,8 +113,8 @@ func TestChatRealtimeIsPrivateToSessionOwner(t *testing.T) {
 	chatPrivacyRequest(t, server, ownerToken, http.MethodPost, "/api/chat/sessions",
 		map[string]any{"agent_id": agentID}, &session)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, session.ID)
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, session.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id = $1`), session.ID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, session.ID)
 	})
 	var sent struct {
 		TaskID string `json:"task_id"`
@@ -220,8 +220,8 @@ func TestChatRealtimeStopsAtWorkspaceRemoval(t *testing.T) {
 	chatPrivacyRequest(t, server, creatorToken, http.MethodPost, "/api/chat/sessions",
 		map[string]any{"agent_id": agentID}, &session)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE chat_session_id=$1`, session.ID)
-		testPool.Exec(context.Background(), `DELETE FROM chat_session WHERE id=$1`, session.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`chat_session_id=$1`), session.ID)
+		testPool.Exec(context.Background(), testutil.DeleteChatSessionByID, session.ID)
 	})
 	var sent struct {
 		TaskID string `json:"task_id"`
