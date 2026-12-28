@@ -59,9 +59,9 @@ type ExecOptions struct {
 	// FirstTurnNoProgressTimeout optionally overrides the Codex first-turn
 	// no-progress ceiling — the window a turn may go without model progress
 	// after the app-server accepts turn/start before the watchdog fails it. Zero
-	// keeps the provider default and the existing behaviour where
-	// SemanticInactivityTimeout can only shrink that ceiling; a positive value
-	// sets it explicitly, upward included. This answers a different question than
+	// keeps the provider default, which gives a silent turn several windows and
+	// which SemanticInactivityTimeout can only shrink; a positive value sets a
+	// fixed ceiling, upward included. This answers a different question than
 	// SemanticInactivityTimeout ("did the process ever start producing?" vs "has
 	// a running turn gone quiet?"), so the two move independently. Currently
 	// honoured by the codex backend (GH #3262).

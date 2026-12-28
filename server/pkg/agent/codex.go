@@ -48,11 +48,11 @@ const (
 const (
 	codexStderrTailBytes                  = 2048
 	defaultCodexSemanticInactivityTimeout = 10 * time.Minute
-	// defaultCodexFirstTurnNoProgressTimeout caps how long a turn may go
-	// without model progress after the app-server accepts turn/start. Its only
-	// job is to fail fast instead of waiting out
-	// defaultCodexSemanticInactivityTimeout, so it only has to stay well under
-	// that 10 minute backstop.
+	// defaultCodexFirstTurnNoProgressTimeout is how long a turn may go without
+	// model progress after the app-server accepts turn/start before the daemon
+	// checks it for signs of trouble. A turn with such a sign fails here instead
+	// of waiting out defaultCodexSemanticInactivityTimeout; a silent one gets
+	// more windows, see codexFirstTurnQuietWindows.
 	//
 	// 30s turned out to sit inside the normal range rather than above it: two
 	// independent field reports measured the first progress event landing just
@@ -60,6 +60,13 @@ const (
 	// healthy turns the watchdog killed. 60s clears that evidence with margin
 	// while keeping the fast-fail value (MUL-5542).
 	defaultCodexFirstTurnNoProgressTimeout = 60 * time.Second
+	// codexFirstTurnQuietWindows is how many first-turn windows a started turn
+	// may stay silent when nothing points to a failure. Codex reports nothing
+	// while the model works on its first output, so silence alone does not
+	// separate a slow model from a hung one (GH #13904). Six default windows
+	// outlast Codex's own 5 minute stream idle timeout, so Codex gets to report
+	// a dead stream itself.
+	codexFirstTurnQuietWindows = 6
 	// Hard cap on first-turn window restarts, whatever retry count Codex reports.
 	codexFirstTurnReconnectRearmLimit = 5
 	defaultCodexHandshakeTimeout      = 30 * time.Second
@@ -1708,6 +1715,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				finalError = "execution cancelled"
 			}
 		}
+		// A reused process still holds stderr from its earlier turns.
+		var turnStderrStart int64
+		if warmHit {
+			turnStderrStart = proc.stderrBuf.TotalBytes()
+		}
 		turnNotificationGate.arm()
 		_, err := c.request(runCtx, "turn/start", turnParams)
 		if err != nil {
@@ -1749,6 +1761,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		firstTurnArmedAt := time.Now()
 		firstTurnRearmsLeft := codexFirstTurnReconnectRearmLimit
 		firstTurnRearmed := false
+		firstTurnQuietWindowsLeft := codexFirstTurnQuietWindows - 1
+		turnStarted := false
 		if waitingForTurn {
 			firstTurnNoProgressTimer = time.NewTimer(firstTurnNoProgressTimeout)
 			firstTurnNoProgressTimerC = firstTurnNoProgressTimer.C
@@ -1795,6 +1809,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				lastSemanticActivityDescription = activity
 				resetTimer(semanticTimer, sleep.semanticBudget(semanticInactivityTimeout))
 				if activity == "status:running" {
+					turnStarted = true
 					firstItemWait.start(time.Now(), c.activeTurnID())
 				} else if isCodexFirstTurnProgressActivity(activity) {
 					lastReconnect = ""
@@ -1809,6 +1824,22 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					}
 				}
 			case <-firstTurnNoProgressTimerC:
+				// Keep waiting for a turn that is only silent. A reconnect, a
+				// model catalog failure or a missing turn/started ends it now,
+				// and so does an explicit first-turn override.
+				if opts.FirstTurnNoProgressTimeout <= 0 && firstTurnQuietWindowsLeft > 0 && turnStarted && lastReconnect == "" &&
+					!strings.Contains(sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)), codexModelCatalogRefreshFailureSignal) {
+					firstTurnQuietWindowsLeft--
+					firstTurnRearmed = true
+					firstTurnNoProgressTimer.Reset(firstTurnNoProgressTimeout)
+					b.cfg.Logger.Info("codex still waiting for the first model output",
+						"pid", proc.cmd.Process.Pid,
+						"thread_id", threadID,
+						"turn_id", c.activeTurnID(),
+						"waited", time.Since(firstTurnArmedAt).Round(time.Millisecond).String(),
+					)
+					break
+				}
 				waitingForTurn = false
 				finishFirstItemWait("no_progress_timeout")
 				finalStatus = "timeout"
@@ -2356,12 +2387,14 @@ func stopTimer(timer *time.Timer) {
 	}
 }
 
-// codexFirstTurnNoProgressTimeout resolves the first-turn watchdog ceiling:
+// codexFirstTurnNoProgressTimeout resolves the first-turn watchdog window:
 // how long a turn may go without model progress after turn/start is accepted
-// before that one watchdog fails it. This is only the first-turn timer's own
-// duration — NOT the effective first-item wait. The semantic-inactivity timer
-// is armed concurrently (both start at the accepted turn/start),
-// so the real wait is min(this, semanticInactivityTimeout, execution timeout).
+// before that one watchdog checks it. The run loop fails the turn then, or
+// grants a silent turn another default window (codexFirstTurnQuietWindows).
+// This is only the first-turn timer's own duration — NOT the effective
+// first-item wait. The semantic-inactivity timer is armed concurrently (both
+// start at the accepted turn/start) and, like the execution timeout, can end
+// the turn first.
 // Raising the override above the semantic timeout therefore does not extend the
 // wait unless the semantic timeout is raised too; LoadConfig warns when it does
 // not. See the run loop's competing-timer select for the interaction.
@@ -2372,10 +2405,10 @@ func stopTimer(timer *time.Timer) {
 // past the default that the semantic-inactivity timeout alone can never raise
 // (GH #3262 / #5959).
 //
-// With no override the behaviour is byte-identical to before: the default
-// ceiling, which the configured semantic-inactivity timeout can only ever
-// shrink, never raise. The `* 4 / 5` cannot overflow here because that branch
-// only runs when 0 < semanticInactivityTimeout <= defaultCodexFirstTurnNoProgressTimeout.
+// With no override this is the default window, which the configured
+// semantic-inactivity timeout can only ever shrink, never raise. The `* 4 / 5`
+// cannot overflow here because that branch only runs when
+// 0 < semanticInactivityTimeout <= defaultCodexFirstTurnNoProgressTimeout.
 func codexFirstTurnNoProgressTimeout(semanticInactivityTimeout, configured time.Duration) time.Duration {
 	if configured > 0 {
 		return configured

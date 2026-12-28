@@ -102,9 +102,19 @@ func (s *stderrTail) TotalBytes() int64 {
 // Empty string means nothing was written or no valid non-whitespace text was
 // captured.
 func (s *stderrTail) Tail() string {
+	return s.TailSince(0)
+}
+
+// TailSince is Tail limited to what was written after the first start bytes,
+// as counted by TotalBytes.
+func (s *stderrTail) TailSince(start int64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return strings.TrimSpace(strings.ToValidUTF8(string(s.buf), ""))
+	buf := s.buf
+	if fresh := max(0, s.total-start); fresh < int64(len(buf)) {
+		buf = buf[int64(len(buf))-fresh:]
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(string(buf), ""))
 }
 
 // withAgentStderr appends a stderr tail hint to an error message when
