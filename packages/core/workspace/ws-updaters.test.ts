@@ -327,6 +327,7 @@ describe("showsUnnamedAgent", () => {
   it.each([
     ["a comment", "comment:created", comment("agent-9")],
     ["an assignment", "issue:updated", { issue: { assignee_type: "agent", assignee_id: "agent-9" } }],
+    ["an unassigned issue", "issue:created", { issue: { creator_type: "agent", creator_id: "agent-9" } }],
     ["a run on an issue", "task:queued", { agent_id: "agent-9", issue_id: "i-1" }],
     ["a run on a doc", "task:dispatch", { agent_id: "agent-9", doc_id: "d-1" }],
   ])("is true for %s by an agent neither list knows", (_name, type, payload) => {
@@ -337,6 +338,7 @@ describe("showsUnnamedAgent", () => {
     ["an agent in the directory", [], "comment:created", comment("agent-1")],
     ["an agent already named", [{ id: "agent-9", name: "Bot", avatar_url: null }], "comment:created", comment("agent-9")],
     ["a member's comment", [], "comment:created", comment("user-9", "member")],
+    ["an edit to an issue a deleted agent created", [], "issue:updated", { issue: { creator_type: "agent", creator_id: "agent-9" } }],
     // Nobody else sees a chat, so its agent stays unnamed on purpose.
     ["a chat run", [], "task:queued", { agent_id: "agent-9", chat_session_id: "c-1" }],
     ["a server without the endpoint", null, "comment:created", comment("agent-9")],

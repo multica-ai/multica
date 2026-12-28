@@ -92,29 +92,29 @@ func TestListAgentNamesOnlyMetAgents(t *testing.T) {
 	}
 	openDoc, secretDoc := doc("workspace", nil), doc("private", f.insider)
 
-	// Every case acts from a run with no issue of its own, such as a chat, so
-	// each way of meeting an agent is what decides.
-	type act func(t *testing.T, agentID, taskID, issueID, docID string)
+	// Every agent also has a run with no issue or doc, such as a chat, which is
+	// no way of meeting it.
+	type act func(t *testing.T, agentID, issueID, docID string)
 	for _, tc := range []struct {
 		name string
 		act  act
 	}{
-		{"assignee", func(t *testing.T, agentID, _, issueID, _ string) {
+		{"assignee", func(t *testing.T, agentID, issueID, _ string) {
 			dbfx.Exec(t, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, issueID, agentID)
 		}},
-		{"run on the issue", func(t *testing.T, agentID, _, issueID, _ string) {
+		{"run on the issue", func(t *testing.T, agentID, issueID, _ string) {
 			dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "issue_id": issueID})
 		}},
-		{"comment", func(t *testing.T, agentID, taskID, issueID, _ string) {
-			dbfx.Comment(t, issueID, "hi", testutil.Cols{"author_type": "agent", "author_id": agentID, "source_task_id": taskID})
+		{"comment", func(t *testing.T, agentID, issueID, _ string) {
+			dbfx.Comment(t, issueID, "hi", testutil.Cols{"author_type": "agent", "author_id": agentID})
 		}},
-		{"issue creator", func(t *testing.T, agentID, taskID, issueID, _ string) {
-			dbfx.Exec(t, `UPDATE issue SET creator_type = 'agent', creator_id = $2, origin_type = 'agent_create', origin_id = $3 WHERE id = $1`, issueID, agentID, taskID)
+		{"issue an autopilot created", func(t *testing.T, agentID, issueID, _ string) {
+			dbfx.Exec(t, `UPDATE issue SET creator_type = 'agent', creator_id = $2, origin_type = 'autopilot' WHERE id = $1`, issueID, agentID)
 		}},
-		{"doc run", func(t *testing.T, agentID, _, _, docID string) {
+		{"doc run", func(t *testing.T, agentID, _, docID string) {
 			dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "doc_id": docID})
 		}},
-		{"doc comment", func(t *testing.T, agentID, _, _, docID string) {
+		{"doc comment", func(t *testing.T, agentID, _, docID string) {
 			dbfx.Insert(t, "doc_comment", testutil.Cols{
 				"workspace_id": testWorkspaceID, "doc_id": docID, "author_type": "agent", "author_id": agentID, "content": "hi",
 			})
@@ -129,11 +129,11 @@ func TestListAgentNamesOnlyMetAgents(t *testing.T) {
 				{"hidden", secretIssue, secretDoc, false},
 			} {
 				agentID := dbfx.Agent(t, tc.name+" "+side.name, runtimeID, testutil.Cols{"owner_id": testUserID})
-				taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "completed"})
+				dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "completed"})
 				if listAgentNames(t, f.outsider)[agentID] != nil {
 					t.Fatalf("%s: an agent met nowhere is named", side.name)
 				}
-				tc.act(t, agentID, taskID, side.issueID, side.docID)
+				tc.act(t, agentID, side.issueID, side.docID)
 				if got := listAgentNames(t, f.outsider)[agentID] != nil; got != side.outsider {
 					t.Fatalf("%s: named to the member = %v, want %v", side.name, got, side.outsider)
 				}
@@ -142,6 +142,25 @@ func TestListAgentNamesOnlyMetAgents(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A deleted comment no longer shows who wrote it, so it names nobody either.
+func TestListAgentNamesIgnoresDeletedComments(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	f := newPrivateProjectFixture(t)
+	runtimeID := dbfx.Runtime(t, "agent-names-deleted")
+	agentID := dbfx.Agent(t, "Deleted commenter", runtimeID, testutil.Cols{"owner_id": testUserID})
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "status": "completed"})
+	commentID := dbfx.Comment(t, dbfx.Issue(t, "deleted comment"), "hi", testutil.Cols{"author_type": "agent", "author_id": agentID, "source_task_id": taskID})
+	if listAgentNames(t, f.outsider)[agentID] == nil {
+		t.Fatal("the comment's author is not named")
+	}
+	dbfx.Exec(t, `UPDATE comment SET deleted_at = now() WHERE id = $1`, commentID)
+	if listAgentNames(t, f.outsider)[agentID] != nil {
+		t.Fatal("a deleted comment still names its author")
 	}
 }
 

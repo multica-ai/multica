@@ -78,26 +78,36 @@ function evaluateAgentStatusPatch<T extends Agent>(
   };
 }
 
-/** The agent an event shows to everyone who can read the content it is about. */
-function agentShownByEvent(type: string, payload: unknown): string | null {
+/** The agents an event shows to everyone who can read the content it is about. */
+function agentsShownByEvent(type: string, payload: unknown): (string | null | undefined)[] {
   const p = payload as {
     comment?: { author_type?: string; author_id?: string };
-    issue?: { assignee_type?: string | null; assignee_id?: string | null };
+    issue?: {
+      assignee_type?: string | null;
+      assignee_id?: string | null;
+      creator_type?: string;
+      creator_id?: string;
+    };
     agent_id?: string;
     issue_id?: string;
     doc_id?: string;
   } | null;
   switch (type) {
     case "comment:created":
-      return (p?.comment?.author_type === "agent" && p.comment.author_id) || null;
+      return p?.comment?.author_type === "agent" ? [p.comment.author_id] : [];
     case "issue:created":
     case "issue:updated":
-      return (p?.issue?.assignee_type === "agent" && p.issue.assignee_id) || null;
+      return [
+        p?.issue?.assignee_type === "agent" ? p.issue.assignee_id : null,
+        // Not on updates: a creator deleted since has no name to fetch, and
+        // every edit would ask again.
+        type === "issue:created" && p?.issue?.creator_type === "agent" ? p.issue.creator_id : null,
+      ];
     case "task:queued":
     case "task:dispatch":
-      return ((p?.issue_id || p?.doc_id) && p.agent_id) || null;
+      return p?.issue_id || p?.doc_id ? [p.agent_id] : [];
     default:
-      return null;
+      return [];
   }
 }
 
@@ -107,13 +117,13 @@ function agentShownByEvent(type: string, payload: unknown): string | null {
  * the names are out of date.
  */
 export function showsUnnamedAgent(qc: QueryClient, wsId: string, type: string, payload: unknown): boolean {
-  const agentId = agentShownByEvent(type, payload);
-  if (!agentId) return false;
+  const shown = agentsShownByEvent(type, payload).filter((id) => !!id);
+  if (shown.length === 0) return false;
   const agents = qc.getQueryData<Agent[]>(workspaceKeys.agents(wsId));
   const names = qc.getQueryData<AgentName[] | null>(workspaceKeys.agentNames(wsId));
   // Null names: the server has no such endpoint, so asking again is no use.
   if (!agents || !names) return false;
-  return !agents.some((a) => a.id === agentId) && !names.some((a) => a.id === agentId);
+  return shown.some((id) => !agents.some((a) => a.id === id) && !names.some((a) => a.id === id));
 }
 
 /**

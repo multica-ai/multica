@@ -1471,23 +1471,35 @@ func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, names)
 		return
 	}
-	listed, ok := h.accessibleAgentIDs(r.Context(), workspaceID, actorType, actorID, member.Role)
+	access, err := h.Queries.ListAgentAccessRows(r.Context(), member.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	agents := agentAccessFromUserRows(access)
+	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, member.Role)
 	if !ok {
 		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	var unlisted []pgtype.UUID
+	for _, a := range agents {
+		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, member.Role) {
+			unlisted = append(unlisted, a.ID)
+		}
+	}
+	if len(unlisted) == 0 {
+		writeJSON(w, http.StatusOK, names)
 		return
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if !ok {
 		return
 	}
-	listedIDs := make([]pgtype.UUID, 0, len(listed))
-	for id := range listed {
-		listedIDs = append(listedIDs, parseUUID(id))
-	}
-	rows, err := h.Queries.ListUnlistedAgentNames(r.Context(), db.ListUnlistedAgentNamesParams{
+	rows, err := h.Queries.ListMetAgentNames(r.Context(), db.ListMetAgentNamesParams{
 		WorkspaceID:      member.WorkspaceID,
 		ViewerID:         h.docViewerID(r),
-		ListedAgentIds:   listedIDs,
+		AgentIds:         unlisted,
 		HiddenProjectIds: hidden.Param(),
 	})
 	if err != nil {
