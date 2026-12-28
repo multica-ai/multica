@@ -2013,6 +2013,8 @@
       "select_step": "Sélectionnez une colonne pour choisir à qui elle transmet les tickets.",
       "unsaved": "Modifications non enregistrées",
       "not_found": "Ce workflow n’existe plus.",
+      "back_to_list": "Tous les workflows",
+      "load_failed": "Impossible de charger ce workflow.",
       "default_note": "Default est le tableau de tout projet sans workflow choisi, et des vues hors projet.",
       "new_badge": "Nouveau",
       "columns": "Colonnes",

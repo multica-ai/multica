@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
@@ -131,6 +131,7 @@ function renderRow(props: {
   isSelected?: boolean;
   kept?: string | null;
   settled?: boolean;
+  openQuestions?: number;
 }) {
   return render(
     <WorkspaceSlugProvider slug="acme">
@@ -142,6 +143,7 @@ function renderRow(props: {
           isSelected={props.isSelected ?? false}
           kept={props.kept}
           settled={props.settled}
+          openQuestions={props.openQuestions}
           onClick={props.onClick ?? vi.fn()}
           onAction={vi.fn()}
         />
@@ -202,6 +204,26 @@ describe("InboxListItem unread affordance", () => {
 
     expect(unreadDot(container)).toBeNull();
     expect(title(container)?.className).not.toContain("font-medium");
+  });
+});
+
+describe("InboxListItem open questions", () => {
+  const mark = (container: HTMLElement) => container.querySelector('[data-slot="inbox-open-questions"]');
+
+  it("spells them out beside the detail text", () => {
+    const { container } = renderRow({ item: item(), view: "inbox", openQuestions: 2 });
+    expect(mark(container)?.textContent).toBe("label");
+    expect(screen.getByTestId("inbox-detail-label")).toBeTruthy();
+  });
+
+  it("keeps the number, with its name for screen readers, in compact rows", () => {
+    const { container } = renderRow({ item: item(), view: "inbox", compact: true, openQuestions: 2 });
+    expect(mark(container)?.textContent).toBe("2");
+    expect(screen.getByRole("img", { name: "label" })).toBe(mark(container));
+  });
+
+  it("shows nothing without one", () => {
+    expect(mark(renderRow({ item: item(), view: "inbox" }).container)).toBeNull();
   });
 });
 
@@ -564,5 +586,42 @@ describe("InboxListItem compact archive swap", () => {
     expect(standardBtn?.className).toContain("transition-opacity");
     expect(standardBtn?.className).toContain("duration-100");
     standardView.unmount();
+  });
+});
+
+describe("InboxListItem compact tooltip wrapping", () => {
+  it("keeps TooltipContent wrap-anywhere and caps flex-col children width so long URLs never spill outside", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, unmount } = renderRow({
+        item: item({
+          title: "Release sync",
+          body: "See https://github.com/acme/widget/commit/7c4e91a2fd3bc656bf82721ea9264badc3b361f8",
+        }),
+        compact: true,
+        view: "inbox",
+      });
+      const trigger = title(container)!;
+      act(() => {
+        fireEvent.pointerEnter(trigger);
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+
+      const popup = document.querySelector("[data-slot='tooltip-content']") as HTMLElement | null;
+      expect(popup).not.toBeNull();
+      expect(popup).toHaveClass("flex-col", "items-start", "wrap-anywhere");
+      expect(popup).not.toHaveClass("break-words");
+
+      const spans = Array.from(popup!.children).filter((el) => el.tagName === "SPAN");
+      expect(spans).toHaveLength(2);
+      for (const span of spans) {
+        expect(span).toHaveClass("max-w-full");
+      }
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

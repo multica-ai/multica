@@ -602,6 +602,33 @@ func (q *Queries) ListGitHubInstallationsWithConnectedBy(ctx context.Context, wo
 	return items, nil
 }
 
+const listGitHubPullRequestLinkerIDs = `-- name: ListGitHubPullRequestLinkerIDs :many
+SELECT DISTINCT linked_by_id::uuid AS linker_id FROM issue_pull_request
+WHERE pull_request_id = $1 AND linked_by_id IS NOT NULL
+`
+
+// Everyone whose daemons ListLocalSyncedOpenGitHubPRsForOwner lists this PR for
+// while it is an open local PR.
+func (q *Queries) ListGitHubPullRequestLinkerIDs(ctx context.Context, pullRequestID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listGitHubPullRequestLinkerIDs, pullRequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var linker_id pgtype.UUID
+		if err := rows.Scan(&linker_id); err != nil {
+			return nil, err
+		}
+		items = append(items, linker_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueIDsForPullRequest = `-- name: ListIssueIDsForPullRequest :many
 SELECT issue_id FROM issue_pull_request
 WHERE pull_request_id = $1
@@ -1222,7 +1249,9 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
-  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
+       OR (EXCLUDED.pr_updated_at = github_pull_request.pr_updated_at
+           AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')))
   AND (
       EXISTS (
           SELECT 1 FROM issue_pull_request ipr
@@ -1264,7 +1293,9 @@ type UpsertLocalGitHubPullRequestParams struct {
 // conflict with an already-linked local PR requires the calling daemon owner
 // to have linked/synced that PR themselves so one member cannot mutate or
 // merge-close another member's local PR. Returns no row when unauthorized,
-// App-managed, or older than the stored update.
+// App-managed, or older than the stored update. On equal timestamps, a delayed
+// pre-merge payload cannot undo a merged row, while edits of the merged PR are
+// still accepted — matching UpsertGitHubPullRequest.
 func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLocalGitHubPullRequestParams) (GithubPullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertLocalGitHubPullRequest,
 		arg.WorkspaceID,

@@ -79,7 +79,8 @@
     "working_scope_all_badge": "전체",
     "working_workspace_others": "워크스페이스 기타",
     "working_collapse_aria": "섹션 접기",
-    "working_expand_aria": "섹션 펼치기"
+    "working_expand_aria": "섹션 펼치기",
+    "open_questions_other": "미답변 질문 {{count}}개"
   },
   "detail": {
     "select_prompt": "자세히 볼 알림을 선택하세요",

@@ -2013,6 +2013,8 @@
       "select_step": "Select a column to set who it hands issues to.",
       "unsaved": "Unsaved changes",
       "not_found": "This workflow no longer exists.",
+      "back_to_list": "All workflows",
+      "load_failed": "Could not load this workflow.",
       "default_note": "Default is the board of every project that doesn’t pick a workflow, and of views outside a project.",
       "new_badge": "New",
       "columns": "Columns",

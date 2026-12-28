@@ -28,6 +28,7 @@ type sessionContextLedgerKey struct {
 // them (0 bytes) while changes emit only the updated/delta block.
 type sessionContextSnapshot struct {
 	OnBehalfOfHash    string
+	MemberLocaleHash  string
 	GitIdentityHash   string
 	ConnectedAppsHash string
 	ConnectedApps     []runtimeapps.ConnectedApp
@@ -99,6 +100,10 @@ func canonicalConnectedAppsHash(apps []runtimeapps.ConnectedApp) string {
 
 func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthMode) sessionContextSnapshot {
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
+	var memberLocale string
+	if task.IsProjectMainChat {
+		memberLocale = execenv.BuildProjectChatMemberLanguageBlock(task.ProjectChatMemberLocale)
+	}
 	agentName := ""
 	if task.Agent != nil {
 		agentName = task.Agent.Name
@@ -118,6 +123,7 @@ func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthM
 	)
 	return sessionContextSnapshot{
 		OnBehalfOfHash:    hashNonEmptyContext(onBehalfOf),
+		MemberLocaleHash:  hashNonEmptyContext(memberLocale),
 		GitIdentityHash:   hashNonEmptyContext(gitIdentity),
 		ConnectedAppsHash: canonicalConnectedAppsHash(task.ConnectedApps),
 		ConnectedApps:     slices.Clone(task.ConnectedApps),

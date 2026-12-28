@@ -125,6 +125,10 @@ import { isOpenQuestion } from "./agent-question-card";
 import {
   OpenQuestionVisibilityProvider,
   useOffscreenOpenQuestion,
+  useOpenQuestionCardRegistry,
+  useTimelineRangeChannel,
+  type OpenQuestionCardRegistry,
+  type TimelineRangeSubscription,
 } from "../hooks/use-offscreen-open-question";
 import { useCommentBodyFoldStore, useCommentDraftStore } from "@multica/core/issues/stores";
 import {
@@ -187,7 +191,7 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
@@ -201,7 +205,7 @@ import {
 import { useRecentContextStore } from "@multica/core/chat";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useModalStore } from "@multica/core/modals";
-import { issueListOptions, issueDetailOptions, issueIdentifierOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
+import { issueListOptions, issueDetailOptions, childIssuesOptions, childIssueProgressOptions, issueAttachmentsOptions } from "@multica/core/issues/queries";
 import { projectDetailOptions, projectListOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { propertyListOptions } from "@multica/core/properties";
@@ -245,7 +249,7 @@ import {
   useIssuePeekId,
   useIssuePeekReturnPreview,
 } from "../surface/peek-context";
-import { extractMentionedIssueRefs, resolveMentionedIssueIds } from "../surface/mentioned-issues";
+import { IssuePeekMentionPublisher } from "./issue-peek-mention-publisher";
 import { useIssueTimeline } from "../hooks/use-issue-timeline";
 import { useIssueReactions } from "../hooks/use-issue-reactions";
 import { useIssueSubscribers } from "../hooks/use-issue-subscribers";
@@ -2706,24 +2710,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const timelineItemCountRef = useRef(items.length);
   timelineItemCountRef.current = items.length;
   const [timelineTail, setTimelineTail] = useState({ issueId: id, pending: false });
-  const [timelineRangeState, setTimelineRangeState] = useState<{
-    issueId: string;
-    startIndex: number;
-    endIndex: number;
-  } | null>(null);
+  const {
+    subscription: timelineRangeSubscription,
+    reportRange: reportTimelineRange,
+  } = useTimelineRangeChannel(timelineKey);
+  const openQuestionCardRegistry = useOpenQuestionCardRegistry();
   const handleTimelineRangeChanged = useCallback((range: ListRange) => {
     const pending = range.endIndex < timelineItemCountRef.current - 1;
     setTimelineTail((prev) => (prev.issueId === id && prev.pending === pending ? prev : { issueId: id, pending }));
-    setTimelineRangeState((prev) =>
-      prev && prev.issueId === id && prev.startIndex === range.startIndex && prev.endIndex === range.endIndex
-        ? prev
-        : { issueId: id, startIndex: range.startIndex, endIndex: range.endIndex },
-    );
-  }, [id]);
+    reportTimelineRange(range);
+  }, [id, reportTimelineRange]);
   const timelineTailPending = timelineTail.issueId === id && timelineTail.pending;
-  const timelineVisibleRange = timelineRangeState && timelineRangeState.issueId === id
-    ? { startIndex: timelineRangeState.startIndex, endIndex: timelineRangeState.endIndex }
-    : null;
   const openQuestions = useMemo(() => normalizedTimeline.filter(isOpenQuestion), [normalizedTimeline]);
   const openQuestionTargetRowIndex = useMemo(() => {
     const first = openQuestions[0];
@@ -2731,16 +2728,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const rootId = replyToRoot.get(first.id) ?? first.id;
     return items.findIndex((item) => item.id === rootId);
   }, [openQuestions, replyToRoot, items]);
-  const offscreenOpenQuestion = useOffscreenOpenQuestion({
-    issueId: id,
-    openQuestions,
-    scrollContainerEl,
-    occludingBottomEl: stickyComposer ? composerEl : null,
-    targetRowIndex: openQuestionTargetRowIndex,
-    visibleRange: timelineVisibleRange,
-    timelineItemCount: items.length,
-    enabled: !guest && !timelineLoading,
-  });
   // Mobile shows it only near the top of the page, where it covers the text
   // column the least; desktop shows it whenever the latest entry is more than
   // a screen away.
@@ -3129,6 +3116,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       toggleResolvedExpand,
       expandHandoffGroupFor,
     ],
+  );
+  const cancelJumpToLatest = jumpToLatest.cancel;
+  const handleJumpToOpenQuestion = useCallback(
+    (commentId: string) => {
+      cancelJumpToLatest();
+      jumpToOpenQuestion(commentId);
+    },
+    [cancelJumpToLatest, jumpToOpenQuestion],
   );
   useEffect(() => {
     const container = scrollContainerEl;
@@ -3799,51 +3794,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     () => mergeDeliverableSources(deliverableInventory, timeline),
     [deliverableInventory, timeline],
   );
-  // Publish every other issue mentioned in the description or comments (in
-  // reading order) so an enclosing IssuePeekHost can step through them with
-  // J / K and show "In this issue N / M". Bare workspace identifiers resolve
-  // reactively from the cache that RichContent already populates (zero extra
-  // network requests).
-  const mentionRefs = useMemo(
-    () =>
-      isPeek || !outerPeek
-        ? { tokens: [], bareIdentifiers: [] }
-        : extractMentionedIssueRefs([
-            issue?.description,
-            ...deliverableSources.map((entry) => entry.content),
-          ]),
-    [isPeek, outerPeek, issue?.description, deliverableSources],
-  );
-  const resolvedBareQueries = useQueries({
-    queries: mentionRefs.bareIdentifiers.map((identifier) => ({
-      ...issueIdentifierOptions(wsId, identifier),
-      enabled: false,
-    })),
-  });
-  const resolvedBareMap = useMemo(() => {
-    const map = new Map<string, string>();
-    mentionRefs.bareIdentifiers.forEach((identifier, index) => {
-      const resolvedId = resolvedBareQueries[index]?.data?.id;
-      if (resolvedId) map.set(identifier, resolvedId);
-    });
-    return map;
-  }, [mentionRefs.bareIdentifiers, resolvedBareQueries]);
-  const mentionedIssueIds = useMemo(
-    () =>
-      resolveMentionedIssueIds(mentionRefs.tokens, {
-        excludeId: id,
-        resolveIdentifier: (identifier) => resolvedBareMap.get(identifier),
-      }),
-    [mentionRefs.tokens, id, resolvedBareMap],
-  );
-  const mentionedIssueIdsKey = mentionedIssueIds.join(",");
-  useEffect(() => {
-    if (isPeek || !outerPeek) return;
-    outerPeek.publishColumns(mentionedIssueIds.length > 0 ? [mentionedIssueIds] : null);
-    return () => outerPeek.publishColumns(null);
-    // Keyed by resolved content so unrelated timeline churn never republishes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPeek, outerPeek, mentionedIssueIdsKey]);
   const previewSequence = useMemo(() => {
     const blocks: ImageSequenceBlock[] = [
       {
@@ -4733,26 +4683,22 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       animateEnter={jumpToLatest.animateEnter}
     />
   ) : null;
-  const openQuestionDockPill = offscreenOpenQuestion.visible && offscreenOpenQuestion.target ? (() => {
-    const target = offscreenOpenQuestion.target;
-    const askerName = target.actor_name || getActorName(target.actor_type, target.actor_id);
-    const label = offscreenOpenQuestion.count === 1 && askerName
-      ? t(($) => $.comment.question.dock_single, { name: askerName })
-      : t(($) => $.comment.question.dock_count, { count: offscreenOpenQuestion.count });
-    return (
-      <OpenQuestionDockPill
-        key="open-question"
-        direction={offscreenOpenQuestion.direction}
-        label={label}
-        actionLabel={t(($) => $.comment.question.dock_action)}
-        animateEnter={offscreenOpenQuestion.animateEnter}
-        onClick={() => {
-          jumpToLatest.cancel();
-          jumpToOpenQuestion(target.id);
-        }}
+  const openQuestionDockSlot =
+    !guest && !timelineLoading && openQuestions.length > 0 ? (
+      <IssueOpenQuestionDockSlot
+        key={id}
+        issueId={id}
+        openQuestions={openQuestions}
+        scrollContainerEl={scrollContainerEl}
+        occludingBottomEl={stickyComposer ? composerEl : null}
+        targetRowIndex={openQuestionTargetRowIndex}
+        timelineItemCount={items.length}
+        visibleRangeSubscription={timelineRangeSubscription}
+        cardRegistry={openQuestionCardRegistry}
+        getActorName={getActorName}
+        onJump={handleJumpToOpenQuestion}
       />
-    );
-  })() : null;
+    ) : null;
 
   // Status, assignee and quick actions, for as long as the sidebar that holds
   // them is off screen: under the title, then in the header once the title has
@@ -5739,7 +5685,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <TimelineSkeleton />
               ) : (
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
-                  <OpenQuestionVisibilityProvider value={offscreenOpenQuestion.registerCard}>
+                  <OpenQuestionVisibilityProvider value={openQuestionCardRegistry.registerCard}>
                   <div ref={virtualTimelineRef} className="mt-4" data-activity-stream={effectiveTimelineFilter === "activity" || undefined}>
                     <Virtuoso
                       key={timelineKey}
@@ -5806,7 +5752,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             <div aria-hidden className="grow" />
           ) : (
             <div className="sticky bottom-6 z-10 h-0 max-md:above-chat-launcher">
-              <ComposerDock className="bottom-0" question={openQuestionDockPill} jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-0" questionSlot={openQuestionDockSlot} jump={jumpToLatestButton} />
             </div>
           )}
           <div
@@ -5828,7 +5774,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 next keystroke would flush it into the new issue's
                 draft key. */}
             {stickyComposer && (
-              <ComposerDock className="bottom-full mb-3" question={openQuestionDockPill} jump={jumpToLatestButton} />
+              <ComposerDock className="bottom-full mb-3" questionSlot={openQuestionDockSlot} jump={jumpToLatestButton} />
             )}
             {showComposer && (
               <ReplyComposer reply={isPeek ? null : imageReply}>
@@ -5901,6 +5847,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onClosed={deliverableLink.onViewerClosed}
       >
         <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+        {outerPeekOpen && outerPeek && (
+          <IssuePeekMentionPublisher
+            issueId={id}
+            wsId={wsId}
+            description={issue.description}
+            sources={deliverableSources}
+            outerPeek={outerPeek}
+          />
+        )}
         {openDeliverable && (
           <OpenDeliverableOnLoad
             name={openDeliverable}
@@ -6015,6 +5970,76 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     </div>,
   );
 }
+
+/**
+ * Isolated offscreen open-question dock pill (MUL-11773, MUL-12344).
+ *
+ * Mounted only while the issue actually has open agent questions, and
+ * subscribes to the ref-backed Virtuoso range channel and card registry so
+ * scrolling an ordinary issue never triggers state updates or re-renders on
+ * `IssueDetail`, and even on issues with open questions range churn only
+ * commits when initial settlement or coarse direction changes.
+ */
+const IssueOpenQuestionDockSlot = memo(function IssueOpenQuestionDockSlot({
+  issueId,
+  openQuestions,
+  scrollContainerEl,
+  occludingBottomEl,
+  targetRowIndex,
+  timelineItemCount,
+  visibleRangeSubscription,
+  cardRegistry,
+  getActorName,
+  onJump,
+}: {
+  issueId: string;
+  openQuestions: readonly TimelineEntry[];
+  scrollContainerEl: HTMLElement | null;
+  occludingBottomEl: HTMLElement | null;
+  targetRowIndex: number;
+  timelineItemCount: number;
+  visibleRangeSubscription: TimelineRangeSubscription;
+  cardRegistry: OpenQuestionCardRegistry;
+  getActorName: (actorType: TimelineEntry["actor_type"], actorId: string) => string;
+  onJump: (commentId: string) => void;
+}) {
+  const { t } = useT("issues");
+  const offscreenOpenQuestion = useOffscreenOpenQuestion({
+    issueId,
+    openQuestions,
+    scrollContainerEl,
+    occludingBottomEl,
+    targetRowIndex,
+    visibleRangeSubscription,
+    cardRegistry,
+    timelineItemCount,
+    enabled: true,
+  });
+
+  const target = offscreenOpenQuestion.target;
+  const askerName = target
+    ? target.actor_name || getActorName(target.actor_type, target.actor_id)
+    : "";
+  const label =
+    target && offscreenOpenQuestion.count === 1 && askerName
+      ? t(($) => $.comment.question.dock_single, { name: askerName })
+      : t(($) => $.comment.question.dock_count, { count: offscreenOpenQuestion.count });
+
+  return (
+    <AnimatePresence initial={false}>
+      {offscreenOpenQuestion.visible && target ? (
+        <OpenQuestionDockPill
+          key="open-question"
+          direction={offscreenOpenQuestion.direction}
+          label={label}
+          actionLabel={t(($) => $.comment.question.dock_action)}
+          animateEnter={offscreenOpenQuestion.animateEnter}
+          onClick={() => onJump(target.id)}
+        />
+      ) : null}
+    </AnimatePresence>
+  );
+});
 
 /**
  * The ⋯ menu with "Show in sidebar". `useShowInSidebar` reads the shell and

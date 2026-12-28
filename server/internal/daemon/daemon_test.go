@@ -60,6 +60,32 @@ func TestNormalizeServerBaseURL(t *testing.T) {
 	}
 }
 
+func TestNormalizeServerBaseURLSendsCloudWebsiteToAPI(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"https://multica.ai":     "https://api.multica.ai",
+		"https://multica.ai/":    "https://api.multica.ai",
+		"https://Multica.AI":     "https://api.multica.ai",
+		"http://multica.ai":      "https://api.multica.ai",
+		"wss://multica.ai/ws":    "https://api.multica.ai",
+		"https://www.multica.ai": "https://api.multica.ai",
+		"https://app.multica.ai": "https://api.multica.ai",
+		"https://api.multica.ai": "https://api.multica.ai",
+		// Every other deployment keeps the address it was given.
+		"https://staging.multica.ai":     "https://staging.multica.ai",
+		"https://api-preview.multica.ai": "https://api-preview.multica.ai",
+		"https://multica.example.com":    "https://multica.example.com",
+		"https://multica.ai.example.com": "https://multica.ai.example.com",
+		"https://example.com/multica.ai": "https://example.com/multica.ai",
+	} {
+		got, err := NormalizeServerBaseURL(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeServerBaseURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestTriggerRestart_BrewLinuxCellarDeleted(t *testing.T) {
 	originalIsBrewInstall := isBrewInstall
 	originalGetBrewPrefix := getBrewPrefix

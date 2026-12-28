@@ -766,6 +766,85 @@ func TestProcessHeadMismatchSchedulesBoundedChase(t *testing.T) {
 	}
 }
 
+// TestEarlyRefreshSettlesChase is the #13173 regression: an undecided fetch
+// schedules a chase retry, then an early webhook refresh stores a settled
+// snapshot for the same head. When the retry's deadline passes, it must not
+// fetch again. Refreshes run synchronously and the retry fires on demand, so
+// the result never depends on how fast the shared database answers.
+func TestEarlyRefreshSettlesChase(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := t.Context()
+
+	pr := seedPRAt(t, pool, q, 7_313_000_006, "early-settle-"+randHex(t), 12, "A")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+	})
+	linkPRToIssue(t, pool, pr)
+
+	fetches := 0
+	m := NewManager(enabledClient(t), q, pool, nil)
+	m.jitter = func() time.Duration { return 0 }
+	m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
+		fetches++
+		if fetches == 1 {
+			return &PRSnapshot{HeadSHA: "A", Mergeable: "UNKNOWN"}, nil
+		}
+		return &PRSnapshot{HeadSHA: "A", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN"}, nil
+	}
+	var retries []func()
+	m.afterFunc = func(_ time.Duration, f func()) *time.Timer {
+		retries = append(retries, f)
+		timer := time.NewTimer(time.Hour) // inert handle; the test fires f itself
+		timer.Stop()
+		return timer
+	}
+	// runQueued does what a worker does with the next queued address.
+	runQueued := func(step string) {
+		t.Helper()
+		select {
+		case addr := <-m.queue:
+			beginChaseRefresh(m, addr)
+			m.finish(addr, m.process(ctx, addr))
+		default:
+			t.Fatalf("%s: no refresh queued", step)
+		}
+	}
+	storedMergeable := func() string {
+		t.Helper()
+		got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ApiMergeable.String
+	}
+
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	runQueued("undecided refresh")
+	if got := storedMergeable(); got != "UNKNOWN" || len(retries) != 1 {
+		t.Fatalf("after undecided refresh: mergeable=%q retries=%d, want UNKNOWN and one scheduled retry", got, len(retries))
+	}
+
+	// The webhook arrives before the chase retry is due.
+	m.Enqueue(pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	runQueued("early webhook refresh")
+	if got := storedMergeable(); got != "MERGEABLE" {
+		t.Fatalf("stored mergeability = %q, want MERGEABLE", got)
+	}
+
+	retries[0]() // the original deadline passes
+	if len(m.queue) != 0 {
+		runQueued("stale chase retry")
+	}
+	if fetches != 2 {
+		t.Fatalf("fetch calls = %d, want 2: a stale chase retry fetched a settled PR", fetches)
+	}
+	if len(retries) != 1 || len(m.active)+len(m.attempts)+len(m.chaseTimers) != 0 {
+		t.Fatal("settled chase retained state or scheduled another retry")
+	}
+}
+
 // TestApplySnapshotHeadSHAGuard is the acceptance-criterion-1 regression: a slow
 // response for an old head must never overwrite a newer head's snapshot.
 func TestApplySnapshotHeadSHAGuard(t *testing.T) {

@@ -188,9 +188,9 @@ type Config struct {
 	CodexSemanticInactivityTimeout time.Duration
 	// CodexFirstTurnNoProgressTimeout is an explicit override for the Codex
 	// first-turn no-progress ceiling (MULTICA_CODEX_FIRST_TURN_TIMEOUT). 0 means
-	// unset: the backend keeps its default ceiling, which CodexSemanticInactivityTimeout
-	// can only shrink. A positive value raises (or lowers) that ceiling outright,
-	// for app-servers that are legitimately slow to their first event (GH #3262).
+	// unset: the backend checks a silent turn once per default window and keeps
+	// waiting for a few windows unless something points to a failure. A positive
+	// value is a fixed ceiling instead (GH #3262).
 	CodexFirstTurnNoProgressTimeout time.Duration
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
@@ -257,6 +257,10 @@ type Overrides struct {
 	DisableAutoReload bool
 }
 
+// installAgentCLIHint tells the user what to do when this machine has no agent
+// to run.
+const installAgentCLIHint = "install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH"
+
 // LoadConfig builds the daemon configuration from environment variables
 // and optional CLI flag overrides.
 func LoadConfig(overrides Overrides) (Config, error) {
@@ -322,7 +326,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
 	if len(agents) == 0 && !overrides.AllowNoAgents {
-		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
+		return Config{}, fmt.Errorf("no agent CLI found: %s", installAgentCLIHint)
 	}
 
 	claudeArgs, err := shellArgsFromEnv("MULTICA_CLAUDE_ARGS")
@@ -806,6 +810,23 @@ func LoadConfig(overrides Overrides) (Config, error) {
 // so they inherit the safer self-host default until explicitly opted in.
 const officialCloudHost = "api.multica.ai"
 
+// officialCloudWebURL is the hosted cloud's website. It is not an API origin:
+// it forwards API requests, but not WebSocket upgrades, so a daemon pointed at
+// it stays on HTTP polling. Some machines were set up with it as their server
+// URL; NormalizeServerBaseURL sends them to officialCloudHost instead.
+const officialCloudWebURL = "https://multica.ai"
+
+// isOfficialCloudWebHost reports whether host serves the hosted cloud's
+// website. The match is exact: staging, preview and self-hosted deployments
+// have their own API origins and must keep the URL they were given.
+func isOfficialCloudWebHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "multica.ai", "www.multica.ai", "app.multica.ai":
+		return true
+	}
+	return false
+}
+
 // isOfficialCloudServer reports whether the resolved server base URL points
 // at Multica's hosted cloud. Used to pick defaults that are safe on
 // infrastructure we operate but not on someone else's: auto-update (cloud
@@ -822,6 +843,7 @@ func isOfficialCloudServer(baseURL string) bool {
 }
 
 // NormalizeServerBaseURL converts a WebSocket or HTTP URL to a base HTTP URL.
+// The hosted cloud's website address becomes its API address.
 func NormalizeServerBaseURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -838,6 +860,9 @@ func NormalizeServerBaseURL(raw string) (string, error) {
 	}
 	if u.Path == "/ws" {
 		u.Path = ""
+	}
+	if isOfficialCloudWebHost(u.Hostname()) {
+		u.Scheme, u.Host, u.Path = "https", officialCloudHost, ""
 	}
 	u.RawPath = ""
 	u.RawQuery = ""
@@ -1057,6 +1082,17 @@ func canonicalExecutablePath(path string) string {
 		slog.Debug("canonicalize agent executable path failed; keeping absolute path", "path", abs, "error", err)
 	}
 	return abs
+}
+
+func isNameDispatchingAgentShim(path string) bool {
+	if runtime.GOOS == "windows" {
+		// These managers use wrappers or trampolines on Windows.
+		return false
+	}
+	base := strings.ToLower(filepath.Base(path))
+	// Vite Plus's shared "vp" dispatcher also selects the package from argv[0].
+	// Keep these exact matches limited to confirmed name-dispatching symlinks.
+	return base == "volta-shim" || base == "vp" || base == "mise"
 }
 
 func isExecutableFile(path string) bool {
