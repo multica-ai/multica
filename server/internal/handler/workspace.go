@@ -458,7 +458,10 @@ func (h *Handler) createWorkspaceForOwner(w http.ResponseWriter, r *http.Request
 	// A managed owner receives an already-provisioned workspace, like an invitee.
 	// Self-service creation still completes through the usual onboarding flow.
 	if assigned {
-		if _, err := qtx.MarkUserOnboarded(r.Context(), owner); err != nil {
+		if _, err := qtx.MarkUserOnboarded(r.Context(), db.MarkUserOnboardedParams{
+			ID:               owner,
+			LearnedNewLayout: h.newLayoutEnabled(r.Context(), uuidToString(ws.ID), uuidToString(owner)),
+		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to prepare workspace owner")
 			return
 		}

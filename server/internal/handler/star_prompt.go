@@ -81,5 +81,5 @@ func (h *Handler) DismissStarPrompt(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to dismiss star prompt")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.userToResponse(user))
+	writeJSON(w, http.StatusOK, h.userToResponse(r.Context(), user))
 }

@@ -228,7 +228,10 @@ func (h *Handler) AssignPlatformWorkspaceMember(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "failed to assign member")
 		return
 	}
-	if _, err := q.MarkUserOnboarded(ctx, user.ID); err != nil {
+	if _, err := q.MarkUserOnboarded(ctx, db.MarkUserOnboardedParams{
+		ID:               user.ID,
+		LearnedNewLayout: h.newLayoutEnabled(ctx, uuidToString(workspaceID), uuidToString(user.ID)),
+	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to prepare workspace member")
 		return
 	}
