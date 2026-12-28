@@ -284,6 +284,10 @@ Execuções de tarefa e chat do Hermes usam o diretório de sessão da conversa 
 
 O Multica atualiza as skills e a configuração derivada do home a cada execução. A autenticação do provedor é preservada; adaptadores de mensageria e entrada HTTP são desativados para execuções gerenciadas. Estado do gateway do host, logs, sessões e tarefas cron ficam isolados. Qualquer gateway criado para a execução é encerrado ao final dela para que execuções futuras recebam seu próprio ambiente de execução.
 
+### Nomes de sessão do Claude Code [#claude-session-names]
+
+Para novas sessões no runtime integrado do Claude Code (2.1.94 ou posterior), o Multica sugere um nome para o histórico do Claude Code com base no título da tarefa ou do chat. Se não houver título, o nome pode incluir um trecho da mensagem ou do prompt. O Multica mantém os nomes das sessões existentes e os nomes que você definir explicitamente.
+
 ### Memória nativa e subagentes do Codex [#codex-memory]
 
 Execuções do Codex gerenciadas pelo daemon têm a memória nativa do Codex desativada por padrão, para que memórias desta máquina ou de uma execução anterior não vazem para outro espaço de trabalho. A configuração é gravada apenas no `CODEX_HOME/config.toml` da própria execução (`features.memories`, `memories.generate_memories` e `memories.use_memories` todos como `false`); seu `~/.codex/config.toml` não é alterado. Para manter a memória nativa, defina `MULTICA_CODEX_MEMORY=1` no ambiente do daemon.

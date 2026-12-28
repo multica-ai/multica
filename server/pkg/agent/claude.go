@@ -100,13 +100,16 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
 
-	var supplements *claudeSupplementSession
-	if opts.EnableTaskSupplement {
-		supplements = newClaudeSupplementSession(runCtx)
+	var sessionTitle string
+	if !warmHit {
+		// Inspect the actual arguments, including the launch prefix and
+		// only those custom flags that survived filtering.
+		sessionTitle = b.sessionTitle(opts, proc.cmd.Args[1:])
 	}
-	initializer := supplements
-	if initializer == nil && opts.SkillInvocation != nil {
+	var initializer *claudeSupplementSession
+	if opts.EnableTaskSupplement || opts.SkillInvocation != nil || sessionTitle != "" {
 		initializer = newClaudeSupplementSession(runCtx)
+		initializer.sessionTitle = sessionTitle
 	}
 
 	turn := &claudeTurn{
@@ -115,7 +118,6 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		opts:          opts,
 		msgCh:         msgCh,
 		coalescer:     newClaudeStreamCoalescer(msgCh, nil),
-		supplements:   supplements,
 		initializer:   initializer,
 		rateLimits:    newRateLimitTracker(opts.OnRateLimits),
 		commandUUID:   uuid.NewString(),
@@ -245,7 +247,15 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				commands = proc.initializedCommands
 			}
 		case initializer != nil:
-			if initErr := initializer.initialize(proc.inputWriter, opts.HandshakeTimeout, opts.EnableTaskSupplement); initErr != nil {
+			handshakeTimeout := opts.HandshakeTimeout
+			if !opts.EnableTaskSupplement && opts.SkillInvocation == nil {
+				// Optional naming uses a shorter budget than directing a turn.
+				const titleHandshakeTimeout = 2 * time.Second
+				if handshakeTimeout <= 0 || handshakeTimeout > titleHandshakeTimeout {
+					handshakeTimeout = titleHandshakeTimeout
+				}
+			}
+			if initErr := initializer.initialize(proc.inputWriter, handshakeTimeout, opts.EnableTaskSupplement, sessionTitle != ""); initErr != nil {
 				initializer.end()
 				// The handshake was abandoned because the turn already ended: a
 				// result, stdout EOF or a cancel came first. No one is left to
@@ -276,7 +286,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		}
 		if err != nil {
 			turn.closeInput()
-			if supplements != nil {
+			if opts.EnableTaskSupplement {
 				turn.cancelInternal()
 			}
 		}
@@ -361,7 +371,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// Internal protocol failures cancel the process to unblock its pipes.
 		// That cancel is not the user's: report the actual failure, or the
 		// result the turn already received, instead of a cancellation.
-		if supplements != nil && writeErr != nil && !sawResult && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(turn.runErr(ctx, runCtx), context.DeadlineExceeded) {
+		if opts.EnableTaskSupplement && writeErr != nil && !sawResult && ctx.Err() == nil && terminalReasonError == "" && !errors.Is(turn.runErr(ctx, runCtx), context.DeadlineExceeded) {
 			terminalReasonError = fmt.Sprintf("claude input/control protocol failed: %v", writeErr)
 		}
 
@@ -540,9 +550,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	}()
 
 	session := &Session{Messages: msgCh, Result: resCh}
-	if supplements != nil {
-		session.Supplement = supplements.supplement
-		session.SupplementReady = supplements.ready
+	if opts.EnableTaskSupplement {
+		session.Supplement = initializer.supplement
+		session.SupplementReady = initializer.ready
 	}
 	return session, nil
 }
@@ -556,7 +566,6 @@ type claudeTurn struct {
 	opts                     ExecOptions
 	msgCh                    chan Message
 	coalescer                *claudeStreamCoalescer
-	supplements              *claudeSupplementSession
 	initializer              *claudeSupplementSession
 	usageSnapshot            *claudeUsageSnapshot
 	baselineUsage            map[string]TokenUsage
@@ -811,15 +820,15 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			})
 		}
 	case "control_request":
-		supplements := t.supplements
+		initializer := t.initializer
 		done := t.done
 		t.mu.Unlock()
 		var reply func(io.Writer) error
 		if done {
 			// The outcome is final: nothing may run for this turn anymore.
 			reply, _ = claudeDetachedReply(msg)
-		} else if supplements != nil {
-			reply, _ = supplements.prepareHook(msg)
+		} else if initializer != nil {
+			reply, _ = initializer.prepareHook(msg)
 		} else if claudeIsHookCallback(msg) {
 			// A hook needs a hook-shaped answer, not the tool permission
 			// handleControlRequest gives.
@@ -1867,6 +1876,23 @@ var claudeBlockedArgs = map[string]blockedArgMode{
 	// log a warning rather than letting the CLI receive two conflicting
 	// --effort values.
 	"--effort": blockedWithValue,
+}
+
+func (b *claudeBackend) sessionTitle(opts ExecOptions, args []string) string {
+	if opts.ResumeSessionID != "" || !b.cfg.BuiltinRuntime || opts.ThreadName == "" {
+		return ""
+	}
+	for _, flag := range []string{"--name", "-n", "--resume", "-r", "--continue", "-c"} {
+		if hasFlag(args, flag) {
+			return ""
+		}
+	}
+	// Claude Code 2.1.94 added sessionTitle to UserPromptSubmit hook output.
+	version, err := parseSemver(b.cfg.CLIVersion)
+	if err != nil || version.lessThan(semver{Major: 2, Minor: 1, Patch: 94}) {
+		return ""
+	}
+	return strings.TrimSpace(opts.ThreadName)
 }
 
 func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
