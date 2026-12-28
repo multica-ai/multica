@@ -812,7 +812,7 @@ function DocEditor({
       />
       {longDraft && status !== "too_long" && status !== "conflict" && (
         <div role="status" className="border-b bg-muted/50 px-6 py-2 text-body text-muted-foreground">
-          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString() })}
+          {t(($) => $.editor.solo_long, { max: LIVE_MAX_CHARS.toLocaleString(locale) })}
         </div>
       )}
       {solo && status === "conflict" && (
