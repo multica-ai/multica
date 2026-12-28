@@ -1436,7 +1436,8 @@
       "incomplete_callback": "O GitHub retornou uma resposta de conexão incompleta. Inicie a conexão novamente em Configurações → Código.",
       "bad_workspace": "Não foi possível encontrar o espaço de trabalho desta conexão. Abra o espaço de trabalho desejado e tente novamente em Configurações → Código.",
       "verification_failed": "Não foi possível verificar o acesso à sua instalação do GitHub. Tente conectar novamente; se o erro se repetir, peça ao operador do Multica para verificar a configuração do GitHub App.",
-      "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica."
+      "persist_failed": "Não foi possível salvar a conexão do GitHub. Tente novamente em Configurações → Código; se o erro se repetir, entre em contato com o operador do Multica.",
+      "admin_required": "Somente um proprietário ou administrador do espaço de trabalho pode conectar o GitHub. Peça a um deles para iniciar a conexão em Configurações → Código."
     },
     "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
     "permissions_update_needed": "Atualização de permissões necessária",
@@ -1453,7 +1454,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Conectar instalação existente",
-    "install_new": "Instalar em outra conta ou organização"
+    "install_new": "Instalar em outra conta ou organização",
+    "connect_confirm_title": "Conectar a conta do GitHub {{login}} a {{workspace}}?",
+    "connect_choose_title": "Escolha uma conta do GitHub para {{workspace}}",
+    "connect_confirm_description": "Os agentes deste espaço de trabalho poderão usar os repositórios que esta instalação do GitHub App pode acessar.",
+    "connect_confirm_action": "Conectar",
+    "connect_confirming": "Conectando..."
   },
   "vcs": {
     "section_title": "Git auto-hospedado",

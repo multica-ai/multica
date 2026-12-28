@@ -30,13 +30,13 @@ Na linha **GitHub**, clique em **Conectar GitHub**.
 No GitHub, escolha a conta ou organização e autorize todos os repositórios ou um subconjunto selecionado.
 </Step>
 <Step>
-Volte ao Multica após a conclusão da instalação.
+De volta ao Multica, confira a conta e o espaço de trabalho e clique em **Conectar**. O GitHub só é conectado depois desta etapa.
 </Step>
 </Steps>
 
-Use **Adicionar conta ou organização** na linha do GitHub ou no menu **Adicionar repositório** para conectar outra instalação sem desconectar uma existente. Se o GitHub App já estiver instalado na sua conta ou organização (ou conectado a outro espaço de trabalho) e a página de instalação do GitHub não redirecionar de volta, abra o menu **⋯** na linha do GitHub e escolha **Conectar instalação existente**: o Multica verifica o controle via GitHub OAuth, vincula imediatamente se houver apenas uma instalação disponível ou exibe um seletor. Quando uma instalação antiga não tiver permissões recomendadas (como **Workflows**), a linha exibe o aviso **Atualização de permissões necessária** com um botão **Atualizar permissões**, mantendo o funcionamento normal até a atualização. **Pausar recursos do GitHub** aplica-se a todas as conexões e também desativa a sincronização e a consulta local via `gh`.
+Use **Adicionar conta ou organização** na linha do GitHub ou no menu **Adicionar repositório** para conectar outra instalação sem desconectar uma existente. Se o GitHub App já estiver instalado na sua conta ou organização (ou conectado a outro espaço de trabalho) e a página de instalação do GitHub não redirecionar de volta, abra o menu **⋯** na linha do GitHub e escolha **Conectar instalação existente**: o Multica verifica o controle via GitHub OAuth e mostra as instalações que você pode conectar. Quando uma instalação antiga não tiver permissões recomendadas (como **Workflows**), a linha exibe o aviso **Atualização de permissões necessária** com um botão **Atualizar permissões**, mantendo o funcionamento normal até a atualização. **Pausar recursos do GitHub** aplica-se a todas as conexões e também desativa a sincronização e a consulta local via `gh`.
 
-Quando o GitHub redireciona de volta de um App já instalado sem o parâmetro OAuth `code`, o Multica retoma automaticamente a autorização do usuário no GitHub para verificar o controle e concluir o vínculo. Se a verificação ainda falhar, tente novamente ou peça ao operador do Multica para conferir as configurações de autorização de usuário do App.
+Quando o GitHub redireciona de volta de um App já instalado sem o parâmetro OAuth `code`, o Multica retoma automaticamente a autorização do usuário no GitHub para verificar o controle antes de pedir a confirmação. Um proprietário ou administrador do espaço de trabalho precisa confirmar em até 10 minutos. Se o aplicativo para desktop não mostrar a confirmação, clique em **Continuar no navegador** na página aberta ao voltar do GitHub. Se a verificação ainda falhar, tente novamente ou peça ao operador do Multica para conferir as configurações de autorização de usuário do App.
 
 O status da conexão aparece na mesma página. Membros comuns podem visualizar o status, mas não podem conectar, desconectar nem alterar as opções.
 
