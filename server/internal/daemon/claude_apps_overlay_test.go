@@ -83,6 +83,10 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fixture","resu
 		{"explicit strict", `{"agent":{` + overlay + `,"custom_args":["--strict-mcp-config"]}}`, true, []string{"multica_apps"}},
 		{"plugin plus apps", `{"agent":{` + overlay + `},"plugin_hook_tools":[{"name":"example"}]}`,
 			true, []string{"local", "multica-plugins", "multica_apps"}},
+		// Telepathy tools join whatever the run loads and never replace it.
+		{"telepathy", `{"telepathy_enabled":true}`, false, []string{"multica-telepathy"}},
+		{"telepathy plus empty", `{"telepathy_enabled":true,"agent":{"mcp_config":{}}}`, true, []string{"local", "multica-telepathy"}},
+		{"telepathy plus apps", `{"telepathy_enabled":true,"agent":{` + overlay + `}}`, false, []string{"multica-telepathy", "multica_apps"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			capture := t.TempDir()

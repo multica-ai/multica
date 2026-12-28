@@ -121,6 +121,10 @@ import {
   saveChatScroll,
   sentRowId,
 } from "./chat-view-memory";
+import { ChatTelepathyMessage } from "./chat-telepathy";
+import { TelepathySensitiveReply } from "../../common/telepathy-card";
+import { telepathyLivenessFromPendingChatTask } from "@multica/core/telepathy";
+import { TelepathyRichContent } from "../../common/telepathy-marked-content";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -824,6 +828,9 @@ export function ChatMessageList({
                     ? wakeupById.get(item.message.wakeup_id)
                     : undefined}
                   createdWakeups={createdWakeups}
+                  telepathyLive={item.kind === "message" && item.message.telepathy
+                    ? telepathyLivenessFromPendingChatTask(item.message.telepathy, pendingTask).live
+                    : undefined}
                   hideActiveWakeupTiming={hideActiveWakeupCards}
                   onResendMessage={onResendMessage}
                   agentId={agentId}
@@ -959,6 +966,7 @@ const MessageBubble = memo(function MessageBubble({
   onRetryWakeup,
   onRetryProjectCheckin,
   retryTarget,
+  telepathyLive,
 }: {
   item: ChatRenderItem;
   sessionId?: string | null;
@@ -994,6 +1002,8 @@ const MessageBubble = memo(function MessageBubble({
   onRetryWakeup?: (wakeupId: string) => void | Promise<unknown>;
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   retryTarget?: FailureRetryTarget;
+  /** For a Telepathy message: whether the run that sent it is still live. */
+  telepathyLive?: boolean;
 }) {
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
@@ -1024,6 +1034,29 @@ const MessageBubble = memo(function MessageBubble({
   // A wakeup or project check-in turn's input is the runtime's, not something the person wrote.
   if (message.message_kind === "wakeup" || message.message_kind === "project_checkin") {
     return <ChatWakeupDivider message={message} wakeup={wakeup} />;
+  }
+
+  // A running turn's message to the person, with its own reply box.
+  if (message.role === "assistant" && message.telepathy) {
+    const live = telepathyLive ?? message.telepathy.run_live;
+    return (
+      <ChatTelepathyMessage
+        message={message}
+        telepathy={message.telepathy}
+        liveness={{ live, waiting: live && message.telepathy.waiting }}
+      />
+    );
+  }
+
+  // The stored text of a sensitive reply is a placeholder; say what it was.
+  if (message.role === "user" && message.telepathy_reply?.sensitive) {
+    return (
+      <div className="flex justify-end">
+        <div data-mc="chat-bubble" className="rounded-2xl bg-muted px-4 py-2 text-body max-w-[80%] break-words">
+          <TelepathySensitiveReply />
+        </div>
+      </div>
+    );
   }
 
   // System notices written into a Project main chat (e.g. Lead Agent swap,
@@ -1610,7 +1643,7 @@ function AssistantMessage({
           data-awaiting-size={taskMessagesLoading || undefined}
           data-comment-content={sourceId}
         >
-          <RichContent
+          <TelepathyRichContent
             content={settledContent ?? message.content}
             attachments={message.attachments}
             density="compact"
@@ -2420,7 +2453,7 @@ function TimelineView({
       <>
         {showPrefaceOutside && (
           <IssuePeekAnchorScope key="preface" scope="preface">
-            <RichContent
+            <TelepathyRichContent
               content={prefaceText}
               attachments={attachments}
               density="compact"
@@ -2445,7 +2478,7 @@ function TimelineView({
           />
         )}
         <div key="answer" data-comment-content={sourceId}>
-          <RichContent
+          <TelepathyRichContent
             content={answer}
             attachments={attachments}
             density="compact"
@@ -2495,7 +2528,7 @@ function TimelineView({
     <>
       {preface.length > 0 && (
         <IssuePeekAnchorScope key="preface" scope="preface">
-          <RichContent
+          <TelepathyRichContent
             content={preface.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"
@@ -2510,7 +2543,7 @@ function TimelineView({
         // ThinkingStream so the live execution indicator always stays at the
         // bottom frontier instead of appearing stranded above written prose.
         <IssuePeekAnchorScope key={`narration:${narration[0]!.seq}`} scope={`narration:${narration[0]!.seq}`}>
-          <RichContent
+          <TelepathyRichContent
             content={narration.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"
@@ -2542,7 +2575,7 @@ function TimelineView({
       {hasFinalText && (
         // Same element type as the settled answer so the handoff keeps it mounted.
         <div key="answer">
-          <RichContent
+          <TelepathyRichContent
             content={final.map((t) => t.content ?? "").join("")}
             attachments={attachments}
             density="compact"

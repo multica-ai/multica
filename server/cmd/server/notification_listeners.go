@@ -1226,6 +1226,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
 		var parentID, answeredQuestionID string
 		var isQuestion bool
+		var telepathyID, answeredTelepathyID string
 		switch c := payload["comment"].(type) {
 		case handler.CommentResponse:
 			issueID = c.IssueID
@@ -1248,6 +1249,12 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			isQuestion = len(c.Question) > 0
 			if len(c.QuestionAnswer) > 0 && c.ParentID != nil {
 				answeredQuestionID = *c.ParentID
+			}
+			if c.Telepathy != nil {
+				telepathyID = c.Telepathy.ID
+			}
+			if c.TelepathyReply != nil {
+				answeredTelepathyID = c.TelepathyReply.TelepathyID
 			}
 		case map[string]any:
 			issueID, _ = c["issue_id"].(string)
@@ -1292,11 +1299,12 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		issueTitle, _ := payload["issue_title"].(string)
 		issueStatus, _ := payload["issue_status"].(string)
 
+		isTelepathy := telepathyID != "" && authorType == "agent"
 		notice := commentNotice{
 			event:   e,
 			issueID: issueID, issueTitle: issueTitle, issueStatus: issueStatus,
 			commentID: commentID, content: commentContent, mentions: parseMentions(commentContent),
-			isQuestion: isQuestion,
+			isQuestion: isQuestion || isTelepathy,
 		}
 		if authorType == "agent" {
 			notice.sourceTaskID = sourceTaskID
@@ -1314,6 +1322,16 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if answeredQuestionID != "" {
 			archiveAnsweredQuestionInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredQuestionID)
 		}
+		// A Telepathy message from a live run goes to the person the run works
+		// for as an action item, the same way; a reply retires it.
+		if isTelepathy {
+			notice.questionRecipients, notice.notified = deliverTelepathy(ctx, queries, bus, e, issueID, issueTitle, issueStatus,
+				commentContent, notice.details(), telepathyID)
+		}
+		if answeredTelepathyID != "" {
+			archiveAnsweredTelepathyInbox(ctx, queries, bus, e.WorkspaceID, issueID, answeredTelepathyID)
+		}
+
 		if notice.sourceTaskID != "" {
 			trackReport(ctx, pool, queries, bus, notice)
 		} else {

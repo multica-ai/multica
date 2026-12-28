@@ -31,6 +31,8 @@ import { useT } from "../../i18n";
 import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
 import { useQuestionAnnotations } from "./question-annotations";
 import { ReplyAnnotations } from "./reply-annotations";
+import { TelepathySensitiveReply } from "../../common/telepathy-card";
+import { IssueTelepathyBody } from "./issue-telepathy";
 
 // Agent questions (MUL-7067). An agent posts a question as an ordinary
 // comment carrying a structured `question`; this card is how people answer
@@ -85,10 +87,15 @@ export function commentVisibleText(entry: TimelineEntry): string {
 }
 
 /**
- * A comment body: the question card for an agent question, the answer summary
- * for an answer, and the Markdown content for everything else.
+ * A comment body: the Telepathy card for a live run's message, a lock line for
+ * a sensitive reply to one, the question card for an agent question, the
+ * answer summary for an answer, and the Markdown content for everything else.
  */
 export function CommentBodyContent({ issueId, entry }: { issueId: string; entry: TimelineEntry }) {
+  if (entry.telepathy && !isDeletedComment(entry)) {
+    return <IssueTelepathyBody issueId={issueId} entry={entry} telepathy={entry.telepathy} />;
+  }
+  if (entry.telepathy_reply?.sensitive && !isDeletedComment(entry)) return <TelepathySensitiveReply />;
   const question = commentQuestion(entry);
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;

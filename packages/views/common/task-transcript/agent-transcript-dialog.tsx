@@ -83,6 +83,9 @@ import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { plainTriggerSummary, useFormatSpend } from "../../issues/components/task-run-labels";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
+import { TelepathyRichContent } from "../telepathy-marked-content";
+import { TelepathyStepContent } from "../telepathy-step";
+import { TelepathyIcon, telepathyTone } from "../telepathy-tone";
 import { api } from "@multica/core/api";
 import {
   useTranscriptViewStore,
@@ -106,6 +109,7 @@ import {
   buildSteps,
   isCallStep,
   isGroupRow,
+  telepathyCallStep,
   rowCalls,
   toolKindTotals,
   type TraceCallStep,
@@ -279,6 +283,7 @@ function StepIcon({ step, className }: { step: TranscriptStep; className?: strin
     return <Bot className={className} />;
   }
 
+  if (telepathyCallStep(step)) return <TelepathyIcon className={className} />;
   // Tool names differ per provider, so the input's shape picks the glyph.
   const input = step.call?.input;
   if (input) {
@@ -302,6 +307,9 @@ const WATERFALL_BAR_TONE: Record<WaterfallBarTone, string> = {
     "bg-foreground/[0.06] ring-1 ring-inset ring-foreground/15 dark:bg-foreground/10 dark:ring-foreground/20",
   error:
     "bg-destructive/14 ring-1 ring-inset ring-destructive/40 dark:bg-destructive/22 dark:ring-destructive/50",
+  // Solid, so a message to the person stands apart from the model's light fill.
+  telepathy:
+    "bg-pr-merged/55 ring-1 ring-inset ring-pr-merged/80 dark:bg-pr-merged-dark/55 dark:ring-pr-merged-dark/80",
   running:
     "bg-info/18 ring-1 ring-inset ring-info/45 motion-safe:animate-pulse motion-reduce:animate-none",
 };
@@ -311,6 +319,7 @@ const WATERFALL_BAR_ACTIVE_RING: Record<WaterfallBarTone, string> = {
   tool: "ring-chart-1/75",
   group: "ring-foreground/35",
   error: "ring-destructive/75",
+  telepathy: "ring-pr-merged dark:ring-pr-merged-dark",
   running: "ring-info/80",
 };
 
@@ -2026,7 +2035,7 @@ function ProseRow({
       <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
       <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-success" />
       <div className="min-w-0 flex-1 pr-2">
-        <RichContent
+        <TelepathyRichContent
           content={row.item.content ?? ""}
           density="compact"
           phase={streamingProseSeq !== null && row.seq === streamingProseSeq ? "streaming" : "settled"}
@@ -2069,6 +2078,9 @@ function StepRow({
   const selected = selectedSeq === row.seq;
   const isSlowest = slowestSeq !== null && slowestSeq === row.seq;
   const span = stepSpans.get(row.seq);
+  // A message to the person, not a tool call: its own icon, accent and label,
+  // the kind and the message, with the call one click away like any other step.
+  const telepathy = call ? telepathyCallStep(call) : null;
 
   return (
     <div data-step-row={row.seq}>
@@ -2086,7 +2098,9 @@ function StepRow({
             ? "z-10 bg-surface-selected/75"
             : row.kind === "error"
               ? "bg-destructive/5 hover:bg-destructive/10"
-              : "hover:bg-surface-hover/65",
+              : telepathy
+                ? cn(telepathyTone.surface, "hover:bg-surface-hover/65")
+                : "hover:bg-surface-hover/65",
         )}
       >
         {/* Name cell with optional tree guide */}
@@ -2106,25 +2120,31 @@ function StepRow({
             aria-hidden="true"
             className="mr-1 inline-flex size-4 shrink-0 items-center justify-center text-faint-foreground"
           />
-          <StepKindChip step={row} />
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-            <span
-              className={cn(
-                "max-w-[60%] shrink-0 truncate text-caption font-medium",
-                row.kind === "error" ? "text-destructive" : "text-foreground",
-              )}
-            >
-              {label}
-            </span>
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-micro text-muted-foreground",
-                call && "font-mono",
-              )}
-            >
-              {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
-            </span>
-          </span>
+          {telepathy ? (
+            <TelepathyStepContent step={telepathy} live={isLive} waiting={pending} />
+          ) : (
+            <>
+              <StepKindChip step={row} />
+              <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+                <span
+                  className={cn(
+                    "max-w-[60%] shrink-0 truncate text-caption font-medium",
+                    row.kind === "error" ? "text-destructive" : "text-foreground",
+                  )}
+                >
+                  {label}
+                </span>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-micro text-muted-foreground",
+                    call && "font-mono",
+                  )}
+                >
+                  {call && callDetailsHidden(call) ? <HiddenDetails /> : summary}
+                </span>
+              </span>
+            </>
+          )}
           {isSlowest && (
             <span className="ml-1.5 inline-flex h-4 shrink-0 items-center rounded-xs bg-warning/18 px-1.5 text-[10px] font-medium text-foreground ring-1 ring-inset ring-warning/35 dark:bg-warning/20 dark:text-warning">
               {t(($) => $.transcript.badge_slowest)}

@@ -127,6 +127,10 @@ func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID,
 			sourceTaskID = util.UUIDToString(comment.SourceTaskID)
 		}
 		recipients = agentQuestionRecipients(ctx, queries, workspaceID, issueID, targeted, parentID, sourceTaskID)
+	} else if person, _, err := telepathyCarrierRecipients(ctx, queries, comment); err != nil {
+		slog.Error("issue unread: failed to load telepathy recipient", "issue_id", issueID, "error", err)
+	} else if len(person) > 0 && !targeted[person[0]] {
+		recipients = append(recipients, person...)
 	}
 
 	if len(recipients) == 0 && !hasAgentMention(mentions) {

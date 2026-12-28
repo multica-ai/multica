@@ -133,3 +133,37 @@ export function upsertChatMessageToCaches(
     },
   );
 }
+
+/**
+ * Replace one cached message with `update(message)` in both message caches.
+ * Unlike the upsert above, the update wins: use it only to apply a change the
+ * server has already confirmed. A message the caches do not hold is left alone.
+ */
+export function patchChatMessageInCaches(
+  qc: QueryClient,
+  sessionId: string,
+  messageId: string,
+  update: (message: ChatMessage) => ChatMessage,
+): void {
+  const patchList = (messages: ChatMessage[]) =>
+    messages.some((m) => m.id === messageId)
+      ? messages.map((m) => (m.id === messageId ? update(m) : m))
+      : messages;
+  qc.setQueryData<ChatMessage[] | undefined>(chatKeys.messages(sessionId), (old) =>
+    old ? patchList(old) : old,
+  );
+  qc.setQueryData<InfiniteData<ChatMessagesPage> | undefined>(
+    chatKeys.messagesPage(sessionId),
+    (old) => {
+      if (!old) return old;
+      let changed = false;
+      const pages = old.pages.map((page) => {
+        const next = patchList(page.messages);
+        if (next === page.messages) return page;
+        changed = true;
+        return { ...page, messages: next };
+      });
+      return changed ? { ...old, pages } : old;
+    },
+  );
+}

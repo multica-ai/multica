@@ -6,6 +6,7 @@ import {
   groupSteps,
   laneSegmentPosition,
   rowCalls,
+  telepathyCallStep,
   timelineTicks,
   toolKindTotals,
   type TraceCallStep,
@@ -414,5 +415,21 @@ describe("toolKindTotals", () => {
       read: 1_000,
       other: 0,
     });
+  });
+});
+
+describe("Telepathy steps", () => {
+  const TOOL = "mcp__multica-telepathy__telepathy_send";
+
+  it("reads a Telepathy call off a step and never folds Telepathy calls into a group", () => {
+    const steps = buildSteps([
+      call(TOOL, 0, { message: "One" }),
+      call(TOOL, 1, { message: "Two" }),
+      call(TOOL, 2, { message: "Three", kind: "share" }),
+    ]);
+    const rows = groupSteps(steps);
+    expect(rows.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+    expect(telepathyCallStep(steps[2] as TraceCallStep)).toMatchObject({ action: "send", kind: "share", message: "Three" });
+    expect(telepathyCallStep(buildSteps([call("Read", 0, { file_path: "/a" })])[0] as TraceCallStep)).toBeNull();
   });
 });

@@ -55,6 +55,7 @@ export type InboxItemType =
   | "agent_question"
   // Dismissed without an answer. The existing personal action stays in Inbox.
   | "question_follow_up"
+  | "telepathy"
   | "app_action_reminder"
   | "app_connect_requested"
   | "app_action_result";

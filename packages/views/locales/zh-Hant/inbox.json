@@ -131,6 +131,7 @@
     "app_action_requested": "等待你確認",
     "agent_question": "等你回答",
     "question_follow_up": "待跟進",
+    "telepathy": "來自執行中的訊息",
     "app_action_reminder": "確認即將過期",
     "app_connect_requested": "請連線應用",
     "app_action_result": "應用操作結果",
@@ -156,7 +157,10 @@
     "children_done_stage": "第 {{stage}} 階段的子任務已全部結束",
     "children_delivered": "子任務已全部交付",
     "children_stopped": "子任務已停下，其中 {{undelivered}} 個沒有交付",
-    "autopilot_quota_not_run": "{{title}}沒有執行"
+    "autopilot_quota_not_run": "{{title}}沒有執行",
+    "telepathy_ask": "Telepathy · 提問",
+    "telepathy_share": "Telepathy · 供參考",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "已使用原始上下文開始重試",

@@ -134,6 +134,7 @@
     "app_action_requested": "Precisa da sua confirmação",
     "agent_question": "Aguarda sua resposta",
     "question_follow_up": "Acompanhar",
+    "telepathy": "Mensagem de uma execução em andamento",
     "app_action_reminder": "Confirmação expirando em breve",
     "app_connect_requested": "Conectar um app",
     "app_action_result": "Resultado da ação do app",
@@ -159,7 +160,10 @@
     "children_done_stage": "Subtarefas da etapa {{stage}} concluídas",
     "children_delivered": "Subtarefas entregues",
     "children_stopped": "Subtarefas paradas, {{undelivered}} sem entregar",
-    "autopilot_quota_not_run": "{{title}} não foi executada"
+    "autopilot_quota_not_run": "{{title}} não foi executada",
+    "telepathy_ask": "Telepathy · Pergunta",
+    "telepathy_share": "Telepathy · Aviso",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Nova tentativa iniciada com o contexto original",

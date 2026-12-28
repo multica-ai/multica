@@ -89,6 +89,19 @@ describe("computeStepSpans", () => {
 
     expect(spans.get(3)).toEqual({ startMs: 5_000, durationMs: 10_000, tone: "model" });
   });
+
+  it("gives a Telepathy wait its own tone, while it holds and once it is answered", () => {
+    const steps = buildSteps([
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "multica telepathy send --wait 'Ready?'" }, created_at: at(0) },
+      { seq: 2, type: "tool_result", tool: "Bash", output: "yes", created_at: at(30) },
+      { seq: 3, type: "tool_use", tool: "mcp__multica-telepathy__telepathy_wait", input: { id: "tp-1" }, created_at: at(30) },
+    ]);
+    const win = buildWaterfallWindow(steps, at(0), undefined, Date.parse(at(60)))!;
+    const spans = computeStepSpans(steps, win, true);
+
+    expect(spans.get(1)).toEqual({ startMs: 0, durationMs: 30_000, tone: "telepathy" });
+    expect(spans.get(3)).toEqual({ startMs: 30_000, durationMs: 30_000, tone: "telepathy" });
+  });
 });
 
 describe("computeGroupSpan", () => {

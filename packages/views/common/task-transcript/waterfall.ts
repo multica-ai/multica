@@ -1,5 +1,6 @@
 import {
   resolveRunTimeBounds,
+  telepathyCallStep,
   timelineTicks,
   type TraceCallStep,
   type TraceGroupRow,
@@ -17,7 +18,7 @@ export interface WaterfallWindow {
   ticks: number[];
 }
 
-export type WaterfallBarTone = "model" | "tool" | "group" | "error" | "running";
+export type WaterfallBarTone = "model" | "tool" | "telepathy" | "group" | "error" | "running";
 
 export interface WaterfallBarSpan {
   /** Offset in ms from `window.startMs`, clamped to `[0, window.totalMs]`. */
@@ -111,7 +112,13 @@ export function computeStepSpans(
           : pending
             ? Math.max(0, window.endMs - startEpoch)
             : 0;
-      const tone: WaterfallBarTone = pending ? "running" : "tool";
+      // A Telepathy wait can run for minutes: it keeps its own tone, live or
+      // not, so time spent on the person's reply is visible.
+      const tone: WaterfallBarTone = telepathyCallStep(step)
+        ? "telepathy"
+        : pending
+          ? "running"
+          : "tool";
       spans.set(step.seq, clampSpan(startEpoch - window.startMs, durationMs, window.totalMs, tone));
       const effectiveEnd = endEpoch ?? (pending ? window.endMs : startEpoch);
       if (effectiveEnd > prevEndMs) prevEndMs = effectiveEnd;

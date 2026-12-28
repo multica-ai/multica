@@ -1,4 +1,5 @@
 import type { AgentTask } from "./agent";
+import type { TelepathyFields } from "./telepathy";
 
 /** A user's pinned "quick agent" for the Chat list top bar. */
 export interface ChatPinnedAgent {
@@ -18,6 +19,8 @@ export interface ChatPinnedAgent {
  *   onboarding starter cards under it instead of quick-action chips.
  * - "wakeup" — the input of a turn a chat wakeup started. Its content is
  *   withheld; chat renders a divider naming the wakeup (`wakeup_id`).
+ * - "telepathy" — an assistant message a running turn sent mid-run (carries
+ *   `telepathy`). Its `task_id` is null so it never counts as the turn's reply.
  */
 export type ChatMessageKind =
   | "message"
@@ -27,7 +30,8 @@ export type ChatMessageKind =
   | "wakeup"
   | "project_notice"
   | "project_kickoff"
-  | "project_checkin";
+  | "project_checkin"
+  | "telepathy";
 
 /**
  * A concise follow-up offered by an assistant reply. `label` is rendered in
@@ -159,7 +163,7 @@ export interface ChatQuotedMessage {
   unavailable?: boolean;
 }
 
-export interface ChatMessage {
+export interface ChatMessage extends TelepathyFields {
   id: string;
   chat_session_id: string;
   role: "user" | "assistant";

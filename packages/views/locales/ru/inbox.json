@@ -140,6 +140,7 @@
     "app_action_requested": "Требуется ваше подтверждение",
     "agent_question": "Ждёт вашего ответа",
     "question_follow_up": "Требует внимания",
+    "telepathy": "Сообщение из текущего запуска",
     "app_action_reminder": "Срок подтверждения скоро истечёт",
     "app_connect_requested": "Подключить приложение",
     "app_action_result": "Результат действия приложения",
@@ -165,7 +166,10 @@
     "children_done_stage": "Подзадачи этапа {{stage}} завершены",
     "children_delivered": "Подзадачи сданы",
     "children_stopped": "Подзадачи остановились, без результата: {{undelivered}}",
-    "autopilot_quota_not_run": "{{title}}: запуск не состоялся"
+    "autopilot_quota_not_run": "{{title}}: запуск не состоялся",
+    "telepathy_ask": "Telepathy · Вопрос",
+    "telepathy_share": "Telepathy · К сведению",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Повтор запущен с исходным контекстом",

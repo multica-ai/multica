@@ -134,6 +134,7 @@
     "app_action_requested": "Needs your confirmation",
     "agent_question": "Waiting for your answer",
     "question_follow_up": "Follow up",
+    "telepathy": "Message from a live run",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
     "app_action_result": "App action result",
@@ -159,7 +160,10 @@
     "children_done_stage": "Stage {{stage}}'s sub-issues finished",
     "children_delivered": "Sub-issues delivered",
     "children_stopped": "Sub-issues stopped, {{undelivered}} without delivering",
-    "autopilot_quota_not_run": "{{title}} didn't run"
+    "autopilot_quota_not_run": "{{title}} didn't run",
+    "telepathy_ask": "Telepathy · Question",
+    "telepathy_share": "Telepathy · FYI",
+    "telepathy": "Telepathy"
   },
   "toasts": {
     "source_context_retry_started": "Retry started with the original context",
