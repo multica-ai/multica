@@ -14,6 +14,7 @@ import { useAuthStore } from "@/data/auth-store";
 import {
   discardFailedComment,
   prepareComposerComment,
+  sendComment,
   useCancelTask,
   useCreateComment,
   useDeleteComment,
@@ -174,9 +175,9 @@ describe("useCreateComment retry after a lost response", () => {
     return async (request: CommentRequest = typed) => {
       const previous = restored;
       restored = null;
-      const { vars, inFlight } = prepareComposerComment(state.qc, wsId, issueId, previous, request);
+      const vars = prepareComposerComment(state.qc, wsId, issueId, previous, request);
       try {
-        await (inFlight ?? useCreateComment(issueId).mutateAsync(vars));
+        await sendComment(useCreateComment(issueId), vars);
       } catch (err) {
         restored = vars;
         throw err;
@@ -188,7 +189,7 @@ describe("useCreateComment retry after a lost response", () => {
   function retryRow() {
     const [[optimisticId, failed]] = failedRows();
     discardFailedComment(state.qc, wsId, issueId, optimisticId);
-    return { key: failed.idempotencyKey, done: useCreateComment(issueId).mutateAsync(failed) };
+    return { key: failed.idempotencyKey, done: sendComment(useCreateComment(issueId), failed) };
   }
 
   function deferred() {
@@ -285,6 +286,32 @@ describe("useCreateComment retry after a lost response", () => {
       expect(rows.filter((e) => e.id.startsWith("optimistic-"))).toEqual([]);
     },
   );
+
+  it("sends once when the restored text is sent while a Retry waits for the network", async () => {
+    vi.mocked(api.createComment).mockResolvedValue({ id: saved.id } as Comment);
+    const send = composer();
+    await expect(send()).rejects.toThrow("timed out");
+    state.qc.mount();
+    onlineManager.setOnline(false);
+    try {
+      const retry = retryRow();
+      const resend = send();
+      // Let onMutate finish: the paused Retry has its row but no request yet.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(api.createComment).toHaveBeenCalledTimes(1);
+
+      onlineManager.setOnline(true);
+      await Promise.all([retry.done, resend]);
+    } finally {
+      onlineManager.setOnline(true);
+      state.qc.unmount();
+    }
+
+    const [first, ...later] = keysSent();
+    expect(later).toEqual([first]);
+    await vi.waitFor(() => expect(state.qc.getQueryData(timelineKey)).toEqual([saved]));
+    expect(failedRows()).toEqual([]);
+  });
 
   it.each(["Retry succeeds", "the row is discarded"])(
     "gives the restored text a new key once %s",

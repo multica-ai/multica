@@ -86,10 +86,26 @@ export type CreateCommentVars = {
   idempotencyKey: string;
 };
 
-/** idempotencyKey → the request still sending it. At most one per key, so a
- *  resend of a comment whose send is still in flight waits on that request
- *  instead of racing it. */
+/** idempotencyKey → the send of it that has not settled. */
 const commentSendsInFlight = new Map<string, Promise<Comment>>();
+
+/**
+ * Sends a comment, or joins the send of the same key that has not settled, so
+ * one comment never has two sends racing. Registered here rather than in the
+ * mutationFn, which does not run until onMutate is done and, offline, until
+ * the network is back.
+ */
+export function sendComment(
+  { mutateAsync }: Pick<ReturnType<typeof useCreateComment>, "mutateAsync">,
+  vars: CreateCommentVars,
+): Promise<Comment> {
+  const key = vars.idempotencyKey;
+  const inFlight = commentSendsInFlight.get(key);
+  if (inFlight) return inFlight;
+  const send = mutateAsync(vars).finally(() => commentSendsInFlight.delete(key));
+  commentSendsInFlight.set(key, send);
+  return send;
+}
 
 export function useCreateComment(issueId: string) {
   const qc = useQueryClient();
@@ -97,19 +113,8 @@ export function useCreateComment(issueId: string) {
   const userId = useAuthStore((s) => s.user?.id ?? null);
 
   return useMutation({
-    mutationFn: ({ content, parentId, attachmentIds, idempotencyKey }: CreateCommentVars) => {
-      const request = api.createComment(issueId, content, {
-        parentId,
-        attachmentIds,
-        idempotencyKey,
-      });
-      commentSendsInFlight.set(idempotencyKey, request);
-      return request.finally(() => {
-        if (commentSendsInFlight.get(idempotencyKey) === request) {
-          commentSendsInFlight.delete(idempotencyKey);
-        }
-      });
-    },
+    mutationFn: ({ content, parentId, attachmentIds, idempotencyKey }: CreateCommentVars) =>
+      api.createComment(issueId, content, { parentId, attachmentIds, idempotencyKey }),
     onMutate: async ({ content, parentId }) => {
       const key = issueKeys.timeline(wsId, issueId);
       await qc.cancelQueries({ queryKey: key });
@@ -199,9 +204,9 @@ export function useCreateComment(issueId: string) {
  * text the composer put back after it failed; any other send passes `null`.
  *
  * Sending that restored text unchanged is the same comment, so it keeps the
- * key: while that key's request is still in flight (a Retry tapped on the
- * failed row) the composer waits on it instead of sending again; while it has
- * a failed row, the resend replaces the row instead of stacking another. Once
+ * key: while that key's send has not settled (a Retry tapped on the failed
+ * row) `sendComment` joins it instead of sending again; while it has a failed
+ * row, the resend replaces the row instead of stacking another. Once
  * neither holds (the row was retried or discarded) the key is spent, and any
  * other text was never that comment — both get a new key.
  */
@@ -211,20 +216,19 @@ export function prepareComposerComment(
   issueId: string,
   restored: CreateCommentVars | null,
   request: CommentRequest,
-): { vars: CreateCommentVars; inFlight?: Promise<Comment> } {
+): CreateCommentVars {
   if (restored && isSameComment(restored, request)) {
     const key = restored.idempotencyKey;
-    const inFlight = commentSendsInFlight.get(key);
-    if (inFlight) return { vars: restored, inFlight };
+    if (commentSendsInFlight.has(key)) return restored;
     const failedRows = Object.entries(useFailedCommentsStore.getState().failed).filter(
       ([, failed]) => failed.idempotencyKey === key,
     );
     if (wsId && failedRows.length > 0) {
       for (const [failedId] of failedRows) discardFailedComment(qc, wsId, issueId, failedId);
-      return { vars: { ...request, idempotencyKey: key } };
+      return restored;
     }
   }
-  return { vars: { ...request, idempotencyKey: createIdempotencyKey() } };
+  return { ...request, idempotencyKey: createIdempotencyKey() };
 }
 
 /**

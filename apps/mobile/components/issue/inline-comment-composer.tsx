@@ -2,7 +2,7 @@
  * Inline issue-comment composer — thin wrapper around the shared
  * `<MessageComposer>` with comment-specific wiring:
  *
- *   - `onSubmit` → `useCreateComment(issueId).mutateAsync`
+ *   - `onSubmit` → `sendComment(useCreateComment(issueId), …)`
  *   - Reply target sourced from `useReplyTargetStore` (set by the
  *     comment long-press action sheet)
  *   - Mention picker path → `/[workspace]/mention-picker?mode=comment`
@@ -16,6 +16,7 @@ import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   prepareComposerComment,
+  sendComment,
   useCreateComment,
   type CreateCommentVars,
 } from "@/data/mutations/issues";
@@ -53,9 +54,9 @@ export function InlineCommentComposer({ issueId }: { issueId: string }) {
       // server did save is not posted twice.
       const restored = restoredRef.current;
       restoredRef.current = null;
-      const { vars, inFlight } = prepareComposerComment(qc, wsId, issueId, restored, request);
+      const vars = prepareComposerComment(qc, wsId, issueId, restored, request);
       try {
-        await (inFlight ?? createComment.mutateAsync(vars));
+        await sendComment(createComment, vars);
       } catch (err) {
         restoredRef.current = vars;
         // Rethrow so MessageComposer's catch path restores text + chips.
