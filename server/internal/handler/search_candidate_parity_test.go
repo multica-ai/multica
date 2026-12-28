@@ -133,7 +133,7 @@ func TestBuildSearchQuery_CandidateFirstParity(t *testing.T) {
 		limit         int
 		offset        int
 	}{
-		{name: "single term", phrase: token, terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
+		{name: "single term excluding terminal statuses", phrase: token, terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "two word phrase and all terms", phrase: token + " phrase", terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "title and description both contain phrase", phrase: phraseDoubleMatch, includeClosed: true, limit: 50},
 		{name: "title contains all terms while description contains phrase", phrase: titleTermsDoubleMatch, includeClosed: true, limit: 50},
@@ -145,7 +145,6 @@ func TestBuildSearchQuery_CandidateFirstParity(t *testing.T) {
 		{name: "percent escape", phrase: token + " 100%", includeClosed: true, limit: 50},
 		{name: "underscore escape", phrase: token + " under_score", includeClosed: true, limit: 50},
 		{name: "backslash escape", phrase: token + ` path\segment`, includeClosed: true, limit: 50},
-		{name: "exclude terminal statuses", phrase: token, terminalKeys: []string{"done", "cancelled", "custom_done"}, limit: 50},
 		{name: "include closed and cancelled demotion", phrase: token, includeClosed: true, limit: 50},
 		{name: "limit and offset", phrase: token, includeClosed: true, limit: 3, offset: 2},
 		{name: "no results", phrase: token + " absent-value", includeClosed: true, limit: 50},

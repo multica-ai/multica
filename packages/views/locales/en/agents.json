@@ -75,7 +75,9 @@
     "fallback_runtime_cloud": "Cloud",
     "actions_aria": "Row actions",
     "task_count_one": "{{count}} run",
-    "task_count_other": "{{count}} runs"
+    "task_count_other": "{{count}} runs",
+    "queued_count_one": "{{count}} queued",
+    "queued_count_other": "{{count}} queued"
   },
   "activity_tooltip": {
     "last_7_days": "Last 7 days",

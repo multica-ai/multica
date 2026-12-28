@@ -169,6 +169,16 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       // The stage arrives as a JSON number; details are typed as strings.
       const stage = details.stage != null ? String(details.stage) : "";
       if (stage) return <span>{t(($) => $.labels.children_done_stage, { stage })}</span>;
+      if (details.timing === "delivered") {
+        const undelivered = Number(details.undelivered) || 0;
+        return (
+          <span>
+            {undelivered > 0
+              ? t(($) => $.labels.children_stopped, { undelivered })
+              : t(($) => $.labels.children_delivered)}
+          </span>
+        );
+      }
       return <span>{typeLabels[item.type]}</span>;
     }
     default:

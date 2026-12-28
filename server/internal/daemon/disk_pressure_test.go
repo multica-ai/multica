@@ -130,13 +130,13 @@ func TestCheckDiskPressureReclaimsBuildCacheAtOnceAndPacesItself(t *testing.T) {
 	}
 }
 
-// 15% of a 30 GiB volume is less than the critical watermark. Claiming must not
-// stop there without the daemon also reclaiming what it can.
-func TestCheckDiskPressureReclaimsWheneverClaimsArePausedOnASmallVolume(t *testing.T) {
+// A low watermark configured below the critical one must not let claiming stop
+// without the daemon also reclaiming what it can.
+func TestCheckDiskPressureReclaimsWheneverClaimsArePaused(t *testing.T) {
 	t.Parallel()
 	free := 48 * testGiB / 10
 	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
-	d.diskSpaceProbe = func(string) (int64, int64, error) { return free, 30 * testGiB, nil }
+	d.cfg.GCDiskLowWatermark = 3 * testGiB
 	d.cfg.GCGoCacheMaxBytes = 20 * testGiB
 	d.goCacheDir = t.TempDir()
 	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
@@ -148,6 +148,116 @@ func TestCheckDiskPressureReclaimsWheneverClaimsArePausedOnASmallVolume(t *testi
 	}
 	if pathExists(t, stale) {
 		t.Fatal("claims are paused but nothing was reclaimed")
+	}
+}
+
+// The default critical watermark is more than half of an 8 GiB cloud disk, and
+// more than all of a 4 GiB volume, where claiming could never resume.
+func TestCheckDiskPressureKeepsClaimingOnASmallVolumeWithRoom(t *testing.T) {
+	t.Parallel()
+	var free, total int64
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.diskSpaceProbe = func(string) (int64, int64, error) { return free, total, nil }
+
+	for _, tc := range []struct {
+		name        string
+		free, total int64
+		paused      bool
+	}{
+		{"8 GiB disk half full", 4 * testGiB, 8 * testGiB, false},
+		{"empty 4 GiB volume", 4 * testGiB, 4 * testGiB, false},
+		{"8 GiB disk nearly full", testGiB / 2, 8 * testGiB, true},
+		{"space back on the 8 GiB disk", testGiB, 8 * testGiB, false},
+	} {
+		free, total = tc.free, tc.total
+		d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+		if reason := d.claimsPausedForDisk(); (reason != "") != tc.paused {
+			t.Errorf("%s: pause reason = %q, want paused = %v", tc.name, reason, tc.paused)
+		}
+	}
+}
+
+// The cleanup level must follow the bounded critical level, not the raw default:
+// on 30 GiB that is 4.5 GiB for cleanup and 3 GiB for claiming.
+func TestCheckDiskPressureLevelsOnASmallVolume(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name              string
+		free              int64
+		reclaimed, paused bool
+	}{
+		{"above both levels", 48 * testGiB / 10, false, false},
+		{"between the levels", 4 * testGiB, true, false},
+		{"below both levels", 29 * testGiB / 10, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			free := tc.free
+			d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+			d.diskSpaceProbe = func(string) (int64, int64, error) { return free, 30 * testGiB, nil }
+			d.cfg.GCGoCacheMaxBytes = 20 * testGiB
+			d.goCacheDir = t.TempDir()
+			stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+
+			d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+
+			if got := !pathExists(t, stale); got != tc.reclaimed {
+				t.Errorf("reclaimed = %v, want %v", got, tc.reclaimed)
+			}
+			if reason := d.claimsPausedForDisk(); (reason != "") != tc.paused {
+				t.Errorf("pause reason = %q, want paused = %v", reason, tc.paused)
+			}
+		})
+	}
+}
+
+// A critical watermark the user set is how much room they want kept free, so
+// the volume's size must not lower it, for claiming or for cleanup.
+func TestCheckDiskPressureKeepsACriticalWatermarkTheUserSet(t *testing.T) {
+	t.Parallel()
+	free := 8 * testGiB
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.diskSpaceProbe = func(string) (int64, int64, error) { return free, 50 * testGiB, nil }
+	d.cfg.GCDiskCriticalWatermark = 10 * testGiB
+	d.cfg.GCDiskCriticalWatermarkSet = true
+	d.cfg.GCGoCacheMaxBytes = 20 * testGiB
+	d.goCacheDir = t.TempDir()
+	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+
+	d.checkDiskPressure(context.Background(), time.Now(), time.Time{})
+
+	if reason := d.claimsPausedForDisk(); !strings.Contains(reason, "below the 10.0 GiB minimum") {
+		t.Errorf("pause reason = %q, want the 10 GiB the user set", reason)
+	}
+	if pathExists(t, stale) {
+		t.Error("claims are paused but nothing was reclaimed")
+	}
+}
+
+// Setting the watermark to the default's own value still counts as setting it.
+func TestLoadConfig_DiskCriticalWatermarkSetByUser(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	for _, tc := range []struct {
+		env  string
+		want int64
+		set  bool
+	}{
+		{"", DefaultGCDiskCriticalWatermark, false},
+		{"  ", DefaultGCDiskCriticalWatermark, false},
+		{"5GiB", 5 * testGiB, true},
+		{"10GiB", 10 * testGiB, true},
+		{"0", 0, true},
+	} {
+		t.Setenv("MULTICA_GC_DISK_CRITICAL_WATERMARK", tc.env)
+		cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()})
+		if err != nil {
+			t.Fatalf("LoadConfig with %q: %v", tc.env, err)
+		}
+		if cfg.GCDiskCriticalWatermark != tc.want || cfg.GCDiskCriticalWatermarkSet != tc.set {
+			t.Errorf("%q: watermark = %d, set = %v; want %d, %v", tc.env, cfg.GCDiskCriticalWatermark, cfg.GCDiskCriticalWatermarkSet, tc.want, tc.set)
+		}
 	}
 }
 
@@ -277,7 +387,7 @@ func TestRunBatchPollerClaimsNothingWhileDiskIsCritical(t *testing.T) {
 		GCDiskCriticalWatermark: 5 * testGiB,
 	}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
 	d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"rt-1"}}
-	d.updateDiskClaimPause(testGiB)
+	d.updateDiskClaimPause(testGiB, 1000*testGiB)
 
 	var taskWG sync.WaitGroup
 	ctx, cancel := context.WithCancel(context.Background())
@@ -289,7 +399,7 @@ func TestRunBatchPollerClaimsNothingWhileDiskIsCritical(t *testing.T) {
 		t.Fatalf("batch poller claimed %d times on a critically full disk; want 0", got)
 	}
 
-	d.updateDiskClaimPause(10 * testGiB)
+	d.updateDiskClaimPause(10*testGiB, 1000*testGiB)
 	deadline := time.Now().Add(10 * time.Second)
 	for claimAttempts.Load() == 0 {
 		if time.Now().After(deadline) {

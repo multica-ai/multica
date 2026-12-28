@@ -210,10 +210,12 @@ func TestStatusRuleIsFactJudgmentAtBothMoments(t *testing.T) {
 		"whoever the assignee is",
 		// Delivery lands in in_review and the ceiling keeps `done` human.
 		"`done` stays human",
-		// Delivery is in_review, but stage barriers and the parent's
-		// child_done wakeup only count done/closed sub-issues, so the
-		// brief must not claim in_review advances either (MUL-10465).
-		"`in_review` neither starts a later stage nor triggers the parent's automatic sub-issue wakeup",
+		// Delivery is in_review, but stage barriers only count done/closed
+		// sub-issues, and so does the parent's child_done wakeup unless its
+		// timing is delivery, so the brief must not claim in_review always
+		// advances either (MUL-10465, MUL-11217).
+		"`in_review` does not start a later stage",
+		"automatic sub-issue wakeup waits for that too, unless the parent wakes once its sub-issues are delivered",
 		// Invariant 1: conversation does not move the board. Ancillary is
 		// defined by OUTPUT (no part of the issue's own deliverable), not by
 		// activity words like "research" that also describe real work.

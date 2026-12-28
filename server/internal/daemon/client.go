@@ -1139,8 +1139,9 @@ func (c *Client) RenewToken(ctx context.Context) (*RenewTokenResponse, error) {
 
 // ListWorkspaces fetches the minimal workspace membership set used by the
 // daemon. New servers expose a daemon-specific endpoint with ETag support;
-// when an installed daemon talks to an older server, the first 404 switches
-// this process to the legacy full-workspace endpoint for compatibility.
+// when an installed daemon talks to an older server, the first 404 that the
+// legacy full-workspace endpoint can stand in for switches this process to it.
+// A proxy without a backend answers 404 to both, which must not switch it.
 func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 	c.workspaceMu.Lock()
 	defer c.workspaceMu.Unlock()
@@ -1170,11 +1171,15 @@ func (c *Client) ListWorkspaces(ctx context.Context) ([]WorkspaceInfo, error) {
 
 	if resp.StatusCode == http.StatusNotFound {
 		_, _ = io.Copy(io.Discard, resp.Body)
+		workspaces, err := c.listLegacyWorkspaces(ctx)
+		if err != nil {
+			return nil, err
+		}
 		c.legacyWorkspaceEndpointEnabled = true
 		c.workspaceETag = ""
 		c.workspaceCache = nil
 		c.workspaceCacheValid = false
-		return c.listLegacyWorkspaces(ctx)
+		return workspaces, nil
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		if !c.workspaceCacheValid {

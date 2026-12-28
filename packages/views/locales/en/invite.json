@@ -24,6 +24,7 @@
     "go_to_dashboard": "Go to workspace"
   },
   "linked": {
+    "wrong_account": "Sign in with the invited account to accept this invitation.",
     "not_found": "This invitation may have expired, been revoked, or doesn't belong to your account.",
     "accepted": "This invitation has already been accepted.",
     "declined": "This invitation has already been declined.",

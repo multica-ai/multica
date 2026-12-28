@@ -45,6 +45,7 @@
   "rule_gitlab_token": "GitLab 토큰",
   "rule_multica_token": "Multica 토큰",
   "rule_google_api_key": "Google API 키",
+  "rule_google_oauth_token": "Google OAuth 토큰",
   "rule_stripe_key": "Stripe 키",
   "rule_npm_token": "npm 토큰",
   "rule_huggingface_token": "Hugging Face 토큰",

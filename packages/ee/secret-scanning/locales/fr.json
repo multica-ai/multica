@@ -45,6 +45,7 @@
   "rule_gitlab_token": "jeton GitLab",
   "rule_multica_token": "jeton Multica",
   "rule_google_api_key": "clé d'API Google",
+  "rule_google_oauth_token": "jeton Google OAuth",
   "rule_stripe_key": "clé Stripe",
   "rule_npm_token": "jeton npm",
   "rule_huggingface_token": "jeton Hugging Face",

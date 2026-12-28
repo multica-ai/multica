@@ -453,7 +453,7 @@
     "start": "Business を試す",
     "started_other": "{{count}} 日間の Business トライアルを開始しました",
     "unavailable_title": "このワークスペースはトライアルを開始できません",
-    "unavailable_body": "すでにトライアルを利用したか、有料プランを利用しています。",
+    "unavailable_body": "このワークスペースがすでにトライアルまたは有料プランを利用しているか、あなたが自分のトライアルをすでに使っています。",
     "failed": "トライアルを開始できませんでした。もう一度お試しください。",
     "card_title": "Business を無料で試す",
     "card_description_other": "カード登録なしで {{count}} 日間 Business を利用できます。トライアル終了後は Free に戻ります。"

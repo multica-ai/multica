@@ -71,6 +71,7 @@
     "needs_me_caught_up_hint": "Questions, mentions and failures show up here",
     "working_display_settings": "Display settings",
     "working_settings_title": "Working view",
+    "notifications_title": "Notifications",
     "working_compact_label": "Compact view",
     "working_compact_hint": "Single-line rows to fit more tasks",
     "working_workspace_label": "Show all workspace",
@@ -93,7 +94,7 @@
     "quick_create_failed_body": "The agent didn't create the issue this time. Your text is saved below, so you can submit it again.",
     "technical_details": "Technical details",
     "resubmit": "Submit again",
-    "app_tool_calls_quota_exceeded_body": "This workspace has used its {{limit}} app calls for this month. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
+    "app_tool_calls_quota_exceeded_body": "This workspace has used all {{limit}} of its app calls. Agents can't run app tools until the allowance resets {{resetAt}}, or until the workspace upgrades or adds seats.",
     "app_tool_calls_quota_action": "Manage billing",
     "project_owner_joined_body": "{{name}} is a workspace owner and added themselves to this private project. They can now see its issues, comments, and attachments.",
     "open_project": "Open project",
@@ -152,8 +153,10 @@
     "commented": "Commented",
     "created_with_agent": "Created with agent: {{identifier}}",
     "autopilot_quota_blocked": "Run blocked because the limit was reached",
-    "app_tool_calls_quota_blocked": "Agents can no longer run app tools this month",
+    "app_tool_calls_quota_blocked": "Agents can't run app tools until the allowance resets",
     "children_done_stage": "Stage {{stage}}'s sub-issues finished",
+    "children_delivered": "Sub-issues delivered",
+    "children_stopped": "Sub-issues stopped, {{undelivered}} without delivering",
     "autopilot_quota_not_run": "{{title}} didn't run"
   },
   "toasts": {

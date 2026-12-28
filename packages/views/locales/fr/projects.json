@@ -87,7 +87,7 @@
     "view_board": "Tableau",
     "row_menu": "Actions du projet",
     "rename": "Renommer",
-    "pin": "Épingler à la barre latérale",
+    "pin": "Épingler",
     "unpin": "Détacher",
     "delete": "Supprimer",
     "no_matches": "Aucun projet correspondant",
@@ -156,9 +156,7 @@
     "toast_subscribed": "Abonné au projet",
     "toast_subscription_failed": "Échec de la mise à jour de l'abonnement",
     "sidebar_tooltip": "Afficher ou masquer la barre latérale droite",
-    "edit_identity": "Modifier le nom et l’icône",
     "identity_hint": "Les changements seront visibles par toutes les personnes ayant accès au projet.",
-    "identity_saved": "Projet mis à jour",
     "identity_offline": "Vous êtes hors ligne. Reconnectez-vous pour enregistrer les changements.",
     "identity_failed": "Impossible de mettre à jour le projet",
     "rename_action": "Renommer le projet",
@@ -197,6 +195,7 @@
     "section_activity": "Activité récente",
     "activity": {
       "empty": "Aucune activité sur les tickets de ce projet pour l'instant.",
+      "load_failed": "Impossible de charger l’activité.",
       "load_more": "Charger plus",
       "view_all": "Tout voir",
       "hint": "Changements de statut, d'assignation, de priorité et de dates sur les tickets de ce projet."
@@ -451,6 +450,7 @@
     "compact_context_done": "Contexte antérieur organisé. Les prochaines réponses continueront dans une nouvelle session.",
     "compact_context_already": "Le contexte est déjà à jour.",
     "compact_context_busy": "Attendez la fin de la réponse en cours avant d’organiser le contexte.",
-    "compact_context_failed": "Impossible d’organiser le contexte. Réessayez."
+    "compact_context_failed": "Impossible d’organiser le contexte. Réessayez.",
+    "close_panel": "Fermer"
   }
 }

@@ -86,7 +86,7 @@
     "view_board": "보드",
     "row_menu": "프로젝트 작업",
     "rename": "이름 변경",
-    "pin": "사이드바에 고정",
+    "pin": "고정",
     "unpin": "고정 해제",
     "delete": "삭제",
     "no_matches": "일치하는 프로젝트가 없습니다",
@@ -155,9 +155,7 @@
     "toast_subscribed": "프로젝트 구독됨",
     "toast_subscription_failed": "구독을 업데이트하지 못했습니다",
     "sidebar_tooltip": "오른쪽 사이드바 열기/닫기",
-    "edit_identity": "이름 및 아이콘 편집",
     "identity_hint": "프로젝트를 볼 수 있는 모든 사람에게 변경 사항이 표시됩니다.",
-    "identity_saved": "프로젝트가 업데이트되었습니다",
     "identity_offline": "오프라인입니다. 다시 연결한 후 저장하세요.",
     "identity_failed": "프로젝트를 업데이트하지 못했습니다",
     "rename_action": "프로젝트 이름 변경",
@@ -195,6 +193,7 @@
     "section_activity": "최근 활동",
     "activity": {
       "empty": "이 프로젝트의 이슈에 아직 활동이 없습니다.",
+      "load_failed": "활동을 불러오지 못했습니다.",
       "load_more": "더 불러오기",
       "view_all": "모두 보기",
       "hint": "이 프로젝트 이슈의 상태, 담당자, 우선순위, 날짜 변경 내역입니다."
@@ -442,6 +441,7 @@
     "compact_context_done": "이전 컨텍스트를 정리했습니다. 다음 답장부터 새 세션에서 이어갑니다.",
     "compact_context_already": "컨텍스트가 이미 최신 상태입니다.",
     "compact_context_busy": "현재 답장이 끝난 뒤 컨텍스트를 정리해 주세요.",
-    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요."
+    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요.",
+    "close_panel": "닫기"
   }
 }

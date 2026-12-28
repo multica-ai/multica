@@ -22,8 +22,13 @@ func TestBuildGitIdentityBlock(t *testing.T) {
 		t.Fatalf("expected empty block in host mode, got %q", got)
 	}
 	got := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", "alice-gh", "MUL-10855", "")
-	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: @alice-gh") || !strings.Contains(got, "Issue: MUL-10855") {
+	if !strings.Contains(got, "`Emacs (Multica)`") || !strings.Contains(got, "Requested by: alice-gh ·") || !strings.Contains(got, "Issue: MUL-10855") {
 		t.Fatalf("unexpected bot git identity block:\n%s", got)
+	}
+	for _, login := range []string{"alice-gh", "@alice-gh"} {
+		if block := execenv.BuildGitIdentityBlock("bot", "Emacs", "Alice", login, "MUL-10855", ""); strings.Contains(block, "@alice-gh") {
+			t.Fatalf("attribution for login %q must not @mention the requester on GitHub:\n%s", login, block)
+		}
 	}
 	if strings.Contains(got, "MULTICA_GH_PATH") {
 		t.Fatalf("default git identity block must not advertise MULTICA_GH_PATH when relay is inactive:\n%s", got)

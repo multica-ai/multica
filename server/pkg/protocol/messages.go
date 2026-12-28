@@ -33,6 +33,16 @@ const (
 	// connection poll task status at its long safety-net interval; against an
 	// older server it keeps the short cancellation poll.
 	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
+	// DaemonCapabilityTaskCheckV1 is a server capability, sent in the WebSocket
+	// heartbeat ack: the server answers the tasks.check RPC. A daemon on that
+	// connection asks about all of its running tasks in one request instead of
+	// running a safety-net HTTP poll per task (MUL-12343).
+	DaemonCapabilityTaskCheckV1 = "task-check-v1"
+	// DaemonCapabilityLocalPRHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonLocalPRsChanged to
+	// this connection. Only then may the daemon poll a workspace without local
+	// PRs at its long safety-net interval (MUL-12420).
+	DaemonCapabilityLocalPRHintV1 = "local-pr-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -191,6 +201,33 @@ type RPCResponsePayload struct {
 	Error     string          `json:"error,omitempty"`
 }
 
+// MaxTaskCheckIDs bounds the task IDs of one tasks.check request. A daemon
+// running more tasks splits them over several requests.
+const MaxTaskCheckIDs = 200
+
+// TaskCheckRequest is the body of the tasks.check RPC.
+type TaskCheckRequest struct {
+	TaskIDs []string `json:"task_ids"`
+}
+
+// TaskCheckResponse answers tasks.check. A requested task that is missing from
+// Tasks was deleted or is not visible to this daemon.
+//
+// The answer is only a hint for where to look: the daemon confirms a terminal
+// or missing task through the task status endpoint before it interrupts a run,
+// and claims a supplement through the claim endpoint.
+type TaskCheckResponse struct {
+	Tasks []TaskCheckResult `json:"tasks"`
+}
+
+type TaskCheckResult struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+	// SupplementPending reports that a message added to the running task waits
+	// to be claimed.
+	SupplementPending bool `json:"supplement_pending,omitempty"`
+}
+
 // Message is the envelope for all WebSocket messages.
 type Message struct {
 	Type    string          `json:"type"`
@@ -226,6 +263,12 @@ type RuntimeProfilesChangedPayload struct {
 // reconcile its workspace membership set. The server remains authoritative;
 // no workspace data is embedded in the event.
 type WorkspacesChangedPayload struct{}
+
+// LocalPRsChangedPayload names the workspace whose local-prs list the daemon
+// should read again.
+type LocalPRsChangedPayload struct {
+	WorkspaceID string `json:"workspace_id"`
+}
 
 // PendingWorkKind values carried by PendingWorkPayload.Kind. The kind is
 // advisory only — the daemon reacts identically to every kind (one immediate

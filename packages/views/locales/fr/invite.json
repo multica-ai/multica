@@ -24,6 +24,7 @@
     "go_to_dashboard": "Aller à l'espace de travail"
   },
   "linked": {
+    "wrong_account": "Connectez-vous avec le compte invité pour accepter cette invitation.",
     "not_found": "Cette invitation a peut-être expiré, été révoquée, ou n'appartient pas à votre compte.",
     "accepted": "Cette invitation a déjà été acceptée.",
     "declined": "Cette invitation a déjà été refusée.",

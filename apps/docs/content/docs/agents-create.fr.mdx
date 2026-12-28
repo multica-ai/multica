@@ -122,9 +122,9 @@ Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
 | **Variables d'environnement** | Injectent des variables au démarrage de l'outil de codage IA. |
 | **Arguments personnalisés** | Ajoutés un par un aux arguments CLI de l'outil de codage IA. |
 | **MCP** | Configure les serveurs MCP des outils de codage IA qui les prennent en charge : ajoutez-en un propre à cet agent, ou choisissez parmi les serveurs MCP partagés de l'espace de travail. |
-| **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom ou Telegram. |
+| **Messagerie** | Connecte cet agent à des plateformes de discussion comme Feishu, Slack, DingTalk, WeCom (en auto-hébergement uniquement) ou Telegram. |
 
-Le daemon qui héberge le runtime a aussi un plafond global de parallélisme (20 par défaut) ; le parallélisme effectif est le plus petit des deux.
+Le runtime peut aussi définir son propre plafond de parallélisme pour tous les agents qui y sont rattachés (aucune limite par défaut), et le daemon qui l'héberge a un plafond global (20 par défaut) ; le parallélisme effectif reste borné par toutes les limites actives.
 
 Modifier la configuration ne change pas les exécutions déjà en cours. Les exécutions suivantes utilisent la configuration de l'agent enregistrée au moment où le runtime les récupère.
 

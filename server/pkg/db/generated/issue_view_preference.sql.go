@@ -153,7 +153,16 @@ const upsertIssueViewPreference = `-- name: UpsertIssueViewPreference :one
 INSERT INTO issue_view_preference (workspace_id, user_id, scope_type, scope_id, prefs)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (workspace_id, user_id, scope_type, scope_id)
-DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()
+DO UPDATE SET
+    prefs = CASE
+        WHEN $6::text[] IS NULL THEN EXCLUDED.prefs
+        ELSE (issue_view_preference.prefs - $6::text[]) || COALESCE(
+            (SELECT jsonb_object_agg(doc.key, doc.value)
+             FROM jsonb_each(EXCLUDED.prefs) AS doc(key, value)
+             WHERE doc.key = ANY($6::text[])),
+            '{}'::jsonb)
+    END,
+    updated_at = now()
 RETURNING workspace_id, user_id, scope_type, scope_id, prefs, updated_at
 `
 
@@ -163,9 +172,12 @@ type UpsertIssueViewPreferenceParams struct {
 	ScopeType   string      `json:"scope_type"`
 	ScopeID     pgtype.UUID `json:"scope_id"`
 	Prefs       []byte      `json:"prefs"`
+	ChangedKeys []string    `json:"changed_keys"`
 }
 
-// Whole-document replace: single-user data, last-write-wins.
+// With changed_keys, only those top-level keys are taken from the new document
+// (one missing there is removed), so two tabs changing different settings both
+// keep theirs. Without it the whole document is replaced.
 func (q *Queries) UpsertIssueViewPreference(ctx context.Context, arg UpsertIssueViewPreferenceParams) (IssueViewPreference, error) {
 	row := q.db.QueryRow(ctx, upsertIssueViewPreference,
 		arg.WorkspaceID,
@@ -173,6 +185,7 @@ func (q *Queries) UpsertIssueViewPreference(ctx context.Context, arg UpsertIssue
 		arg.ScopeType,
 		arg.ScopeID,
 		arg.Prefs,
+		arg.ChangedKeys,
 	)
 	var i IssueViewPreference
 	err := row.Scan(

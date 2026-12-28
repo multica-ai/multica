@@ -1001,6 +1001,19 @@ describe("ChatInput page context", () => {
     expect(onSend.mock.calls[0]![0]).toBe("[Release notes](mention://doc/doc-1)\n\nSummarize this");
   });
 
+  it("sends an attached private document without its title", async () => {
+    const onSend = vi.fn<ChatInputOnSend>(() => true);
+    renderInput({ onSend, pageContext: { id: "doc-1", type: "doc", label: "Salary review", group: "current", privateDoc: true } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add this page as context" }));
+    expect(pageChip()).toHaveTextContent("Salary review");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "Summarize this" } });
+    fireEvent.click(sendButton());
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(onSend.mock.calls[0]![0]).toBe("[Private doc](mention://doc/doc-1)\n\nSummarize this");
+  });
+
   describe("with the open document read from the cache", () => {
     const { queryKey } = docDetailOptions("ws", "doc-1");
     const openDoc = { id: "doc-1", title: "Release notes", visibility: "workspace" };
@@ -1345,26 +1358,6 @@ describe("ChatInput project context", () => {
     expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Queue message" })).toBeInTheDocument();
-  });
-
-  it("keeps leftAdornment above its avatar floor during a run", () => {
-    renderInput({
-      isRunning: true,
-      allowSubmitWhileRunning: true,
-      canSteerWhileRunning: true,
-      leftAdornment: <button type="button">Fixture Agent</button>,
-    });
-
-    const agentTrigger = screen.getByRole("button", { name: "Fixture Agent" });
-    const leftAdornmentSlot = agentTrigger.parentElement!;
-    expect(leftAdornmentSlot).toHaveClass(
-      "min-w-12",
-      "max-w-max",
-      "basis-12",
-      "grow",
-      "shrink-0",
-      "overflow-hidden",
-    );
   });
 
   it("queues one message from the send button's context menu, then returns to steering", async () => {

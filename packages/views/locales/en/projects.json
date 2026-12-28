@@ -87,7 +87,7 @@
     "view_board": "Board",
     "row_menu": "Project actions",
     "rename": "Rename",
-    "pin": "Pin to sidebar",
+    "pin": "Pin",
     "unpin": "Unpin",
     "delete": "Delete",
     "no_matches": "No projects match",
@@ -156,9 +156,7 @@
     "toast_subscribed": "Subscribed to project",
     "toast_subscription_failed": "Failed to update subscription",
     "sidebar_tooltip": "Toggle right sidebar",
-    "edit_identity": "Edit name and icon",
     "identity_hint": "Everyone who can see this project will see your changes.",
-    "identity_saved": "Project updated",
     "identity_offline": "You’re offline. Reconnect to save your changes.",
     "identity_failed": "Couldn’t update project",
     "rename_action": "Rename project",
@@ -197,6 +195,7 @@
     "section_activity": "Recent activity",
     "activity": {
       "empty": "No activity on this project's issues yet.",
+      "load_failed": "Couldn’t load activity.",
       "load_more": "Load more",
       "view_all": "View all",
       "hint": "Status, assignee, priority and date changes across this project's issues."
@@ -451,6 +450,7 @@
     "compact_context_done": "Earlier context organized. Future replies will continue in a fresh session.",
     "compact_context_already": "Context is already up to date.",
     "compact_context_busy": "Wait for the current reply to finish before organizing context.",
-    "compact_context_failed": "Couldn’t organize context. Try again."
+    "compact_context_failed": "Couldn’t organize context. Try again.",
+    "close_panel": "Close"
   }
 }

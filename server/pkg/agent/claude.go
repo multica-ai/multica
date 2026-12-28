@@ -2447,6 +2447,33 @@ func versionProbeRejectedArgs(ctx context.Context, err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() > 0
 }
 
+// versionProbeStderrBytes bounds the stderr excerpt in a version probe error,
+// which is read as one log line.
+const versionProbeStderrBytes = 512
+
+// withVersionProbeStderr adds what the CLI printed to stderr to the error of a
+// probe that exited non-zero: "exit status 127" alone does not say what is
+// wrong. Errors of a killed probe stay as they are.
+func withVersionProbeStderr(err error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 {
+		return err
+	}
+	// Redact before cutting, so a cut cannot hide the key that marks a secret.
+	// URL credentials (a proxy address, say) are not covered by the shared rules.
+	// Color codes go first: one inside a URL would hide part of it.
+	stderr := ansiControlSequenceRe.ReplaceAllString(string(exitErr.Stderr), "")
+	stderr = urlUserinfoRe.ReplaceAllString(stderr, "$1[REDACTED]@")
+	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(stderr)), " ")
+	if excerpt == "" {
+		return err
+	}
+	if len(excerpt) > versionProbeStderrBytes {
+		excerpt = "..." + excerpt[len(excerpt)-versionProbeStderrBytes:]
+	}
+	return fmt.Errorf("%w; stderr: %s", err, strings.ToValidUTF8(excerpt, ""))
+}
+
 // runVersionProbe runs one `<cli> <args>` version probe and returns the
 // recognised version line. detectCLIVersion adds the command and the exec
 // diagnosis to any probe error.
@@ -2493,7 +2520,7 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
 		}
-		return "", err
+		return "", withVersionProbeStderr(err)
 	}
 	return version, nil
 }

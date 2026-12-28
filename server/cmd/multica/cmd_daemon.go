@@ -603,6 +603,7 @@ func runDaemonStart(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	foreground, _ := cmd.Flags().GetBool("foreground")
+	warnOccupiedWorkspacesRootFlag(cmd, foreground)
 	if foreground {
 		return runDaemonForeground(cmd)
 	}
@@ -840,11 +841,19 @@ type daemonStartupLogs struct {
 func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, serverURL string) error {
 	lines := readLogTailSince(logs.logPath, logs.logOffset, 40)
 	crashLines := readLogTailSince(logs.errLogPath, logs.errLogOffset, 40)
-	joined := strings.Join(append(append([]string{}, lines...), crashLines...), "\n")
+	joined := strings.Join(withoutAgentCLIOutput(append(append([]string{}, lines...), crashLines...)), "\n")
 
 	loginHint := "multica login"
 	if profile != "" {
 		loginHint += " --profile " + profile
+	}
+
+	// The daemon reached the server and found no agent to run. Its reason quotes
+	// what the agent CLIs printed, so it must not go through the matching below.
+	for _, line := range strings.Split(daemonStartupExitReason(lines, crashLines), "\n") {
+		if strings.Contains(line, daemon.NoUsableAgentCLI) {
+			return fmt.Errorf("daemon failed to start: %s\nFull log: %s", line, logs.logPath)
+		}
 	}
 
 	switch {
@@ -889,6 +898,19 @@ func daemonStartupFailureError(logs daemonStartupLogs, waitErr error, profile, s
 		fmt.Fprintf(&b, "\nCrash output: %s", logs.errLogPath)
 	}
 	return errors.New(b.String())
+}
+
+// withoutAgentCLIOutput drops log lines about a failed agent version probe. They
+// quote the agent CLI's stderr, where "not authenticated" or "connection
+// refused" is about that CLI's own service, not the Multica server.
+func withoutAgentCLIOutput(lines []string) []string {
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if !strings.Contains(line, "detect version for ") {
+			kept = append(kept, line)
+		}
+	}
+	return kept
 }
 
 // daemonStartupExitReason returns the text that describes why the child
@@ -1233,6 +1255,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
 	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
 	handoff := os.Getenv("MULTICA_DAEMON_HANDOFF") == "1"
+	cfg.HandoffSuccessor = handoff
 	lock, err = acquireDaemonProfileLock(profile, handoff)
 	if err != nil {
 		return err
@@ -1733,11 +1756,11 @@ func daemonStatusHealthPort(cmd *cobra.Command) (int, error) {
 		return resolveHealthPort(profile), nil
 	}
 	if profile != "" {
-		return 0, fmt.Errorf("daemon status --profile is not available inside a daemon-managed task")
+		return 0, fmt.Errorf("daemon status --profile is not available inside a daemon-managed task%s", taskMarkerHint())
 	}
 	raw := strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PORT"))
 	if raw == "" {
-		return 0, fmt.Errorf("daemon status inside a daemon-managed task requires the daemon-injected MULTICA_DAEMON_PORT")
+		return 0, fmt.Errorf("daemon status inside a daemon-managed task requires the daemon-injected MULTICA_DAEMON_PORT%s", taskMarkerHint())
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port <= 0 {

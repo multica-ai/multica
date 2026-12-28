@@ -336,9 +336,13 @@ RETURNING *;
 -- name: ShouldSilenceProjectCheckin :one
 -- A retry shares the original input, but must earn its own silent receipt.
 -- A user message (including an old steer) always takes precedence.
+-- The session supplies the workspace, which idx_project_chat_session starts
+-- with: without it, every check-in reads all projects on the server. A subquery
+-- rather than a join, so that the workspace is always an index condition.
 SELECT ((@empty_reply::boolean OR EXISTS (
     SELECT 1 FROM project p
-    WHERE p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
+    WHERE p.workspace_id = (SELECT s.workspace_id FROM chat_session s WHERE s.id = @chat_session_id)
+      AND p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
 ) OR EXISTS (
     SELECT 1 FROM project_member_chat mc
     WHERE mc.chat_session_id = @chat_session_id AND mc.checkin_last_silent_task_id = @task_id

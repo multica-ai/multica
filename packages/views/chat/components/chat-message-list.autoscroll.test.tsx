@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { chatKeys } from "@multica/core/chat/queries";
-import type { TaskMessagePayload } from "@multica/core/types";
+import type { ChatMessage, TaskMessagePayload } from "@multica/core/types";
 import type { ReactElement } from "react";
 import enChat from "../../locales/en/chat.json";
 import { ChatMessageList, type ChatMessageEnterTransition } from "./chat-message-list";
@@ -541,6 +541,32 @@ describe("ChatMessageList auto-scroll", () => {
 
     // It stops, and the list appears.
     for (let i = 0; i < 20; i++) act(() => renderFrame());
+    expect(scroll.el.className).not.toContain("invisible");
+  });
+
+  // MUL-12216: a tag shows its number first and grows once its title arrives.
+  it("waits for content on screen that is still to change size", () => {
+    const { view, scroll } = renderStreamingChat();
+    const box = (el: Element, top: number, bottom: number) => {
+      el.getBoundingClientRect = () => ({ top, bottom }) as DOMRect;
+    };
+    const frames = (count: number) => {
+      for (let i = 0; i < count; i++) act(() => renderFrame());
+    };
+    box(scroll.el, 0, VIEWPORT);
+    const liveEndRow = view.container.querySelector("[data-chat-live-end]")!;
+    box(liveEndRow, VIEWPORT - 200, VIEWPORT - 16);
+    const tag = document.createElement("span");
+    tag.setAttribute("data-awaiting-size", "true");
+    liveEndRow.appendChild(tag);
+
+    box(tag, 420, 440);
+    frames(10);
+    expect(scroll.el.className).toContain("invisible");
+
+    // The list holds the visible rows in place when one above them resizes.
+    box(tag, -80, -60);
+    frames(10);
     expect(scroll.el.className).not.toContain("invisible");
   });
 
@@ -1248,7 +1274,10 @@ describe("ChatMessageList auto-scroll", () => {
     const sc = scroller(el, 2000);
 
     view.rerender(renderWithQuoting(true));
+    // Saving the note adds a row to the composer: less room, nothing new to read.
+    sc.shrinkViewport(40);
     view.rerender(renderWithQuoting(false));
+    expect(sc.distanceFromBottom()).toBe(0);
     sc.grow(180);
     expect(sc.distanceFromBottom()).toBe(0);
   });
@@ -1279,5 +1308,38 @@ describe("ChatMessageList auto-scroll", () => {
     } finally {
       sel.removeAllRanges();
     }
+  });
+
+  it("says Replying until the reply finishes, then New reply, for a reader above the live end", async () => {
+    const qc = new QueryClient();
+    qc.setQueryData(chatKeys.taskMessages(TASK_ID), []);
+    const content = (pending: boolean, messages: ChatMessage[]) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <ChatMessageList
+            messages={messages}
+            pendingTask={pending ? { task_id: TASK_ID, status: "running" } : null}
+            availability={undefined}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    const message = (id: string, role: "user" | "assistant", task_id: string | null): ChatMessage => ({
+      id, role, task_id, chat_session_id: "sess-1", content: id, created_at: "2026-12-20T00:00:00Z",
+    });
+    const earlier = message("earlier", "assistant", null);
+    const sent = message("sent", "user", TASK_ID);
+    const view = render(content(false, [earlier]));
+    const sc = scroller(view.container.querySelector<HTMLElement>("[data-tab-scroll-root]")!);
+    sc.readerScrollsUp(600);
+    await view.findByRole("button", { name: "Jump to latest" });
+
+    view.rerender(content(true, [earlier, sent]));
+    await view.findByRole("button", { name: "Replying" });
+    act(() => void qc.setQueryData(chatKeys.taskMessages(TASK_ID), [taskMsg(0, "Partial")]));
+    expect(view.queryByRole("button", { name: "New reply" })).toBeNull();
+
+    view.rerender(content(false, [earlier, sent, message("reply", "assistant", TASK_ID)]));
+    await view.findByRole("button", { name: "New reply" });
   });
 });

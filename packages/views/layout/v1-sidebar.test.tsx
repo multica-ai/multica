@@ -388,6 +388,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryKey: ["squads", navState.squads],
     queryFn: async () => navState.squads,
   }),
+  agentListOptions: () => ({ queryKey: ["agents"], queryFn: async () => navState.agents }),
   memberListOptions: () => ({
     queryKey: ["members"],
     queryFn: async () => [{ user_id: "u-1", name: "Alex", role: "admin" }],
@@ -506,7 +507,12 @@ vi.mock("./panels/pinned-section", () => ({
     ) : null,
 }));
 
+vi.mock("./app-shell-context", () => ({ useAppShell: () => ({ v1Enabled: true }) }));
+vi.mock("@multica/core/pins/queries", () => ({
+  pinListOptions: () => ({ queryKey: ["pins"], queryFn: async () => navState.globalPins, initialData: navState.globalPins }),
+}));
 vi.mock("../navigation", () => ({
+  useIntentNavigate: () => vi.fn(),
   useNavigation: () => ({
     pathname: navState.pathname,
     searchParams: navState.searchParams,
@@ -1291,6 +1297,48 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
     const dismissBtn = container.querySelector('[data-slot="v1-runtime-anomaly-dismiss"]') as HTMLButtonElement;
     fireEvent.click(dismissBtn);
     expect(container.querySelector('[data-slot="v1-runtime-anomaly"]')).toBeNull();
+  });
+
+  it.each([false, true])("opens project actions and keeps removal available when Pinned is hidden (%s)", async (hidden) => {
+    if (hidden) {
+      navState.globalPins = [{ id: "pin-1", item_type: "project", item_id: "p-1" }];
+      navState.v1Prefs = { hiddenSections: ["pinned"] };
+    }
+    renderV1Sidebar();
+    fireEvent.contextMenu(await screen.findByText("Multica 1.0"));
+    expect(await screen.findByRole("menuitem", { name: "New issue in this project" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: hidden ? "Unpin" : "Pin" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Open project" })).toBeNull();
+    expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from sidebar" }));
+    await waitFor(() => expect(screen.queryByText("Multica 1.0")).toBeNull());
+  });
+
+  it("keeps the project order when dragging text inside the delete dialog", async () => {
+    navState.v1Prefs = { addedProjectIds: ["p-other"] };
+    const { qc } = renderV1Sidebar();
+    const row = await screen.findByText("Other Team Project");
+    const list = row.closest("ul")!;
+    const order = () => Array.from(list.querySelectorAll("a"), (link) => link.textContent);
+    const before = order();
+    const key = ["issue-view-prefs", "ws-1", "v1_projects"];
+    const saved = qc.getQueryData(key);
+
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const description = await screen.findByText(/This will delete the project/);
+    const pointer = { isPrimary: true, button: 0, clientX: 420, clientY: 300 };
+    fireEvent.pointerDown(description, pointer);
+    fireEvent.pointerMove(description, { ...pointer, clientX: 435 });
+    fireEvent.pointerMove(description, { ...pointer, clientX: 500 });
+    const dragging = document.documentElement.hasAttribute("data-dnd-dragging");
+    fireEvent.pointerUp(description, { ...pointer, clientX: 500 });
+
+    expect(dragging).toBe(false);
+    expect(order()).toEqual(before);
+    expect(qc.getQueryData(key)).toBe(saved);
+    fireEvent.contextMenu(description);
+    expect(screen.queryByRole("menuitem", { name: "Customize sidebar...", hidden: true })).toBeNull();
   });
 
   it("restricts guests to Inbox, Shared Projects (without destructive remove), core Issues views, and Personal Settings", async () => {

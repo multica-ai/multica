@@ -481,9 +481,16 @@ export function ChatConversationBody({
             optimisticClear
             promptHistory={promptHistory}
             onPageScroll={handlePageScroll}
-            onSend={async (...args) => {
+            onSend={async (content, attachmentIds, commitInput, attachments, options) => {
               const close = imageReply.dismiss.current;
-              const accepted = await handleSend(...args);
+              // Quoting while reading history stays put; at the live end it
+              // follows the reply like any other send.
+              const keepReadingPosition =
+                options?.keepReadingPosition && scrollHandleRef.current?.isAtLiveEnd() === false;
+              const accepted = await handleSend(content, attachmentIds, commitInput, attachments, {
+                ...options,
+                keepReadingPosition,
+              });
               if (accepted) close?.();
               return accepted;
             }}

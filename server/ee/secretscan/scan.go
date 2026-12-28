@@ -7,8 +7,9 @@
 // pkg/redact. By default a hit is recorded and shown to the comment's author
 // and the workspace admins, who can redact it or mark it as not a secret; a
 // workspace can instead have hits replaced with a placeholder before the
-// comment is stored. A finding keeps the kind of secret, a masked preview and
-// a salted fingerprint, never the secret itself.
+// comment is stored, which always happens to a comment an agent writes. A
+// finding keeps the kind of secret, a masked preview and a salted fingerprint,
+// never the secret itself.
 package secretscan
 
 import (
@@ -229,7 +230,7 @@ func (s *Service) ScanComment(ctx context.Context, workspaceID pgtype.UUID, writ
 	found := findingsOf(setting.Salt, ms)
 	status := StatusOpen
 	var inboxRewrite func(text string, maxRunes int) string
-	if setting.Mode == ModeRedact {
+	if setting.Mode == ModeRedact || write.AgentWritten {
 		write = redactWrite(write)
 		status = StatusRedacted
 		if edit {

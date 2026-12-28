@@ -4,15 +4,15 @@ import { lazy, Suspense, useMemo, useState, useCallback, useRef, useEffect } fro
 import { createScopedIssueViewStore } from "@multica/core/issues/stores/view-store";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { useDefaultLayout } from "react-resizable-panels";
-import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Pencil, Trash2, Type } from "@multica/ui/icons";
+import { Activity, Archive, ArchiveRestore, FileQuestion, Link2, MessageSquare, Monitor, Pencil, Trash2, Type } from "@multica/ui/icons";
 import { BellToggleIcon, PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { toast } from "sonner";
 import { isFeatureLockedError } from "@multica/core/billing";
-import type { ProjectStatus } from "@multica/core/types";
+import type { ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
@@ -226,7 +226,7 @@ export function ProjectDetailSkeleton({
 
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const { t } = useT("projects");
-  const { t: tChat } = useT("chat");
+  const { t: tCommon } = useT("common");
   const wsId = useWorkspaceId();
   const { data: workspaceList = [] } = useQuery(workspaceListOptions());
   const workbenchEnabled =
@@ -360,11 +360,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     },
     [projectId, rememberTab, router],
   );
-  const handleReturnToWorkbench = useCallback(() => {
+  const handleOpenWorkbenchActivity = useCallback(() => {
+    const currentTab = router.searchParams.get("tab");
+    if (currentTab === "activity") return;
     const params = new URLSearchParams(router.searchParams);
-    params.set("tab", "chat");
-    const qs = params.toString();
-    router.replace(qs ? `${router.pathname}?${qs}` : router.pathname);
+    params.set("tab", "activity");
+    const nextPath = currentPath({ ...router, searchParams: params });
+    // Replace when already on ?tab=overview so closing the drawer still pops in one Back step.
+    if (currentTab === "overview") router.replace(nextPath);
+    else router.push(nextPath);
   }, [router]);
 
   // Sidebar panel
@@ -414,6 +418,24 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   }, [toggleDesktopSidebar, breakpointReady, isMobile]);
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
+
+  // Both titles share a queue: a failed optimistic rollback must settle
+  // before the next name or icon update snapshots the project.
+  const identityWrites = useRef(Promise.resolve());
+  const saveIdentity = (change: UpdateProjectRequest) => {
+    const save = async () => {
+      try {
+        if (!onlineManager.isOnline()) throw new Error(t(($) => $.detail.identity_offline));
+        await updateProject.mutateAsync({ id: projectId, ...change });
+      } catch (error) {
+        toast.error(t(($) => $.detail.identity_failed), {
+          description: error instanceof Error ? error.message : undefined,
+          action: { label: t(($) => $.workbench.overview_retry), onClick: () => saveIdentity(change) },
+        });
+      }
+    };
+    identityWrites.current = identityWrites.current.then(save);
+  };
 
   // Lead popover
 
@@ -512,19 +534,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   // workbench. An archived project cannot start one.
   const canUseProjectChat = isProjectChatOwner && (hasProjectChat || !archived);
 
-  const canOpenWorkbench =
+  const showWorkbench =
     workbenchEnabled &&
     !guest &&
     breakpointReady &&
     canUseProjectChat;
-  // Preserve direct `?tab=activity` links and the workbench Activity menu item
-  // by rendering the full ProjectActivityPage with a one-click return to Chat.
-  const showActivityOverride = canOpenWorkbench && tabParam === "activity";
-  const showWorkbench = canOpenWorkbench && !showActivityOverride;
 
   const projectMenu = (
     <>
-      {!guest && (
+      {!guest && !showWorkbench && (
         <DropdownMenuItem
           onClick={() =>
             useModalStore
@@ -532,12 +550,11 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
               .open("project-rename", {
                 projectId: project.id,
                 title: project.title,
-                ...(showWorkbench && { icon: project.icon }),
               })
           }
         >
           <Pencil className="h-3.5 w-3.5" />
-          {showWorkbench ? t(($) => $.detail.edit_identity) : t(($) => $.detail.rename_action)}
+          {t(($) => $.detail.rename_action)}
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onClick={() => {
@@ -548,6 +565,12 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         <Link2 className="h-3.5 w-3.5" />
         {t(($) => $.detail.copy_link)}
       </DropdownMenuItem>
+      {router.openInDesktop && (
+        <DropdownMenuItem onClick={() => router.openInDesktop?.(currentPath(router))}>
+          <Monitor className="h-3.5 w-3.5" />
+          {tCommon(($) => $.navigation.open_in_desktop)}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={() => {
         const { text, html } = titleLinkPayload(
           project.title,
@@ -584,7 +607,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       {showWorkbench && (
         <DropdownMenuItem
           data-testid="project-workbench-activity-menu-item"
-          onClick={() => handleTabChange("activity")}
+          onClick={handleOpenWorkbenchActivity}
         >
           <Activity className="h-3.5 w-3.5" />
           {t(($) => $.detail.tab_activity)}
@@ -623,20 +646,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
   const sidebarToggle = (
     <div className="flex items-center gap-1.5">
-      {showActivityOverride && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="project-activity-back-to-chat"
-          aria-label={tChat(($) => $.page.title)}
-          onClick={handleReturnToWorkbench}
-          className="h-7 gap-1.5 px-2 text-caption sm:px-2.5"
-        >
-          <MessageSquare className="size-3.5 text-muted-foreground" />
-          <span>{tChat(($) => $.page.title)}</span>
-        </Button>
-      )}
       {workbenchEnabled && guest && (
         <Tooltip>
           <TooltipTrigger
@@ -758,11 +767,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         key={project.id}
         linkedStore={linkedStore}
         openConversation={!!target || tabParam === "chat"}
+        initialTasks={!target && tabParam !== "chat" && (linkedIssues || tabParam === "issues")}
+        openTasks={!target && tabParam !== "chat" && (tabParam === "issues" || (linkedIssues && !tabParam))}
+        openPanel={!target && (tabParam === "overview" || tabParam === "activity") ? tabParam : undefined}
         isMobile={isMobile}
-        initialRightTab={tabParam === "overview" ? "overview" : linkedIssues || tabParam === "issues" ? "issues" : undefined}
-        initialCompactRightOpen={!target && tabParam === "overview"}
         project={project}
-        onUpdate={handleUpdateField}
+        onUpdate={(change) => {
+          if (change.title !== undefined || change.icon !== undefined) saveIdentity(change);
+          else handleUpdateField(change);
+        }}
         onStatusChange={handleStatusChange}
         onOpenWorkflow={openWorkflowSheet}
         menu={projectMenu}

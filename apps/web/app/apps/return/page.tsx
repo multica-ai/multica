@@ -12,6 +12,11 @@ import {
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "@multica/views/i18n";
 import {
+  confirmDesktopInstallation,
+  isDesktopOS,
+} from "@multica/core/desktop-handoff";
+import { detectWebOS } from "@/platform/client-os";
+import {
   buildDesktopAppConnectCallbackUrl,
   OPEN_DESKTOP_FALLBACK_URL,
 } from "./desktop-handoff";
@@ -34,6 +39,10 @@ function AppConnectReturnContent() {
   useEffect(() => {
     if (!deepLink || launchedRef.current === deepLink) return;
     launchedRef.current = deepLink;
+    const os = detectWebOS();
+    if (isDesktopOS(os)) {
+      confirmDesktopInstallation({ os, source: "desktop_login" });
+    }
     window.location.href = deepLink;
   }, [deepLink]);
 

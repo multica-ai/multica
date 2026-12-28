@@ -965,7 +965,7 @@ and dark differ, both defaults are given.
 | `--code-background` | `color-mix(in srgb, var(--foreground) 3%, transparent)` | Inline code fill. |
 | `--code-border-color` | `color-mix(in srgb, var(--foreground) 5%, transparent)` | Inline code border. |
 | `--code-color` | `color-mix(in srgb, var(--foreground) 75%, transparent)` | Inline code text. |
-| `--code-padding` | `0.125rem 0.375rem` | Inline code padding. |
+| `--code-padding` | `0 0.375rem` | Inline code padding. |
 | `--code-radius` | `var(--radius-sm)` | Inline code corners. |
 | `--code-block-background` | `var(--muted)` | Code block fill. |
 | `--code-block-border` | `none` | Code block border, e.g. `1px solid var(--border)`. |

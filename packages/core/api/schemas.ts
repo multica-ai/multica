@@ -963,6 +963,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   issuesCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
+  inboxNotificationsCompact: z.boolean().optional().catch(undefined),
   inboxWorkingCompact: z.boolean().optional().catch(undefined),
   inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
   inboxWorkingShowInSidebar: z.boolean().optional().catch(undefined),
@@ -2081,6 +2082,7 @@ const SearchIssueResultSchema = IssueSchema.extend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
@@ -2808,6 +2810,7 @@ const TaskAttributionSchema = z.object({
   delegated_from_task_id: z.string().optional(),
   retry_of_task_id: z.string().optional(),
   rerun_of_task_id: z.string().optional(),
+  requested_at: z.string().optional().catch(undefined),
 }).loose();
 
 const TaskCancellationActorSchema = z.object({
@@ -2892,7 +2895,7 @@ export const AgentTaskSchema = z.object({
   durable_work_dir: z.string().optional().catch(undefined),
   relative_durable_work_dir: z.string().optional().catch(undefined),
   branch_name: z.string().optional().catch(undefined),
-  attribution: TaskAttributionSchema.optional(),
+  attribution: TaskAttributionSchema.optional().catch(undefined),
   // Per-run token usage. Same independent-degradation rule as the coverage
   // arrays above: usage is additive display metadata, so one malformed entry
   // must cost the row its usage figure, not erase the whole execution log.
@@ -3943,7 +3946,7 @@ export const TwoFactorStatusSchema = z
       status.totp_enabled_at === undefined ? status.enabled_at : status.totp_enabled_at,
   }));
 
-/** Feature off, or a server that does not have it: nothing is shown. */
+/** A server that does not have the feature: nothing is shown. */
 export const TWO_FACTOR_UNAVAILABLE: TwoFactorStatus = {
   available: false,
   enabled: false,
@@ -4175,6 +4178,8 @@ export const InboxItemListSchema = z.array(
       comment_id_borrowed: z.boolean().optional().catch(undefined),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      settled_at: z.string().nullish().catch(null),
+      result_at: z.string().nullish().catch(null),
     })
     .loose(),
 );
@@ -5927,12 +5932,15 @@ export const EMPTY_JOIN_SHARE_LINK_RESPONSE: {
   workspace_slug: "",
 };
 
+// A server from before this setting omits it; an unknown value reads the same.
+const SubIssueWakeTimingSchema = z.enum(["closed", "delivered"]).optional().catch(undefined);
+
 export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("status"), value: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("assignee"), assignee_type: z.enum(["member", "agent", "squad"]), assignee_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("label"), label_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
-  z.object({ type: z.literal("children_done"), stage: z.number().int().nullish() }),
+  z.object({ type: z.literal("children_done"), stage: z.number().int().nullish(), timing: SubIssueWakeTimingSchema }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
 ]);
@@ -5976,15 +5984,21 @@ export const SystemWakeupSchema = z.object({
   rule: z.literal("child_done"), enabled: z.boolean(), instruction: z.string().default(""),
   default_instruction: z.string().default(""), customized: z.boolean().default(false),
   paused_reason: z.enum(["max_fires", "loop", "rate"]).nullish().catch(null).transform((v) => v ?? null),
+  timing: SubIssueWakeTimingSchema,
   staged: z.boolean(), stage: z.number().int().nullable(), total: z.number().int().nonnegative(),
   remaining: z.number().int().nonnegative(), waiting: z.array(z.string()).default([]),
+  waiting_on: z.array(z.object({
+    identifier: z.string(), reason: z.enum(["running", "queued", "member", "wakeup", "sub_issues"]).or(z.literal("")).catch(""),
+  })).optional().catch(undefined),
+  undelivered: z.number().int().nonnegative().optional().catch(undefined),
+  not_started: z.number().int().nonnegative().optional().catch(undefined),
   target: z.object({ type: z.enum(["agent", "squad", "member"]), id: z.string(), name: z.string() }).nullable().catch(null),
   blocked: z.enum(["", "backlog", "member_assignee", "no_assignee"]).catch(""),
-  workspace_default: z.boolean().default(true),
+  workspace_default: z.boolean().default(true), workspace_timing: SubIssueWakeTimingSchema,
 });
 
 export const WorkspaceSystemWakeupSchema = z.object({
-  rule: z.literal("child_done"), enabled: z.boolean().default(true), instruction: z.string().default(""),
+  rule: z.literal("child_done"), enabled: z.boolean().default(true), timing: SubIssueWakeTimingSchema, instruction: z.string().default(""),
   builtin_instruction: z.string().default(""), customized: z.number().int().nonnegative().default(0),
 });
 
@@ -6424,3 +6438,13 @@ export const GithubStarCheckResponseSchema = z.object({
 export const GithubStarActionResponseSchema = z.object({
   ok: z.boolean().catch(false),
 });
+
+export const RecentDesktopClientSchema = z.object({
+  os: z.string(),
+  version: z.string(),
+  last_active_at: z.string(),
+}).loose();
+
+export const RecentDesktopClientsResponseSchema = z.object({
+  clients: z.array(RecentDesktopClientSchema).default([]),
+}).loose();

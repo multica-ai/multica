@@ -73,7 +73,8 @@
     "no_description": "설명 없음",
     "fallback_runtime_cloud": "클라우드",
     "actions_aria": "행 작업",
-    "task_count_other": "실행 {{count}}개"
+    "task_count_other": "실행 {{count}}개",
+    "queued_count_other": "대기 {{count}}개"
   },
   "activity_tooltip": {
     "last_7_days": "최근 7일",
