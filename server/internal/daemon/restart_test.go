@@ -149,6 +149,23 @@ func TestManualRestartNotAdvertisedForDesktopOrStaleHandoff(t *testing.T) {
 	}
 }
 
+func TestManualRestartAcceptsHandoffFromCloudWebsiteAddress(t *testing.T) {
+	for previous, want := range map[string]bool{
+		"https://multica.ai":         true, // an older CLI's address for the same server
+		"https://api.multica.ai":     true,
+		"https://staging.multica.ai": false,
+		"":                           false,
+	} {
+		d, _ := newSelfReloadTestDaemon(t, "v1")
+		d.client = NewClient("https://api.multica.ai")
+		d.cfg.ServerBaseURL = "https://api.multica.ai"
+		d.EnableManualRestart(nil, &RestartHandoff{Server: previous, At: time.Now(), Receipt: strings.Repeat("1", 32)})
+		if got := d.previousRestart != nil; got != want {
+			t.Errorf("handoff from %q accepted = %v, want %v", previous, got, want)
+		}
+	}
+}
+
 func TestRestartRereadsLocalOverrideAndSurfacesFallback(t *testing.T) {
 	redirectTestHome(t, t.TempDir())
 	stubAgentProbe(t, map[string]AgentEntry{})

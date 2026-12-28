@@ -513,6 +513,43 @@ func TestTerminalReportFindsOtherNamespacesWithoutAdoptingThem(t *testing.T) {
 	}
 }
 
+// CLIs that used the hosted cloud's website address hashed that address into
+// their state directory names. The upgraded daemon must still find that state.
+func TestDaemonStateSurvivesMoveFromCloudWebsiteToAPI(t *testing.T) {
+	root := t.TempDir()
+	website := Config{ServerBaseURL: "https://multica.ai", WorkspacesRoot: root, DaemonID: "d1"}
+	api := website
+	api.ServerBaseURL = "https://api.multica.ai"
+	apiDir := daemonStateDir(api, ".pending-terminal-reports")
+
+	if err := newTerminalReportStore(website).enqueue(terminalTaskReport{kind: terminalTaskReportComplete, taskID: "t1", output: "done"}); err != nil {
+		t.Fatalf("enqueue before the upgrade: %v", err)
+	}
+	items, err := newTerminalReportStore(api).list()
+	if err != nil || len(items) != 1 || items[0].report.taskID != "t1" {
+		t.Fatalf("reports after the upgrade = %+v, %v; want t1", items, err)
+	}
+
+	// Another profile, daemon or server never picks that directory up.
+	for name, other := range map[string]Config{
+		"profile": {ServerBaseURL: api.ServerBaseURL, WorkspacesRoot: root, DaemonID: "d1", Profile: "work"},
+		"daemon":  {ServerBaseURL: api.ServerBaseURL, WorkspacesRoot: root, DaemonID: "d2"},
+		"server":  {ServerBaseURL: "https://multica.example.com", WorkspacesRoot: root, DaemonID: "d1"},
+	} {
+		if items, err := newTerminalReportStore(other).list(); err != nil || len(items) != 0 {
+			t.Errorf("different %s found %d reports, %v", name, len(items), err)
+		}
+	}
+
+	// A daemon that already has state under the API address keeps using it.
+	if err := os.MkdirAll(apiDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := daemonStateDir(api, ".pending-terminal-reports"); got != apiDir {
+		t.Fatalf("state dir = %s, want %s", got, apiDir)
+	}
+}
+
 func TestRunBatchPollerReleasesSlotAfterTerminalRetryExhaustion(t *testing.T) {
 	defer noSleepRetry(t)()
 	previousSchedule := defaultTerminalRetrySchedule
