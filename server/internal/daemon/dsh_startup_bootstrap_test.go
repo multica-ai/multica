@@ -30,6 +30,27 @@ func TestStartupMayProceedWithoutRuntimes(t *testing.T) {
 		}
 	})
 
+	t.Run("a dsh-only host with no credential earns the exception", func(t *testing.T) {
+		d := &Daemon{}
+		d.cfg.Agents = map[string]AgentEntry{"dsh": {Path: "/fake/dsh"}}
+		d.dshNoCredential.Store(true)
+		if !d.startupMayProceedWithoutRuntimes(registerFailure) {
+			t.Fatal("dsh-only host with no model credential failed startup instead of waiting")
+		}
+	})
+
+	t.Run("the no-credential exception requires dsh to be the only provider", func(t *testing.T) {
+		d := &Daemon{}
+		d.cfg.Agents = map[string]AgentEntry{
+			"dsh":    {Path: "/fake/dsh"},
+			"claude": {Path: "/fake/claude"},
+		}
+		d.dshNoCredential.Store(true)
+		if d.startupMayProceedWithoutRuntimes(registerFailure) {
+			t.Error("a multi-provider host was allowed to start on the no-credential exception")
+		}
+	})
+
 	t.Run("nothing else does", func(t *testing.T) {
 		d := &Daemon{}
 		// The same failure with no install running: a genuinely empty machine
@@ -49,6 +70,21 @@ func TestStartupMayProceedWithoutRuntimes(t *testing.T) {
 		} {
 			if d.startupMayProceedWithoutRuntimes(err) {
 				t.Errorf("%s failure was treated as the install bootstrap", name)
+			}
+		}
+
+		// The no-credential wait is equally narrow: an unrelated startup
+		// failure must still fail, even when dsh is the only provider.
+		d.dshInstallInFlight.Store(false)
+		d.cfg.Agents = map[string]AgentEntry{"dsh": {Path: "/fake/dsh"}}
+		d.dshNoCredential.Store(true)
+		for name, err := range map[string]error{
+			"auth":    errors.New("list workspaces: 401 unauthorized"),
+			"network": errors.New("list workspaces: connection refused"),
+			"none":    nil,
+		} {
+			if d.startupMayProceedWithoutRuntimes(err) {
+				t.Errorf("%s failure was treated as the no-credential bootstrap", name)
 			}
 		}
 	})

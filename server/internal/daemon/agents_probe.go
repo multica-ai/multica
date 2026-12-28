@@ -449,14 +449,14 @@ type dshProbeResult struct {
 	repairSummary string
 }
 
-// dshProbeTimeout bounds one `--probe`.
+// dshProbeTimeout bounds one DSH profile probe (`--probe` or `--list-models`).
 //
 // The healthy path boots a whole DSH process — on a Desktop install that means
 // starting the app's Electron binary as node — and then prints one line. Five
 // seconds was too thin for that on a cold VM, and cutting a slow-but-healthy
 // probe short reports it as unusable. This is generous instead, because the
-// cost is paid only by a probe that has nothing to say, and it stays well
-// inside the daemon's own 45s startup window.
+// cost is paid only by a probe that has nothing to say, and two probes still
+// stay well inside the daemon's own 45s startup window.
 //
 // A manifest that does not name the runtime returns before this budget.
 // Probing that state hangs, and the manifest is enough to call it missing.
@@ -465,6 +465,89 @@ type dshProbeResult struct {
 //
 // A var so tests can shrink it instead of waiting out a real timeout.
 var dshProbeTimeout = 15 * time.Second
+
+// dshModelProbeFrame is one models frame printed by
+// `dsh --profile multica --list-models`. Models is a pointer so a frame that
+// omits the field is not mistaken for a confirmed empty catalog.
+type dshModelProbeFrame struct {
+	Version int                `json:"v"`
+	Type    string             `json:"type"`
+	Models  *[]json.RawMessage `json:"models"`
+}
+
+type dshModelProbeVerdict int
+
+const (
+	// dshModelProbeOK: a valid models frame advertised at least one model.
+	dshModelProbeOK dshModelProbeVerdict = iota
+	// dshModelProbeEmpty: a valid models frame advertised zero models. DSH
+	// answered the protocol, so this is a confirmed state — on a profile with
+	// no credential, `--probe` succeeds while `--list-models` returns an empty
+	// catalog and every task fails at launch with MISSING_CREDENTIAL.
+	dshModelProbeEmpty
+	// dshModelProbeUnavailable: no valid models frame was learned. Transient,
+	// like dshProbeUnavailable — a timeout or malformed answer says nothing
+	// about whether the profile has a credential.
+	dshModelProbeUnavailable
+)
+
+type dshModelProbeResult struct {
+	verdict dshModelProbeVerdict
+	detail  string
+}
+
+// parseDshModelsCatalog returns the number of models advertised by the valid
+// v1 models frames in output and whether any such frame was present.
+func parseDshModelsCatalog(output string) (int, bool) {
+	models := 0
+	found := false
+	for _, line := range strings.Split(output, "\n") {
+		var frame dshModelProbeFrame
+		if json.Unmarshal([]byte(line), &frame) != nil {
+			continue
+		}
+		if frame.Version != agent.DshProtocolVersion || frame.Type != "models" || frame.Models == nil {
+			continue
+		}
+		found = true
+		models += len(*frame.Models)
+	}
+	return models, found
+}
+
+// probeDshModelCatalog classifies one `--list-models` attempt.
+//
+// `--probe` answers whether the profile speaks the Multica protocol, not
+// whether DSH can talk to a model provider. A profile with no credential
+// answers `--probe` and then returns a valid models frame with zero models.
+// Separating that valid empty frame from a failed probe is what lets the
+// daemon take the runtime offline for the former while still treating the
+// latter as transient.
+func probeDshModelCatalog(ctx context.Context, executablePath string) dshModelProbeResult {
+	if ctx.Err() != nil {
+		return dshModelProbeResult{verdict: dshModelProbeUnavailable}
+	}
+	ctx, cancel := context.WithTimeout(ctx, dshProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executablePath, "--profile", dshMulticaProfileName, "--list-models")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	runErr := processtree.Run(ctx, cmd, time.Second)
+
+	// The frame decides, not the exit status, for the same reason --probe
+	// classifies its frame first: a profile that printed a valid answer has
+	// answered, whatever the process did on its way out.
+	if models, ok := parseDshModelsCatalog(stdout.String()); ok {
+		if models == 0 {
+			return dshModelProbeResult{verdict: dshModelProbeEmpty}
+		}
+		return dshModelProbeResult{verdict: dshModelProbeOK}
+	}
+	return dshModelProbeResult{
+		verdict: dshModelProbeUnavailable,
+		detail:  dshProbeDiagnostic(runErr, stdout.Bytes(), stderr.Bytes()),
+	}
+}
 
 // parseDshProbeFrame returns the first decodable probe frame in the output.
 func parseDshProbeFrame(output string) (dshProbeFrame, bool) {

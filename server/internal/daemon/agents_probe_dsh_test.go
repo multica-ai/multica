@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -24,6 +26,10 @@ import (
 // that failed both would be a broken CLI, which the daemon now classifies as a
 // failed version probe and never as a profile verdict.
 func dshProbeFixture(t *testing.T, body string, manifest bool) string {
+	return dshProbeFixtureWithModels(t, body, dshModelsOKFrame, manifest)
+}
+
+func dshProbeFixtureWithModels(t *testing.T, body, modelsBody string, manifest bool) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("DSH_HOME", home)
@@ -37,7 +43,7 @@ func dshProbeFixture(t *testing.T, body string, manifest bool) string {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "dsh")
-	script := "#!/bin/sh\ncase \"$*\" in\n  *--probe*) " + body + " ;;\n  *) printf '%s\\n' '0.1.2-rc.1' ;;\nesac\n"
+	script := "#!/bin/sh\ncase \"$*\" in\n  *--probe*) " + body + " ;;\n  *--list-models*) " + modelsBody + " ;;\n  *) printf '%s\\n' '0.1.2-rc.1' ;;\nesac\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +51,10 @@ func dshProbeFixture(t *testing.T, body string, manifest bool) string {
 }
 
 const dshProbeOKFrame = `printf '%s\n' '{"v":1,"type":"probe","runtime":"dsh","plugin_version":"test","protocol_version":1}'`
+
+const dshModelsOKFrame = `printf '%s\n' '{"v":1,"type":"models","models":[{"id":"deepseek-official/deepseek-v4-flash","label":"DeepSeek V4 Flash","provider":"DeepSeek","default":true}]}'`
+
+const dshModelsEmptyFrame = `printf '%s\n' '{"v":1,"type":"models","models":[]}'`
 
 // shortenDshProbeTimeoutForHang is for a fixture whose probe never answers, so
 // the test waits out a short budget instead of the production one. A fixture
@@ -370,6 +380,230 @@ func TestProbeBuiltinRuntime_DshWithoutMulticaProfile(t *testing.T) {
 				t.Fatalf("reason = %q, want it to name the missing runtime profile", reason)
 			}
 		})
+	}
+}
+
+// `--probe` answers whether the profile speaks the protocol, not whether DSH
+// can reach a model provider. A valid models frame with no models is a
+// confirmed empty catalog; everything else that fails to produce a valid frame
+// is transient.
+func TestProbeDshModelCatalog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	tests := []struct {
+		name  string
+		body  string
+		hangs bool
+		want  dshModelProbeVerdict
+	}{
+		{name: "models frame with one model", body: dshModelsOKFrame, want: dshModelProbeOK},
+		{name: "valid empty models frame", body: dshModelsEmptyFrame, want: dshModelProbeEmpty},
+		{name: "noise around empty models frame", body: `printf '%s\n' 'loading profile' '{"v":1,"type":"models","models":[]}' 'done'`, want: dshModelProbeEmpty},
+		{name: "valid frame followed by non-zero exit", body: dshModelsEmptyFrame + `; exit 3`, want: dshModelProbeEmpty},
+		{name: "models frame missing models field", body: `printf '%s\n' '{"v":1,"type":"models"}'`, want: dshModelProbeUnavailable},
+		{name: "wrong protocol version", body: `printf '%s\n' '{"v":2,"type":"models","models":[]}'`, want: dshModelProbeUnavailable},
+		{name: "non-models frame", body: `printf '%s\n' '{"v":1,"type":"probe","runtime":"dsh","protocol_version":1}'`, want: dshModelProbeUnavailable},
+		{name: "unparseable output", body: `printf '%s\n' 'not json at all'`, want: dshModelProbeUnavailable},
+		{name: "non-zero exit without frame", body: `printf '%s\n' 'no credential' >&2; exit 1`, want: dshModelProbeUnavailable},
+		{name: "timeout", body: `exec sleep 30`, hangs: true, want: dshModelProbeUnavailable},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.hangs {
+				shortenDshProbeTimeoutForHang(t)
+			}
+			path := dshProbeFixtureWithModels(t, dshProbeOKFrame, tc.body, true)
+			if got := probeDshModelCatalog(context.Background(), path).verdict; got != tc.want {
+				t.Fatalf("probeDshModelCatalog() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("a cancelled round stays transient", func(t *testing.T) {
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, dshModelsOKFrame, true)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if got := probeDshModelCatalog(ctx, path).verdict; got != dshModelProbeUnavailable {
+			t.Fatalf("probeDshModelCatalog() = %v, want %v", got, dshModelProbeUnavailable)
+		}
+	})
+
+	t.Run("diagnostic is kept for a failed probe", func(t *testing.T) {
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, `printf '%s\n' 'synthetic catalog startup failure' >&2; exit 1`, true)
+		result := probeDshModelCatalog(context.Background(), path)
+		if result.verdict != dshModelProbeUnavailable || !strings.Contains(result.detail, "synthetic catalog startup failure") {
+			t.Fatalf("probeDshModelCatalog() = %+v, want unavailable with diagnostic", result)
+		}
+	})
+}
+
+// A DSH profile can answer the protocol probe while its model catalog is empty
+// because no credential is configured. Such a runtime must not be advertised
+// online: every task would fail at launch with MISSING_CREDENTIAL. The
+// deterministic verdict must stay recoverable as soon as models are listed.
+func TestProbeBuiltinRuntime_DshNoCredential(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	origDelay, origWindow := runtimeVersionProbeRetryDelay, runtimeVersionProbeRetryWindow
+	t.Cleanup(func() {
+		runtimeVersionProbeRetryDelay, runtimeVersionProbeRetryWindow = origDelay, origWindow
+	})
+	runtimeVersionProbeRetryDelay = time.Millisecond
+	runtimeVersionProbeRetryWindow = time.Second
+
+	newDaemon := func() *Daemon {
+		return &Daemon{
+			logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+			agentVersions: map[string]string{},
+		}
+	}
+
+	t.Run("empty catalog is a confirmed no-credential verdict", func(t *testing.T) {
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, dshModelsEmptyFrame, true)
+		record := filepath.Join(t.TempDir(), "provisioned.log")
+		t.Setenv(dshProfileBundleEnv, "@multica-ai/dsh-runtime")
+		t.Setenv("DSH_TEST_RECORD", record)
+		d := newDaemon()
+
+		probe := d.probeBuiltinRuntime(context.Background(), "dsh", AgentEntry{Path: path, Command: "dsh"})
+		if probe.verdict != builtinProbeNoCredential {
+			t.Fatalf("verdict = %v (reason %q), want %v", probe.verdict, probe.reason, builtinProbeNoCredential)
+		}
+		if !strings.Contains(probe.reason, "sign in to DSH") || !strings.Contains(probe.reason, "DEEPSEEK_API_KEY") {
+			t.Fatalf("reason = %q, want sign-in and DEEPSEEK_API_KEY guidance", probe.reason)
+		}
+		if !demotableBuiltinProbeVerdict(probe.verdict) {
+			t.Fatal("no-credential verdict is not demotable; the runtime would stay online")
+		}
+		if !d.dshNoCredential.Load() {
+			t.Fatal("daemon did not remember the no-credential wait for startup")
+		}
+		time.Sleep(50 * time.Millisecond)
+		if _, err := os.Stat(record); !os.IsNotExist(err) {
+			t.Fatalf("credentialless profile triggered provisioning: %v", err)
+		}
+	})
+
+	t.Run("models clear the wait and recover in one round", func(t *testing.T) {
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, dshModelsOKFrame, true)
+		d := newDaemon()
+		d.dshNoCredential.Store(true)
+
+		probe := d.probeBuiltinRuntime(context.Background(), "dsh", AgentEntry{Path: path, Command: "dsh"})
+		if probe.verdict != builtinProbeOK {
+			t.Fatalf("verdict = %v (reason %q), want OK once models are listed", probe.verdict, probe.reason)
+		}
+		if d.dshNoCredential.Load() {
+			t.Fatal("no-credential wait survived a successful catalog probe")
+		}
+	})
+
+	t.Run("transient catalog failure stays inconclusive", func(t *testing.T) {
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, `printf '%s\n' 'temporary model list failure' >&2; exit 1`, true)
+		d := newDaemon()
+
+		probe := d.probeBuiltinRuntime(context.Background(), "dsh", AgentEntry{Path: path, Command: "dsh"})
+		if probe.verdict != builtinProbeUnavailable {
+			t.Fatalf("verdict = %v (reason %q), want transient unavailable", probe.verdict, probe.reason)
+		}
+		if demotableBuiltinProbeVerdict(probe.verdict) {
+			t.Fatal("a failed catalog probe was treated as a reason to demote a runtime")
+		}
+		if !strings.Contains(probe.reason, "model catalog probe returned no usable answer") {
+			t.Errorf("reason = %q, want it to name the model catalog probe", probe.reason)
+		}
+		if !strings.Contains(probe.reason, "temporary model list failure") {
+			t.Errorf("reason = %q, want the redacted probe diagnostic", probe.reason)
+		}
+		if d.dshNoCredential.Load() {
+			t.Fatal("transient catalog failure was remembered as missing credentials")
+		}
+	})
+
+	t.Run("fast transient failure retries and recovers in the same round", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "listed-once")
+		modelsOnce := "if [ ! -f \"$DSH_MODEL_PROBE_MARKER\" ]; then touch \"$DSH_MODEL_PROBE_MARKER\"; printf '%s\\n' 'temporary failure' >&2; exit 1; fi; " + dshModelsOKFrame
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, modelsOnce, true)
+		t.Setenv("DSH_MODEL_PROBE_MARKER", marker)
+		d := newDaemon()
+
+		probe := d.probeBuiltinRuntime(context.Background(), "dsh", AgentEntry{Path: path, Command: "dsh"})
+		if probe.verdict != builtinProbeOK {
+			t.Fatalf("verdict = %v (reason %q), want OK after the retry", probe.verdict, probe.reason)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("model probe marker was not written: %v", err)
+		}
+	})
+
+	t.Run("dsh-only startup waits for a credential and recovers", func(t *testing.T) {
+		path := dshProbeFixtureWithModels(t, dshProbeOKFrame, dshModelsEmptyFrame, true)
+		d := newDaemon()
+		d.cfg.Agents = map[string]AgentEntry{"dsh": {Path: path, Command: "dsh"}}
+
+		probe := d.probeBuiltinRuntime(context.Background(), "dsh", AgentEntry{Path: path, Command: "dsh"})
+		if probe.verdict != builtinProbeNoCredential {
+			t.Fatalf("verdict = %v (reason %q), want %v", probe.verdict, probe.reason, builtinProbeNoCredential)
+		}
+		registerFailure := fmt.Errorf("%w for any of the 1 workspace(s)", errNoWorkspaceRuntimesRegistered)
+		if !d.startupMayProceedWithoutRuntimes(registerFailure) {
+			t.Fatal("DSH-only host with no credential failed startup instead of waiting")
+		}
+
+		healthy := "#!/bin/sh\ncase \"$*\" in\n  *--probe*) " + dshProbeOKFrame + " ;;\n  *--list-models*) " + dshModelsOKFrame + " ;;\n  *) printf '%s\\n' '0.1.2-rc.1' ;;\nesac\n"
+		if err := os.WriteFile(path, []byte(healthy), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		recovered := d.probeBuiltinRuntime(context.Background(), "dsh", AgentEntry{Path: path, Command: "dsh"})
+		if recovered.verdict != builtinProbeOK {
+			t.Fatalf("recovered verdict = %v (reason %q), want OK", recovered.verdict, recovered.reason)
+		}
+		if d.startupMayProceedWithoutRuntimes(registerFailure) {
+			t.Fatal("no-credential startup wait survived recovery")
+		}
+	})
+}
+
+// The startup path must keep a dsh-only host alive while its credential is
+// missing, then pick the workspace and register dsh on a later sync once
+// models are listed — no daemon restart.
+func TestSyncWorkspacesDshNoCredentialWaitsAndRecovers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	fx := newBatchFixture(t)
+	d := fx.daemon
+	path := dshProbeFixtureWithModels(t, dshProbeOKFrame, dshModelsEmptyFrame, true)
+	agents := map[string]AgentEntry{"dsh": {Path: path, Command: "dsh"}}
+	d.cfg.Agents = agents
+	stubAgentProbe(t, agents)
+	fx.setWorkspaces(WorkspaceInfo{ID: "ws-1", Name: "one"})
+
+	err := d.syncWorkspacesFromAPI(context.Background(), false)
+	if !errors.Is(err, errNoWorkspaceRuntimesRegistered) {
+		t.Fatalf("sync error = %v, want errNoWorkspaceRuntimesRegistered", err)
+	}
+	if !strings.Contains(err.Error(), "DEEPSEEK_API_KEY") {
+		t.Fatalf("startup error = %q, want the no-credential reason", err)
+	}
+	if !d.startupMayProceedWithoutRuntimes(err) {
+		t.Fatal("dsh-only host with no credential failed startup instead of waiting")
+	}
+
+	healthy := "#!/bin/sh\ncase \"$*\" in\n  *--probe*) " + dshProbeOKFrame + " ;;\n  *--list-models*) " + dshModelsOKFrame + " ;;\n  *) printf '%s\\n' '0.1.2-rc.1' ;;\nesac\n"
+	if err := os.WriteFile(path, []byte(healthy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.syncWorkspacesFromAPI(context.Background(), false); err != nil {
+		t.Fatalf("sync after models appeared: %v", err)
+	}
+	if got := registeredProviders(t, d, "ws-1"); len(got) != 1 || got[0] != "dsh" {
+		t.Fatalf("registered providers = %v, want [dsh] after recovery", got)
+	}
+	if d.startupMayProceedWithoutRuntimes(errNoWorkspaceRuntimesRegistered) {
+		t.Fatal("no-credential startup wait survived recovery")
 	}
 }
 

@@ -638,6 +638,13 @@ type Daemon struct {
 	// tell "wait, this resolves itself" from "a human has to act".
 	dshInstallInFlight atomic.Bool
 
+	// dshNoCredential is set when a DSH probe answers with a valid empty model
+	// catalog and cleared by the first probe that lists a model. Startup uses
+	// it to keep a host whose only provider is dsh alive while the user signs
+	// in or sets DEEPSEEK_API_KEY, instead of exiting before the credential can
+	// appear.
+	dshNoCredential atomic.Bool
+
 	// dshInstallWaits are the runtime rows taken offline while an automatic
 	// profile install was still running, so their stated cause claims the wait
 	// resolves itself. An install that ends without a profile has to withdraw
@@ -2695,6 +2702,12 @@ const (
 	// Deterministic like the two above — the same binary keeps refusing until
 	// someone installs the profile — and the reason carries that repair.
 	builtinProbeMissingProfile
+	// builtinProbeNoCredential: the CLI runs and its DSH profile answers
+	// `--probe`, but `--list-models` returns a valid empty model catalog. DSH
+	// has no usable model credential, so every task would fail at launch with
+	// MISSING_CREDENTIAL; the runtime must not be advertised online. Recovers
+	// on the first round whose catalog lists a model.
+	builtinProbeNoCredential
 	// A bridge is configured but cannot safely serve work; manual migration only.
 	builtinProbeProfileMigration
 	// builtinProbeIncompatibleProfile: something answered `--probe`, with a
@@ -2727,7 +2740,7 @@ const (
 // learned this round.
 func demotableBuiltinProbeVerdict(verdict builtinProbeVerdict) bool {
 	switch verdict {
-	case builtinProbeBelowMinimum, builtinProbeProtocolSkew, builtinProbeNotExecutable, builtinProbeMissingProfile, builtinProbeProfileMigration:
+	case builtinProbeBelowMinimum, builtinProbeProtocolSkew, builtinProbeNotExecutable, builtinProbeMissingProfile, builtinProbeNoCredential, builtinProbeProfileMigration:
 		return true
 	}
 	return false
@@ -2778,6 +2791,17 @@ const dshIncompatibleProfileReason = "the Multica runtime profile answers with a
 // deliberately not phrased as a version problem, which would send a reader
 // looking in the wrong place.
 const dshProbeFailedReason = "the DSH runtime profile probe returned no usable answer"
+
+// dshModelProbeFailedReason is the transient reason for a `--list-models`
+// probe that produced no usable models frame. It is kept separate from the
+// profile probe failure because the profile is installed and answers.
+const dshModelProbeFailedReason = "the DSH model catalog probe returned no usable answer"
+
+// dshNoCredentialReason is the /health reason for a DSH profile that answers
+// the protocol probe but returns a valid empty model catalog. It names the
+// two ways to give DSH a model credential so the user is not sent to reinstall
+// a working CLI or reinstall a working profile.
+const dshNoCredentialReason = "the DSH runtime profile has no usable model credential; sign in to DSH or provide DEEPSEEK_API_KEY so the profile can list a model"
 
 // runtimeVerdict is one provider's confirmed verdict: the human reason that
 // goes to /health and the daemon log, plus — when the cause is one the user has
@@ -3003,7 +3027,35 @@ probeLoop:
 			profileProbe := probeDshMulticaProfile(ctx, resolved.Path)
 			switch profileProbe.verdict {
 			case dshProbeOK:
+				// A profile that speaks the protocol can still have no usable
+				// model catalog. Distinguish a valid empty catalog from a failed
+				// catalog probe: the first is a confirmed missing credential,
+				// while the second says nothing about credentials and retries.
+				modelProbe := probeDshModelCatalog(ctx, resolved.Path)
+				switch modelProbe.verdict {
+				case dshModelProbeOK:
+					d.dshNoCredential.Store(false)
+				case dshModelProbeEmpty:
+					d.dshNoCredential.Store(true)
+					d.logger.Warn("skip registering runtime: DSH Multica runtime profile has no model credential",
+						"name", name, "path", resolved.Path)
+					return builtinProbeResult{version: "", reason: dshNoCredentialReason, verdict: builtinProbeNoCredential}
+				default:
+					transientReason = fmt.Sprintf("%s (DSH %s; profile %q)", dshModelProbeFailedReason, dshDiagnosticOutput([]byte(version)), dshMulticaProfileManifestPath())
+					if modelProbe.detail != "" {
+						transientReason += ": " + modelProbe.detail
+					}
+					lastErr = errors.New(transientReason)
+					if time.Since(startedAt) >= runtimeVersionProbeRetryWindow {
+						break probeLoop
+					}
+					if attempts < runtimeVersionProbeAttempts {
+						d.logger.Debug("dsh model catalog probe failed; retrying", "name", name, "attempt", attempts)
+					}
+					continue
+				}
 			case dshProbeNeedsMigration:
+				d.dshNoCredential.Store(false)
 				reason := dshProfileMigrationReason
 				offlineDetail := reason
 				if profileProbe.detail != "" {
@@ -3014,6 +3066,7 @@ probeLoop:
 					"name", name, "path", resolved.Path, "error", reason)
 				return builtinProbeResult{version: "", reason: reason, verdict: builtinProbeProfileMigration, offlineDetail: offlineDetail}
 			case dshProbeMissingProfile:
+				d.dshNoCredential.Store(false)
 				d.logger.Warn("skip registering runtime: DSH Multica runtime profile is not installed",
 					"name", name, "path", resolved.Path)
 				reason := dshMissingProfileReason
@@ -3022,6 +3075,7 @@ probeLoop:
 				}
 				return builtinProbeResult{version: "", reason: reason, verdict: builtinProbeMissingProfile}
 			case dshProbeIncompatible:
+				d.dshNoCredential.Store(false)
 				d.logger.Warn("skip registering runtime: DSH Multica runtime profile speaks another protocol",
 					"name", name, "path", resolved.Path)
 				return builtinProbeResult{version: "", reason: dshIncompatibleProfileReason, verdict: builtinProbeIncompatibleProfile}
@@ -4810,8 +4864,13 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 	for backoff := handoffRetryMin; ; backoff = min(backoff*2, handoffRetryMax) {
 		err := d.syncWorkspaces(ctx, false, d.listStartupWorkspaces)
 		if d.startupMayProceedWithoutRuntimes(err) {
-			d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
-				"the runtime registers when it finishes")
+			if d.dshInstallInFlight.Load() {
+				d.logger.Warn("starting with no runtimes registered: an automatic DSH runtime profile install is still running; " +
+					"the runtime registers when it finishes")
+			} else {
+				d.logger.Warn("starting with no runtimes registered: the DSH runtime has no usable model credential; " +
+					"the runtime registers after signing in to DSH or setting DEEPSEEK_API_KEY")
+			}
 			return nil
 		}
 		if err == nil || ctx.Err() != nil || !d.cfg.HandoffSuccessor || isStartupRefusal(err) {
@@ -4851,20 +4910,45 @@ const (
 // startupMayProceedWithoutRuntimes reports whether a startup that registered
 // nothing may continue anyway.
 //
-// Exactly one situation qualifies: the daemon has just started installing the
-// DSH runtime profile itself. On a host whose only provider is a dsh without
-// that profile, failing here is a deadlock rather than a fail-fast — the probe
-// starts the install, this error kills the process milliseconds later, the
-// install's process tree dies with it, and the next start repeats all of it.
-// The feature exists precisely for that host, so on it the feature could never
-// once complete.
+// Two situations qualify:
+//
+//   - The daemon has just started installing the DSH runtime profile itself.
+//     On a host whose only provider is a dsh without that profile, failing
+//     here is a deadlock rather than a fail-fast — the probe starts the
+//     install, this error kills the process milliseconds later, the install's
+//     process tree dies with it, and the next start repeats all of it. The
+//     feature exists precisely for that host, so on it the feature could never
+//     once complete.
+//   - dsh is the only provider and its model catalog was a valid empty frame:
+//     DSH is installed and its profile speaks the protocol, but no credential
+//     is configured yet. Exiting now would leave nothing running to pick up
+//     the models after the user signs in or provides DEEPSEEK_API_KEY; the
+//     workspace sync loop retries discovery until the catalog lists a model.
 //
 // Nothing else is forgiven. An unreachable server, a rejected token, and a
 // genuinely empty machine all still fail startup, because for those the daemon
 // has no reason to believe the answer is coming. A handoff successor instead
 // waits unless it was refused; see isStartupRefusal.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
-	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
+	if !errors.Is(err, errNoWorkspaceRuntimesRegistered) {
+		return false
+	}
+	if d.dshInstallInFlight.Load() {
+		return true
+	}
+	return d.dshNoCredential.Load() && d.dshIsOnlyProvider()
+}
+
+// dshIsOnlyProvider reports whether dsh is the only built-in provider
+// discovered on this machine. A no-credential wait only excuses startup when
+// there is no other provider that could have registered.
+func (d *Daemon) dshIsOnlyProvider() bool {
+	agents := d.agents()
+	if len(agents) != 1 {
+		return false
+	}
+	_, ok := agents["dsh"]
+	return ok
 }
 
 // trackedWorkspaceCount reports how many workspaces the daemon currently hosts.

@@ -234,7 +234,7 @@ func TestDshCoreCompatibilityDemotionRequiresConfirmationAndRecovers(t *testing.
 	if !strings.Contains(d.skippedAgentsSnapshot()["dsh"], "unrelated-private-startup-text") {
 		t.Error("daemon diagnostic lost local startup output")
 	}
-	healthy := "#!/bin/sh\n" + dshProbeOKFrame + "\n"
+	healthy := "#!/bin/sh\ncase \"$*\" in\n  *--probe*) " + dshProbeOKFrame + " ;;\n  *--list-models*) " + dshModelsOKFrame + " ;;\n  *) printf '%s\\n' '0.2.2-rc.3' ;;\nesac\n"
 	if err := os.WriteFile(path, []byte(healthy), 0755); err != nil {
 		t.Fatal(err)
 	}
