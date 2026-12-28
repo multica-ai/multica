@@ -98,6 +98,8 @@ If the trigger preview still lists an agent, untick it before sending.
 
 An @-mention cannot bypass an agent's Access. When you lack permission to run the target, the target is archived, or it has no available runtime, the trigger preview explains that it won't start; the comment itself still posts normally. See [Agents](/agents#permissions-and-access) for the three Access levels.
 
+The same goes for a plain comment that names no one. If it would go to the agent you replied to, or to the issue's agent assignee, and you lack permission to run that agent, the preview says so before you send. Ask the agent's owner for access, or @-mention an agent you can run.
+
 ## Agents mentioning each other
 
 When an agent mentions itself on the issue its current run belongs to, the comment is saved without starting another run, even in a different thread. Self-mentions on another issue can still start a run, subject to Access.

@@ -9,6 +9,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type {
   Attachment,
   Comment,
+  CommentTriggerPreview,
   TimelineEntry,
   Reaction,
 } from "@multica/core/types";
@@ -52,7 +53,7 @@ import {
 import { toast } from "sonner";
 import { useT } from "../../i18n";
 import { commentWriteErrorMessage } from "../comment-write-error";
-import { blockedShortReasonLabel } from "../blocked-trigger-copy";
+import { blockedShortReasonLabel, implicitRefusalSource, implicitRefusalToast } from "../blocked-trigger-copy";
 import { composerFocusFor, replyComposerFocusFor } from "../components/composer-focus";
 
 type TLCache = TimelineEntry[];
@@ -371,6 +372,19 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       // enumeration-safety). Several refusals fall back to a count.
       if (unhandled.length === 1) {
         const outcome = unhandled[0]!;
+        // An implicit refusal repeats on every comment of someone who may only
+        // want to talk to people here, so it is told once: by the composer's
+        // chip, or by this toast when it was sent before the preview answered.
+        const source = implicitRefusalSource(outcome);
+        if (source) {
+          const previewed = qc
+            .getQueriesData<CommentTriggerPreview>({ queryKey: issueKeys.commentTriggerPreview(issueId) })
+            .some(([, preview]) =>
+              preview?.blocked?.some((b) => b.target_id === outcome.target_id && b.source === source),
+            );
+          if (!previewed) toast.warning(implicitRefusalToast(source, t));
+          return;
+        }
         const name = mentionLabelsByTarget(content ?? "").get(
           `${outcome.target_type}:${outcome.target_id}`,
         );
@@ -388,7 +402,7 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
         t(($) => $.comment.posted_partial_trigger, { count: unhandled.length }),
       );
     },
-    [t],
+    [qc, issueId, t],
   );
 
   const submitComment = useCallback(
