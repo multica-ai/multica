@@ -9820,6 +9820,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentCustomEnv = task.Agent.CustomEnv
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if env.CodexAuthSource != "" {
+		agentEnv["MULTICA_CODEX_AUTH_SOURCE"] = env.CodexAuthSource
+	}
 	if err := taskAccount.applyEnv(agentEnv, env.CodexHome); err != nil {
 		return TaskResult{}, err
 	}

@@ -328,6 +328,9 @@ type Environment struct {
 	LocalWorktree *LocalWorktree
 	// CodexHome is the path to the per-task CODEX_HOME directory (set only for codex provider).
 	CodexHome string
+	// CodexAuthSource is the shared credential selected for CodexHome. It keys
+	// cross-process OAuth locking even when the task auth file is a local copy.
+	CodexAuthSource string
 	// ClaudeSettingsPath is a task-local --settings JSON file that applies
 	// disabled runtime-skill policy without mutating the user's Claude config.
 	ClaudeSettingsPath string
@@ -688,6 +691,7 @@ func Prepare(params PrepareParams, logger *slog.Logger) (*Environment, error) {
 			return nil, fmt.Errorf("execenv: hydrate codex skills: %w", err)
 		}
 		env.CodexHome = codexHome
+		env.CodexAuthSource = filepath.Join(resolveSharedCodexHome(), "auth.json")
 	}
 
 	if params.Provider == "claude" {

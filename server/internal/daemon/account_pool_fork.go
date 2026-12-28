@@ -515,7 +515,9 @@ func (t *taskAccount) applyEnv(env map[string]string, codexHome string) error {
 		if source == "" {
 			return errors.New("account pool: cannot resolve the default CODEX_HOME")
 		}
-		return linkCodexAuth(codexHome, filepath.Join(source, "auth.json"))
+		authSource := filepath.Join(source, "auth.json")
+		env["MULTICA_CODEX_AUTH_SOURCE"] = authSource
+		return linkCodexAuth(codexHome, authSource)
 	}
 	return nil
 }

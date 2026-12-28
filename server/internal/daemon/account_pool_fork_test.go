@@ -289,16 +289,23 @@ func TestApplyEnvCodexRelinksAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	lease := &taskAccount{pool: p, provider: "codex", spec: p.providers["codex"][1], tried: map[string]bool{}}
-	if err := lease.applyEnv(map[string]string{}, taskHome); err != nil {
+	env := map[string]string{}
+	if err := lease.applyEnv(env, taskHome); err != nil {
 		t.Fatal(err)
+	}
+	if want := filepath.Join(lease.spec.Home, "auth.json"); env["MULTICA_CODEX_AUTH_SOURCE"] != want {
+		t.Fatalf("MULTICA_CODEX_AUTH_SOURCE = %q, want %q", env["MULTICA_CODEX_AUTH_SOURCE"], want)
 	}
 	raw, err := os.ReadFile(filepath.Join(taskHome, "auth.json"))
 	if err != nil || string(raw) != `{"OPENAI_API_KEY":"codex-2"}` {
 		t.Fatalf("auth.json = %q, %v", raw, err)
 	}
 	lease.spec = p.providers["codex"][0]
-	if err := lease.applyEnv(map[string]string{}, taskHome); err != nil {
+	if err := lease.applyEnv(env, taskHome); err != nil {
 		t.Fatal(err)
+	}
+	if want := filepath.Join(p.codexSharedHome(), "auth.json"); env["MULTICA_CODEX_AUTH_SOURCE"] != want {
+		t.Fatalf("MULTICA_CODEX_AUTH_SOURCE after switching back = %q, want %q", env["MULTICA_CODEX_AUTH_SOURCE"], want)
 	}
 	if raw, _ := os.ReadFile(filepath.Join(taskHome, "auth.json")); string(raw) != `{"OPENAI_API_KEY":"default"}` {
 		t.Fatalf("auth.json after switching back = %q", raw)

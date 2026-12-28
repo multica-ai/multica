@@ -1150,6 +1150,15 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	}
 	codexArgs := buildCodexArgs(opts, b.cfg.Logger)
 
+	// Keep concurrent task homes from refreshing one shared OAuth grant at the
+	// same time. The release belongs to the turn, not the process: a warm
+	// process may be parked after this turn and reused by a later one.
+	releaseAuthLock, err := acquireCodexAuthLock(runCtx, codexHome, b.cfg.Env["MULTICA_CODEX_AUTH_SOURCE"])
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("wait for shared Codex OAuth credentials: %w", err)
+	}
+
 	// Getting a process is the only step that depends on the warm pool.
 	pooled := b.cfg.WarmPool != nil
 	var proc *codexProcess
@@ -1170,6 +1179,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		var err error
 		proc, err = b.spawnCodexProcess(runtimeCmd, codexArgs, opts, pooled, fingerprint, handshakeTimeout, threadHandshakeTimeout, attempt)
 		if err != nil {
+			releaseAuthLock()
 			cancel()
 			return nil, err
 		}
@@ -1287,6 +1297,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	// readerDone closes → the lifecycle goroutine collects final output and
 	// sends Result.
 	go func() {
+		defer releaseAuthLock()
 		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
