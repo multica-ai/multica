@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -381,6 +382,24 @@ func fetchURLBytes(url string, timeout time.Duration) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
+const updatePermissionDocsURL = "https://multica.ai/docs/troubleshooting#cli-update-fails-with-permission-denied"
+
+// checkUpdateDirWritable reports, before anything is downloaded, that this user
+// cannot replace the binary: the swap creates a file next to it, which a system
+// directory such as /usr/local/bin only allows an administrator to do.
+func checkUpdateDirWritable(dir string) error {
+	probe, err := os.CreateTemp(dir, "multica-update-*")
+	if errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("create temp file: %w; the CLI cannot update itself because your user cannot write to %s. To fix this, see %s", err, dir, updatePermissionDocsURL)
+	}
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	probe.Close()
+	os.Remove(probe.Name())
+	return nil
+}
+
 // UpdateViaDownload downloads the latest release binary from GitHub and replaces
 // the current executable in-place. Returns the combined output message and any error.
 func UpdateViaDownload(targetVersion string) (string, error) {
@@ -397,6 +416,10 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	exePath, err = filepath.EvalSymlinks(exePath)
 	if err != nil {
 		return "", fmt.Errorf("resolve symlink: %w", err)
+	}
+	dir := filepath.Dir(exePath)
+	if err := checkUpdateDirWritable(dir); err != nil {
+		return "", err
 	}
 
 	tag := normalizeReleaseTag(targetVersion)
@@ -464,7 +487,6 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	}
 
 	// Atomic replace: write to temp file, then rename over the original.
-	dir := filepath.Dir(exePath)
 	tmpFile, err := os.CreateTemp(dir, "multica-update-*")
 	if err != nil {
 		return "", fmt.Errorf("create temp file: %w", err)

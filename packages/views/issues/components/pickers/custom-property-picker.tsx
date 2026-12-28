@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { CalendarDays, Check, ExternalLink, X } from "@multica/ui/icons";
+import { CalendarDays, ExternalLink, X } from "@multica/ui/icons";
 import { toast } from "sonner";
 import type { Issue, IssueProperty, IssuePropertyValue } from "@multica/core/types";
 import { hasUnknownActorRef, isListPropertyType, MAX_ISSUE_PROPERTY_SELECT_VALUES } from "@multica/core/types";
@@ -9,12 +9,7 @@ import {
   useSetIssueProperty,
   useUnsetIssueProperty,
 } from "@multica/core/properties";
-import {
-  toDateOnly,
-  dateOnlyToLocalDate,
-  formatDateOnly,
-} from "@multica/core/issues/date";
-import { LazyCalendar } from "@multica/ui/components/ui/lazy-calendar";
+import { formatDateOnly } from "@multica/core/issues/date";
 import {
   Popover,
   PopoverTrigger,
@@ -22,6 +17,8 @@ import {
 } from "@multica/ui/components/ui/popover";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
+import { DateOnlyPopoverBody } from "../../../common/date-only-picker";
+import { useIsIosStandalonePwa } from "../../../platform/standalone";
 import { useLocale, useT } from "../../../i18n";
 import { matchesPinyin } from "../../../editor/extensions/pinyin-match";
 import { PropertyPicker, PickerItem, PickerEmpty } from "./property-picker";
@@ -312,7 +309,7 @@ export function CustomPropertyValueInput({
         />
       );
     case "date": {
-      const date = typeof value === "string" ? dateOnlyToLocalDate(value) : undefined;
+      const dateStr = typeof value === "string" ? value : null;
       return (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
@@ -322,26 +319,15 @@ export function CustomPropertyValueInput({
             {valueTrigger}
           </PopoverTrigger>
           <PopoverContent className="w-auto gap-0 p-0" align="start">
-            {/* Empty value above the calendar — same position as DateOnlyPicker. */}
-            <button
-              type="button"
-              onClick={() => {
-                clear();
+            <DateOnlyPopoverBody
+              value={dateStr}
+              emptyLabel={t(($) => $.pickers.custom_property.none)}
+              onSelect={(next) => {
+                commit(next);
                 setOpen(false);
               }}
-              className="flex w-full items-center gap-3 border-b px-3 py-2 text-left text-body transition-colors hover:bg-accent"
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-                {t(($) => $.pickers.custom_property.none)}
-              </span>
-              <Check className={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${date ? "invisible" : ""}`} />
-            </button>
-            <LazyCalendar
-              mode="single"
-              selected={date}
-              onSelect={(d: Date | undefined) => {
-                if (d) commit(toDateOnly(d));
-                else clear();
+              onClear={() => {
+                clear();
                 setOpen(false);
               }}
             />
@@ -395,6 +381,25 @@ export function CustomPropertyValueInput({
         />
       );
   }
+}
+
+function PropertyLink({ href }: { href: string }) {
+  const { t } = useT("issues");
+  const standalone = useIsIosStandalonePwa();
+  return (
+    <IconButton
+      label={t(($) => $.pickers.custom_property.open_link)}
+      {...(standalone
+        ? {
+            nativeButton: false,
+            role: "link",
+            render: <a href={href} target="_blank" rel="noopener noreferrer" />,
+          }
+        : { type: "button" as const, onClick: () => window.open(href, "_blank", "noopener,noreferrer") })}
+    >
+      <ExternalLink className="size-3.5" />
+    </IconButton>
+  );
 }
 
 /** Popover-with-input editor shared by text / number / url. */
@@ -491,15 +496,7 @@ function TextishPropertyEditor({
             className="h-8"
           />
           {property.type === "url" && typeof value === "string" && (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              label={t(($) => $.pickers.custom_property.open_link)}
-              onClick={() => window.open(value, "_blank", "noopener,noreferrer")}
-            >
-              <ExternalLink className="size-3.5" />
-            </IconButton>
+            <PropertyLink href={value} />
           )}
         </form>
       </PopoverContent>
@@ -597,15 +594,7 @@ function ListPropertyEditor({
               <li key={item} className="flex min-w-0 items-center gap-1 rounded-sm px-1 py-0.5 hover:bg-accent/40">
                 <span className="min-w-0 flex-1 truncate text-body">{item}</span>
                 {property.type === "multi_url" && (
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    label={t(($) => $.pickers.custom_property.open_link)}
-                    onClick={() => window.open(item, "_blank", "noopener,noreferrer")}
-                  >
-                    <ExternalLink className="size-3.5" />
-                  </IconButton>
+                  <PropertyLink href={item} />
                 )}
                 <IconButton
                   type="button"

@@ -21,13 +21,13 @@
  * image attachments render as a tappable file card showing 📎 + filename
  * + size hint, opening the canonical download URL on tap.
  */
-import { useMemo } from "react";
-import { Linking, Pressable, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { Attachment } from "@multica/core/types";
 import { standaloneAttachments } from "@/lib/attachment-dedup";
 import { MarkdownImage } from "@/lib/markdown/markdown-image";
-import { resolveAttachmentUrl } from "@/lib/attachment-url";
+import { openAttachmentUrl } from "@/lib/open-attachment";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
@@ -93,24 +93,35 @@ function FileCard({
 }) {
   const { t } = useT("issues");
   const sizeLabel = formatBytes(attachment.size_bytes);
+  const [opening, setOpening] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const onPress = () => {
+    if (opening || !attachment.download_url) return;
+    setOpening(true);
+    // Already-signed URLs open directly in Safari; auth-gated
+    // `/api/attachments/{id}/download` URLs exchange for a fresh short-lived
+    // revocable capability link first so Safari can open them without the
+    // app's Bearer credential.
+    void openAttachmentUrl(attachment.download_url, {
+      attachmentId: attachment.id,
+      onError: () => Alert.alert(t("editor:attachment.download_failed")),
+    }).finally(() => {
+      if (mountedRef.current) setOpening(false);
+    });
+  };
+
   return (
     <Pressable
-      onPress={() => {
-        // download_url is the canonical link — opening it hands off to
-        // Safari which handles auth-token-free download + previewing for
-        // common types (PDF, txt). Mirrors what the markdown link renderer
-        // does for `[name](url)`.
-        //
-        // The backend may return a server-relative URL like
-        // `/api/attachments/{id}/download` when no CloudFront signer is
-        // configured (MUL-2976). RN's `Linking.openURL` requires an
-        // absolute http(s) URL — it returns "Cannot open URL" otherwise —
-        // so resolve against `EXPO_PUBLIC_API_URL` first.
-        const target = resolveAttachmentUrl(attachment.download_url);
-        if (target) {
-          void Linking.openURL(target);
-        }
-      }}
+      onPress={onPress}
+      disabled={opening}
       accessibilityRole="button"
       accessibilityLabel={t("resources.open_attachment", { filename: attachment.filename })}
       className="flex-row items-center gap-2 px-3 py-2 rounded-md bg-secondary/60 active:opacity-80"
@@ -131,11 +142,17 @@ function FileCard({
           <Text className="text-xs text-muted-foreground">{sizeLabel}</Text>
         ) : null}
       </View>
-      <Ionicons
-        name="download-outline"
-        size={18}
-        color={theme.mutedForeground}
-      />
+      <View className="h-[18px] w-[18px] items-center justify-center">
+        {opening ? (
+          <ActivityIndicator size="small" color={theme.mutedForeground} />
+        ) : (
+          <Ionicons
+            name="download-outline"
+            size={18}
+            color={theme.mutedForeground}
+          />
+        )}
+      </View>
     </Pressable>
   );
 }

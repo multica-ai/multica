@@ -131,7 +131,7 @@ function useTabEntityData(subject: TabSubject, wsId: string, fetch: boolean): Re
   // uses an identifier, so background tabs receive realtime patches too.
   const { issue } = useCanonicalIssue(wsId, issueId, {
     enabled:
-      fetch && (subject.kind === "issue" || !!inboxItem?.issue_id || (subject.kind === "inbox" && subject.view === "snoozed")),
+      fetch && (subject.kind === "issue" || !!inboxItem?.issue_id || (subject.kind === "inbox" && (subject.view === "snoozed" || subject.view === "waiting"))),
   });
 
   const project = useQuery({
@@ -268,10 +268,12 @@ function useTabTitle(
         ? persisted
         : layoutT(($) => $.nav[spec.navKey]);
     case "tab": {
+      if (spec.tabKey === "create_issue") return layoutT(($) => $.sidebar.new_issue);
       if (pending || PENDING_RESOURCE_KEYS.has(spec.tabKey)) {
         if (persisted) return persisted;
       }
-      return layoutT(($) => $.tab[spec.tabKey]);
+      const key = spec.tabKey;
+      return layoutT(($) => $.tab[key]);
     }
   }
 }

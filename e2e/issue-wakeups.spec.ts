@@ -4,14 +4,12 @@ import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { createTestApi } from "./helpers";
 
-// An issue without wakeups offers one from the sidebar's add row, which may
-// also offer other empty sections behind a menu.
+// An issue without wakeups offers one from the sidebar's add menu.
 async function openNewWakeup(page: Page) {
   const add = page.getByTestId("issue-sidebar-add-row").getByRole("button");
   await expect(add).toBeVisible({ timeout: 45_000 });
-  const label = (await add.textContent())?.trim();
   await add.click();
-  if (label !== "Add wakeup") await page.getByRole("menuitem", { name: "Wakeup", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Wakeup", exact: true }).click();
 }
 
 // Rule semantics live in the Go service and handler tests. This browser test

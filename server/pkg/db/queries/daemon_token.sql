@@ -1,8 +1,11 @@
 -- name: CreateDaemonToken :one
 -- owner_id binds the token to the runtime owner it was issued for (MUL-8154);
 -- NULL only for Qoder-managed tokens.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO daemon_token (token_hash, workspace_id, daemon_id, expires_at, owner_id)
-VALUES (@token_hash, @workspace_id, @daemon_id, @expires_at, sqlc.narg('owner_id'))
+SELECT @token_hash, @workspace_id, @daemon_id, @expires_at, sqlc.narg('owner_id')
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 RETURNING *;
 
 -- name: GetDaemonTokenByHash :one

@@ -8,6 +8,7 @@
     "autopilots": "Автоматизации",
     "agents": "Агенты",
     "squads": "Команды",
+    "agents_and_squads": "Агенты и команды",
     "usage": "Аналитика",
     "runtimes": "Среды выполнения",
     "skills": "Навыки",
@@ -104,7 +105,10 @@
     "working_one": "{{count}} агент работает",
     "working_few": "{{count}} агента работают",
     "working_many": "{{count}} агентов работают",
-    "working_other": "{{count}} агента работают"
+    "working_other": "{{count}} агента работают",
+    "realtime_paused": "Обновления в реальном времени приостановлены",
+    "realtime_reconnect": "Переподключить",
+    "realtime_paused_hint": "Соединение потеряно. Данные обновляются периодически — нажмите, чтобы переподключиться и обновить сейчас."
   },
   "panels": {
     "work": {
@@ -180,9 +184,14 @@
       "needs_attention": "Требует внимания",
       "stuck_one": "{{count}} запуск ожидает отключённую среду выполнения",
       "stuck_other": "{{count}} запуска ожидают отключённую среду выполнения",
+      "machine_offline_one": "{{machine}} не в сети · ожидает {{count}} запуск",
+      "machine_offline_few": "{{machine}} не в сети · ожидают {{count}} запуска",
+      "machine_offline_many": "{{machine}} не в сети · ожидают {{count}} запусков",
+      "machine_offline_other": "{{machine}} не в сети · ожидают {{count}} запуска",
       "working_now": "Работают сейчас",
       "running_tasks_one": "Выполняется {{count}} запуск",
       "running_tasks_other": "Выполняется {{count}} запуска",
+      "running_and_waiting_tasks": "В работе: {{running}} · Ожидают: {{waiting}}",
       "all_agents": "Все агенты",
       "my_agents": "Мои агенты",
       "squads_and_members": "Отряды и участники",
@@ -220,9 +229,12 @@
       "system": "Системная"
     },
     "mode": "Режим",
+    "get_more_themes": "Найти больше тем...",
     "appearance_settings": "Настройки внешнего вида",
     "language": "Язык",
-    "shortcuts": "Сочетания клавиш"
+    "shortcuts": "Сочетания клавиш",
+    "switch_to_classic_layout": "Переключиться на классический вид",
+    "switch_to_new_layout": "Переключиться на новый вид"
   },
   "collection": {
     "filter": "Фильтр",
@@ -285,6 +297,59 @@
     },
     "trigger": "Что нового"
   },
+  "layout_tour": {
+    "skip": "Пропустить",
+    "next": "Далее",
+    "go_to_project": "Показать в проекте",
+    "done": "Понятно",
+    "progress": "Шаг {{current}} из {{total}}",
+    "top": {
+      "title": "Начинайте день отсюда",
+      "new_issue": "Доступно с любой страницы",
+      "new_issue_collapsed": "Разверните панель — вверху",
+      "inbox": "Сначала «Требует внимания»",
+      "chat": "История всех бесед"
+    },
+    "dock": {
+      "title": "Остальное — внизу панели",
+      "agents": "Здесь создают агентов",
+      "runtimes": "Какие машины в сети",
+      "usage": "Расход и затраты",
+      "quota": "Сколько осталось",
+      "settings": "Участники, настройки, skills"
+    },
+    "lead": {
+      "title": "Сначала выберите Lead Agent",
+      "title_chosen": "Поставьте цель {{agent}}",
+      "title_on_board": "Чат с Lead Agent",
+      "body": "Опишите цель — он разобьёт её на задачи и проследит за ходом.",
+      "body_chosen": "Он разобьёт цель на задачи и проследит за ходом. Нажмите имя, чтобы сменить.",
+      "body_on_board": "Откройте «{{chat}}» и опишите цель — он разобьёт задачи и проследит за ходом."
+    },
+    "create": {
+      "title": "Начните с проекта",
+      "body": "Создайте проект, выберите Lead Agent и опишите ему цель."
+    },
+    "board": {
+      "title": "{{view}} здесь",
+      "body": "Переключайтесь с «{{chat}}» в любой момент. Устройство запомнит выбор."
+    },
+    "classic_note": "Нужен классический вид? Верните его через аватар. Только на этом устройстве; проекты останутся в новом виде, классический позже удалят.",
+    "card": {
+      "title": "Обновлённый интерфейс",
+      "close": "Закрыть",
+      "open_sidebar": "Нажмите {{icon}} слева вверху, чтобы открыть панель",
+      "new_issue": "Вверху боковой панели",
+      "inbox": "Сначала «Требует внимания»",
+      "agents": "Внизу панели, создание агента",
+      "board": "Переключение вверху проекта"
+    },
+    "replay": {
+      "title": "Обзор нового интерфейса",
+      "body": "Где теперь находятся чат, агенты, входящие и доска.",
+      "action": "Показать снова"
+    }
+  },
   "star_prompt": {
     "title_one": "{{agent}}: {{count}} задача выполнена",
     "title_few": "{{agent}}: {{count}} задачи выполнены",
@@ -321,5 +386,60 @@
     "copy_table": "Копировать таблицу",
     "copied": "Скопировано",
     "copy_failed": "Не удалось скопировать"
+  },
+  "v1": {
+    "search_placeholder": "Поиск или переход...",
+    "workbench": "Инструменты",
+    "automation": "Автоматизация",
+    "all_agents": "Все агенты",
+    "all_projects": "Все проекты",
+    "squad_badge": "Команда",
+    "back_to_workspace": "Вернуться в рабочее пространство",
+    "settings_capabilities": "Возможности и инфра",
+    "pin_to_sidebar": "Закрепить на боковой панели",
+    "unpin_from_sidebar": "Открепить с боковой панели",
+    "hide_from_sidebar": "Скрыть с боковой панели",
+    "show_in_sidebar": "Показать на боковой панели",
+    "customize_agents": "Настроить список агентов",
+    "customize_projects": "Настроить список проектов",
+    "visible_count": "Показывать по умолчанию",
+    "open_profile": "Открыть профиль",
+    "open_chat": "Открыть чат",
+    "no_agents": "Агентов пока нет",
+    "no_projects": "Проектов пока нет",
+    "issues_all": "Все задачи",
+    "issues_mine": "Мои задачи",
+    "issues_views": "Представления",
+    "collapse_sidebar": "Свернуть боковую панель",
+    "directory_all": "Все",
+    "open_squad": "Открыть отряд",
+    "quota_attention": "Квота среды на исходе",
+    "add_to_sidebar": "Добавить на панель",
+    "remove_from_sidebar": "Убрать с панели",
+    "sidebar_not_loaded": "Боковая панель не загрузилась, поэтому изменение не сохранено. Повторите попытку.",
+    "open_project": "Открыть проект",
+    "create_first_agent": "Создать первого агента",
+    "create_first_project": "Создать первый проект",
+    "no_sidebar_agents": "На панели пока нет агентов",
+    "browse_agents": "Все агенты ({{count}})",
+    "no_sidebar_projects": "На панели пока нет проектов",
+    "browse_projects": "Все проекты ({{count}})",
+    "customize_sidebar": "Настроить боковую панель...",
+    "customize_sidebar_title": "Настройка боковой панели",
+    "reset_sidebar_layout": "Сбросить",
+    "top_entries_label": "Верхнее меню",
+    "always_shown": "Всегда видно",
+    "sidebar_sections_label": "Разделы панели",
+    "drag_to_reorder": "Перетащите для сортировки",
+    "section_sub_pinned": "Показывается при закреплении",
+    "section_sub_agents": "Агенты и команды",
+    "section_sub_projects": "Ручной список",
+    "section_sub_issues": "Быстрые списки",
+    "customize_sync_hint": "Синхронизация между устройствами · Скрытые пункты доступны через ⌘K",
+    "hide_section": "Скрыть раздел «{{section}}»",
+    "hide_entry": "Скрыть «{{name}}» с панели",
+    "toggle_item_visibility": "Показать или скрыть «{{name}}»",
+    "drag_section_handle": "Изменить порядок раздела «{{section}}»",
+    "save_failed": "Не удалось сохранить изменение расположения"
   }
 }

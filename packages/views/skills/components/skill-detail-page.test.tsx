@@ -102,11 +102,22 @@ vi.mock("@multica/ui/components/ui/resizable", () => ({
 }));
 
 // Heavy leaves that carry no behaviour under test.
-vi.mock("../../rich-content", () => ({
-  RichContent: ({ content }: { content: string }) => (
-    <div data-testid="preview">{content}</div>
-  ),
-}));
+vi.mock("../../rich-content", async () => {
+  const { useContext } = await import("react");
+  const { RichLinkContext } = await import("../../rich-content/link-context");
+  return {
+    RichContent: ({ content }: { content: string }) => {
+      const resolve = useContext(RichLinkContext);
+      const anchor = /\]\((#[^)]+)\)/.exec(content)?.[1];
+      return (
+        <div data-testid="preview">
+          {content}
+          {anchor && <button onClick={() => resolve?.(anchor)?.()}>{anchor}</button>}
+        </div>
+      );
+    },
+  };
+});
 vi.mock("../../issues/components/pickers/label-picker", () => ({
   LabelPicker: () => <div data-testid="labels" />,
 }));
@@ -275,6 +286,29 @@ describe("SkillDetailPage body", () => {
     const preview = await screen.findByTestId("skill-content-preview");
     expect(preview.textContent).toContain("# Interface Animations");
     expect(preview.textContent).not.toContain("name: aiforui-animations");
+  });
+
+  it.each([
+    { size: "short", height: 100, toggles: false },
+    { size: "long", height: 900, toggles: true },
+  ])("offers to collapse a $size SKILL.md after a heading link only if it can", async ({ height, toggles }) => {
+    skillRef.current = { ...baseSkill, content: "[Options](#options)" };
+    const scrollHeight = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(height);
+    // jsdom lays nothing out: stand in for the clamped frame and the root size.
+    const clientHeight = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(320);
+    document.documentElement.style.fontSize = "16px";
+    try {
+      renderPage();
+      const link = await screen.findByRole("button", { name: "#options" });
+      expect(screen.queryAllByRole("button", { name: "Show more" })).toHaveLength(toggles ? 1 : 0);
+      await userEvent.click(link);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      expect(screen.queryAllByRole("button", { name: "Show less" })).toHaveLength(toggles ? 1 : 0);
+    } finally {
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
+      document.documentElement.style.fontSize = "";
+    }
   });
 
   it("lists supporting files with their count", async () => {

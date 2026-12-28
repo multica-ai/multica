@@ -82,7 +82,6 @@ const agent: Agent = {
   runtime_id: "runtime-1",
   name: "Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -174,8 +173,8 @@ describe("SkillsTab", () => {
   it("lists a restricted skill by name without opening it, and keeps it toggleable and removable", async () => {
     renderSkillsTab({
       skills: [
-        { id: "skill-1", name: "Review changes", description: "", enabled: true },
-        { id: "skill-2", name: "Pricing playbook", description: "", enabled: true, restricted: true },
+        { id: "skill-1", name: "Review changes", enabled: true },
+        { id: "skill-2", name: "Pricing playbook", enabled: true, restricted: true },
       ],
     });
 
@@ -188,6 +187,34 @@ describe("SkillsTab", () => {
     expect(screen.getByText("Review changes")).toBeInTheDocument();
   });
 
+  // An agent's skill entries are id and name; the description is the skill's.
+  it("describes an assigned skill from the workspace skills", async () => {
+    mockListSkills.mockResolvedValue([
+      { id: "skill-1", name: "Review changes", description: "Review a patch" },
+      { id: "skill-9", name: "Unassigned", description: "Not on this agent" },
+    ]);
+    renderSkillsTab({
+      skills: [
+        { id: "skill-1", name: "Review changes", enabled: true },
+        { id: "skill-3", name: "Undescribed", enabled: true },
+      ],
+    });
+
+    expect(await screen.findByText("Review a patch")).toBeInTheDocument();
+    expect(screen.getByText("No description")).toBeInTheDocument();
+    expect(screen.queryByText("Not on this agent")).not.toBeInTheDocument();
+  });
+
+  it("does not call a skill undescribed before the workspace skills have loaded", async () => {
+    mockListSkills.mockImplementation(() => new Promise(() => {}));
+    renderSkillsTab({
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
+    });
+
+    expect(await screen.findByText("Review changes")).toBeInTheDocument();
+    expect(screen.queryByText("No description")).not.toBeInTheDocument();
+  });
+
   it("closes an open skill once a refetch says the viewer lost access", async () => {
     const user = userEvent.setup();
     mockGetSkill.mockResolvedValue({
@@ -198,7 +225,7 @@ describe("SkillsTab", () => {
       files: [{ id: "file-1", path: "notes.md" }],
     });
     const { queryClient } = renderSkillsTab({
-      skills: [{ id: "skill-1", name: "Review changes", description: "Review a patch", enabled: true }],
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
     });
 
     await user.click(screen.getByText("Review changes"));
@@ -223,7 +250,7 @@ describe("SkillsTab", () => {
     };
     mockGetSkill.mockResolvedValue(body);
     const { queryClient } = renderSkillsTab({
-      skills: [{ id: "skill-1", name: "Review changes", description: "Review a patch", enabled: true }],
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
     });
 
     await user.click(screen.getByText("Review changes"));
@@ -250,7 +277,7 @@ describe("SkillsTab", () => {
       files: [],
     });
     const { queryClient } = renderSkillsTab({
-      skills: [{ id: "skill-1", name: "Review changes", description: "Review a patch", enabled: true }],
+      skills: [{ id: "skill-1", name: "Review changes", enabled: true }],
     });
 
     await user.click(screen.getByText("Review changes"));
@@ -271,7 +298,6 @@ describe("SkillsTab", () => {
         {
           id: "skill-1",
           name: "Review changes",
-          description: "Review a patch",
           enabled: true,
         },
       ],

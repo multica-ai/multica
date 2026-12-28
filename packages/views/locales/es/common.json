@@ -136,7 +136,8 @@
     "back_to_multica": "Volver a Multica"
   },
   "navigation": {
-    "open_in_new_tab": "Abrir en una pestaña nueva"
+    "open_in_new_tab": "Abrir en una pestaña nueva",
+    "open_in_desktop": "Abrir en la aplicación de escritorio"
   },
   "daemon_setup": {
     "loading": "Cargando los ajustes de conexión...",
@@ -144,5 +145,20 @@
     "unknown": "Este servidor no ha confirmado sus ajustes de conexión. Pide a tu administrador que actualice el servidor.",
     "incomplete": "Los ajustes de conexión están incompletos. Pide a tu administrador que configure las URL públicas de este servidor."
   },
-  "more_actions": "Más acciones"
+  "more_actions": "Más acciones",
+  "date_input": {
+    "placeholder": "Prueba fri, in 2 weeks, dec 25...",
+    "invalid": "Introduce una fecha como fri, in 2 weeks o dec 25."
+  },
+  "desktop_handoff": {
+    "prompt_title": "¿Abrir en la aplicación de escritorio?",
+    "prompt_body": "Ábrelo una vez y los próximos enlaces se abrirán automáticamente.",
+    "open_in_desktop": "Abrir en la aplicación de escritorio",
+    "dont_ask_again": "No volver a preguntar",
+    "opening_title": "Abriendo en la aplicación de escritorio",
+    "opening_body": "¿No pasa nada? Inténtalo de nuevo o sigue viéndolo en la web.",
+    "disable_auto_open": "No abrir automáticamente",
+    "try_again": "Reintentar",
+    "close": "Cerrar"
+  }
 }

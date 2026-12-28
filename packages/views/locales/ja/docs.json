@@ -13,7 +13,9 @@
     "history": "履歴",
     "more": "その他",
     "copy_link": "リンクをコピー",
-    "open_folder": "フォルダーを開く"
+    "open_folder": "フォルダーを開く",
+    "open_in_new_tab": "新しいタブで開く",
+    "open_in_new_window": "新しいウィンドウで開く"
   },
   "errors": {
     "move": "項目を移動できませんでした",
@@ -85,11 +87,12 @@
     "current": "現在",
     "restore": "このバージョンを復元",
     "loading": "読み込み中...",
-    "from_discussion": "コメントから：{{quote}}"
+    "from_discussion": "コメントから：{{quote}}",
+    "from_doc_discussion": "ドキュメントのコメントから"
   },
   "not_found": {
     "title": "ドキュメントが見つかりません",
-    "description": "削除された可能性があります。"
+    "description": "削除されたか、アクセス権がない可能性があります。"
   },
   "edited": "最終編集 {{time}}",
   "view_history": "履歴を表示",
@@ -105,6 +108,9 @@
     "quote_changed": "本文が変更済み",
     "reply_placeholder": "返信、または @ でメンション…",
     "new_placeholder": "コメントを入力、または @ でメンション...",
+    "doc_placeholder": "このドキュメントにコメント、または @ でメンション...",
+    "clear_quote": "引用を解除",
+    "doc_comment_label": "ドキュメントのコメント",
     "submit": "コメント",
     "reply": "返信",
     "cancel": "キャンセル",
@@ -113,7 +119,7 @@
     "delete": "コメントを削除",
     "resolved_by": "{{name}} が解決",
     "replies_other": "{{count}} 件の返信",
-    "empty_open": "未解決のコメントはありません。テキストを選択して「コメント」で始められます。",
+    "empty_open": "未解決のコメントはまだありません。下からドキュメント全体にコメントするか、本文を選択してコメントできます。",
     "empty_resolved": "解決済みのコメントはありません。",
     "errors": {
       "save": "コメントを投稿できませんでした",
@@ -147,7 +153,7 @@
       },
       "agents": {
         "title": "@エージェントで続きを任せる",
-        "description": "文章を選んでコメントし、エージェントを @ メンションすると、ディスカッションで返信し、ドキュメントも編集できます。"
+        "description": "ドキュメント全体や選択した文章にコメントしてエージェントを @ メンションすると、ディスカッションで返信し、ドキュメントも編集できます。"
       },
       "history": {
         "title": "すべての変更を元に戻せる",

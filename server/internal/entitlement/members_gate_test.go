@@ -281,3 +281,47 @@ func TestRefreshGateNowSkipsTheReuseWindow(t *testing.T) {
 		t.Fatalf("Gate after refresh = %+v, calls = %d", cached, calls.Load())
 	}
 }
+
+func TestRefreshPolicyReplacesARecentCacheWithoutADecision(t *testing.T) {
+	clock := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	var calls atomic.Int64
+	var action atomic.Value
+	action.Store(ActionEnforce)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		policy := samplePolicy(5, calls.Load(), 60, ActionEnforce)
+		policy.Gates[string(GateMembers)] = membersGate(action.Load().(Action), 2)
+		writePolicy(t, w, policy)
+	}))
+	defer server.Close()
+	observer := &recordingObserver{}
+	client := newTestClient(t, server.URL, func(cfg *Config) { cfg.Observer = observer })
+	client.now = func() time.Time { return clock }
+	workspaceID := uuid.New()
+
+	if first := client.RefreshGate(context.Background(), workspaceID, GateMembers); first.Gate.Action != ActionEnforce {
+		t.Fatalf("first = %+v", first)
+	}
+
+	// A trial starts a second later, inside RefreshGate's reuse window.
+	action.Store(ActionOff)
+	clock = clock.Add(time.Second)
+	client.RefreshPolicy(context.Background(), workspaceID)
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d; RefreshPolicy must fetch past a policy this young", calls.Load())
+	}
+	if _, _, decisions, _ := observer.snapshot(); len(decisions) != 1 {
+		t.Fatalf("decisions = %v; RefreshPolicy records none of its own", decisions)
+	}
+	if reused := client.RefreshGate(context.Background(), workspaceID, GateMembers); reused.Gate.Action != ActionOff || calls.Load() != 2 {
+		t.Fatalf("RefreshGate after RefreshPolicy = %+v, calls = %d; want the trial's policy from cache", reused, calls.Load())
+	}
+}
+
+func TestRefreshPolicyWithoutCloudDoesNothing(t *testing.T) {
+	client, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.RefreshPolicy(context.Background(), uuid.New())
+}

@@ -555,6 +555,13 @@ func FormatError(err error, debug bool) string {
 	}
 	lang := DetectLanguage()
 	base := userMessage(err, lang)
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr.requestID != "" {
+		status := httpErr.StatusCode
+		if status == 401 || status == 403 || (status >= 500 && status < 600) {
+			base += fmt.Sprintf(" (HTTP %d, request_id=%s)", status, httpErr.requestID)
+		}
+	}
 	if debug || debugEnabled() {
 		return base + "\n\n" + debugDetail(err)
 	}

@@ -22,7 +22,6 @@ import {
   type SquadDashboardRow,
 } from "../utils";
 import { Segmented } from "./dashboard-shared";
-import "./leaderboard.css";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
 // Which metric ranks the leaderboard. Drives row order, progress bar
@@ -305,7 +304,7 @@ export function Leaderboard({
   return (
     <div className="rounded-lg border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 pt-4 pb-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {selectedSquad ? (
             <div className="flex items-center gap-2">
               <ActorAvatarBase
@@ -377,7 +376,7 @@ export function Leaderboard({
           role="region"
           aria-label={t(($) => $.leaderboard.title)}
           tabIndex={0}
-          className="leaderboard-scroll-region overflow-x-auto overscroll-x-contain [-webkit-overflow-scrolling:touch]"
+          className="overflow-x-auto overscroll-x-contain outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring [-webkit-overflow-scrolling:touch]"
         >
           <div>
             <div

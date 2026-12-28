@@ -80,7 +80,7 @@ Tous les outils du tableau se connectent de la même façon : le daemon Multica 
    ```
 
    Sous Windows, remplacez la première ligne par `irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex`. Les instances auto-hébergées utilisent les commandes du [Démarrage rapide en auto-hébergement](/self-host-quickstart).
-3. Vérifiez que l'outil apparaît sous cet ordinateur sur la page **Runtimes**, ou avec `multica runtime list`. Après avoir installé un autre outil, lancez `multica daemon restart` ou rouvrez Desktop.
+3. Vérifiez que l'outil apparaît sous cet ordinateur sur la page **Runtimes**, ou avec `multica runtime list`. Le daemon en cours d'exécution recherche les nouveaux outils toutes les deux minutes.
 4. [Créez un agent](/agents-create) sur ce runtime et assignez-lui une tâche.
 
 Si l'outil est installé hors du `PATH` du daemon, indiquez son emplacement avec `MULTICA_<PREFIX>_PATH` ; voir [Variables d'environnement](/environment-variables#configuration-du-daemon). Un ordinateur peut héberger plusieurs outils et un espace de travail peut regrouper plusieurs ordinateurs : une équipe peut faire tourner Claude Code sur une machine et Codex ou Kimi sur une autre, depuis le même tableau.
@@ -99,7 +99,10 @@ Vous pouvez [ajouter un message à une exécution encore en cours](/mentioning-a
 | Hermes | 0.22.3 |
 | Kiro CLI | 2.33.0 |
 | MiniMax Code | 0.7.4 |
+| OpenCode | 2.2.7 |
 | Pi | 1.4.0 |
+
+OpenCode nécessite le transport ACP intégré avec prise en charge de la réorientation en cours d'exécution. Les commandes personnalisées, les arguments d'exécution personnalisés et le transport `run` forcé ne la prennent pas en charge.
 
 Antigravity et Cursor Agent sont réorientés grâce à un fichier de hooks que Multica place dans le répertoire de travail de l'exécution (`.agents/hooks.json` ou `.cursor/hooks.json`) et supprime à la fin de l'exécution. Ils nécessitent aussi un runtime hors Windows et un répertoire de travail géré par le daemon, ou un répertoire local en mode `worktree`, où le fichier de hooks reste hors de la branche livrée par l'exécution. La réorientation n'est pas disponible pour un répertoire local en mode `in_place`, pour un répertoire local qui pointe vers un sous-répertoire d'un dépôt, ni pour un répertoire de travail qui possède déjà son propre fichier de hooks.
 

@@ -136,6 +136,39 @@ describe("IssueDeepLinkBridge", () => {
     expect(useTabStore.getState().byWorkspace.acme!.tabs).toHaveLength(tabCount);
   });
 
+  it("opens project and doc deep links across workspaces with query and hash", () => {
+    render(ui());
+    const projectUrl = `multica://open/project?url=${encodeURIComponent("https://tasks.example/other/projects/proj-1?tab=activity")}`;
+    act(() => receive!(projectUrl));
+    expect(useTabStore.getState().activeWorkspaceSlug).toBe("other");
+    expect(getActiveTab(useTabStore.getState())?.url).toBe("/other/projects/proj-1?tab=activity");
+
+    const docUrl = `multica://open/doc?url=${encodeURIComponent("https://tasks.example/acme/docs/doc-1#comment-c9")}`;
+    act(() => receive!(docUrl));
+    expect(useTabStore.getState().activeWorkspaceSlug).toBe("acme");
+    expect(getActiveTab(useTabStore.getState())?.url).toBe("/acme/docs/doc-1#comment-c9");
+  });
+
+  it("rejects project and doc deep links for another instance or unavailable workspace", () => {
+    render(ui());
+    const previous = getActiveTab(useTabStore.getState());
+    act(() =>
+      receive!(
+        `multica://open/project?url=${encodeURIComponent("https://other.example/acme/projects/proj-1")}`,
+      ),
+    );
+    expect(error).toHaveBeenCalledWith(enIssues.desktop.link_other_instance);
+    expect(getActiveTab(useTabStore.getState())).toBe(previous);
+
+    act(() =>
+      receive!(
+        `multica://open/doc?url=${encodeURIComponent("https://tasks.example/private/docs/doc-1")}`,
+      ),
+    );
+    expect(error).toHaveBeenCalledWith(enIssues.desktop.link_workspace_unavailable);
+    expect(getActiveTab(useTabStore.getState())).toBe(previous);
+  });
+
   it("applies the new comment in the workspace's existing window without moving the source", () => {
     const oldPath = "/other/issues/OTH-2#comment-old";
     const newPath = "/other/issues/OTH-2#comment-new";

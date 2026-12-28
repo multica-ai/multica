@@ -88,3 +88,22 @@ test("does not follow classes passed through variables or other calls", () => {
     ["2:focus-visible:outline-2", "3:focus:outline-2"],
   );
 });
+
+test("rejects legacy 3px and translucent ring-ring/* focus halos while allowing the input exception", () => {
+  assert.deepEqual(
+    tokens("outline-none focus-visible:ring-3 focus-visible:ring-ring/50"),
+    ["focus-visible:ring-3", "focus-visible:ring-ring/50"],
+  );
+  assert.deepEqual(
+    tokens("focus-visible:ring-[3px] focus-visible:ring-ring/40"),
+    ["focus-visible:ring-[3px]", "focus-visible:ring-ring/40"],
+  );
+  assert.deepEqual(
+    tokens("outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"),
+    [],
+  );
+  assert.deepEqual(
+    tokens("outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"),
+    [],
+  );
+});

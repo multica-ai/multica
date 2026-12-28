@@ -57,12 +57,12 @@ func createTestUser(t *testing.T, email string) string {
 
 func cleanupTestIssue(t *testing.T, issueID string) {
 	t.Helper()
-	testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, issueID)
+	testPool.Exec(context.Background(), testutil.DeleteIssueByID, issueID)
 }
 
 func cleanupTestUser(t *testing.T, email string) {
 	t.Helper()
-	testPool.Exec(context.Background(), `DELETE FROM "user" WHERE email = $1`, email)
+	testPool.Exec(context.Background(), testutil.DeleteUserByEmail, email)
 }
 
 func isSubscribed(t *testing.T, queries *db.Queries, issueID, userType, userID string) bool {

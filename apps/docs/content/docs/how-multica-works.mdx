@@ -28,10 +28,10 @@ For the full list of issues, agents, runs, and runtimes and how they relate, see
 | Agent configuration and skills | Code directories and local files |
 | Run status, records, and results | Actual file changes and command execution |
 
-This boundary is the same on Multica Cloud and in self-hosted deployments.
+This boundary is the same on Multica Cloud and in self-hosted deployments. In both cases, [execution logs](/daemon-runtimes) can contain code from tool inputs, output previews and agent replies.
 
 <Callout type="warning">
-One exception: anything saved to an agent's `custom_env` is stored on the Multica server and passed to the runtime at execution time. Do not put secrets in `custom_env` that must never leave your computer.
+Anything saved to an agent's `custom_env` is stored on the Multica server and passed to the runtime at execution time. Do not put secrets in `custom_env` that must never leave your computer.
 </Callout>
 
 ## How agents are triggered

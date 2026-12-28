@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/thumbnail"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -168,8 +171,14 @@ func (h *Handler) retryAccountDeletion(ctx context.Context, row db.AccountDeleti
 		slog.Warn("account deletion cleanup step failed", attrs...)
 	}
 	msg := cause.Error()
+	// A partial rune would make Postgres reject the entire update.
+	msg = util.SanitizeTextForPostgres(msg)
 	if len(msg) > 2000 {
-		msg = msg[:2000]
+		end := 2000
+		for !utf8.RuneStart(msg[end]) {
+			end--
+		}
+		msg = msg[:end]
 	}
 	raw, _ := json.Marshal(report)
 	if err := h.Queries.RetryAccountDeletion(ctx, db.RetryAccountDeletionParams{
@@ -427,32 +436,22 @@ func (h *Handler) deleteAccountChatSession(ctx context.Context, deletionID pgtyp
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
-	// Lock the session before reading its files: an upload binding a file to
-	// it either committed already and is read below, or waits on this lock
-	// and is refused once the session is gone (UploadFile then deletes the
-	// object it stored).
-	if _, err := qtx.LockChatSessionForDelete(ctx, session.ID); err != nil {
-		if isNotFound(err) {
-			return nil
-		}
-		return err
-	}
-	attachmentURLs, err := qtx.DeleteChatAttachmentsBySession(ctx, pgtype.UUID{Bytes: session.ID.Bytes, Valid: true})
-	if err != nil {
-		return err
-	}
-	keys := h.storedObjectKeys(attachmentURLs)
-	if len(keys) > 0 {
-		if err := qtx.AppendAccountDeletionPendingObjects(ctx, db.AppendAccountDeletionPendingObjectsParams{ID: deletionID, Keys: keys}); err != nil {
-			return err
-		}
-	}
-	deleted, err := deleteChatSessionRows(ctx, qtx, session)
-	if errors.Is(err, errChatSessionGone) {
+	// DeleteChatSessionRows locks the session before it reads the files: an
+	// upload binding a file to it either committed already and is deleted
+	// with it, or waits on that lock and is refused once the session is gone
+	// (UploadFile then deletes the object it stored).
+	deleted, err := service.DeleteChatSessionRows(ctx, qtx, session)
+	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	keys := h.storedObjectKeys(deleted.AttachmentURLs)
+	if len(keys) > 0 {
+		if err := qtx.AppendAccountDeletionPendingObjects(ctx, db.AppendAccountDeletionPendingObjectsParams{ID: deletionID, Keys: keys}); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err

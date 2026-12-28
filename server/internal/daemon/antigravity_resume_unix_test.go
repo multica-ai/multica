@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -96,5 +97,73 @@ exit 0
 	}
 	if strings.Contains(result.Comment, "not found") {
 		t.Fatalf("delivered text still reports the missing conversation: %q", result.Comment)
+	}
+}
+
+// Chats in one local directory share a working directory and can run at the
+// same time. Each must keep its own managed MCP directory path across turns:
+// agy reloads the paths a conversation used before, so a shared one would load
+// the other chat's servers and credentials (MUL-11997).
+func TestRunTaskAntigravityMcpDirIsPerConversation(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_TASK_CONFIG_ROOT", "")
+	dir := t.TempDir()
+	fakeBin := filepath.Join(dir, "agy")
+	writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
+case " $* " in
+  *" -p "*) ;;
+  *) exit 0 ;;
+esac
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--add-dir" ]; then last="$arg"; fi
+  prev="$arg"
+done
+printf '%s\n' "$last" >> "$AGY_MCP_DIRS"
+printf '%s\n' '{"event":"result","result":{"conversation_id":"c","status":"SUCCESS","response":"done"}}'
+`))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer srv.Close()
+	logger := slog.New(slog.DiscardHandler)
+	d := &Daemon{
+		client: NewClient(srv.URL), logger: logger,
+		workspaces: make(map[string]*workspaceState), activeEnvRoots: make(map[string]int),
+		runtimeIndex:  map[string]Runtime{"rt-agy": {ID: "rt-agy", Provider: "antigravity"}},
+		agentVersions: map[string]string{"antigravity": "1.6.3"},
+		cfg: Config{DaemonID: "daemon-agy", WorkspacesRoot: t.TempDir(), AgentTimeout: 30 * time.Second, ServerBaseURL: srv.URL,
+			Agents: map[string]AgentEntry{"antigravity": {Path: fakeBin}}},
+	}
+	shared := t.TempDir()
+	ref, err := json.Marshal(localDirectoryRef{LocalPath: shared, DaemonID: d.cfg.DaemonID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, "mcp-dirs")
+	for _, run := range []struct{ task, chat string }{{"task-a1", "chat-a"}, {"task-b1", "chat-b"}, {"task-a2", "chat-a"}} {
+		result, err := d.runTask(t.Context(), Task{
+			ID: run.task, WorkspaceID: "ws-agy", RuntimeID: "rt-agy", ChatSessionID: run.chat,
+			AgentID: "agent-agy", AuthToken: "mat_agy_fixture",
+			ProjectResources: []ProjectResourceData{{ID: "dir", ResourceType: localDirectoryResourceType, ResourceRef: ref}},
+			Agent: &AgentData{ID: "agent-agy", Name: "Antigravity Agent",
+				CustomEnv: map[string]string{"AGY_MCP_DIRS": record},
+				McpConfig: json.RawMessage(`{"mcpServers":{"probe":{"command":"probe"}}}`)},
+		}, "antigravity", 0, logger)
+		if err != nil || result.Status != "completed" {
+			t.Fatalf("%s: result = %+v, err = %v", run.task, result, err)
+		}
+	}
+	raw, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Fields(string(raw))
+	if len(dirs) != 3 || !strings.HasPrefix(filepath.Base(dirs[0]), "multica-agy-mcp-") {
+		t.Fatalf("MCP directories = %q", dirs)
+	}
+	if dirs[1] == dirs[0] {
+		t.Fatalf("two chats in one directory share the MCP path %q", dirs[0])
+	}
+	if dirs[2] != dirs[0] {
+		t.Fatalf("the chat's second turn got %q, want its first path %q", dirs[2], dirs[0])
 	}
 }

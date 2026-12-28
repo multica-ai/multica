@@ -38,7 +38,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
     categoryOf: () => "unstarted",
     colorOf: () => null,
     iconOf: () => null,
-    isParked: (status: string) => status === "backlog",
+    isParked: (status: string) => status === "backlog" || status === "icebox",
   }),
 }));
 const directory = vi.hoisted(() => ({
@@ -77,13 +77,13 @@ function renderSection(issue: Issue, siblings: Issue[] = []) {
   </QueryClientProvider>);
 }
 
-function waitingIssue(status: string): Issue {
+function waitingIssue(status: string, via = "manual"): Issue {
   return {
     id: "issue-1",
     status,
     parent_issue_id: null,
     blocked_count: 1,
-    blocked_by: [{ id: "b-1", identifier: "TEST-1", title: "Prerequisite", status: "todo", via: "manual", closed: false }],
+    blocked_by: [{ id: "b-1", identifier: "TEST-1", title: "Prerequisite", status: "todo", via, closed: false }],
   } as unknown as Issue;
 }
 
@@ -197,11 +197,25 @@ describe("IssueRelationsSection", () => {
 });
 
 describe("IssueBlockedMarker", () => {
-  it("flags a waiting issue and stays hidden once the issue is finished", () => {
-    const { rerender } = renderWithI18n(<IssueBlockedMarker issue={waitingIssue("todo")} />);
-    expect(screen.getByLabelText(/Waiting for 1 task/i)).toBeInTheDocument();
-    rerender(<IssueBlockedMarker issue={waitingIssue("done")} />);
-    expect(screen.queryByLabelText(/Waiting for/i)).not.toBeInTheDocument();
+  it("shows the reason, keeps the count accessible and clears with the last blocker", () => {
+    const issue = waitingIssue("todo");
+    const { rerender } = renderWithI18n(<IssueBlockedMarker issue={issue} />);
+    const marker = screen.getByLabelText("Waiting for 1 task");
+    expect(marker.textContent).toBe("Waiting on issues");
+    expect(marker.querySelector("svg")).toBeNull();
+    rerender(<IssueBlockedMarker issue={{ ...issue, blocked_count: 0, blocked_by: [] }} />);
+    expect(screen.queryByText("Waiting on issues")).toBeNull();
+  });
+
+  it.each(["backlog", "icebox", "done", "cancelled"])("hides the marker in %s", (status) => {
+    const { container } = renderWithI18n(<IssueBlockedMarker issue={waitingIssue(status)} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("treats earlier stages like manual blockers", () => {
+    const issue = waitingIssue("todo", "stage");
+    renderWithI18n(<IssueBlockedMarker issue={issue} />);
+    expect(screen.getByText("Waiting on issues")).toBeInTheDocument();
   });
 });
 
@@ -251,12 +265,9 @@ describe("IssueBlockedMarker hover card", () => {
     expect(screen.getByText("Lambda is notified once these end.")).toBeInTheDocument();
   });
 
-  it("says nothing starts without an assignee, and Backlog stays parked", async () => {
+  it("says nothing starts without an assignee", async () => {
     await hover(blockedIssue({ assignee_type: null, assignee_id: null }));
     expect(screen.getByText("No assignee, so nothing starts when these end.")).toBeInTheDocument();
-    cleanup();
-    await hover(blockedIssue({ status: "backlog" }));
-    expect(screen.getByText(/Won't auto-start while in Backlog/)).toBeInTheDocument();
   });
 
   it("counts blockers the viewer cannot see", async () => {

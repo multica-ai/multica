@@ -2,6 +2,7 @@
 {{- /* `helm upgrade --reuse-values` from a chart without extraCACerts carries no such key. */ -}}
 {{- $extraCACerts := (default dict .Values.backend.extraCACerts).configMap -}}
 {{- $collabEnabled := include "multica.collab.enabled" . -}}
+{{- $multiReplica := gt (int .Values.backend.replicas) 1 -}}
 {{- if .Values.backend.uploads.persistence.enabled -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -91,11 +92,18 @@ spec:
                 name: {{ .Release.Name }}-config
             - secretRef:
                 name: {{ .Values.existingSecret }}
-          {{- if or (not .Values.postgres.external.enabled) $extraCACerts $collabEnabled }}
+          {{- if or (not .Values.postgres.external.enabled) $extraCACerts $collabEnabled $multiReplica }}
           env:
             {{- if not .Values.postgres.external.enabled }}
             - name: DATABASE_URL
               value: {{ include "multica.databaseUrl" . | quote }}
+            {{- end }}
+            {{- if $multiReplica }}
+            # Above one replica the backend refuses to start without a usable
+            # REDIS_URL in existingSecret: each pod would otherwise keep its
+            # own in-memory realtime hub and miss the others' events.
+            - name: MULTICA_BACKEND_REPLICAS
+              value: {{ .Values.backend.replicas | quote }}
             {{- end }}
             {{- if $extraCACerts }}
             # Go loads the system bundle file plus every file in these
