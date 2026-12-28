@@ -236,19 +236,25 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
       }
       className="flex-row items-center gap-1 h-7 px-2 rounded-full bg-secondary active:opacity-80"
     >
-      {item.status === "uploading" || opening ? (
-        <ActivityIndicator size="small" color={theme.mutedForeground} />
-      ) : (
-        <Ionicons
-          name={iconName}
-          size={12}
-          color={
-            item.status === "failed"
-              ? theme.destructive
-              : theme.mutedForeground
-          }
-        />
-      )}
+      <View className="h-4 w-4 items-center justify-center">
+        {item.status === "uploading" || opening ? (
+          <ActivityIndicator
+            size="small"
+            color={theme.mutedForeground}
+            style={{ transform: [{ scale: 0.7 }] }}
+          />
+        ) : (
+          <Ionicons
+            name={iconName}
+            size={12}
+            color={
+              item.status === "failed"
+                ? theme.destructive
+                : theme.mutedForeground
+            }
+          />
+        )}
+      </View>
       <Text
         className="text-xs text-foreground max-w-[120px]"
         numberOfLines={1}

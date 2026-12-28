@@ -138,7 +138,7 @@ import {
 } from "./schemas";
 import type { ZodType } from "zod";
 import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
-import { getApiToken, setApiToken, subscribeApiToken } from "./auth-token";
+import { getApiToken, setApiToken } from "./auth-token";
 import { parseWithFallback } from "@/lib/parse-response";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
@@ -210,10 +210,6 @@ class ApiClient {
   getToken(): string | null {
     return getApiToken();
   }
-
-  /** Subscribe to bearer-token transitions (login, renewal, logout) so
-   *  authenticated native image views stay in sync. */
-  subscribeToken = subscribeApiToken;
 
   setOptions(options: ApiClientOptions) {
     this.options = { ...this.options, ...options };

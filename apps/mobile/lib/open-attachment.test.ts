@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18next from "i18next";
 
 const { openURLMock, getAttachmentForDownloadMock } = vi.hoisted(() => ({
   openURLMock: vi.fn<(url: string) => Promise<void>>(),
@@ -13,6 +14,7 @@ vi.mock("@/data/api", () => ({
   api: { getAttachmentForDownload: getAttachmentForDownloadMock },
 }));
 
+import { resources } from "@/lib/i18n/resources";
 import { openAttachmentUrl } from "./open-attachment";
 
 const UUID = "01a2bbbd-052c-70bb-b4bd-1c4249b5d480";
@@ -82,4 +84,57 @@ describe("openAttachmentUrl", () => {
     expect(getAttachmentForDownloadMock).not.toHaveBeenCalled();
     expect(openURLMock).toHaveBeenCalledWith(signed);
   });
+
+  it("deduplicates concurrent taps on the same attachment into one metadata request and one browser open", async () => {
+    let resolveMeta!: (v: { download_url: string }) => void;
+    getAttachmentForDownloadMock.mockImplementationOnce(
+      () =>
+        new Promise<{ download_url: string }>((resolve) => {
+          resolveMeta = resolve;
+        }),
+    );
+
+    const url = `/api/attachments/${UUID}/download`;
+    const first = openAttachmentUrl(url);
+    const second = openAttachmentUrl(url);
+
+    resolveMeta({
+      download_url: `/api/attachments/${UUID}/signed-download?exp=1700000060&uid=u1&sig=dedup`,
+    });
+
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+    expect(getAttachmentForDownloadMock).toHaveBeenCalledTimes(1);
+    expect(openURLMock).toHaveBeenCalledTimes(1);
+
+    // A subsequent tap after completion mints a fresh link
+    getAttachmentForDownloadMock.mockResolvedValueOnce({
+      download_url: `/api/attachments/${UUID}/signed-download?exp=1700000180&uid=u1&sig=fresh`,
+    });
+    await expect(openAttachmentUrl(url)).resolves.toBe(true);
+    expect(getAttachmentForDownloadMock).toHaveBeenCalledTimes(2);
+    expect(openURLMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("mobile attachment open failure copy across locales", () => {
+  it.each(["en", "zh-Hans", "zh-Hant"] as const)(
+    "resolves editor:attachment.download_failed to localized copy in %s (never raw key)",
+    async (lng) => {
+      const instance = i18next.createInstance();
+      await instance.init({
+        lng,
+        resources,
+        defaultNS: "issues",
+        ns: ["issues", "editor"],
+        interpolation: { escapeValue: false },
+      });
+
+      const fromIssuesNs = instance.t("editor:attachment.download_failed");
+      const fromEditorNs = instance.t("attachment.download_failed", { ns: "editor" });
+
+      expect(fromIssuesNs).toBeTruthy();
+      expect(fromIssuesNs).not.toContain("attachment.download_failed");
+      expect(fromEditorNs).toBe(fromIssuesNs);
+    },
+  );
 });

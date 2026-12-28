@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "./api";
+import { subscribeApiToken } from "./auth-token";
 
 // api.ts refuses to load without a base URL; set it before the import runs.
 vi.hoisted(() => {
@@ -157,7 +158,7 @@ describe("api.sendChatMessage steering", () => {
   });
 });
 
-describe("api.getAttachmentForDownload & subscribeToken", () => {
+describe("api.getAttachmentForDownload & subscribeApiToken", () => {
   afterEach(() => {
     api.setToken(null);
     vi.unstubAllGlobals();
@@ -195,9 +196,9 @@ describe("api.getAttachmentForDownload & subscribeToken", () => {
     );
   });
 
-  it("notifies token subscribers on setToken changes and stops after unsubscribe", () => {
+  it("notifies subscribeApiToken listeners on api.setToken changes and stops after unsubscribe", () => {
     const listener = vi.fn();
-    const unsubscribe = api.subscribeToken(listener);
+    const unsubscribe = subscribeApiToken(listener);
     api.setToken("tok-a");
     api.setToken("tok-a");
     api.setToken("tok-b");
