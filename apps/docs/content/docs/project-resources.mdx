@@ -189,7 +189,7 @@ Its branch is deleted rather than left as an empty entry in `git branch`, unless
 </Accordion>
 <Accordion title="The branch and hidden refs left in your repo" id="what-stays-in-your-repo">
 
-The daemon normally removes the worktree when the run finishes. If the same agent continues the conversation in the same local directory, the daemon can recreate the worktree at the previous path so the CLI can resume its session. It never overwrites a worktree kept for recovery.
+The daemon normally removes the worktree when the run finishes. If an environment started with `multica env start` still runs from it, the worktree stays until that [environment](/environments) ends. Its branch is released right away, so later runs continue the same branch, in a worktree of their own. If the same agent continues the conversation in the same local directory, the daemon can recreate the worktree at the previous path so the CLI can resume its session. It never overwrites a worktree kept for recovery.
 
 What persists in your repo is the branch; one hidden ref per branch under `refs/multica/local-state/`, recording who owns it and what your directory looked like when it was last continued; and one hidden ref under `refs/multica/leftovers/` for each run that left uncommitted changes after making commits of its own.
 

@@ -190,7 +190,7 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 </Accordion>
 <Accordion title="留在你仓库里的分支和隐藏 ref" id="what-stays-in-your-repo">
 
-运行结束时，守护进程通常会移除 worktree。同一智能体在同一本地目录继续这段对话时，守护进程可以在原路径重建 worktree，让 CLI 续接会话。为恢复工作而保留的 worktree 不会被覆盖。
+运行结束时，守护进程通常会移除 worktree。如果用 `multica env start` 启动的[环境](/environments)还在其中运行，worktree 会保留到该环境结束；分支会立即释放，后续运行在各自的 worktree 里继续同一条分支。同一智能体在同一本地目录继续这段对话时，守护进程可以在原路径重建 worktree，让 CLI 续接会话。为恢复工作而保留的 worktree 不会被覆盖。
 
 留在你仓库里的有：分支；每条分支对应的一个隐藏 ref（在 `refs/multica/local-state/` 下），记录这条分支归谁所有、以及上次续接时你目录里的内容；以及智能体自己提交后又留下未提交改动的每次运行，各对应一个隐藏 ref（在 `refs/multica/leftovers/` 下）。
 

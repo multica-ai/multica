@@ -1048,6 +1048,9 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	}
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
+	if d.environments != nil {
+		d.environments.trashPath = d.trash.entryPathFor
+	}
 	if d.warmPool != nil && d.sessionMCPProxy != nil {
 		proxy := d.sessionMCPProxy
 		d.warmPool.SetOnEvict(func(provider, sessionID string) {
@@ -9124,8 +9127,8 @@ func (d *Daemon) lockReusablePriorEnvRoot(ctx context.Context, task Task, localA
 //
 // Once the lock is held, it verifies that the trailing worktree directory is
 // absent: a normal Finalize removes it, whereas an existing worktree directory
-// indicates a preserved recovery worktree from a failed Finalize that must not
-// be overwritten.
+// is either a preserved recovery worktree from a failed Finalize or one an
+// environment still runs from, and neither may be overwritten.
 //
 // When eligible, it returns the env root spelled through d.cfg.WorkspacesRoot
 // (verified via os.SameFile against lockedInfo) so consecutive turns launch
@@ -9191,7 +9194,7 @@ func (d *Daemon) lockReusablePriorLocalWorktreeRoot(ctx context.Context, task Ta
 	}
 
 	if _, wtStatErr := wsRoot.Lstat(filepath.Join(recheckedRel, execenv.LocalWorktreeDirName)); !errors.Is(wtStatErr, os.ErrNotExist) {
-		d.logger.Info("prior worktree directory still exists (preserved recovery worktree?); starting a fresh environment",
+		d.logger.Info("prior worktree directory still exists (kept for recovery or a running environment); starting a fresh environment",
 			"task", task.ID, "prior_root", filepath.Base(priorRoot))
 		claim.Release()
 		return nil, "", nil, false, nil
@@ -10493,6 +10496,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// duplicating the same path under two lifecycle meanings.
 	if env.LocalWorktree != nil {
 		env.LocalWorktree.TrashPath = d.trash.entryPathFor
+		env.LocalWorktree.ReserveRemoval = d.environments.reserveRemoval
 		defer func() {
 			if taskResult.WorkDir == "" {
 				taskResult.WorkDir = env.WorkDir
@@ -10506,7 +10510,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			if finalizeErr == nil {
 				// The configured local_directory becomes authoritative only after
-				// Finalize confirms the disposable task worktree is actually gone.
+				// Finalize confirms the task worktree is gone, or holds nothing
+				// undelivered and stays only for an environment running from it.
 				if localAssignment != nil {
 					taskResult.DurableWorkDir = localAssignment.AbsPath
 				}
