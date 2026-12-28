@@ -46,6 +46,8 @@ export const chatKeys = {
   all: (wsId: string) => ["chat", wsId] as const,
   /** Full sessions list (active + archived); the dropdown splits locally. */
   sessions: (wsId: string) => [...chatKeys.all(wsId), "sessions"] as const,
+  /** Issue -> chat session bindings derived from chat_session.issue_id. */
+  issueBindings: (wsId: string) => [...chatKeys.all(wsId), "issue-bindings"] as const,
   messagesAll: () => ["chat", "messages"] as const,
   messages: (sessionId: string) => [...chatKeys.messagesAll(), sessionId] as const,
   messagesPageAll: () => ["chat", "messages-page"] as const,
@@ -97,6 +99,23 @@ export function chatSessionsOptions(wsId: string) {
     staleTime: Infinity,
   });
 }
+
+export function issueChatSessionBindingsOptions(wsId: string) {
+  return queryOptions({
+    queryKey: chatKeys.issueBindings(wsId),
+    queryFn: () => api.listIssueChatSessionBindings(),
+    enabled: !!wsId,
+    staleTime: Infinity,
+  });
+}
+
+/** Issue -> bound chat session id for property rows and list-row icons. */
+export function useIssueChatSessionBindings(wsId: string | undefined) {
+  const query = useQuery(issueChatSessionBindingsOptions(wsId ?? ""));
+  return query.data ?? EMPTY_BINDINGS;
+}
+
+const EMPTY_BINDINGS: Array<{ issue_id: string; session_id: string; title: string }> = [];
 
 /** Last-activity timestamp used to rank the IM list (newest first). */
 function sessionActivityTime(s: ChatSession): number {

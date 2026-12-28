@@ -265,6 +265,34 @@ describe("buildBuiltinCommandItems", () => {
   it("returns nothing for a query that matches no command", () => {
     expect(buildBuiltinCommandItems("zzz", [])).toEqual([]);
   });
+
+  it("appends agent runtime commands as their own group and filters them", () => {
+    const agentCommands = [
+      { name: "review", description: "Review the diff" },
+      { name: "compact" },
+    ];
+
+    expect(buildBuiltinCommandItems("", [], agentCommands, [])).toEqual([
+      { id: "agent-command:review", label: "review", description: "Review the diff" },
+      { id: "agent-command:compact", label: "compact", description: undefined },
+    ]);
+    // Substring filter, matching the quick-actions behavior.
+    expect(
+      buildBuiltinCommandItems("comp", [], agentCommands, []).map((c) => c.id),
+    ).toEqual(["agent-command:compact"]);
+    // Chat composers hide the issue-comment built-ins entirely.
+    expect(buildBuiltinCommandItems("no", [], agentCommands, [])).toEqual([]);
+  });
+
+  it("caps agent commands together with the other groups", () => {
+    const agentCommands = Array.from({ length: 25 }, (_, index) => ({
+      name: `cmd-${index}`,
+    }));
+
+    const result = buildBuiltinCommandItems("cmd-", [], agentCommands, []);
+    expect(result).toHaveLength(20);
+    expect(result[0]?.id).toBe("agent-command:cmd-0");
+  });
 });
 
 describe("SlashCommandList built-in command rendering", () => {

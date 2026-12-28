@@ -40,6 +40,12 @@ type ExecOptions struct {
 	EnableTaskSupplement bool
 	Cwd                  string
 	Model                string
+	// PermissionMode is the conversation's agent-autonomy mode
+	// ("default"/"accept_edits"/"plan"/"bypass_permissions"). Empty means the
+	// agent default: backends keep their existing hard-wired autonomous
+	// behavior. Backends map the named modes onto their own mechanism
+	// best-effort and ignore them when they have no mapping.
+	PermissionMode string
 	// PiSkillPaths contains only the SKILL.md files written for this task by
 	// the daemon. Pi loads them explicitly without trusting other project files.
 	PiSkillPaths []string
@@ -371,6 +377,14 @@ type TokenUsage struct {
 	CostUSDTicks int64
 }
 
+// AgentCommand is one built-in slash command an agent runtime advertised for
+// its live session (ACP available_commands_update). Executed by sending
+// "/<name>" as message text; the backend never interprets it.
+type AgentCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 // CostUSDTicksPerUSD is the scale of the provider-reported cost unit: xAI
 // reports whole ticks of 1e-10 USD, which keeps sub-cent turn costs exact in
 // int64 all the way to the database instead of drifting through float64.
@@ -384,6 +398,10 @@ type Result struct {
 	DurationMs int64
 	SessionID  string
 	Usage      map[string]TokenUsage // keyed by model name
+	// Commands is the built-in slash-command catalog the runtime advertised
+	// for the live session (ACP available_commands_update). Best-effort:
+	// backends that never see one leave it nil.
+	Commands []AgentCommand
 	// NoToolCallsStarted is set only for a failed prompt whose complete native
 	// turn history was observed without a tool call. Missing evidence is false.
 	NoToolCallsStarted bool

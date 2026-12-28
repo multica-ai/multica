@@ -220,7 +220,8 @@
       "note": "メモを追加 — エージェントをトリガーしません"
     },
     "group_quick_actions": "クイックアクション",
-    "group_commands": "コマンド"
+    "group_commands": "コマンド",
+    "group_agent_commands": "エージェントコマンド"
   },
   "table": {
     "reset_widths": "列幅をリセット",

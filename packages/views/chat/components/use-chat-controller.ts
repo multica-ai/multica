@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useAuthStore } from "@multica/core/auth";
@@ -21,6 +21,7 @@ import {
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
+import { runtimeListOptions } from "@multica/core/runtimes";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import {
   seedAcceptedPendingTask,
@@ -191,6 +192,27 @@ export function useChatWorkspaceController(opts?: {
   const setSessionProject = useSetChatSessionProject();
   const setArchived = useSetChatSessionArchived();
 
+  // Model picked in the composer before the first send creates the session.
+  // Scope is the session being composed only: it is written onto the session
+  // row at creation and cleared right after, and reset whenever a fresh chat
+  // starts, so later chats fall back to the agent default.
+  const [pendingModel, setPendingModel] = useState<string | null>(null);
+
+  // Permission mode picked in the composer before the first send; same scope
+  // as pendingModel — written onto the session row at creation, consumed right
+  // after, and reset whenever a fresh chat starts. Empty string (the state's
+  // initial value) means the agent default, so no mode is seeded unless the
+  // user actually picks one.
+  const [pendingPermissionMode, setPendingPermissionMode] = useState("");
+
+  // The active agent's runtime provider: the composer needs it to decide
+  // whether the permission picker applies and which context window the usage
+  // ring assumes; both consumers read this one shared query.
+  const runtimesQuery = useQuery({
+    ...runtimeListOptions(wsId),
+    staleTime: 30_000,
+  });
+
   const currentMember = members.find((m) => m.user_id === user?.id);
   const memberRole = currentMember?.role;
   const availableAgents = agents.filter(
@@ -207,6 +229,10 @@ export function useChatWorkspaceController(opts?: {
     sessionAgent ??
     availableAgents.find((a) => a.id === selectedAgentId) ??
     availableAgents[0] ??
+    null;
+
+  const activeAgentProvider =
+    runtimesQuery.data?.find((r) => r.id === activeAgent?.runtime_id)?.provider ??
     null;
 
   // An open chat only exposes its own agent's skills (never falls back to
@@ -245,8 +271,15 @@ export function useChatWorkspaceController(opts?: {
         workspaceId: wsId,
         agent_id: activeAgent.id,
         project_id: activeProjectId,
+        model: pendingModel ?? undefined,
+        permission_mode: pendingPermissionMode || undefined,
       })
-      .then((session) => session.id);
+      .then((session) => {
+        // Consumed: the override is durable on the session row now.
+        setPendingModel(null);
+        setPendingPermissionMode("");
+        return session.id;
+      });
     sessionPromiseRef.current = { wsId, promise };
     try {
       return await promise;
@@ -259,6 +292,8 @@ export function useChatWorkspaceController(opts?: {
     activeAgent,
     activeProjectId,
     createSession,
+    pendingModel,
+    pendingPermissionMode,
     sessions,
     sessionsLoaded,
     qc,
@@ -363,12 +398,15 @@ export function useChatWorkspaceController(opts?: {
     });
     setSelectedProjectId(null);
     setActiveSession(null);
+    setPendingModel(null);
+    setPendingPermissionMode("");
     requestInputFocus();
   }, [
     activeSessionId,
     pendingTaskId,
     setSelectedProjectId,
     setActiveSession,
+    setPendingModel,
     requestInputFocus,
   ]);
 
@@ -381,6 +419,8 @@ export function useChatWorkspaceController(opts?: {
       setSelectedAgentId(agent.id);
       setSelectedProjectId(null);
       setActiveSession(null);
+      setPendingModel(null);
+      setPendingPermissionMode("");
       requestInputFocus();
     },
     [
@@ -388,6 +428,7 @@ export function useChatWorkspaceController(opts?: {
       setSelectedAgentId,
       setSelectedProjectId,
       setActiveSession,
+      setPendingModel,
       requestInputFocus,
     ],
   );
@@ -522,6 +563,16 @@ export function useChatWorkspaceController(opts?: {
     isProjectUpdating:
       setSessionProject.isPending || (!!activeSessionId && !currentSession),
     currentSession,
+    // Model picked before the first send (no session row yet); consumed at
+    // session creation and cleared on new-chat starts.
+    pendingModel,
+    setPendingModel,
+    // Same lifecycle for the composer's pre-send permission-mode pick.
+    pendingPermissionMode,
+    setPendingPermissionMode,
+    // Runtime provider of the active agent (null while runtimes load): feeds
+    // the permission picker's support map and the context ring's window.
+    activeAgentProvider,
     isSessionArchived,
     isAgentArchived: conversation.isAgentArchived,
     isAgentAccessRevoked: conversation.isAgentAccessRevoked,

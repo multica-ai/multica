@@ -57,6 +57,20 @@
     "send_failed_copy_hint": "Failed to send message — your new draft was kept.",
     "steer_waiting": "Steer · Waiting to be read"
   },
+  "permission": {
+    "tooltip": "Permission mode",
+    "default": "Default",
+    "default_desc": "Ask before every action",
+    "accept_edits": "Accept edits",
+    "accept_edits_desc": "Auto-accept file edits",
+    "plan": "Plan",
+    "plan_desc": "Plan first, confirm before executing",
+    "bypass_permissions": "Bypass permissions",
+    "bypass_permissions_desc": "Skip all permission prompts",
+    "unsupported": "This agent's runtime does not support permission modes.",
+    "switch_failed_toast": "Failed to switch permission mode",
+    "applies_next_turn": "Takes effect from the next message; a running turn keeps its mode."
+  },
   "queue": {
     "title_one": "{{count}} queued message",
     "title_other": "{{count}} queued messages",
@@ -343,6 +357,8 @@
     }
   },
   "list": {
+    "issue_session": "From task",
+    "issue_tag": "Task",
     "typing": "Typing...",
     "failed": "Reply failed",
     "you_prefix": "You: ",
@@ -363,6 +379,8 @@
     "failed_reason": "Reply failed · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "Couldn’t switch model",
+    "linked_issue": "Task",
     "agent_settings": "Agent settings",
     "rename": "Rename chat",
     "archive": "Archive chat",
@@ -444,5 +462,11 @@
     "empty_turn": "Message",
     "jump_top": "Jump to top",
     "jump_bottom": "Jump to bottom"
+  },
+  "context": {
+    "title": "Context: {{percent}}%",
+    "used": "Used {{tokens}} tokens",
+    "window": "Window ≈ {{window}} tokens",
+    "aria": "Context {{percent}}% full"
   }
 }

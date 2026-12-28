@@ -55,6 +55,20 @@
     "send_failed_copy_hint": "发送失败，已保留你正在输入的新草稿。",
     "steer_waiting": "插话 · 等待读取"
   },
+  "permission": {
+    "tooltip": "权限模式",
+    "default": "默认",
+    "default_desc": "每次操作前先询问",
+    "accept_edits": "接受编辑",
+    "accept_edits_desc": "自动接受文件编辑",
+    "plan": "规划",
+    "plan_desc": "先规划方案，执行前需确认",
+    "bypass_permissions": "跳过权限",
+    "bypass_permissions_desc": "全自动执行，不再询问",
+    "unsupported": "当前智能体的运行时不支持权限模式。",
+    "switch_failed_toast": "权限模式切换失败",
+    "applies_next_turn": "从下一条消息起生效；进行中的回复保持原有模式。"
+  },
   "queue": {
     "title_other": "{{count}} 条排队消息",
     "clear": "全部清空",
@@ -335,6 +349,8 @@
     }
   },
   "list": {
+    "issue_session": "来自任务",
+    "issue_tag": "任务",
     "typing": "正在输入...",
     "failed": "回复失败",
     "you_prefix": "你：",
@@ -355,6 +371,8 @@
     "failed_reason": "回复失败 · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "切换模型失败",
+    "linked_issue": "任务",
     "agent_settings": "智能体设置",
     "rename": "重命名对话",
     "delete": "删除对话",
@@ -436,5 +454,11 @@
     "empty_turn": "消息",
     "jump_top": "回到顶部",
     "jump_bottom": "跳到底部"
+  },
+  "context": {
+    "title": "上下文：{{percent}}%",
+    "used": "已占用 {{tokens}} tokens",
+    "window": "窗口约 {{window}} tokens",
+    "aria": "上下文已占用 {{percent}}%"
   }
 }

@@ -55,6 +55,20 @@
     "send_failed_copy_hint": "傳送失敗，已保留你正在輸入的新草稿。",
     "steer_waiting": "插話 · 等待讀取"
   },
+  "permission": {
+    "tooltip": "權限模式",
+    "default": "預設",
+    "default_desc": "每次操作前先詢問",
+    "accept_edits": "接受編輯",
+    "accept_edits_desc": "自動接受檔案編輯",
+    "plan": "規劃",
+    "plan_desc": "先規劃方案，執行前需確認",
+    "bypass_permissions": "跳過權限",
+    "bypass_permissions_desc": "全自動執行，不再詢問",
+    "unsupported": "目前智能體的執行環境不支援權限模式。",
+    "switch_failed_toast": "權限模式切換失敗",
+    "applies_next_turn": "自下一則訊息起生效；進行中的回覆維持原有模式。"
+  },
   "queue": {
     "title_other": "{{count}} 條排隊訊息",
     "clear": "全部清空",
@@ -335,6 +349,8 @@
     }
   },
   "list": {
+    "issue_session": "來自任務",
+    "issue_tag": "任務",
     "typing": "正在輸入…",
     "failed": "回覆失敗",
     "you_prefix": "你：",
@@ -355,6 +371,8 @@
     "failed_reason": "回覆失敗 · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "切換模型失敗",
+    "linked_issue": "任務",
     "agent_settings": "AI 代理設定",
     "rename": "重新命名會話",
     "delete": "刪除會話",
@@ -436,5 +454,11 @@
     "empty_turn": "訊息",
     "jump_top": "回到頂部",
     "jump_bottom": "跳至底部"
+  },
+  "context": {
+    "title": "上下文：{{percent}}%",
+    "used": "已佔用 {{tokens}} tokens",
+    "window": "視窗約 {{window}} tokens",
+    "aria": "上下文已佔用 {{percent}}%"
   }
 }

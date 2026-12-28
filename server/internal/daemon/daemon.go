@@ -11161,6 +11161,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if model == "" {
 		model = entry.Model
 	}
+	// The conversation's permission mode rides the claim payload (empty =
+	// agent default). Backends without a mapping for it just ignore it.
+	permissionMode := ""
+	if task.Agent != nil {
+		permissionMode = task.Agent.PermissionMode
+	}
 
 	taskLog.Info("starting agent",
 		"provider", provider,
@@ -11277,6 +11283,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
 		Model:                      model,
+		PermissionMode:             permissionMode,
 		ThreadName:                 deriveTaskThreadName(task),
 		Timeout:                    d.cfg.AgentTimeout,
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
@@ -11673,6 +11680,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Convert agent usage map to task usage entries. Same conversion the live
 	// flush above uses, so both reports write the same rows.
 	usageEntries := taskUsageEntries(provider, result.Usage)
+
+	// Report the session's built-in slash-command catalog best-effort on a
+	// detached context: the composer's / picker needs it regardless of how
+	// this run ends, and losing it only leaves the previous catalog in place.
+	if len(result.Commands) > 0 {
+		cmdCtx, cmdCancel := context.WithTimeout(context.WithoutCancel(ctx), terminalTaskReportTimeout)
+		go func() {
+			defer cmdCancel()
+			if err := d.client.ReportTaskSessionCommands(cmdCtx, task.ID, result.Commands); err != nil {
+				taskLog.Warn("report session commands failed", "error", err)
+			}
+		}()
+	}
 
 	// MUL-5305: withhold a Codex session whose rollout never reached the per-issue
 	// store, for ANY terminal state — including `completed`, since a completed

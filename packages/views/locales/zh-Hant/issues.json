@@ -504,6 +504,8 @@
     "resize": "調整預覽寬度"
   },
   "detail": {
+    "open_chat_session": "開啟對話",
+    "prop_chat_session": "對話",
     "metadata_close": "關閉後設資料",
     "metadata_copy": "複製後設資料",
     "metadata_view": "放大檢視後設資料",

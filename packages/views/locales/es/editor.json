@@ -168,7 +168,8 @@
       "note": "Añadir una nota: no activará ningún agente"
     },
     "group_quick_actions": "Acciones rápidas",
-    "group_commands": "Comandos"
+    "group_commands": "Comandos",
+    "group_agent_commands": "Comandos del agente"
   },
   "code_block": {
     "html_preview": "Vista previa HTML",

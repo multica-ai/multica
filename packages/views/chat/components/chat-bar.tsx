@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
-import { X } from "@multica/ui/icons";
+import { ListTodo, X } from "@multica/ui/icons";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useChatStore } from "@multica/core/chat";
 import { chatSessionsOptions, pendingChatTasksOptions } from "@multica/core/chat/queries";
@@ -23,6 +23,7 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useT } from "../../i18n";
 import { BOTTOM_BAR_ITEM_CLASS } from "../../layout/bottom-bar-styles";
+import { isIssueSession } from "../lib/issue-session";
 import { ChatBarHistory } from "./chat-bar-history";
 import { chatActivity, selectChatBarSessions, type ChatBarSession } from "./chat-bar-sessions";
 
@@ -139,6 +140,12 @@ function ChatBarChip({
           onClick={onToggle}
           className={cn(BOTTOM_BAR_ITEM_CLASS, "gap-1 pl-1.5")}
         >
+          {isIssueSession(item.session) && (
+            <ListTodo
+              aria-hidden="true"
+              className="size-3 shrink-0 text-muted-foreground"
+            />
+          )}
           <SessionMark item={item} />
           {/* The close button sits over the end of the title rather than
               beside it, so showing it never changes the chip's width. */}

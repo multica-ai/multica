@@ -379,6 +379,10 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 	activity := make(chan struct{}, 1)
 	promptDone := make(chan hermesPromptResult, 1)
 	supplements := &opencodeSupplementSession{ctx: runCtx}
+	// sessionCommands mirrors the latest available_commands_update the runtime
+	// advertised (may be replayed on session/load). Reported at the terminal
+	// path so the composer's / picker can list the runtime's built-in commands.
+	var sessionCommands atomic.Value // []AgentCommand
 
 	c := &hermesClient{
 		cfg:                        b.cfg,
@@ -390,7 +394,38 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		toolName:                   opencodeACPToolName,
 		// session/load replays the whole conversation as session/update;
 		// only the turn this run prompts is this run's transcript.
-		acceptNotification: func(string) bool { return streaming.Load() },
+		acceptNotification: func(updateType string) bool {
+			// OpenCode advertises built-in commands on session/new or
+			// session/load, before the prompt turn starts (streaming is still
+			// false). Keep those updates so the composer's `/` picker has the
+			// live command catalog even when the runtime emits no more later.
+			return streaming.Load() || updateType == "available_commands_update"
+		},
+		onNotification: func(method string, params json.RawMessage) {
+			if method != "session/update" {
+				return
+			}
+			var p struct {
+				Update struct {
+					SessionUpdate     string `json:"sessionUpdate"`
+					AvailableCommands []struct {
+						Name        string `json:"name"`
+						Description string `json:"description"`
+					} `json:"availableCommands"`
+				} `json:"update"`
+			}
+			if json.Unmarshal(params, &p) != nil || p.Update.SessionUpdate != "available_commands_update" {
+				return
+			}
+			cmds := make([]AgentCommand, 0, len(p.Update.AvailableCommands))
+			for _, cmd := range p.Update.AvailableCommands {
+				if cmd.Name == "" {
+					continue
+				}
+				cmds = append(cmds, AgentCommand{Name: cmd.Name, Description: cmd.Description})
+			}
+			sessionCommands.Store(cmds)
+		},
 		acceptUpdate: func(updateType string, update json.RawMessage) bool {
 			supplements.observeUpdate(updateType)
 			if updateType == "tool_call" || updateType == "tool_call_update" {
@@ -587,6 +622,10 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		} else if level != "" {
 			b.cfg.Logger.Warn("opencode session advertises no configuration after model selection; ignoring thinking level", "thinkingLevel", level)
 		}
+		// The conversation's permission mode (empty = agent default). opencode
+		// advertises its modes on session/new; an unmatched request leaves the
+		// session's own mode untouched (see applyACPPermissionMode).
+		applyACPPermissionMode(runCtx, c.request, "opencode", b.cfg.Logger, sessionID, sessionResult, opts.PermissionMode)
 
 		b.cfg.Logger.Info("opencode session ready", "session_id", sessionID, "resumed", opts.ResumeSessionID != "")
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
@@ -712,6 +751,10 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		}
 		duration := time.Since(startTime)
 		b.cfg.Logger.Info("opencode finished", "pid", cmd.Process.Pid, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
+		var commands []AgentCommand
+		if stored, ok := sessionCommands.Load().([]AgentCommand); ok {
+			commands = stored
+		}
 		resCh <- Result{
 			Status:     finalStatus,
 			Output:     finalOutput,
@@ -719,6 +762,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 			DurationMs: duration.Milliseconds(),
 			SessionID:  sessionID,
 			Usage:      usageMap,
+			Commands:   commands,
 		}
 	}()
 

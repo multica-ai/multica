@@ -504,6 +504,8 @@
     "resize": "미리보기 너비 조절"
   },
   "detail": {
+    "open_chat_session": "채팅 열기",
+    "prop_chat_session": "채팅",
     "metadata_close": "메타데이터 닫기",
     "metadata_copy": "메타데이터 복사",
     "metadata_view": "메타데이터 확대 보기",

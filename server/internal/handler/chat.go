@@ -39,6 +39,15 @@ type CreateChatSessionRequest struct {
 	AgentID   string  `json:"agent_id"`
 	Title     string  `json:"title"`
 	ProjectID *string `json:"project_id"`
+	// Optional session model override, chosen in the composer before the
+	// first send creates the session. Seeds chat_session.model in the same
+	// transaction so the daemon cannot claim the first task before the
+	// override it should run on is durable.
+	Model *string `json:"model"`
+	// Optional session permission mode, chosen alongside the model before the
+	// first send. Seeds chat_session.permission_mode in the same transaction.
+	// Empty means the agent default (historical always-bypass behavior).
+	PermissionMode *string `json:"permission_mode"`
 }
 
 func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +157,40 @@ func (h *Handler) CreateChatSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create chat session")
 		return
 	}
+	// Seed the pre-send model override in the same transaction (mirrors
+	// createIssueChatSession). Lenient like SetChatSessionModel: empty/blank
+	// means no override; unknown ids surface at claim time, not here.
+	if req.Model != nil {
+		if trimmed := strings.TrimSpace(*req.Model); trimmed != "" {
+			if _, err := qtx.SetChatSessionModel(r.Context(), db.SetChatSessionModelParams{
+				ID:    session.ID,
+				Model: pgtype.Text{String: trimmed, Valid: true},
+			}); err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to set chat session model")
+				return
+			}
+			session.Model = pgtype.Text{String: trimmed, Valid: true}
+		}
+	}
+	// Seed the pre-send permission mode alongside the model. Unlike the model,
+	// an unknown value is rejected here: the mode gates what the agent may do,
+	// so silently ignoring a typo would run with far more (or far less)
+	// autonomy than the user picked.
+	if req.PermissionMode != nil {
+		mode, ok := protocol.NormalizeChatPermissionMode(*req.PermissionMode)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid permission_mode")
+			return
+		}
+		if _, err := qtx.SetChatSessionPermissionMode(r.Context(), db.SetChatSessionPermissionModeParams{
+			ID:             session.ID,
+			PermissionMode: mode,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to set chat session permission mode")
+			return
+		}
+		session.PermissionMode = mode
+	}
 	session, err = qtx.MarkChatSessionExplicitlyCreated(r.Context(), session.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to mark chat session explicit")
@@ -229,20 +272,26 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
 				continue
 			}
+			tokens, commands := chatSessionContextAndCommands(s.ContextTokens, s.AvailableCommands)
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                uuidToString(s.ID),
+				WorkspaceID:       uuidToString(s.WorkspaceID),
+				AgentID:           uuidToString(s.AgentID),
+				CreatorID:         uuidToString(s.CreatorID),
+				ProjectID:         uuidToPtr(s.ProjectID),
+				Title:             s.Title,
+				Status:            s.Status,
+				HasUnread:         s.UnreadCount > 0,
+				UnreadCount:       int(s.UnreadCount),
+				LastMessage:       buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:            s.PinnedAt.Valid,
+				IssueID:           uuidToPtr(s.IssueID),
+				Model:             textToPtr(s.Model),
+				PermissionMode:    s.PermissionMode,
+				ContextTokens:     tokens,
+				AvailableCommands: commands,
+				CreatedAt:         timestampToString(s.CreatedAt),
+				UpdatedAt:         timestampToString(s.UpdatedAt),
 			})
 		}
 	} else {
@@ -259,20 +308,26 @@ func (h *Handler) ListChatSessions(w http.ResponseWriter, r *http.Request) {
 			if _, ok := allowed[uuidToString(s.AgentID)]; !ok {
 				continue
 			}
+			tokens, commands := chatSessionContextAndCommands(s.ContextTokens, s.AvailableCommands)
 			resp = append(resp, ChatSessionResponse{
-				ID:          uuidToString(s.ID),
-				WorkspaceID: uuidToString(s.WorkspaceID),
-				AgentID:     uuidToString(s.AgentID),
-				CreatorID:   uuidToString(s.CreatorID),
-				ProjectID:   uuidToPtr(s.ProjectID),
-				Title:       s.Title,
-				Status:      s.Status,
-				HasUnread:   s.UnreadCount > 0,
-				UnreadCount: int(s.UnreadCount),
-				LastMessage: buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
-				Pinned:      s.PinnedAt.Valid,
-				CreatedAt:   timestampToString(s.CreatedAt),
-				UpdatedAt:   timestampToString(s.UpdatedAt),
+				ID:                uuidToString(s.ID),
+				WorkspaceID:       uuidToString(s.WorkspaceID),
+				AgentID:           uuidToString(s.AgentID),
+				CreatorID:         uuidToString(s.CreatorID),
+				ProjectID:         uuidToPtr(s.ProjectID),
+				Title:             s.Title,
+				Status:            s.Status,
+				HasUnread:         s.UnreadCount > 0,
+				UnreadCount:       int(s.UnreadCount),
+				LastMessage:       buildChatLastMessage(s.LastMessageAt, s.LastMessageContent, s.LastMessageRole, s.LastMessageFailureReason, s.LastMessageKind),
+				Pinned:            s.PinnedAt.Valid,
+				IssueID:           uuidToPtr(s.IssueID),
+				Model:             textToPtr(s.Model),
+				PermissionMode:    s.PermissionMode,
+				ContextTokens:     tokens,
+				AvailableCommands: commands,
+				CreatedAt:         timestampToString(s.CreatedAt),
+				UpdatedAt:         timestampToString(s.UpdatedAt),
 			})
 		}
 	}
@@ -389,8 +444,16 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		return db.ChatSession{}, false
 	}
 	if uuidToString(session.CreatorID) != userID {
-		writeError(w, http.StatusForbidden, "not your chat session")
-		return db.ChatSession{}, false
+		// An issue-bound session follows the issue visibility: anyone who can
+		// read the issue can enter its conversation (14A). Ordinary chats stay
+		// creator-private.
+		if !session.IssueID.Valid {
+			writeError(w, http.StatusForbidden, "not your chat session")
+			return db.ChatSession{}, false
+		}
+		if _, ok := h.loadIssueForUserWithDescription(w, r, uuidToString(session.IssueID), false); !ok {
+			return db.ChatSession{}, false
+		}
 	}
 	// A project chat is part of the project: whoever loses the project loses
 	// the transcript too, and gets it back with the project (MUL-12129).
@@ -2547,6 +2610,20 @@ type ChatSessionResponse struct {
 	// IsProjectMain marks the canonical 1:1 Lead Agent chat attached to a
 	// Project workbench (MUL-11612).
 	IsProjectMain bool `json:"is_project_main,omitempty"`
+	// IssueID is set for conversations automatically bound to an issue on
+	// creation; absent for chats started manually in the chat UI.
+	IssueID *string `json:"issue_id,omitempty"`
+	// Model is a session-only model override; absent/nil follows agent.model.
+	Model *string `json:"model,omitempty"`
+	// PermissionMode is the session's agent-autonomy mode; "" is the agent
+	// default (historical always-bypass behavior).
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// ContextTokens is the session's latest reported context footprint in
+	// input-side tokens; nil when no usage has been reported yet.
+	ContextTokens *int64 `json:"context_tokens,omitempty"`
+	// AvailableCommands is the agent runtime's built-in slash-command catalog
+	// for the live provider session; nil when the daemon has not reported one.
+	AvailableCommands []protocol.ChatSessionCommand `json:"available_commands,omitempty"`
 	// ChannelSource is present only for Chats created from an external channel.
 	// IsCurrentChannelRoute distinguishes the active route generation from an
 	// older Chat that remains readable and writable in Multica.
@@ -2706,19 +2783,43 @@ type ChatMessageResponse struct {
 	QuotedMessage *protocol.ChatQuotedMessage `json:"quoted_message,omitempty"`
 }
 
+// chatSessionContextAndCommands decodes the ephemeral capability columns
+// shared by chatSessionToResponse and the two list endpoints.
+func chatSessionContextAndCommands(contextTokens pgtype.Int8, availableCommands []byte) (*int64, []protocol.ChatSessionCommand) {
+	var tokens *int64
+	if contextTokens.Valid {
+		tokens = &contextTokens.Int64
+	}
+	var commands []protocol.ChatSessionCommand
+	if len(availableCommands) > 0 {
+		// Lenient decode: unknown fields inside the JSON are dropped rather
+		// than failing the whole session response.
+		if err := json.Unmarshal(availableCommands, &commands); err != nil {
+			commands = nil
+		}
+	}
+	return tokens, commands
+}
+
 func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
+	contextTokens, commands := chatSessionContextAndCommands(s.ContextTokens, s.AvailableCommands)
 	return ChatSessionResponse{
-		ID:            uuidToString(s.ID),
-		WorkspaceID:   uuidToString(s.WorkspaceID),
-		AgentID:       uuidToString(s.AgentID),
-		CreatorID:     uuidToString(s.CreatorID),
-		ProjectID:     uuidToPtr(s.ProjectID),
-		Title:         s.Title,
-		Status:        s.Status,
-		Pinned:        s.PinnedAt.Valid,
-		IsProjectMain: s.IsProjectMain,
-		CreatedAt:     timestampToString(s.CreatedAt),
-		UpdatedAt:     timestampToString(s.UpdatedAt),
+		ID:                uuidToString(s.ID),
+		WorkspaceID:       uuidToString(s.WorkspaceID),
+		AgentID:           uuidToString(s.AgentID),
+		CreatorID:         uuidToString(s.CreatorID),
+		ProjectID:         uuidToPtr(s.ProjectID),
+		Title:             s.Title,
+		Status:            s.Status,
+		Pinned:            s.PinnedAt.Valid,
+		IsProjectMain:     s.IsProjectMain,
+		IssueID:           uuidToPtr(s.IssueID),
+		Model:             textToPtr(s.Model),
+		PermissionMode:    s.PermissionMode,
+		ContextTokens:     contextTokens,
+		AvailableCommands: commands,
+		CreatedAt:         timestampToString(s.CreatedAt),
+		UpdatedAt:         timestampToString(s.UpdatedAt),
 	}
 }
 

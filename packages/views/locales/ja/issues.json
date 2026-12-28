@@ -504,6 +504,8 @@
     "resize": "プレビューの幅を変更"
   },
   "detail": {
+    "open_chat_session": "チャットを開く",
+    "prop_chat_session": "チャット",
     "metadata_close": "メタデータを閉じる",
     "metadata_copy": "メタデータをコピー",
     "metadata_view": "メタデータを拡大表示",

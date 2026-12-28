@@ -9,9 +9,9 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 Chat fits work that hasn't become a clear issue yet: sorting out ideas, checking on the workspace, discussing an approach, asking a question that doesn't belong to any issue, or having an agent finish a small task first.
 
-Chat is a one-to-one conversation between you and an [agent](/agents), off the [issue](/issues) board. The whole conversation is **fully private**: nobody else in the [workspace](/workspaces), admins included, can see it.
+Chat is a one-to-one conversation between you and an [agent](/agents), off the [issue](/issues) board. Conversations you start manually are **fully private**: nobody else in the [workspace](/workspaces), admins included, can see them. Conversations bound to an issue follow that issue's visibility instead.
 
-A chat is **not bound to any issue**. The agent isn't watching your board, doesn't automatically receive an issue's description and comments, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
+A manually started chat is **not bound to any issue**. The agent isn't watching your board, doesn't automatically receive an issue's description and comments, and won't turn the conversation into issues on its own. It can still use the Multica CLI to query workspaces, projects, issues, and skills within its permissions, and when you explicitly ask, it acts with your workspace access, for example to create an issue.
 
 A chat can also carry background. Click **+** at the bottom left of the input and choose **Project context** to attach a [project](/projects) to the conversation; when the agent runs, it receives that project's description, repositories, and other resources.
 
@@ -158,3 +158,11 @@ Deleting a conversation cannot be undone and stops any runs in it that haven't f
 - [Inbox and subscriptions](/inbox) — follow team activity that needs you.
 - [Search, shortcuts, and preferences](/shortcuts) — open chat, search, and move between pages from the keyboard.
 - [Providers matrix](/providers) — session and model capabilities per AI coding tool.
+
+## Task-bound conversations and session models
+
+When an issue is created with an agent assigned, Multica automatically creates and binds one conversation to it. The binding is one-to-one and cannot be changed. Open it from the issue's **Chat** property row or the chat icon in the issue list; in the conversation, the **Task** link in the header returns to the issue detail. Ordinary issue comments and agent replies are mirrored into the conversation, and messages sent in the conversation are written back as issue comments.
+
+Manually started conversations and task-bound conversations are visually distinguished by a task icon in the chat list, bottom bar, and floating chat window. Task-bound conversations follow the task's title and cannot be renamed.
+
+The composer includes a model picker next to the send actions. Its selection applies only to that conversation: choosing a model cancels the active run and re-queues it with the same trigger under the new model, while queued runs pick up the current model when they start. The agent's own model in agent settings is unchanged, and an empty selection follows the agent's default. When creating an issue with an agent assignee, the create form offers the same picker; the chosen model seeds the bound conversation, and an empty selection uses the agent's configured model. Switching agents is done when creating an issue or assigning an agent, not inside an existing conversation.

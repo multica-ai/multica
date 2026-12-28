@@ -296,6 +296,9 @@ type AgentData struct {
 	Model                 string                     `json:"model,omitempty"`
 	ThinkingLevel         string                     `json:"thinking_level,omitempty"`
 	ServiceTier           string                     `json:"service_tier,omitempty"`
+	// PermissionMode is the conversation's agent-autonomy mode (mirrors the
+	// server's TaskAgentData). Empty means the agent default.
+	PermissionMode        string                     `json:"permission_mode,omitempty"`
 	DisabledRuntimeSkills []DisabledRuntimeSkillData `json:"disabled_runtime_skills,omitempty"`
 	// RuntimeConfig is the per-provider runtime_config JSON as stored on
 	// the agent record, forwarded verbatim by the claim endpoint. The

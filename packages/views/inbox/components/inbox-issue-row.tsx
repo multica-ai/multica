@@ -11,6 +11,8 @@ import type { InboxItem, IssueStatus } from "@multica/core/types";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useIssueRowActivation } from "./inbox-row-navigation";
+import { IssueChatSessionIcon } from "../../chat/components/issue-chat-session-icon";
+import { useIssueChatSessionBindingsMap } from "../../chat/lib/issue-session";
 import { InboxRowMenu } from "./inbox-row-menu";
 
 /**
@@ -46,6 +48,7 @@ export function InboxIssueRow({
   const status = issue?.status ?? listed.status;
   const identifier = issue?.identifier ?? listed.identifier;
   const slug = useWorkspaceSlug();
+  const sessionId = useIssueChatSessionBindingsMap(wsId).get(issueId);
   const issueHref = slug
     ? paths.workspace(slug).issueDetail(issueRouteRef({ id: issueId, identifier: identifier ?? null }))
     : null;
@@ -85,6 +88,7 @@ export function InboxIssueRow({
             )}
             <span className={cn("truncate text-body", unread && "font-medium")}>{title}</span>
             {identifier && <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{identifier}</span>}
+            <IssueChatSessionIcon issueId={issueId} sessionId={sessionId} />
           </span>
         ) : (
           <Skeleton className="h-4 w-3/4" />

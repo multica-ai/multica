@@ -55,6 +55,20 @@
     "send_failed_copy_hint": "送信に失敗しました。入力中の下書きは保持されています。",
     "steer_waiting": "割り込み · 読み取り待ち"
   },
+  "permission": {
+    "tooltip": "権限モード",
+    "default": "デフォルト",
+    "default_desc": "操作の前に毎回確認",
+    "accept_edits": "編集を許可",
+    "accept_edits_desc": "ファイル編集を自動で許可",
+    "plan": "計画",
+    "plan_desc": "先に計画を立て、実行前に確認",
+    "bypass_permissions": "権限をバイパス",
+    "bypass_permissions_desc": "確認なしで自動実行",
+    "unsupported": "このエージェントのランタイムは権限モードに対応していません。",
+    "switch_failed_toast": "権限モードの切り替えに失敗しました",
+    "applies_next_turn": "次のメッセージから適用されます。実行中のターンは元のモードを維持します。"
+  },
   "queue": {
     "title_other": "キュー内のメッセージ {{count}} 件",
     "clear": "すべて削除",
@@ -335,6 +349,8 @@
     }
   },
   "list": {
+    "issue_session": "タスクから",
+    "issue_tag": "タスク",
     "typing": "入力中…",
     "failed": "返信に失敗しました",
     "you_prefix": "あなた：",
@@ -355,6 +371,8 @@
     "failed_reason": "返信失敗 · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "モデルを切り替えられませんでした",
+    "linked_issue": "タスク",
     "agent_settings": "エージェント設定",
     "rename": "名前を変更",
     "delete": "チャットを削除",
@@ -436,5 +454,11 @@
     "empty_turn": "メッセージ",
     "jump_top": "先頭へ",
     "jump_bottom": "末尾へ"
+  },
+  "context": {
+    "title": "コンテキスト: {{percent}}%",
+    "used": "{{tokens}} tokens 使用済み",
+    "window": "ウィンドウ ≈ {{window}} tokens",
+    "aria": "コンテキスト {{percent}}% 使用"
   }
 }

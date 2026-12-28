@@ -38,6 +38,8 @@ import {
 } from "@multica/core/chat/mutations";
 import { useChatStore } from "@multica/core/chat";
 import type { Agent, ChatSession, PendingChatTasksResponse } from "@multica/core/types";
+import { isIssueSession } from "../lib/issue-session";
+import { IssueSessionTag } from "./issue-session-tag";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import {
@@ -298,12 +300,16 @@ export function ChatThreadList({
     if (view === "archived") return [];
     const href = sessionHref(session.id);
     return [
-      {
-        key: "rename",
-        icon: <Pencil className="size-3.5" />,
-        label: t(($) => $.header.rename),
-        onSelect: () => setRenamingId(session.id),
-      },
+      ...(isIssueSession(session)
+        ? []
+        : [
+            {
+              key: "rename",
+              icon: <Pencil className="size-3.5" />,
+              label: t(($) => $.header.rename),
+              onSelect: () => setRenamingId(session.id),
+            },
+          ]),
       ...(href && getShareableUrl
         ? [
             {
@@ -506,6 +512,12 @@ export function ChatThreadList({
         <div className="min-w-0 flex-1">
           {/* Line 1: name + time (time stays put; hover actions overlay below) */}
           <div className="flex items-center gap-1.5">
+            {isIssueSession(session) && (
+              <DeferredTooltip
+                content={t(($) => $.list.issue_session)}
+                trigger={<IssueSessionTag />}
+              />
+            )}
             {session.pinned && (
               <PinToggleIcon
                 pinned
@@ -534,7 +546,7 @@ export function ChatThreadList({
                 // The two clicks that precede dblclick still select the row;
                 // stopPropagation here only keeps the dblclick itself local.
                 onDoubleClick={
-                  view === "archived" || isConfirmingAction
+                  view === "archived" || isConfirmingAction || isIssueSession(session)
                     ? undefined
                     : (e) => {
                         e.preventDefault();

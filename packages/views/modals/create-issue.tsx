@@ -1,7 +1,7 @@
 "use client";
 
 import { issueStatusCategory } from "@multica/core/issues";
-import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppLink, resolveClickIntent, useNavigation } from "../navigation";
 import {
@@ -80,6 +80,7 @@ import {
   LabelPicker,
 } from "../issues/components";
 import { useRecordAssigneePick } from "../issues/components/pickers/assignee-picker";
+import { ModelPicker } from "../agents/components/inspector/model-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
 import { CreateRunHint } from "../issues/components/create-run-hint";
@@ -113,6 +114,7 @@ import {
 } from "@multica/core/issues/mutations";
 import { useAttachLabelToIssue } from "@multica/core/labels";
 import { propertyListOptions } from "@multica/core/properties";
+import { agentListOptions } from "@multica/core/workspace/queries";
 import {
   ApiError,
   DuplicateIssueErrorBodySchema,
@@ -372,6 +374,24 @@ export function CreateIssuePanel({
   });
 
   const recordAssigneePick = useRecordAssigneePick();
+  // Session model override seeded onto the conversation bound to the created
+  // issue's agent task. Empty means the agent's configured model. The choice
+  // is validated server-side the same way the session picker's is (trimmed,
+  // stored on chat_session.model, read by the claim path).
+  const [sessionModel, setSessionModel] = useState("");
+  const { data: assignableAgents = [] } = useQuery(agentListOptions(wsId));
+  const selectedAgent = useMemo(
+    () =>
+      assigneeType === "agent" && assigneeId
+        ? assignableAgents.find((a) => a.id === assigneeId)
+        : undefined,
+    [assignableAgents, assigneeId, assigneeType],
+  );
+  // A model choice is tied to the selected agent's runtime catalog; switching
+  // the assignee resets it instead of silently mixing catalogs.
+  useEffect(() => {
+    setSessionModel("");
+  }, [selectedAgent?.id]);
   // The draft's pending hand pick that the request in flight submits.
   const submittedPickRef = useRef<IssueCreateDraft["assigneePick"]>(undefined);
   const [startDate, setStartDate] = useState<string | null>(draft.startDate);
@@ -655,6 +675,9 @@ export function CreateIssuePanel({
           priority,
           assignee_type: assigneeType,
           assignee_id: assigneeId,
+          ...(assigneeType === "agent" && sessionModel
+            ? { chat_session_model: sessionModel }
+            : {}),
           start_date: startDate || undefined,
           due_date: dueDate || undefined,
           attachment_ids: activeAttachmentIds.length > 0 ? activeAttachmentIds : undefined,
@@ -1118,9 +1141,18 @@ export function CreateIssuePanel({
       <QuickAssigneeBar
         assigneeType={assigneeType}
         assigneeId={assigneeId}
-        shortcutScope={tab ? tabRoot : undefined}
         onChange={updateAssignee}
       />
+      {selectedAgent && (
+        <div className="mt-1.5 flex items-center gap-2 px-1">
+          <ModelPicker
+            runtimeId={selectedAgent.runtime_id ?? null}
+            runtimeOnline={Boolean(selectedAgent.runtime_id)}
+            value={sessionModel}
+            onChange={setSessionModel}
+          />
+        </div>
+      )}
     </div>
   );
 

@@ -3532,6 +3532,12 @@ type CreateIssueRequest struct {
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
 	SuppressRun            bool `json:"suppress_run,omitempty"`
+	// ChatSessionModel optionally seeds the model override on the chat session
+	// bound to this issue's agent task. Empty means no override: the task runs
+	// on the agent's configured model. Only meaningful with an agent assignee;
+	// ignored otherwise. The enqueued task picks the override up at claim time
+	// (claim precedence: session override > agent model).
+	ChatSessionModel string `json:"chat_session_model,omitempty"`
 	// AutoTitle opts in to deriving the issue title from Description when Title
 	// is left blank (MUL-11737). Omitting it preserves the historical 400
 	// "title is required" contract for existing API/CLI/MCP callers.
@@ -4091,6 +4097,13 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	issue := res.Issue
+	// Every task created with an agent gets exactly one bound conversation (8B/13A).
+	// A client-provided chat_session_model seeds that conversation's model override
+	// in the same pass so the daemon reads it when claiming the enqueued task.
+	if _, err := h.ensureIssueChatSession(r.Context(), issue, parseUUID(actualCreatorID),
+		strings.TrimSpace(req.ChatSessionModel)); err != nil {
+		slog.Warn("create issue chat session failed", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "error", err)...)
+	}
 	slog.Info("issue created", append(logger.RequestAttrs(r), "issue_id", uuidToString(issue.ID), "title", issue.Title, "status", issue.Status, "workspace_id", workspaceID)...)
 
 	resp := issueToResponse(issue, prefix)

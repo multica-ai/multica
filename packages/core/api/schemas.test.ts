@@ -169,6 +169,14 @@ describe("ChatSessionSchema", () => {
     updated_at: "2026-08-18T00:00:00Z",
   };
 
+  it("accepts issue bindings and session model overrides, tolerating malformed values", () => {
+    expect(ChatSessionSchema.parse(baseSession).issue_id).toBeUndefined();
+    const bound = ChatSessionSchema.parse({ ...baseSession, issue_id: "issue-1", model: "gpt-5.5" });
+    expect(bound.issue_id).toBe("issue-1");
+    expect(bound.model).toBe("gpt-5.5");
+    expect(ChatSessionSchema.parse({ ...baseSession, issue_id: 42, model: 7 }).issue_id).toBeUndefined();
+  });
+
   it("accepts channel route metadata and leaves it absent for first-party Chats", () => {
     expect(ChatSessionSchema.parse(baseSession).channel_source).toBeUndefined();
 

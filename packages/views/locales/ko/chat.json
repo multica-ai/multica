@@ -55,6 +55,20 @@
     "send_failed_copy_hint": "전송에 실패했습니다. 작성 중인 새 초안은 유지되었습니다.",
     "steer_waiting": "끼어들기 · 읽기 대기 중"
   },
+  "permission": {
+    "tooltip": "권한 모드",
+    "default": "기본",
+    "default_desc": "모든 작업 전에 확인",
+    "accept_edits": "편집 허용",
+    "accept_edits_desc": "파일 편집을 자동으로 수락",
+    "plan": "계획",
+    "plan_desc": "먼저 계획을 세우고 실행 전 확인",
+    "bypass_permissions": "권한 우회",
+    "bypass_permissions_desc": "묻지 않고 자동 실행",
+    "unsupported": "이 에이전트의 런타임은 권한 모드를 지원하지 않습니다.",
+    "switch_failed_toast": "권한 모드 변경 실패",
+    "applies_next_turn": "다음 메시지부터 적용됩니다. 진행 중인 답변은 기존 모드를 유지합니다."
+  },
   "queue": {
     "title_other": "대기 중인 메시지 {{count}}개",
     "clear": "모두 지우기",
@@ -335,6 +349,8 @@
     }
   },
   "list": {
+    "issue_session": "작업에서",
+    "issue_tag": "작업",
     "typing": "입력 중…",
     "failed": "응답 실패",
     "you_prefix": "나: ",
@@ -355,6 +371,8 @@
     "failed_reason": "응답 실패 · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "모델을 전환하지 못했습니다",
+    "linked_issue": "작업",
     "agent_settings": "에이전트 설정",
     "rename": "이름 변경",
     "delete": "채팅 삭제",
@@ -436,5 +454,11 @@
     "empty_turn": "메시지",
     "jump_top": "맨 위로",
     "jump_bottom": "맨 아래로"
+  },
+  "context": {
+    "title": "컨텍스트: {{percent}}%",
+    "used": "{{tokens}} tokens 사용됨",
+    "window": "윈도우 ≈ {{window}} tokens",
+    "aria": "컨텍스트 {{percent}}% 사용"
   }
 }

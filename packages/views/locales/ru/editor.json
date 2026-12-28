@@ -182,7 +182,8 @@
       "note": "Добавить заметку — не запускает агентов"
     },
     "group_quick_actions": "Быстрые действия",
-    "group_commands": "Команды"
+    "group_commands": "Команды",
+    "group_agent_commands": "Команды агента"
   },
   "code_block": {
     "html_preview": "HTML-предпросмотр",

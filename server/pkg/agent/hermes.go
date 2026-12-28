@@ -2071,6 +2071,8 @@ func normalizeACPUpdateType(t string) string {
 		return "tool_call_update"
 	case "usageupdate":
 		return "usage_update"
+	case "availablecommandsupdate":
+		return "available_commands_update"
 	case "turnend", "endturn":
 		return "turn_end"
 	default:

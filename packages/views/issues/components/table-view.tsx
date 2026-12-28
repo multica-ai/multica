@@ -77,6 +77,8 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { ApiError } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { IssueChatSessionIcon } from "../../chat/components/issue-chat-session-icon";
+import { useIssueChatSessionBindingsMap } from "../../chat/lib/issue-session";
 import { isImeComposing } from "@multica/core/utils";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useModalStore } from "@multica/core/modals";
@@ -1153,6 +1155,9 @@ function IssueTableBodyCell({
 }: CellContext<IssueTableDisplayRow, unknown>) {
   const meta = getTableViewMeta(table);
   const { t } = useT("issues");
+  const bodyWsId = useWorkspaceId();
+  const cellIssueId = row.original.kind === "issue" ? row.original.issue.id : undefined;
+  const issueSessionId = useIssueChatSessionBindingsMap(bodyWsId).get(cellIssueId ?? "");
   // Computed (and the unmount responder registered) before the early return so
   // the hook order is stable across issue/group rows.
   const cellKey =
@@ -1213,7 +1218,10 @@ function IssueTableBodyCell({
       );
     case "identifier":
       return (
-        <span className="text-caption text-muted-foreground">{issue.identifier}</span>
+        <span className="inline-flex items-center gap-1">
+          <span className="text-caption text-muted-foreground">{issue.identifier}</span>
+          <IssueChatSessionIcon issueId={issue.id} sessionId={issueSessionId} />
+        </span>
       );
     case "status":
       return (

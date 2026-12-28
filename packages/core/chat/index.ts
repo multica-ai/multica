@@ -2,6 +2,14 @@ export { createChatStore, CHAT_MIN_W, CHAT_MIN_H, CHAT_DEFAULT_W, CHAT_DEFAULT_H
 export type { ChatStoreOptions, ChatState, ChatTimelineItem, PendingSendRestore } from "./store";
 export { useRecentContextStore, selectRecentContexts } from "./recent-context-store";
 export type { RecentContextEntry, RecentContextType } from "./recent-context-store";
+export {
+  CHAT_PERMISSION_MODES,
+  isChatPermissionMode,
+  chatPermissionModeSupported,
+  contextWindowForProvider,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+} from "./permission-modes";
+export type { ChatPermissionMode } from "./permission-modes";
 
 import type { createChatStore as CreateChatStoreFn } from "./store";
 

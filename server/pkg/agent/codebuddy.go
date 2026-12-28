@@ -41,7 +41,9 @@ func buildCodebuddyArgs(opts ExecOptions, logger *slog.Logger) []string {
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--verbose",
-		"--permission-mode", "bypassPermissions",
+		// The conversation's permission mode (empty = agent default); see
+		// buildClaudeArgs for the mapping posture.
+		"--permission-mode", claudePermissionFlagValue(opts.PermissionMode),
 		// CodeBuddy's interactive tools have no UI to render in under the
 		// daemon's headless stream-json transport. AskUserQuestion and
 		// ExitPlanMode are both exempted from CodeBuddy's permission-mode

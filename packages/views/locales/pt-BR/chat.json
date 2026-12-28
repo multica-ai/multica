@@ -57,6 +57,20 @@
     "send_failed_copy_hint": "Falha ao enviar — mantivemos seu novo rascunho.",
     "steer_waiting": "Guiar · Aguardando leitura"
   },
+  "permission": {
+    "tooltip": "Modo de permissão",
+    "default": "Padrão",
+    "default_desc": "Pede confirmação antes de cada ação",
+    "accept_edits": "Aceitar edições",
+    "accept_edits_desc": "Aceita automaticamente edições de arquivos",
+    "plan": "Planejar",
+    "plan_desc": "Planeja primeiro, confirma antes de executar",
+    "bypass_permissions": "Ignorar permissões",
+    "bypass_permissions_desc": "Executa tudo automaticamente sem perguntar",
+    "unsupported": "O runtime deste agente não oferece suporte a modos de permissão.",
+    "switch_failed_toast": "Falha ao alternar o modo de permissão",
+    "applies_next_turn": "Vale a partir da próxima mensagem; a resposta em andamento mantém o modo."
+  },
   "queue": {
     "title_one": "{{count}} mensagem na fila",
     "title_other": "{{count}} mensagens na fila",
@@ -343,6 +357,8 @@
     }
   },
   "list": {
+    "issue_session": "Da tarefa",
+    "issue_tag": "Tarefa",
     "typing": "Digitando...",
     "failed": "Falha na resposta",
     "you_prefix": "Você: ",
@@ -363,6 +379,8 @@
     "failed_reason": "Falha na resposta · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "Não foi possível trocar o modelo",
+    "linked_issue": "Tarefa",
     "agent_settings": "Configurações do agente",
     "rename": "Renomear chat",
     "archive": "Arquivar chat",
@@ -444,5 +462,11 @@
     "empty_turn": "Mensagem",
     "jump_top": "Ir para o topo",
     "jump_bottom": "Ir para o fim"
+  },
+  "context": {
+    "title": "Contexto: {{percent}}%",
+    "used": "{{tokens}} tokens usados",
+    "window": "Janela ≈ {{window}} tokens",
+    "aria": "Contexto {{percent}}% cheio"
   }
 }

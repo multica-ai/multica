@@ -455,7 +455,8 @@ SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        channel_context_revision, comment_thread_id, cancelled_by_type,
        cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
-       transcript_purged_at, transcript_purged_by, first_dispatched_at
+       transcript_purged_at, transcript_purged_by, first_dispatched_at,
+       issue_chat_session_id
 FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -508,7 +509,7 @@ INSERT INTO agent_task_queue (
     coalesced_comment_ids, trigger_summary, force_fresh_session, is_leader_task, handoff_note,
     squad_id, usage_squad_id, context, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id, rerun_of_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
-    workflow_step, fire_at, id
+    workflow_step, fire_at, id, issue_chat_session_id
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id),
@@ -547,7 +548,8 @@ SELECT
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     COALESCE(sqlc.narg(workflow_step)::text, (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id))),
     sqlc.narg(fire_at),
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    (SELECT cs.id FROM chat_session cs WHERE cs.issue_id = sqlc.narg(issue_id)::uuid)
 FROM enqueue_agent
 WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -3861,3 +3863,12 @@ WHERE i.id = @issue_id
     WHEN 'low' THEN 1
     ELSE 0
   END);
+
+-- name: SetIssueChatSessionIDForIssueTasks :execrows
+-- Backfill the binding onto issue tasks already queued when the session was
+-- created. Chat tasks (chat_session_id set) are untouched.
+UPDATE agent_task_queue
+SET issue_chat_session_id = sqlc.arg(issue_chat_session_id)::uuid
+WHERE issue_id = sqlc.arg(issue_id)::uuid
+  AND chat_session_id IS NULL
+  AND issue_chat_session_id IS NULL;

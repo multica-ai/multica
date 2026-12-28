@@ -26,6 +26,42 @@ const logger = createLogger("chat.mut");
  * any row that outlives its ledger entry by consuming it again. This mutation
  * only has to make that reconciliation converge quickly.
  */
+/** Set a session-only model override; empty string clears it. */
+export function useSetChatSessionModel() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, model }: { sessionId: string; model: string | null }) =>
+      api.setChatSessionModel(sessionId, model),
+    onSuccess: (session) => {
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+        old?.map((s) => (s.id === session.id ? { ...s, model: session.model } : s)),
+      );
+      qc.invalidateQueries({ queryKey: chatKeys.messages(session.id) });
+    },
+  });
+}
+
+/** Switch the conversation's agent-autonomy mode; empty string restores the
+ *  agent default. Mode is read at task-claim time, so in-flight turns keep
+ *  theirs. The realtime chat:session_updated event also carries the mode, but
+ *  patching here keeps the picker snappy even if the event races. */
+export function useSetChatSessionPermissionMode() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+
+  return useMutation({
+    mutationFn: ({ sessionId, mode }: { sessionId: string; mode: string }) =>
+      api.setChatSessionPermissionMode(sessionId, mode),
+    onSuccess: (session) => {
+      qc.setQueryData<ChatSession[]>(chatKeys.sessions(wsId), (old) =>
+        old?.map((s) => (s.id === session.id ? { ...s, permission_mode: session.permission_mode } : s)),
+      );
+    },
+  });
+}
+
 export function useConsumeChatDraftRestore() {
   const qc = useQueryClient();
 
@@ -252,6 +288,8 @@ export function useCreateChatSession() {
       agent_id: string;
       title?: string;
       project_id?: string | null;
+      model?: string | null;
+      permission_mode?: string;
     }) => {
       logger.info("createChatSession.start", {
         agent_id: data.agent_id,

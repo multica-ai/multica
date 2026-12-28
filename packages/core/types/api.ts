@@ -27,6 +27,10 @@ export interface CreateIssueRequest {
   properties?: IssuePropertyValues;
   /** Create and assign the issue without starting an agent/squad run. */
   suppress_run?: boolean;
+  /** Seed the model override on the chat session bound to the agent task.
+   *  Empty/omitted means no override: the task runs on the agent's configured
+   *  model. Only meaningful with an agent assignee. */
+  chat_session_model?: string;
   /** Ask the server to derive a concise title from `description` when `title` is empty. */
   auto_title?: boolean;
 }

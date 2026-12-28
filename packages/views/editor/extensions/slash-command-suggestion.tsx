@@ -137,16 +137,18 @@ export const SlashCommandList = forwardRef<
           const description = describe(item);
           const isSelected = selectedIndex === index;
           const prevItem = index > 0 ? items[index - 1] : undefined;
-          const itemIsQuickAction = isQuickActionItem(item);
-          const prevIsQuickAction = prevItem ? isQuickActionItem(prevItem) : undefined;
-          const showGroupHeader = index === 0 || itemIsQuickAction !== prevIsQuickAction;
+          const group = commandGroup(item);
+          const prevGroup = prevItem ? commandGroup(prevItem) : undefined;
+          const showGroupHeader = index === 0 || group !== prevGroup;
           return (
             <div key={item.id}>
               {showGroupHeader && (
                 <div className="px-3 py-1 text-micro font-medium text-muted-foreground">
-                  {itemIsQuickAction
+                  {group === "quick-action"
                     ? t(($) => $.slash_command.group_quick_actions)
-                    : t(($) => $.slash_command.group_commands)}
+                    : group === "agent-command"
+                      ? t(($) => $.slash_command.group_agent_commands)
+                      : t(($) => $.slash_command.group_commands)}
                 </div>
               )}
               <button
@@ -199,6 +201,18 @@ export function quickActionIdFromItem(item: SlashCommandItem): string {
   return item.id.slice(QUICK_ACTION_ITEM_PREFIX.length);
 }
 
+/** Marks a menu entry as an agent runtime's built-in command. */
+export const AGENT_COMMAND_ITEM_PREFIX = "agent-command:";
+
+/** Which header the menu renders above an item. */
+type SlashCommandGroup = "quick-action" | "agent-command" | "builtin";
+
+function commandGroup(item: SlashCommandItem): SlashCommandGroup {
+  if (isQuickActionItem(item)) return "quick-action";
+  if (item.id.startsWith(AGENT_COMMAND_ITEM_PREFIX)) return "agent-command";
+  return "builtin";
+}
+
 function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
   if (from < 0 || from > doc.content.size) return false;
   const $pos = doc.resolve(from);
@@ -221,6 +235,8 @@ function isSlashBoundary(doc: ProseMirrorNode, from: number): boolean {
 export function buildBuiltinCommandItems(
   query: string,
   quickActions: { id: string; name: string; description?: string }[] = [],
+  agentCommands: { name: string; description?: string }[] = [],
+  builtinCommands: SlashCommandItem[] = BUILTIN_COMMANDS,
 ): SlashCommandItem[] {
   const q = query.trim().toLowerCase();
   const actionItems: SlashCommandItem[] = quickActions
@@ -236,11 +252,22 @@ export function buildBuiltinCommandItems(
       label: action.name,
       description: action.description || undefined,
     }));
-  const builtinItems = BUILTIN_COMMANDS.filter((command) =>
+  const builtinItems = builtinCommands.filter((command) =>
     command.label.toLowerCase().startsWith(q),
   );
-  const cap = Math.max(0, MAX_ITEMS - builtinItems.length);
-  return actionItems.slice(0, cap).concat(builtinItems);
+  // The agent runtime's built-in commands (ACP available_commands_update).
+  // Executed by sending "/<name>" as message text — the backend never
+  // interprets the pick beyond what it advertised the command to do.
+  const agentItems: SlashCommandItem[] = agentCommands
+    .filter((command) => !q || command.name.toLowerCase().includes(q))
+    .map((command) => ({
+      id: `${AGENT_COMMAND_ITEM_PREFIX}${command.name}`,
+      label: command.name,
+      description: command.description || undefined,
+    }));
+  const reserved = builtinItems.length + agentItems.length;
+  const cap = Math.max(0, MAX_ITEMS - reserved);
+  return actionItems.slice(0, cap).concat(builtinItems, agentItems.slice(0, MAX_ITEMS - builtinItems.length));
 }
 
 export interface BuiltinCommandSuggestionOptions {
@@ -257,6 +284,17 @@ export interface BuiltinCommandSuggestionOptions {
    * leaves the composer untouched when an action or its target is unavailable.
    */
   getQuickActionContent?: (quickActionId: string) => string;
+  /**
+   * The agent runtime's built-in slash commands for the live session. Read
+   * lazily on every keystroke; empty (the default) hides the group.
+   */
+  getAgentCommands?: () => { name: string; description?: string }[];
+  /**
+   * The static command set shown in every `/` menu. Chat composers pass []
+   * (nothing on the receiving end reads `/note`); issue comments keep the
+   * default.
+   */
+  builtinCommands?: SlashCommandItem[];
 }
 
 export function createBuiltinCommandSuggestion(
@@ -276,6 +314,8 @@ export function createBuiltinCommandSuggestion(
     items: ({ query }) => buildBuiltinCommandItems(
       query,
       options.getQuickActions?.() ?? [],
+      options.getAgentCommands?.() ?? [],
+      options.builtinCommands,
     ),
     command: ({ editor, range, props }) => {
       if (isQuickActionItem(props)) {
@@ -318,6 +358,8 @@ export function createBuiltinCommandSuggestion(
         items: buildBuiltinCommandItems(
           props.query,
           options.getQuickActions?.() ?? [],
+          options.getAgentCommands?.() ?? [],
+          options.builtinCommands,
         ),
         query: props.query,
         command: props.command,

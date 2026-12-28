@@ -512,6 +512,8 @@
     "resize": "Redimensionner l'aperçu"
   },
   "detail": {
+    "open_chat_session": "Ouvrir la discussion",
+    "prop_chat_session": "Discussion",
     "metadata_close": "Fermer les métadonnées",
     "metadata_copy": "Copier les métadonnées",
     "metadata_view": "Agrandir les métadonnées",

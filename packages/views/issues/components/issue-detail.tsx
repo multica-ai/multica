@@ -32,6 +32,7 @@ import {
   ListTree,
   Loader2,
   Lock,
+  MessageSquare,
   Milestone,
   MoreHorizontal,
   Plus,
@@ -52,6 +53,7 @@ import { Sheet, SheetContent } from "@multica/ui/components/ui/sheet";
 import { useIsMobile, useMobileBreakpoint } from "@multica/ui/hooks/use-mobile";
 import { StorageLimitNotice } from "../../billing/storage-limit-notice";
 import { useDocCollab, type DocCollaborator } from "../../docs/components/use-doc-collab";
+import { useIssueChatSessionId } from "../../chat/lib/issue-session";
 import { composerFocusFor } from "./composer-focus";
 import { ImageReplyContext, ReplyComposer, useImageReply } from "../../editor/image-reply";
 import { PreviewBack, usePreviewDock } from "../../editor/preview-dock";
@@ -4223,6 +4225,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     trailingActions
   );
 
+  const issueChatSessionId = useIssueChatSessionId(id);
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
@@ -4348,6 +4352,17 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           <PropRow label={t(($) => $.detail.prop_assignee)}>
             <AssigneePicker assigneeType={issue.assignee_type} assigneeId={issue.assignee_id} onUpdate={handleUpdateField} align="start" />
           </PropRow>
+          {issueChatSessionId && (
+            <PropRow label={t(($) => $.detail.prop_chat_session)}>
+              <AppLink
+                href={paths.chatSession(issueChatSessionId)}
+                className="inline-flex min-w-0 items-center gap-1.5 text-body text-foreground hover:text-brand"
+              >
+                <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="truncate">{t(($) => $.detail.open_chat_session)}</span>
+              </AppLink>
+            </PropRow>
+          )}
           {visibleOptionalProps.has("project") && (
             <PropRow label={t(($) => $.detail.prop_project)}>
               <IssueProjectPicker

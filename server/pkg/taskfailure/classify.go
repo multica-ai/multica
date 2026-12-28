@@ -320,9 +320,15 @@ func classifyAgentErrorText(lower string) Reason {
 	// 3. Auth / access. 401 / 403 / "Not logged in" / invalid token
 	//    / lacks access to the model. Status codes use an alphanumeric
 	//    boundary so "4030" / "1401ms" / a hex ID containing "401"
-	//    don't spuriously land here.
+	//    don't spuriously land here. "authentication required" is the
+	//    JSON-RPC error wording opencode's ACP transport returns when the
+	//    provider rejects the credentials: "session/prompt: Authentication
+	//    required: provider authentication required (code=-32000)" — without
+	//    this phrase the run lands in agent_error.unknown and every surface
+	//    (execution log row, chat failure card) degrades to generic copy.
 	case httpAuthCodeRe.MatchString(lower),
 		containsAny(lower,
+			"authentication required",
 			"unauthorized",
 			"login required",
 			"not logged in",
@@ -1063,6 +1069,19 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProviderServerError:
 		if refined := classifyTraePromptStreamFailure(lowerError); refined != "" {
 			return refined
+		}
+	}
+	// An installed daemon without rule 3's opencode "authentication required"
+	// phrase reports a provider auth rejection as the catchall, and every
+	// surface (execution log row, chat failure card) then degrades to generic
+	// copy with no recovery action. Relabel when the text carries the ACP
+	// JSON-RPC auth witness and Classify agrees, so a mixed text that also
+	// names a more specific failure keeps that verdict instead.
+	switch Reason(reason) {
+	case "", "agent_error", ReasonAgentUnknown:
+		if strings.Contains(lowerError, "authentication required") &&
+			Classify(rawError) == ReasonAgentProviderAuthOrAccess {
+			return ReasonAgentProviderAuthOrAccess
 		}
 	}
 	// Normalize before retry eligibility is evaluated so installed daemons

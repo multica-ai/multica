@@ -57,6 +57,20 @@
     "send_failed_copy_hint": "Échec de l’envoi — votre nouveau brouillon a été conservé.",
     "steer_waiting": "Guider · En attente de lecture"
   },
+  "permission": {
+    "tooltip": "Mode d'autorisation",
+    "default": "Par défaut",
+    "default_desc": "Demande avant chaque action",
+    "accept_edits": "Accepter les modifications",
+    "accept_edits_desc": "Accepte automatiquement les modifications de fichiers",
+    "plan": "Planifier",
+    "plan_desc": "Planifie d'abord, confirme avant d'exécuter",
+    "bypass_permissions": "Ignorer les autorisations",
+    "bypass_permissions_desc": "Tout exécute automatiquement sans demander",
+    "unsupported": "Le runtime de cet agent ne prend pas en charge les modes d'autorisation.",
+    "switch_failed_toast": "Échec du changement de mode d'autorisation",
+    "applies_next_turn": "Prend effet à partir du prochain message ; la réponse en cours conserve son mode."
+  },
   "queue": {
     "title_one": "{{count}} message en file d'attente",
     "title_other": "{{count}} messages en file d'attente",
@@ -343,6 +357,8 @@
     }
   },
   "list": {
+    "issue_session": "Depuis la tâche",
+    "issue_tag": "Tâche",
     "typing": "Rédaction…",
     "failed": "Échec de la réponse",
     "you_prefix": "Vous : ",
@@ -363,6 +379,8 @@
     "failed_reason": "Échec de la réponse · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "Impossible de changer de modèle",
+    "linked_issue": "Tâche",
     "agent_settings": "Paramètres de l'agent",
     "rename": "Renommer la discussion",
     "archive": "Archiver la discussion",
@@ -444,5 +462,11 @@
     "empty_turn": "Message",
     "jump_top": "Haut de conversation",
     "jump_bottom": "Bas de conversation"
+  },
+  "context": {
+    "title": "Contexte : {{percent}}%",
+    "used": "{{tokens}} tokens utilisés",
+    "window": "Fenêtre ≈ {{window}} tokens",
+    "aria": "Contexte rempli à {{percent}}%"
   }
 }

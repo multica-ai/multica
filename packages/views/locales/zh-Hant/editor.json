@@ -161,7 +161,8 @@
       "note": "新增備註——不觸發任何 AI 代理"
     },
     "group_quick_actions": "快捷指令",
-    "group_commands": "控制指令"
+    "group_commands": "控制指令",
+    "group_agent_commands": "Agent 指令"
   },
   "code_block": {
     "html_preview": "HTML 預覽",

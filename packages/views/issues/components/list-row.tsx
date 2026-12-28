@@ -24,6 +24,8 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { useQuery } from "@tanstack/react-query";
 import { useViewStore } from "@multica/core/issues/stores/view-store-context";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { IssueChatSessionIcon } from "../../chat/components/issue-chat-session-icon";
+import { useIssueChatSessionBindingsMap } from "../../chat/lib/issue-session";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { propertyListOptions } from "@multica/core/properties";
 import { CustomPropertyValueDisplay } from "./pickers/custom-property-picker";
@@ -157,6 +159,7 @@ function ListRowContent({
   const storeProperties = useViewStore((s) => s.cardProperties);
   const cardPropertyIds = useViewStore((s) => s.cardPropertyIds);
   const rowWsId = useWorkspaceId();
+  const issueSessionId = useIssueChatSessionBindingsMap(rowWsId).get(issue.id);
   const { getActorName } = useActorName();
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(rowWsId));
   const surfaceActions = useIssueSurfaceActionsOptional();
@@ -415,6 +418,11 @@ function ListRowContent({
             <span className={`hidden min-w-[7.5ch] @[440px]/workbench-list:inline ${ROW_IDENTIFIER_CLASS}`}>
               {issue.identifier}
             </span>
+            {issueSessionId && (
+              <span className="relative z-10 hidden shrink-0 @[440px]/workbench-list:inline-flex">
+                <IssueChatSessionIcon issueId={issue.id} sessionId={issueSessionId} />
+              </span>
+            )}
 
             {statusControl}
 

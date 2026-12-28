@@ -57,6 +57,20 @@
     "send_failed_copy_hint": "Error al enviar — conservamos tu nuevo borrador.",
     "steer_waiting": "Guiar · Esperando lectura"
   },
+  "permission": {
+    "tooltip": "Modo de permisos",
+    "default": "Predeterminado",
+    "default_desc": "Pide confirmación antes de cada acción",
+    "accept_edits": "Aceptar ediciones",
+    "accept_edits_desc": "Acepta automáticamente las ediciones de archivos",
+    "plan": "Planificar",
+    "plan_desc": "Primero planifica, confirma antes de ejecutar",
+    "bypass_permissions": "Omitir permisos",
+    "bypass_permissions_desc": "Ejecuta todo automáticamente sin preguntar",
+    "unsupported": "El runtime de este agente no admite modos de permisos.",
+    "switch_failed_toast": "No se pudo cambiar el modo de permisos",
+    "applies_next_turn": "Se aplica a partir del siguiente mensaje; la respuesta en curso conserva su modo."
+  },
   "queue": {
     "title_one": "{{count}} mensaje en cola",
     "title_other": "{{count}} mensajes en cola",
@@ -343,6 +357,8 @@
     }
   },
   "list": {
+    "issue_session": "Desde la tarea",
+    "issue_tag": "Tarea",
     "typing": "Escribiendo…",
     "failed": "Error al responder",
     "you_prefix": "Tú: ",
@@ -363,6 +379,8 @@
     "failed_reason": "Error al responder · {{reason}}"
   },
   "header": {
+    "model_switch_failed": "No se pudo cambiar el modelo",
+    "linked_issue": "Tarea",
     "rename": "Renombrar chat",
     "archive": "Archivar chat",
     "unarchive": "Desarchivar chat",
@@ -444,5 +462,11 @@
     "empty_turn": "Mensaje",
     "jump_top": "Ir arriba",
     "jump_bottom": "Ir abajo"
+  },
+  "context": {
+    "title": "Contexto: {{percent}}%",
+    "used": "{{tokens}} tokens usados",
+    "window": "Ventana ≈ {{window}} tokens",
+    "aria": "Contexto al {{percent}}%"
   }
 }

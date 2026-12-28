@@ -730,6 +730,8 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
           },
           getQuickActionContent: (id: string) =>
             quickActionMenuRef.current?.getQuickActionContent?.(id) ?? "",
+          getAgentCommands: () => quickActionMenuRef.current?.getAgentCommands?.() ?? [],
+          builtinCommands: quickActionMenuRef.current?.builtinCommands,
         },
         resolveIssueIdentifierRef,
         collaboration,

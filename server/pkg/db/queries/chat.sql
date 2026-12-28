@@ -8,8 +8,8 @@
 -- it FOR UPDATE (deleteSystemAgents). runtime_id is only the daemon's resume
 -- pointer, compared with a claiming task's runtime, so it takes no lock: a
 -- deleted runtime's id matches no task, which reads the same as NULL.
-INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, id)
-SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+INSERT INTO chat_session (workspace_id, agent_id, creator_id, title, runtime_id, is_agent_intro, project_id, issue_id, model, id)
+SELECT $1, $2, $3, $4, (SELECT runtime_id FROM agent WHERE id = $2), $5, sqlc.narg('project_id'), sqlc.narg('issue_id')::uuid, sqlc.narg('model')::text, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND EXISTS (SELECT 1 FROM agent WHERE agent.id = $2 FOR KEY SHARE)
 RETURNING *;
@@ -461,7 +461,7 @@ ORDER BY COALESCE(lm.created_at, d.updated_at, cs.updated_at) DESC;
 
 -- name: UpdateChatSessionTitle :one
 UPDATE chat_session SET title = $2, updated_at = now()
-WHERE id = $1
+WHERE id = $1 AND issue_id IS NULL
 RETURNING *;
 
 -- name: MarkChatSessionExplicitlyCreated :one
@@ -871,7 +871,7 @@ WHERE id = $1;
 INSERT INTO chat_message (
     chat_session_id, role, content, task_id, failure_reason, elapsed_ms,
     message_kind, quick_actions, channel_media_pending_until, channel_ingested,
-    channel_context_revision, id, wakeup_id, quoted_message_id
+    channel_context_revision, id, wakeup_id, quoted_message_id, comment_id
 )
 SELECT
     $1, $2, $3, sqlc.narg(task_id), sqlc.narg(failure_reason), sqlc.narg(elapsed_ms),
@@ -889,7 +889,8 @@ SELECT
     sqlc.narg(channel_context_revision),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
     sqlc.narg(wakeup_id)::uuid,
-    sqlc.narg(quoted_message_id)::uuid
+    sqlc.narg(quoted_message_id)::uuid,
+    sqlc.narg(comment_id)::uuid
 WHERE EXISTS (SELECT 1 FROM chat_session WHERE chat_session.id = $1 FOR KEY SHARE)
 RETURNING *;
 
@@ -2241,10 +2242,10 @@ RETURNING id, content, created_at;
 -- atq.chat_session_id IS NOT NULL is redundant given the JOIN, but stated
 -- explicitly so the planner can prove the query predicate is a subset of the
 -- idx_agent_task_queue_chat_pending_v3 partial-index predicate and use it.
-SELECT atq.id AS task_id, atq.status, atq.chat_session_id, cs.agent_id
+SELECT atq.id AS task_id, atq.status, COALESCE(atq.chat_session_id, atq.issue_chat_session_id) AS chat_session_id, cs.agent_id
 FROM agent_task_queue atq
-JOIN chat_session cs ON cs.id = atq.chat_session_id
-WHERE atq.chat_session_id IS NOT NULL
+JOIN chat_session cs ON cs.id = COALESCE(atq.chat_session_id, atq.issue_chat_session_id)
+WHERE COALESCE(atq.chat_session_id, atq.issue_chat_session_id) IS NOT NULL
   AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
@@ -2268,8 +2269,8 @@ ORDER BY atq.created_at DESC;
 SELECT EXISTS (
   SELECT 1
   FROM agent_task_queue atq
-  JOIN chat_session cs ON cs.id = atq.chat_session_id
-  WHERE atq.chat_session_id IS NOT NULL
+  JOIN chat_session cs ON cs.id = COALESCE(atq.chat_session_id, atq.issue_chat_session_id)
+  WHERE COALESCE(atq.chat_session_id, atq.issue_chat_session_id) IS NOT NULL
     AND atq.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
@@ -2530,3 +2531,83 @@ LIMIT 1;
 SELECT id, COALESCE(chat_input_task_id, id)::uuid AS input_task_id
 FROM agent_task_queue
 WHERE id = ANY(sqlc.arg(task_ids)::uuid[]);
+
+-- name: GetChatSessionByIssue :one
+-- The unique partial index on chat_session(issue_id) enforces one conversation
+-- per issue. Workspace_id is checked by callers against the session row.
+SELECT * FROM chat_session WHERE issue_id = $1;
+
+-- name: ListIssueChatSessionBindings :many
+SELECT cs.issue_id, cs.id AS session_id, cs.title, i.project_id
+FROM chat_session cs
+JOIN issue i ON i.id = cs.issue_id AND i.workspace_id = cs.workspace_id
+WHERE cs.workspace_id = $1 AND cs.issue_id IS NOT NULL
+ORDER BY cs.created_at DESC;
+
+-- name: SetChatSessionModel :one
+UPDATE chat_session SET model = sqlc.narg('model')::text, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: SetChatSessionPermissionMode :one
+-- Empty string is the "agent default" mode (historical always-bypass behavior).
+UPDATE chat_session SET permission_mode = sqlc.arg('permission_mode')::text, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: GetIssueChatSessionPermissionMode :one
+SELECT cs.permission_mode FROM chat_session cs
+JOIN issue i ON i.id = cs.issue_id AND i.workspace_id = cs.workspace_id
+WHERE cs.issue_id = $1 AND i.workspace_id = $2;
+
+-- name: SetChatSessionContextTokens :exec
+-- Latest reported context footprint for the session (largest single request's
+-- input-side tokens). NULL clears an obsolete reading. Deliberately does not
+-- touch updated_at: this is ephemeral telemetry, not conversation activity.
+UPDATE chat_session SET context_tokens = sqlc.narg('context_tokens')::bigint
+WHERE id = $1;
+
+-- name: SetChatSessionAvailableCommands :exec
+-- The agent runtime's built-in slash-command catalog, as the daemon collected
+-- it from the live provider session. NULL means "nothing reported yet", not
+-- "no commands". Does not touch updated_at: the catalog is metadata, not
+-- conversation activity.
+UPDATE chat_session SET available_commands = sqlc.narg('available_commands')::jsonb
+WHERE id = $1;
+
+-- name: GetChatMessageByComment :one
+SELECT * FROM chat_message WHERE comment_id = $1;
+
+-- name: GetIssueChatSessionModel :one
+SELECT cs.model FROM chat_session cs
+JOIN issue i ON i.id = cs.issue_id AND i.workspace_id = cs.workspace_id
+WHERE cs.issue_id = $1 AND i.workspace_id = $2;
+
+-- name: ListActiveTasksByChatSession :many
+-- Both bindings share this session id: issue tasks carry issue_chat_session_id
+-- (the chat session bound to the issue), chat-message tasks carry
+-- chat_session_id with a NULL issue_id (CreateChatTask).
+SELECT * FROM agent_task_queue
+WHERE (issue_chat_session_id = $1 OR chat_session_id = $1)
+  AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+ORDER BY created_at;
+
+-- name: MirrorCommentToChatSession :one
+-- Mirror an ordinary issue comment (human or agent reply) into the bound chat
+-- session transcript. System / status-change comments are excluded, and the
+-- unique chat_message.comment_id index makes repeated calls idempotent.
+INSERT INTO chat_message (
+    chat_session_id, role, content, comment_id, id
+)
+SELECT cs.id,
+       CASE WHEN c.author_type = 'agent' THEN 'assistant' ELSE 'user' END,
+       c.content,
+       c.id,
+       COALESCE(sqlc.narg('message_id')::uuid, gen_random_uuid())
+FROM comment c
+JOIN issue i ON i.id = c.issue_id
+JOIN chat_session cs ON cs.issue_id = i.id AND cs.workspace_id = i.workspace_id
+WHERE c.id = sqlc.arg('comment_id')::uuid
+  AND c.type = 'comment'
+  AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.comment_id = c.id)
+RETURNING *;

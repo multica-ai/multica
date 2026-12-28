@@ -11,6 +11,7 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
+import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
@@ -23,6 +24,9 @@ import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
 import type { ChatMessageEnterTransition } from "./components/chat-message-list";
 import { ChatConversationBody } from "./components/chat-conversation-body";
+import { ChatSessionModelPicker } from "./components/chat-session-model-picker";
+import { ChatSessionPermissionPicker } from "./components/chat-session-permission-picker";
+import { ChatContextIndicator } from "./components/chat-context-indicator";
 import { V1ChatFollowupStrip } from "./components/chat-automation-button";
 import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
@@ -64,6 +68,7 @@ export function ChatPage() {
   const c = useChatController({
     isActive: isSurfaceActive,
   });
+  const issueRouteRef = useIssueRouteRef(c.wsId, c.currentSession?.issue_id ?? "");
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -350,6 +355,7 @@ export function ChatPage() {
           session={c.currentSession}
           agentLoading={c.agentsLoading}
           agent={c.activeAgent}
+          issueHref={c.currentSession?.issue_id ? wsPaths.issueDetail(issueRouteRef) : undefined}
           onArchive={handleArchive}
         />
       ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
@@ -367,6 +373,35 @@ export function ChatPage() {
         allowBodyFocusRedirect
         onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
+        inputRightAdornment={
+          c.activeAgent ? (
+            <ChatSessionModelPicker
+              session={c.currentSession}
+              pendingModel={c.pendingModel}
+              onPendingModelChange={c.setPendingModel}
+              runtimeId={c.activeAgent.runtime_id}
+            />
+          ) : undefined
+        }
+        inputPermissionControl={
+          c.activeAgent ? (
+            <ChatSessionPermissionPicker
+              session={c.currentSession}
+              pendingPermissionMode={c.pendingPermissionMode}
+              onPendingPermissionModeChange={c.setPendingPermissionMode}
+              provider={c.activeAgentProvider}
+            />
+          ) : undefined
+        }
+        inputContextIndicator={
+          c.activeAgent ? (
+            <ChatContextIndicator
+              contextTokens={c.currentSession?.context_tokens}
+              provider={c.activeAgentProvider}
+            />
+          ) : undefined
+        }
+        inputAgentCommands={c.currentSession?.available_commands ?? undefined}
         emptyState={
           <div
             key={c.activeSessionId ?? "new"}

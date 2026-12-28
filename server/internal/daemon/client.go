@@ -797,6 +797,18 @@ func (c *Client) ReportTaskUsage(ctx context.Context, taskID string, usage []Tas
 	}, nil)
 }
 
+// ReportTaskSessionCommands posts the agent runtime's built-in slash-command
+// catalog observed on the live provider session, so the composer's / picker
+// can offer it. Best-effort: a failure only costs the catalog an update.
+func (c *Client) ReportTaskSessionCommands(ctx context.Context, taskID string, commands []agent.AgentCommand) error {
+	if len(commands) == 0 {
+		return nil
+	}
+	return c.postJSON(ctx, fmt.Sprintf("/api/daemon/tasks/%s/usage", taskID), map[string]any{
+		"available_commands": commands,
+	}, nil)
+}
+
 // ReportTaskUsageSnapshot posts the same rows mid-run, as a cumulative snapshot
 // of what the agent has spent so far (STOE-30). UpsertTaskUsage overwrites per
 // (task_id, provider, model), so snapshots cannot accumulate; the flag is what

@@ -114,6 +114,18 @@ export interface ChatConversationBodyProps {
   onRetryProjectCheckin?: () => void | Promise<unknown>;
   /** Optional surface-specific ChatInput affordances. */
   inputLeftAdornment?: ReactNode;
+  /** Rendered in the input bar's right-hand action group, before mic/send —
+   *  Chat surfaces put the session model picker here. */
+  inputRightAdornment?: ReactNode;
+  /** Rendered at the input bar's bottom-left after the "+" add menu — Chat
+   *  surfaces put the session permission (shield) picker here. */
+  inputPermissionControl?: ReactNode;
+  /** Rendered in the right-hand action group before the mic — the context
+   *  usage ring. Omitted (renders nothing) when the session has no reading. */
+  inputContextIndicator?: ReactNode;
+  /** The agent runtime's built-in slash commands for the live provider
+   *  session, offered by the composer's `/` picker. Absent = no `/` menu. */
+  inputAgentCommands?: { name: string; description?: string }[];
   /** Why the composer is locked while no agent is chosen (defaults to "create an agent"). */
   inputNoAgentPlaceholder?: string;
   inputContextItems?: MentionItem[];
@@ -156,6 +168,10 @@ export function ChatConversationBody({
   freshContextMode,
   onRetryProjectCheckin,
   inputLeftAdornment,
+  inputRightAdornment,
+  inputPermissionControl,
+  inputContextIndicator,
+  inputAgentCommands,
   inputNoAgentPlaceholder,
   inputContextItems,
   inputPageContext,
@@ -517,6 +533,10 @@ export function ChatConversationBody({
             agentName={agent?.name}
             slashSkills={conversation.slashSkills}
             leftAdornment={inputLeftAdornment}
+            rightAdornment={inputRightAdornment}
+            permissionControl={inputPermissionControl}
+            contextIndicator={inputContextIndicator}
+            agentCommands={inputAgentCommands}
             contextItems={inputContextItems}
             pageContext={inputPageContext}
             projects={inputProjects}

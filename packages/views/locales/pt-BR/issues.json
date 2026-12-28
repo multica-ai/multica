@@ -512,6 +512,8 @@
     "resize": "Redimensionar a pré-visualização"
   },
   "detail": {
+    "open_chat_session": "Abrir conversa",
+    "prop_chat_session": "Conversa",
     "metadata_close": "Fechar metadados",
     "metadata_copy": "Copiar metadados",
     "metadata_view": "Ver metadados",

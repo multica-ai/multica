@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
@@ -608,11 +611,14 @@ type ChatSessionReadPayload struct {
 }
 
 type ChatSessionCreatedPayload struct {
-	WorkspaceID           string                   `json:"workspace_id"`
-	ChatSessionID         string                   `json:"chat_session_id"`
-	AgentID               string                   `json:"agent_id"`
-	CreatorID             string                   `json:"creator_id"`
-	Title                 string                   `json:"title"`
+	WorkspaceID   string `json:"workspace_id"`
+	ChatSessionID string `json:"chat_session_id"`
+	AgentID       string `json:"agent_id"`
+	CreatorID     string `json:"creator_id"`
+	Title         string `json:"title"`
+	// IssueID is set only for the conversation auto-created with an issue
+	// task, so clients can refresh their issue->session binding cache.
+	IssueID               string                   `json:"issue_id,omitempty"`
 	ChannelSource         ChatSessionChannelSource `json:"channel_source"`
 	IsCurrentChannelRoute bool                     `json:"is_current_channel_route"`
 }
@@ -657,6 +663,70 @@ type ChatSessionUpdatedPayload struct {
 	// nil on rename/pin so a receiver leaves the existing status untouched.
 	Status    *string `json:"status,omitempty"`
 	UpdatedAt string  `json:"updated_at,omitempty"`
+	// PermissionMode is set only by the permission-mode change path; nil on
+	// rename/pin/archive so a receiver leaves the existing mode untouched.
+	PermissionMode *string `json:"permission_mode,omitempty"`
+	// ContextTokens is set only by the daemon capability-report path: the
+	// session's latest reported context footprint in input-side tokens. Nil
+	// leaves the existing reading untouched; JSON null clears it.
+	ContextTokens **int64 `json:"context_tokens,omitempty"`
+	// AvailableCommands is set only by the daemon capability-report path: the
+	// agent runtime's built-in slash-command catalog for the live provider
+	// session. Nil leaves it untouched; JSON null clears it.
+	AvailableCommands *[]ChatSessionCommand `json:"available_commands,omitempty"`
+}
+
+// ChatSessionCommand is one built-in slash command the agent runtime exposed
+// for the live provider session (via the ACP available_commands_update
+// session update). Executed by sending "/<name>" as message text.
+type ChatSessionCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// Chat permission modes for a conversation (chat_session.permission_mode).
+// The empty value is the agent default and preserves the historical
+// always-bypass behavior; the daemon maps the named modes onto each backend's
+// own mechanism best-effort (Claude/CodeBuddy --permission-mode, ACP
+// session/set_mode) and ignores them on backends without a mapping.
+const (
+	ChatPermissionModeDefault      = "default"
+	ChatPermissionModeAcceptEdits  = "accept_edits"
+	ChatPermissionModePlan         = "plan"
+	ChatPermissionModeBypass       = "bypass_permissions"
+	ChatPermissionModeAgentDefault = ""
+)
+
+// ChatPermissionModes lists the selectable modes in composer order.
+var ChatPermissionModes = []string{
+	ChatPermissionModeDefault,
+	ChatPermissionModeAcceptEdits,
+	ChatPermissionModePlan,
+	ChatPermissionModeBypass,
+}
+
+// NormalizeChatPermissionMode validates a client-supplied permission mode and
+// returns the canonical stored value. Blank input is the agent default.
+func NormalizeChatPermissionMode(mode string) (string, bool) {
+	trimmed := strings.TrimSpace(mode)
+	if trimmed == "" {
+		return ChatPermissionModeAgentDefault, true
+	}
+	for _, known := range ChatPermissionModes {
+		if trimmed == known {
+			return trimmed, true
+		}
+	}
+	// Accept camelCase input (Claude Code spellings) as a convenience.
+	normalized := strings.ReplaceAll(strings.ToLower(trimmed), " ", "_")
+	switch normalized {
+	case "acceptedits", "accept_edits":
+		return ChatPermissionModeAcceptEdits, true
+	case "bypasspermissions", "bypass_permissions", "bypass":
+		return ChatPermissionModeBypass, true
+	default:
+		return normalized, normalized == ChatPermissionModeDefault || normalized == ChatPermissionModePlan
+	}
 }
 
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket

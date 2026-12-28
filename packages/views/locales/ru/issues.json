@@ -527,6 +527,8 @@
     "resize": "Изменить ширину предпросмотра"
   },
   "detail": {
+    "open_chat_session": "Открыть чат",
+    "prop_chat_session": "Чат",
     "metadata_close": "Закрыть метаданные",
     "metadata_copy": "Копировать метаданные",
     "metadata_view": "Просмотреть метаданные",

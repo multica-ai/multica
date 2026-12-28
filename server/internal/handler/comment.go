@@ -2493,6 +2493,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			created, err = qtx.CreateComment(r.Context(), createParams)
 		}
 		if err == nil {
+			err = h.mirrorCommentToChatSession(r.Context(), qtx, created.ID)
+		}
+		if err == nil {
 			var missing pgtype.UUID
 			missing, err = lockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
 			if err == nil && missing.Valid {
@@ -2518,7 +2521,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return q.CreateComment(r.Context(), createParams)
+			row, createErr := q.CreateComment(r.Context(), createParams)
+			if createErr == nil {
+				createErr = h.mirrorCommentToChatSession(r.Context(), q, row.ID)
+			}
+			return row, createErr
 		})
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {

@@ -763,6 +763,39 @@ describe("useRealtimeSync — ws instance change", () => {
 		expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
+  it("refreshes the issue binding cache when the created session is issue-bound", async () => {
+    const ws = createMockWs();
+    renderHook(() => useRealtimeSync(ws, stores), {
+      wrapper: createWrapper(qc),
+    });
+    const sessionCreated = vi
+      .mocked(ws.on)
+      .mock.calls.find(([event]) => event === "chat:session_created")?.[1];
+    expect(sessionCreated).toBeDefined();
+
+    (sessionCreated as (payload: unknown) => void)({
+      workspace_id: "ws-1",
+      chat_session_id: "issue-session-1",
+      issue_id: "issue-1",
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: chatKeys.issueBindings("ws-1"),
+      });
+    });
+
+    // A plain chat session must leave the bindings cache alone.
+    invalidateSpy.mockClear();
+    (sessionCreated as (payload: unknown) => void)({
+      workspace_id: "ws-1",
+      chat_session_id: "plain-session",
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: chatKeys.issueBindings("ws-1"),
+    });
+  });
+
   it("keeps a session created while the receiving tab's first list request is in flight", async () => {
     const ws = createMockWs();
     renderHook(() => useRealtimeSync(ws, stores), {

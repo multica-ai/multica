@@ -504,6 +504,8 @@
     "resize": "调整预览宽度"
   },
   "detail": {
+    "open_chat_session": "打开会话",
+    "prop_chat_session": "会话",
     "metadata_close": "关闭元数据",
     "metadata_copy": "复制元数据",
     "metadata_view": "查看元数据",

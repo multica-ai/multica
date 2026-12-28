@@ -587,6 +587,9 @@ deleted_labels AS (
 ),
 detached_autopilot_runs AS (
     UPDATE autopilot_run SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
+),
+detached_chat_sessions AS (
+    UPDATE chat_session SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_comments)
 `
@@ -622,6 +625,9 @@ type DeleteIssueDependentsParams struct {
 // A comment attachment normally carries the issue id too and goes with the
 // issue's attachments below; this arm takes the ones that do not.
 // Two arms, one per index: an OR of the two columns would scan the table.
+// The issue's bound chat session has no FK either (issue-bound conversations):
+// detach it instead of deleting it, so the transcript survives as an ordinary
+// creator-private chat (renameable, issue visibility gone with the issue).
 func (q *Queries) DeleteIssueDependents(ctx context.Context, arg DeleteIssueDependentsParams) error {
 	_, err := q.db.Exec(ctx, deleteIssueDependents, arg.ID, arg.WorkspaceID)
 	return err

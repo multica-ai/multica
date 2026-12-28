@@ -224,6 +224,7 @@ type AgentTaskQueue struct {
 	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
+	IssueChatSessionID pgtype.UUID        `json:"issue_chat_session_id"`
 }
 
 type AgentToLabel struct {
@@ -678,6 +679,7 @@ type ChatMessage struct {
 	ChannelTypingSettled          bool               `json:"channel_typing_settled"`
 	WakeupID                      pgtype.UUID        `json:"wakeup_id"`
 	QuotedMessageID               pgtype.UUID        `json:"quoted_message_id"`
+	CommentID                     pgtype.UUID        `json:"comment_id"`
 }
 
 type ChatPinnedAgent struct {
@@ -714,6 +716,11 @@ type ChatSession struct {
 	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
 	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
 	IsProjectChannel        bool               `json:"is_project_channel"`
+	IssueID                 pgtype.UUID        `json:"issue_id"`
+	Model                   pgtype.Text        `json:"model"`
+	PermissionMode          string             `json:"permission_mode"`
+	ContextTokens           pgtype.Int8        `json:"context_tokens"`
+	AvailableCommands       []byte             `json:"available_commands"`
 }
 
 type ChatSessionAgentState struct {

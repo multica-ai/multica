@@ -42,6 +42,8 @@ import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import { ChatPreviewDockContext } from "../../editor/preview-dock";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
+import { isIssueSession } from "../lib/issue-session";
+import { IssueSessionTag } from "./issue-session-tag";
 import { ChatAutomationButton } from "./chat-automation-button";
 import { ChatWakeupHeaderButton, useChatWakeups } from "./chat-wakeups";
 
@@ -56,6 +58,7 @@ export function ChatSessionHeader({
   agentLoading,
   onArchive,
   leading,
+  issueHref,
 }: {
   session: ChatSession;
   agent: Agent | null;
@@ -69,10 +72,13 @@ export function ChatSessionHeader({
    * back to the list at compact widths. Nothing renders there without one.
    */
   leading?: ReactNode;
+  /** Canonical issue URL for a task-bound session, resolved by the page. */
+  issueHref?: string;
 }) {
   const { t } = useT("chat");
   const { t: tCommon } = useT("common");
   const wsPaths = useWorkspacePaths();
+  const isIssue = isIssueSession(session);
   const { push, openInDesktop } = useNavigation();
   const updateSession = useUpdateChatSession();
   const deleteSession = useDeleteChatSession();
@@ -163,10 +169,12 @@ export function ChatSessionHeader({
 
   const sessionMenuItems = (
     <>
-      <DropdownMenuItem onClick={startRename}>
-        <Pencil className="h-4 w-4" />
-        {t(($) => $.header.rename)}
-      </DropdownMenuItem>
+      {!isIssue && (
+        <DropdownMenuItem onClick={startRename}>
+          <Pencil className="h-4 w-4" />
+          {t(($) => $.header.rename)}
+        </DropdownMenuItem>
+      )}
       {agent && (
         <DropdownMenuItem
           onClick={() => push(`${wsPaths.agentDetail(agent.id)}?view=general`)}
@@ -275,6 +283,7 @@ export function ChatSessionHeader({
             <button
               type="button"
               onDoubleClick={(e) => {
+                if (isIssue) return;
                 e.preventDefault();
                 e.stopPropagation();
                 startRename();
@@ -298,26 +307,37 @@ export function ChatSessionHeader({
       <BreadcrumbHeader
         leading={leading ?? false}
         segments={
-          agent
-            ? [
-                {
-                  href: wsPaths.agentDetail(agent.id),
-                  label: (
-                    <>
-                      <ActorAvatar
-                        actorType="agent"
-                        actorId={agent.id}
-                        size="sm"
-                        profileLink={false}
-                        showStatusDot
-                      />
-                      <span className="truncate">{agent.name}</span>
-                    </>
-                  ),
-                  className: "flex min-w-0 max-w-48 shrink items-center gap-1.5",
-                },
-              ]
-            : []
+          [
+            ...(agent
+              ? [
+                  {
+                    href: wsPaths.agentDetail(agent.id),
+                    label: (
+                      <>
+                        <ActorAvatar
+                          actorType="agent"
+                          actorId={agent.id}
+                          size="sm"
+                          profileLink={false}
+                          showStatusDot
+                        />
+                        <span className="truncate">{agent.name}</span>
+                      </>
+                    ),
+                    className: "flex min-w-0 max-w-48 shrink items-center gap-1.5",
+                  },
+                ]
+              : []),
+            ...(session.issue_id && issueHref
+              ? [
+                  {
+                    href: issueHref,
+                    label: <IssueSessionTag />,
+                    className: "flex min-w-0 max-w-40 shrink items-center gap-1",
+                  },
+                ]
+              : []),
+          ]
         }
         leaf={agentLoading && !agent ? <Skeleton className="h-5 w-40" /> : leaf}
         actions={

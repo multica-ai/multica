@@ -66,6 +66,10 @@ func TestClassifyRules(t *testing.T) {
 		{"refresh token", "refresh token has expired", ReasonAgentProviderAuthOrAccess},
 		{"invalid api key", "Invalid API key provided", ReasonAgentProviderAuthOrAccess},
 		{"access token", "access token has been revoked", ReasonAgentProviderAuthOrAccess},
+		// opencode ACP's JSON-RPC error when the provider rejects the
+		// credentials, verbatim (code=-32000 wraps whatever opencode chose to
+		// surface; the phrase is the only stable witness).
+		{"authentication required", "opencode session/prompt failed: session/prompt: Authentication required: provider authentication required (code=-32000, data={})", ReasonAgentProviderAuthOrAccess},
 		{"subscription access", "Your organization has disabled Claude subscription access for Claude Code", ReasonAgentProviderAuthOrAccess},
 		{"does not have access", "Your account does not have access to this model", ReasonAgentProviderAuthOrAccess},
 		{"may not have access", "you may not have access to claude-3-opus", ReasonAgentProviderAuthOrAccess},

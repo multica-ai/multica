@@ -9,9 +9,9 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 O Chat combina com trabalhos que ainda não viraram uma tarefa clara: organizar ideias, consultar o espaço de trabalho, discutir uma abordagem, fazer uma pergunta que não pertence a nenhuma tarefa ou pedir a um agente para concluir algo pequeno primeiro.
 
-O Chat é uma conversa individual entre você e um [agente](/agents), fora do quadro de [tarefas](/issues). Toda a conversa é **totalmente privada**: ninguém mais no [espaço de trabalho](/workspaces), nem mesmo administradores, consegue vê-la.
+O Chat é uma conversa individual entre você e um [agente](/agents), fora do quadro de [tarefas](/issues). Conversas iniciadas manualmente são **totalmente privadas**: ninguém mais no [espaço de trabalho](/workspaces), incluindo administradores, consegue vê-las. Conversas vinculadas a uma tarefa seguem a visibilidade dessa tarefa.
 
-Um chat **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
+Um chat iniciado manualmente **não está vinculado a nenhuma tarefa**. O agente não fica observando o seu quadro, não recebe automaticamente a descrição e os comentários de uma tarefa e não transforma a conversa em tarefas por conta própria. Ele ainda pode usar a CLI do Multica para consultar espaços de trabalho, projetos, tarefas e skills dentro das suas permissões e, quando você pede explicitamente, age com o seu acesso ao espaço de trabalho — por exemplo, para criar uma tarefa.
 
 Um chat também pode carregar contexto de fundo. Clique em **+** no canto inferior esquerdo do campo de entrada e escolha **Contexto do projeto** para anexar um [projeto](/projects) à conversa; quando o agente executa, ele recebe a descrição, os repositórios e outros recursos daquele projeto.
 
@@ -158,3 +158,11 @@ Excluir uma conversa não pode ser desfeito e interrompe quaisquer execuções n
 - [Caixa de entrada e inscrições](/inbox) — acompanhe atividades da equipe que precisam de você.
 - [Busca, atalhos e preferências](/shortcuts) — abra o chat, busque e navegue entre páginas pelo teclado.
 - [Matriz de provedores](/providers) — capacidades de sessão e modelos por ferramenta de código com IA.
+
+## Conversas vinculadas a tarefas e modelo por conversa
+
+Ao criar uma tarefa com um agente atribuído, o Multica cria e vincula automaticamente uma conversa a ela, de forma individual e imutável. Abra-a pela linha **Conversa** nas propriedades da tarefa ou pelo ícone de conversa na lista; na conversa, o link **Tarefa** no cabeçalho retorna aos detalhes da tarefa. Comentários comuns e respostas do agente são espelhados na conversa, e mensagens enviadas na conversa são gravadas como comentários da tarefa.
+
+Conversas manuais e conversas vinculadas a tarefas são distinguidas por um ícone de tarefa na lista de chats, na barra inferior e na janela flutuante. O título da conversa vinculada acompanha o da tarefa e não pode ser renomeado.
+
+A barra de entrada inclui um seletor de modelo (à esquerda das ações de envio). A escolha vale apenas para aquela conversa: trocar o modelo cancela a execução ativa e a reenfileira com o mesmo gatilho no novo modelo; execuções na fila leem o modelo atual ao iniciar. O modelo configurado no agente não muda, e uma seleção vazia segue o modelo padrão do agente. Ao criar uma tarefa, o formulário também oferece o mesmo seletor; o modelo escolhido é gravado na conversa vinculada e, sem seleção, vale o modelo configurado do agente. A troca de agente ocorre na criação da tarefa ou na atribuição, nunca dentro de uma conversa existente.

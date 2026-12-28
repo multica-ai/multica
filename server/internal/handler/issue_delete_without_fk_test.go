@@ -985,3 +985,55 @@ func TestDeleteIssueDependents_RecordsNoWakeupEvents(t *testing.T) {
 		t.Errorf("the delete recorded %d wakeup events for the issue it deletes", receipts)
 	}
 }
+
+// chat_session.issue_id has no FK either (issue-bound conversations), so
+// DeleteIssueDependents owns its cleanup. The bound session is detached, not
+// deleted: the transcript survives as an ordinary creator-private chat whose
+// visibility follows the creator again (UpdateChatSessionTitle's
+// `issue_id IS NULL` rename guard lifts with it). Unrelated sessions stay put.
+func TestDeleteIssueDependents_DetachesChatSession(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := t.Context()
+	runtime := handlerTestRuntimeID(t)
+	agent := dbfx.Agent(t, "Issue chat binding agent", runtime)
+	issueID := createTestIssue(t, "deleted with a bound chat", "todo", "low")
+	t.Cleanup(func() { deleteTestIssue(t, issueID) })
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundID := dbfx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id": testWorkspaceID, "agent_id": agent, "creator_id": testUserID,
+		"title": "bound conversation", "issue_id": issueID,
+	})
+	ordinaryID := dbfx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id": testWorkspaceID, "agent_id": agent, "creator_id": testUserID,
+		"title": "ordinary conversation",
+	})
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := testHandler.Queries.WithTx(tx).DeleteIssueDependents(ctx, db.DeleteIssueDependentsParams{
+		ID: issue.ID, WorkspaceID: issue.WorkspaceID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var boundIssueID, ordinaryIssueID pgtype.UUID
+	if err := tx.QueryRow(ctx, `SELECT issue_id FROM chat_session WHERE id = $1`, parseUUID(boundID)).Scan(&boundIssueID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT issue_id FROM chat_session WHERE id = $1`, parseUUID(ordinaryID)).Scan(&ordinaryIssueID); err != nil {
+		t.Fatal(err)
+	}
+	if boundIssueID.Valid {
+		t.Error("the bound chat session kept its issue_id after the issue was deleted")
+	}
+	if ordinaryIssueID.Valid {
+		t.Error("an unrelated chat session lost its issue_id")
+	}
+}

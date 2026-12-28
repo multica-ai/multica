@@ -285,6 +285,66 @@ describe("applyChatSessionUpdatedToCache", () => {
     expect(row.has_unread).toBe(false);
   });
 
+  // The composer's new session capabilities ride the same event: a rename from
+  // another tab must not wipe them, and a capability report must overwrite.
+  it("patches permission_mode, context_tokens and available_commands without touching unrelated fields", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({
+        permission_mode: "default",
+        context_tokens: 12000,
+        available_commands: [{ name: "old" }],
+      }),
+    ]);
+
+    applyChatSessionUpdatedToCache(qc, WS_ID, {
+      chat_session_id: "s1",
+      permission_mode: "plan",
+      context_tokens: 15400,
+      available_commands: [
+        { name: "review", description: "Review the diff" },
+        { name: "compact" },
+      ],
+    });
+
+    const row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.permission_mode).toBe("plan");
+    expect(row.context_tokens).toBe(15400);
+    expect(row.available_commands).toEqual([
+      { name: "review", description: "Review the diff" },
+      { name: "compact" },
+    ]);
+  });
+
+  it("clears context_tokens and available_commands on an explicit null and leaves them on omission", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({
+        context_tokens: 12000,
+        available_commands: [{ name: "old" }],
+      }),
+    ]);
+
+    // A plain rename omits both: the previous readings must survive.
+    applyChatSessionUpdatedToCache(qc, WS_ID, {
+      chat_session_id: "s1",
+      title: "renamed",
+    });
+    let row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.context_tokens).toBe(12000);
+    expect(row.available_commands).toEqual([{ name: "old" }]);
+
+    // The server's clear paths send an explicit JSON null.
+    applyChatSessionUpdatedToCache(qc, WS_ID, {
+      chat_session_id: "s1",
+      context_tokens: null,
+      available_commands: null,
+    });
+    row = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!;
+    expect(row.context_tokens).toBeNull();
+    expect(row.available_commands).toBeNull();
+  });
+
   it("keeps the session timestamp when the first title arrives with an empty timestamp", () => {
     const qc = createQueryClient();
     const session = makeSession();

@@ -131,6 +131,9 @@ func (s *TaskService) postFinalReply(ctx context.Context, task db.AgentTaskQueue
 			if created, err = q.CreateComment(ctx, params); err != nil {
 				return err
 			}
+			if _, mirrorErr := q.MirrorCommentToChatSession(ctx, db.MirrorCommentToChatSessionParams{CommentID: created.ID}); mirrorErr != nil && !errors.Is(mirrorErr, pgx.ErrNoRows) {
+				slog.Warn("mirror agent final reply to chat session failed", "comment_id", util.UUIDToString(created.ID), "error", mirrorErr)
+			}
 			request, err := q.MarkOwedReplyPosted(ctx, db.MarkOwedReplyPostedParams{IssueID: params.IssueID, CommentID: params.ID})
 			if err != nil {
 				return err

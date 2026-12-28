@@ -605,6 +605,12 @@ deleted_labels AS (
 ),
 detached_autopilot_runs AS (
     UPDATE autopilot_run SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
+),
+-- The issue's bound chat session has no FK either (issue-bound conversations):
+-- detach it instead of deleting it, so the transcript survives as an ordinary
+-- creator-private chat (renameable, issue visibility gone with the issue).
+detached_chat_sessions AS (
+    UPDATE chat_session SET issue_id = NULL WHERE issue_id IN (SELECT target.id FROM target)
 )
 DELETE FROM comment WHERE comment.id IN (SELECT target_comments.id FROM target_comments);
 

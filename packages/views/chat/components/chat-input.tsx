@@ -26,6 +26,7 @@ import {
   useComposerSubmit,
 } from "../../editor";
 import { PASTE_AS_FILE_THRESHOLD } from "../../editor/paste-as-file";
+import type { BuiltinCommandSuggestionOptions } from "../../editor/extensions/slash-command-suggestion";
 import {
   useCoordinatedUploads,
   type UploadDraftBinding,
@@ -221,6 +222,19 @@ interface ChatInputProps {
   slashSkills?: AgentSkillRef[];
   /** Rendered at the bottom-left of the input bar — typically the agent picker. */
   leftAdornment?: ReactNode;
+  /** Rendered at the bottom-right of the input bar, before the mic/send
+   *  actions — typically the session model picker. Hidden by the voice
+   *  strip like the rest of the right-hand actions. */
+  rightAdornment?: ReactNode;
+  /** Rendered at the bottom-left after the "+" add menu — the session
+   *  permission (shield) picker. Hidden by the voice strip like the rest. */
+  permissionControl?: ReactNode;
+  /** Rendered at the bottom-right before the mic — the context usage ring.
+   *  Renders nothing when the session has no context reading. */
+  contextIndicator?: ReactNode;
+  /** The agent runtime's built-in slash commands for the live provider
+   *  session. Non-empty enables the composer's `/` picker with them. */
+  agentCommands?: { name: string; description?: string }[];
   /** Current page and recent entries for chat @ suggestions. */
   contextItems?: MentionItem[];
   /** The issue, project, or doc behind the composer. When set, the
@@ -296,6 +310,10 @@ export function ChatInput({
   placeholderOverride,
   slashSkills,
   leftAdornment,
+  rightAdornment,
+  permissionControl,
+  contextIndicator,
+  agentCommands,
   contextItems,
   pageContext,
   projects = [],
@@ -315,6 +333,13 @@ export function ChatInput({
   const { t } = useT("chat");
   const { t: tEditor } = useT("editor");
   const { t: tIssues } = useT("issues");
+  // The `/` picker's agent-command catalog, read lazily by the suggestion
+  // extension so a late daemon report updates the menu without remounting
+  // the editor (extensions are built once at editor creation).
+  const slashMenuOptions = useMemo<BuiltinCommandSuggestionOptions>(() => ({
+    builtinCommands: [],
+    getAgentCommands: () => agentCommands ?? [],
+  }), [agentCommands]);
   const sendShortcut = useShortcut("send");
   const altSendShortcut = useMemo(() => alternateSubmitShortcut(sendShortcut), [sendShortcut]);
   const defaultRunReply = useCommentComposerStore((s) => s.runningAgentReply);
@@ -1468,6 +1493,18 @@ export function ChatInput({
             debounceMs={100}
             mentionMode={contextItems ? "context" : "default"}
             mentionContextItems={contextItems}
+            // The `/` picker offers the agent runtime's built-in commands
+            // (available_commands) once the daemon has reported them. Chat
+            // comments have no backend that reads `/note`, so the issue
+            // composer's built-ins stay out of the menu here.
+            //
+            // Tiptap extensions are created once at editor mount, so this
+            // flag must not depend on the async sessions query: with no
+            // commands the lazy getAgentCommands() yields an empty menu, and
+            // a late daemon report lights it up without remounting.
+            enableSlashCommands
+            slashCommandMode="command"
+            quickActionMenu={slashMenuOptions}
             disableSkills={slashSkills === undefined}
             skillPickerMode="execute"
             slashSkills={slashSkills}
@@ -1519,6 +1556,7 @@ export function ChatInput({
                 {leftAdornment}
               </div>
             )}
+            {permissionControl && <div className="shrink-0">{permissionControl}</div>}
           </div>
           <div
             aria-hidden={voice.showStrip || undefined}
@@ -1528,7 +1566,9 @@ export function ChatInput({
               voice.showStrip && "pointer-events-none opacity-0",
             )}
           >
+            {contextIndicator && <div className="shrink-0">{contextIndicator}</div>}
             <VoiceMicButton voice={voice} />
+            {rightAdornment && <div className="shrink-0">{rightAdornment}</div>}
             {pageContext && (
               <IconButton
                 type="button"

@@ -3088,6 +3088,20 @@ export const ChatSessionSchema: z.ZodType<ChatSession> = z.object({
   last_message: ChatLastMessageSchema.nullable().optional().catch(undefined),
   pinned: z.boolean().optional(),
   is_project_main: z.boolean().optional().catch(undefined),
+  issue_id: z.string().nullable().optional().catch(undefined),
+  model: z.string().nullable().optional().catch(undefined),
+  permission_mode: z.string().optional().catch(undefined),
+  context_tokens: z.number().nullable().optional().catch(undefined),
+  available_commands: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().optional().catch(undefined),
+      }),
+    )
+    .nullable()
+    .optional()
+    .catch(undefined),
   channel_source: ChatChannelSourceSchema.optional().catch(undefined),
   is_current_channel_route: z.boolean().optional().catch(undefined),
   created_at: z.string().default(""),
@@ -3110,6 +3124,16 @@ export const ChatSessionListSchema = z
   .transform((sessions) => sessions.filter((session) => session.id !== ""))
   .default([]);
 export const EMPTY_CHAT_SESSION_LIST: ChatSession[] = [];
+
+/** Issue-bound chat sessions, resolved from chat_session.issue_id. */
+export const IssueChatSessionBindingSchema = z.object({
+  issue_id: z.string(),
+  session_id: z.string(),
+  title: z.string().default(""),
+});
+export const IssueChatSessionBindingListSchema = z
+  .array(IssueChatSessionBindingSchema)
+  .default([]);
 
 // Deferred-cancellation draft restores
 // (`GET /api/chat/sessions/{id}/draft-restores`, #5219) feed the composer

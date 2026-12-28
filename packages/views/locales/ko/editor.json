@@ -220,7 +220,8 @@
       "note": "메모 추가 — 에이전트를 트리거하지 않음"
     },
     "group_quick_actions": "빠른 작업",
-    "group_commands": "명령어"
+    "group_commands": "명령어",
+    "group_agent_commands": "에이전트 명령"
   },
   "table": {
     "reset_widths": "열 너비 초기화",

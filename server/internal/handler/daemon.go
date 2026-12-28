@@ -3820,6 +3820,30 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
 	}
+	// A session-level model override applies to every task bound to that
+	// conversation — issue tasks via the issue, chat-message tasks (issue_id
+	// NULL) via their own chat_session_id; the agent's own model remains
+	// unchanged (4B/12A). The workspace comes from the agent row, not the
+	// request: daemon claims arrive over the websocket RPC without an
+	// X-Workspace-ID header (a runtime can serve multiple workspaces), so
+	// ctxWorkspaceID is empty here.
+	if model, ok := h.chatSessionModelForClaim(r.Context(), task, agent.WorkspaceID); ok {
+		resp.Agent.Model = model
+		// ThinkingLevel / ServiceTier are the agent's tuning for its own model.
+		// A different session model must not inherit them: strip both when the
+		// override differs so the runtime falls back to its own defaults. They
+		// come back automatically once the override is cleared or matches again.
+		if model != agent.Model.String {
+			resp.Agent.ThinkingLevel = ""
+			resp.Agent.ServiceTier = ""
+		}
+	}
+	// The session's permission mode rides the same resolution: issue tasks
+	// through the bound issue, chat-message tasks through their session row.
+	// An empty value means the agent default and is omitted from the payload.
+	if mode, ok := h.chatSessionPermissionModeForClaim(r.Context(), task, agent.WorkspaceID); ok && mode != "" {
+		resp.Agent.PermissionMode = mode
+	}
 	// Snapshot the agent's persistent OpenClaw model override for this claim.
 	// It applies to every claim until changed or cleared; later edits do not
 	// affect payloads already delivered to the daemon.
@@ -6583,6 +6607,11 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		// cumulative snapshot into RecordLLMUsage would bill the same tokens
 		// once per flush.
 		Snapshot bool `json:"snapshot"`
+		// AvailableCommands is the agent runtime's built-in slash-command
+		// catalog observed on the live provider session (ACP
+		// available_commands_update). Nil leaves the stored catalog untouched;
+		// JSON null clears it.
+		AvailableCommands *[]protocol.ChatSessionCommand `json:"available_commands,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -6695,7 +6724,95 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// The context footprint is derived server-side from the usage rows just
+	// stored: the largest single request's input-side tokens is the context
+	// the session had to hold (same figure the rollover check uses), and the
+	// 30s snapshot cadence makes the composer's occupancy ring live. Computed
+	// only when this report changed something so an all-zero terminal replay
+	// cannot clobber a real reading.
+	var contextTokens *int64
+	if updated {
+		if usage, err := h.Queries.GetTaskContextTokenUsage(r.Context(), task.ID); err == nil && usage.MaxModelInputTokens > 0 {
+			tokens := usage.MaxModelInputTokens
+			contextTokens = &tokens
+		}
+	}
+	h.recordChatSessionCapabilities(r, task, workspaceID, contextTokens, req.AvailableCommands)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// recordChatSessionCapabilities persists a daemon-reported context footprint
+// and/or built-in command catalog onto the conversation the task ran in —
+// issue tasks via the bound issue chat session, chat-message tasks via their
+// own chat_session_id — and broadcasts the new values so every open composer
+// updates without a refetch. Nothing here is authoritative accounting: an
+// absent or unresolvable session just skips the update.
+func (h *Handler) recordChatSessionCapabilities(
+	r *http.Request,
+	task db.AgentTaskQueue,
+	workspaceID string,
+	contextTokens *int64,
+	commands *[]protocol.ChatSessionCommand,
+) {
+	if contextTokens == nil && commands == nil {
+		return
+	}
+	sessionID := task.ChatSessionID
+	if !sessionID.Valid && task.IssueChatSessionID.Valid {
+		sessionID = task.IssueChatSessionID
+	}
+	if !sessionID.Valid {
+		return
+	}
+	session, err := h.Queries.GetChatSession(r.Context(), sessionID)
+	if err != nil {
+		slog.Warn("record chat session capabilities: load session failed",
+			"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(sessionID), "error", err)
+		return
+	}
+
+	payload := protocol.ChatSessionUpdatedPayload{ChatSessionID: uuidToString(sessionID)}
+	if contextTokens != nil {
+		tokens := pgtype.Int8{Int64: *contextTokens, Valid: *contextTokens > 0}
+		if err := h.Queries.SetChatSessionContextTokens(r.Context(), db.SetChatSessionContextTokensParams{
+			ID: session.ID, ContextTokens: tokens,
+		}); err != nil {
+			slog.Warn("record chat session context tokens failed",
+				"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(sessionID), "error", err)
+			return
+		}
+		// The double pointer distinguishes "clear the reading" (JSON null,
+		// reported 0) from an omitted field, mirroring the project_id payload
+		// convention.
+		var valuePtr *int64
+		if tokens.Valid {
+			valuePtr = &tokens.Int64
+		}
+		payload.ContextTokens = &valuePtr
+	}
+	if commands != nil {
+		var stored []byte
+		if len(*commands) > 0 {
+			raw, err := json.Marshal(*commands)
+			if err != nil {
+				slog.Warn("marshal chat session commands failed", "task_id", uuidToString(task.ID), "error", err)
+				return
+			}
+			stored = raw
+		}
+		if err := h.Queries.SetChatSessionAvailableCommands(r.Context(), db.SetChatSessionAvailableCommandsParams{
+			ID: session.ID, AvailableCommands: stored,
+		}); err != nil {
+			slog.Warn("record chat session commands failed",
+				"task_id", uuidToString(task.ID), "chat_session_id", uuidToString(sessionID), "error", err)
+			return
+		}
+		payload.AvailableCommands = commands
+	}
+	if payload.ContextTokens == nil && payload.AvailableCommands == nil {
+		return
+	}
+	h.publishChatToOwner(protocol.EventChatSessionUpdated, workspaceID, "system", "", uuidToString(sessionID), uuidToString(session.CreatorID), payload)
 }
 
 // GetTaskStatus returns the current status of a task.

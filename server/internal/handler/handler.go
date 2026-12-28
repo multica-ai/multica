@@ -915,13 +915,20 @@ func (h *Handler) NotifyRuntimeRecovered(_ context.Context, workspaceID string) 
 // before publishing, and the realtime layer delivers the event to that user
 // only.
 func (h *Handler) publishChat(eventType, workspaceID, actorType, actorID, chatSessionID string, payload any) {
+	h.publishChatToOwner(eventType, workspaceID, actorType, actorID, chatSessionID, actorID, payload)
+}
+
+// publishChatToOwner targets a private chat event at the session creator even
+// when the actor is the daemon (actorID empty). The realtime layer drops chat
+// events without an owner, so capability reports must name the creator.
+func (h *Handler) publishChatToOwner(eventType, workspaceID, actorType, actorID, chatSessionID, ownerID string, payload any) {
 	h.Bus.Publish(events.Event{
 		Type:               eventType,
 		WorkspaceID:        workspaceID,
 		ActorType:          actorType,
 		ActorID:            actorID,
 		ChatSessionID:      chatSessionID,
-		ChatSessionOwnerID: actorID,
+		ChatSessionOwnerID: ownerID,
 		Payload:            payload,
 	})
 }

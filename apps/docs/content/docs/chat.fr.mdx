@@ -9,9 +9,9 @@ import { ChatDemo } from "@/components/demos/chat-demo";
 
 Discussion convient aux sujets qui n'ont pas encore pris la forme d'une tâche claire : clarifier des idées, faire le point sur l'espace de travail, discuter d'une approche, poser une question qui ne relève d'aucune tâche, ou confier d'abord un petit travail à un agent.
 
-Une discussion est une conversation en tête-à-tête entre vous et un [agent](/agents), en dehors du tableau des [tâches](/issues). Elle est **entièrement privée** : personne d'autre dans l'[espace de travail](/workspaces), pas même les administrateurs, ne peut la voir.
+Une discussion est une conversation en tête-à-tête entre vous et un [agent](/agents), en dehors du tableau des [tâches](/issues). Une discussion démarrée manuellement est **entièrement privée** : personne d'autre dans l'[espace de travail](/workspaces), pas même les administrateurs, ne peut la voir. Une discussion liée à une tâche suit la visibilité de cette tâche.
 
-Une discussion n'est **liée à aucune tâche**. L'agent ne regarde pas votre tableau, ne reçoit pas automatiquement la description et les commentaires d'une tâche, et ne transforme pas la conversation en tâches de lui-même. Il peut toujours utiliser le CLI Multica pour consulter les espaces de travail, projets, tâches et skills dans la limite de ses autorisations, et quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail, par exemple pour créer une tâche.
+Une discussion démarrée manuellement n'est **liée à aucune tâche**. L'agent ne regarde pas votre tableau, ne reçoit pas automatiquement la description et les commentaires d'une tâche, et ne transforme pas la conversation en tâches de lui-même. Il peut toujours utiliser le CLI Multica pour consulter les espaces de travail, projets, tâches et skills dans la limite de ses autorisations, et quand vous le lui demandez explicitement, il agit avec vos accès à l'espace de travail, par exemple pour créer une tâche.
 
 Une discussion peut aussi porter un contexte. Cliquez sur **+** en bas à gauche de la zone de saisie et choisissez **Contexte de projet** pour rattacher un [projet](/projects) à la conversation ; lorsque l'agent s'exécute, il reçoit la description, les dépôts et les autres ressources de ce projet.
 
@@ -158,3 +158,11 @@ La suppression d'une conversation est irréversible et arrête toutes les exécu
 - [Boîte de réception et abonnements](/inbox) — suivre l'activité de l'équipe qui vous concerne.
 - [Recherche, raccourcis et préférences](/shortcuts) — ouvrir la discussion, rechercher et changer de page au clavier.
 - [Matrice des fournisseurs](/providers) — capacités de session et de modèle de chaque outil de codage IA.
+
+## Conversations liées à une tâche et modèle par conversation
+
+Lorsqu'une tâche est créée avec un agent assigné, Multica crée et lie automatiquement une conversation à cette tâche, de façon univoque et non modifiable. Ouvrez-la depuis la ligne **Discussion** des propriétés de la tâche ou l'icône de discussion dans la liste ; dans la conversation, le lien **Tâche** de l'en-tête ramène au détail de la tâche. Les commentaires ordinaires et les réponses de l'agent sont reflétés dans la conversation, et les messages envoyés dans la conversation sont réécrits en commentaires de la tâche.
+
+Les conversations manuelles et celles liées à une tâche se distinguent par une icône de tâche dans la liste des discussions, la barre inférieure et la fenêtre flottante. Le titre d'une conversation liée suit celui de la tâche et ne peut pas être renommé.
+
+La barre de saisie propose un sélecteur de modèle (à gauche des actions d'envoi). Le choix ne s'applique qu'à cette conversation : changer de modèle annule l'exécution active et la remet en file avec le même déclencheur sous le nouveau modèle ; les exécutions en attente lisent le modèle courant au démarrage. Le modèle configuré sur l'agent reste inchangé, et une sélection vide suit le modèle par défaut de l'agent. À la création d'une tâche, le formulaire propose le même sélecteur ; le modèle choisi est écrit dans la conversation liée et, à défaut de sélection, le modèle configuré de l'agent s'applique. Le changement d'agent se fait à la création de la tâche ou à l'assignation, jamais dans une conversation existante.

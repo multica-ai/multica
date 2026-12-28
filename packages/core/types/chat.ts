@@ -116,6 +116,20 @@ export interface ChatSession {
   pinned?: boolean;
   /** True when this session is a Project workbench's canonical 1:1 Lead chat. */
   is_project_main?: boolean;
+  /** Issue whose execution this conversation is bound to. Absent for chats
+   *  started manually in the chat UI; optional for older servers. */
+  issue_id?: string | null;
+  /** Session-only model override. Empty/null follows the agent model. */
+  model?: string | null;
+  /** Session agent-autonomy mode ("default" / "accept_edits" / "plan" /
+   *  "bypass_permissions"). Empty is the agent default. */
+  permission_mode?: string;
+  /** Latest reported context footprint in input-side tokens; null/absent
+   *  when no usage has been reported for this session yet. */
+  context_tokens?: number | null;
+  /** The agent runtime's built-in slash commands for the live provider
+   *  session, as reported by the daemon. Absent = nothing reported yet. */
+  available_commands?: { name: string; description?: string }[] | null;
   /** Present for Chats created by an external Channel. Historical Chats keep
    *  their source even after a newer route generation becomes current. */
   channel_source?: ChatChannelSource;

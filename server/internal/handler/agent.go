@@ -927,6 +927,10 @@ type TaskAgentData struct {
 	Model                 string                      `json:"model,omitempty"`
 	ThinkingLevel         string                      `json:"thinking_level,omitempty"`
 	ServiceTier           string                      `json:"service_tier,omitempty"`
+	// PermissionMode is the conversation's agent-autonomy mode ("default" /
+	// "accept_edits" / "plan" / "bypass_permissions"). Empty means the agent
+	// default: backends keep their existing hard-wired autonomous behavior.
+	PermissionMode        string                      `json:"permission_mode,omitempty"`
 	DisabledRuntimeSkills []DisabledRuntimeSkill      `json:"disabled_runtime_skills,omitempty"`
 	// RuntimeConfig is the agent's saved runtime_config JSON as-is. The
 	// daemon decodes it per-provider — e.g. the openclaw backend reads

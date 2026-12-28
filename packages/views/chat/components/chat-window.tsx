@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "motion/react";
-import { Minus, Maximize2, Minimize2, ChevronDown, Plus, Check, Archive, Pencil, Square, X } from "@multica/ui/icons";
+import { Minus, Maximize2, Minimize2, ChevronDown, ListTodo, Plus, Check, Archive, Pencil, Square, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
@@ -18,6 +18,10 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useReducedMotion } from "@multica/core/appearance";
 import { api } from "@multica/core/api";
 import { isAgentRuntimeBound } from "@multica/core/agents";
+import { isIssueSession } from "../lib/issue-session";
+import { ChatSessionModelPicker } from "./chat-session-model-picker";
+import { ChatSessionPermissionPicker } from "./chat-session-permission-picker";
+import { ChatContextIndicator } from "./chat-context-indicator";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -371,6 +375,35 @@ export function ChatWindow() {
           />
         }
         inputContextItems={contextItems}
+        inputRightAdornment={
+          activeAgent ? (
+            <ChatSessionModelPicker
+              session={currentSession}
+              pendingModel={c.pendingModel}
+              onPendingModelChange={c.setPendingModel}
+              runtimeId={activeAgent.runtime_id}
+            />
+          ) : undefined
+        }
+        inputPermissionControl={
+          activeAgent ? (
+            <ChatSessionPermissionPicker
+              session={currentSession}
+              pendingPermissionMode={c.pendingPermissionMode}
+              onPendingPermissionModeChange={c.setPendingPermissionMode}
+              provider={c.activeAgentProvider}
+            />
+          ) : undefined
+        }
+        inputContextIndicator={
+          activeAgent ? (
+            <ChatContextIndicator
+              contextTokens={currentSession?.context_tokens}
+              provider={c.activeAgentProvider}
+            />
+          ) : undefined
+        }
+        inputAgentCommands={currentSession?.available_commands ?? undefined}
         inputPageContext={pageContext}
         inputProjects={c.projects}
         inputProjectId={c.activeProjectId}
@@ -749,12 +782,16 @@ function SessionDropdown({
           },
         ]
       : [
-          {
-            key: "rename",
-            icon: <Pencil className="size-3.5" />,
-            label: t(($) => $.session_history.row_rename_aria),
-            onSelect: () => setRenamingId(session.id),
-          },
+          ...(isIssueSession(session)
+            ? []
+            : [
+                {
+                  key: "rename",
+                  icon: <Pencil className="size-3.5" />,
+                  label: t(($) => $.session_history.row_rename_aria),
+                  onSelect: () => setRenamingId(session.id),
+                },
+              ]),
           {
             key: "archive",
             icon: <Archive className="size-3.5" />,
@@ -818,7 +855,20 @@ function SessionDropdown({
                 WebkitMaskImage: "linear-gradient(to right, black calc(100% - 18px), transparent)",
               }}
             >
-              {titleText}
+              <span className="inline-flex min-w-0 items-center gap-1">
+                {isIssueSession(session) && (
+                  <DeferredTooltip
+                    content={t(($) => $.list.issue_session)}
+                    trigger={
+                      <ListTodo
+                        aria-label={t(($) => $.list.issue_session)}
+                        className="size-3 shrink-0 text-muted-foreground"
+                      />
+                    }
+                  />
+                )}
+                <span className="truncate">{titleText}</span>
+              </span>
             </div>
           )}
         </div>

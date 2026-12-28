@@ -427,20 +427,22 @@ it("exposes the editor area and the add menu separately from submit", () => {
   expect(editor).not.toContainElement(add);
 });
 
-it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {
+it("attaches the `/` command extension while handing the caller's skills to the `$` picker", () => {
   const skills = [{ id: "s1", name: "review-patch", description: "" }];
   renderInput({ slashSkills: skills });
-  expect(editorProps.last?.enableSlashCommands).toBeUndefined();
-  expect(editorProps.last?.slashCommandMode).toBeUndefined();
+  // Extensions are fixed at editor mount, so `/` is attached statically and
+  // the lazy getAgentCommands() keeps the menu empty until commands arrive.
+  expect(editorProps.last?.enableSlashCommands).toBe(true);
+  expect(editorProps.last?.slashCommandMode).toBe("command");
   expect(editorProps.last?.disableSkills).toBe(false);
   expect(editorProps.last?.skillPickerMode).toBe("execute");
   expect(editorProps.last?.slashSkills).toBe(skills);
 });
 
-it("disables both `/` and `$` pickers when the caller passes no skills (Agent Builder)", () => {
+it("disables the `$` picker when the caller passes no skills (Agent Builder)", () => {
   renderInput({ draftKeyOverride: "agent-builder:builder-session" });
-  expect(editorProps.last?.enableSlashCommands).toBeUndefined();
-  expect(editorProps.last?.slashCommandMode).toBeUndefined();
+  expect(editorProps.last?.enableSlashCommands).toBe(true);
+  expect(editorProps.last?.slashCommandMode).toBe("command");
   expect(editorProps.last?.disableSkills).toBe(true);
 });
 

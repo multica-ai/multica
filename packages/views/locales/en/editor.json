@@ -168,7 +168,8 @@
       "note": "Add a note — won't trigger any agents"
     },
     "group_quick_actions": "Quick actions",
-    "group_commands": "Commands"
+    "group_commands": "Commands",
+    "group_agent_commands": "Agent commands"
   },
   "code_block": {
     "html_preview": "HTML preview",

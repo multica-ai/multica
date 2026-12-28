@@ -390,6 +390,7 @@ import {
   ChatPendingTaskSchema,
   ChatQueuedTaskSchema,
   ChatSessionListSchema,
+  IssueChatSessionBindingListSchema,
   PrioritizeQueuedChatTaskResponseSchema,
   ReorderQueuedChatTasksResponseSchema,
   SendChatMessageResponseSchema,
@@ -5503,6 +5504,11 @@ export class ApiClient {
       agent_id: string;
       title?: string;
       project_id?: string | null;
+      /** Session model override chosen in the composer before the first send. */
+      model?: string | null;
+      /** Session agent-autonomy mode chosen in the composer before the first
+       *  send. Empty/absent keeps the agent default. */
+      permission_mode?: string;
     },
     workspace?: WorkspaceScope,
   ): Promise<ChatSession> {
@@ -5544,6 +5550,32 @@ export class ApiClient {
     return this.fetch(`/api/chat/sessions/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),
+    });
+  }
+
+  async setChatSessionModel(id: string, model: string | null): Promise<ChatSession> {
+    return this.fetch(`/api/chat/sessions/${id}/model`, {
+      method: "PATCH",
+      body: JSON.stringify({ model }),
+    });
+  }
+
+  /** Switch the conversation's agent-autonomy mode. Empty restores the agent
+   *  default. Applies to tasks claimed after the change; in-flight turns keep
+   *  the mode they were claimed with. */
+  async setChatSessionPermissionMode(id: string, mode: string): Promise<ChatSession> {
+    return this.fetch(`/api/chat/sessions/${id}/permission-mode`, {
+      method: "PATCH",
+      body: JSON.stringify({ mode }),
+    });
+  }
+
+  async listIssueChatSessionBindings(): Promise<
+    Array<{ issue_id: string; session_id: string; title: string }>
+  > {
+    const raw: unknown = await this.fetch("/api/chat/sessions/issue-bindings");
+    return parseWithFallback(raw, IssueChatSessionBindingListSchema, [], {
+      endpoint: "GET /api/chat/sessions/issue-bindings",
     });
   }
 

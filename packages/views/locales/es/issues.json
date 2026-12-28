@@ -490,6 +490,8 @@
     "manual_reorder_hint": "Cambia a la ordenación Manual para reorganizar las tareas dentro de una columna."
   },
   "detail": {
+    "open_chat_session": "Abrir chat",
+    "prop_chat_session": "Chat",
     "not_found": "Esta tarea no existe o se ha eliminado de este espacio de trabajo.",
     "breadcrumb_project_unknown": "Proyecto desconocido",
     "back": "Volver",

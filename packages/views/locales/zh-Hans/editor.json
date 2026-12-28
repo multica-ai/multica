@@ -161,7 +161,8 @@
       "note": "添加备注——不触发任何智能体"
     },
     "group_quick_actions": "快捷指令",
-    "group_commands": "控制指令"
+    "group_commands": "控制指令",
+    "group_agent_commands": "Agent 命令"
   },
   "code_block": {
     "html_preview": "HTML 预览",

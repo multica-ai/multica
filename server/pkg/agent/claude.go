@@ -1876,7 +1876,10 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 		"--input-format", "stream-json",
 		"--verbose",
 		"--include-partial-messages",
-		"--permission-mode", "bypassPermissions",
+		// The conversation's permission mode (empty = agent default) picks the
+		// autonomy level; bypassPermissions stays the default so existing
+		// sessions behave exactly as before.
+		"--permission-mode", claudePermissionFlagValue(opts.PermissionMode),
 		// AskUserQuestion is Claude Code's built-in interactive question tool.
 		// The daemon runs Claude in non-interactive stream-json mode and has
 		// no UI for the prompt to render in, so a call returns an empty

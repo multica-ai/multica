@@ -440,6 +440,16 @@ type ChatSessionUpdatedPayload = {
   pinned?: boolean;
   status?: "active" | "archived";
   updated_at?: string;
+  /** Set only by the permission-mode change path; absent leaves the existing
+   *  mode untouched. */
+  permission_mode?: string;
+  /** Set only by the daemon capability-report path. Absent = untouched, JSON
+   *  null = clear (no usage reported for the live session), number = the
+   *  latest reported context footprint. */
+  context_tokens?: number | null;
+  /** Set only by the daemon capability-report path. Absent = untouched, null
+   *  = clear, array = the runtime's built-in command catalog. */
+  available_commands?: { name: string; description?: string }[] | null;
 };
 
 /**
@@ -475,6 +485,11 @@ export function applyChatSessionUpdatedToCache(
             pinned: payload.pinned ?? s.pinned,
             status: payload.status ?? s.status,
             updated_at: payload.updated_at || s.updated_at,
+            ...("permission_mode" in payload ? { permission_mode: payload.permission_mode } : {}),
+            ...("context_tokens" in payload ? { context_tokens: payload.context_tokens } : {}),
+            ...("available_commands" in payload
+              ? { available_commands: payload.available_commands }
+              : {}),
             ...(payload.status === "archived"
               ? { unread_count: 0, has_unread: false }
               : {}),
@@ -2749,6 +2764,12 @@ export function useRealtimeSync(
       // its stale response wins and staleTime: Infinity keeps the new row
       // hidden. Cancel first so the refetch starts after the commit.
       void refetchChatSessionsAfterCommit(qc, chatKeys.sessions(payload.workspace_id));
+      // An issue task just created its bound conversation: the bindings cache
+      // is also staleTime: Infinity and never patched inline, so without this
+      // the issue detail page keeps rendering no entry point into the session.
+      if (payload.issue_id) {
+        void refetchChatSessionsAfterCommit(qc, chatKeys.issueBindings(payload.workspace_id));
+      }
     });
 
     // chat:session_updated fires after the creator renames, pins, or archives

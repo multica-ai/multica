@@ -734,6 +734,8 @@ export interface ChatSessionCreatedPayload {
   agent_id: string;
   creator_id: string;
   title: string;
+  /** Set only for the conversation auto-created with an issue task. */
+  issue_id?: string;
   channel_source: {
     channel_type: string;
     installation_id: string;
