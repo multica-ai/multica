@@ -80,7 +80,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 
 ![実行記録: 状態のタイムライン、エージェントの要約、個々のツール呼び出し](/images/docs/task-transcript.webp)
 
-Antigravity がサブエージェントを起動すると、親の実行履歴に `invoke_subagent` ツールの呼び出しとして記録されます。
+Antigravity がサブエージェントを起動すると、親の実行履歴にツール呼び出しとして記録されます。
 
 <Callout type="warning">
 タスクの担当者やステータスを変更しても、すでに始まった実行は止まりません。中断したいときは、実行ログで該当する実行を停止してください。タスクを削除すると、そのアクティブな実行も一緒にキャンセルされます。

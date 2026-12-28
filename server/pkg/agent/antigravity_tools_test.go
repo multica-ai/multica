@@ -284,8 +284,6 @@ func TestAntigravityToolMessages(t *testing.T) {
 	}
 }
 
-// The fake stays alive until the test receives its tool event. This proves
-// delivery is live, rather than reconstructed after process completion.
 func TestAntigravitySubagentToolLifecycle(t *testing.T) {
 	t.Parallel()
 	fakePath := filepath.Join(t.TempDir(), "agy")
@@ -333,6 +331,8 @@ EOF
 	}
 }
 
+// The fake stays alive until the test receives its tool event. This proves
+// delivery is live, rather than reconstructed after process completion.
 func TestAntigravityToolsStreamBeforeProcessExit(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
