@@ -210,7 +210,7 @@
       "codex_resume_oversized": "Сессия слишком велика",
       "provider_network": "Потеряно соединение с моделью",
       "provider_content_filter": "Заблокировано фильтром контента",
-      "provider_auth_or_access": "Ошибка авторизации",
+      "provider_auth_or_access": "Ошибка аутентификации или доступа",
       "provider_quota_limit": "Квота модели исчерпана",
       "provider_capacity_or_rate_limit": "Провайдер перегружен",
       "provider_server_error": "Ошибка сервера модели",

@@ -194,7 +194,7 @@
       "codex_resume_oversized": "Sesión demasiado grande",
       "provider_network": "Conexión perdida con el modelo",
       "provider_content_filter": "Bloqueado por filtro de contenido",
-      "provider_auth_or_access": "Error de autenticación",
+      "provider_auth_or_access": "Error de autenticación o de acceso",
       "provider_quota_limit": "Cuota del modelo agotada",
       "provider_capacity_or_rate_limit": "Proveedor de modelo saturado",
       "provider_server_error": "Error del proveedor de modelo",

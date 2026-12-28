@@ -194,7 +194,7 @@
       "codex_resume_oversized": "Session trop volumineuse",
       "provider_network": "Connexion au modèle perdue",
       "provider_content_filter": "Bloqué par le filtre de contenu",
-      "provider_auth_or_access": "Échec d'authentification",
+      "provider_auth_or_access": "Échec d'authentification ou d'accès",
       "provider_quota_limit": "Quota du modèle épuisé",
       "provider_capacity_or_rate_limit": "Fournisseur de modèle saturé",
       "provider_server_error": "Erreur du fournisseur",

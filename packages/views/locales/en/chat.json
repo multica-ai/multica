@@ -194,7 +194,7 @@
       "codex_resume_oversized": "Session too large to resume",
       "provider_network": "Connection to model lost",
       "provider_content_filter": "Blocked by content filter",
-      "provider_auth_or_access": "Authentication failed",
+      "provider_auth_or_access": "Authentication or access failed",
       "provider_quota_limit": "Model quota exhausted",
       "provider_capacity_or_rate_limit": "Model provider busy",
       "provider_server_error": "Model provider error",
