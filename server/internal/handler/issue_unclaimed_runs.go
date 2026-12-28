@@ -11,14 +11,16 @@ import (
 
 // reconcileUnclaimedRuns brings the runs an agent or squad assignee holds on an
 // issue but no daemon has claimed yet in line with a status or assignee change,
-// before the write's own run is decided. Runs answering a comment, wakeups, a
-// squad's workflow stages, and claimed or running work are never touched: a
-// reassignment still does not interrupt work in flight (MUL-4113).
+// before the write's own run is decided. Runs answering a comment, wakeups, and
+// claimed or running work are never touched: a reassignment still does not
+// interrupt work in flight (MUL-4113).
 //
 //   - The issue went to someone else: the previous owner's runs were queued
 //     for work it no longer has, so they are cancelled (MUL-10519). For a squad
 //     that is its leader's run, which would otherwise start next to the new
-//     owner's, or take its slot when both run as the same agent. A workflow
+//     owner's, or take its slot when both run as the same agent, and every
+//     workflow stage still waiting for it. A reassignment that already gave the
+//     issue back keeps them. A workflow
 //     handoff leaves that to the handoff's own stop_previous_assignee_runs
 //     choice.
 //   - The issue left in_review, and no handoff sent it back to the same owner:
@@ -44,14 +46,14 @@ func (h *Handler) reconcileUnclaimedRuns(ctx context.Context, prev, issue db.Iss
 	switch {
 	case !sameOwner:
 		if !handoff {
-			h.cancelUnclaimedRuns(ctx, prev, issue, actorType, actorID, "reassigned")
+			h.cancelUnclaimedRuns(ctx, prev, issue, actorType, actorID, unclaimedRunsReassigned)
 		}
 	case ownerType == "squad":
 		// A squad keeps one run per stage it was handed, never rewritten once
 		// queued, so while it owns the issue only an agent's runs follow it.
 	case prev.Status == issue.Status, handoff:
 	case leftInReview(ctx, h.Queries, prev, issue):
-		h.cancelUnclaimedRuns(ctx, prev, issue, actorType, actorID, "left_in_review")
+		h.cancelUnclaimedRuns(ctx, prev, issue, actorType, actorID, unclaimedRunsLeftInReview)
 	default:
 		h.rebindUnclaimedRuns(ctx, prev, issue)
 	}
@@ -91,6 +93,12 @@ func (h *Handler) rebindUnclaimedRuns(ctx context.Context, prev, issue db.Issue)
 // decision.
 var afterUnclaimedRunsReconciledHook func(ctx context.Context)
 
+// Why unclaimed runs are cancelled.
+const (
+	unclaimedRunsReassigned   = "reassigned"
+	unclaimedRunsLeftInReview = "left_in_review"
+)
+
 // cancelUnclaimedRuns cancels the unclaimed assignment runs of prev's assignee.
 func (h *Handler) cancelUnclaimedRuns(ctx context.Context, prev, issue db.Issue, actorType, actorID, reason string) {
 	actor := service.TaskCancellationActor{Type: actorType}
@@ -98,7 +106,7 @@ func (h *Handler) cancelUnclaimedRuns(ctx context.Context, prev, issue db.Issue,
 		actor.ID = id
 		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)
 	}
-	cancelled, err := h.TaskService.CancelUnclaimedAssignmentTasks(ctx, issue.ID, prev.AssigneeType.String, prev.AssigneeID, actor)
+	cancelled, err := h.TaskService.CancelUnclaimedAssignmentTasks(ctx, prev, reason == unclaimedRunsReassigned, actor)
 	if err != nil {
 		slog.Warn("cancel unclaimed runs failed",
 			"issue_id", uuidToString(issue.ID), "assignee_type", prev.AssigneeType.String,

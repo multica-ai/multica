@@ -36,15 +36,16 @@ ORDER BY created_at DESC, id DESC;
 -- no wakeup and were not made for a squad. Comment runs answer a person, and
 -- wakeups and squad stages carry their own binding, so the queries below leave
 -- them alone. The cancel also covers a squad assignee: its lane is its leader's
--- runs under the same conditions, workflow stages excepted. Only rows no daemon
+-- runs under the same conditions, workflow stages included. Only rows no daemon
 -- has claimed yet (queued, or deferred waiting for the slot) change: a claimed
 -- run already holds its brief and is never interrupted here
 -- (MUL-4113, MUL-10597, MUL-10519).
 
 -- name: CancelUnclaimedAssignmentTasks :many
 -- The issue left the state these runs were queued for. For a squad these are
--- its leader's runs, whoever led it when they were queued. A run queued by a
--- workflow handoff to the squad is a stage of its own and is kept (MUL-12381).
+-- its leader's runs, whoever led it when they were queued, except one a member
+-- asked to repeat by naming it: that is their request, not the assignment
+-- (MUL-12381).
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
@@ -59,7 +60,7 @@ WHERE issue_id = @issue_id
   AND (
     (sqlc.arg('assignee_type')::text = 'agent' AND agent_id = @assignee_id AND squad_id IS NULL)
     OR (sqlc.arg('assignee_type')::text = 'squad' AND squad_id = @assignee_id AND is_leader_task
-        AND context->>'workflow_handoff_revision' IS NULL)
+        AND rerun_of_task_id IS NULL)
   )
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING *;

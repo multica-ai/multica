@@ -3190,12 +3190,22 @@ func (s *TaskService) OpenMikaOnboardingChat(ctx context.Context, session db.Cha
 	return &out, nil
 }
 
-// CancelUnclaimedAssignmentTasks cancels the runs an agent or squad assignee
-// holds on an issue that no daemon has claimed yet and that answer no comment
-// or wakeup, because the issue left the state they were queued for (MUL-10519).
-// Claimed and running work, and a squad's workflow stages, are left alone.
-// Returns the cancelled rows.
-func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueID pgtype.UUID, assigneeType string, assigneeID pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+// errIssueBackWithOwner rolls back a cancel for an issue its owner got back.
+var errIssueBackWithOwner = errors.New("issue is back with its previous owner")
+
+// CancelUnclaimedAssignmentTasks cancels the runs prev's assignee, an agent or
+// a squad, holds on the issue that no daemon has claimed yet and that answer no
+// comment or wakeup, because the issue left the state they were queued for
+// (MUL-10519). Claimed and running work is left alone. Returns the cancelled
+// rows.
+//
+// A reassigned issue can already be back with that assignee: the write that
+// returned it found these runs waiting and queued none of its own, so they are
+// kept (MUL-12381). Locking the issue settles which came first. A return still
+// uncommitted then waits for this cancel and queues a run; a committed one is
+// seen here. The runs are locked before the issue, as
+// ReassignQueuedIssueTask does.
+func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev db.Issue, reassigned bool, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
 	var cancelled []db.AgentTaskQueue
 	// Same shape as CancelTasksForIssue: the settlement commits with the cancel.
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
@@ -3204,15 +3214,29 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
 			CancelledByID:   actor.ID,
 			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			IssueID:         issueID,
-			AssigneeType:    assigneeType,
-			AssigneeID:      assigneeID,
+			IssueID:         prev.ID,
+			AssigneeType:    prev.AssigneeType.String,
+			AssigneeID:      prev.AssigneeID,
 		})
-		if err != nil {
+		if err != nil || len(cancelled) == 0 {
 			return err
 		}
+		if reassigned {
+			if _, err := qtx.LockIssueForWrite(ctx, db.LockIssueForWriteParams{ID: prev.ID, WorkspaceID: prev.WorkspaceID}); err != nil {
+				return err
+			}
+			current, err := qtx.GetIssue(ctx, prev.ID)
+			if err != nil {
+				return err
+			}
+			if current.AssigneeType == prev.AssigneeType && current.AssigneeID == prev.AssigneeID {
+				return errIssueBackWithOwner
+			}
+		}
 		return SettleTerminalTaskState(ctx, qtx, cancelled...)
-	}); err != nil {
+	}); errors.Is(err, errIssueBackWithOwner) {
+		return nil, nil
+	} else if err != nil {
 		return nil, err
 	}
 	if len(cancelled) == 0 {
