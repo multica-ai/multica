@@ -28,6 +28,12 @@ import { useShortcut, shortcutMatchesEvent, isPlainShortcut } from "@multica/cor
 import { isImeComposing } from "@multica/core/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
 import { useStatusLabel } from "../issues/utils/status-label";
+import {
+  captureSingleIssueUndoSnapshot,
+  pushSingleIssueUndo,
+  useOptionalQueryClient,
+  type IssueUndoKind,
+} from "../issues/actions/issue-undo";
 import { useT } from "../i18n";
 
 // i18next inlines {{name}} / {{status}} into the sentence, but their position
@@ -132,6 +138,7 @@ export function RunConfirmModal({
     if (open) setPromoteParkedBatch(true);
   }, [open, data]);
 
+  const qc = useOptionalQueryClient();
   const updateIssue = useUpdateIssue();
   const batchUpdate = useBatchUpdateIssues();
   const { report: reportBatch } = useBatchResultToast();
@@ -178,10 +185,36 @@ export function RunConfirmModal({
         const payload = isAssignParked
           ? applyTo(suppressRun ? { suppress_run: true } : { status: "todo" })
           : applyTo(suppressRun ? { suppress_run: true } : {});
+        const undoSnapshot = captureSingleIssueUndoSnapshot(
+          qc,
+          wsId,
+          issueIds[0]!,
+          payload,
+        );
         await updateIssue.mutateAsync({
           id: issueIds[0]!,
           ...payload,
         });
+        if (qc && undoSnapshot) {
+          const undoMessageForKind = (kind: IssueUndoKind) => {
+            switch (kind) {
+              case "status":
+                return tIssues(($) => $.undo.status_updated);
+              case "assignee":
+                return tIssues(($) => $.undo.assignee_updated);
+              default:
+                return tIssues(($) => $.undo.issue_updated);
+            }
+          };
+          pushSingleIssueUndo({
+            qc,
+            wsId,
+            snapshot: undoSnapshot,
+            message: undoMessageForKind(undoSnapshot.kind),
+            undoLabel: tIssues(($) => $.undo.action),
+            undoFailedMessage: tIssues(($) => $.undo.failed),
+          });
+        }
       } else if (isBatchAllParked) {
         const payload = applyTo(suppressRun ? { suppress_run: true } : { status: "todo" });
         const response = await batchUpdate.mutateAsync({ ids: issueIds, updates: payload });
@@ -332,7 +365,7 @@ export function RunConfirmModal({
         </DialogHeader>
 
         {isBatchMixedParked && (
-          <label className="flex cursor-pointer items-center gap-2.5 rounded-md border border-surface-border bg-muted/30 px-3 py-2 text-body text-foreground select-none">
+          <label className="flex cursor-pointer items-center gap-2 rounded-md border border-surface-border bg-muted/30 px-3 py-2 text-body text-foreground select-none">
             <Checkbox
               checked={promoteParkedBatch}
               disabled={submitting}

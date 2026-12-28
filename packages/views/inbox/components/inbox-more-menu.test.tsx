@@ -40,11 +40,17 @@ function mockApi({
   } as unknown as ApiClient);
 }
 
+function testQueryClient() {
+  const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
+  return qc;
+}
+
 function setup(options: Parameters<typeof mockApi>[0] = {}) {
   mockApi(options);
   const onConfirm = vi.fn();
   const onToggleRead = vi.fn();
-  const qc = createQueryClient();
+  const qc = testQueryClient();
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <InboxMoreMenu issueId={ISSUE_ID} userId="me" read onToggleRead={onToggleRead} onUnsubscribe={onConfirm} />
@@ -237,7 +243,7 @@ describe("InboxSettledMoreMenu", () => {
   function render(extra: Record<string, unknown>, children: Partial<Issue>[] = []) {
     mockApi({ children, extra });
     return renderWithI18n(
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={testQueryClient()}>
         <InboxSettledMoreMenu issueId={ISSUE_ID} />
       </QueryClientProvider>,
     );
@@ -255,7 +261,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue", req.call);
     unmount();
     await req.resolve();
-    expect(toast.success).toHaveBeenCalledWith("Unsubscribed", expect.any(Object));
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed");
   });
 
   it("still reports a failed unsubscribe after moving on", async () => {
@@ -274,7 +280,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue and its sub-issues", ok.call);
     first.unmount();
     await ok.resolve();
-    expect(toast.success).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed with sub-issues");
 
     const fail = pending();
     const second = render({ unsubscribeFromIssueSubtree: fail.call }, [{ id: "c1" }]);

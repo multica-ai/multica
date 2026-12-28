@@ -42,6 +42,7 @@ func writeStorageLimitReached(w http.ResponseWriter, err error, withFigures bool
 		"error": "This workspace has reached its attachment storage limit. Upgrade the plan or add seats to upload more.",
 	}
 	if withFigures {
+		body["requested_bytes"] = reached.Requested
 		body["used_bytes"] = reached.Used
 		body["limit_bytes"] = reached.Limit
 	}

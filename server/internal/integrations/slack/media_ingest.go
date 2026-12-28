@@ -28,6 +28,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/imagemetadata"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -241,6 +242,7 @@ func (r *slackMediaResolver) ingestOne(ctx context.Context, inst engine.Resolved
 		// object either way.
 		return channel.MediaRef{}, fmt.Errorf("upload file: %w", err)
 	}
+	imageSize, _ := imagemetadata.Dimensions(data)
 	return channel.MediaRef{
 		Type:       slackMediaKind(contentType),
 		StorageKey: key,
@@ -248,6 +250,7 @@ func (r *slackMediaResolver) ingestOne(ctx context.Context, inst engine.Resolved
 		Filename:   filename,
 		MimeType:   contentType,
 		SizeBytes:  int64(len(data)),
+		ImageSize:  imageSize,
 	}, nil
 }
 

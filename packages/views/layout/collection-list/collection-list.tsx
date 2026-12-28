@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -13,7 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowDown, ArrowUp, Loader2 } from "@multica/ui/icons";
+import { ArrowDown, ArrowUp, ChevronRight, Loader2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
@@ -30,6 +31,7 @@ import {
   useRestoredScrollRef,
 } from "../../platform/scroll-restoration";
 import { CollectionRowContext, type RowMenuState } from "./row-context";
+import { PanelDisclosure } from "../panel-nav";
 
 export type CollectionSortDirection = "asc" | "desc";
 
@@ -88,6 +90,8 @@ export interface CollectionListProps<T> {
   rows?: readonly T[];
   /** Grouped rows render as bands; takes precedence over `rows`. */
   groups?: readonly CollectionGroup<T>[];
+  /** Allow group headers to collapse and expand their rows (expanded by default). */
+  collapsibleGroups?: boolean;
   getRowId: (row: T) => string;
   getRowHref?: (row: T) => string | null | undefined;
   /** Tab title for new-tab opens. */
@@ -172,6 +176,7 @@ export function CollectionList<T>({
   hiddenColumns,
   rows: plainRows,
   groups,
+  collapsibleGroups = false,
   getRowId,
   getRowHref,
   getRowTitle,
@@ -215,19 +220,32 @@ export function CollectionList<T>({
     [allColumns, hiddenColumns],
   );
 
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleGroup = useCallback((key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
   const items = useMemo<Item<T>[]>(() => {
     const out: Item<T>[] = [];
     let index = 0;
     if (groups) {
       for (const group of groups) {
         out.push({ kind: "group", group });
+        if (collapsibleGroups && collapsedGroups.has(group.key)) continue;
         for (const row of group.rows) out.push({ kind: "row", row, index: index++ });
       }
     } else {
       for (const row of plainRows ?? []) out.push({ kind: "row", row, index: index++ });
     }
     return out;
-  }, [groups, plainRows]);
+  }, [groups, plainRows, collapsibleGroups, collapsedGroups]);
 
   const flatRows = useMemo(
     () =>
@@ -320,6 +338,7 @@ export function CollectionList<T>({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showActive, setShowActive] = useState(false);
   const activeIndex = activeId ? rowIds.indexOf(activeId) : -1;
+  const hasActiveRow = showActive && activeIndex >= 0 && activeId !== null;
 
   const scrollToRow = useCallback(
     (id: string) => {
@@ -367,6 +386,11 @@ export function CollectionList<T>({
             if (row && isSelectable(row)) nextSel.add(rowIds[i]!);
           }
           selection.onChange(nextSel);
+        }
+        // From a group toggle, hand focus to the grid so Enter opens the row
+        // that is now active instead of toggling the group.
+        if (e.target instanceof Element && e.target.closest("[data-group-toggle]")) {
+          gridRef.current?.focus({ preventScroll: true });
         }
         setActiveId(id);
         setShowActive(true);
@@ -508,7 +532,7 @@ export function CollectionList<T>({
             : null
         }
         rangeSelect={anySelected ? (range) => toggleRow(id, range) : null}
-        active={showActive && activeId === id}
+        active={hasActiveRow && activeId === id}
         onPointerActivate={() => {
           setActiveId(id);
           setShowActive(false);
@@ -517,28 +541,72 @@ export function CollectionList<T>({
     );
   };
 
-  const renderGroup = (group: CollectionGroup<T>) => (
-    <div
-      key={`group:${group.key}`}
-      role="row"
-      className="col-span-full pt-2 pb-0.5"
-    >
-      <div
-        role="rowheader"
-        className="flex h-10 items-center gap-2 rounded-lg bg-muted px-3 text-caption font-semibold"
-      >
+  const renderGroup = (group: CollectionGroup<T>) => {
+    const collapsed = collapsibleGroups && collapsedGroups.has(group.key);
+    const contentId = `${listId}-group-${group.key}`;
+    const heading = (
+      <>
+        {collapsibleGroups ? (
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
+              !collapsed && "rotate-90",
+            )}
+          />
+        ) : null}
         <span className="min-w-0 truncate">{group.label}</span>
         {group.count !== undefined ? (
           <span className="font-normal tabular-nums text-muted-foreground">
             {group.count}
           </span>
         ) : null}
-        {group.actions ? (
-          <span className="ml-auto flex items-center gap-1">{group.actions}</span>
-        ) : null}
+      </>
+    );
+    return (
+      <div
+        key={`group:${group.key}`}
+        role="row"
+        className="col-span-full pt-2 pb-0.5"
+      >
+        <div
+          role="rowheader"
+          className={cn(
+            "flex h-10 items-center rounded-lg bg-muted text-caption font-semibold",
+            collapsibleGroups
+              ? "transition-colors hover:bg-surface-selected"
+              : "gap-2 px-3",
+          )}
+        >
+          {collapsibleGroups ? (
+            <button
+              type="button"
+              data-group-toggle=""
+              aria-expanded={!collapsed}
+              aria-controls={collapsed || virtualize ? undefined : contentId}
+              onFocus={() => setShowActive(false)}
+              onClick={() => toggleGroup(group.key)}
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-3 text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+            >
+              {heading}
+            </button>
+          ) : (
+            heading
+          )}
+          {group.actions ? (
+            <span
+              className={cn(
+                "flex shrink-0 items-center gap-1",
+                collapsibleGroups ? "pr-3" : "ml-auto",
+              )}
+            >
+              {group.actions}
+            </span>
+          ) : null}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderItem = (item: Item<T>) =>
     item.kind === "group" ? renderGroup(item.group) : renderRow(item.row);
@@ -572,6 +640,26 @@ export function CollectionList<T>({
         ) : null}
       </>
     );
+  } else if (groups && collapsibleGroups) {
+    body = groups.map((group) => {
+      const collapsed = collapsedGroups.has(group.key);
+      const contentId = `${listId}-group-${group.key}`;
+      return (
+        <Fragment key={`group:${group.key}`}>
+          {renderGroup(group)}
+          <PanelDisclosure open={!collapsed} id={contentId} className="col-span-full">
+            {group.rows.length > 0 ? (
+              <div
+                role="rowgroup"
+                className="grid grid-cols-(--cl-narrow) gap-x-3 @2xl:grid-cols-(--cl-wide)"
+              >
+                {group.rows.map(renderRow)}
+              </div>
+            ) : null}
+          </PanelDisclosure>
+        </Fragment>
+      );
+    });
   } else {
     body = items.map(renderItem);
   }
@@ -584,7 +672,7 @@ export function CollectionList<T>({
       aria-multiselectable={selectable || undefined}
       aria-busy={loading || undefined}
       aria-activedescendant={
-        showActive && activeId ? `${listId}-row-${activeId}` : undefined
+        hasActiveRow ? `${listId}-row-${activeId}` : undefined
       }
       tabIndex={0}
       onKeyDown={onGridKeyDown}

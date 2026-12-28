@@ -256,6 +256,37 @@ while IFS= read -r line; do
       done
       tok=$(sed -n 's/.*"MULTICA_TOKEN":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
       tid=$(sed -n 's/.*"MULTICA_TASK_ID":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
+      case "$tid" in
+        task-1|open-command|clean)
+          echo '{"method":"item/started","params":{"item":{"type":"commandExecution","id":"cmd"}}}'
+          if [ "$tid" != open-command ]; then
+            echo '{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"cmd"}}}'
+          fi
+          ;;
+        spawning|pendingInit|running|waited)
+          echo '{"method":"item/started","params":{"item":{"type":"collabAgentToolCall","id":"spawn"}}}'
+          if [ "$tid" != spawning ]; then
+            state="$tid"
+            if [ "$tid" = waited ]; then state=pendingInit; fi
+            printf '{"method":"item/completed","params":{"item":{"type":"collabAgentToolCall","id":"spawn","agentsStates":{"sub":{"status":"%s"}}}}}\n' "$state"
+          fi
+          if [ "$tid" = waited ]; then
+            echo '{"method":"item/started","params":{"item":{"type":"collabAgentToolCall","id":"wait"}}}'
+            echo '{"method":"item/completed","params":{"item":{"type":"collabAgentToolCall","id":"wait","agentsStates":{"sub":{"status":"completed"}}}}}'
+          fi
+          ;;
+        v2-spawned|v2-child-done)
+          # multi-agent v2 spawn_agent emits started+completed at once while
+          # the child keeps running; a later completed activity only means the
+          # child's turn ended.
+          echo '{"method":"item/started","params":{"item":{"type":"subAgentActivity","id":"call-1","kind":"started","agentThreadId":"sub"}}}'
+          echo '{"method":"item/completed","params":{"item":{"type":"subAgentActivity","id":"call-1","kind":"started","agentThreadId":"sub"}}}'
+          if [ "$tid" = v2-child-done ]; then
+            echo '{"method":"item/started","params":{"item":{"type":"subAgentActivity","id":"subagent-completed-t","kind":"completed","agentThreadId":"sub"}}}'
+            echo '{"method":"item/completed","params":{"item":{"type":"subAgentActivity","id":"subagent-completed-t","kind":"completed","agentThreadId":"sub"}}}'
+          fi
+          ;;
+      esac
       static_tok="${MULTICA_TOKEN:-EMPTY}"
       total_in=$((turn_num * 100))
       total_out=$((turn_num * 10))
@@ -265,6 +296,7 @@ while IFS= read -r line; do
       ;;
   esac
 done
+echo "$tid" > "$(dirname "$0")/closed"
 `
 	writeTestExecutable(t, fakeCodex, []byte(script))
 
@@ -408,6 +440,30 @@ done
 	spawns, _ = os.ReadFile(spawnLog)
 	if lines := splitNonEmptyLines(string(spawns)); len(lines) != 2 {
 		t.Fatalf("expected 2 codex spawns after brief change, got %d (%v)", len(lines), lines)
+	}
+
+	// Any subagent use closes the process: a child that finished its turn, or
+	// that a wait reported completed, may still own background commands on a
+	// thread this client does not track.
+	for _, task := range []string{"open-command", "spawning", "pendingInit", "running", "waited", "v2-spawned", "v2-child-done"} {
+		r := runTurn(task, "token", "thr-warm-1", "gpt-6.1-sol", "brief-v2")
+		if r.Status != "completed" || pool.Len() != 0 {
+			t.Fatalf("%s: result=%+v, idle=%d, want no parked process", task, r, pool.Len())
+		}
+		closed, err := os.ReadFile(filepath.Join(dir, "closed"))
+		if err != nil || strings.TrimSpace(string(closed)) != task {
+			t.Fatalf("%s: last process closed after %q, err = %v", task, closed, err)
+		}
+	}
+
+	// A clean turn after those closures still parks and is reused.
+	clean := runTurn("clean", "token", "thr-warm-1", "gpt-6.1-sol", "brief-v2")
+	if clean.Status != "completed" || pool.Len() != 1 {
+		t.Fatalf("clean turn: result=%+v, idle=%d", clean, pool.Len())
+	}
+	next := runTurn("next", "token", "thr-warm-1", "gpt-6.1-sol", "brief-v2")
+	if next.Status != "completed" || !strings.Contains(next.Output, "turn=2 ") {
+		t.Fatalf("expected reuse after clean turn, got %+v", next)
 	}
 
 	// Pool.Close() cleans up the parked process and its temp dir.
@@ -941,5 +997,56 @@ func TestCodexWarmFingerprintTracksHookDefinitions(t *testing.T) {
 	}
 	if fingerprint() != absent {
 		t.Fatal("fingerprint did not reset after hooks removal")
+	}
+}
+
+func TestWarmSessionFingerprint_ConstantIsolatedGHConfigDir(t *testing.T) {
+	isolated := "/ws/.multica-shims/empty-gh-config"
+	shim := "/ws/.multica-shims/gh"
+
+	// Two Managed Bot turns (e.g. different initiators / different TMPDIR and
+	// MULTICA_TOKEN) sharing the constant read-only empty GH_CONFIG_DIR keep
+	// the exact same warm-pool fingerprint so pooled sessions remain reusable.
+	fp1 := computeWarmSessionFingerprint(WarmSessionFingerprintInput{
+		Executable: "codex",
+		Model:      "gpt-5",
+		Env: map[string]string{
+			"TMPDIR":                         "/tmp/task-1",
+			"MULTICA_TOKEN":                  "mat_turn_1",
+			"GH_CONFIG_DIR":                  isolated,
+			"MULTICA_ISOLATED_GH_CONFIG_DIR": isolated,
+			"MULTICA_GH_PATH":                shim,
+		},
+	})
+	fp2 := computeWarmSessionFingerprint(WarmSessionFingerprintInput{
+		Executable: "codex",
+		Model:      "gpt-5",
+		Env: map[string]string{
+			"TMPDIR":                         "/tmp/task-2",
+			"MULTICA_TOKEN":                  "mat_turn_2",
+			"GH_CONFIG_DIR":                  isolated,
+			"MULTICA_ISOLATED_GH_CONFIG_DIR": isolated,
+			"MULTICA_GH_PATH":                shim,
+		},
+	})
+	if fp1 != fp2 {
+		t.Fatalf("expected identical fingerprint for constant GH_CONFIG_DIR across turns, got %q vs %q", fp1, fp2)
+	}
+
+	// Switching between isolated Managed Bot GH_CONFIG_DIR and a host-mode
+	// GH_CONFIG_DIR produces a distinct fingerprint so security boundaries
+	// never share a pooled process.
+	fpHost := computeWarmSessionFingerprint(WarmSessionFingerprintInput{
+		Executable: "codex",
+		Model:      "gpt-5",
+		Env: map[string]string{
+			"TMPDIR":          "/tmp/task-3",
+			"MULTICA_TOKEN":   "mat_turn_3",
+			"GH_CONFIG_DIR":   "/Users/owner/.config/gh",
+			"MULTICA_GH_PATH": shim,
+		},
+	})
+	if fpHost == fp1 {
+		t.Fatal("expected distinct fingerprint when GH_CONFIG_DIR security boundary changes")
 	}
 }

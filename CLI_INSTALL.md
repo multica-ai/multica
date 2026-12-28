@@ -71,7 +71,7 @@ Verify the installation in your shell:
 multica version
 ```
 
-If the command is missing, check that the installation directory printed by the script is on your `PATH`. If it installed to `~/.local/bin`, you may need to restart your shell.
+A new install goes to `/usr/local/bin` if the current user can write to it, and to `~/.local/bin` otherwise. If the command is missing, run the `export PATH` command the script printed, or open a new terminal.
 
 ### Option C: Windows (PowerShell)
 

@@ -10,6 +10,7 @@
     "inviter_fallback": "누군가",
     "invited_admin": "{{inviter}}님이 관리자로 초대했습니다",
     "invited_member": "{{inviter}}님이 멤버로 초대했습니다",
+    "invited_guest": "{{inviter}}님이 게스트로 초대했습니다",
     "accept": "참가",
     "joining": "참가하는 중...",
     "decline": "거절",
@@ -23,6 +24,7 @@
     "go_to_dashboard": "워크스페이스로 이동"
   },
   "linked": {
+    "wrong_account": "초대받은 계정으로 로그인하여 초대를 수락하세요.",
     "not_found": "초대가 만료되었거나 취소되었거나, 현재 계정에 해당하지 않을 수 있습니다.",
     "accepted": "이미 수락한 초대입니다.",
     "declined": "이미 거절한 초대입니다.",
@@ -32,6 +34,7 @@
     "accept_failed": "초대를 수락하지 못했습니다",
     "decline_failed": "초대를 거절하지 못했습니다",
     "member_limit_reached": "{{workspace}}의 멤버 자리가 모두 찼습니다. 초대한 사람에게 문의하세요. 워크스페이스가 업그레이드되면 참가할 수 있습니다.",
+    "guest_plan_required": "{{workspace}}에 게스트를 추가하려면 Business 요금제가 필요합니다. 초대한 사람에게 문의하세요.",
     "guest_limit_reached": "{{workspace}}의 게스트 한도에 도달했습니다. 관리자에게 게스트 제거나 대기 중인 게스트 초대 취소를 요청하세요."
   },
   "join": {

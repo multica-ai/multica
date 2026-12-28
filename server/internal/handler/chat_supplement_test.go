@@ -27,7 +27,7 @@ func newChatSupplementFixture(t *testing.T, negotiated bool) (string, string, st
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "original objective"})
 	dbfx.Cleanup(t, `DELETE FROM chat_task_supplement WHERE chat_session_id=$1`, sessionID)
 	dbfx.Cleanup(t, `DELETE FROM task_supplement_capability WHERE task_id=$1`, taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE chat_session_id=$1 AND id<>$2`, sessionID, taskID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`chat_session_id=$1 AND id<>$2`), sessionID, taskID)
 	dbfx.Cleanup(t, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id=$1)`, sessionID)
 	var capabilities []string
 	if negotiated {
@@ -611,12 +611,10 @@ func TestChatSupplementDeliveredGuidanceSurvivesDraftRestore(t *testing.T) {
 	}
 	req := withURLParams(newOwnerDaemonRequest(http.MethodPost, "/ack", map[string]any{"delivered": true}), "taskId", taskID, "commentId", sent.MessageID)
 	testutil.Call(t, testHandler.AckTaskSupplement, req).Want(http.StatusOK)
-	restored, err := testHandler.Queries.DeleteUserChatMessageByTask(t.Context(), parseUUID(taskID))
-	if err != nil || restored.Content != "original objective" {
-		t.Fatalf("restored the wrong draft: %+v, %v", restored, err)
-	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM chat_message WHERE id=$1`, sent.MessageID); n != 1 {
-		t.Fatal("draft restore deleted delivered guidance")
+	// The rows the draft restore deletes.
+	input, err := testHandler.Queries.LockUserChatInputByTask(t.Context(), parseUUID(taskID))
+	if err != nil || len(input) != 1 || input[0].Content != "original objective" {
+		t.Fatalf("draft restore would delete %+v (%v), want only the original objective", input, err)
 	}
 }
 
@@ -695,5 +693,69 @@ func TestChatSupplementPermissionAndSessionDeletion(t *testing.T) {
 	}
 	if _, err := testHandler.Queries.GetTaskSupplementCapability(t.Context(), parseUUID(taskID)); err == nil {
 		t.Fatal("deleted session retained capability")
+	}
+}
+
+func TestChatSupplementAutomaticQueueOrder(t *testing.T) {
+	sessionID, head, _ := newChatSupplementFixture(t, true)
+	send := func(text string, steer, preserve bool) SendChatMessageResponse {
+		t.Helper()
+		return sendChatGuidance(t, sessionID, map[string]any{
+			"content": text, "steer": steer, "preserve_order": preserve,
+		})
+	}
+	// A deliberate queue and a skill do not change the next default.
+	manual := send("Later", false, false)
+	skill := send("[/review](slash://skill/550e8400-e29b-41d4-a716-446655440000)", true, true)
+	if !manual.Queued || !skill.Queued || manual.QueueAfterTaskID != "" || skill.QueueAfterTaskID != "" || !send("Now", true, true).Steered {
+		t.Fatal("an isolated queue changed the default")
+	}
+
+	// The client can still see startup just after the server negotiated steering.
+	early := send("First automatic follow-up", false, true)
+	if !early.Queued || early.QueueAfterTaskID != head {
+		t.Fatalf("startup queue: %+v", early)
+	}
+	// A stale window sends steer=true before seeing the queue. A one-shot
+	// override can still bypass the batch without releasing it.
+	if !send("Urgent", true, false).Steered {
+		t.Fatal("explicit steer was blocked")
+	}
+	next := send("Second automatic follow-up", true, true)
+	if !next.Queued || next.Steered || next.QueueAfterTaskID != head {
+		t.Fatalf("overtook startup follow-up: %+v", next)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='cancelled' WHERE id=$1", early.TaskID)
+	var pending PendingChatTaskResponse
+	req := withURLParam(withChatTestWorkspaceCtx(t, newRequest(http.MethodGet, "/pending-task", nil)), "sessionId", sessionID)
+	testutil.Call(t, testHandler.GetPendingChatTask, req).Want(http.StatusOK).JSON(&pending)
+	if !pending.CanSupplement || len(pending.QueuedTasks) != 3 || pending.QueuedTasks[2].QueueAfterTaskID != head {
+		t.Fatalf("refresh after removing first: %+v", pending)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='cancelled' WHERE id=$1", next.TaskID)
+	if !send("Resumed", true, true).Steered {
+		t.Fatal("removed batch still blocks steering")
+	}
+}
+
+func TestChatSupplementStartupOrderExpiresOnPromotion(t *testing.T) {
+	sessionID, head, _ := newChatSupplementFixture(t, true)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched' WHERE id=$1", head)
+	body := map[string]any{"content": "Rapid follow-up", "steer": true, "preserve_order": true, "submission_id": uuid.NewString()}
+	early := sendChatGuidance(t, sessionID, body)
+	if !early.Queued || early.QueueAfterTaskID != head || sendChatGuidance(t, sessionID, body).QueueAfterTaskID != head {
+		t.Fatalf("missing order on server fallback or replay: %+v", early)
+	}
+	delete(body, "submission_id")
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", head)
+	if !sendChatGuidance(t, sessionID, body).Queued {
+		t.Fatal("capability confirmation released the batch")
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", head)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched' WHERE id=$1", early.TaskID)
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/start", map[string]any{"capabilities": []string{protocol.DaemonCapabilityTaskSupplementV1}}), "taskId", early.TaskID)
+	testutil.Call(t, testHandler.StartTask, req).Want(http.StatusOK)
+	if sent := sendChatGuidance(t, sessionID, body); !sent.Steered || sent.TaskID != early.TaskID {
+		t.Fatalf("old order leaked into next turn: %+v", sent)
 	}
 }

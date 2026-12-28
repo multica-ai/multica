@@ -77,7 +77,7 @@ Changez le statut d’une tâche ou faites glisser sa carte vers une autre colon
 
 <WorkflowDemo />
 
-Si vous créez une tâche dans un projet sans choisir de responsable et que son statut prévoit un passage de relais, elle est confiée directement au responsable de cette étape ; un agent commence aussitôt. La fenêtre de création indique à qui elle sera confiée. Pour la créer sans rien lancer, choisissez un statut sans passage de relais (ou un statut en attente configuré dans **Paramètres → Statuts des tâches**), ou passez `--no-start` dans la CLI.
+Si vous créez une tâche dans un projet sans choisir de responsable et que son statut prévoit un passage de relais, elle est confiée directement au responsable de cette étape. Un agent démarre automatiquement si le statut le permet et qu’il ne reste aucun [bloqueur](/issues#relations). La fenêtre de création indique à qui elle sera confiée. Pour la créer sans rien lancer, choisissez un statut sans passage de relais (ou un statut en attente configuré dans **Paramètres → Workflows → Bibliothèque d’états**), ou passez `--no-start` dans la CLI.
 
 Si l’agent, le squad ou son chef a été archivé, ou si le membre a quitté l’espace de travail, la tâche peut quand même entrer dans l’étape. Une tâche déplacée garde son responsable. Une tâche créée sans responsable reste non assignée.
 

@@ -1330,6 +1330,37 @@ func TestLoadClaudePluginMcpServersPrevueManifestReplacesMcpJSON(t *testing.T) {
 	}
 }
 
+// Many published plugins (GitHub, Linear, Playwright) ship a .mcp.json that
+// maps server names directly, without the mcpServers wrapper.
+func TestLoadClaudePluginMcpServersReadsUnwrappedMcpJSON(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "github@fixture", "github", true)
+	writeTestJSON(t, filepath.Join(installPath, ".mcp.json"), map[string]any{
+		"github": map[string]any{"type": "http", "url": "https://api.githubcopilot.com/mcp/"},
+	})
+	writeTestJSON(t, filepath.Join(installPath, "extra.json"), map[string]any{
+		"$schema": "https://example.com/schema.json",
+		"extra":   stdioServer("${CLAUDE_PLUGIN_ROOT}/bin/extra"),
+	})
+	writeTestClaudePluginManifest(t, installPath, "github", "./extra.json")
+
+	configDir := filepath.Join(home, ".claude")
+	servers := loadClaudePluginMcpServerConfigs(configDir)
+	if len(servers) != 2 {
+		t.Fatalf("servers = %#v, want github and extra", servers)
+	}
+	if got := servers["github"].(map[string]any)["url"]; got != "https://api.githubcopilot.com/mcp/" {
+		t.Fatalf("github url = %#v", got)
+	}
+	if got, want := servers["extra"].(map[string]any)["command"], installPath+"/bin/extra"; got != want {
+		t.Fatalf("extra command = %#v, want %q", got, want)
+	}
+	if got := listClaudePluginMcpServers(configDir); len(got) != 2 {
+		t.Fatalf("inventory = %#v, want github and extra", got)
+	}
+}
+
 func TestLoadClaudePluginMcpServersLeavesRelativePathsUnchanged(t *testing.T) {
 	home := t.TempDir()
 	redirectTestHome(t, home)

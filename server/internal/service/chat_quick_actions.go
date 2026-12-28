@@ -17,10 +17,9 @@ import (
 )
 
 const (
-	chatQuickActionsFence    = "```quick-actions\n"
-	chatQuickActionMaxCount  = 3
-	chatQuickActionLabelMax  = 80
-	chatQuickActionPromptMax = 500
+	chatQuickActionsFence   = "```quick-actions\n"
+	chatQuickActionMaxCount = 3
+	chatQuickActionLabelMax = 80
 )
 
 // parseChatQuickActionsOutput parses the suggestion pass's raw output into
@@ -169,10 +168,11 @@ func splitChatQuickActions(output string) (string, []protocol.ChatQuickAction) {
 	return visible, sanitizeChatQuickActions(candidates)
 }
 
-// sanitizeChatQuickActions enforces the server-side contract on agent-supplied
+// sanitizeChatQuickActions enforces the server-side contract on follow-up
 // candidates regardless of which channel they arrived through: at most three
-// actions, normalized non-empty labels, case-insensitive label dedup, prompts
-// defaulting to the label, rune-safe truncation, and exactly one primary.
+// actions, normalized non-empty labels, case-insensitive label dedup, rune-safe
+// truncation, prompt mirrored to label (so mixed-version clients send the
+// visible title verbatim), and exactly one primary.
 func sanitizeChatQuickActions(candidates []protocol.ChatQuickAction) []protocol.ChatQuickAction {
 	actions := make([]protocol.ChatQuickAction, 0, min(len(candidates), chatQuickActionMaxCount))
 	seen := make(map[string]struct{}, chatQuickActionMaxCount)
@@ -192,21 +192,39 @@ func sanitizeChatQuickActions(candidates []protocol.ChatQuickAction) []protocol.
 		}
 		seen[key] = struct{}{}
 
-		prompt := strings.TrimSpace(candidate.Prompt)
-		if prompt == "" {
-			prompt = label
-		}
-		prompt = truncateChatQuickAction(prompt, chatQuickActionPromptMax)
 		primary := candidate.Primary && !primarySeen
 		primarySeen = primarySeen || primary
 		actions = append(actions, protocol.ChatQuickAction{
 			Label:   label,
-			Prompt:  prompt,
+			Prompt:  label,
 			Primary: primary,
 		})
 	}
 	if len(actions) > 0 && !primarySeen {
 		actions[0].Primary = true
+	}
+	return actions
+}
+
+// DecodeChatQuickActions decodes persisted chat_message.quick_actions JSONB
+// into the wire contract, capping at three items and mirroring Prompt to Label
+// so legacy rows with expanded prompts also send the visible title verbatim.
+func DecodeChatQuickActions(raw []byte) []protocol.ChatQuickAction {
+	actions := make([]protocol.ChatQuickAction, 0)
+	if len(raw) == 0 {
+		return actions
+	}
+	if err := json.Unmarshal(raw, &actions); err != nil {
+		return []protocol.ChatQuickAction{}
+	}
+	if actions == nil {
+		return []protocol.ChatQuickAction{}
+	}
+	if len(actions) > chatQuickActionMaxCount {
+		actions = actions[:chatQuickActionMaxCount]
+	}
+	for i := range actions {
+		actions[i].Prompt = actions[i].Label
 	}
 	return actions
 }
@@ -271,7 +289,7 @@ func (s *TaskService) SupplementChatQuickActions(ctx context.Context, task db.Ag
 	actions := parseChatQuickActionsOutput(raw)
 	for i := range actions {
 		actions[i].Label = redact.Text(actions[i].Label)
-		actions[i].Prompt = redact.Text(actions[i].Prompt)
+		actions[i].Prompt = actions[i].Label
 	}
 
 	var msg db.ChatMessage
@@ -304,10 +322,9 @@ func (s *TaskService) SupplementChatQuickActions(ctx context.Context, task db.Ag
 		ChatSessionID: util.UUIDToString(task.ChatSessionID),
 		TaskID:        util.UUIDToString(task.ID),
 		MessageID:     util.UUIDToString(msg.ID),
-		QuickActions:  []protocol.ChatQuickAction{},
+		QuickActions:  DecodeChatQuickActions(msg.QuickActions),
 		Failed:        failed,
 	}
-	_ = json.Unmarshal(msg.QuickActions, &payload.QuickActions)
 	s.Bus.Publish(events.Event{
 		Type:               protocol.EventChatQuickActions,
 		WorkspaceID:        workspaceID,

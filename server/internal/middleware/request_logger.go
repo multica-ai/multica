@@ -180,6 +180,17 @@ func RequestLogger(next http.Handler) http.Handler {
 		if uid := r.Header.Get("X-User-ID"); uid != "" {
 			attrs = append(attrs, "user_id", uid)
 		}
+		if meta := RequestMetaFromContext(r.Context()); meta != nil {
+			if meta.ClientIP.IsValid() {
+				attrs = append(attrs, "client_ip", meta.ClientIP.String())
+			}
+			if p, ok := meta.Principal(); ok {
+				attrs = append(attrs, "credential_type", string(p.CredentialType))
+				if p.Client != "" {
+					attrs = append(attrs, "session_client", p.Client)
+				}
+			}
+		}
 		if tid := webhookTriggerIDFromContext(r.Context()); tid != "" {
 			attrs = append(attrs, "webhook_trigger_id", tid)
 		}

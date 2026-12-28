@@ -15,12 +15,14 @@ A regra fica armazenada na tarefa, então nada fica consumindo recursos enquanto
 <Steps>
 <Step>
 
-Abra a tarefa e clique em **+** ao lado de **Despertares** na barra lateral da tarefa. Enquanto a tarefa não tiver despertares, a seção fica oculta: use a linha **Adicionar…** na parte inferior da barra lateral, como **Adicionar despertar** ou **Adicionar despertar ou pull request**.
+Abra a tarefa e clique em **+** ao lado de **Despertares** na barra lateral da tarefa. Enquanto a tarefa não tiver despertares, a seção fica oculta: escolha **Adicionar → Retomada** no final de **Propriedades**.
 
 </Step>
 <Step>
 
 Depois de **Quando**, escolha uma condição e preencha o que ela exige, como um horário, a pessoa a aguardar ou o status esperado.
+
+Na web e no Desktop, escolha **Em um horário → Escolher um horário** e digite `fri 3pm` ou use o calendário e o relógio. Confira o horário local na prévia antes de salvar. Use o mesmo seletor para reagendar um despertar único.
 
 </Step>
 <Step>
@@ -72,8 +74,10 @@ Quando o responsável da tarefa já é um agente, comentários de membros já o 
 
 ## Depois que o despertar dispara [#after-wake]
 
-- O agente inicia uma execução normal na tarefa, lê a tarefa, os comentários e a instrução do despertar e termina com um comentário. O comentário traz uma marcação "Despertar" com a condição, e o [log de execução](/tasks) exibe o mesmo gatilho.
-- Quando uma verificação periódica não encontra nada que exija resposta, o agente pode encerrar com uma **verificação silenciosa**: sem comentário, apenas uma nota na linha do tempo da tarefa e no histórico de disparos da regra. Verificações silenciosas consecutivas são agrupadas em uma única entrada na linha do tempo.
+- O agente inicia uma execução normal na tarefa, lê a tarefa, os comentários e a instrução do despertar e normalmente publica um comentário ao terminar. O comentário traz uma marcação "Retomada" com a condição, e o [log de execução](/tasks) exibe o mesmo gatilho.
+- Quando uma verificação periódica ou uma regra de evento recorrente não encontra nada que exija resposta, o agente pode fazer uma **verificação silenciosa**. A nota fica no histórico da regra. Quando a execução termina sem comentário, a nota substitui as linhas do gatilho e da execução na linha do tempo.
+- Verificações silenciosas automáticas consecutivas do mesmo agente e da mesma regra aparecem em uma linha com a nota mais recente. Cada verificação iniciada com **Acionar agora** aparece em uma linha separada com o nome de quem a iniciou.
+- Regras de uso único, condições da plataforma, regras do sistema e despertares por prazo expirado exigem um comentário. O agente também precisa responder se outro despertar entrar na execução ou se alguém enviar um comentário com **Adicionar à execução atual**.
 - Os próprios comentários e alterações do agente na tarefa nunca o despertam.
 - Se o mesmo agente já tiver uma execução aguardando início na tarefa, o despertar se junta a essa execução em vez de criar outra.
 
@@ -100,7 +104,7 @@ A seção Despertares na barra lateral da tarefa lista as regras dela: a condiç
 | Ação | Resultado |
 |---|---|
 | Desligar o interruptor nos detalhes | Interrompe despertares futuros e retira da fila execuções que ainda não começaram. Uma execução já iniciada continua; pare-a pelo log de execução se precisar. |
-| **Despertar agora** | Desperta o agente uma vez imediatamente, sem esperar a condição. |
+| **Acionar agora** | Desperta o agente uma vez imediatamente, sem esperar a condição. |
 | Editar a instrução | Afeta apenas despertares futuros; uma execução em andamento não muda. |
 | **Excluir** | A regra não desperta mais ninguém. Execuções que ainda não começaram são retiradas; as já iniciadas continuam. |
 | **Ativar novamente** / **Definir novo horário** | Reativa uma regra única após ela disparar. Uma regra única em horário marcado precisa de um novo horário. |
@@ -118,27 +122,47 @@ Para ver todos os despertares do espaço de trabalho, abra **Auto** na barra de 
 
 ## Despertar a tarefa pai quando subtarefas terminarem [#child-done]
 
-Quando uma tarefa tem subtarefas, um chip ao lado do título **Subtarefas** exibe uma regra marcada como **Sistema**, como "Desperta Lambda quando todas terminarem". Clique nele para ver o progresso da regra, sua instrução e o interruptor para desativá-la nessa tarefa. Ninguém precisa criá-la:
+Quando uma tarefa tem subtarefas, um chip ao lado do título **Subtarefas** exibe uma regra marcada como **Sistema**, como "Aciona Lambda na entrega". Clique nele para ver o progresso da regra, sua instrução e **Quando acionar**, a configuração dessa tarefa. Ninguém precisa criá-la:
 
-- Quando todas as subtarefas de uma etapa são fechadas enquanto a próxima etapa tem subtarefas estacionadas ou sem responsável aguardando promoção, a regra desperta o responsável da tarefa pai, e o desperta mais uma vez quando todas as subtarefas forem fechadas. Subtarefas da etapa seguinte já atribuídas em um status com início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, sem despertar a tarefa pai no meio do caminho. Subtarefas sem etapas despertam a tarefa pai uma única vez, quando a última é fechada.
+| Quando acionar | O responsável pela tarefa pai é despertado |
+| --- | --- |
+| Após todas serem entregues | Quando ninguém mais está trabalhando em uma subtarefa e pelo menos uma parou desde o último despertar |
+| Após todas serem fechadas | Quando uma etapa é fechada e a próxima precisa ser promovida, e quando todas as subtarefas são fechadas |
+| Não acionar | Nunca |
+
+Novos espaços de trabalho começam com **Após todas serem entregues**. Os criados antes dessa opção mantêm **Após todas serem fechadas** até alguém mudar.
+
+Com **Após todas serem entregues**:
+
+- Ela espera enquanto uma subtarefa tem uma execução em andamento ou na fila (incluindo novas tentativas automáticas), enquanto um membro responsável ainda não a moveu para `in_review` e enquanto um agente aguarda o próprio despertar ou as próprias subtarefas.
+- Uma subtarefa em `in_review` ou fechada está entregue. Uma em `blocked`, ou cuja execução falhou ou terminou sem um novo status, parou sem entregar; ela não segura as outras, e o agente despertado vê quais são.
+- Subtarefas que ninguém iniciou não são aguardadas: estacionadas, sem responsável ou atrás de uma etapa anterior.
+- Devolver uma subtarefa para retrabalho desperta a tarefa pai de novo quando ela parar. Fechar subtarefas já informadas não desperta.
+- Ela não fecha nada nem inicia etapas. Uma etapa posterior continua começando só quando a anterior é fechada, e esse fechamento desperta a tarefa pai se a próxima etapa precisar ser promovida.
+
+Para as duas opções:
+
+
+- Com **Após todas serem fechadas**, quando todas as subtarefas de uma etapa são fechadas enquanto a próxima etapa tem subtarefas estacionadas ou sem responsável aguardando promoção, a regra desperta o responsável da tarefa pai, e o desperta mais uma vez quando todas as subtarefas forem fechadas. Subtarefas da etapa seguinte já atribuídas em um status com início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, sem despertar a tarefa pai no meio do caminho. Sem etapas, a tarefa pai desperta sempre que a última subtarefa aberta é fechada. Por exemplo, se você reabrir uma subtarefa e fechá-la novamente, a tarefa pai despertará de novo.
 - Adicionar ou reabrir uma subtarefa não desperta ninguém, incluindo uma etapa adicionada depois que todas as subtarefas já tinham sido fechadas: tire-a do status estacionado (ou atribua um responsável) para iniciar, ou mencione o responsável para organizá-la.
-- Se o responsável for um agente, ele é despertado; para um squad, o líder é despertado; um membro responsável recebe uma notificação na caixa de entrada. Sem responsável, ninguém é despertado.
+- Se o responsável for um agente, ele é despertado; para um squad, o líder é despertado; um membro responsável recebe uma notificação na caixa de entrada. Sem responsável, ninguém é despertado. Um agente também não é despertado quando quem criou a tarefa pai ou o proprietário do agente não consegue ver o projeto dela; a atividade da tarefa informa isso.
+- O agente só é despertado quando a pessoa cuja alteração finalizou as subtarefas tem permissão para executá-lo; consulte [Permissões e Acesso](/agents#permissions-and-access). Quando é um agente que as finaliza, vale a pessoa para quem ele está trabalhando. Caso contrário, o agente não é despertado, e a pessoa que criou a tarefa, ou o proprietário do agente se ela também não tiver permissão, recebe uma notificação na caixa de entrada e pode iniciá-lo por conta própria.
 - Enquanto a tarefa pai estiver em um status estacionado, nada é despertado; o sistema alcança o estado pendente assim que ela sai desse status.
-- A instrução padrão informa ao agente qual etapa foi fechada e qual vem a seguir: verificar dependências e promover ou atribuir as subtarefas da próxima etapa. Quando todas as subtarefas terminam, ele consolida os resultados na tarefa pai.
+- A instrução padrão informa ao agente qual etapa foi fechada e qual vem a seguir: verificar dependências e promover ou atribuir as subtarefas da próxima etapa. Quando todas as subtarefas terminam, ele consolida os resultados na tarefa pai. Com **Após todas serem entregues**, ela pede ao agente que revise o que mudou, devolva o que precisa de retrabalho e consolide os resultados quando tudo estiver certo.
 
-O responsável da tarefa pai já é despertado por essa regra, então não adicione um despertar "Subtarefas terminarem" para a mesma finalidade. Para configurar etapas, consulte [Tarefas](/issues#projects-and-sub-issues). Tarefas aguardando [bloqueios](/issues#relations) manuais ou de etapa também contam com um despertar de dependência do sistema que inicia automaticamente o responsável (ou notifica um membro) assim que todos os bloqueios terminam, salvo se a tarefa estiver em um status estacionado.
+O responsável da tarefa pai já é despertado por essa regra, então não adicione um despertar "Subtarefas terminarem" para a mesma finalidade. Para configurar etapas, consulte [Tarefas](/issues#projects-and-sub-issues). Tarefas aguardando [bloqueios](/issues#relations) manuais ou de etapa também contam com um despertar de dependência do sistema que inicia automaticamente o responsável (ou notifica um membro) assim que todos os bloqueios terminam, salvo se a tarefa estiver em um status estacionado. A mesma verificação de permissão vale para quem encerra o último bloqueio.
 
-Em uma tarefa específica, qualquer membro do espaço de trabalho pode desligar essa regra ou reescrever sua instrução (até 4.000 bytes); agentes não podem alterá-la. Depois de modificada, a tarefa deixa de seguir o padrão do espaço de trabalho.
+Em uma tarefa específica, qualquer membro do espaço de trabalho pode escolher quando essa regra desperta ou desligá-la. Reescrever sua instrução (até 4.000 bytes) também exige permissão para executar o agente responsável, e a atividade da tarefa mostra quem a alterou. Agentes não podem alterar essa regra. Depois de modificada, a tarefa deixa de seguir o padrão do espaço de trabalho.
 
-Proprietários e administradores do espaço de trabalho definem os padrões no cartão no topo da aba **Despertares de tarefas**: se a regra fica ligada por padrão (ela fica) e qual é a instrução padrão. Sem instrução padrão personalizada, a instrução integrada é usada. O cartão também mostra quantas tarefas abertas usam configuração própria; clique nele para listar as regras de sistema.
+Proprietários e administradores do espaço de trabalho definem os padrões no cartão no topo da aba **Despertares de tarefas**: quando a regra desperta e qual é a instrução padrão. Sem instrução padrão personalizada, a instrução integrada é usada. O cartão também mostra quantas tarefas abertas usam configuração própria; clique nele para listar as regras de sistema.
 
 ## Permitir que agentes agendem seus próprios despertares [#cli]
 
 Durante uma execução, um agente usa `multica issue wakeup` para agendar a próxima execução na tarefa e então encerra a execução atual. Sem `--agent-id`, o despertar aponta para o agente que está rodando o comando. Você pode rodar os mesmos comandos pelo seu próprio terminal passando `--agent-id` para escolher o agente.
 
 ```bash
-# Verificar novamente amanhã às 09:00 (horário de Xangai)
-multica issue wakeup create OPS-56 --kind at --at 2026-10-21T09:00:00+08:00 \
+# Verificar novamente em uma hora
+multica issue wakeup create OPS-56 --kind at --after 1h \
   --instruction "Check whether every supplier has sent a quote; if so, build a comparison table"
 
 # Verificar em dias úteis às 09:00 durante uma semana
@@ -171,7 +195,7 @@ Para gerenciar regras existentes:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Desliga a regra e retira execuções que ainda não começaram |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Desperta o agente uma vez agora |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Exclui a regra e retira execuções que ainda não começaram |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Encerra silenciosamente uma verificação periódica quando não há nada que precise de resposta; só uma execução iniciada por essa regra pode chamá-lo |
+| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Registrar uma verificação silenciosa com uma nota de 1 a 500 caracteres. Só uma execução iniciada por esta regra e que atenda aos critérios acima pode fazer isso. Se `update` substituir a regra, a execução anterior precisa publicar um comentário. |
 
 `list`, `get` e `runs` imprimem uma tabela com `--output table`. Para outros comandos, consulte [Usando a CLI](/cli).
 

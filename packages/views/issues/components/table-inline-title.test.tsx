@@ -125,6 +125,17 @@ describe("InlineTitle", () => {
     expect(rowClick).not.toHaveBeenCalled();
   });
 
+  it("saves a rename when the page goes away", () => {
+    const onUpdate = vi.fn();
+    render(<Harness title="Original" onUpdate={onUpdate} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename issue" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Renamed" } });
+    fireEvent(window, new Event("pagehide"));
+
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ title: "Renamed" });
+  });
+
   it("enters edit mode from the rename affordance and commits on Enter", () => {
     const onUpdate = vi.fn();
     render(<Harness title="Original" onUpdate={onUpdate} />);

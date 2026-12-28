@@ -87,7 +87,6 @@ const baseAgent: Agent = {
   runtime_id: "runtime-1",
   name: "Agent",
   description: "",
-  instructions: "",
   avatar_url: null,
   runtime_mode: "local",
   runtime_config: {},
@@ -912,8 +911,8 @@ describe("McpConfigTab effective set", () => {
     expect(screen.queryByText("Overridden by Multica")).toBeNull();
   });
 
-  // Antigravity keeps its own server on a name clash and the daemon fails
-  // the run, so the badge must not promise that Multica's server wins.
+  // Antigravity keeps its own server on a name clash, so the badge must not
+  // promise that Multica's server wins.
   it("marks a same-named Antigravity runtime server as a conflict", async () => {
     mockRuntimeCapabilities.mockResolvedValue({
       mcpSupported: true,

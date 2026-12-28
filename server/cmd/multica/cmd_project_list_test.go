@@ -18,6 +18,10 @@ func newProjectListTestServer(t *testing.T, response map[string]any) *[]url.Valu
 		switch r.URL.Path {
 		case "/api/me":
 			json.NewEncoder(w).Encode(map[string]any{"id": "11111111-1111-1111-1111-111111111111"})
+		case "/api/agents":
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"id": "aaaa1111-1111-4111-8111-111111111111", "name": "Lambda"},
+			})
 		case "/api/projects":
 			*queries = append(*queries, r.URL.Query())
 			json.NewEncoder(w).Encode(response)
@@ -49,15 +53,16 @@ func runProjectListWithFlags(t *testing.T, flags map[string][]string) (string, e
 func TestProjectListSendsFiltersSortAndPage(t *testing.T) {
 	queries := newProjectListTestServer(t, map[string]any{"projects": []any{}, "total": 0})
 	_, err := runProjectListWithFlags(t, map[string][]string{
-		"output":    {"json"},
-		"status":    {"planned,in_progress", "paused"},
-		"priority":  {"urgent"},
-		"lead":      {"me", "none"},
-		"search":    {"sync"},
-		"sort":      {"due_date"},
-		"direction": {"desc"},
-		"limit":     {"20"},
-		"offset":    {"40"},
+		"output":     {"json"},
+		"status":     {"planned,in_progress", "paused"},
+		"priority":   {"urgent"},
+		"lead":       {"me", "none"},
+		"lead-agent": {"Lambda", "none"},
+		"search":     {"sync"},
+		"sort":       {"due_date"},
+		"direction":  {"desc"},
+		"limit":      {"20"},
+		"offset":     {"40"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -67,14 +72,15 @@ func TestProjectListSendsFiltersSortAndPage(t *testing.T) {
 	}
 	q := (*queries)[0]
 	want := map[string]string{
-		"status":    "planned,in_progress,paused",
-		"priority":  "urgent",
-		"lead":      "member:11111111-1111-1111-1111-111111111111,none",
-		"q":         "sync",
-		"sort":      "due_date",
-		"direction": "desc",
-		"limit":     "20",
-		"offset":    "40",
+		"status":     "planned,in_progress,paused",
+		"priority":   "urgent",
+		"lead":       "member:11111111-1111-1111-1111-111111111111,none",
+		"lead_agent": "aaaa1111-1111-4111-8111-111111111111,none",
+		"q":          "sync",
+		"sort":       "due_date",
+		"direction":  "desc",
+		"limit":      "20",
+		"offset":     "40",
 	}
 	for key, value := range want {
 		if got := q.Get(key); got != value {
@@ -107,5 +113,23 @@ func TestProjectListRejectsAnOutOfRangeLimit(t *testing.T) {
 	newProjectListTestServer(t, map[string]any{"projects": []any{}})
 	if _, err := runProjectListWithFlags(t, map[string][]string{"limit": {"500"}}); err == nil {
 		t.Fatal("--limit 500 should be rejected")
+	}
+}
+
+func TestProjectListTableShowsLeadAgentColumn(t *testing.T) {
+	newProjectListTestServer(t, map[string]any{
+		"projects": []any{
+			map[string]any{"id": "p1", "title": "With Lead Agent", "status": "in_progress", "priority": "high", "lead_agent_id": "aaaa1111-1111-4111-8111-111111111111"},
+			map[string]any{"id": "p2", "title": "Without Lead Agent", "status": "planned", "priority": "none"},
+		},
+		"total":    2,
+		"has_more": false,
+	})
+	out, err := runProjectListWithFlags(t, map[string][]string{"output": {"table"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "LEAD AGENT") || !strings.Contains(out, "Lambda") {
+		t.Fatalf("project list table missing LEAD AGENT column/value:\n%s", out)
 	}
 }

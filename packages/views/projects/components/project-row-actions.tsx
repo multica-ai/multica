@@ -3,8 +3,10 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Archive, ArchiveRestore, ExternalLink, Link2, Pencil, Pin, PinOff, Trash2, Type } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ExternalLink, Link2, Monitor, Pencil, Star, Trash2, Type } from "@multica/ui/icons";
+import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Button } from "@multica/ui/components/ui/button";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import {
@@ -21,8 +23,16 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
+import {
+  isV1ProjectInSidebar,
+  useV1SidebarPrefs,
+} from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { useModalStore } from "@multica/core/modals";
 import { useWorkspacePaths } from "@multica/core/paths";
+import { useIsGuest } from "@multica/core/permissions";
+import { cn } from "@multica/ui/lib/utils";
+import { useAppShell } from "../../layout/app-shell-context";
 import { pinListOptions, useCreatePin, useDeletePin } from "@multica/core/pins";
 import { ProjectDeletionOfflineError, useDeleteProject } from "@multica/core/projects";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
@@ -137,6 +147,47 @@ export function DeleteProjectsDialog({
   );
 }
 
+export function V1ProjectSidebarToggle({
+  project,
+  pinned,
+  variant,
+}: {
+  project: Project;
+  pinned: boolean;
+  variant: "menu" | "star";
+}) {
+  const { t } = useT("layout");
+  const wsId = useWorkspaceId();
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const prefs = useV1SidebarPrefs(wsId, { projects: true });
+  const actions = useV1SidebarEdits(wsId, { projects: true });
+  // Pinned masks the Projects row unless the user hid the whole section.
+  if (pinned && !prefs.hiddenSections.includes("pinned")) return null;
+
+  const inSidebar = isV1ProjectInSidebar(project, prefs, userId);
+  const toggle = () => inSidebar ? actions.removeProject(project.id) : actions.addProject(project.id);
+  const label = inSidebar ? t(($) => $.v1.remove_from_sidebar) : t(($) => $.v1.add_to_sidebar);
+  if (variant === "star") {
+    return (
+      <IconButton
+        label={label}
+        aria-pressed={inSidebar}
+        size="icon-xs"
+        className={inSidebar ? "text-warning" : "text-muted-foreground"}
+        onClick={toggle}
+      >
+        <Star className={cn(inSidebar && "fill-current")} />
+      </IconButton>
+    );
+  }
+  return (
+    <DropdownMenuItem onClick={toggle}>
+      <Star className={cn("size-3.5", inSidebar && "fill-current text-warning")} />
+      {label}
+    </DropdownMenuItem>
+  );
+}
+
 /**
  * A project's row menu, shared by the projects page (table rows, ⋯ and
  * right-click, and cards) and the sidebar. `leading` items go first, for
@@ -164,10 +215,14 @@ export function ProjectRowActions({
   const { t } = useT("projects");
   const { t: tCommon } = useT("common");
   const { t: tLayout } = useT("layout");
+  const wsId = useWorkspaceId();
+  const guest = useIsGuest(wsId || undefined);
+  const shell = useAppShell();
+  const showV1SidebarToggle = Boolean(shell?.v1Enabled && !guest && !project.archived_at);
   const ProjectFolderItems = getProjectFoldersExtension()?.ProjectMenuItems;
   const wsPaths = useWorkspacePaths();
   const intentNavigate = useIntentNavigate();
-  const { getShareableUrl } = useNavigation();
+  const { getShareableUrl, openInDesktop } = useNavigation();
   const createPin = useCreatePin();
   const deletePin = useDeletePin();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -231,14 +286,21 @@ export function ProjectRowActions({
           <ExternalLink className="size-3.5" />
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
+        {openInDesktop && (
+          <DropdownMenuItem
+            onClick={() => openInDesktop(wsPaths.projectDetail(project.id))}
+          >
+            <Monitor className="size-3.5" />
+            {tCommon(($) => $.navigation.open_in_desktop)}
+          </DropdownMenuItem>
+        )}
         {ProjectFolderItems && <ProjectFolderItems project={project} />}
         <DropdownMenuSeparator />
+        {showV1SidebarToggle ? (
+          <V1ProjectSidebarToggle project={project} pinned={pinned} variant="menu" />
+        ) : null}
         <DropdownMenuItem onClick={togglePin}>
-          {pinned ? (
-            <PinOff className="size-3.5" />
-          ) : (
-            <Pin className="size-3.5" />
-          )}
+          <PinToggleIcon pinned={pinned} className="size-3.5" />
           {pinned ? t(($) => $.page.unpin) : t(($) => $.page.pin)}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void copyLink()}>

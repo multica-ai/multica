@@ -39,18 +39,18 @@ Roles do not open private projects either. An `owner` or `admin` sees a private 
 
 The invitee accepts by logging in with that email — no prior signup is needed. Invitations are valid for 7 days; resend after they expire. On self-hosted instances that restrict signup, a live pending invitation allows that email to create an account without a separate allowlist entry — see [Auth setup](/auth-setup#invitations-and-signup-restrictions).
 
-The invitation link appears only in the email; there is no place in the product to view or copy it. If the email fails to send, the invitation record still exists — revoke it and send a new one.
+Click **Copy personal link** after sending, or **Copy link** next to the address under **Pending invitations**. Send it privately if the email gets missed. Only the invited account can accept. Copying uses the same invitation without sending another email, reserving another seat, or extending the expiry.
 
-When you need a link you can pass along yourself, generate one under **Share links** in **Settings → Members** by choosing a role and an expiry. Anyone with the link can join with that role until it expires or is revoked.
+To invite a group, choose a role and expiry under **General links**. Anyone with the link can sign in and join with that role until it expires or you revoke it. Replacing it immediately disables the previous general link. Personal invitations are unaffected.
 
 <Callout type="info">
-**Multica Cloud**: members and pending invitations count toward the plan's member limit: up to 2 on Free, and the seats you have bought on Pro and Business. Guests don't. See [Plans and billing](/billing#members).
+**Multica Cloud**: members and pending invitations count toward the plan's member limit: up to 2 on Free, the seats you have bought on Pro and Business, and no limit on Scale. Guests don't count. See [Plans and billing](/billing#members).
 </Callout>
 
 ## Guests
 
 <Callout type="info">
-**Multica Cloud**: guests require the Business plan, with up to 50 per workspace, and don't take a seat. Without Business, existing guests keep their access, but you can't invite guests, make a member a guest, or share more projects with a guest. See [Plans and billing](/billing#business-features).
+**Multica Cloud**: guests require the Business or Scale plan, with up to 50 per workspace, and don't take a seat. Without either, existing guests keep their access, but you can't invite guests, make a member a guest, or share more projects with a guest. See [Plans and billing](/billing#business-features).
 </Callout>
 
 A guest sees only the projects shared with it. In those projects it can read issues, comment, react, and follow them; it cannot create or edit issues, run or mention agents, or open workspace settings, and it sees no other projects, agents, autopilots, or runtimes.
