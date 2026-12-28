@@ -490,9 +490,10 @@ type AgentTaskResponse struct {
 	ProjectArchived    bool                  `json:"project_archived,omitempty"`    // project is archived: the brief tells the agent not to file new issues into it
 	ProjectResources   []ProjectResourceData `json:"project_resources,omitempty"`   // resources attached to the project
 	CreatedAt          string                `json:"created_at"`
-	PriorSessionID     string                `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
-	IsProjectMainChat  bool                  `json:"is_project_main_chat,omitempty"`
-	PriorWorkDir       string                `json:"prior_work_dir,omitempty"` // work_dir from a previous task on same issue
+	PriorSessionID          string `json:"prior_session_id,omitempty"` // session ID from a previous task on same issue
+	IsProjectMainChat       bool   `json:"is_project_main_chat,omitempty"`
+	ProjectChatMemberLocale string `json:"project_chat_member_locale,omitempty"` // saved UI locale of this private project chat's member; optional and ignored by installed daemons
+	PriorWorkDir            string `json:"prior_work_dir,omitempty"` // work_dir from a previous task on same issue
 	// ModelOverride snapshots the agent's persistent OpenClaw model override at
 	// claim time. Later config edits affect subsequent claims, not this payload.
 	// Mirrors internal/daemon/types.go with the same JSON name; empty for other

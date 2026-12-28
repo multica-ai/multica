@@ -107,7 +107,7 @@ This summary will be injected when the conversation rolls over into a fresh mode
 
 Rules:
 - Merge the EXISTING SUMMARY (if present) with the NEW MESSAGES into one updated, concise summary.
-- Preserve concrete facts that matter later: agreed decisions, active goals, referenced issue identifiers (e.g. MUL-123), user preferences/constraints, unresolved blockers, and agreed next steps.
+- Preserve concrete facts that matter later: agreed decisions, active goals, referenced issue identifiers (e.g. MUL-123), user preferences/constraints (including any explicit reply-language or deliverable-language instruction and its scope), unresolved blockers, and agreed next steps.
 - Drop obsolete back-and-forth, greetings, raw logs, and already-superseded ideas.
 - Write in the SAME primary language as the conversation messages below.
 - Use short scannable bullet points grouped under brief headings (Decisions, Current Focus, Open Items / Constraints).
