@@ -220,6 +220,7 @@ it.each(SEEDS)(
       // Drain: every event and response is eventually delivered, and the user
       // ends up back on the Inbox page.
       if (!page) page = mountPage();
+      const activePage = page;
       for (let guard = 0; guard < 500 && (pending.length || events.length); guard++) {
         const event = events.shift();
         if (event) await act(async () => event(qc));
@@ -238,7 +239,7 @@ it.each(SEEDS)(
         }
         expect({
           badge: shell.result.current.badge,
-          listed: unreadIn(page.result.current).length,
+          listed: unreadIn(activePage.result.current).length,
         }).toEqual({ badge: truth, listed: truth });
       }, { interval: 10, timeout: COALESCED_REFRESH_WINDOW_MS * 3 });
     } finally {
