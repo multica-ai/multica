@@ -22,15 +22,21 @@ import (
 // Alongside passive observations emitted during Claude Code and Codex tasks,
 // the daemon periodically probes CLIs that expose an official, read-only local
 // quota interface (Codex app-server `account/rateLimits/read`, Antigravity
-// `agy usage --output-format json`, and Grok `grok usage --json`).
+// `agy usage --output-format json`, and Grok `grok usage --json`), plus
+// MiniMax Code's M Plan quota.
 //
 // Safety invariants:
-//   - Official CLI-only: never reads local OAuth token files or OS keychains,
-//     never spoofs CLI headers, and never calls undocumented internal web APIs.
-//     Each prober invokes the runtime's own configured CLI binary and lets the
-//     CLI handle its own authentication.
+//   - Official CLI-only for Codex/Antigravity/Grok: never reads local OAuth
+//     token files or OS keychains, never spoofs CLI headers, and never calls
+//     undocumented internal web APIs. Each prober invokes the runtime's own
+//     configured CLI binary and lets the CLI handle its own authentication.
+//   - MiniMax Code (mcode) has no non-interactive quota command, so its prober
+//     reads only the CLI's same-user file-store session (storeKind=file, never
+//     OS keychains) and calls the documented M Plan quota endpoint. Tokens are
+//     never logged or persisted.
 //   - Strictly bounded: every subprocess runs in an owned process tree with an
-//     explicit timeout and stdout byte limit.
+//     explicit timeout and stdout byte limit; HTTP probes use bounded timeouts
+//     and response sizes.
 //   - Zero billed prompts: Antigravity requires >= 1.5.22 (`agy usage --output-format json`,
 //     never `-p`), rejects truncated output (fail-closed on stdout overflow), and
 //     permanently skips if any output envelope reports model-turn evidence; API-key
@@ -59,6 +65,7 @@ var rateLimitProbeProviders = map[string]bool{
 	"codex":       true,
 	"antigravity": true,
 	"grok":        true,
+	"mcode":       true,
 }
 
 // SupportsRateLimitProbe reports whether provider has an active official-CLI
@@ -78,6 +85,8 @@ func ProbeRateLimits(ctx context.Context, provider string, cmd Command) (*RateLi
 		return probeAntigravityRateLimits(ctx, cmd)
 	case "grok":
 		return probeGrokRateLimits(ctx, cmd)
+	case "mcode":
+		return probeMcodeRateLimits(ctx, cmd)
 	default:
 		return nil, nil
 	}

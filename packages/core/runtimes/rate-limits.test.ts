@@ -313,6 +313,7 @@ describe("runtimeReportsRateLimits", () => {
     expect(runtimeReportsRateLimits("codex")).toBe(true);
     expect(runtimeReportsRateLimits("antigravity")).toBe(true);
     expect(runtimeReportsRateLimits("grok")).toBe(true);
+    expect(runtimeReportsRateLimits("mcode")).toBe(true);
     expect(runtimeReportsRateLimits("copilot")).toBe(false);
     expect(runtimeReportsRateLimits("kimi")).toBe(false);
     expect(runtimeReportsRateLimits("cursor")).toBe(false);
