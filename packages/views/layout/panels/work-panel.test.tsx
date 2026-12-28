@@ -48,6 +48,7 @@ const actions = vi.hoisted(() => ({
     unstar: vi.fn(),
   },
   canManage: () => true,
+  canChangeVisibility: () => true,
 }));
 
 vi.mock("@multica/core/api", async (importOriginal) => ({

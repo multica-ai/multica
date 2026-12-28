@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   create: vi.fn(),
   canManage: vi.fn(() => true),
+  canChangeVisibility: vi.fn(() => true),
   setVisibility: vi.fn(),
 }));
 
@@ -60,6 +61,7 @@ vi.mock("./use-view-actions", () => ({
       unstar: mocks.unstar,
     },
     canManage: mocks.canManage,
+    canChangeVisibility: mocks.canChangeVisibility,
     setVisibility: mocks.setVisibility,
     open: mocks.open,
     create: mocks.create,
@@ -120,6 +122,7 @@ beforeEach(() => {
   mocks.open.mockReset();
   mocks.create.mockReset();
   mocks.canManage.mockReturnValue(true);
+  mocks.canChangeVisibility.mockReturnValue(true);
   mocks.setVisibility.mockReset();
   useActiveIssueViewStore.setState({ active: {} });
 });
@@ -193,6 +196,18 @@ describe("AllViewsPage", () => {
     renderPage();
 
     await user.click(screen.getByRole("button", { name: "Actions for Needs review" }));
+    expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^Visible to/ })).not.toBeInTheDocument();
+  });
+
+  it("hides sharing on another member's shared view from an admin who doesn't own it", async () => {
+    mocks.views = [view("v2", "Team backlog", { owner_id: "someone", visibility: "workspace" })];
+    mocks.canManage.mockReturnValue(true);
+    mocks.canChangeVisibility.mockReturnValue(false);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Actions for Team backlog" }));
     expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: /^Visible to/ })).not.toBeInTheDocument();
   });

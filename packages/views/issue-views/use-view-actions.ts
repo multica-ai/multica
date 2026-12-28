@@ -10,7 +10,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { memberListOptions } from "@multica/core/workspace/queries";
-import { canManageIssueView, type IssueViewScope } from "@multica/core/issue-views/queries";
+import { canChangeIssueViewVisibility, canManageIssueView, type IssueViewScope } from "@multica/core/issue-views/queries";
 import {
   useCreateIssueView,
   useDeleteIssueView,
@@ -128,6 +128,10 @@ export function useIssueViewActions() {
   return {
     sidebar,
     canManage: useCallback((view: IssueView) => canManageIssueView(view, userId ?? null, role), [role, userId]),
+    canChangeVisibility: useCallback(
+      (view: IssueView) => canChangeIssueViewVisibility(view, userId ?? null, role),
+      [role, userId],
+    ),
     open,
     /** Opens the view with its filter menu open, where its conditions are edited. */
     edit: useCallback(

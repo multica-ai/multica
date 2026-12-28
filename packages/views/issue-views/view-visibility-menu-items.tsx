@@ -15,10 +15,10 @@ import type { IssueViewActions } from "./use-view-actions";
 /** One "Visible to" row showing the current choice; the choices open in a submenu. */
 export function ViewVisibilityMenuItems({ view, actions }: {
   view: IssueView;
-  actions: Pick<IssueViewActions, "canManage" | "setVisibility">;
+  actions: Pick<IssueViewActions, "canManage" | "canChangeVisibility" | "setVisibility">;
 }) {
   const { t } = useT("issues");
-  if (view.scope_type === "my" || !actions.canManage(view)) return null;
+  if (view.scope_type === "my" || !actions.canManage(view) || !actions.canChangeVisibility(view)) return null;
 
   const shared = view.visibility === "workspace";
   const Icon = shared ? Globe : Lock;

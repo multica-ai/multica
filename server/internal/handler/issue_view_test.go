@@ -275,6 +275,57 @@ func TestIssueViewWritesRequireOwnerOrAdmin(t *testing.T) {
 	}
 }
 
+// Only the owner may change a view's visibility. An admin editing another
+// member's shared view could otherwise make it private and hide it from
+// every other member, the editor included.
+func TestIssueViewVisibilityChangeRequiresOwner(t *testing.T) {
+	shared, code, body := createIssueViewForTest(t, map[string]any{
+		"name":       "Shared, owner-managed",
+		"scope_type": "workspace",
+		"visibility": "workspace",
+		"query":      map[string]any{},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create shared: %d %s", code, body)
+	}
+	admin := createSecondWorkspaceMember(t)
+	if _, err := testPool.Exec(context.Background(),
+		`UPDATE member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`,
+		testWorkspaceID, admin); err != nil {
+		t.Fatalf("promote member: %v", err)
+	}
+	patchVisibility := func(userID string, revision int32, visibility string) (int, string) {
+		w := httptest.NewRecorder()
+		req := newRequest("PATCH", "/api/issue-views/"+shared.ID, map[string]any{
+			"visibility":        visibility,
+			"expected_revision": revision,
+		})
+		req.Header.Set("X-User-ID", userID)
+		testHandler.UpdateIssueView(w, withURLParam(req, "id", shared.ID))
+		return w.Code, w.Body.String()
+	}
+
+	if got, body := patchVisibility(admin, shared.Revision, "private"); got != http.StatusForbidden {
+		t.Fatalf("admin changing visibility of another's shared view: expected 403, got %d: %s", got, body)
+	}
+	// The refused write left the view shared and readable by the admin.
+	w := httptest.NewRecorder()
+	req := newRequest("GET", "/api/issue-views/"+shared.ID, nil)
+	req.Header.Set("X-User-ID", admin)
+	testHandler.GetIssueViewByID(w, withURLParam(req, "id", shared.ID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("view should still be readable by the admin, got %d", w.Code)
+	}
+	// Restating the current visibility is not a change and stays allowed.
+	if got, body := patchVisibility(admin, shared.Revision, "workspace"); got != http.StatusOK {
+		t.Fatalf("admin restating the current visibility: expected 200, got %d: %s", got, body)
+	}
+	// The owner can still unshare.
+	if got, body := patchVisibility(testUserID, shared.Revision+1, "private"); got != http.StatusOK {
+		t.Fatalf("owner unsharing the view: expected 200, got %d: %s", got, body)
+	}
+}
+
 // A definition in a format newer than any client reads is refused on create,
 // and an update naming a format other than the stored one cannot overwrite it.
 func TestIssueViewDefinitionVersionGuards(t *testing.T) {

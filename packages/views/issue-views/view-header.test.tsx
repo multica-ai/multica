@@ -38,6 +38,7 @@ vi.mock("./use-view-actions", () => ({
   useIssueViewActions: () => ({
     sidebar: { isStarred: () => false, star: vi.fn(), unstar: vi.fn() },
     canManage: () => true,
+    canChangeVisibility: () => true,
     copyLink,
     rename,
     setVisibility,
