@@ -778,4 +778,82 @@ describe("IssueTreeDialog", () => {
       spies.forEach((spy) => spy.mockRestore());
     }
   });
+
+  it("keeps its opening zoom and position when a scrollbar changes the canvas size", async () => {
+    // Four levels and seven leaves: 1164x724. In a 1108x674 canvas, 94% needs a
+    // vertical scrollbar and 93% does not.
+    mockApiObj.getIssueTree.mockResolvedValue({
+      root_id: "root-1",
+      current_id: "deep-4",
+      truncated: false,
+      nodes: [
+        makeNode("root-1", "TES-1", "Root Task", null, "in_progress", 1),
+        makeNode("deep-2", "TES-2", "Level 2", "root-1", "todo", 2),
+        makeNode("deep-3", "TES-3", "Level 3", "deep-2", "todo", 3),
+        makeNode("deep-4", "TES-4", "Level 4", "deep-3", "todo", 4),
+        ...Array.from({ length: 6 }, (_, i) =>
+          makeNode(`leaf-${i + 1}`, `TES-${i + 5}`, `Leaf ${i + 1}`, "root-1", "todo", i + 5),
+        ),
+      ],
+    });
+
+    const observers = new Set<() => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private readonly notify: () => void;
+        constructor(callback: () => void) {
+          this.notify = callback;
+        }
+        observe(target: Element) {
+          if ((target as HTMLElement).dataset?.slot === "task-tree-canvas") {
+            observers.add(this.notify);
+          }
+        }
+        unobserve() {}
+        disconnect() {
+          observers.delete(this.notify);
+        }
+      },
+    );
+    const slot = (name: string) =>
+      document.querySelector(`[data-slot="task-tree-${name}"]`) as HTMLElement | null;
+    const scrollbar = () =>
+      parseFloat(slot("motion-wrapper")?.style.height ?? "0") > 674 ? 10 : 0;
+    let outerWidth = 1200;
+    const canvasSize = {
+      offsetWidth: () => outerWidth,
+      offsetHeight: () => 674,
+      clientWidth: () => outerWidth - scrollbar(),
+      clientHeight: () => 674,
+      scrollWidth: () => Math.round(parseFloat(slot("stage")?.style.width ?? "0")),
+      scrollHeight: () => Math.round(parseFloat(slot("stage")?.style.height ?? "0")),
+    };
+    const spies = (Object.keys(canvasSize) as (keyof typeof canvasSize)[]).map((prop) =>
+      vi.spyOn(HTMLElement.prototype, prop, "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.dataset?.slot === "task-tree-canvas" ? canvasSize[prop]() : 0;
+      }),
+    );
+
+    try {
+      renderTreeDialog({ issueId: "deep-4" });
+      await waitFor(() => expect(screen.getByText("Level 4")).toBeInTheDocument());
+      expect(slot("inner")!.style.width).toBe("1164px");
+      expect(slot("inner")!.style.transform).toBe("scale(1)");
+
+      // The window shrinks, then every scrollbar change is reported back.
+      outerWidth = 1108;
+      const states: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        act(() => observers.forEach((notify) => notify()));
+        states.push(`${slot("inner")!.style.transform} top ${slot("canvas")!.scrollTop}`);
+      }
+      expect(states).toEqual(Array(6).fill("scale(0.93) top 0"));
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+      vi.unstubAllGlobals();
+    }
+  });
 });

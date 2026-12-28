@@ -427,8 +427,10 @@ export function IssueTreeDialog({
   // fresh refetch payloads before user interaction, or canvas settle before interaction.
   useEffect(() => {
     if (!open || !model) return;
-    const realW = canvasRef.current?.clientWidth || canvasSize.width;
-    const realH = canvasRef.current?.clientHeight || canvasSize.height;
+    // The outer box, not the client box: the opening zoom decides whether the
+    // tree needs a scrollbar, so a size the scrollbar changes would refit forever.
+    const realW = canvasRef.current?.offsetWidth || canvasSize.width;
+    const realH = canvasRef.current?.offsetHeight || canvasSize.height;
     const cw = realW || 880;
 
     const issueChanged = initializedIssueIdRef.current !== issueId;

@@ -336,9 +336,11 @@ export function computeFitZoom(
 
 /**
  * Zoom the tree opens at. It fits the levels only and lets siblings scroll like
- * a list, so a parent with many children does not shrink the text.
+ * a list, so a parent with many children does not shrink the text. Rounds down,
+ * so the 16px allowance always has room for a vertical scrollbar.
  */
 export function computeOpeningZoom(canvasWidth: number, treeWidth: number): number {
   if (canvasWidth <= 0 || treeWidth <= 0) return 1;
-  return clampTreeZoom((canvasWidth - 16) / treeWidth, OPENING_MIN_ZOOM, 1);
+  const fit = Math.floor(((canvasWidth - 16) / treeWidth) * 100) / 100;
+  return clampTreeZoom(fit, OPENING_MIN_ZOOM, 1);
 }

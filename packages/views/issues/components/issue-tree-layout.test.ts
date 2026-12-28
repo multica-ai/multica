@@ -239,7 +239,8 @@ describe("issue-tree-layout", () => {
     // Every level fits at full size.
     expect(computeOpeningZoom(1120, 596)).toBe(1);
     // Deeper trees shrink to fit their levels, but never past readable text.
-    expect(computeOpeningZoom(1120, 1164)).toBe(0.95);
+    expect(computeOpeningZoom(1120, 1164)).toBe(0.94);
+    expect(1164 * computeOpeningZoom(1108, 1164)).toBeLessThanOrEqual(1108 - 16);
     expect(computeOpeningZoom(1120, 6000)).toBe(0.85);
     // Canvas not measured yet.
     expect(computeOpeningZoom(0, 596)).toBe(1);
