@@ -27,19 +27,28 @@ func (s *TaskService) createIssueTaskWithBlockerRelease(ctx context.Context, ori
 		if err != nil {
 			return err
 		}
-		if err = q.AcknowledgeIssueBlockerRelease(ctx, task.ID); err != nil {
-			return fmt.Errorf("acknowledge blocker release: %w", err)
-		}
-		return nil
+		return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
 	})
 	return task, err
+}
+
+// acknowledgeIssueBlockerRelease consumes the release inside a caller-owned
+// insert transaction, such as an accepted comment write.
+func acknowledgeIssueBlockerRelease(ctx context.Context, q *db.Queries, origin RunOrigin, taskID pgtype.UUID) error {
+	if origin == OriginNamed {
+		return nil
+	}
+	if err := q.AcknowledgeIssueBlockerRelease(ctx, taskID); err != nil {
+		return fmt.Errorf("acknowledge blocker release: %w", err)
+	}
+	return nil
 }
 
 func systemWakeupInstruction(w db.IssueWakeup, settings []byte) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		return BlockersDoneInstruction
 	}
-	return ChildDoneInstruction(w.Instruction, settings)
+	return ChildDoneInstruction(w.Instruction, settings, ChildDoneTiming(w))
 }
 
 func evaluateIssueBlockers(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup) (bool, string, map[string]any, error) {
@@ -128,6 +137,9 @@ func systemInboxType(w db.IssueWakeup) string {
 func systemTriggerSummary(w db.IssueWakeup) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		return "Wakeup: blockers ended"
+	}
+	if readsDelivery(w) {
+		return "Wakeup: sub-issues delivered"
 	}
 	return "Wakeup: sub-issues closed"
 }

@@ -376,15 +376,7 @@ describe("IssueStatusesTab", () => {
     ).toHaveLength(1);
   });
 
-  // A toggle that can only ever reveal nothing is not worth a row of chrome.
-  it("offers the archived toggle only once something is archived", () => {
-    catalog = [BUILT_IN_IN_REVIEW, entry({ key: "qa", name: "QA" })];
-    render(<IssueStatusesTab />);
-
-    expect(archivedToggle()).toBeNull();
-  });
-
-  it("allows a single custom status to move relative to built-ins", () => {
+  it("offers reordering but no archive toggle for a single active custom status", () => {
     catalog = [BUILT_IN_IN_REVIEW, entry({ key: "qa", name: "QA" })];
     render(<IssueStatusesTab />);
 
@@ -393,6 +385,7 @@ describe("IssueStatusesTab", () => {
         en.issue_statuses.actions.reorder.replace("{{name}}", "QA"),
       ),
     ).toBeInTheDocument();
+    expect(archivedToggle()).toBeNull();
   });
 
   it("offers reorder once a category holds two", () => {
@@ -464,5 +457,43 @@ describe("IssueStatusesTab", () => {
     await user.click(edit);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("allows toggling auto-start on backlog and custom non-terminal statuses while locking todo and done", () => {
+    catalog = [
+      entry({ key: "backlog", name: "Backlog", category: "unstarted", is_system: true, parks_agent: true, position: 0 }),
+      entry({ key: "todo", name: "Todo", category: "unstarted", is_system: true, parks_agent: false, position: 1 }),
+      entry({ key: "icebox", name: "Icebox", category: "unstarted", is_system: false, parks_agent: true, position: 2 }),
+      entry({ key: "done", name: "Done", category: "done", is_system: true, position: 0 }),
+    ];
+    render(<IssueStatusesTab />);
+
+    const backlogSwitch = screen.getByRole("switch", {
+      name: en.issue_statuses.auto_start_toggle_aria.replace("{{name}}", "backlog"),
+    });
+    const todoSwitch = screen.getByRole("switch", {
+      name: en.issue_statuses.auto_start_toggle_aria.replace("{{name}}", "todo"),
+    });
+    const iceboxSwitch = screen.getByRole("switch", {
+      name: en.issue_statuses.auto_start_toggle_aria.replace("{{name}}", "Icebox"),
+    });
+    const doneSwitch = screen.getByRole("switch", {
+      name: en.issue_statuses.auto_start_toggle_aria.replace("{{name}}", "done"),
+    });
+
+    expect(backlogSwitch).toHaveAttribute("aria-checked", "false");
+    expect(backlogSwitch).not.toHaveAttribute("aria-disabled", "true");
+    expect(todoSwitch).toHaveAttribute("aria-checked", "true");
+    expect(todoSwitch).toHaveAttribute("aria-disabled", "true");
+    expect(iceboxSwitch).toHaveAttribute("aria-checked", "false");
+    expect(iceboxSwitch).not.toHaveAttribute("aria-disabled", "true");
+    expect(doneSwitch).toHaveAttribute("aria-checked", "false");
+    expect(doneSwitch).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.click(backlogSwitch);
+    expect(updateMutate).toHaveBeenCalledWith(
+      { id: "backlog", parks_agent: false },
+      expect.any(Object),
+    );
   });
 });

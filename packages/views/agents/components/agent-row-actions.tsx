@@ -39,6 +39,7 @@ import {
 import { useT } from "../../i18n";
 import { AppLink, useIntentNavigate } from "../../navigation";
 import { CollectionRowMenu } from "../../layout/collection-list";
+import { V1AgentSidebarMenuItem } from "../../layout/v1-agent-sidebar-toggle";
 
 function CopyWorkspaceMenu({ agent }: { agent: Agent }) {
   const { t } = useT("agents");
@@ -84,6 +85,8 @@ interface AgentRowActionsProps {
   leading?: ReactNode;
   /** For rows that open the menu only on right-click. */
   triggerHidden?: boolean;
+  /** Optional pre-computed latest 1:1 DM timestamp for V1 sidebar toggle. */
+  lastChatAt?: number;
 }
 
 /**
@@ -99,6 +102,7 @@ export function AgentRowActions({
   duplicateHref,
   leading,
   triggerHidden,
+  lastChatAt,
 }: AgentRowActionsProps) {
   const { t } = useT("agents");
   const { t: tCommon } = useT("common");
@@ -200,6 +204,11 @@ export function AgentRowActions({
           <Settings2 className="h-3.5 w-3.5" />
           {t(($) => $.detail.settings)}
         </DropdownMenuItem>
+        <V1AgentSidebarMenuItem
+          entry={{ kind: "agent", agent }}
+          lastChatAt={lastChatAt}
+          iconClassName="h-3.5 w-3.5"
+        />
         {showStop && (
           <DropdownMenuItem
             onClick={() => setConfirmCancel(true)}

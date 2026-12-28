@@ -175,7 +175,7 @@ export function InboxNextButton({ next, onNext }: { next: InboxItem; onNext: () 
       shortcut={<ActionShortcutKeycaps action="archiveInboxItem" />}
       side="bottom"
     >
-      <Button size="sm" aria-label={t(($) => $.kept.next)} className="shrink-0" onClick={onNext}>
+      <Button variant="secondary" size="sm" aria-label={t(($) => $.kept.next)} className="shrink-0" onClick={onNext}>
         <span className="@max-[28rem]/issue-header:hidden">{t(($) => $.kept.next)}</span>
         <ArrowDown />
       </Button>

@@ -9,6 +9,7 @@ import {
   invalidateStaleListKeys,
   rollbackIssueChange,
   sidebarListEntries,
+  tableRowEntries,
 } from "./cache-coordinator";
 import { flushIssueProjectionRefresh } from "./projection-refresh";
 import { issueKeys } from "./queries";
@@ -41,6 +42,10 @@ export function findCachedIssue(
       const match = page.issues.find((issue) => issue.id === issueId);
       if (match) return match;
     }
+  }
+  for (const [, cache] of tableRowEntries(qc, wsId)) {
+    const match = cache.rows.find((row) => row.issue.id === issueId);
+    if (match) return match.issue;
   }
   for (const [, cache] of sidebarListEntries(qc, wsId)) {
     const match = cache.issues.find((issue) => issue.id === issueId);
@@ -77,6 +82,7 @@ export async function revertSingleIssue(
     duplicate_of_issue_id: _duplicateOfIssueId,
     description: _description,
     description_base: _descriptionBase,
+    description_base_revision: _descriptionBaseRevision,
     blocked_by: _blockedBy,
     remove_blocked_by: _removeBlockedBy,
     title_base: _titleBase,

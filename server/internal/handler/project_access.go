@@ -18,12 +18,28 @@ import (
 // hiddenProjects returns the private projects (MUL-8472) this request may not
 // see. A member request is bounded by the member; an agent request by the
 // run's originator and the agent's owner together (projectaccess.RunPrincipals).
+//
+// A request that keeps requestReads resolves it once; a failed lookup is not
+// kept.
 func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectaccess.Hidden, error) {
-	ctx := r.Context()
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
+	reads := requestReadsFrom(r.Context()).hidden()
+	if hidden, ok := reads.get(wsUUID); ok {
+		return hidden, nil
+	}
+	hidden, err := h.resolveHiddenProjects(r, wsUUID, workspaceID)
+	if err != nil {
+		return projectaccess.Hidden{}, err
+	}
+	reads.set(wsUUID, hidden)
+	return hidden, nil
+}
+
+func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
+	ctx := r.Context()
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	if actorType == "agent" {
@@ -156,6 +172,16 @@ func (h *Handler) requireTaskVisible(w http.ResponseWriter, r *http.Request, wor
 		return false
 	}
 	return true
+}
+
+// projectChatProjectID returns the project whose conversation a chat session
+// is, or an invalid id for every other chat, which only its creator bounds.
+func (h *Handler) projectChatProjectID(ctx context.Context, sessionID pgtype.UUID) (pgtype.UUID, error) {
+	session, err := h.Queries.GetChatSession(ctx, sessionID)
+	if err != nil || !session.IsProjectMain {
+		return pgtype.UUID{}, err
+	}
+	return session.ProjectID, nil
 }
 
 // commentInHiddenProject reports whether a comment sits on an issue in a
@@ -298,6 +324,13 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
 // issue) in a project the caller cannot see.
 func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
 	if !att.IssueID.Valid && !att.CommentID.Valid {
+		if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+			return false
+		} else if !ok {
+			writeError(w, http.StatusNotFound, "attachment not found")
+			return false
+		}
 		// Outside any issue (docs, chat): a guest (MUL-9420) sees nothing
 		// outside its projects, except what it uploaded itself, such as an
 		// image in a comment it has not posted yet.
@@ -325,9 +358,54 @@ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
-// visibleAttachmentIDs drops, from ids a write is about to adopt, every
+// canReadProjectChatAttachment keeps a file in a project chat as private as the
+// chat (MUL-12129): its owner reads it while they can see the project, and so
+// does a run that works for that owner. Other attachments pass.
+func (h *Handler) canReadProjectChatAttachment(r *http.Request, att db.Attachment) (bool, error) {
+	if !att.ChatSessionID.Valid {
+		return true, nil
+	}
+	session, err := h.Queries.GetChatSession(r.Context(), att.ChatSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !session.IsProjectMain {
+		return true, nil
+	}
+	readerID := parseUUIDOrInvalid(requestUserID(r))
+	if isTaskTokenRequest(r) {
+		task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if task.ChatSessionID != session.ID && task.OriginatorUserID != session.CreatorID {
+			return false, nil
+		}
+		readerID = session.CreatorID
+	}
+	if readerID != session.CreatorID {
+		return false, nil
+	}
+	if !session.ProjectID.Valid {
+		return true, nil
+	}
+	hidden, err := projectaccess.ForPrincipals(r.Context(), h.Queries, session.WorkspaceID, readerID)
+	if err != nil {
+		return false, err
+	}
+	return hidden.CanSeeProject(session.ProjectID), nil
+}
+
+// visibleAttachmentIDs drops, from ids an issue is about to adopt, every
 // attachment the request cannot see, so a hidden one is skipped exactly like
-// a missing one. It writes a 500 and returns ok=false when access cannot be
+// a missing one. Files in a project chat are dropped for everyone, their owner
+// included: the issue is shared, the chat is not (MUL-12129). It writes a 500 and returns ok=false when access cannot be
 // resolved.
 func (h *Handler) visibleAttachmentIDs(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, ids []pgtype.UUID) ([]pgtype.UUID, bool) {
 	if len(ids) == 0 {
@@ -337,22 +415,29 @@ func (h *Handler) visibleAttachmentIDs(w http.ResponseWriter, r *http.Request, w
 	if !ok {
 		return nil, false
 	}
-	if hidden.Empty() {
-		return ids, true
-	}
-	atts, err := h.Queries.ListAttachmentsByIDs(r.Context(), db.ListAttachmentsByIDsParams{AttachmentIds: ids, WorkspaceID: workspaceID})
+	inChat, err := h.Queries.ListProjectChatAttachmentIDsAmong(r.Context(), db.ListProjectChatAttachmentIDsAmongParams{AttachmentIds: ids, WorkspaceID: workspaceID})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
 		return nil, false
 	}
 	drop := map[pgtype.UUID]bool{}
-	for _, att := range atts {
-		inHidden, err := h.attachmentInHiddenProject(r.Context(), hidden, att)
+	for _, id := range inChat {
+		drop[id] = true
+	}
+	if !hidden.Empty() {
+		atts, err := h.Queries.ListAttachmentsByIDs(r.Context(), db.ListAttachmentsByIDsParams{AttachmentIds: ids, WorkspaceID: workspaceID})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to resolve project access")
 			return nil, false
 		}
-		drop[att.ID] = inHidden
+		for _, att := range atts {
+			inHidden, err := h.attachmentInHiddenProject(r.Context(), hidden, att)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to resolve project access")
+				return nil, false
+			}
+			drop[att.ID] = drop[att.ID] || inHidden
+		}
 	}
 	out := ids[:0:0]
 	for _, id := range ids {

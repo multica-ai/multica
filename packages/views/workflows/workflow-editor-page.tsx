@@ -87,7 +87,7 @@ import { WorkflowMappingDialog } from "./workflow-mapping-dialog";
  * them apart from the read-only note under them.
  */
 const INLINE_FIELD =
-  "-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md bg-transparent px-1.5 outline-none transition-colors placeholder:text-muted-foreground read-only:cursor-default hover:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:ring-1 focus-visible:[&:not(:read-only)]:ring-ring/40";
+  "-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md bg-transparent px-1.5 outline-none transition-colors placeholder:text-muted-foreground read-only:cursor-default hover:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:bg-accent/60 focus-visible:[&:not(:read-only)]:ring-1 focus-visible:[&:not(:read-only)]:ring-ring";
 
 /** A new workflow starts from the common delivery loop instead of nothing. */
 const NEW_WORKFLOW_MIDDLE = ["in_progress", "in_review"];
@@ -326,7 +326,7 @@ export function WorkflowEditorPage({
     return column && "new_name" in column ? column.new_name : labelOf(key);
   };
   const selectedId = selected ?? "todo";
-  const selectedColumn = columns.find((c) => c.id === selectedId && "status_key" in c && statusAcceptsHandoff(c.status_key));
+  const selectedColumn = columns.find((c) => c.id === selectedId && "status_key" in c && statusAcceptsHandoff(c.status_key, catalog));
   const selectedStep: IssueWorkflowStep | null =
     selectedColumn && "status_key" in selectedColumn
       ? { status_key: selectedColumn.status_key, ...(draft.handoffs[selectedColumn.id] ?? NO_HANDOFF) }
@@ -668,20 +668,20 @@ export function WorkflowEditorPage({
             </div>
           )}
           {canEdit && missingStatuses.length > 0 && (
-            <p role="alert" className="mt-2.5 text-caption leading-5 text-destructive">
+            <p role="alert" className="mt-3 text-caption leading-5 text-destructive">
               {t(($) => $.workflows.editor.status_needs_admin, {
                 names: missingStatuses.join(t(($) => $.workflows.list_separator)),
               })}
             </p>
           )}
           {canEdit && brokenRefSteps.length > 0 && (
-            <p role="alert" className="mt-2.5 text-caption leading-5 text-destructive">
+            <p role="alert" className="mt-3 text-caption leading-5 text-destructive">
               {t(($) => $.workflows.editor.broken_refs, {
                 steps: brokenRefSteps.map(stepLabel).join(t(($) => $.workflows.list_separator)),
               })}
             </p>
           )}
-          <p className="mt-2.5 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.steps_hint)}</p>
+          <p className="mt-3 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.steps_hint)}</p>
         </div>
 
         <StepDetail
@@ -817,7 +817,7 @@ function StepCard({
       ref={sortable?.ref}
       style={sortable?.style}
       className={cn(
-        "flex items-start gap-1 rounded-lg border px-2 py-2.5 transition-colors",
+        "flex items-start gap-1 rounded-lg border px-2 py-2 transition-colors",
         selected ? "border-foreground/20 bg-accent" : "border-surface-border bg-card hover:bg-accent/50",
         off && !selected && "border-dashed bg-transparent",
         sortable?.dragging && "z-10 shadow-surface",
@@ -955,7 +955,7 @@ function StepDetail({
 
   return (
     <section className="min-w-0 rounded-xl border border-surface-border bg-card lg:sticky lg:top-4">
-      <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3.5">
+      <header className="flex items-center gap-2 border-b border-surface-border px-5 py-3">
         {statusOptions && canEdit ? (
           // A middle step can switch to another status of the library.
           <DropdownMenu>
@@ -1008,7 +1008,7 @@ function StepDetail({
         {!key && <p className="mb-4 text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.status_new_hint)}</p>}
         {off ? (
           <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.editor.step_off)}</p>
-        ) : !key || statusAcceptsHandoff(key) ? (
+        ) : !key || statusAcceptsHandoff(key, catalog) ? (
           // A new status is a middle column, so it always takes a handoff;
           // the save creates the status and keeps the handoff on it.
           <HandoffFields

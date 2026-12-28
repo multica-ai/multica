@@ -142,10 +142,17 @@ async function invokeIpcFrom(
   return handler({ sender }, ...args);
 }
 
-function makeWindow(options?: { focused?: boolean }) {
+function emitApp(event: string, ...args: unknown[]) {
+  for (const handler of ctx.appHandlers.get(event) ?? []) {
+    handler(...args);
+  }
+}
+
+function makeWindow(options?: { focused?: boolean; minimized?: boolean }) {
   const send = vi.fn();
   const closedListeners: Array<() => void> = [];
   let destroyed = false;
+  let minimized = Boolean(options?.minimized);
   const webContents = {
     isDestroyed: () => destroyed,
     send,
@@ -153,6 +160,7 @@ function makeWindow(options?: { focused?: boolean }) {
   const win = {
     isDestroyed: () => destroyed,
     isFocused: () => Boolean(options?.focused),
+    isMinimized: () => minimized,
     once: (event: string, listener: () => void) => {
       if (event === "closed") closedListeners.push(listener);
     },
@@ -162,6 +170,9 @@ function makeWindow(options?: { focused?: boolean }) {
   return {
     win,
     send,
+    setMinimized: (next: boolean) => {
+      minimized = next;
+    },
     close: () => {
       destroyed = true;
       for (const listener of closedListeners.splice(0)) listener();
@@ -292,18 +303,20 @@ describe("setupAutoUpdater", () => {
     expect(focused.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: true,
+      dismissed: false,
     });
     expect(secondary.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: false,
     });
 
     await expect(
       invokeIpcFrom(focused.win.webContents, "updater:get-prompt-state"),
-    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: true });
+    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: true, dismissed: false });
     await expect(
       invokeIpcFrom(secondary.win.webContents, "updater:get-prompt-state"),
-    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false });
+    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false, dismissed: false });
 
     focused.send.mockClear();
     secondary.send.mockClear();
@@ -312,10 +325,12 @@ describe("setupAutoUpdater", () => {
     expect(focused.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: true,
     });
     expect(secondary.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: true,
     });
     expect(
       JSON.parse(
@@ -338,6 +353,7 @@ describe("setupAutoUpdater", () => {
     expect(focused.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.4",
       shouldAutoOpen: true,
+      dismissed: false,
     });
   });
 
@@ -356,10 +372,11 @@ describe("setupAutoUpdater", () => {
     expect(win.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: true,
     });
     await expect(
       invokeIpcFrom(win.win.webContents, "updater:get-prompt-state"),
-    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false });
+    ).resolves.toEqual({ version: "0.14.3", shouldAutoOpen: false, dismissed: true });
   });
 
   it("hands off the auto-open prompt to another open window if the target window closes undismissed", async () => {
@@ -373,6 +390,7 @@ describe("setupAutoUpdater", () => {
     expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: false,
+      dismissed: false,
     });
 
     second.send.mockClear();
@@ -381,6 +399,122 @@ describe("setupAutoUpdater", () => {
     expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
       version: "0.14.3",
       shouldAutoOpen: true,
+      dismissed: false,
+    });
+  });
+
+  it("follows focus to another main window before the prompt is shown, then locks once shown", async () => {
+    const first = makeWindow({ focused: true });
+    const second = makeWindow();
+    setupAutoUpdater(() => [first.win, second.win]);
+    await invokeIpc("updater:get-preferences");
+
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+
+    // User switches to window B before window A finishes its quiet settle.
+    first.send.mockClear();
+    second.send.mockClear();
+    emitApp("browser-window-focus", {}, second.win);
+
+    expect(first.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+
+    // Window B actually displays the prompt and reports mark-prompt-shown.
+    await invokeIpcFrom(second.win.webContents, "updater:mark-prompt-shown", "0.18.2");
+
+    // Switching focus back to window A must NOT prompt a second time for the same version.
+    first.send.mockClear();
+    second.send.mockClear();
+    emitApp("browser-window-focus", {}, first.win);
+    expect(first.send).not.toHaveBeenCalled();
+    expect(second.send).not.toHaveBeenCalled();
+  });
+
+  it("prefers a non-minimized window when selecting the initial prompt target", async () => {
+    const minimized = makeWindow({ focused: true, minimized: true });
+    const visible = makeWindow();
+    setupAutoUpdater(() => [minimized.win, visible.win], {
+      getPreferredPromptWindow: () => minimized.win,
+    });
+    await invokeIpc("updater:get-preferences");
+
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(minimized.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+    expect(visible.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: true,
+      dismissed: false,
+    });
+  });
+
+  it("keeps ownership pinned to the shown window across minimization, new window queries, and duplicate download events", async () => {
+    const first = makeWindow({ focused: true });
+    const windows: BrowserWindow[] = [first.win];
+    setupAutoUpdater(() => windows);
+    await invokeIpc("updater:get-preferences");
+
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+    await invokeIpcFrom(first.win.webContents, "updater:mark-prompt-shown", "0.18.2");
+
+    // Minimize A after it showed 0.18.2, then open/reload B.
+    first.setMinimized(true);
+    const second = makeWindow({ focused: true });
+    windows.push(second.win);
+
+    await expect(
+      invokeIpcFrom(second.win.webContents, "updater:get-prompt-state"),
+    ).resolves.toEqual({ version: "0.18.2", shouldAutoOpen: false, dismissed: false });
+    await expect(
+      invokeIpcFrom(first.win.webContents, "updater:get-prompt-state"),
+    ).resolves.toEqual({ version: "0.18.2", shouldAutoOpen: true, dismissed: false });
+
+    // Focusing B and receiving a duplicate update-downloaded for the SAME version must not re-prompt in B.
+    first.send.mockClear();
+    second.send.mockClear();
+    emitApp("browser-window-focus", {}, second.win);
+    emitUpdater("update-downloaded", { version: "0.18.2" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.2",
+      shouldAutoOpen: false,
+      dismissed: false,
+    });
+
+    // A genuinely newer version re-arms in the active non-minimized window B.
+    second.send.mockClear();
+    emitUpdater("update-downloaded", { version: "0.18.3" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.send).toHaveBeenCalledWith("updater:prompt-state", {
+      version: "0.18.3",
+      shouldAutoOpen: true,
+      dismissed: false,
     });
   });
 
@@ -645,20 +779,18 @@ describe("Windows update installation", () => {
     expect(ctx.quitAndInstall).not.toHaveBeenCalled();
   });
 
-  it.each(["ready", "busy", "timeout", "error"] as const)("handles ordinary quit with a %s daemon", async (kind) => {
+  it.each([false, true])("leaves stopping to the quit flow and installs only when told to (%s)", async (install) => {
     const gate = makeGate();
-    if (kind === "error") gate.prepare.mockRejectedValue(new Error("probe failed"));
-    else gate.prepare.mockResolvedValue(kind === "busy" ? { kind, activeTasks: 1 } : { kind });
-    setupAutoUpdater(() => [], { daemonGate: gate, platform: "win32" });
-    expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
+    const updater = setupAutoUpdater(() => [], { daemonGate: gate, platform: "win32" });
+    expect(updater.quitUpdate()).toBeUndefined();
     emitUpdater("update-downloaded", { version: "0.7.1" });
-    expect(emitApp("before-quit").preventDefault).toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(gate.confirmInstallWhileBusy).not.toHaveBeenCalled();
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(kind !== "busy");
+    expect(updater.quitUpdate()).toBe("automatic");
+    expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
+    updater.quitAfterConfirmation(install);
+    expect(gate.prepare).not.toHaveBeenCalled();
+    expect(autoUpdater.autoInstallOnAppQuit).toBe(install);
     expect(ctx.appQuit).toHaveBeenCalledTimes(1);
     expect(ctx.quitAndInstall).not.toHaveBeenCalled();
-    expect(emitApp("before-quit").preventDefault).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("recovers a failed install unless the app has reached will-quit (%s)", async (quitting) => {

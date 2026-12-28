@@ -98,6 +98,14 @@ func TestHermesTurnTextPrependsNoticeOnlyWhenResumeMissed(t *testing.T) {
 			}
 		})
 	}
+
+	const fullBaseline = "do the thing\n\n## On Behalf Of\n\n## Managed Git Identity\n\n## Connected Apps\n"
+	if got := hermesTurnTextWithFallback("do the thing", fullBaseline, true, false, notice); got != notice+fullBaseline {
+		t.Fatalf("hermesTurnTextWithFallback(missed) = %q, want %q", got, notice+fullBaseline)
+	}
+	if got := hermesTurnTextWithFallback("do the thing", fullBaseline, true, true, notice); got != "do the thing" {
+		t.Fatalf("hermesTurnTextWithFallback(landed) = %q, want slim prompt", got)
+	}
 }
 
 // TestHermesBackendSurfacesSilentSessionRebind is the end-to-end shape of

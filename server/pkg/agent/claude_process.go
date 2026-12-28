@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -262,21 +261,10 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 	childEnv := b.cfg.Env
 	if pooled {
 		var err error
-		sessionDir, err = os.MkdirTemp("", "multica-claude-warm-*")
+		sessionDir, taskEnvFile, childEnv, err = prepareWarmSessionDir("claude", b.cfg.Env)
 		if err != nil {
-			return nil, nil, fmt.Errorf("create warm claude session dir: %w", err)
+			return nil, nil, err
 		}
-		sessionTempDir := filepath.Join(sessionDir, "tmp")
-		if err := os.MkdirAll(sessionTempDir, 0o700); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, nil, fmt.Errorf("create warm claude temp dir: %w", err)
-		}
-		taskEnvFile = filepath.Join(sessionDir, "task-env.json")
-		if err := WriteTaskEnvFile(taskEnvFile, b.cfg.Env); err != nil {
-			_ = os.RemoveAll(sessionDir)
-			return nil, nil, fmt.Errorf("write warm claude task env overlay: %w", err)
-		}
-		childEnv = PreparePooledChildEnv(b.cfg.Env, taskEnvFile, sessionTempDir)
 	}
 	// The run's end is read from the CLI's session state; see
 	// claudeSessionStateEnv.
@@ -288,9 +276,8 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 
 	args := buildClaudeArgs(opts, b.cfg.Logger)
 
-	// If the caller provided an MCP config, write it to a temp file and pass
-	// --mcp-config <path> so the agent uses a controlled set of MCP servers
-	// instead of inheriting from the outer Claude Code session.
+	// Both managed configs and additive Apps overlays need --mcp-config.
+	// buildClaudeArgs decides whether the file is the only source.
 	var mcpConfigPath string
 	if hasManagedMcpConfig(opts.McpConfig) {
 		path, err := writeMcpConfigToTemp(opts.McpConfig)
@@ -410,11 +397,10 @@ func (p *claudeProcess) readStdout() {
 		_ = p.stdout.Close()
 	}
 	p.closeStdin()
-	exitErr := p.cmd.Wait()
-	// The leader is reaped; drop ownership. On Windows that closes the Job
-	// Object, which kills anything still inside it — precisely what should
-	// happen to a descendant that outlived the CLI (GH #7522).
-	releaseProcessGroup(p.cmd)
+	// Stops whatever the CLI left behind before reaping it, on Windows by
+	// closing the Job Object (GH #7522), and the whole run scope on Linux and
+	// macOS (GH #8153).
+	exitErr := waitOwnedProcessTree(p.cmd)
 	p.turnMu.Lock()
 	p.scanErr = scanErr
 	p.exitErr = exitErr

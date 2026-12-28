@@ -36,6 +36,7 @@ vi.mock("@multica/core/api", async (importOriginal) => {
 vi.mock("@multica/core/autopilots/queries", () => ({
   autopilotDetailOptions: () => ({ queryKey: ["autopilot"], queryFn: async () => detail }),
   autopilotRunsOptions: () => ({ queryKey: ["runs"], queryFn: async () => runs }),
+  autopilotQuotaUsageOptions: () => ({ queryKey: ["usage"], queryFn: async () => null }),
   autopilotRunOptions: () => ({ queryKey: ["run"], queryFn: async () => null }),
 }));
 vi.mock("@multica/core/autopilots/mutations", () => ({

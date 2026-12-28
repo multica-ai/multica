@@ -108,7 +108,7 @@ WITH locked_task AS MATERIALIZED (
           OR (t.is_leader_task AND t.squad_id = $5::uuid)
       )
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode', 'opencode')
       AND ($6::text <> 'agent' OR (
           (SELECT count(*) FROM task_supplement s
            JOIN comment c ON c.id = s.comment_id
@@ -119,6 +119,12 @@ WITH locked_task AS MATERIALIZED (
                  AND s.author_id = $8) < $9::int
       ))
     FOR UPDATE OF t
+), cleared_checkin AS (
+    UPDATE agent_task_queue t
+    SET context = t.context - 'wakeup_checkin'
+    FROM locked_task l
+    WHERE t.id = l.id AND t.context ? 'wakeup_checkin'
+    RETURNING t.id
 ), inserted AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -127,6 +133,7 @@ WITH locked_task AS MATERIALIZED (
     SELECT t.id, $4, t.issue_id, $10, $8,
            $11, 'pending'
     FROM locked_task t
+    WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at
 )
 SELECT inserted.task_id, inserted.workspace_id, inserted.issue_id, inserted.comment_id, inserted.author_id, inserted.client_request_id, inserted.status, inserted.failure_reason, inserted.attempt_count, inserted.created_at, inserted.updated_at, inserted.delivered_at, locked_task.runtime_id
@@ -299,7 +306,7 @@ WITH locked_task AS MATERIALIZED (
       AND r.workspace_id = $3
       AND t.status = 'running'
       AND cap.capability = 'task-supplement-v1'
-      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
+      AND r.provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode', 'opencode')
     FOR UPDATE OF t
 ), touched_issue AS (
     UPDATE issue i SET
@@ -316,7 +323,13 @@ WITH locked_task AS MATERIALIZED (
     SELECT i.id, i.workspace_id, 'member', $4, $5, 'comment', t.trigger_comment_id
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
-    RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label
+    RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
+), cleared_checkin AS (
+    UPDATE agent_task_queue t
+    SET context = t.context - 'wakeup_checkin'
+    FROM locked_task l
+    WHERE t.id = l.id AND t.context ? 'wakeup_checkin'
+    RETURNING t.id
 ), inserted_supplement AS (
     INSERT INTO task_supplement (
         task_id, workspace_id, issue_id, comment_id, author_id,
@@ -328,9 +341,10 @@ WITH locked_task AS MATERIALIZED (
     FROM locked_task t
     JOIN touched_issue i ON i.id = t.issue_id
     JOIN inserted_comment c ON c.issue_id = i.id
+    WHERE (SELECT count(*) FROM cleared_checkin) >= 0
     RETURNING task_id, workspace_id, issue_id, comment_id, author_id, client_request_id, status, failure_reason, attempt_count, created_at, updated_at, delivered_at
 )
-SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, i.revision AS issue_revision,
+SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions, i.revision AS issue_revision,
        i.updated_at AS issue_updated_at, i.last_activity_at AS issue_last_activity_at,
        s.task_id AS supplement_task_id, s.status AS supplement_status,
        s.failure_reason AS supplement_failure_reason,
@@ -375,6 +389,11 @@ type CreateTaskSupplementRow struct {
 	PinnedByID              pgtype.UUID        `json:"pinned_by_id"`
 	ActorSource             pgtype.Text        `json:"actor_source"`
 	ActorSourceLabel        pgtype.Text        `json:"actor_source_label"`
+	Question                []byte             `json:"question"`
+	QuestionAnswer          []byte             `json:"question_answer"`
+	QuestionAnsweredAt      pgtype.Timestamptz `json:"question_answered_at"`
+	QuestionAnswerCommentID pgtype.UUID        `json:"question_answer_comment_id"`
+	ReplyActions            []byte             `json:"reply_actions"`
 	IssueRevision           int64              `json:"issue_revision"`
 	IssueUpdatedAt          pgtype.Timestamptz `json:"issue_updated_at"`
 	IssueLastActivityAt     pgtype.Timestamptz `json:"issue_last_activity_at"`
@@ -387,6 +406,7 @@ type CreateTaskSupplementRow struct {
 // Locking the exact task serializes against terminal transitions.
 // Comment creation, explicit task binding and run coverage then
 // commit as one statement: a terminal-race loser creates nothing.
+// The comment is fenced through its issue row, as in CreateComment.
 func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupplementParams) (CreateTaskSupplementRow, error) {
 	row := q.db.QueryRow(ctx, createTaskSupplement,
 		arg.TaskID,
@@ -423,6 +443,11 @@ func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupple
 		&i.PinnedByID,
 		&i.ActorSource,
 		&i.ActorSourceLabel,
+		&i.Question,
+		&i.QuestionAnswer,
+		&i.QuestionAnsweredAt,
+		&i.QuestionAnswerCommentID,
+		&i.ReplyActions,
 		&i.IssueRevision,
 		&i.IssueUpdatedAt,
 		&i.IssueLastActivityAt,
@@ -562,14 +587,41 @@ SELECT atq.status,
        atq.chat_session_id,
        atq.runtime_id,
        COALESCE(i.workspace_id, cs.workspace_id) AS scope_workspace_id,
+       COALESCE(cs.is_project_main, false)::bool AS chat_session_is_project_main,
        rt.workspace_id AS runtime_workspace_id,
        rt.daemon_id AS runtime_daemon_id,
        rt.owner_id AS runtime_owner_id,
        (atq.status = 'running' AND CASE
-           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN EXISTS (
-               SELECT 1 FROM chat_task_supplement s
-               WHERE s.task_id = atq.id AND s.status = 'pending'
-           )
+           WHEN atq.chat_session_id IS NOT NULL AND atq.issue_id IS NULL THEN
+               cs.status = 'active' AND NOT cs.is_project_channel
+               AND cs.agent_id = atq.agent_id
+               AND (
+                   NOT cs.is_project_main
+                   OR EXISTS (
+                       SELECT 1 FROM project p
+                       WHERE p.chat_session_id = cs.id
+                         AND p.workspace_id = cs.workspace_id
+                         AND p.archived_at IS NULL
+                         AND p.lead_agent_id = atq.agent_id
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM project_member_chat mc
+                       JOIN project p ON p.id = mc.project_id
+                       WHERE mc.chat_session_id = cs.id
+                         AND mc.workspace_id = cs.workspace_id
+                         AND p.archived_at IS NULL
+                         AND mc.lead_agent_id = atq.agent_id
+                   )
+               )
+               AND EXISTS (
+                   SELECT 1 FROM chat_task_supplement s
+                   WHERE s.task_id = atq.id AND s.status = 'pending'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM chat_message m
+                         WHERE atq.autopilot_run_id IS NULL AND m.task_id = COALESCE(atq.chat_input_task_id, s.task_id)
+                           AND m.role = 'user' AND m.message_kind = 'project_checkin'
+                     )
+               )
            ELSE EXISTS (
                SELECT 1 FROM task_supplement s
                JOIN task_supplement_capability cap ON cap.task_id = s.task_id
@@ -594,15 +646,16 @@ type GetTaskSupplementClaimStateParams struct {
 }
 
 type GetTaskSupplementClaimStateRow struct {
-	Status             string      `json:"status"`
-	IssueID            pgtype.UUID `json:"issue_id"`
-	ChatSessionID      pgtype.UUID `json:"chat_session_id"`
-	RuntimeID          pgtype.UUID `json:"runtime_id"`
-	ScopeWorkspaceID   pgtype.UUID `json:"scope_workspace_id"`
-	RuntimeWorkspaceID pgtype.UUID `json:"runtime_workspace_id"`
-	RuntimeDaemonID    pgtype.Text `json:"runtime_daemon_id"`
-	RuntimeOwnerID     pgtype.UUID `json:"runtime_owner_id"`
-	HasClaimable       bool        `json:"has_claimable"`
+	Status                   string      `json:"status"`
+	IssueID                  pgtype.UUID `json:"issue_id"`
+	ChatSessionID            pgtype.UUID `json:"chat_session_id"`
+	RuntimeID                pgtype.UUID `json:"runtime_id"`
+	ScopeWorkspaceID         pgtype.UUID `json:"scope_workspace_id"`
+	ChatSessionIsProjectMain bool        `json:"chat_session_is_project_main"`
+	RuntimeWorkspaceID       pgtype.UUID `json:"runtime_workspace_id"`
+	RuntimeDaemonID          pgtype.Text `json:"runtime_daemon_id"`
+	RuntimeOwnerID           pgtype.UUID `json:"runtime_owner_id"`
+	HasClaimable             bool        `json:"has_claimable"`
 }
 
 // Every running task polls the claim route, and almost every poll finds
@@ -623,6 +676,7 @@ func (q *Queries) GetTaskSupplementClaimState(ctx context.Context, arg GetTaskSu
 		&i.ChatSessionID,
 		&i.RuntimeID,
 		&i.ScopeWorkspaceID,
+		&i.ChatSessionIsProjectMain,
 		&i.RuntimeWorkspaceID,
 		&i.RuntimeDaemonID,
 		&i.RuntimeOwnerID,
@@ -662,38 +716,73 @@ func (q *Queries) GetTaskSupplementForRun(ctx context.Context, arg GetTaskSupple
 	return i, err
 }
 
-const listTaskSupplementMetadata = `-- name: ListTaskSupplementMetadata :many
-SELECT cap.task_id, cap.capability,
-       COALESCE(array_agg(s.comment_id ORDER BY s.created_at, s.comment_id)
-                FILTER (WHERE s.comment_id IS NOT NULL), '{}'::uuid[])::uuid[] AS comment_ids
-FROM task_supplement_capability cap
-LEFT JOIN task_supplement s ON s.task_id = cap.task_id
-WHERE cap.workspace_id = $1
-  AND cap.task_id = ANY($2::uuid[])
-GROUP BY cap.task_id, cap.capability
+const listTaskSupplementCapabilities = `-- name: ListTaskSupplementCapabilities :many
+SELECT task_id, capability
+FROM task_supplement_capability
+WHERE workspace_id = $1
+  AND task_id = ANY($2::uuid[])
 `
 
-type ListTaskSupplementMetadataParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	TaskIds     []pgtype.UUID `json:"task_ids"`
+type ListTaskSupplementCapabilitiesParams struct {
+	WorkspaceID    pgtype.UUID   `json:"workspace_id"`
+	RunningTaskIds []pgtype.UUID `json:"running_task_ids"`
 }
 
-type ListTaskSupplementMetadataRow struct {
-	TaskID     pgtype.UUID   `json:"task_id"`
-	Capability string        `json:"capability"`
-	CommentIds []pgtype.UUID `json:"comment_ids"`
+type ListTaskSupplementCapabilitiesRow struct {
+	TaskID     pgtype.UUID `json:"task_id"`
+	Capability string      `json:"capability"`
 }
 
-func (q *Queries) ListTaskSupplementMetadata(ctx context.Context, arg ListTaskSupplementMetadataParams) ([]ListTaskSupplementMetadataRow, error) {
-	rows, err := q.db.Query(ctx, listTaskSupplementMetadata, arg.WorkspaceID, arg.TaskIds)
+// Only a running task's capability means anything to a client, so callers pass
+// running tasks only: this table has a row for nearly every run ever started.
+func (q *Queries) ListTaskSupplementCapabilities(ctx context.Context, arg ListTaskSupplementCapabilitiesParams) ([]ListTaskSupplementCapabilitiesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskSupplementCapabilities, arg.WorkspaceID, arg.RunningTaskIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListTaskSupplementMetadataRow{}
+	items := []ListTaskSupplementCapabilitiesRow{}
 	for rows.Next() {
-		var i ListTaskSupplementMetadataRow
-		if err := rows.Scan(&i.TaskID, &i.Capability, &i.CommentIds); err != nil {
+		var i ListTaskSupplementCapabilitiesRow
+		if err := rows.Scan(&i.TaskID, &i.Capability); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskSupplementCommentIDs = `-- name: ListTaskSupplementCommentIDs :many
+SELECT task_id, array_agg(comment_id ORDER BY created_at, comment_id)::uuid[] AS comment_ids
+FROM task_supplement
+WHERE workspace_id = $1
+  AND task_id = ANY($2::uuid[])
+GROUP BY task_id
+`
+
+type ListTaskSupplementCommentIDsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	TaskIds     []pgtype.UUID `json:"task_ids"`
+}
+
+type ListTaskSupplementCommentIDsRow struct {
+	TaskID     pgtype.UUID   `json:"task_id"`
+	CommentIds []pgtype.UUID `json:"comment_ids"`
+}
+
+func (q *Queries) ListTaskSupplementCommentIDs(ctx context.Context, arg ListTaskSupplementCommentIDsParams) ([]ListTaskSupplementCommentIDsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskSupplementCommentIDs, arg.WorkspaceID, arg.TaskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskSupplementCommentIDsRow{}
+	for rows.Next() {
+		var i ListTaskSupplementCommentIDsRow
+		if err := rows.Scan(&i.TaskID, &i.CommentIds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -946,7 +1035,9 @@ func (q *Queries) SettleTerminalTaskSupplements(ctx context.Context, taskIds []p
 
 const startAgentTaskWithSupplement = `-- name: StartAgentTaskWithSupplement :one
 WITH candidate AS MATERIALIZED (
-    SELECT t.id, t.issue_id, t.chat_session_id, r.workspace_id, r.provider
+    SELECT t.id, t.issue_id, t.chat_session_id, r.workspace_id, r.provider,
+           CASE WHEN t.chat_session_id IS NOT NULL AND t.autopilot_run_id IS NULL
+                THEN COALESCE(t.chat_input_task_id, t.id) END AS chat_input_id
     FROM agent_task_queue t
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = $2
@@ -957,8 +1048,13 @@ WITH candidate AS MATERIALIZED (
     SELECT id, workspace_id, issue_id, 'task-supplement-v1'
     FROM candidate
     WHERE $3::boolean
-      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode')
+      AND provider IN ('codex', 'claude', 'grok', 'cursor', 'kiro', 'pi', 'antigravity', 'hermes', 'mcode', 'opencode')
       AND (issue_id IS NOT NULL OR chat_session_id IS NOT NULL)
+      -- Check-ins are advisory turns, including retries of the original input.
+      AND NOT EXISTS (
+          SELECT 1 FROM chat_message m
+          WHERE m.task_id = candidate.chat_input_id AND m.role = 'user' AND m.message_kind = 'project_checkin'
+      )
     ON CONFLICT DO NOTHING
     RETURNING task_id
 )
@@ -1062,4 +1158,18 @@ func (q *Queries) StartAgentTaskWithSupplement(ctx context.Context, arg StartAge
 		&i.FirstDispatchedAt,
 	)
 	return i, err
+}
+
+const taskHasSupplement = `-- name: TaskHasSupplement :one
+SELECT EXISTS (
+    SELECT 1 FROM task_supplement
+    WHERE task_id = $1
+) AS has_supplement
+`
+
+func (q *Queries) TaskHasSupplement(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHasSupplement, taskID)
+	var has_supplement bool
+	err := row.Scan(&has_supplement)
+	return has_supplement, err
 }

@@ -1,0 +1,57 @@
+package handler
+
+import db "github.com/multica-ai/multica/server/pkg/db/generated"
+
+// Keep the existing visibility, attribution and usage handling shared with
+// run history. The timeline query only reads fields those paths consume.
+func timelineTask(r db.ListIssueTimelineTasksRow) db.AgentTaskQueue {
+	return db.AgentTaskQueue{
+		ID:                   r.ID,
+		AgentID:              r.AgentID,
+		IssueID:              r.IssueID,
+		Status:               r.Status,
+		Priority:             r.Priority,
+		DispatchedAt:         r.DispatchedAt,
+		StartedAt:            r.StartedAt,
+		CompletedAt:          r.CompletedAt,
+		Result:               r.Result,
+		Error:                r.Error,
+		CreatedAt:            r.CreatedAt,
+		Context:              r.Context,
+		RuntimeID:            r.RuntimeID,
+		WorkDir:              r.WorkDir,
+		TriggerCommentID:     r.TriggerCommentID,
+		ChatSessionID:        r.ChatSessionID,
+		AutopilotRunID:       r.AutopilotRunID,
+		Attempt:              r.Attempt,
+		MaxAttempts:          r.MaxAttempts,
+		ParentTaskID:         r.ParentTaskID,
+		FailureReason:        r.FailureReason,
+		TriggerSummary:       r.TriggerSummary,
+		IsLeaderTask:         r.IsLeaderTask,
+		SquadID:              r.SquadID,
+		EscalationForTaskID:  r.EscalationForTaskID,
+		OriginatorUserID:     r.OriginatorUserID,
+		CoalescedCommentIds:  r.CoalescedCommentIds,
+		DeliveredCommentIds:  r.DeliveredCommentIds,
+		OriginatorSource:     r.OriginatorSource,
+		DelegatedFromTaskID:  r.DelegatedFromTaskID,
+		RetryOfTaskID:        r.RetryOfTaskID,
+		RerunOfTaskID:        r.RerunOfTaskID,
+		RuleVersionID:        r.RuleVersionID,
+		TriggerEvidenceKind:  r.TriggerEvidenceKind,
+		TriggerEvidenceRefID: r.TriggerEvidenceRefID,
+		AccountableUserID:    r.AccountableUserID,
+		BranchName:           r.BranchName,
+		DurableWorkDir:       r.DurableWorkDir,
+		CancelledByType:      r.CancelledByType,
+		CancelledByID:        r.CancelledByID,
+		CancelledByName:      r.CancelledByName,
+		UsageSquadID:         r.UsageSquadID,
+		DocID:                r.DocID,
+		DocThreadID:          r.DocThreadID,
+		DocCommentID:         r.DocCommentID,
+		TranscriptPurgedAt:   r.TranscriptPurgedAt,
+		TranscriptPurgedBy:   r.TranscriptPurgedBy,
+	}
+}

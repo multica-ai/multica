@@ -137,7 +137,7 @@ func seedOriginLab(t *testing.T, pool *pgxpool.Pool) originLab {
 	f.Exec(t, `UPDATE agent_task_queue SET runtime_id = $1 WHERE id = $2`, runtimeID, lab.legacyInRoom)
 
 	q := db.New(pool)
-	f.Cleanup(t, `DELETE FROM agent_task_queue WHERE id = $1`, lab.legacyRetry)
+	f.Cleanup(t, dbfx.DeleteTaskByID, lab.legacyRetry)
 	if _, err := q.CreateRetryTask(ctx, db.CreateRetryTaskParams{
 		ID:        mustPgUUID(t, lab.legacyInRoom),
 		NewTaskID: mustPgUUID(t, lab.legacyRetry),

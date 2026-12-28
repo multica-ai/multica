@@ -49,7 +49,7 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":         "",
+	"issue_subscribed": "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
@@ -64,7 +64,12 @@ var typeGroups = map[string]string{
 	"blockers_done":                 "",
 	"project_owner_joined":          "",
 	// The agent is stopped until the person answers these.
-	"app_action_requested":  "",
+	"app_action_requested": "",
+	// An agent asked this person a question on an issue (MUL-7067) and
+	// ended its turn waiting for the answer.
+	"agent_question": "",
+	// A dismissed card's existing row becomes an ordinary personal action.
+	"question_follow_up":    "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
 }
@@ -139,16 +144,26 @@ const SquadHandoffsPref = "squad_handoffs"
 // Inbox list otherwise.
 const SquadHandoffDetail = "squad_handoff"
 
+// ClosedByAnswerDetail is the agent_question details key naming the answer
+// comment that had already closed the question when its card was written. Such
+// a card starts out archived and unannounced. The key tells it apart from one
+// its recipient archived, so taking that answer back can deliver it.
+const ClosedByAnswerDetail = "closed_by_answer"
+
 // SquadResultDetail is the new_comment details key, set to "true", on the row
-// that delivers the final settled report of an agent/squad turn (MUL-10054,
-// MUL-10815). Only members in default/quiet mode (squad_handoffs != "all")
-// receive it; verbose opt-in members already received the comment live.
+// that delivers a request's result (MUL-10054, MUL-10815). A member who opted
+// into squad_handoffs may already have the comment as a live handoff row; that
+// row then becomes the result instead of a second one (MUL-12028).
 const SquadResultDetail = "squad_result"
 
+// RequestWaitingDetail is the new_comment details key, set to "true" next to
+// SquadResultDetail, when an agent of the request stopped to wait for something
+// that will start the work again, such as CI. The Multica 1.0 Inbox shows such a
+// report with the wait instead of announcing it as finished (MUL-12054).
+const RequestWaitingDetail = "request_waiting"
+
 // MutedSquadHandoff reports whether a member's parsed preferences drop this
-// intermediate handoff or settled-result row: an intermediate handoff row is
-// dropped unless the member opted into "all", and a settled result row is
-// dropped for members who already opted into "all".
+// intermediate handoff row: it is dropped unless the member opted into "all".
 func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte) bool {
 	if (notifType != "new_comment" && notifType != "task_failed") || len(details) == 0 {
 		return false
@@ -157,11 +172,7 @@ func MutedSquadHandoff(prefs map[string]string, notifType string, details []byte
 	if err := json.Unmarshal(details, &d); err != nil {
 		return false
 	}
-	muted := prefs[SquadHandoffsPref] != "all"
-	if notifType == "new_comment" && d[SquadResultDetail] == "true" {
-		return !muted
-	}
-	return muted && d[SquadHandoffDetail] == "true"
+	return prefs[SquadHandoffsPref] != "all" && d[SquadHandoffDetail] == "true"
 }
 
 // Muted reports whether a member's parsed preferences mute notifType. nil

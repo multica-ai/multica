@@ -46,7 +46,15 @@ export interface DaemonTaskSummary {
   durationMs?: number;
 }
 
+export interface CodexHookSetting {
+  enabled: boolean;
+  managed: boolean;
+}
+
 export interface DaemonStatus {
+  /** Actual startup value reported by the local daemon, absent on older builds. */
+  codexInheritUserHooks?: boolean;
+  codexHooksEnvOverride?: boolean;
   state: DaemonState;
   pid?: number;
   uptime?: string;
@@ -76,11 +84,21 @@ export interface DaemonStatus {
    * never disables the toggles for a normally-managed native daemon. See #3916.
    */
   externallyManaged?: boolean;
+  /**
+   * True on a non-running status when the last daemon seen for this profile
+   * was externally managed and has stopped answering /health. A display hint
+   * only: the runtime card keeps the managed-outside note and labels Start as
+   * starting the local daemon. Unlike `externallyManaged`, it does not lock
+   * lifecycle controls or settings. Cleared by a local start/restart or a
+   * profile change.
+   */
+  externalDaemonObserved?: boolean;
 }
 
 export interface DaemonPrefs {
   autoStart: boolean;
   autoStop: boolean;
+  confirmQuitWhenIdle: boolean;
   /** macOS menu bar: show active task count beside the icon. Defaults to false. */
   showTrayTaskCount?: boolean;
 }

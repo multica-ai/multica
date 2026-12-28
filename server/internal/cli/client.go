@@ -10,9 +10,12 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
@@ -87,6 +90,11 @@ type HTTPError struct {
 	// lets FormatError tell a 401 worth signing in again for from one where
 	// the right move is to stop (GH #7522).
 	TaskScoped bool
+	// RetryAfter is the response's Retry-After in seconds, 0 when absent. A
+	// 429 shows it so the caller knows how long to wait; the CLI never
+	// retries on its own.
+	RetryAfter int
+	requestID  string // Only a CLI-generated ID sent on the failing request.
 }
 
 func (e *HTTPError) Error() string {
@@ -112,7 +120,19 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 		StatusCode: resp.StatusCode,
 		Body:       strings.TrimSpace(string(data)),
 		TaskScoped: RequestUsedTaskToken(resp),
+		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
+		requestID:  sentRequestID(resp.Request),
 	}
+}
+
+// retryAfterSeconds reads a delay-seconds Retry-After. The HTTP-date form is
+// not used by this API and reads as 0.
+func retryAfterSeconds(v string) int {
+	secs, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || secs < 0 {
+		return 0
+	}
+	return secs
 }
 
 // RequestUsedTaskToken reports whether the request that produced resp actually
@@ -283,6 +303,56 @@ func (c *APIClient) setHeaders(req *http.Request) {
 	}
 }
 
+// Stamp each hop after custom headers and redirect hooks have run. Keep the
+// shared client's transport and redirect policy intact.
+func doAPIRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	c := *client
+	base := c.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	c.Transport = requestIDTransport{base, req.URL.Scheme, req.URL.Host}
+	resp, err := c.Do(req)
+	return resp, wrapTransport(req, err)
+}
+
+type requestIDTransport struct {
+	base         http.RoundTripper
+	scheme, host string
+}
+
+type requestIDKey struct{}
+
+const requestIDHeader = "X-Request-ID"
+
+func (t requestIDTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	// A redirect may lead to a signed URL on another origin.
+	for name := range req.Header {
+		if strings.EqualFold(name, requestIDHeader) {
+			delete(req.Header, name)
+		}
+	}
+	if req.URL.Scheme == t.scheme && strings.EqualFold(req.URL.Host, t.host) {
+		id := uuid.NewString()
+		req.Header.Set(requestIDHeader, id)
+		req = req.WithContext(context.WithValue(req.Context(), requestIDKey{}, id))
+	}
+	return t.base.RoundTrip(req)
+}
+
+// A header alone is not evidence that the CLI generated the value.
+func sentRequestID(req *http.Request) string {
+	if req == nil {
+		return ""
+	}
+	id, _ := req.Context().Value(requestIDKey{}).(string)
+	if values := req.Header.Values(requestIDHeader); len(values) != 1 || values[0] != id {
+		return ""
+	}
+	return id
+}
+
 // GetJSON performs a GET request and decodes the JSON response.
 //
 // On an HTTP error response (status >= 400) the returned error is a
@@ -297,8 +367,7 @@ func (c *APIClient) GetJSON(ctx context.Context, path string, out any) error {
 	}
 	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return err
 	}
@@ -323,8 +392,7 @@ func (c *APIClient) GetJSONWithHeaders(ctx context.Context, path string, out any
 	}
 	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return nil, err
 	}
@@ -353,8 +421,7 @@ func (c *APIClient) GetJSONWithRequestHeaders(ctx context.Context, path string, 
 		req.Header.Set(name, value)
 	}
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return nil, err
 	}
@@ -393,8 +460,7 @@ func (c *APIClient) deleteJSON(ctx context.Context, path string, out any, onConf
 	}
 	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return err
 	}
@@ -425,8 +491,7 @@ func (c *APIClient) DeleteJSONWithBody(ctx context.Context, path string, body an
 	req.Header.Set("Content-Type", "application/json")
 	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return err
 	}
@@ -462,8 +527,7 @@ func (c *APIClient) PostJSONWithHeaders(ctx context.Context, path string, body a
 		req.Header.Set(name, value)
 	}
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return nil, err
 	}
@@ -476,6 +540,41 @@ func (c *APIClient) PostJSONWithHeaders(ctx context.Context, path string, body a
 		return resp.Header, nil
 	}
 	return resp.Header, wrapBodyRead(req, json.NewDecoder(resp.Body).Decode(out))
+}
+
+// PostJSONRaw performs a POST request with a JSON body and returns the raw
+// response bytes and headers (used for binary exports such as .squad archives).
+func (c *APIClient) PostJSONRaw(ctx context.Context, path string, body any) ([]byte, http.Header, error) {
+	if body == nil {
+		body = map[string]any{}
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.setHeaders(req)
+
+	resp, err := c.HTTPClient.Do(req)
+	err = wrapTransport(req, err)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return nil, nil, newHTTPError(http.MethodPost, path, resp)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, nil, wrapBodyRead(req, err)
+	}
+	return raw, resp.Header, nil
 }
 
 // PutJSON performs a PUT request with a JSON body.
@@ -492,8 +591,7 @@ func (c *APIClient) PutJSON(ctx context.Context, path string, body any, out any)
 	req.Header.Set("Content-Type", "application/json")
 	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return err
 	}
@@ -522,8 +620,7 @@ func (c *APIClient) PatchJSON(ctx context.Context, path string, body any, out an
 	req.Header.Set("Content-Type", "application/json")
 	c.setHeaders(req)
 
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return err
 	}
@@ -609,8 +706,7 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 		}
 	}
 
-	resp, err := httpClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(httpClient, req)
 	if err != nil {
 		return AttachmentResponse{}, err
 	}
@@ -672,8 +768,7 @@ func (c *APIClient) UploadChatAttachment(ctx context.Context, fileData []byte, f
 		}
 	}
 
-	resp, err := httpClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(httpClient, req)
 	if err != nil {
 		return AttachmentResponse{}, err
 	}
@@ -732,8 +827,7 @@ func (c *APIClient) UploadFileWithURL(ctx context.Context, fileData []byte, file
 		}
 	}
 
-	resp, err := httpClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(httpClient, req)
 	if err != nil {
 		return "", "", err
 	}
@@ -798,8 +892,7 @@ func (c *APIClient) ImportSkillFile(ctx context.Context, fileData []byte, filena
 		}
 	}
 
-	resp, err := httpClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(httpClient, req)
 	if err != nil {
 		return err
 	}
@@ -837,8 +930,7 @@ func (c *APIClient) UploadPrivatePlugin(ctx context.Context, path string, archiv
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	c.setHeaders(req)
-	resp, err := c.HTTPClient.Do(req)
-	err = wrapTransport(req, err)
+	resp, err := doAPIRequest(c.HTTPClient, req)
 	if err != nil {
 		return err
 	}
@@ -891,8 +983,13 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		}
 	}
 
-	resp, err := httpClient.Do(req)
-	err = wrapTransport(req, err)
+	var resp *http.Response
+	if isRelative {
+		resp, err = doAPIRequest(httpClient, req)
+	} else {
+		resp, err = httpClient.Do(req)
+		err = wrapTransport(req, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -902,7 +999,22 @@ func (c *APIClient) DownloadFile(ctx context.Context, downloadURL string) ([]byt
 		return nil, newHTTPError(http.MethodGet, downloadURL, resp)
 	}
 
-	const maxDownloadSize = 100 << 20 // 100 MB
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadSize))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("expected a complete download, got HTTP %d", resp.StatusCode)
+	}
+
+	const maxDownloadSize = 100 << 20 // 100 MiB
+	data, err := readDownload(resp.Body, maxDownloadSize)
 	return data, wrapBodyRead(req, err)
+}
+
+func readDownload(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return data, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("download exceeds %d-byte limit", limit)
+	}
+	return data, nil
 }

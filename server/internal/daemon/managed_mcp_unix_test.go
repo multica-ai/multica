@@ -101,7 +101,7 @@ printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-1"}' '{"type":"
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(prompt), "- Gmail (`gmail`): not available in this run") {
+			if !strings.Contains(string(prompt), "Gmail (`gmail`, unavailable: no managed MCP)") {
 				t.Fatalf("prompt does not mark Gmail unavailable:\n%s", prompt)
 			}
 			if strings.Contains(string(prompt), "multica_apps") {

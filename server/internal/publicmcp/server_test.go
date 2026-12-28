@@ -3,8 +3,10 @@ package publicmcp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -60,14 +62,31 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 			{"id": "ws-2", "name": "Beta", "slug": "beta", "issue_prefix": "BET"},
 		})
 	})
+	r.Get("/api/workspaces/{id}/members", func(w http.ResponseWriter, req *http.Request) {
+		record(req)
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{
+				"id":          "member-row-1",
+				"user_id":     "user-1",
+				"name":        "Alice",
+				"email":       "alice@example.test",
+				"role":        "owner",
+				"project_ids": []string{"secret-project"},
+			},
+		})
+	})
 
 	r.Get("/api/issues/search", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"issues": []map[string]any{
 				{"id": "iss-1", "identifier": "ACM-42", "title": "MCP support", "status": "in_progress"},
 			},
-		})
+		}
+		if q := req.URL.Query(); q.Get("q") == "slow comments" && q.Get("allow_partial") == "true" {
+			resp["comments_incomplete"] = true
+		}
+		writeJSON(w, http.StatusOK, resp)
 	})
 	r.Get("/api/docs/search", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
@@ -158,11 +177,19 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 		})
 	})
 	r.Post("/api/issues/{id}/description/edits", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
+		body := record(req)
+		// The issue is at revision 3; edits bump it to 4.
+		if rev, ok := body["expected_revision"]; ok && rev != float64(3) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"code": "revision_conflict", "error": "issue changed since it was read", "current_revision": 3,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":          "iss-1",
 			"identifier":  "ACM-42",
 			"description": "updated via edits",
+			"revision":    4,
 		})
 	})
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
@@ -370,7 +397,7 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 		Scopes: []string{auth.PATScopeMCPRead},
 	}
 
-	// tools/list must expose only the 8 read tools.
+	// tools/list must expose only the 9 read tools.
 	rec := postMCP(t, svc, "/mcp", readOnlyPAT, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -386,8 +413,8 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 8 {
-		t.Fatalf("read-only tools count = %d, want 8", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 9 {
+		t.Fatalf("read-only tools count = %d, want 9", len(listResp.Result.Tools))
 	}
 	for _, tool := range listResp.Result.Tools {
 		if spec, _ := lookupTool(tool.Name); spec.write {
@@ -543,7 +570,53 @@ func TestWorkspaceSelectorLockVersusDefault(t *testing.T) {
 	})
 }
 
-func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
+func TestCreateIssueDates(t *testing.T) {
+	schema := toolIndex[toolCreateIssue].definition["inputSchema"].(map[string]any)
+	props := schema["properties"].(map[string]any)
+	for _, field := range []string{"start_date", "due_date"} {
+		prop, _ := props[field].(map[string]any)
+		if prop["type"] != "string" || slices.Contains(schema["required"].([]string), field) {
+			t.Errorf("create_issue should expose %s as an optional string", field)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"start only", map[string]any{"title": "Plan", "start_date": "2026-03-02"}},
+		{"both dates", map[string]any{"title": "Plan", "start_date": "2026-03-02", "due_date": "2026-03-06"}},
+		{"due only", map[string]any{"title": "Plan", "due_date": "2026-03-06"}},
+		{"no dates", map[string]any{"title": "Plan"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []recordedCall
+			svc := New(Config{Backend: newFakeBackend(t, &calls)})
+			pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}}
+			rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": toolCreateIssue, "arguments": tc.args},
+			})
+			if result, failed := decodeToolPayload(t, rec); failed {
+				t.Fatalf("create_issue failed: %v", result)
+			}
+			var creates int
+			for _, call := range calls {
+				if call.Method == http.MethodPost && call.Path == "/api/issues" {
+					creates++
+					if !maps.Equal(call.Body, tc.args) {
+						t.Errorf("create body = %v, want %v", call.Body, tc.args)
+					}
+				}
+			}
+			if creates != 1 {
+				t.Fatalf("got %d POST /api/issues calls, want 1", creates)
+			}
+		})
+	}
+}
+
+func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 	var calls []recordedCall
 	svc := New(Config{Backend: newFakeBackend(t, &calls), AppURL: "https://multica.ai"})
 	rwPAT := middleware.PATAuth{
@@ -552,7 +625,7 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		Scopes:      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
 	}
 
-	// 1. tools/list returns all 13 tools
+	// 1. tools/list returns all 14 tools
 	rec := postMCP(t, svc, "/w/acme/mcp", rwPAT, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var listResp struct {
 		Result struct {
@@ -560,8 +633,8 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 13 {
-		t.Fatalf("tools/list count = %d, want 13", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 14 {
+		t.Fatalf("tools/list count = %d, want 14", len(listResp.Result.Tools))
 	}
 
 	callTool := func(name string, args map[string]any) map[string]any {
@@ -583,6 +656,12 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 	searchRes := callTool(toolSearch, map[string]any{"query": "MCP"})
 	if len(searchRes["issues"].([]any)) != 1 || len(searchRes["docs"].([]any)) != 1 || len(searchRes["projects"].([]any)) != 1 {
 		t.Fatalf("search unexpected result: %v", searchRes)
+	}
+	if got, present := searchRes["comments_incomplete"]; present {
+		t.Fatalf("complete search reported comments_incomplete = %v", got)
+	}
+	if partialRes := callTool(toolSearch, map[string]any{"query": "slow comments"}); partialRes["comments_incomplete"] != true || len(partialRes["issues"].([]any)) != 1 {
+		t.Fatalf("partial search did not report comments_incomplete: %v", partialRes)
 	}
 
 	// 3. get_project_context by name (resolves project + resources + linked doc + issues)
@@ -623,6 +702,22 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 	squad0 := asRes["squads"].([]any)[0].(map[string]any)
 	if squad0["leader_id"] != "ag-0" {
 		t.Fatalf("list_agents_and_squads squad leader_id = %v, want ag-0", squad0["leader_id"])
+	}
+
+	// 8b. list_members (must return current_user_id and compact fields without row id or project_ids)
+	memRes := callTool(toolListMembers, map[string]any{})
+	if memRes["current_user_id"] != "user-1" {
+		t.Fatalf("list_members current_user_id = %v, want user-1", memRes["current_user_id"])
+	}
+	member0 := memRes["members"].([]any)[0].(map[string]any)
+	if member0["user_id"] != "user-1" {
+		t.Fatalf("list_members member0 user_id = %v, want user-1", member0["user_id"])
+	}
+	if _, leaked := member0["id"]; leaked {
+		t.Fatalf("list_members leaked membership row id")
+	}
+	if _, leaked := member0["project_ids"]; leaked {
+		t.Fatalf("list_members leaked project_ids")
 	}
 
 	// 9. create_issue
@@ -729,5 +824,81 @@ func TestEditDocRefusesUnguardedFullOverwrite(t *testing.T) {
 	payload, isErr := decodeToolPayload(t, rec)
 	if !isErr || !strings.Contains(stringVal(payload["error"]), "base_revision") {
 		t.Fatalf("expected base_revision requirement error, got isErr=%v payload=%v", isErr, payload)
+	}
+}
+
+func TestUpdateIssueDates(t *testing.T) {
+	var calls []recordedCall
+	svc := New(Config{Backend: newFakeBackend(t, &calls)})
+	pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite}}
+	schema := toolIndex[toolUpdateIssue].definition["inputSchema"].(map[string]any)
+	props := schema["properties"].(map[string]any)
+	required := schema["required"].([]string)
+
+	t.Run("title and due date", func(t *testing.T) {
+		rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": toolUpdateIssue, "arguments": map[string]any{
+				"issue": "ACM-42", "title": "Check dates", "due_date": "2027-01-15",
+			}},
+		})
+		if payload, isErr := decodeToolPayload(t, rec); isErr {
+			t.Fatalf("update_issue failed: %v", payload)
+		}
+		puts := 0
+		for _, call := range calls {
+			if call.Method != http.MethodPut {
+				continue
+			}
+			puts++
+			if call.Path != "/api/issues/ACM-42" || len(call.Body) != 2 ||
+				call.Body["title"] != "Check dates" || call.Body["due_date"] != "2027-01-15" {
+				t.Fatalf("want only title and due_date in update, got %+v", call)
+			}
+		}
+		if puts != 1 {
+			t.Fatalf("got %d PUT requests, want one", puts)
+		}
+	})
+
+	for _, field := range []string{"due_date", "start_date"} {
+		t.Run(field, func(t *testing.T) {
+			if slices.Contains(required, field) {
+				t.Errorf("%s must be optional", field)
+			}
+			prop, _ := props[field].(map[string]any)
+			types, _ := prop["type"].([]string)
+			if !slices.Contains(types, "string") || !slices.Contains(types, "null") {
+				t.Errorf("expected a nullable string in update_issue schema, got %v", prop)
+			}
+			for _, tc := range []struct {
+				name        string
+				input, want any
+			}{
+				{"set", "2026-12-20", "2026-12-20"},
+				{"change", "2026-12-30", "2026-12-30"},
+				{"clear-empty", "", nil},
+				{"clear-null", nil, nil},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					calls = nil
+					rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
+						"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+						"params": map[string]any{"name": toolUpdateIssue, "arguments": map[string]any{
+							"issue": "ACM-42", field: tc.input,
+						}},
+					})
+					if payload, isErr := decodeToolPayload(t, rec); isErr || len(calls) == 0 {
+						t.Fatalf("update_issue failed: %v", payload)
+					}
+					got := calls[len(calls)-1]
+					value, present := got.Body[field]
+					if got.Method != http.MethodPut || got.Path != "/api/issues/ACM-42" ||
+						!present || value != tc.want || len(got.Body) != 1 {
+						t.Fatalf("want only %s=%v in update, got %+v", field, tc.want, got)
+					}
+				})
+			}
+		})
 	}
 }

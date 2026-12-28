@@ -115,7 +115,7 @@ export function CommentSelectionBubble({ range, source, children, owner, markerR
   }, [isPresent, marker, safeToRemove]);
 
   return createPortal(
-    <div ref={ref} data-reply-annotation-overlay={owner} data-editor-overlay-owner={owner}
+    <div ref={ref} data-reply-annotation-overlay={owner} data-reply-annotation-role={marker ? "marker" : "composer"} data-editor-overlay-owner={owner}
       style={{ position: "fixed", zIndex: marker ? markerZIndex : "var(--z-popover)", visibility: "hidden", width: "max-content", pointerEvents: isPresent ? undefined : "none" }}>
       {children}
     </div>,

@@ -81,6 +81,7 @@ func TestIssueAttachmentLiteralArgv(t *testing.T) {
 				{name: "URL skipped", flags: []string{"--attachment", "https://example.invalid/a,b", "--attachment", "first.txt"}, want: []string{"first.txt"}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					if runtime.GOOS == "windows" && strings.Contains(strings.Join(tc.flags, ""), `"`) {
 						t.Skip("Windows filenames cannot contain double quotes")
 					}

@@ -55,7 +55,7 @@ func seedWorkingAgentsFacetBenchmark(tb testutil.TB, agentCount, runningCount in
 		// Only the first twelve agents hold work in the small-roster case.
 		want[uuidToString(ids[n%12])]++
 	}
-	fx.Cleanup(tb, `DELETE FROM issue WHERE project_id = $1`, projectID)
+	fx.Cleanup(tb, testutil.DeleteIssuesWhere(`project_id = $1`), projectID)
 	fx.Exec(tb, `INSERT INTO issue (workspace_id, project_id, title, number, creator_type, creator_id, assignee_type, assignee_id)
   SELECT $1, $2, 'working facet benchmark ' || n, n, 'member', $3,
     CASE WHEN n <= 4000 THEN 'member' ELSE NULL END,
@@ -64,9 +64,7 @@ func seedWorkingAgentsFacetBenchmark(tb testutil.TB, agentCount, runningCount in
 	foreignWorkspace := dbfx.Workspace(tb, "working facet benchmark foreign", fmt.Sprintf("working-facet-foreign-%d", time.Now().UnixNano()))
 	foreignAgent := dbfx.Agent(tb, "working facet benchmark foreign", "", testutil.Cols{"workspace_id": foreignWorkspace})
 	foreignIssue := dbfx.Issue(tb, "working facet benchmark foreign", testutil.Cols{"workspace_id": foreignWorkspace})
-	fx.Cleanup(tb, `DELETE FROM agent_task_queue atq
-  USING unnest($1::uuid[] || ARRAY[$2::uuid]) cand(agent_id)
-  WHERE atq.agent_id = cand.agent_id`, ids, foreignAgent)
+	fx.Cleanup(tb, testutil.DeleteTasksWhere(`agent_id = ANY($1::uuid[] || ARRAY[$2::uuid])`), ids, foreignAgent)
 	fx.Exec(tb, `INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status)
   SELECT ($1::uuid[])[1 + ((i.number - 1) % 12)], $2, i.id, 'running'
   FROM issue i WHERE i.project_id = $3 AND i.number <= $4`, ids, testRuntimeID, projectID, runningCount)

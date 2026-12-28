@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
@@ -150,5 +151,70 @@ func TestUploadFileRecordCancellation(t *testing.T) {
 				t.Fatal("injected record failure committed an attachment")
 			}
 		})
+	}
+}
+
+// workspaceGoneUploadStorage stores the object, then runs during: the window
+// in which a workspace delete can commit under an upload.
+type workspaceGoneUploadStorage struct {
+	*mockStorage
+	during func()
+}
+
+func (s workspaceGoneUploadStorage) Upload(ctx context.Context, key string, data []byte, contentType, filename string) (string, error) {
+	link, err := s.mockStorage.Upload(ctx, key, data, contentType, filename)
+	s.during()
+	return link, err
+}
+
+// TestUploadFileIntoChatOfDeletedWorkspaceDeletesObject: when the workspace is
+// deleted while a chat file uploads, the workspace write fence refuses the
+// attachment row, and the stored object goes with it, as for a deleted chat.
+func TestUploadFileIntoChatOfDeletedWorkspaceDeletesObject(t *testing.T) {
+	ctx := context.Background()
+	slug := "upload-gone-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	wsID := dbfx.Workspace(t, "Upload into a deleted workspace", slug)
+	fx := testutil.New(testPool, wsID, testUserID)
+	fx.Member(t, wsID, testUserID, "owner")
+	agentID := fx.Agent(t, "Upload agent", fx.Runtime(t, "Upload runtime"))
+	sessionID := fx.Insert(t, "chat_session", testutil.Cols{
+		"workspace_id": wsID, "agent_id": agentID, "creator_id": testUserID,
+		"title": "Upload chat", "status": "active", "explicitly_created_at": testutil.Raw("now()"),
+	})
+
+	store := &mockStorage{}
+	h := *testHandler
+	h.Storage = workspaceGoneUploadStorage{mockStorage: store, during: func() {
+		if _, err := testPool.Exec(ctx, testutil.DeleteWorkspaceByID, wsID); err != nil {
+			t.Errorf("delete workspace during upload: %v", err)
+		}
+	}}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "late.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("upload body")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("chat_session_id", sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/upload-file", &body)
+	r.Header.Set("Content-Type", writer.FormDataContentType())
+	r.Header.Set("X-User-ID", testUserID)
+	r.Header.Set("X-Workspace-ID", wsID)
+
+	testutil.Call(t, h.UploadFile, r).Want(http.StatusNotFound)
+	store.mu.Lock()
+	left := len(store.files)
+	store.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d stored object(s) left behind for an upload into a deleted workspace", left)
 	}
 }

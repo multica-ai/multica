@@ -81,7 +81,7 @@ func TestRuntimeMemberSharingEnforcedKeepsExistingAndAllowsReductions(t *testing
 
 	// The shared member can still create agents on it.
 	// The revocation below unbinds the agent, so clean it up by owner.
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM agent WHERE owner_id = $1`, memberID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentsWhere("owner_id = $1"), memberID) })
 	testutil.Call(t, testHandler.CreateAgent, newRequestAs(memberID, http.MethodPost, "/api/agents", map[string]any{
 		"name": "rms shared member " + uuid.NewString()[:8], "runtime_id": rtID,
 	})).Want(http.StatusCreated)

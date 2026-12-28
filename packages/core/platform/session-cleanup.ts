@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { resetAllRegisteredDrafts } from "../drafts/cleanup-registry";
 import { wipeLocalSearchIndex } from "../search-index/instance";
 import { useSessionPromptStore } from "../session-prompt";
+import { useGithubStarLocalStore } from "../star-prompt";
 import type { StorageAdapter } from "../types/storage";
 import type { Workspace } from "../types";
 import { workspaceKeys } from "../workspace/queries";
@@ -76,8 +77,9 @@ export function clearClientSessionData(
   void wipeLocalSearchIndex();
 
   // Reset in-memory session prompt flags so a subsequent sign-in on this
-  // device does not inherit the previous user's prompt budget.
+  // device does not inherit the previous user's prompt budget or star probe.
   useSessionPromptStore.getState().reset();
+  useGithubStarLocalStore.getState().reset();
 
   queryClient.clear();
 }

@@ -13,7 +13,6 @@ import {
   loadThemeMode,
   resolveWindowBackgroundColor,
   resolveWindowIsDark,
-  resolveWindowsTitleBarOverlay,
   saveThemeMode,
   themePreferencesPath,
   type FullScreenEventWindow,
@@ -69,17 +68,17 @@ describe("parseThemeMode & persistence", () => {
 
 describe("createWindowChromeOptions", () => {
   it("uses dark and light shell/canvas colors matching tokens.css", () => {
-    expect(resolveWindowBackgroundColor("main", false)).toBe("#f3f3f4");
-    expect(resolveWindowBackgroundColor("main", true)).toBe("#0c0c0e");
-    expect(resolveWindowBackgroundColor("issue", false)).toBe("#fbfbfb");
-    expect(resolveWindowBackgroundColor("issue", true)).toBe("#111114");
+    expect(resolveWindowBackgroundColor("main", false)).toBe("#efeff0");
+    expect(resolveWindowBackgroundColor("main", true)).toBe("#08080a");
+    expect(resolveWindowBackgroundColor("issue", false)).toBe("#fcfcfc");
+    expect(resolveWindowBackgroundColor("issue", true)).toBe("#0f0f11");
   });
 
   it("configures hiddenInset and centered traffic lights on macOS", () => {
     expect(
       createWindowChromeOptions({ kind: "main", platform: "darwin", isDark: true }),
     ).toEqual({
-      backgroundColor: "#0c0c0e",
+      backgroundColor: "#08080a",
       titleBarStyle: "hiddenInset",
       trafficLightPosition: { x: 16, y: 13 },
     });
@@ -87,7 +86,7 @@ describe("createWindowChromeOptions", () => {
     expect(
       createWindowChromeOptions({ kind: "issue", platform: "darwin", isDark: false }),
     ).toEqual({
-      backgroundColor: "#fbfbfb",
+      backgroundColor: "#fcfcfc",
       titleBarStyle: "hiddenInset",
       trafficLightPosition: { x: 16, y: 17 },
     });
@@ -97,11 +96,11 @@ describe("createWindowChromeOptions", () => {
     expect(
       createWindowChromeOptions({ kind: "main", platform: "win32", isDark: true }),
     ).toEqual({
-      backgroundColor: "#0c0c0e",
+      backgroundColor: "#08080a",
       titleBarStyle: "hidden",
       titleBarOverlay: {
         color: "#00000000",
-        symbolColor: "#fafafa",
+        symbolColor: "#ececef",
         height: 40,
       },
     });
@@ -109,25 +108,14 @@ describe("createWindowChromeOptions", () => {
     expect(
       createWindowChromeOptions({ kind: "issue", platform: "win32", isDark: false }),
     ).toEqual({
-      backgroundColor: "#fbfbfb",
+      backgroundColor: "#fcfcfc",
       titleBarStyle: "hidden",
       titleBarOverlay: {
         color: "#00000000",
-        symbolColor: "#09090b",
+        symbolColor: "#252528",
         height: 48,
       },
     });
-  });
-
-  it("draws light caption glyphs over an immersive overlay in either theme", () => {
-    // Full-window overlays (attachment viewer, deliverables overview) are
-    // always dark, so dark glyphs from the light theme would vanish on them.
-    expect(resolveWindowsTitleBarOverlay("main", false, { immersive: true })).toEqual({
-      color: "#00000000",
-      symbolColor: "#fafafa",
-      height: 40,
-    });
-    expect(resolveWindowsTitleBarOverlay("issue", false).symbolColor).toBe("#09090b");
   });
 
   it("omits custom title bar overrides on Linux so native WM decorations stay intact", () => {
@@ -136,7 +124,7 @@ describe("createWindowChromeOptions", () => {
       platform: "linux",
       isDark: true,
     });
-    expect(opts).toEqual({ backgroundColor: "#0c0c0e" });
+    expect(opts).toEqual({ backgroundColor: "#08080a" });
     expect(opts.titleBarStyle).toBeUndefined();
     expect(opts.trafficLightPosition).toBeUndefined();
     expect(opts.titleBarOverlay).toBeUndefined();

@@ -210,6 +210,7 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.RecordAutopilotQuotaDecision("observe", "manual", "admitted")
 	m.RecordStorageQuotaSum("upload", "ok", 0.002)
 	m.RecordStorageQuotaDecision("enforce", "upload", "rejected")
+	m.RecordAPIRateLimitDecision("pat", "reject")
 	m.ObserveRuntimeSweepStage(RuntimeSweepStageLiveness, time.Second, 2, 1)
 
 	families, err := registry.Gather()

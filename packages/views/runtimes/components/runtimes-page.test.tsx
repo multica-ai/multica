@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -90,7 +90,6 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     runtime_id: "rt-claude",
     name: "Agent",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},
@@ -423,5 +422,30 @@ describe("RuntimesPage", () => {
     expect(within(machineRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
     const qoderRow = screen.getByRole("row", { name: /Qoder Cloud Agents/ });
     expect(within(qoderRow).getAllByRole("gridcell")[2]).toHaveTextContent(/^1$/);
+  });
+
+  it("collapses and expands Machines and Cloud services groups independently", async () => {
+    renderPage();
+
+    const machinesToggle = screen.getByRole("button", { name: /Machines/ });
+    const cloudToggle = screen.getByRole("button", { name: /Cloud services/ });
+    expect(machinesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(cloudToggle).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(machinesToggle);
+    expect(machinesToggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText("dev-machine.local")).not.toBeInTheDocument());
+    expect(screen.getByText("Qoder Cloud Agents")).toBeInTheDocument();
+
+    fireEvent.click(cloudToggle);
+    expect(cloudToggle).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByText("Qoder Cloud Agents")).not.toBeInTheDocument());
+
+    fireEvent.click(machinesToggle);
+    fireEvent.click(cloudToggle);
+    expect(machinesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(cloudToggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("dev-machine.local")).toBeInTheDocument();
+    expect(await screen.findByText("Qoder Cloud Agents")).toBeInTheDocument();
   });
 });

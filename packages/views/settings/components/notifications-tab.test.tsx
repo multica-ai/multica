@@ -51,6 +51,31 @@ function renderTab(preferences: Record<string, string> = {}, { prompt = false } 
 }
 
 describe("Inbox notification settings", () => {
+  it("mirrors all category headings, others' issues, and squad handoffs in the loading skeleton", () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, queryFn: () => new Promise(() => {}) } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={{ en: { settings: enSettings } }}>
+          <NotificationsTab />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    const skeleton = screen.getByRole("status", { name: "Inbox" });
+    expect(skeleton).toHaveAttribute("aria-busy", "true");
+    for (const text of [
+      "About you",
+      "Issues you subscribe to",
+      "Other people's issues",
+      "Include squad handoffs",
+      "Projects you subscribe to",
+      "Agents",
+    ]) {
+      expect(within(skeleton).getByText(text)).toBeInTheDocument();
+    }
+  });
+
   it("groups the events by how they reach you", () => {
     renderTab({ updates: "muted" });
     const inbox = screen.getByRole("region", { name: "Inbox" });
@@ -127,8 +152,8 @@ describe("Inbox notification settings", () => {
   it("explains how notifications leave the Inbox, with a way to the archived ones", () => {
     renderTab();
     const leaving = screen.getByRole("region", { name: "Leaving the Inbox" });
-    expect(leaving).toHaveTextContent("Reading a notification doesn't take it out of the Inbox.");
     expect(leaving).toHaveTextContent("Only your own actions count.");
+    expect(within(leaving).queryByText("Manually")).toBeNull();
     expect(within(leaving).getByRole("link", { name: "View archived" })).toHaveAttribute(
       "href",
       "/acme/inbox?view=archived",
