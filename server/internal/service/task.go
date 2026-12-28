@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -103,6 +104,9 @@ type TaskService struct {
 	// CompleteTask saves that output as the agent's comment. Posted comments run
 	// the trigger pipeline from their own request. Nil disables the dispatch.
 	CommentTriggers CommentTriggerDispatcher
+	// PublishCommentReceipts rebroadcasts a comment with its current steering
+	// receipts. Nil skips the broadcast.
+	PublishCommentReceipts func(ctx context.Context, workspaceID, commentID pgtype.UUID)
 	// quickActionsInFlight (chat session id -> struct{}{}) and
 	// quickActionsRunning admit suggestion passes: one per session, and a
 	// process-wide ceiling. Both zero values are usable, so a TaskService built
@@ -7667,8 +7671,16 @@ func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *
 	for _, task := range tasks {
 		taskIDs = append(taskIDs, task.ID)
 	}
-	if _, err := q.SettleTerminalTaskSupplements(ctx, taskIDs); err != nil {
+	reasons, err := q.SettleTerminalTaskSupplements(ctx, taskIDs)
+	if err != nil {
 		return out, fmt.Errorf("settle terminal task supplements: %w", err)
+	}
+	if slices.ContainsFunc(reasons, func(reason pgtype.Text) bool {
+		return reason.String == protocol.TaskSupplementFailureTurnMissed
+	}) {
+		if out.MissedSteers, err = q.HandOffMissedSteers(ctx, taskIDs); err != nil {
+			return out, fmt.Errorf("hand off missed comments: %w", err)
+		}
 	}
 	for _, task := range tasks {
 		if task.ChatSessionID.Valid && (task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled") {

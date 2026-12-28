@@ -167,5 +167,12 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	if err := write(q, head); err != nil {
 		return err
 	}
+	// A run carries the comment from here on, so a receipt from a run that
+	// missed it no longer offers a manual resend.
+	if accepted.ActorType == "member" {
+		if err := q.DeleteMissedTaskSupplement(ctx, db.DeleteMissedTaskSupplementParams{CommentID: accepted.CommentID, WorkspaceID: accepted.WorkspaceID, AgentID: accepted.AgentID}); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
