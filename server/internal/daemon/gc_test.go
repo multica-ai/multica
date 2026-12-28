@@ -2508,84 +2508,7 @@ func TestPruneWorktree_PartialCloneWithLocalCommitCompletesWithoutTempPackLeak(t
 	}
 }
 
-func TestCleanupNewRepoMaintenanceArtifacts_CleansRepackTempFilesAndPreservesPacks(t *testing.T) {
-	t.Parallel()
-
-	d := newGCTestDaemon(t, http.NewServeMux())
-	barePath := t.TempDir()
-	packDir := filepath.Join(barePath, "objects", "pack")
-	midxDir := filepath.Join(packDir, "multi-pack-index.d")
-	if err := os.MkdirAll(midxDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	preexisting := []string{
-		filepath.Join(packDir, ".tmp-100-pack-preexisting.pack"),
-		filepath.Join(packDir, "tmp_pack_preexisting"),
-		filepath.Join(packDir, "tmp_idx_preexisting"),
-		filepath.Join(packDir, "pack-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.pack"),
-		filepath.Join(packDir, "pack-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.idx"),
-	}
-	for _, path := range preexisting {
-		if err := os.WriteFile(path, []byte("preexisting"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	before := snapshotRepoMaintenanceArtifacts(barePath)
-
-	// Simulate temp files Git repack / pack-objects / multi-pack-index leave
-	// behind, including read-only (0444) pack/idx/rev artifacts.
-	newTempArtifacts := []string{
-		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.pack"),
-		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.idx"),
-		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.rev"),
-		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bitmap"),
-		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.mtimes"),
-		filepath.Join(packDir, ".tmp-12345-pack-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.promisor"),
-		filepath.Join(packDir, "tmp_pack_abc123"),
-		filepath.Join(packDir, "tmp_idx_abc123"),
-		filepath.Join(packDir, "tmp_rev_abc123"),
-		filepath.Join(packDir, "tmp_bitmap_abc123"),
-		filepath.Join(packDir, "tmp_mtimes_abc123"),
-		filepath.Join(packDir, "tmp_midx_abc123"),
-		filepath.Join(midxDir, "tmp_midx_inc123"),
-	}
-	for _, path := range newTempArtifacts {
-		if err := os.WriteFile(path, []byte("temp"), 0o444); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Finalized packs created during maintenance must never be removed.
-	newFinalizedPacks := []string{
-		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.pack"),
-		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.idx"),
-		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.rev"),
-		filepath.Join(packDir, "pack-cccccccccccccccccccccccccccccccccccccccc.promisor"),
-		filepath.Join(packDir, "multi-pack-index"),
-		filepath.Join(midxDir, "multi-pack-index-chain"),
-	}
-	for _, path := range newFinalizedPacks {
-		if err := os.WriteFile(path, []byte("finalized"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	d.cleanupNewRepoMaintenanceArtifacts(barePath, before)
-
-	for _, path := range newTempArtifacts {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Errorf("new temp artifact %s survived cleanup, stat err = %v", filepath.Base(path), err)
-		}
-	}
-	for _, path := range append(preexisting, newFinalizedPacks...) {
-		if _, err := os.Stat(path); err != nil {
-			t.Errorf("protected file %s was removed: %v", filepath.Base(path), err)
-		}
-	}
-}
-
-func TestPruneWorktree_NonTimeoutFailureCleansNewRepackTempArtifacts(t *testing.T) {
+func TestPruneWorktree_OrdinaryFailurePreservesConcurrentGitArtifacts(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skipf("requires a POSIX shell: %v", err)
 	}
@@ -2608,13 +2531,11 @@ func TestPruneWorktree_NonTimeoutFailureCleansNewRepackTempArtifacts(t *testing.
 	if err := os.MkdirAll(packDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	preexistingTmp := filepath.Join(packDir, ".tmp-1-pack-existing.pack")
-	preexistingPack := filepath.Join(packDir, "pack-existing.pack")
-	for _, p := range []string{preexistingTmp, preexistingPack} {
-		if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+
+	const (
+		gcPIDContent   = "424242 concurrent-gc-test.invalid"
+		tmpPackContent = "in-progress-pack"
+	)
 
 	binDir := t.TempDir()
 	fakeGit := filepath.Join(binDir, "git")
@@ -2627,15 +2548,11 @@ for arg in "$@"; do
   fi
 done
 if [ "$is_gc" = "1" ]; then
-  : > "$2/objects/pack/.tmp-4242-pack-deadbeef.pack"
-  : > "$2/objects/pack/.tmp-4242-pack-deadbeef.rev"
-  : > "$2/objects/pack/tmp_pack_leaked"
-  : > "$2/objects/pack/tmp_idx_leaked"
-  : > "$2/objects/pack/pack-finalized.pack"
-  : > "$2/gc.pid"
-  chmod 0444 "$2/objects/pack/.tmp-4242-pack-deadbeef.pack" "$2/objects/pack/tmp_idx_leaked"
-  echo "fatal: simulated gc failure" >&2
-  exit 128
+  # Simulate another Git process acquiring gc.pid and starting a repack after
+  # pruneWorktreeLocked took its before-snapshot, then let real git gc fail
+  # with exit 128 ("gc is already running").
+  printf '%s' "$MULTICA_TEST_GC_PID_CONTENT" > "$2/gc.pid"
+  printf '%s' "$MULTICA_TEST_TMP_PACK_CONTENT" > "$2/objects/pack/tmp_pack_concurrent"
 fi
 exec "$MULTICA_TEST_REAL_GIT" "$@"
 `
@@ -2643,34 +2560,25 @@ exec "$MULTICA_TEST_REAL_GIT" "$@"
 		t.Fatal(err)
 	}
 	t.Setenv("MULTICA_TEST_REAL_GIT", realGit)
+	t.Setenv("MULTICA_TEST_GC_PID_CONTENT", gcPIDContent)
+	t.Setenv("MULTICA_TEST_TMP_PACK_CONTENT", tmpPackContent)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	d.pruneWorktree(barePath)
 
-	// Failed maintenance keeps the marker for retry, but cleans up every new
-	// temporary artifact so retries do not leak disk space.
+	// Ordinary maintenance failures keep the pending marker for retry and must
+	// not delete artifacts that appeared after the snapshot, because they may
+	// belong to a concurrent Git process outside the daemon's maintenance gate.
 	if _, err := os.Stat(filepath.Join(barePath, repoMaintenanceMarker)); err != nil {
 		t.Fatalf("expected pending marker to remain after failed maintenance: %v", err)
 	}
-	for _, leaked := range []string{
-		filepath.Join(packDir, ".tmp-4242-pack-deadbeef.pack"),
-		filepath.Join(packDir, ".tmp-4242-pack-deadbeef.rev"),
-		filepath.Join(packDir, "tmp_pack_leaked"),
-		filepath.Join(packDir, "tmp_idx_leaked"),
-		filepath.Join(barePath, "gc.pid"),
-	} {
-		if _, err := os.Stat(leaked); !os.IsNotExist(err) {
-			t.Errorf("artifact %s leaked after non-timeout git gc failure, stat err = %v", filepath.Base(leaked), err)
-		}
+	gcPIDPath := filepath.Join(barePath, "gc.pid")
+	if got, err := os.ReadFile(gcPIDPath); err != nil || string(got) != gcPIDContent {
+		t.Errorf("concurrent gc.pid must survive ordinary git gc failure: got=%q err=%v", got, err)
 	}
-	for _, keep := range []string{
-		preexistingTmp,
-		preexistingPack,
-		filepath.Join(packDir, "pack-finalized.pack"),
-	} {
-		if _, err := os.Stat(keep); err != nil {
-			t.Errorf("protected file %s was removed: %v", filepath.Base(keep), err)
-		}
+	tmpPackPath := filepath.Join(packDir, "tmp_pack_concurrent")
+	if got, err := os.ReadFile(tmpPackPath); err != nil || string(got) != tmpPackContent {
+		t.Errorf("concurrent temp pack must survive ordinary git gc failure: got=%q err=%v", got, err)
 	}
 }
 

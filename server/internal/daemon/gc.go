@@ -2480,11 +2480,9 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		before := snapshotRepoMaintenanceArtifacts(barePath)
 		if out, err := runGitCommandContext(ctx, barePath, step.timeout, step.args...); err != nil {
 			completed = false
-			// Clean up any maintenance locks or temporary pack files created by
-			// this failed step (including non-timeout exits like exit 128), so
-			// keeping the pending marker for retry cannot leak pack files on
-			// every GC cycle.
-			d.cleanupNewRepoMaintenanceArtifacts(barePath, before)
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, repocache.ErrMaintenancePreempted) {
+				d.cleanupNewRepoMaintenanceArtifacts(barePath, before)
+			}
 			if errors.Is(context.Cause(ctx), repocache.ErrMaintenancePreempted) {
 				d.logger.Info("gc: git maintenance preempted for foreground work",
 					"repo", barePath,
@@ -2608,7 +2606,7 @@ func repoMaintenanceArtifactPaths(barePath string) []string {
 				}
 				return nil
 			}
-			isTempPack := entry.Type().IsRegular() && isTempPackArtifact(path, packDir, entry.Name())
+			isTempPack := filepath.Dir(path) == packDir && entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "tmp_pack_")
 			if isTempPack || (!entry.IsDir() && strings.HasSuffix(entry.Name(), ".lock")) {
 				artifacts = append(artifacts, path)
 			}
@@ -2616,37 +2614,6 @@ func repoMaintenanceArtifactPaths(barePath string) []string {
 		})
 	}
 	return artifacts
-}
-
-// isTempPackArtifact reports whether a regular file under objects/pack/ is a
-// staging/temporary artifact written by git repack, pack-objects, index-pack,
-// or multi-pack-index, rather than a finalized pack-* or multi-pack-index file.
-func isTempPackArtifact(path, packDir, name string) bool {
-	switch filepath.Dir(path) {
-	case packDir:
-		return strings.HasPrefix(name, ".tmp-") ||
-			strings.HasPrefix(name, "tmp_pack_") ||
-			strings.HasPrefix(name, "tmp_idx_") ||
-			strings.HasPrefix(name, "tmp_rev_") ||
-			strings.HasPrefix(name, "tmp_bitmap_") ||
-			strings.HasPrefix(name, "tmp_mtimes_") ||
-			strings.HasPrefix(name, "tmp_midx_")
-	case filepath.Join(packDir, "multi-pack-index.d"):
-		return strings.HasPrefix(name, "tmp_midx_")
-	default:
-		return false
-	}
-}
-
-func removeMaintenanceArtifact(path string) error {
-	err := os.Remove(path)
-	if err == nil || os.IsNotExist(err) {
-		return err
-	}
-	// Git marks completed temporary pack/idx/rev files read-only (0444), which
-	// causes os.Remove to fail on Windows until the write bit is restored.
-	_ = os.Chmod(path, 0o600)
-	return os.Remove(path)
 }
 
 func (d *Daemon) cleanupNewRepoMaintenanceArtifacts(barePath string, before repoMaintenanceArtifactSnapshot) {
@@ -2659,11 +2626,11 @@ func (d *Daemon) cleanupNewRepoMaintenanceArtifacts(barePath string, before repo
 			d.logger.Warn("gc: refused maintenance artifact cleanup outside repo", "repo", barePath, "path", path)
 			continue
 		}
-		if err := removeMaintenanceArtifact(path); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			d.logger.Warn("gc: maintenance artifact cleanup failed", "repo", barePath, "artifact", rel, "error", err)
 			continue
 		}
-		d.logger.Info("gc: removed artifact left by failed maintenance", "repo", barePath, "artifact", rel)
+		d.logger.Info("gc: removed artifact left by interrupted maintenance", "repo", barePath, "artifact", rel)
 	}
 }
 
