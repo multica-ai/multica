@@ -246,3 +246,74 @@ echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"replaceme
 		t.Fatalf("want one turn/steer carrying the message, got %q", steers)
 	}
 }
+
+// A resumed run may send a shortened prompt. The replacement thread needs the
+// full fallback prompt and the guidance the first thread accepted.
+func TestCodexCatalogRetryAddsSupplementsToFreshFallbackPrompt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", "")
+	const script = `
+dir="$(dirname "$0")"
+read line
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read line
+read line
+if [ ! -f "$dir/started" ]; then
+  touch "$dir/started"
+  echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"original"}}}'
+  read line
+  echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"original","turn":{"id":"old"}}}'
+  read line
+  echo '{"jsonrpc":"2.0","id":4,"result":{}}'
+  echo 'failed to refresh available models: timeout waiting for child process to exit' >&2
+  echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+  cat >/dev/null
+  exit 0
+fi
+echo '{"jsonrpc":"2.0","id":2,"result":{"thread":{"id":"replacement"}}}'
+IFS= read -r line
+printf '%s' "$line" > "$dir/turn"
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"replacement","turn":{"id":"new"}}}'
+echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"replacement","turn":{"id":"new","status":"completed"}}}'
+`
+	path := writeFakeCodexAppServer(t, script)
+	backend := &codexBackend{cfg: Config{ExecutablePath: path, Logger: slog.Default()}}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	session, err := backend.Execute(ctx, "Short prompt.", ExecOptions{
+		EnableTaskSupplement:       true,
+		FirstTurnNoProgressTimeout: 100 * time.Millisecond,
+		ResumeSessionID:            "original",
+		ResumeExpected:             true,
+		ResumeContinuityNotice:     "Previous context unavailable.\n",
+		FreshFallbackPrompt:        "Full prompt.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !session.SupplementReady() {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := session.Supplement(ctx, "Use the updated report."); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-session.Result; r.Status != "completed" || r.SessionID != "replacement" {
+		t.Fatalf("unexpected result: %s %s %s", r.Status, r.SessionID, r.Error)
+	}
+	turn, err := os.ReadFile(filepath.Join(filepath.Dir(path), "turn"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `"text":"Previous context unavailable.\nFull prompt.\n\nUse the updated report."`
+	if !strings.Contains(string(turn), want) {
+		t.Fatalf("replacement turn got %s, want %s", turn, want)
+	}
+}
