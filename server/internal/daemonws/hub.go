@@ -576,6 +576,12 @@ func (h *Hub) NotifyWorkspacesChanged(userID string) {
 	h.notifyWorkspacesChanged(userID, "")
 }
 
+// NotifyLocalPRsChanged tells every connected daemon authenticated as userID
+// that its local-prs list for workspaceID may have a pull request to refresh.
+func (h *Hub) NotifyLocalPRsChanged(userID, workspaceID string) {
+	h.notifyLocalPRsChanged(userID, workspaceID, "")
+}
+
 // NotifyPendingWork tells daemons watching runtimeID that a heartbeat-carried
 // request is queued, so they can heartbeat now instead of waiting for the next
 // scheduled tick (MUL-5444). Best-effort like every other hub notification: the
@@ -627,6 +633,17 @@ func (h *Hub) notifyWorkspacesChanged(userID, eventID string) {
 		return
 	}
 	data, err := workspacesChangedFrame()
+	if err != nil {
+		return
+	}
+	h.notifyUserFrame(userID, data, eventID)
+}
+
+func (h *Hub) notifyLocalPRsChanged(userID, workspaceID, eventID string) {
+	if h == nil || userID == "" || workspaceID == "" {
+		return
+	}
+	data, err := localPRsChangedFrame(workspaceID)
 	if err != nil {
 		return
 	}
@@ -757,7 +774,7 @@ func (h *Hub) DeliverDaemonRuntime(scopeID string, frame []byte, eventID string)
 		} else if !deduped {
 			M.WakeupDeliveredMiss.Add(1)
 		}
-	case protocol.EventDaemonWorkspacesChanged:
+	case protocol.EventDaemonWorkspacesChanged, protocol.EventDaemonLocalPRsChanged:
 		delivered, deduped := h.notifyUserFrame(scopeID, frame, eventID)
 		if delivered {
 			M.WakeupDeliveredHit.Add(1)
@@ -911,6 +928,13 @@ func workspacesChangedFrame() ([]byte, error) {
 	return json.Marshal(protocol.Message{
 		Type:    protocol.EventDaemonWorkspacesChanged,
 		Payload: mustMarshalRaw(protocol.WorkspacesChangedPayload{}),
+	})
+}
+
+func localPRsChangedFrame(workspaceID string) ([]byte, error) {
+	return json.Marshal(protocol.Message{
+		Type:    protocol.EventDaemonLocalPRsChanged,
+		Payload: mustMarshalRaw(protocol.LocalPRsChangedPayload{WorkspaceID: workspaceID}),
 	})
 }
 

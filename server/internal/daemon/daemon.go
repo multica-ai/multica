@@ -1051,6 +1051,9 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	}
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
+	if d.environments != nil {
+		d.environments.trashPath = d.trash.entryPathFor
+	}
 	if d.warmPool != nil && d.sessionMCPProxy != nil {
 		proxy := d.sessionMCPProxy
 		d.warmPool.SetOnEvict(func(provider, sessionID string) {
@@ -5037,6 +5040,30 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 	return interval
 }
 
+// NoUsableAgentCLI starts the part of the startup error that says this machine
+// has no agent to run. `daemon start` looks for it in the exit reason.
+const NoUsableAgentCLI = "no usable agent CLI found"
+
+// noUsableAgentCLIMessage explains a machine with nothing to register: why each
+// discovered CLI was dropped, and what to install. A command on PATH is not
+// proof of an installed agent (VS Code ships a `copilot` that only says Copilot
+// CLI is missing), and whether that matters is known only here, after the
+// workspaces' custom runtimes were considered too.
+func noUsableAgentCLIMessage(unusable map[string]string) string {
+	names := make([]string, 0, len(unusable))
+	for name := range unusable {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString(NoUsableAgentCLI + ": ")
+	for _, name := range names {
+		fmt.Fprintf(&b, "%s: %s; ", name, unusable[name])
+	}
+	b.WriteString(installAgentCLIHint)
+	return b.String()
+}
+
 // syncWorkspacesFromAPI fetches all workspaces the user belongs to and
 // registers runtimes for any that aren't already tracked. When reconcile is
 // true (after a daemon WS connect/reconnect), tracked workspaces re-read the
@@ -5081,10 +5108,14 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	var (
 		builtins       []map[string]string
 		builtinsProbed bool
+		// unusable is why each discovered CLI is missing from builtins.
+		unusable map[string]string
 	)
 	probeBuiltins := func() []map[string]string {
 		if !builtinsProbed {
-			builtins, _, _ = d.detectBuiltinRuntimes(ctx)
+			var demotable map[string]runtimeVerdict
+			builtins, demotable, unusable = d.detectBuiltinRuntimes(ctx)
+			unusable = preserveProvidersFromProbe(unusable, demotable)
 			builtinsProbed = true
 		}
 		return builtins
@@ -5109,6 +5140,8 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	// that is not a refusal, so a round that registered nothing can tell an
 	// outage from a refusal.
 	var registerErr error
+	// nothingToRegister counts workspaces known to have no runtime for this host.
+	var nothingToRegister int
 	for id, info := range apiIDs {
 		name := info.Name
 		if currentIDs[id] {
@@ -5200,6 +5233,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 			if registerErr == nil || !isStartupRefusal(err) {
 				registerErr = err
 			}
+			if errors.Is(err, ErrNoRuntimesToRegister) && !errors.Is(err, errCustomRuntimesUnknown) {
+				nothingToRegister++
+			}
 			continue
 		}
 
@@ -5253,6 +5289,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		err := fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
 		if registerErr != nil {
 			err = fmt.Errorf("%w: %w", err, registerErr)
+		}
+		if nothingToRegister == len(workspaces) {
+			err = fmt.Errorf("%w: %s", err, noUsableAgentCLIMessage(unusable))
 		}
 		return err
 	}
@@ -7830,17 +7869,8 @@ func providerDisplayName(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// providerNeedsInlineSystemPrompt reports whether the runtime brief must ride
-// along in the turn itself (agent.ExecOptions.SystemPrompt) because the CLI
-// will not pick up the per-task context file execenv writes into the workdir.
-// This is the ONLY place that decides it, and it is the reason every other
-// backend sees an empty SystemPrompt.
-//
-// Adding a provider here is a real fix only when that CLI genuinely ignores its
-// context file — traecli was added because it reads .trae/rules/ and not
-// AGENTS.md, so its agents were silently missing the workflow section and left
-// issues stuck in `todo` with no comment and no error. Adding one that DOES
-// read the file just duplicates the brief on every turn.
+// providerNeedsInlineSystemPrompt reports which providers need the runtime
+// brief in the turn unless file delivery has been established.
 //
 // Confirmed to load their context file, so deliberately absent here. MUL-5392
 // probed each one over its real launch path with a canary in the context file
@@ -9091,8 +9121,8 @@ func (d *Daemon) lockReusablePriorEnvRoot(ctx context.Context, task Task, localA
 //
 // Once the lock is held, it verifies that the trailing worktree directory is
 // absent: a normal Finalize removes it, whereas an existing worktree directory
-// indicates a preserved recovery worktree from a failed Finalize that must not
-// be overwritten.
+// is either a preserved recovery worktree from a failed Finalize or one an
+// environment still runs from, and neither may be overwritten.
 //
 // When eligible, it returns the env root spelled through d.cfg.WorkspacesRoot
 // (verified via os.SameFile against lockedInfo) so consecutive turns launch
@@ -9158,7 +9188,7 @@ func (d *Daemon) lockReusablePriorLocalWorktreeRoot(ctx context.Context, task Ta
 	}
 
 	if _, wtStatErr := wsRoot.Lstat(filepath.Join(recheckedRel, execenv.LocalWorktreeDirName)); !errors.Is(wtStatErr, os.ErrNotExist) {
-		d.logger.Info("prior worktree directory still exists (preserved recovery worktree?); starting a fresh environment",
+		d.logger.Info("prior worktree directory still exists (kept for recovery or a running environment); starting a fresh environment",
 			"task", task.ID, "prior_root", filepath.Base(priorRoot))
 		claim.Release()
 		return nil, "", nil, false, nil
@@ -9817,6 +9847,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// local_directory still fails closed.
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
+	var injectedMcpServers []string
 	var claudeMcpOverlayOnly bool
 	var codexMcpAuthHome string
 	if provider == "codex" {
@@ -9881,6 +9912,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				agentMcpConfig = task.Agent.McpConfigWithoutApps
 				taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
 			}
+			if task.Agent.AppsOverlayMerged {
+				injectedMcpServers = appsOverlayMcpServers(agentMcpConfig, task.Agent.McpConfigWithoutApps)
+			}
+			for _, item := range remoteMCPHandlers {
+				injectedMcpServers = append(injectedMcpServers, item.serverName)
+			}
+			if pluginHookHandler != nil {
+				injectedMcpServers = append(injectedMcpServers, pluginHookMCPServerName)
+			}
 			effectiveMcpConfig = agentMcpConfig
 			if provider == "claude" && task.Agent.AppsOverlayMerged &&
 				inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && !hasExtraLocalMCP {
@@ -9920,10 +9960,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						routePath := "plugins/" + pluginHookToolsDigest(acceptedPluginHookTools)
 						routes[routePath] = sessionMCPRoute{
 							kind:       sessionMCPRouteHandler,
-							serverName: "multica-plugins",
+							serverName: pluginHookMCPServerName,
 							handler:    pluginHookHandler,
 						}
-						localServers["multica-plugins"] = map[string]any{
+						localServers[pluginHookMCPServerName] = map[string]any{
 							"type": "http",
 							"url":  "http://" + proxyAddr + "/s/" + slotToken + "/" + routePath,
 						}
@@ -10460,6 +10500,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// duplicating the same path under two lifecycle meanings.
 	if env.LocalWorktree != nil {
 		env.LocalWorktree.TrashPath = d.trash.entryPathFor
+		env.LocalWorktree.ReserveRemoval = d.environments.reserveRemoval
 		defer func() {
 			if taskResult.WorkDir == "" {
 				taskResult.WorkDir = env.WorkDir
@@ -10473,7 +10514,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			if finalizeErr == nil {
 				// The configured local_directory becomes authoritative only after
-				// Finalize confirms the disposable task worktree is actually gone.
+				// Finalize confirms the task worktree is gone, or holds nothing
+				// undelivered and stays only for an environment running from it.
 				if localAssignment != nil {
 					taskResult.DurableWorkDir = localAssignment.AbsPath
 				}
@@ -10979,15 +11021,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}
-	// In the user's repository, keep the runtime brief's rule files and the
-	// steering hooks file out of the agent's own `git add -A`. After custom
-	// env, which may carry its own GIT_CONFIG_* entries.
+	// In the user's repository, keep the runtime brief's rule files, the
+	// steering hooks file and a local worktree's other runtime files out of the
+	// agent's own `git add -A`. After custom env, which may carry its own
+	// GIT_CONFIG_* entries.
 	var agentGitExcludes []string
 	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
 		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
 	}
 	if localWorktreeHooksFile != "" {
 		agentGitExcludes = append(agentGitExcludes, "/"+localWorktreeHooksFile)
+	}
+	if env.LocalWorktree != nil {
+		runtimeFiles, err := env.LocalWorktree.RuntimeFileGitExcludes(env.RootDir, provider)
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("list worktree runtime files: %w", err)
+		}
+		agentGitExcludes = append(agentGitExcludes, runtimeFiles...)
 	}
 	if len(agentGitExcludes) > 0 {
 		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
@@ -11079,6 +11129,17 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		profileFixedArgs, hermesOverlayCustomArgs = agent.StripHermesProfileSelectors(
 			profileFixedArgs, rawCustomArgs, d.logger)
+	}
+	// In-place tasks share AGENTS.md with chats that bypass the directory lock.
+	// For isolated tasks, probe the concrete target so a retargeted install
+	// alias cannot make us apply a cached version to a different executable.
+	var traeFileDelivery bool
+	if provider == "traecli" && !env.LocalDirectory && agent.TraeLoadsProjectInstructions(resolvedVersion) {
+		target, version := probeTraeLaunchVersion(ctx, entry.Path, profileFixedArgs)
+		if agent.TraeLoadsProjectInstructions(version) {
+			entry.Path, resolvedVersion = target, version
+			traeFileDelivery = true
+		}
 	}
 	// Resolve the backend through the unified runtime resolver: built-in
 	// runtime identities (e.g. "omp") dispatch through NewRuntime, protocol
@@ -11312,6 +11373,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
+		InjectedMcpServers:     injectedMcpServers,
 		ClaudeMcpOverlayOnly:   claudeMcpOverlayOnly,
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
@@ -11343,7 +11405,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// as always included, and a real kiro-cli 2.13.0 ACP smoke confirms it.
 	// Prepending the full runtime brief into the ACP user prompt duplicates that
 	// context and bloats every turn.
-	if providerNeedsInlineSystemPrompt(provider) {
+	if traeFileDelivery {
+		prompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(prompt, runtimeBrief, env.WorkDir, runtimeBriefWritten)
+	} else if providerNeedsInlineSystemPrompt(provider) {
 		execOpts.SystemPrompt = runtimeBrief
 	}
 
@@ -11572,6 +11636,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 		}
 		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
+		if traeFileDelivery {
+			freshPrompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(freshPrompt, freshBrief, env.WorkDir, runtimeBriefWritten)
+		}
 		execOpts.SkillInvocation = freshSkills
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief)
 
@@ -11579,7 +11646,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		receiptInput.RuntimeBrief = freshBrief
 		receiptInput.InlineBrief = execOpts.SystemPrompt != ""
 		if receiptInput.InlineBrief {
-			// A failed file rewrite leaves the prior inline payload in use.
 			receiptInput.RuntimeBrief = execOpts.SystemPrompt
 		}
 		receiptInput.BriefWritten = runtimeBriefWritten

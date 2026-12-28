@@ -7,6 +7,7 @@ import {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
   WORKSPACE_GUESTS_FLAG,
 } from "@multica/core/feature-flags";
+import { formatExpectedDate } from "../../test/expected-date";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockCreateMember = vi.hoisted(() => vi.fn());
@@ -424,8 +425,9 @@ describe("MembersTab", () => {
     configStore
       .getState()
       .setFeatureFlags({ [BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG]: true });
+    const currentPeriodEnd = "2027-01-04T00:00:00Z";
     data.summary = {
-      entitlement: { currentPeriodEnd: "2027-01-04T00:00:00Z" },
+      entitlement: { currentPeriodEnd },
       seatCapacity: { used: 3, reserved: 1, purchased: 5 },
     };
     const user = userEvent.setup();
@@ -435,7 +437,7 @@ describe("MembersTab", () => {
     await user.click(await screen.findByRole("menuitem", { name: /Remove from workspace/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent(
-      "Their paid seat stays available to someone else until Jan 4, 2027 and is no longer billed after that.",
+      `Their paid seat stays available to someone else until ${formatExpectedDate(currentPeriodEnd)} and is no longer billed after that.`,
     );
   });
 

@@ -86,9 +86,10 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	}
 
 	const (
-		clearOnBehalfOfBlock  = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
-		clearGitIdentityBlock = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
-		clearConnectedApps    = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+		clearOnBehalfOfBlock   = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
+		clearMemberLocaleBlock = "## Member UI Language\n\nNo saved UI language is set for this member; follow their explicit language instruction or current conversation language.\n\n"
+		clearGitIdentityBlock  = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
+		clearConnectedApps     = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
 	)
 
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
@@ -105,6 +106,23 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 			b.WriteString(onBehalfOf)
 		} else {
 			b.WriteString(clearOnBehalfOfBlock)
+		}
+	}
+
+	if task.IsProjectMainChat {
+		memberLocale := execenv.BuildProjectChatMemberLanguageBlock(task.ProjectChatMemberLocale)
+		memberLocaleHash := hashNonEmptyContext(memberLocale)
+		switch {
+		case prior == nil:
+			if memberLocale != "" {
+				b.WriteString(memberLocale)
+			}
+		case memberLocaleHash != prior.MemberLocaleHash:
+			if memberLocale != "" {
+				b.WriteString(memberLocale)
+			} else {
+				b.WriteString(clearMemberLocaleBlock)
+			}
 		}
 	}
 

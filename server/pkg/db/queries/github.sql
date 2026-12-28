@@ -155,7 +155,9 @@ RETURNING *;
 -- conflict with an already-linked local PR requires the calling daemon owner
 -- to have linked/synced that PR themselves so one member cannot mutate or
 -- merge-close another member's local PR. Returns no row when unauthorized,
--- App-managed, or older than the stored update.
+-- App-managed, or older than the stored update. On equal timestamps, a delayed
+-- pre-merge payload cannot undo a merged row, while edits of the merged PR are
+-- still accepted — matching UpsertGitHubPullRequest.
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
     title, state, html_url, branch, author_login, author_avatar_url,
@@ -186,7 +188,9 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
-  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
+       OR (EXCLUDED.pr_updated_at = github_pull_request.pr_updated_at
+           AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')))
   AND (
       EXISTS (
           SELECT 1 FROM issue_pull_request ipr
@@ -450,6 +454,12 @@ ORDER BY (
 ) DESC,
 repo_owner, repo_name, pr_number
 LIMIT sqlc.arg('max_rows');
+
+-- name: ListGitHubPullRequestLinkerIDs :many
+-- Everyone whose daemons ListLocalSyncedOpenGitHubPRsForOwner lists this PR for
+-- while it is an open local PR.
+SELECT DISTINCT linked_by_id::uuid AS linker_id FROM issue_pull_request
+WHERE pull_request_id = $1 AND linked_by_id IS NOT NULL;
 
 -- name: WorkspaceHasLocalGitHubPRSyncSource :one
 -- Reports whether a workspace without a GitHub App or VCS integration has an

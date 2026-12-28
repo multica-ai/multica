@@ -791,4 +791,16 @@ describe("workspace overview", () => {
       await waitFor(() => expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(7));
     },
   );
+
+  it("keeps channel status labels single-line and decoupled from the channel subtitle", async () => {
+    vi.mocked(api.listTelegramInstallations).mockResolvedValue({
+      configured: false,
+      installations: [],
+    });
+    show(<ChannelsTab />);
+    const telegramRow = document.querySelector('[data-settings-anchor="telegram"]');
+    expect(telegramRow).not.toBeNull();
+    const status = await within(telegramRow as HTMLElement).findByText("Connection unavailable");
+    expect(status).toHaveClass("whitespace-nowrap");
+  });
 });

@@ -82,7 +82,7 @@ import {
   type BuiltinViewKey,
   type SidebarViewItem,
 } from "@multica/core/issue-views/sidebar-views";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { isProjectWorkbenchEnabled } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -982,7 +982,7 @@ function V1WorkspaceSidebarContent({
   const shell = useAppShell();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
-  const workbenchEnabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const workbenchEnabled = isProjectWorkbenchEnabled(workspace);
   const userId = useAuthStore((s) => s.user?.id);
   const { role, isLoading: roleLoading } = useCurrentMember(wsId);
   const guest = role === "guest";

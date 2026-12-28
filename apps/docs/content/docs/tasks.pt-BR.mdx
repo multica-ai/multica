@@ -31,7 +31,7 @@ As ações e os eventos a seguir podem iniciar uma execução.
 - Uma Automação disparada por agendamento ou evento externo.
 - Um [despertar de tarefa](/issue-wakeups) disparado por evento, horário ou condição.
 
-Se o agente já estiver trabalhando, um [comentário](/mentioning-agents) ou uma [mensagem de chat](/chat) pode entrar na execução atual. No chat, **Guiar** adiciona instruções a essa execução. **Fila** guarda a mensagem para uma nova execução após o fim da resposta atual.
+Se o agente já estiver trabalhando, um [comentário](/mentioning-agents) ou uma [mensagem de chat](/chat) pode entrar na execução atual. No chat, **Direcionar** adiciona instruções a essa execução. **Na fila** guarda a mensagem para uma nova execução após o fim da resposta atual.
 
 Cada nova execução recebe o contexto do gatilho. Um runtime assume a execução e chama a ferramenta de código com IA configurada para o agente.
 
@@ -126,7 +126,7 @@ O prefixo `agent_error.` é omitido nesta tabela.
 
 | Motivo | Significado | O que fazer |
 | --- | --- | --- |
-| `provider_auth_or_access` | Falha de autenticação ou acesso negado pelo provedor do modelo (401/403) | Faça login novamente nessa ferramenta de código com IA ou verifique a chave de API |
+| `provider_auth_or_access` | Falha de autenticação ou acesso negado pelo provedor do modelo | Verifique o login da conta, a chave de API e o acesso ao recurso solicitado |
 | `provider_quota_limit` | Cota ou saldo esgotado | Recarregue o saldo ou troque de conta |
 | `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
 | `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |

@@ -1278,11 +1278,19 @@
     },
     "browser": {
       "label": "Browser notifications",
-      "hint": "Allow this browser to show banners for Inbox notifications and chat replies.",
       "enable": "Enable",
-      "granted": "This browser can show notification banners.",
       "denied": "Blocked by your browser. Enable notifications for this site in your browser settings.",
-      "enabled_badge": "Enabled"
+      "insecure": "Open this site over HTTPS to enable notifications.",
+      "install": "Choose \"Add to Home Screen\" in the share menu. Open Multica from there to enable notifications.",
+      "unsupported": "This browser does not support notifications. Try a different browser.",
+      "permission": "Allow notifications while this page stays connected.",
+      "online": "Only while connected. Background push is unavailable on this site or browser.",
+      "available": "Get notifications even when this page is closed.",
+      "active": "Background push is on. You can close this page.",
+      "failed": "Could not update push settings. Check your connection and retry.",
+      "start": "Enable push",
+      "stop": "Turn off push",
+      "retry": "Retry"
     }
   },
   "tokens": {

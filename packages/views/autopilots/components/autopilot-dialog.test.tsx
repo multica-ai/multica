@@ -44,6 +44,10 @@ vi.mock("@multica/core/workspace/queries", () => ({
     queryKey: ["squads", wsId],
     queryFn: async () => [],
   }),
+  memberListOptions: (wsId: string) => ({
+    queryKey: ["members", wsId],
+    queryFn: async () => [],
+  }),
 }));
 
 vi.mock("@multica/core/projects/queries", () => ({
@@ -66,6 +70,8 @@ vi.mock("@multica/core/autopilots/mutations", () => ({
   useCreateAutopilotTrigger: () => ({ mutateAsync: mockCreateTrigger }),
   useUpdateAutopilot: () => ({ mutateAsync: mockUpdateAutopilot }),
   useUpdateAutopilotTrigger: () => ({ mutateAsync: mockUpdateTrigger }),
+  useGrantAutopilotAccess: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRevokeAutopilotAccess: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -711,5 +717,40 @@ describe("AutopilotDialog required-field feedback", () => {
     renderCreateDialog();
     expect(screen.getByTestId("project-quiet-hours")).toBeInTheDocument();
     mockV1Enabled.current = false;
+  });
+
+  it("truncates header title and collapses Manage access label on narrow viewports", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <AutopilotDialog
+          mode="edit"
+          open
+          onOpenChange={vi.fn()}
+          autopilotId="ap-1"
+          initial={{
+            title: "Daily digest",
+            description: "Check status",
+            project_id: null,
+            assignee_type: "agent",
+            assignee_id: "agent-1",
+            execution_mode: "create_issue",
+          }}
+          triggers={[]}
+          collaborators={[]}
+          canManageAccess
+        />
+      </QueryClientProvider>,
+    );
+
+    const title = screen.getByTitle("Edit autopilot");
+    expect(title).toHaveTextContent("Edit autopilot");
+    expect(title).toHaveClass("min-w-0", "truncate");
+
+    const manageAccess = screen.getByRole("button", { name: "Manage access" });
+    expect(manageAccess).toHaveClass("shrink-0", "whitespace-nowrap");
+    expect(manageAccess).toHaveAttribute("aria-label", "Manage access");
+    expect(within(manageAccess).getByText("Manage access")).toHaveClass("hidden", "sm:inline");
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 });
