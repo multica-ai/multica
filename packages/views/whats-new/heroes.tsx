@@ -38,7 +38,6 @@ import {
   ScrollText,
   Search,
   Server,
-  Sparkles,
   Square,
   Trash2,
   Users,
@@ -47,6 +46,7 @@ import {
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { cn } from "@multica/ui/lib/utils";
 import { ShortcutKeycaps } from "../common/shortcut-keycaps";
+import { SkillIcon } from "../skills/lib/skill-icon";
 import { useLocale, useT } from "../i18n";
 import { formatSnoozeTime } from "../inbox/components/inbox-snooze-time";
 import { useSnoozeChoices } from "../inbox/components/use-snooze-choices";
@@ -1116,8 +1116,7 @@ function BillingPlansArt() {
         </div>
       </Surface>
       <Menu className="top-[6.125rem] left-[5.5rem] w-[16.5rem] p-2">
-        <div className="flex h-5 items-center gap-2 px-0.5">
-          <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+        <div className="flex h-5 items-center px-0.5">
           <span className="truncate text-label font-medium">{t(($) => $.launch.card_title)}</span>
         </div>
         <span className="mt-1.5 flex h-6 items-center justify-center rounded-md bg-primary px-2 text-caption font-medium whitespace-nowrap text-primary-foreground">
@@ -1186,7 +1185,7 @@ const SKILL_SAMPLE = { query: "co", enabled: "code-review", workspace: "copywrit
 function SkillPickerRowArt({ name, active }: { name: string; active?: boolean }) {
   return (
     <div className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-caption", active && "bg-accent")}>
-      <Sparkles className="size-3.5 shrink-0 text-info" />
+      <SkillIcon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="truncate font-mono font-medium">${name}</span>
     </div>
   );
@@ -1347,7 +1346,6 @@ function CreateIssueArt() {
         <StatusIcon status="todo" className="size-3.5 shrink-0" />
         <span className="shrink-0 text-label text-muted-foreground">{NEW_ISSUE_SAMPLE.identifier}</span>
         <span className="h-1.5 w-28 rounded-full bg-foreground/55" />
-        <Sparkles className="ml-auto size-3.5 shrink-0 text-brand" />
       </Menu>
     </>
   );
