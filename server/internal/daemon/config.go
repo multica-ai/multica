@@ -810,6 +810,23 @@ func LoadConfig(overrides Overrides) (Config, error) {
 // so they inherit the safer self-host default until explicitly opted in.
 const officialCloudHost = "api.multica.ai"
 
+// officialCloudWebURL is the hosted cloud's website. It is not an API origin:
+// it forwards API requests, but not WebSocket upgrades, so a daemon pointed at
+// it stays on HTTP polling. Some machines were set up with it as their server
+// URL; NormalizeServerBaseURL sends them to officialCloudHost instead.
+const officialCloudWebURL = "https://multica.ai"
+
+// isOfficialCloudWebHost reports whether host serves the hosted cloud's
+// website. The match is exact: staging, preview and self-hosted deployments
+// have their own API origins and must keep the URL they were given.
+func isOfficialCloudWebHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "multica.ai", "www.multica.ai", "app.multica.ai":
+		return true
+	}
+	return false
+}
+
 // isOfficialCloudServer reports whether the resolved server base URL points
 // at Multica's hosted cloud. Used to pick defaults that are safe on
 // infrastructure we operate but not on someone else's: auto-update (cloud
@@ -826,6 +843,7 @@ func isOfficialCloudServer(baseURL string) bool {
 }
 
 // NormalizeServerBaseURL converts a WebSocket or HTTP URL to a base HTTP URL.
+// The hosted cloud's website address becomes its API address.
 func NormalizeServerBaseURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -842,6 +860,9 @@ func NormalizeServerBaseURL(raw string) (string, error) {
 	}
 	if u.Path == "/ws" {
 		u.Path = ""
+	}
+	if isOfficialCloudWebHost(u.Hostname()) {
+		u.Scheme, u.Host, u.Path = "https", officialCloudHost, ""
 	}
 	u.RawPath = ""
 	u.RawQuery = ""

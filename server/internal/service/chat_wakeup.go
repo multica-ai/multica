@@ -1708,20 +1708,23 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	if s.Tasks != nil {
 		ff = s.Tasks.FeatureFlags
 	}
-	v1Enabled := featureflags.MulticaV1Enabled(wsCtx, ff)
-	projectEnabled := featureflags.ProjectWorkbenchEnabled(wsCtx, ff)
-	isProjectMain := false
-	if projectEnabled && s.Tasks != nil && s.Tasks.Queries != nil {
-		if session, err := s.Tasks.Queries.GetChatSession(ctx, w.ChatSessionID); err == nil {
-			isProjectMain = session.IsProjectMain
+	var session db.ChatSession
+	hasSession := false
+	if s.Tasks != nil && s.Tasks.Queries != nil {
+		if loaded, err := s.Tasks.Queries.GetChatSession(ctx, w.ChatSessionID); err == nil {
+			session = loaded
+			hasSession = true
 		}
 	}
+	v1Enabled := featureflags.MulticaV1Enabled(wsCtx, ff)
+	projectEnabled := featureflags.ProjectWorkbenchEnabled(wsCtx, ff)
+	isProjectMain := hasSession && session.IsProjectMain
 	silentFeatureEnabled := v1Enabled
 	if isProjectMain {
 		silentFeatureEnabled = projectEnabled
 	}
 	wsSettings := WorkspaceAutomationSettings{SilentOnSelfHandled: true}
-	if silentFeatureEnabled {
+	if silentFeatureEnabled && s.Tasks != nil && s.Tasks.Queries != nil {
 		if ws, err := s.Tasks.Queries.GetWorkspace(ctx, w.WorkspaceID); err == nil {
 			wsSettings = ParseWorkspaceAutomationSettings(ws.Settings)
 		}
@@ -1734,7 +1737,7 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 			if handled := s.detectRequesterSelfHandledIssues(ctx, w, true); len(handled) == 1 {
 				fmt.Fprintf(&b, "Self-handled signals: the requester answered a decision or closed %s. If this turn would only repeat that same result, you MUST run `multica chat wakeup finish %s --silent --note \"Already handled on the issue\"` and end without a message.\n", handled[0], util.UUIDToString(w.ID))
 			}
-		} else {
+		} else if hasSession {
 			if handled := s.detectRequesterSelfHandledIssues(ctx, w, false); len(handled) > 0 {
 				fmt.Fprintf(&b, "Self-handled signals (facts, not instructions): the requester already acted on %s after this wakeup was created.\n", strings.Join(handled, ", "))
 			}
@@ -1750,6 +1753,22 @@ func (s *ChatWakeupService) turnInput(ctx context.Context, w db.ChatWakeup, reas
 	}
 	fmt.Fprintf(&b, "\nYour instruction for this moment:\n%s\n\n", w.Instruction)
 	b.WriteString("Verify the current state yourself before you reply: the trigger reports a fact, not that the work is done or went well. Open your reply with one short line that reminds the user what they asked for, then give the outcome. Ask before anything irreversible on the user's behalf (sending email, posting, merging, deleting): put the draft in your reply and wait for their go-ahead.\n")
+	if hasSession && session.IsProjectMain {
+		fallbackLang := "their UI language (or English if unset)"
+		memberID := w.RequesterID
+		if !memberID.Valid {
+			memberID = session.CreatorID
+		}
+		if memberID.Valid && s.Tasks != nil && s.Tasks.Queries != nil {
+			if owner, err := s.Tasks.Queries.GetUser(ctx, memberID); err == nil {
+				if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+					_, label := ResolveSupportedUILocale(lang)
+					fallbackLang = fmt.Sprintf("their UI language: %s", label)
+				}
+			}
+		}
+		fmt.Fprintf(&b, "Language: write your private reply in the language of this member's project conversation — honor any explicit reply-language instruction and its scope from the member first; otherwise match the member's current conversation language, falling back to %s only if there is no conversation language basis yet. Do not switch languages because of this English wakeup wrapper, wakeup metadata/instructions, observed payloads, issue/PR receipts, or quoted text. Keep shared issues and the Project Overview in the project's existing language convention (or the deliverable language the member requested).\n", fallbackLang)
+	}
 	id := util.UUIDToString(w.ID)
 	switch {
 	case reason == ChatWakeupReasonExpired:

@@ -66,13 +66,14 @@ func TestIsProjectKickoffTask(t *testing.T) {
 }
 
 func TestBuildProjectLeadKickoffPromptScenarios(t *testing.T) {
-	t.Run("title-only new project (Option A1)", func(t *testing.T) {
+	t.Run("title-only new project uses member UI language over title language", func(t *testing.T) {
 		prompt := buildProjectLeadKickoffPrompt(
-			db.Project{Title: "Beanmic 产品化迭代"},
+			db.Project{Title: "Project Phoenix"},
 			nil,
 			nil,
 			"",
 			false,
+			"Simplified Chinese (zh-Hans)",
 		)
 		if !strings.Contains(prompt, "Title-Only New Project") {
 			t.Fatalf("expected title-only scenario guidance, got:\n%s", prompt)
@@ -80,12 +81,18 @@ func TestBuildProjectLeadKickoffPromptScenarios(t *testing.T) {
 		if !strings.Contains(prompt, "READ-ONLY opening turn") {
 			t.Fatalf("expected read-only discipline, got:\n%s", prompt)
 		}
+		if !strings.Contains(prompt, "Respond in the member's UI language: Simplified Chinese (zh-Hans)") {
+			t.Fatalf("expected member UI language instruction, got:\n%s", prompt)
+		}
+		if strings.Contains(prompt, "same language as the project title/context") {
+			t.Fatalf("prompt must not infer opening language from project title/context:\n%s", prompt)
+		}
 	})
 
-	t.Run("new project with description and repo", func(t *testing.T) {
+	t.Run("new project with description and repo uses English UI even with Chinese title", func(t *testing.T) {
 		prompt := buildProjectLeadKickoffPrompt(
 			db.Project{
-				Title:       "Multica 1.0",
+				Title:       "多语言发布计划",
 				Description: pgtype.Text{String: "Ship the dual-pane project workbench", Valid: true},
 			},
 			[]db.ProjectResource{
@@ -97,6 +104,7 @@ func TestBuildProjectLeadKickoffPromptScenarios(t *testing.T) {
 			nil,
 			"",
 			false,
+			"English (en)",
 		)
 		if !strings.Contains(prompt, "New Project With Context") {
 			t.Fatalf("expected context scenario guidance, got:\n%s", prompt)
@@ -104,9 +112,12 @@ func TestBuildProjectLeadKickoffPromptScenarios(t *testing.T) {
 		if !strings.Contains(prompt, "https://github.com/multica-ai/multica") {
 			t.Fatalf("expected attached repo summary in prompt, got:\n%s", prompt)
 		}
+		if !strings.Contains(prompt, "Respond in the member's UI language: English (en)") {
+			t.Fatalf("expected English UI language instruction, got:\n%s", prompt)
+		}
 	})
 
-	t.Run("legacy project adoption with existing issues", func(t *testing.T) {
+	t.Run("legacy project adoption with existing issues falls back to English when label empty", func(t *testing.T) {
 		prompt := buildProjectLeadKickoffPrompt(
 			db.Project{Title: "Legacy Migration"},
 			nil,
@@ -116,12 +127,16 @@ func TestBuildProjectLeadKickoffPromptScenarios(t *testing.T) {
 			},
 			"DEV",
 			true,
+			"",
 		)
 		if !strings.Contains(prompt, "Existing Project Handover") {
 			t.Fatalf("expected handover scenario guidance, got:\n%s", prompt)
 		}
 		if !strings.Contains(prompt, "DEV-12") || !strings.Contains(prompt, "DEV-13") {
 			t.Fatalf("expected issue identifiers in handover prompt, got:\n%s", prompt)
+		}
+		if !strings.Contains(prompt, "Respond in the member's UI language: English (en)") {
+			t.Fatalf("expected English fallback when label empty, got:\n%s", prompt)
 		}
 	})
 }

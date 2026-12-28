@@ -41,6 +41,8 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+Homebrew を使わない場合、新規インストール先は、現在のユーザーが書き込めるなら `/usr/local/bin`、書き込めないなら `~/.local/bin` です。そのため CLI は `sudo` なしで自身を更新できます。ターミナルで `multica` が見つからない場合は、スクリプトが表示した `export PATH` コマンドを実行するか、新しいターミナルを開きます。別のディレクトリにインストールするには、スクリプトに `MULTICA_BIN_DIR` を設定します（例: `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`）。スクリプトをもう一度実行すると、CLI は今ある場所でアップグレードされます。
+
 ## 初回接続
 
 接続先のサービスを選びます:

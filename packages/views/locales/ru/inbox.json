@@ -85,7 +85,11 @@
     "working_scope_all_badge": "Все",
     "working_workspace_others": "Остальные в пространстве",
     "working_collapse_aria": "Свернуть раздел",
-    "working_expand_aria": "Развернуть раздел"
+    "working_expand_aria": "Развернуть раздел",
+    "open_questions_one": "{{count}} вопрос без ответа",
+    "open_questions_few": "{{count}} вопроса без ответа",
+    "open_questions_many": "{{count}} вопросов без ответа",
+    "open_questions_other": "{{count}} вопроса без ответа"
   },
   "detail": {
     "select_prompt": "Выберите уведомление, чтобы посмотреть детали",

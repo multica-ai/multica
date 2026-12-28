@@ -81,7 +81,9 @@
     "working_scope_all_badge": "Todo",
     "working_workspace_others": "Otros del espacio",
     "working_collapse_aria": "Contraer sección",
-    "working_expand_aria": "Expandir sección"
+    "working_expand_aria": "Expandir sección",
+    "open_questions_one": "{{count}} pregunta sin responder",
+    "open_questions_other": "{{count}} preguntas sin responder"
   },
   "detail": {
     "select_prompt": "Selecciona una notificación para ver los detalles",

@@ -10,6 +10,7 @@ import {
   countV1InboxUnread,
   partitionV1InboxItems,
   presentV1InboxItem,
+  v1OpenQuestionMarks,
   type V1InboxPlacementInput,
 } from "./v1-inbox-sections";
 
@@ -130,6 +131,8 @@ function look({ items, runs = [], waits = false, extra }: Omit<Case, "name" | "s
 }
 
 const QUESTION = { type: "agent_question", severity: "action_required" } as const;
+/** The viewer commented to put an agent to work after the question. */
+const ASIDE = { ...QUESTION, settled_at: at(20) };
 const FOLLOW_UP = { type: "question_follow_up", severity: "action_required", read: true } as const;
 const RESULT = { details: { squad_result: "true" } };
 const APPROVED_WAITING_FOR_CI = { details: { squad_result: "true", request_waiting: "true" } };
@@ -169,7 +172,12 @@ const CASES: Case[] = [
   { name: "a teammate dismissed an unread card", items: [{ ...FOLLOW_UP, read: false }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "I started a run after dismissal", items: [FOLLOW_UP], runs: ["me"], shown: "Working" },
   { name: "a separate question is still open", items: [FOLLOW_UP, QUESTION], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
-  { name: "a question asked before the viewer put an agent to work", items: [{ ...QUESTION, settled_at: at(20) }, RESULT], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a new question after the one set aside", items: [ASIDE, { ...QUESTION, created_at: at(21) }], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a new mention after the question was set aside", items: [ASIDE, { type: "mentioned", created_at: at(21) }], runs: ["other"], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "one of two questions is answered and its agent runs", items: [{ ...QUESTION, archived: true }, QUESTION], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a question set aside comes back from a later snooze", items: [{ ...ASIDE, snoozed_until: at(40) }, RESULT], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "a server that does not record questions set aside", items: [QUESTION, RESULT], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
+  { name: "an app approval from before the viewer put an agent to work", items: [{ type: "app_action_requested", settled_at: at(20) }], extra: { pendingAppRequests: undefined }, runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "a new mention after the settled one", items: [{ type: "mentioned", settled_at: at(1) }, { type: "mentioned" }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "a settled issue comes back from a later snooze", items: [{ type: "mentioned", settled_at: at(10), snoozed_until: at(20) }], shown: "Needs me", unread: { needsMe: 1 } },
   { name: "a snooze ends in the same second, after the reply", items: [{ type: "mentioned", settled_at: "2026-12-22T10:20:00.100Z", snoozed_until: "2026-12-22T10:20:00.900Z" }], shown: "Needs me", unread: { needsMe: 1 } },
@@ -177,6 +185,11 @@ const CASES: Case[] = [
   { name: "the snooze ends while the run asked for before it goes on", items: [{ type: "mentioned", snoozed_until: at(40) }], runs: ["me"], shown: "Needs me", unread: { needsMe: 1 } },
 
   // Finished, or simply news: shown once in Updates.
+  { name: "the agent answers what the viewer asked instead of answering the question", items: [ASIDE, RESULT], shown: "Updates", unread: { updates: 1 } },
+  { name: "the same, read", items: [{ ...ASIDE, read: true }, { ...RESULT, read: true }], shown: "Updates" },
+  { name: "the same while another agent still runs", items: [ASIDE, RESULT], runs: ["other"], shown: "Updates", unread: { updates: 1 } },
+  { name: "a question set aside whose run ended without a word", items: [{ ...ASIDE, read: true }], shown: "Updates" },
+  { name: "a question set aside after its snooze ended", items: [{ ...ASIDE, snoozed_until: at(10) }], shown: "Updates", unread: { updates: 1 } },
   { name: "the agent answers what the viewer replied to an earlier mention", items: [{ type: "mentioned", read: true, settled_at: at(1) }, RESULT], shown: "Updates", unread: { updates: 1 } },
   { name: "an assignment and a failure settled by a new run that is over", items: [{ type: "issue_assigned", settled_at: at(20) }, { type: "task_failed", settled_at: at(20) }], shown: "Updates", unread: { updates: 1 } },
   { name: "a reply in the same second, after the snooze ended", items: [{ type: "mentioned", snoozed_until: "2026-12-22T10:20:00.100Z", settled_at: "2026-12-22T10:20:00.900Z" }], shown: "Updates", unread: { updates: 1 } },
@@ -197,6 +210,8 @@ const CASES: Case[] = [
   { name: "a report from a server that does not mark waits", items: [RESULT], waits: true, shown: "Updates", unread: { updates: 1 } },
 
   // An agent is on it and nothing is new for the viewer.
+  { name: "the viewer put an agent to work instead of answering", items: [ASIDE], runs: ["me"], shown: "Working" },
+  { name: "the same with several questions", items: [ASIDE, ASIDE], runs: ["me"], shown: "Working" },
   { name: "the result was read and another agent still runs", items: [{ ...RESULT, read: true }], runs: ["other"], shown: "Working" },
   { name: "the viewer asked for more after the result", items: [RESULT], runs: ["me"], shown: "Working" },
   { name: "the viewer asked for more after a handoff became the result", items: [{ ...RESULT, result_at: at(20), settled_at: at(22) }], runs: ["me"], shown: "Working" },
@@ -226,7 +241,7 @@ describe("where an issue shows in the Multica 1.0 Inbox", () => {
   it("does not take someone else's new run, or the viewer's earlier one, for asking again", () => {
     expect(look({ items: [RESULT], runs: ["other"] }).shown).toEqual(["Updates"]);
     expect(look({ items: [RESULT], runs: ["earlier"] }).shown).toEqual(["Updates"]);
-    // A question is settled by its answer, not by a run.
+    // A run alone does not set a question aside: answering another one starts one too.
     expect(look({ items: [QUESTION], runs: ["me"] }).shown).toEqual(["Needs me"]);
     expect(look({ items: [QUESTION], runs: ["handoff"] }).shown).toEqual(["Needs me"]);
   });
@@ -281,6 +296,8 @@ describe("the notification a row presents", () => {
     ["a failed run over a later comment", [{ type: "task_failed" }, {}], "item-0"],
     ["the newest thing to act on", [{ type: "task_failed" }, { type: "mentioned" }, {}], "item-1"],
     ["the newest again once what it asked is settled", [{ type: "mentioned", settled_at: at(20) }, {}], "item-1"],
+    ["the newest again once the question is set aside", [ASIDE, {}], "item-1"],
+    ["a new question over the one set aside", [ASIDE, {}, QUESTION, {}], "item-2"],
     ["a comment over a later live handoff's question", [{}, { ...QUESTION, details: { squad_handoff: "true" } }, {}], "item-2"],
   ])("is %s", (_name, items, shown) => {
     expect(present(items)).toBe(shown);
@@ -299,5 +316,27 @@ describe("the notification a row presents", () => {
       [ISSUE, { isWorking: true, isQueued: false, runningTasks: [run("me", 1)], queuedTasks: [] }],
     ]);
     expect(present([{ type: "mentioned" }, {}], { activityByIssueId })).toBe("item-1");
+  });
+});
+
+/** The questions an Updates row says are still open (MUL-12436). */
+describe("the open questions a row is marked with", () => {
+  const mark = (...items: Partial<InboxItem>[]) => {
+    const raw = items.map(notification);
+    const placement = buildV1InboxPlacement({ items: raw, activityByIssueId: new Map(), pendingAppRequests: [] });
+    const row = presentV1InboxItem([...raw].reverse(), placement);
+    return v1OpenQuestionMarks([row], placement).get(row.id);
+  };
+
+  it.each<[string, Partial<InboxItem>[], number | undefined]>([
+    ["the question set aside", [ASIDE, RESULT], 1],
+    ["every one of them, read or not", [ASIDE, { ...ASIDE, read: true }, RESULT], 2],
+    ["nothing once it is answered or archived", [{ ...ASIDE, archived: true }, RESULT], undefined],
+    ["nothing once it is dismissed", [{ ...FOLLOW_UP, settled_at: at(20) }, RESULT], undefined],
+    ["nothing for a handoff's question", [{ ...ASIDE, details: { squad_handoff: "true" } }, RESULT], undefined],
+    ["nothing when the row shows the only question", [RESULT, ASIDE], undefined],
+    ["both when the row shows one of two", [ASIDE, RESULT, ASIDE], 2],
+  ])("counts %s", (_name, items, count) => {
+    expect(mark(...items)).toBe(count);
   });
 });

@@ -203,13 +203,22 @@ func (s *AutopilotService) dispatchChatTurn(
 		return skipped
 	}
 
+	fallbackLang := "their UI language (or English if unset)"
+	if target.principal.Valid && s.Queries != nil {
+		if owner, err := s.Queries.GetUser(ctx, target.principal); err == nil {
+			if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+				_, label := ResolveSupportedUILocale(lang)
+				fallbackLang = fmt.Sprintf("their UI language: %s", label)
+			}
+		}
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Scheduled Project Check-In: %s]\n", ap.Title)
 	if desc := strings.TrimSpace(ap.Description.String); desc != "" {
 		b.WriteString(desc)
 		b.WriteString("\n")
 	}
-	b.WriteString("\nInstructions: If there are meaningful updates, anomalies, or blockers, post a concise digest in this Project chat. If everything is healthy with nothing new to report, end the turn with no text output so the chat stays quiet.")
+	fmt.Fprintf(&b, "\nInstructions: If there are meaningful updates, anomalies, or blockers, post a concise digest in this Project chat. If everything is healthy with nothing new to report, end the turn with no text output so the chat stays quiet.\nLanguage: write your private digest in the language of this member's project conversation — honor any explicit reply-language instruction and its scope from the member first; otherwise match the member's current conversation language, falling back to %s only if there is no conversation language basis yet. Do not switch languages because of this English prompt, issue titles/comments, task receipts, or quoted text. Keep shared issues and the Project Overview in the project's existing language convention (or the deliverable language the member requested).", fallbackLang)
 
 	ctxMeta, _ := json.Marshal(map[string]any{
 		"autopilot_chat_turn": true,

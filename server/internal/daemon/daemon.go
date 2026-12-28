@@ -9850,6 +9850,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// local_directory still fails closed.
 	var agentMcpConfig json.RawMessage
 	var effectiveMcpConfig json.RawMessage
+	var injectedMcpServers []string
 	var claudeMcpOverlayOnly bool
 	var codexMcpAuthHome string
 	if provider == "codex" {
@@ -9914,6 +9915,15 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 				agentMcpConfig = task.Agent.McpConfigWithoutApps
 				taskLog.Info("mcp_config: left out the Connected Apps servers; the runtime cannot load them", "provider", provider)
 			}
+			if task.Agent.AppsOverlayMerged {
+				injectedMcpServers = appsOverlayMcpServers(agentMcpConfig, task.Agent.McpConfigWithoutApps)
+			}
+			for _, item := range remoteMCPHandlers {
+				injectedMcpServers = append(injectedMcpServers, item.serverName)
+			}
+			if pluginHookHandler != nil {
+				injectedMcpServers = append(injectedMcpServers, pluginHookMCPServerName)
+			}
 			effectiveMcpConfig = agentMcpConfig
 			if provider == "claude" && task.Agent.AppsOverlayMerged &&
 				inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && !hasExtraLocalMCP {
@@ -9953,10 +9963,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 						routePath := "plugins/" + pluginHookToolsDigest(acceptedPluginHookTools)
 						routes[routePath] = sessionMCPRoute{
 							kind:       sessionMCPRouteHandler,
-							serverName: "multica-plugins",
+							serverName: pluginHookMCPServerName,
 							handler:    pluginHookHandler,
 						}
-						localServers["multica-plugins"] = map[string]any{
+						localServers[pluginHookMCPServerName] = map[string]any{
 							"type": "http",
 							"url":  "http://" + proxyAddr + "/s/" + slotToken + "/" + routePath,
 						}
@@ -11012,15 +11022,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}
-	// In the user's repository, keep the runtime brief's rule files and the
-	// steering hooks file out of the agent's own `git add -A`. After custom
-	// env, which may carry its own GIT_CONFIG_* entries.
+	// In the user's repository, keep the runtime brief's rule files, the
+	// steering hooks file and a local worktree's other runtime files out of the
+	// agent's own `git add -A`. After custom env, which may carry its own
+	// GIT_CONFIG_* entries.
 	var agentGitExcludes []string
 	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
 		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
 	}
 	if localWorktreeHooksFile != "" {
 		agentGitExcludes = append(agentGitExcludes, "/"+localWorktreeHooksFile)
+	}
+	if env.LocalWorktree != nil {
+		runtimeFiles, err := env.LocalWorktree.RuntimeFileGitExcludes(env.RootDir, provider)
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("list worktree runtime files: %w", err)
+		}
+		agentGitExcludes = append(agentGitExcludes, runtimeFiles...)
 	}
 	if len(agentGitExcludes) > 0 {
 		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
@@ -11345,6 +11363,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		ExtraArgs:              extraArgs,
 		CustomArgs:             customArgs,
 		McpConfig:              mcpConfig,
+		InjectedMcpServers:     injectedMcpServers,
 		ClaudeMcpOverlayOnly:   claudeMcpOverlayOnly,
 		ThinkingLevel:          thinkingLevel,
 		ServiceTier:            serviceTier,
