@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -792,7 +793,7 @@ func (h *Handler) ProjectCheckin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := service.ProjectCheckinService{Tasks: h.TaskService, FeatureFlags: h.FeatureFlags}
-	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost)
+	status, err := svc.ProjectCheckin(r.Context(), ws, id, user, r.Header.Get("Accept-Language"), r.Method == http.MethodPost, requestCookieLocale(r))
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, status)
@@ -1098,6 +1099,40 @@ type projectKickoffTaskContext struct {
 	ProjectID      string `json:"project_id"`
 }
 
+// requestCookieLocale reads the web client's `multica-locale` cookie when
+// present so users without a saved `"user".language` still get their active UI
+// locale on HTTP-triggered project actions.
+func requestCookieLocale(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	c, err := r.Cookie("multica-locale")
+	if err != nil || c == nil {
+		return ""
+	}
+	decoded, err := url.QueryUnescape(strings.TrimSpace(c.Value))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(decoded)
+}
+
+// requestPreferredLocales returns the caller's HTTP locale hints in priority
+// order (explicit `multica-locale` cookie before browser `Accept-Language`).
+func requestPreferredLocales(r *http.Request) []string {
+	if r == nil {
+		return nil
+	}
+	var out []string
+	if cookie := requestCookieLocale(r); cookie != "" {
+		out = append(out, cookie)
+	}
+	if al := strings.TrimSpace(r.Header.Get("Accept-Language")); al != "" {
+		out = append(out, al)
+	}
+	return out
+}
+
 // tryEnqueueProjectLeadKickoff best-effort enqueues a single, hidden,
 // context-aware opening turn for a Project's newly bound Lead Agent (MUL-11612).
 // Runs in its own short transaction after project commit so kickoff eligibility
@@ -1109,6 +1144,7 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 	session db.ChatSession,
 	createdResources []db.ProjectResource,
 	isLegacyAdoption bool,
+	requestLocales ...string,
 ) {
 	if h.TaskService == nil || !leadAgent.RuntimeID.Valid || project.ArchivedAt.Valid {
 		return
@@ -1165,7 +1201,18 @@ func (h *Handler) tryEnqueueProjectLeadKickoff(
 		}
 	}
 
-	prompt := buildProjectLeadKickoffPrompt(project, resources, existingIssues, issuePrefix, isLegacyAdoption)
+	localePrefs := make([]string, 0, 1+len(requestLocales))
+	if session.CreatorID.Valid {
+		if owner, uerr := h.Queries.GetUser(ctx, session.CreatorID); uerr == nil {
+			if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+				localePrefs = append(localePrefs, lang)
+			}
+		}
+	}
+	localePrefs = append(localePrefs, requestLocales...)
+	_, memberLanguageLabel := service.ResolveSupportedUILocale(localePrefs...)
+
+	prompt := buildProjectLeadKickoffPrompt(project, resources, existingIssues, issuePrefix, isLegacyAdoption, memberLanguageLabel)
 	ctxJSON, _ := json.Marshal(projectKickoffTaskContext{
 		ProjectKickoff: true,
 		ProjectID:      uuidToString(project.ID),
@@ -1257,7 +1304,11 @@ func buildProjectLeadKickoffPrompt(
 	existingIssues []db.ListIssuesRow,
 	issuePrefix string,
 	isLegacyAdoption bool,
+	memberLanguageLabel string,
 ) string {
+	if strings.TrimSpace(memberLanguageLabel) == "" {
+		_, memberLanguageLabel = service.ResolveSupportedUILocale()
+	}
 	desc := strings.TrimSpace(project.Description.String)
 	hasDesc := desc != ""
 	hasResources := len(resources) > 0
@@ -1294,7 +1345,7 @@ func buildProjectLeadKickoffPrompt(
 	}
 
 	b.WriteString("\nOpening Discipline (strictly follow):\n")
-	b.WriteString("1. Respond in the same language as the project title/context (e.g. Chinese if the project uses Chinese, otherwise English).\n")
+	fmt.Fprintf(&b, "1. Respond in the member's UI language: %s — even if the project title, overview, resources, or existing issues are in another language. Keep exact project names, issue identifiers, and technical terms as written rather than translating them.\n", memberLanguageLabel)
 	b.WriteString("2. READ-ONLY opening turn: do NOT create, update, or dispatch any issues, and do NOT modify the Project Overview yet. Wait for the user to confirm before taking write actions.\n")
 	b.WriteString("3. Stay fast and lightweight: do NOT run deep repository scans or heavy shell commands during this opening greeting.\n")
 

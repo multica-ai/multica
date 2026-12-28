@@ -108,7 +108,7 @@ This summary is a working recap injected when the conversation rolls over into a
 Rules:
 - Merge the EXISTING SUMMARY (if present) with the NEW MESSAGES into one updated, concise summary.
 - Separate facts clearly under these headings (in the conversation's primary language):
-  1. Confirmed User Decisions & Authorizations — ONLY decisions, constraints, and authorizations the human explicitly confirmed. Keep who, target/issue, exact action, conditions, and timeframe/release bounds intact (e.g. which issue, whether only implementation vs merge/deploy is approved, temporary vs pre-release).
+  1. Confirmed User Decisions & Authorizations — ONLY decisions, constraints, and authorizations the human explicitly confirmed (including any explicit reply-language or deliverable-language instruction and its scope). Keep who, target/issue, exact action, conditions, and timeframe/release bounds intact (e.g. which issue, whether only implementation vs merge/deploy is approved, temporary vs pre-release).
   2. Lead Suggestions / Unconfirmed Proposals — options, extensions, or approaches proposed by the Lead Agent that the user has NOT explicitly confirmed. Never promote an unconfirmed suggestion into a confirmed decision or mandatory requirement.
   3. Open Items & Uncertainties — unresolved questions, blockers, pending next steps, and anything lacking clear confirmation. Keep uncertainty explicit instead of guessing.
 - Preserve exact polarity, negation, modality, and qualifiers: never flip "remove" vs "keep", "optional / for reference" vs "must follow", or "approved implementation" vs "approved merge / deploy".
