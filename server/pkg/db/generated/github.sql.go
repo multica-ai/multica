@@ -602,6 +602,33 @@ func (q *Queries) ListGitHubInstallationsWithConnectedBy(ctx context.Context, wo
 	return items, nil
 }
 
+const listGitHubPullRequestLinkerIDs = `-- name: ListGitHubPullRequestLinkerIDs :many
+SELECT DISTINCT linked_by_id::uuid AS linker_id FROM issue_pull_request
+WHERE pull_request_id = $1 AND linked_by_id IS NOT NULL
+`
+
+// Everyone whose daemons ListLocalSyncedOpenGitHubPRsForOwner lists this PR for
+// while it is an open local PR.
+func (q *Queries) ListGitHubPullRequestLinkerIDs(ctx context.Context, pullRequestID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listGitHubPullRequestLinkerIDs, pullRequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var linker_id pgtype.UUID
+		if err := rows.Scan(&linker_id); err != nil {
+			return nil, err
+		}
+		items = append(items, linker_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueIDsForPullRequest = `-- name: ListIssueIDsForPullRequest :many
 SELECT issue_id FROM issue_pull_request
 WHERE pull_request_id = $1

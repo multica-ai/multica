@@ -308,6 +308,7 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	var (
 		pr             db.GithubPullRequest
 		prevState      string
+		newLink        bool
 		touched        = map[pgtype.UUID]struct{}{}
 		linkedIssueIDs = make([]string, 0)
 	)
@@ -355,12 +356,14 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 				permits:   func(string) bool { return true },
 				ambiguous: func(string) bool { return false },
 				link: func(issueID pgtype.UUID) (int64, error) {
-					return q.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
+					rows, err := q.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
 						IssueID:             issueID,
 						PullRequestID:       pr.ID,
 						LinkedByID:          ownerUUID,
 						ExpectedPrUpdatedAt: pr.PrUpdatedAt,
 					})
+					newLink = newLink || rows > 0
+					return rows, err
 				},
 				unlink: func(issueID pgtype.UUID) (int64, error) {
 					return q.UnlinkLocalIssueFromPullRequest(ctx, db.UnlinkLocalIssueFromPullRequestParams{
@@ -428,6 +431,13 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		}
 	}
 
+	// A routine re-sync of an open PR changes neither, so it sends no hint.
+	// This runs before the re-check below: a newer sync that supersedes this
+	// one finds the link and state already in place and would not hint.
+	if isOpenPRState(state) && (newLink || !isOpenPRState(prevState)) {
+		h.notifyLocalPRLinkers(ctx, ws.ID, pr.ID)
+	}
+
 	// Re-check ownership/version after commit before triggering post-commit
 	// side effects so a superseding App webhook or newer update owns the
 	// issue auto-completion and realtime broadcast.
@@ -448,6 +458,28 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		"linked_issue_ids": linkedIssueIDs,
 	})
 	return true
+}
+
+// isOpenPRState matches the states ListLocalSyncedOpenGitHubPRsForOwner lists.
+func isOpenPRState(state string) bool {
+	return state == "open" || state == "draft"
+}
+
+// notifyLocalPRLinkers tells the daemons of everyone who linked prID that
+// their local-prs list may have gained it. Best-effort: a daemon that misses
+// the hint finds the PR on its fallback poll.
+func (h *Handler) notifyLocalPRLinkers(ctx context.Context, workspaceID, prID pgtype.UUID) {
+	if h.DaemonLocalPRs == nil {
+		return
+	}
+	linkerIDs, err := h.Queries.ListGitHubPullRequestLinkerIDs(ctx, prID)
+	if err != nil {
+		slog.WarnContext(ctx, "local github pr hint: list linkers failed", "pull_request_id", uuidToString(prID), "error", err)
+		return
+	}
+	for _, linkerID := range linkerIDs {
+		h.DaemonLocalPRs.NotifyLocalPRsChanged(uuidToString(linkerID), uuidToString(workspaceID))
+	}
 }
 
 func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UUID, headSHA string, item daemonSyncGitHubPRItem) (applied bool, lostOwnership bool) {
@@ -713,16 +745,8 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 	if err != nil {
 		return linkedPR{}, false
 	}
-	if pr.InstallationID > 0 && (state == "open" || state == "draft") {
+	if pr.InstallationID > 0 && isOpenPRState(state) {
 		h.PRRefresh.Enqueue(pr.InstallationID, repoOwner, repoName, payload.Number)
 	}
-	return linkedPR{
-		ID:        pr.ID,
-		Provider:  "github",
-		Number:    pr.PrNumber,
-		RepoOwner: pr.RepoOwner,
-		RepoName:  pr.RepoName,
-		URL:       pr.HtmlUrl,
-		github:    true,
-	}, true
+	return linkedGitHubPR(pr), true
 }
