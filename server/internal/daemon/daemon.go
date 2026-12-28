@@ -413,6 +413,20 @@ func removeLocalWorktreeSupplementHooks(workDir, hooksFile string) error {
 	return nil
 }
 
+// traecliHookCommand returns the hook that keeps a TRAE run's subagents in the
+// foreground, or nil when the run has to go without them. Windows is excluded
+// because the POSIX quoting of the hook command is not verified there.
+func traecliHookCommand(provider string) []string {
+	if provider != "traecli" || runtime.GOOS == "windows" {
+		return nil
+	}
+	executable, err := resolveSelfExecutable()
+	if err != nil {
+		return nil
+	}
+	return []string{executable, agent.TraecliHookHelperArg}
+}
+
 func defaultExecutionEnvironmentCommand() ([]string, error) {
 	executable, err := resolveSelfExecutable()
 	if err != nil {
@@ -11310,6 +11324,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
+		TraecliHookCommand:         traecliHookCommand(provider),
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
 		Model:                      model,
