@@ -79,7 +79,7 @@ The gate checks all six update metadata files (`latest-mac.yml`,
 `latest-x64-mac.yml`, `latest.yml`, `latest-arm64.yml`, `latest-linux.yml`, and
 `latest-linux-arm64.yml`), their version against the tag, and each referenced
 artifact's architecture, upload status, and byte size. It also requires all six
-CLI targets in both legacy and versioned archive names plus `checksums.txt`.
+CLI targets in both legacy and versioned archive names.
 macOS update metadata must reference the ZIP; Windows requires EXE and Linux
 AppImage. Missing blockmaps do not block promotion.
 
@@ -95,6 +95,15 @@ and before packaging/upload for explicit publishing builds. The release skill
 requires code signing so an unsigned build cannot skip that hook. These host
 checks do not run for unsigned local builds or other platforms. The gate does not
 download large binaries to recalculate SHA-512.
+
+Once everything else is in place, the gate rebuilds `checksums.txt` and then
+promotes. GoReleaser's own manifest lists only the CLI archives because Desktop
+packages are uploaded later. The rebuilt one uses GitHub's SHA-256 digest of each
+uploaded file and covers the CLI archives, the Desktop packages, and their
+blockmaps. A download without a digest blocks promotion. If the upload fails, the
+release can be left without `checksums.txt`; dispatch the workflow again to restore
+it. After replacing an asset on a published release, dispatch the workflow to
+refresh its line, even if that version is already Latest.
 
 Missing or inconsistent assets produce a `waiting` result with a list of blockers
 and leave Latest unchanged. This is normal when macOS and CI finish in either
