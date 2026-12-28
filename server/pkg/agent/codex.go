@@ -66,10 +66,8 @@ const (
 	// first output, so silence alone does not separate a slow model from a hung
 	// one (GH #13904). Six default windows outlast Codex's own 5 minute stream
 	// idle timeout, so Codex gets to report a dead stream itself.
-	codexFirstTurnMaxWindows = 6
-	// Hard cap on first-turn window restarts, whatever retry count Codex reports.
-	codexFirstTurnReconnectRearmLimit = 5
-	defaultCodexHandshakeTimeout      = 30 * time.Second
+	codexFirstTurnMaxWindows     = 6
+	defaultCodexHandshakeTimeout = 30 * time.Second
 	// defaultCodexTurnInterruptTimeout gives app-server a short, bounded window to
 	// finish an interrupted turn and report its final token usage before the
 	// process is torn down. This mirrors the native Codex stop flow without
@@ -1749,8 +1747,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		lastSemanticActivity := time.Now()
 		lastSemanticActivityDescription := "turn/start"
 		// lastReconnect is the latest reconnect reason since the last progress.
-		// Reconnects never reset the semantic timer. Before first progress,
-		// counted ones restart the first-turn window: each is a fresh stream attempt.
+		// Reconnects never reset the semantic timer.
 		lastReconnect := ""
 		semanticTimer := time.NewTimer(semanticInactivityTimeout)
 		defer semanticTimer.Stop()
@@ -1763,9 +1760,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		var firstTurnNoProgressTimerC <-chan time.Time
 		firstTurnProgressObserved := false
 		firstTurnArmedAt := time.Now()
-		firstTurnRearmsLeft := codexFirstTurnReconnectRearmLimit
 		firstTurnRearmed := false
-		// Reconnects and quiet windows both extend the wait, but share this end.
+		// Codex repeats its offline notice while it cannot connect and says
+		// nothing once it can, so one notice does not mean it is still offline.
+		var offlineSince time.Time
+		stillOffline := false
 		firstTurnLatest := firstTurnArmedAt.Add(codexFirstTurnMaxWindows * firstTurnNoProgressTimeout)
 		turnStarted := false
 		if waitingForTurn {
@@ -1796,19 +1795,14 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			case event := <-semanticActivityCh:
 				if event.reconnect != "" {
 					lastReconnect = event.reconnect
-					// An explicit first-turn override stays a ceiling.
-					if firstTurnNoProgressTimerC != nil && event.counted && opts.FirstTurnNoProgressTimeout <= 0 && firstTurnRearmsLeft > 0 {
-						end := time.Now().Add(firstTurnNoProgressTimeout)
-						if end.After(firstTurnLatest) {
-							end = firstTurnLatest
-						}
-						deadline, hasDeadline := runCtx.Deadline()
-						// Strictly inside both, so this watchdog still fires first.
-						if end.Before(lastSemanticActivity.Add(semanticInactivityTimeout)) && (!hasDeadline || end.Before(deadline)) {
-							firstTurnRearmsLeft--
-							firstTurnRearmed = true
-							resetTimer(firstTurnNoProgressTimer, time.Until(end))
-						}
+					if event.counted {
+						offlineSince = time.Time{}
+					} else if offlineSince.IsZero() {
+						offlineSince = time.Now()
+					} else if firstTurnNoProgressTimerC != nil && opts.FirstTurnNoProgressTimeout <= 0 &&
+						time.Since(offlineSince) >= firstTurnNoProgressTimeout {
+						stillOffline = true
+						resetTimer(firstTurnNoProgressTimer, 0)
 					}
 					break
 				}
@@ -1832,11 +1826,12 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					}
 				}
 			case <-firstTurnNoProgressTimerC:
-				// Keep waiting for a turn that is only silent. A reconnect, a
-				// model catalog failure or a missing turn/started ends it now,
+				// Silence is not a failure, and neither is a counted retry:
+				// Codex bounds those itself. Only staying offline, a model
+				// catalog failure or a missing turn/started ends the turn now,
 				// and so does an explicit first-turn override.
 				if left := time.Until(firstTurnLatest); opts.FirstTurnNoProgressTimeout <= 0 && left > 0 && turnStarted &&
-					lastReconnect == "" && !proc.stderrBuf.SignalSince(turnStderrStart) {
+					!stillOffline && !proc.stderrBuf.SignalSince(turnStderrStart) {
 					firstTurnRearmed = true
 					firstTurnNoProgressTimer.Reset(min(firstTurnNoProgressTimeout, left))
 					b.cfg.Logger.Info("codex still waiting for the first model output",
