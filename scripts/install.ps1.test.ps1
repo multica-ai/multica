@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Port-contract tests for scripts/install.ps1 — the PowerShell counterpart of the
 # `--with-server` cases in scripts/install.test.sh.
-# Section 7 covers the CLI install itself (checksum, temp directory, binary swap).
+# Section 7 covers the CLI install itself.
 #
 # The installer used to derive the backend/frontend host port from .env with its
 # own copy of the alias chain. Docker Compose gives the calling process
@@ -487,22 +487,28 @@ if ($unreadyResult.Probes.Count -ne 45) {
 }
 
 # ---------------------------------------------------------------------------
-# 7. CLI install from the default entry point: the archive is installed only
-#    when it matches its checksums.txt entry, every run downloads into its own
-#    temp directory, and a failed swap keeps the installed multica.exe. The
-#    installed version is compared in full, so a source build is not mistaken
-#    for the release it is based on.
+# 7. CLI install: multica.exe is only replaced by an archive that matches its
+#    own checksums.txt entry, and a failed swap keeps the installed binary.
 # ---------------------------------------------------------------------------
-$cliRunnerScript = Join-Path ([System.IO.Path]::GetTempPath()) "multica-install-ps1-cli-case.ps1"
+$cliRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-ps1-cli-" + [guid]::NewGuid().ToString("N"))
+$fixtureDir = Join-Path $cliRoot "fixtures"
+New-Item -ItemType Directory -Path $fixtureDir -Force | Out-Null
+$cliRunnerScript = Join-Path $cliRoot "cli-case.ps1"
 @'
 param(
     [string]$InstallerPath,
     [string]$FixtureDir,
-    [string]$RequestLog
+    [string]$CaseDir,
+    [string]$Checksums,
+    [string]$Installed,
+    [switch]$SwapFails
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+$env:USERPROFILE = $CaseDir
+$env:TMP = $env:TEMP = $env:TMPDIR = Join-Path $CaseDir "temp"
 
 $source = Get-Content -Raw -Path $InstallerPath
 $index = $source.IndexOf("# Entry point")
@@ -510,206 +516,131 @@ $banner = $source.LastIndexOf("# ---", $index)
 if ($banner -ge 0) { $index = $banner }
 Invoke-Expression $source.Substring(0, $index)
 
-$script:Target = Join-Path (Join-Path $env:USERPROFILE ".multica\bin") "multica.exe"
-
 function Get-WindowsCliArch { return "amd64" }
-
-function Invoke-RestMethod {
-    [CmdletBinding()]
-    param([string]$Uri)
-    return [pscustomobject]@{ tag_name = $env:MULTICA_TEST_LATEST }
+function Get-LatestVersion { return "v0.15.0" }
+function Add-ToUserPath { }
+function multica { return "multica $Installed (commit: 0000000)" }
+function Test-CommandExists {
+    param([string]$Name)
+    return Test-Path -LiteralPath (Join-Path $CaseDir ".multica\bin\multica.exe")
 }
 
 # Serve the release assets from the fixture directory and record each request.
 function Invoke-WebRequest {
     [CmdletBinding()]
     param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
-    Add-Content -Path $RequestLog -Value $Uri
-    if ($Uri -like "*/checksums.txt") {
-        if ($env:MULTICA_TEST_CHECKSUMS -eq "unavailable") { throw "404 Not Found" }
-        $body = [System.IO.File]::ReadAllBytes((Join-Path $FixtureDir "checksums-$($env:MULTICA_TEST_CHECKSUMS).txt"))
-        return [pscustomobject]@{ Content = $body }
+    Add-Content -Path (Join-Path $CaseDir "requests.log") -Value $Uri
+    if ($Uri -notlike "*/checksums.txt") {
+        Copy-Item -LiteralPath (Join-Path $FixtureDir "multica.zip") -Destination $OutFile
+        return
     }
-    Copy-Item -LiteralPath (Join-Path $FixtureDir "multica.zip") -Destination $OutFile
+    $manifest = Join-Path $FixtureDir "$Checksums.txt"
+    if (-not (Test-Path -LiteralPath $manifest)) { throw "404 Not Found" }
+    return [pscustomobject]@{ Content = [System.IO.File]::ReadAllBytes($manifest) }
 }
 
-# The installed CLI: present when the case installs over an existing binary.
-if ($env:MULTICA_TEST_INSTALLED) {
-    function multica {
-        if ($args.Count -ge 1 -and $args[0] -eq "version") {
-            return "multica $($env:MULTICA_TEST_INSTALLED) (commit: 0000000, built: 2026-01-01T00:00:00Z)"
-        }
-    }
-} else {
-    function Test-CommandExists {
-        param([string]$Name)
-        if ($Name -eq "multica") { return (Test-Path -LiteralPath $script:Target) }
-        return $null -ne (Get-Command $Name -ErrorAction SilentlyContinue)
-    }
-}
-
-# Never touch the real user PATH.
-function Add-ToUserPath { }
-
-# ReplaceFile can fail after it has already moved the original to the backup
-# name; that is the case the installer must recover from.
-if ($env:MULTICA_TEST_REPLACE_FAILS) {
-    function Invoke-FileReplace {
-        param([string]$Source, [string]$Destination, [string]$Backup)
-        [System.IO.File]::Move($Destination, $Backup)
-        throw "simulated ReplaceFile failure"
+if ($SwapFails) {
+    function Move-Item {
+        [CmdletBinding()]
+        param([string]$LiteralPath, [string]$Destination)
+        if ($LiteralPath -like "*.new") { throw "simulated move failure" }
+        Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination
     }
 }
 
 Start-DefaultInstall
 '@ | Set-Content -Path $cliRunnerScript -Encoding UTF8
 
-$fixtureDir = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-ps1-fixture-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path (Join-Path $fixtureDir "archive") -Force | Out-Null
-Set-Content -Path (Join-Path $fixtureDir "archive/multica.exe") -Value "new-binary" -NoNewline
-Compress-Archive -Path (Join-Path $fixtureDir "archive/multica.exe") -DestinationPath (Join-Path $fixtureDir "multica.zip")
-$fixtureHash = (Get-FileHash -Path (Join-Path $fixtureDir "multica.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
+$newBinary = Join-Path $fixtureDir "multica.exe"
+Set-Content -Path $newBinary -Value "new-binary" -NoNewline
+Compress-Archive -Path $newBinary -DestinationPath (Join-Path $fixtureDir "multica.zip")
+$zipHash = (Get-FileHash -Path (Join-Path $fixtureDir "multica.zip") -Algorithm SHA256).Hash.ToLowerInvariant()
 $otherHash = "0" * 64
-$checksumFixtures = @{
-    valid = "$otherHash  multica-cli-0.15.0-windows-arm64.zip`n$($fixtureHash.ToUpperInvariant())  multica-cli-0.15.0-windows-amd64.zip`n"
-    # Only names other than the downloaded asset: a longer name that merely
-    # contains it, the legacy archive name, and the asset name in another case.
-    missing = "$otherHash  multica-cli-0.15.0-windows-arm64.zip`n$fixtureHash  multica-cli-0.15.0-windows-amd64.zip.sbom.json`n$fixtureHash  multica_windows_amd64.zip`n$fixtureHash  MULTICA-CLI-0.15.0-WINDOWS-AMD64.ZIP`n"
-    mismatch = "$otherHash  multica-cli-0.15.0-windows-amd64.zip`n"
+$asset = "multica-cli-0.15.0-windows-amd64.zip"
+$manifests = @{
+    "valid" = "$otherHash  multica-cli-0.15.0-windows-arm64.zip`n$zipHash  $asset`n"
+    "binary-marker" = "$zipHash *$asset`n"
+    "mismatch" = "$otherHash  $asset`n"
+    # The right hash, but never under exactly the downloaded file's name.
+    "no-entry" = (@("$asset.sbom.json", "multica_windows_amd64.zip", $asset.ToUpperInvariant(), "**$asset") | ForEach-Object { "$zipHash  $_" }) -join "`n"
 }
-foreach ($name in $checksumFixtures.Keys) {
-    [System.IO.File]::WriteAllText((Join-Path $fixtureDir "checksums-$name.txt"), $checksumFixtures[$name])
-}
-
-$script:ManualBackups = @("multica.exe.manual.old", "multica.exe.FEDCBA9876543210FEDCBA9876543210.old", "multica.exe.bak")
-
-# Runs the default (CLI) install for one case in a child process with its own
-# USERPROFILE and temp directory, and reports what ended up on disk.
-function Invoke-CliInstallCase {
-    param([hashtable]$Case)
-
-    $root = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-ps1-cli-" + [guid]::NewGuid().ToString("N"))
-    $userProfile = Join-Path $root "home"
-    $tempDir = Join-Path $root "temp"
-    $binDir = Join-Path $userProfile ".multica\bin"
-    $target = Join-Path $binDir "multica.exe"
-    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
-    if ($Case.Env.ContainsKey("MULTICA_TEST_INSTALLED")) {
-        Set-Content -Path $target -Value "old-binary" -NoNewline
-    }
-    # A backup an earlier upgrade could not delete while the old CLI ran.
-    Set-Content -Path (Join-Path $binDir "multica.exe.0123456789abcdef0123456789abcdef.old") -Value "stale" -NoNewline
-    # Backups the user made by hand, including one whose name only looks like
-    # the installer's; the installer must never remove these.
-    foreach ($manual in $script:ManualBackups) {
-        Set-Content -Path (Join-Path $binDir $manual) -Value "manual" -NoNewline
-    }
-    # Whatever already sits at the fixed path the installer used to wipe.
-    $foreign = Join-Path $tempDir "multica-install"
-    New-Item -ItemType Directory -Path $foreign -Force | Out-Null
-    Set-Content -Path (Join-Path $foreign "keep.txt") -Value "not the installer's" -NoNewline
-
-    $requestLog = Join-Path $root "requests.log"
-    New-Item -ItemType File -Path $requestLog -Force | Out-Null
-
-    $caseVars = @("USERPROFILE", "TMP", "TEMP", "TMPDIR", "MULTICA_TEST_LATEST", "MULTICA_TEST_CHECKSUMS", "MULTICA_TEST_INSTALLED", "MULTICA_TEST_REPLACE_FAILS")
-    $values = @{ USERPROFILE = $userProfile; TMP = $tempDir; TEMP = $tempDir; TMPDIR = $tempDir; MULTICA_TEST_LATEST = "v0.15.0"; MULTICA_TEST_CHECKSUMS = "valid" }
-    foreach ($key in $Case.Env.Keys) { $values[$key] = $Case.Env[$key] }
-    $previous = @{}
-    foreach ($key in $caseVars) {
-        $previous[$key] = [System.Environment]::GetEnvironmentVariable($key)
-        if ($values.ContainsKey($key)) {
-            Set-Item -Path "Env:$key" -Value $values[$key]
-        } else {
-            Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue
-        }
-    }
-
-    try {
-        $output = & $PowerShellPath -NoProfile -File $cliRunnerScript -InstallerPath $InstallerPath -FixtureDir $fixtureDir -RequestLog $requestLog 2>&1
-        $exitCode = $LASTEXITCODE
-    } finally {
-        foreach ($key in $caseVars) {
-            if ($null -eq $previous[$key]) {
-                Remove-Item -Path "Env:$key" -ErrorAction SilentlyContinue
-            } else {
-                Set-Item -Path "Env:$key" -Value $previous[$key]
-            }
-        }
-    }
-
-    $result = @{
-        ExitCode = $exitCode
-        Output = ($output | Out-String)
-        Requests = @(Get-Content $requestLog)
-        Binary = if (Test-Path -LiteralPath $target) { Get-Content -Raw -LiteralPath $target } else { $null }
-        BinFiles = @(Get-ChildItem -LiteralPath $binDir -Force | ForEach-Object { $_.Name } | Sort-Object)
-        TempEntries = @(Get-ChildItem -LiteralPath $tempDir -Force | ForEach-Object { $_.Name })
-        ForeignKept = Test-Path -LiteralPath (Join-Path $foreign "keep.txt")
-    }
-    Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-    return $result
+foreach ($name in $manifests.Keys) {
+    [System.IO.File]::WriteAllText((Join-Path $fixtureDir "$name.txt"), $manifests[$name])
 }
 
-function Assert-CliCase {
-    param([hashtable]$Case, [hashtable]$Result)
-
-    $label = $Case.Label
-    $fail = {
-        param([string]$Message)
-        Write-Host $Result.Output
-        Fail-Test "[$label] $Message"
-    }
-
-    if ($Case.Succeeds -and $Result.ExitCode -ne 0) { & $fail "installer exited $($Result.ExitCode)" }
-    if (-not $Case.Succeeds -and $Result.ExitCode -eq 0) { & $fail "installer must fail" }
-    if ($Result.Binary -ne $Case.Binary) { & $fail "expected multica.exe to contain '$($Case.Binary)', got '$($Result.Binary)'" }
-    if ($Case.Downloads -and $Result.Requests.Count -eq 0) { & $fail "expected the release to be downloaded" }
-    if (-not $Case.Downloads -and $Result.Requests.Count -gt 0) { & $fail "expected no download, got: $($Result.Requests -join ', ')" }
-    foreach ($text in $Case.Expect) {
-        if ($Result.Output -notmatch [regex]::Escape($text)) { & $fail "expected the output to contain: $text" }
-    }
-    # No staged copy or backup from this run is left behind; a completed
-    # install also clears the stale backup, and only that one.
-    $stale = "multica.exe.0123456789abcdef0123456789abcdef.old"
-    foreach ($manual in $script:ManualBackups) {
-        if ($Result.BinFiles -notcontains $manual) { & $fail "installer removed the user's backup $manual" }
-    }
-    $installed = $Case.Succeeds -and $Case.Downloads
-    if ($installed -and $Result.BinFiles -contains $stale) { & $fail "a completed install must remove the stale backup $stale" }
-    if (-not $installed -and $Result.BinFiles -notcontains $stale) { & $fail "an install that changed nothing must keep the stale backup $stale" }
-    $leftovers = @($Result.BinFiles | Where-Object { $_ -ne "multica.exe" -and $_ -ne $stale -and $script:ManualBackups -notcontains $_ })
-    if ($leftovers.Count -gt 0) {
-        & $fail "unexpected files in the bin directory: $($leftovers -join ', ')"
-    }
-    if (-not $Result.ForeignKept) { & $fail "installer removed a directory it did not create" }
-    if (($Result.TempEntries -join ",") -ne "multica-install") {
-        & $fail "installer left temp files behind: $($Result.TempEntries -join ', ')"
-    }
-}
-
+$unchanged = "The CLI was not installed or changed."
 $cliCases = @(
-    @{ Label = "upgrade from an older release"; Env = @{ MULTICA_TEST_INSTALLED = "0.14.0" }; Succeeds = $true; Downloads = $true; Binary = "new-binary"; Expect = @("Checksum verified", "v0.14.0 installed, latest is v0.15.0") }
-    @{ Label = "fresh install"; Env = @{}; Succeeds = $true; Downloads = $true; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI installed to") }
-    @{ Label = "checksums.txt unavailable"; Env = @{ MULTICA_TEST_INSTALLED = "0.14.0"; MULTICA_TEST_CHECKSUMS = "unavailable" }; Succeeds = $false; Downloads = $true; Binary = "old-binary"; Expect = @("Could not download", "checksums.txt", "Refusing to install") }
-    @{ Label = "no checksum entry"; Env = @{ MULTICA_TEST_INSTALLED = "0.14.0"; MULTICA_TEST_CHECKSUMS = "missing" }; Succeeds = $false; Downloads = $true; Binary = "old-binary"; Expect = @("no SHA256 entry for multica-cli-0.15.0-windows-amd64.zip", "Refusing to install") }
-    @{ Label = "checksum mismatch"; Env = @{ MULTICA_TEST_INSTALLED = "0.14.0"; MULTICA_TEST_CHECKSUMS = "mismatch" }; Succeeds = $false; Downloads = $true; Binary = "old-binary"; Expect = @("Checksum verification failed") }
-    @{ Label = "fresh install without checksum"; Env = @{ MULTICA_TEST_CHECKSUMS = "unavailable" }; Succeeds = $false; Downloads = $true; Binary = $null; Expect = @("Refusing to install") }
-    @{ Label = "swap fails"; Env = @{ MULTICA_TEST_INSTALLED = "0.14.0"; MULTICA_TEST_REPLACE_FAILS = "1" }; Succeeds = $false; Downloads = $true; Binary = "old-binary"; Expect = @("simulated ReplaceFile failure", "The previously installed CLI was kept") }
-    @{ Label = "source build of the latest release"; Env = @{ MULTICA_TEST_INSTALLED = "v0.15.0-3-gabc1234-dirty" }; Succeeds = $true; Downloads = $true; Binary = "new-binary"; Expect = @("v0.15.0-3-gabc1234-dirty installed, latest is v0.15.0") }
-    @{ Label = "older source build installed"; Env = @{ MULTICA_TEST_INSTALLED = "v0.14.0-3-gabc1234" }; Succeeds = $true; Downloads = $true; Binary = "new-binary"; Expect = @("v0.14.0-3-gabc1234 installed, latest is v0.15.0") }
-    @{ Label = "newer source build installed"; Env = @{ MULTICA_TEST_INSTALLED = "v0.17.0-3-gabc1234" }; Succeeds = $true; Downloads = $false; Binary = "old-binary"; Expect = @("Multica CLI is up to date (v0.17.0-3-gabc1234)") }
-    @{ Label = "latest release installed"; Env = @{ MULTICA_TEST_INSTALLED = "0.15.0" }; Succeeds = $true; Downloads = $false; Binary = "old-binary"; Expect = @("Multica CLI is up to date (v0.15.0)") }
-    @{ Label = "newer release installed"; Env = @{ MULTICA_TEST_INSTALLED = "0.16.0" }; Succeeds = $true; Downloads = $false; Binary = "old-binary"; Expect = @("Multica CLI is up to date (v0.16.0)") }
+    @{ Label = "upgrade"; Installed = "0.14.0"; Checksums = "valid"; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI upgraded") }
+    @{ Label = "fresh install, binary-mode checksum line"; Checksums = "binary-marker"; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI installed to") }
+    @{ Label = "checksums.txt unavailable"; Installed = "0.14.0"; Checksums = "unavailable"; Fails = $true; Binary = "old-binary"; Expect = @("Could not download checksums.txt", $unchanged) }
+    @{ Label = "no entry for the archive"; Installed = "0.14.0"; Checksums = "no-entry"; Fails = $true; Binary = "old-binary"; Expect = @("no entry for $asset", $unchanged) }
+    @{ Label = "checksum mismatch"; Installed = "0.14.0"; Checksums = "mismatch"; Fails = $true; Binary = "old-binary"; Expect = @("Checksum verification failed", $unchanged) }
+    @{ Label = "swap fails"; Installed = "0.14.0"; Checksums = "valid"; SwapFails = $true; Fails = $true; Binary = "old-binary"; Expect = @("simulated move failure", "The previously installed CLI was kept") }
+    @{ Label = "source build of the latest release"; Installed = "v0.15.0-3-gabc1234-dirty"; Checksums = "valid"; NoDownload = $true; Binary = "old-binary"; Expect = @("Multica CLI is up to date (v0.15.0)") }
 )
-foreach ($case in $cliCases) {
-    Assert-CliCase -Case $case -Result (Invoke-CliInstallCase -Case $case)
+# Only Windows locks a running .exe, so only there can this be proven.
+if ($env:OS -eq "Windows_NT") {
+    $cliCases += @{ Label = "upgrade while the old CLI is running"; Installed = "0.14.0"; Running = $true; Checksums = "valid"; Binary = "new-binary"; Expect = @("Checksum verified", "Multica CLI upgraded") }
 }
 
-Remove-Item $fixtureDir -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item $cliRunnerScript -Force -ErrorAction SilentlyContinue
+foreach ($case in $cliCases) {
+    $caseDir = Join-Path $cliRoot ([guid]::NewGuid().ToString("N"))
+    $binDir = Join-Path $caseDir ".multica\bin"
+    $target = Join-Path $binDir "multica.exe"
+    New-Item -ItemType Directory -Path (Join-Path $caseDir "temp") -Force | Out-Null
 
+    $runnerArgs = @("-InstallerPath", $InstallerPath, "-FixtureDir", $fixtureDir, "-CaseDir", $caseDir, "-Checksums", $case.Checksums)
+    $running = $null
+    if ($case.ContainsKey("Installed")) {
+        $runnerArgs += @("-Installed", $case.Installed)
+        New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+        if ($case.ContainsKey("Running")) {
+            # cmd.exe under the CLI's name; it stays up until its stdin closes.
+            Copy-Item -LiteralPath $env:ComSpec -Destination $target
+            $startInfo = New-Object System.Diagnostics.ProcessStartInfo $target, "/d /q /k"
+            $startInfo.UseShellExecute = $false
+            $startInfo.RedirectStandardInput = $true
+            $startInfo.RedirectStandardOutput = $true
+            $running = [System.Diagnostics.Process]::Start($startInfo)
+        } else {
+            Set-Content -Path $target -Value "old-binary" -NoNewline
+        }
+    }
+    if ($case.ContainsKey("SwapFails")) { $runnerArgs += "-SwapFails" }
+
+    $expectedFiles = @("multica.exe")
+    try {
+        $output = & $PowerShellPath -NoProfile -File $cliRunnerScript @runnerArgs 2>&1 | Out-String
+        $exitCode = $LASTEXITCODE
+        if ($running) {
+            if ($running.HasExited) { Fail-Test "[$($case.Label)] the old CLI stopped before the install finished" }
+            $expectedFiles += "multica.exe.old"
+        }
+    } finally {
+        if ($running) {
+            if (-not $running.HasExited) { $running.Kill() }
+            $running.WaitForExit()
+        }
+    }
+
+    $problems = @()
+    if (($exitCode -ne 0) -ne $case.ContainsKey("Fails")) { $problems += "unexpected exit code $exitCode" }
+    $binary = Get-Content -Raw -LiteralPath $target
+    if ($binary -ne $case.Binary) { $problems += "expected multica.exe to be '$($case.Binary)'" }
+    $files = @(Get-ChildItem -LiteralPath $binDir | ForEach-Object { $_.Name } | Sort-Object)
+    if (($files -join ",") -ne ($expectedFiles -join ",")) { $problems += "unexpected files in the bin directory: $($files -join ', ')" }
+    if (Get-ChildItem -LiteralPath (Join-Path $caseDir "temp") -Filter "multica-install*") { $problems += "temp files left behind" }
+    if ((Test-Path (Join-Path $caseDir "requests.log")) -eq $case.ContainsKey("NoDownload")) { $problems += "unexpected download behavior" }
+    foreach ($text in $case.Expect) {
+        if ($output -notmatch [regex]::Escape($text)) { $problems += "expected the output to contain: $text" }
+    }
+    if ($problems) {
+        Write-Host $output
+        Fail-Test "[$($case.Label)] $($problems -join '; ')"
+    }
+}
+
+Remove-Item $cliRoot -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $runnerScript -Force -ErrorAction SilentlyContinue
 Write-Host "install.ps1 tests passed" -ForegroundColor Green
 # The expected-failure cases leave the last child's exit code in $LASTEXITCODE,

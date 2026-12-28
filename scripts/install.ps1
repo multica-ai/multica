@@ -342,11 +342,7 @@ function Get-WindowsCliArch {
 function Get-InstalledCliVersion {
     try {
         $firstLine = multica version 2>$null | Select-Object -First 1
-        # Keep the whole version token, including any pre-release or build
-        # suffix. A source build reports e.g. "v0.15.0-3-gabc1234"; cutting it
-        # down to "v0.15.0" made it compare equal to the release and skip the
-        # upgrade.
-        if ("$firstLine" -match '\b(v?\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]+)?)') {
+        if ("$firstLine" -match '\b(v?\d+(?:\.\d+)+)\b') {
             $version = $Matches[1]
             if ($version -notlike 'v*') {
                 $version = "v$version"
@@ -358,97 +354,59 @@ function Get-InstalledCliVersion {
     return $null
 }
 
-# SHA256 recorded for FileName in a checksums.txt body ("<sha256>  <file>"
-# per line, as written by sha256sum / GoReleaser), in lower case; $null when no
-# line names exactly that file (case-sensitive, as release asset names are).
+# SHA256 recorded for FileName in a checksums.txt body ("<sha256>  <file>" per
+# line), in lower case; $null when no line names exactly that file.
 function Get-ChecksumEntry {
-    param(
-        [string]$Content,
-        [string]$FileName
-    )
+    param([string]$Content, [string]$FileName)
 
-    foreach ($line in ("$Content" -split "`r?`n")) {
-        $fields = @($line.Trim() -split "\s+")
-        if ($fields.Count -ne 2 -or $fields[0] -notmatch '^[0-9A-Fa-f]{64}$') {
-            continue
-        }
-        $name = $fields[1].TrimStart('*')
-        if ($name -ceq $FileName) {
-            return $fields[0].ToLowerInvariant()
+    foreach ($line in ($Content -split "`r?`n")) {
+        # sha256sum marks binary mode with a single "*" before the name.
+        if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(\S+)\s*$' -and $Matches[2] -ceq $FileName) {
+            return $Matches[1].ToLowerInvariant()
         }
     }
     return $null
 }
 
-# Win32 ReplaceFile, kept behind a function so tests can simulate a failure.
-function Invoke-FileReplace {
-    param([string]$Source, [string]$Destination, [string]$Backup)
-    [System.IO.File]::Replace($Source, $Destination, $Backup)
-}
-
-# Remove backups left by earlier installs: either still locked by the old
-# binary when that install finished, or left behind when a failed swap could
-# not restore them. Only called once a new multica.exe is in place, so none of
-# them is needed for recovery any more, and only names the installer itself
-# generates ("multica.exe.<32 hex digits>.old") are touched, so backups a user
-# made by hand stay.
-function Remove-InstallerBackups {
-    param([string]$BinDir)
-
-    Get-ChildItem -LiteralPath $BinDir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -cmatch '^multica\.exe\.[0-9a-f]{32}\.old$' } |
-        Remove-Item -Force -ErrorAction SilentlyContinue
-}
-
-# Put a verified multica.exe in place without ever leaving BinDir without a
-# working binary. The new file is first staged next to the target, because
-# ReplaceFile only works within one volume and %TEMP% may be elsewhere; the
-# swap then keeps the old binary as a backup, which is restored if the swap
-# fails part-way.
+# Swap a verified multica.exe into BinDir the way `multica update` does (see
+# server/internal/cli/update_windows.go): Windows refuses to overwrite a running
+# .exe but allows renaming it, so the old binary is moved aside and put back if
+# the new one cannot take its place. While the old binary is still running,
+# multica.exe.old cannot be deleted; the CLI removes it on a later start.
 function Install-CliExecutable {
     param([string]$Source, [string]$BinDir)
 
     $target = Join-Path $BinDir "multica.exe"
-    $suffix = [guid]::NewGuid().ToString("N")
-    $staged = Join-Path $BinDir "multica.exe.$suffix.new"
-    $backup = Join-Path $BinDir "multica.exe.$suffix.old"
+    $staged = "$target.new"
+    $old = "$target.old"
+    $movedAside = $false
 
     try {
+        # %TEMP% may be on another volume, so copy first and only rename below.
         Copy-Item -LiteralPath $Source -Destination $staged -Force
-    } catch {
-        Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
-        Write-Fail "Could not stage the new CLI binary in $($BinDir): $_"
-    }
-
-    if (-not (Test-Path -LiteralPath $target)) {
-        try {
-            [System.IO.File]::Move($staged, $target)
-        } catch {
-            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
-            Write-Fail "Could not install the CLI binary to $($target): $_"
+        if (Test-Path -LiteralPath $target) {
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+            Move-Item -LiteralPath $target -Destination $old
+            $movedAside = $true
         }
-        Remove-InstallerBackups -BinDir $BinDir
-        return
-    }
-
-    try {
-        Invoke-FileReplace -Source $staged -Destination $target -Backup $backup
+        Move-Item -LiteralPath $staged -Destination $target
     } catch {
-        $reason = "$_"
-        if (-not (Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $backup)) {
-            try { [System.IO.File]::Move($backup, $target) } catch {}
+        $message = "Could not install the CLI to ${target}: $_"
+        if ($movedAside) {
+            try {
+                Move-Item -LiteralPath $old -Destination $target
+            } catch {
+                Write-Fail "$message`n  The previous CLI could not be put back. Rename $old to multica.exe to restore it."
+            }
         }
         Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $target) {
-            Write-Fail "Could not replace $($target): $reason`n  The previously installed CLI was kept. Stop any running multica process (for example: multica daemon stop) and re-run the installer."
+            $message += "`n  The previously installed CLI was kept. Stop any running multica process (for example: multica daemon stop) and re-run the installer."
         }
-        Write-Fail "Could not replace $($target): $reason`n  The previous binary could not be restored; it may still be at $backup."
+        Write-Fail $message
     }
 
-    # Still locked while the old binary runs (e.g. the daemon); the next
-    # successful install removes it.
-    Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
-    Remove-InstallerBackups -BinDir $BinDir
+    Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
 }
 
 # ---------------------------------------------------------------------------
@@ -470,58 +428,52 @@ function Install-CliBinary {
 
     $version = $latest.TrimStart('v')
     $releaseAsset = "multica-cli-$version-windows-$arch.zip"
-    $url = "https://github.com/multica-ai/multica/releases/download/$latest/$releaseAsset"
-    $checksumUrl = "https://github.com/multica-ai/multica/releases/download/$latest/checksums.txt"
+    $releaseUrl = "https://github.com/multica-ai/multica/releases/download/$latest"
+    $binDir = Join-Path $env:USERPROFILE ".multica\bin"
 
-    # A fresh directory per run: a fixed name could collide with a concurrent
-    # install or with whatever else already sits at that path.
+    # One directory per run, so concurrent installs cannot swap each other's
+    # archive between verification and extraction.
     $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("multica-install-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
     try {
         $zipFile = Join-Path $tmpDir "multica.zip"
-        Write-Info "Downloading $url ..."
+        Write-Info "Downloading $releaseUrl/$releaseAsset ..."
         try {
-            Invoke-WebRequest -Uri $url -OutFile $zipFile -UseBasicParsing
+            Invoke-WebRequest -Uri "$releaseUrl/$releaseAsset" -OutFile $zipFile -UseBasicParsing
         } catch {
             Write-Fail "Failed to download CLI binary: $_"
         }
 
-        # Verify the SHA256 checksum. Nothing is installed unless the archive
-        # matches the entry published in the release's checksums.txt.
-        $checksumContent = $null
+        # Nothing is extracted or installed unless the archive matches its entry
+        # in the release's checksums.txt. In self-host mode the server is already
+        # running by now, so these errors only speak for the CLI.
         try {
-            $checksums = Invoke-WebRequest -Uri $checksumUrl -UseBasicParsing -ErrorAction Stop
+            $checksums = Invoke-WebRequest -Uri "$releaseUrl/checksums.txt" -UseBasicParsing -ErrorAction Stop
             $checksumContent = if ($checksums.Content -is [byte[]]) {
                 [System.Text.Encoding]::UTF8.GetString($checksums.Content)
             } else {
                 [string]$checksums.Content
             }
         } catch {
-            Write-Fail "Could not download $checksumUrl ($_). Refusing to install a CLI binary that cannot be verified; nothing was changed."
+            Write-Fail "Could not download checksums.txt, so the CLI download cannot be verified: $_`n  The CLI was not installed or changed. Re-run the installer to try again."
         }
-
         $expectedHash = Get-ChecksumEntry -Content $checksumContent -FileName $releaseAsset
         if (-not $expectedHash) {
-            Write-Fail "checksums.txt has no SHA256 entry for $releaseAsset. Refusing to install a CLI binary that cannot be verified; nothing was changed."
+            Write-Fail "checksums.txt has no entry for $releaseAsset, so the CLI download cannot be verified.`n  The CLI was not installed or changed."
         }
         $actualHash = (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($actualHash -ne $expectedHash) {
-            Write-Fail "Checksum verification failed. Expected: $expectedHash, Got: $actualHash"
+            Write-Fail "Checksum verification failed. Expected: $expectedHash, Got: $actualHash`n  The CLI was not installed or changed."
         }
         Write-Ok "Checksum verified"
 
         Expand-Archive -LiteralPath $zipFile -DestinationPath $tmpDir -Force
-
-        $exeSrc = Join-Path $tmpDir "multica.exe"
-        if (-not (Test-Path -LiteralPath $exeSrc)) {
-            $exeSrc = Get-ChildItem -LiteralPath $tmpDir -Filter "multica.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
-        }
-        if (-not $exeSrc -or -not (Test-Path -LiteralPath $exeSrc)) {
+        $exeSrc = Get-ChildItem -LiteralPath $tmpDir -Filter "multica.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $exeSrc) {
             Write-Fail "multica.exe not found in downloaded archive."
         }
 
-        $binDir = Join-Path $env:USERPROFILE ".multica\bin"
         if (-not (Test-Path -LiteralPath $binDir)) {
             New-Item -ItemType Directory -Path $binDir -Force | Out-Null
         }
@@ -549,34 +501,24 @@ function Add-ToUserPath {
     Write-Info "Added $Dir to user PATH (restart your terminal for other sessions to pick it up)."
 }
 
-# Whether the installed CLI version needs no upgrade to the latest release.
-# Numeric versions are compared by value, so a newer build is never replaced
-# by an older release. When the numbers are equal, an installed version with a
-# suffix (a source build such as v0.15.0-3-gabc1234, or a pre-release) is
-# replaced by the release itself.
-function Test-CliUpToDate {
-    param([string]$Installed, [string]$Latest)
-
-    if (-not $Installed) { return $false }
-    if (-not $Latest) { return $true }
-
-    $pattern = '^v?(\d+(?:\.\d+){1,3})(.*)$'
-    if ($Installed -notmatch $pattern) { return ($Installed -replace '^v','') -eq ($Latest -replace '^v','') }
-    $installedCore = [System.Version]$Matches[1]
-    $installedSuffix = $Matches[2]
-    if ($Latest -notmatch $pattern) { return ($Installed -replace '^v','') -eq ($Latest -replace '^v','') }
-    $latestCore = [System.Version]$Matches[1]
-
-    if ($installedCore -ne $latestCore) { return $installedCore -gt $latestCore }
-    return -not $installedSuffix
-}
-
 function Install-Cli {
     if (Test-CommandExists "multica") {
         $currentVer = Get-InstalledCliVersion
         $latestVer = Get-LatestVersion
 
-        if (Test-CliUpToDate -Installed $currentVer -Latest $latestVer) {
+        $currentCmp = if ($currentVer) { $currentVer -replace '^v','' } else { $null }
+        $latestCmp = if ($latestVer) { $latestVer -replace '^v','' } else { $null }
+
+        $isUpToDate = $currentCmp -and -not $latestCmp
+        if (-not $isUpToDate) {
+            try {
+                $isUpToDate = $currentCmp -and $latestCmp -and ([System.Version]$currentCmp -ge [System.Version]$latestCmp)
+            } catch {
+                $isUpToDate = $currentCmp -and $latestCmp -and ($currentCmp -eq $latestCmp)
+            }
+        }
+
+        if ($isUpToDate) {
             Write-Ok "Multica CLI is up to date ($currentVer)"
             return
         }
