@@ -458,8 +458,9 @@ func antigravityWhitespaceOnlyTurn(ctx context.Context, appDataDir, conversation
 			} else if rec.Type == "USER_INPUT" && rec.StepIndex != nil && *rec.StepIndex == start {
 				opened, blank, visible, uploaded = true, false, false, false
 			} else if opened && rec.Type == "PLANNER_RESPONSE" && rec.Source == "MODEL" && rec.Status == "DONE" {
+				// agy omits content from a step that only calls tools.
 				var text *string
-				if json.Unmarshal(rec.Content, &text) != nil {
+				if len(rec.Content) > 0 && json.Unmarshal(rec.Content, &text) != nil {
 					return false
 				}
 				reply := ""
@@ -483,7 +484,7 @@ func antigravityWhitespaceOnlyTurn(ctx context.Context, appDataDir, conversation
 					uploaded = uploaded || upload
 				}
 			} else if rec.Type != "" && rec.Type != "PLANNER_RESPONSE" && rec.Type != "CHECKPOINT" {
-				visible = false
+				blank, visible = false, false
 			}
 		}
 		if err != nil {

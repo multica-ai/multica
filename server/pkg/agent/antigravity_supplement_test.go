@@ -570,6 +570,7 @@ func TestAntigravitySupplementStopContinuesWhitespaceOnlyTurn(t *testing.T) {
 	}{
 		"whitespace-only reply":           {[]string{blank}, stopEvent(), true, true},
 		"a search naming the words":       {[]string{command("null", "rg -n upload server/cmd/multica/cmd_attachment.go"), blank}, stopEvent(), true, true},
+		"a tool step without content":     {[]string{`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"ls\""}}]}`, toolResult, blank}, stopEvent(), true, true},
 		"no model reply":                  {nil, stopEvent(), true, false},
 		"a tool step's stray newline":     {[]string{command(`"\n"`, "ls"), noText}, stopEvent(), true, false},
 		"visible reply":                   {[]string{fmt.Sprintf(text, "Done.")}, stopEvent(), true, false},
