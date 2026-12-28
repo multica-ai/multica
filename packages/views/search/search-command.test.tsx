@@ -217,6 +217,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => {
     ...actual,
     useWorkspacePaths: () => actual.paths.workspace("ws-test"),
     useWorkspaceFeatureEnabled: (flag: string) => flag === "multica_v1" && workbench.enabled,
+    useProjectWorkbenchEnabled: () => workbench.enabled,
     useCurrentWorkspace: () => ({ id: "ws-test", slug: "ws-test", name: "Test Workspace" }),
   };
 });
