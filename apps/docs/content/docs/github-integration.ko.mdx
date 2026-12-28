@@ -165,7 +165,7 @@ Repository permissions:
 | Issues | 선택 사항. Read and write를 허용하면 **관리형 Bot 신원**을 사용하는 에이전트가 GitHub 이슈에 댓글을 달거나 이슈를 닫을 수 있습니다. 설치에서 이 권한을 허용한 경우에만 에이전트 토큰에 포함됩니다. |
 | Checks | Read-only. CI 상태 표시에 사용. **관리형 Bot 신원** 에이전트 토큰에도 전달되어 에이전트가 check run을 읽을 수 있습니다 |
 | Commit statuses | Read-only. legacy status 형식의 CI 집계에 사용. **관리형 Bot 신원** 에이전트 토큰에도 전달됩니다 |
-| Actions | 선택 사항. Read-only 또는 Read and write. 같은 커밋에서 같은 워크플로의 새 실행으로 대체된, 취소된 실행을 CI 상태에서 제외하는 데 사용. **관리형 Bot 신원** 에이전트가 워크플로 실행과 로그를 읽을 수도 있습니다. Read and write를 허용하면 에이전트가 워크플로 실행을 다시 실행하거나 취소할 수도 있습니다 |
+| Actions | 선택 사항. Read-only 또는 Read and write. 같은 커밋에서 같은 워크플로의 새 실행으로 대체된, 취소된 실행과 실패한 작업을 CI 상태에서 제외하는 데 사용. **관리형 Bot 신원** 에이전트가 워크플로 실행과 로그를 읽을 수도 있습니다. Read and write를 허용하면 에이전트가 워크플로 실행을 다시 실행하거나 취소할 수도 있습니다 |
 | Workflows | 권장, Read and write. **관리형 Bot 신원** 에이전트가 `.github/workflows/` CI 파일을 생성하거나 수정할 수 있게 합니다. 설치에서 허용되면 에이전트 토큰에 자동으로 포함됩니다 |
 
 다음 이벤트를 구독합니다.
@@ -173,7 +173,9 @@ Repository permissions:
 - **Pull request**
 - CI와 merge 가능 여부 새로 고침을 트리거할 **Check suite**, **Check run**, **Status**
 
-PR snapshot 조회만으로는 Pull requests, Checks 및 Commit statuses REST API를 사용하며 Contents 권한이 필요하지 않습니다. **관리형 Bot 신원**을 사용하려면 Contents와 Pull requests 쓰기 권한이 필요합니다(Issues 쓰기 권한은 선택 사항). 선택 사항인 Actions 권한을 부여하면 해당 커밋의 워크플로 실행도 읽습니다. 부여하지 않으면 같은 워크플로의 새 실행이 통과해도 취소된 이전 실행은 실패로 계산됩니다. webhook·CI 이벤트·주기적 스캔에 의한 갱신은 Multica 태스크에 연결된 PR과 대화 웨이크업이 검사 완료를 기다리는 PR만 읽으므로, 그 밖의 PR이 많은 설치일수록 API 레이트 리밋 소모가 그만큼 줄어듭니다.
+PR snapshot 조회만으로는 Pull requests, Checks 및 Commit statuses REST API를 사용하며 Contents 권한이 필요하지 않습니다. **관리형 Bot 신원**을 사용하려면 Contents와 Pull requests 쓰기 권한이 필요합니다(Issues 쓰기 권한은 선택 사항). 선택 사항인 Actions 권한을 부여하면 해당 커밋의 워크플로 실행도 읽습니다. 부여하지 않으면 같은 워크플로의 새 실행이 통과해도 이전 실행의 취소와 실패는 실패로 계산됩니다. webhook·CI 이벤트·주기적 스캔에 의한 갱신은 Multica 태스크에 연결된 PR과 대화 웨이크업이 검사 완료를 기다리는 PR만 읽으므로, 그 밖의 PR이 많은 설치일수록 API 레이트 리밋 소모가 그만큼 줄어듭니다.
+
+Actions 권한이 있으면 같은 이벤트와 같은 PR에 대한 동일한 워크플로의 새 실행이 진행 중인 동안 CI 상태는 대기 중으로 유지됩니다. 같은 이름의 작업이 새 실행에서 통과하면 이전 실패는 더 이상 계산되지 않습니다. 새 실행이 그 작업을 건너뛰었거나, 한 실행에 같은 이름의 작업이 여러 개 있거나, 열려 있는 다른 PR이 같은 head 브랜치를 사용하면 계속 실패로 계산됩니다.
 
 <Callout type="warning">
 여기에는 OAuth Client secret이 아니라 **Webhook secret**이 필요합니다. 양쪽에 입력한 Webhook secret이 다르면 GitHub delivery가 `401 invalid signature`를 반환합니다.

@@ -79,7 +79,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.PriorSessionResumeUnavailable {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
-	resuming := task.PriorSessionID != "" && !opts.forFreshFallback
+	resuming := task.PriorSessionID != ""
 	var prior *sessionContextSnapshot
 	if resuming && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
 		prior = opts.priorContext
@@ -254,7 +254,6 @@ type promptOpts struct {
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
 	priorContext                *sessionContextSnapshot
-	forFreshFallback            bool
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
 }
 
@@ -317,14 +316,6 @@ func WithWorktreeCommitsAllLeftovers() PromptOption {
 // (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
 func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 	return func(o *promptOpts) { o.priorContext = snap }
-}
-
-// WithFreshFallbackContext marks a prompt built specifically as
-// ExecOptions.FreshFallbackPrompt for a brand-new thread created after a live
-// resume RPC fails. It emits non-empty Turn-1 baselines without emitting
-// resumed-session "no longer active" clear notices for empty fields.
-func WithFreshFallbackContext() PromptOption {
-	return func(o *promptOpts) { o.forFreshFallback = true }
 }
 
 // WithGitHubCLIAuthMode records the turn's effective GitHub CLI authentication

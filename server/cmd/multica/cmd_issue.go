@@ -3409,8 +3409,8 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
-		reportBlockedMentions(os.Stderr, steerTargets, result)
-		if result["no_agent_route"] == true {
+		implicitRefusal := reportBlockedMentions(os.Stderr, steerTargets, result)
+		if result["no_agent_route"] == true && !implicitRefusal {
 			fmt.Fprintln(os.Stderr, "This comment triggered no agent. If another agent should act on it and no wakeup covers that, mention the agent in a follow-up comment. Otherwise nothing is needed.")
 		}
 	}
