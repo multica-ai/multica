@@ -27,6 +27,7 @@ import {
   FolderOpen,
   GripVertical,
   Info,
+  KeyRound,
   Laptop,
   Lightbulb,
   MessageSquare,
@@ -38,6 +39,7 @@ import {
   ScrollText,
   Search,
   Server,
+  Smartphone,
   Square,
   Trash2,
   Users,
@@ -1351,6 +1353,108 @@ function CreateIssueArt() {
   );
 }
 
+/* ── Two-step verification: the two methods in profile settings ────── */
+
+function TwoFactorMethodArt({
+  icon,
+  label,
+  detail,
+  action,
+  primary,
+}: {
+  icon: ReactNode;
+  label: string;
+  detail: number;
+  action: string;
+  primary?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-2 px-3 py-2 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+      {icon}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-label font-medium">{label}</div>
+        <span className="mt-1.5 mb-1 block h-1.5 rounded-full bg-muted-foreground/30" style={{ width: detail }} />
+      </div>
+      <span
+        className={cn(
+          "inline-flex h-6 shrink-0 items-center rounded-md px-2 text-caption font-medium whitespace-nowrap",
+          primary ? "bg-primary text-primary-foreground" : "ring-1 ring-border",
+        )}
+      >
+        {action}
+      </span>
+    </div>
+  );
+}
+
+function TwoFactorArt() {
+  const { t } = useT("settings");
+  return (
+    <Surface className="top-4 left-6 w-[22rem]">
+      <div className="px-2 pt-3 pb-10">
+        <span className="px-1 text-body font-semibold">{t(($) => $.account.two_factor.title)}</span>
+        <div className="mt-2 rounded-lg ring-1 ring-border">
+          <TwoFactorMethodArt
+            icon={<KeyRound />}
+            label={t(($) => $.account.two_factor.passkey_label)}
+            detail={96}
+            action={t(($) => $.account.two_factor.add_passkey)}
+            primary
+          />
+          <div className="mx-3 h-px bg-surface-border" />
+          <TwoFactorMethodArt
+            icon={<Smartphone />}
+            label={t(($) => $.account.two_factor.authenticator_label)}
+            detail={120}
+            action={t(($) => $.account.two_factor.turn_on)}
+          />
+        </div>
+      </div>
+    </Surface>
+  );
+}
+
+/* ── Sidebar move: an issue dragged from one project onto another ──── */
+
+const SIDEBAR_MOVE_SAMPLE = { identifier: "MUL-128" };
+
+function SidebarIssueArt({ width, dragged }: { width: number; dragged?: boolean }) {
+  return (
+    <div className={cn("flex h-7 items-center gap-2 px-3", dragged && "opacity-40")}>
+      <StatusIcon status="todo" className="size-3.5 shrink-0" />
+      <span className="h-1.5 rounded-full bg-foreground/45" style={{ width }} />
+    </div>
+  );
+}
+
+function SidebarMoveArt() {
+  const { t } = useT("layout");
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[15rem]">
+        <div className="flex h-8 items-center gap-1 px-3">
+          <span className="text-label font-medium">{t(($) => $.nav.projects)}</span>
+          <ChevronDown className="size-3 text-muted-foreground" />
+          <Plus className="ml-auto size-3.5 text-muted-foreground" />
+        </div>
+        <div className="space-y-px px-1 pb-8">
+          <FolderTreeRow icon={<FolderKanban />} label={SAMPLE.webApp} />
+          <div className="ml-4">
+            <SidebarIssueArt width={104} />
+            <SidebarIssueArt width={84} dragged />
+          </div>
+          <FolderTreeRow icon={<FolderKanban />} label={SAMPLE.desktopApp} className="bg-accent ring-1 ring-surface-border" />
+        </div>
+      </Surface>
+      <Menu className="top-[7.9rem] left-[10.5rem] flex h-8 w-44 -rotate-3 items-center gap-2 px-2.5">
+        <StatusIcon status="todo" className="size-3.5 shrink-0" />
+        <span className="shrink-0 text-caption text-muted-foreground">{SIDEBAR_MOVE_SAMPLE.identifier}</span>
+        <span className="h-1.5 w-16 rounded-full bg-foreground/55" />
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1376,3 +1480,5 @@ export const SKILL_TRIGGER_HERO: WhatsNewHero = { ground: "ice", Art: SkillTrigg
 export const FILE_SPLIT_HERO: WhatsNewHero = { ground: "brand", Art: FileSplitArt };
 export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDatesArt };
 export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
+export const TWO_FACTOR_HERO: WhatsNewHero = { ground: "brand", Art: TwoFactorArt };
+export const SIDEBAR_MOVE_HERO: WhatsNewHero = { ground: "orange", Art: SidebarMoveArt };
