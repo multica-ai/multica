@@ -143,6 +143,22 @@
     "back_to_multica": "返回 Multica"
   },
   "navigation": {
-    "open_in_new_tab": "在新標籤頁開啟"
+    "open_in_new_tab": "在新標籤頁開啟",
+    "open_in_desktop": "在桌面版開啟"
+  },
+  "date_input": {
+    "placeholder": "試試 fri、下週五、12月25日...",
+    "invalid": "請輸入有效日期，例如 fri、下週五或 12月25日。"
+  },
+  "desktop_handoff": {
+    "prompt_title": "在桌面版開啟？",
+    "prompt_body": "開啟一次後，以後會自動跳轉",
+    "open_in_desktop": "在桌面版開啟",
+    "dont_ask_again": "不再提示",
+    "opening_title": "正在用桌面版開啟",
+    "opening_body": "沒反應？再試一次，或直接在網頁裡看。",
+    "disable_auto_open": "不再自動開啟",
+    "try_again": "再試一次",
+    "close": "關閉"
   }
 }

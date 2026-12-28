@@ -48,10 +48,12 @@ import {
   CollectionRowMenu,
   type CollectionColumn,
 } from "../layout/collection-list";
+import { useAppShell } from "../layout/app-shell-context";
 import { useT } from "../i18n";
 import { BUILTIN_VIEW_ICON, useBuiltinViewNavigation } from "./builtin-views";
 import { DeleteViewDialog } from "./delete-view-dialog";
 import { useIssueViewActions } from "./use-view-actions";
+import { ViewVisibilityMenuItems } from "./view-visibility-menu-items";
 
 type DirectoryScope = "all" | "builtin" | "mine" | "shared";
 const SCOPES: readonly DirectoryScope[] = ["all", "builtin", "mine", "shared"];
@@ -67,6 +69,7 @@ type DirectoryRow =
 export function AllViewsPage() {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
+  const v1Enabled = useAppShell()?.v1Enabled === true;
   const paths = useWorkspacePaths();
   const userId = useAuthStore((s) => s.user?.id);
   const actions = useIssueViewActions();
@@ -171,7 +174,8 @@ export function AllViewsPage() {
       align: "end",
       className: "tabular-nums",
       cell: (row) => {
-        const count = row.kind === "view" ? issueViewFilterCount(row.view.query) : 0;
+        const count =
+          row.kind === "view" ? issueViewFilterCount(row.view.query, row.view.scope_variant) : 0;
         return count > 0 ? count : <CollectionEmptyValue />;
       },
     },
@@ -207,6 +211,10 @@ export function AllViewsPage() {
       core: true,
       interactive: true,
       cell: (row) => {
+        // Under Multica 1.0, the three core built-in views are permanently
+        // anchored in the Issues section and other built-ins stay in All Views,
+        // so only custom saved views toggle in and out of the sidebar.
+        if (v1Enabled && row.kind === "builtin") return null;
         const name = rowName(row);
         const starred = actions.sidebar.isStarred(row.id);
         return (
@@ -275,6 +283,7 @@ export function AllViewsPage() {
                 <Link2 className="size-3.5" />
                 {t(($) => $.views.copy_link)}
               </DropdownMenuItem>
+              <ViewVisibilityMenuItems view={view} actions={actions} />
               {actions.canManage(view) && (
                 <>
                   <DropdownMenuSeparator />

@@ -7,9 +7,9 @@ import type { TestApiClient } from "./fixtures";
 const PROPERTY_COUNT = 20;
 
 /**
- * MUL-8280: the issue sidebar's "+ Add property" list is a Popover, which has
- * no height bound of its own. With a long workspace property catalog the list
- * ran past the bottom of the window and its tail options could not be reached.
+ * MUL-8280: the issue sidebar's add menu lists every property the issue does
+ * not have yet. With a long workspace property catalog the list ran past the
+ * bottom of the window and its tail options could not be reached.
  */
 test.describe("Issue sidebar add property", () => {
   let api: TestApiClient;
@@ -37,23 +37,23 @@ test.describe("Issue sidebar add property", () => {
     await page.goto(`/${slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
     await waitForPageText(page, title);
 
-    await page.locator("[data-right-sidebar-panel]").getByRole("button", { name: "Add property" }).click();
-    const popover = page.getByTestId("add-property-popover");
-    await expect(popover).toBeVisible();
+    await page.getByTestId("issue-sidebar-add-row").getByRole("button", { name: "Add" }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
 
     const viewport = page.viewportSize();
-    const box = await popover.boundingBox();
-    if (!viewport || !box) throw new Error("Could not measure the add property list");
+    const box = await menu.boundingBox();
+    if (!viewport || !box) throw new Error("Could not measure the add menu");
     expect(box.y).toBeGreaterThanOrEqual(0);
     expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
 
     // Wheel inside the list, then click the last option with the mouse: an
     // option outside the window is exactly what the report was about.
-    const last = popover.getByRole("button", { name: names[names.length - 1] });
-    await popover.hover();
+    const last = menu.getByRole("menuitem", { name: names[names.length - 1] });
+    await menu.hover();
     await page.mouse.wheel(0, 5000);
     // The list scrolls inside its own bounded box; wheel scrolling is async.
-    await expect.poll(() => popover.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(() => menu.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     await expect.poll(async () => {
       const b = await last.boundingBox();
       return b ? b.y + b.height : Infinity;
@@ -62,7 +62,7 @@ test.describe("Issue sidebar add property", () => {
     if (!lastBox) throw new Error("Could not measure the last option");
     await page.mouse.click(lastBox.x + lastBox.width / 2, lastBox.y + lastBox.height / 2);
 
-    await expect(popover).not.toBeVisible();
+    await expect(menu).not.toBeVisible();
     await expect(page.getByText(names[names.length - 1], { exact: true })).toBeVisible();
   });
 });

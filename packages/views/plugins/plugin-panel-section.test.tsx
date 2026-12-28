@@ -79,7 +79,7 @@ describe("PluginPanelSection", () => {
     data.flagEnabled = true;
   });
 
-  it("mounts an enabled issue_panel with an opaque nested plugin frame", () => {
+  it("mounts an unrestricted issue_panel with an opaque nested plugin frame", () => {
     data.installed.plugins = [installation()];
     render(<PluginPanelSection issueId="issue-1" />, { wrapper: Wrapper });
 
@@ -94,18 +94,13 @@ describe("PluginPanelSection", () => {
     expect(srcdoc).not.toContain('child.setAttribute("sandbox", "allow-scripts allow-same-origin")');
   });
 
-  it("keeps the section header free of settings-only menus", () => {
-    data.installed.plugins = [installation()];
-    render(<PluginPanelSection issueId="issue-1" />, { wrapper: Wrapper });
-    expect(screen.getByRole("button", { name: "Plugins" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Plugins options" })).not.toBeInTheDocument();
-  });
-
   it("preserves the mounted plugin frame across disclosure changes", () => {
     data.installed.plugins = [installation()];
     render(<PluginPanelSection issueId="issue-1" />, { wrapper: Wrapper });
     const frame = screen.getByTitle("Hello Panel — Hello");
-    const disclosure = screen.getByRole("button", { expanded: true });
+    const disclosure = screen.getByRole("button", { name: "Plugins", expanded: true });
+    expect(disclosure).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Plugins options" })).not.toBeInTheDocument();
     fireEvent.click(disclosure);
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTitle("Hello Panel — Hello")).toBe(frame);
@@ -137,12 +132,6 @@ describe("PluginPanelSection", () => {
     })];
     render(<PluginPanelSection issueId="issue-1" />, { wrapper: Wrapper });
     expect(screen.queryByTitle("Hello Panel — Hello")).not.toBeInTheDocument();
-  });
-
-  it("renders a surface that declares no platforms at all", () => {
-    data.installed.plugins = [installation()];
-    render(<PluginPanelSection issueId="issue-1" />, { wrapper: Wrapper });
-    expect(screen.getByTitle("Hello Panel — Hello")).toBeInTheDocument();
   });
 
   it("renders nothing when the feature flag is off", () => {

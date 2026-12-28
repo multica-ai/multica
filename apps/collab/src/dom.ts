@@ -7,7 +7,26 @@
  */
 import { Window } from "happy-dom";
 
-const win = new Window();
+// The Markdown it parses is whatever editors wrote. These are mostly
+// happy-dom's defaults, spelled out so an upgrade that changes one cannot
+// start running scripts or fetching URLs found in a document.
+const win = new Window({
+  settings: {
+    enableJavaScriptEvaluation: false,
+    disableJavaScriptFileLoading: true,
+    enableCSSFileLoading: false,
+    enableImageFileLoading: false,
+    enableIframePageLoading: false,
+    disableComputedStyleRendering: true,
+    handleDisabledFileLoadingAsSuccess: true,
+    navigation: {
+      disableMainFrameNavigation: true,
+      disableChildFrameNavigation: true,
+      disableChildPageNavigation: true,
+      disableFallbackToSetURL: true,
+    },
+  },
+});
 const globals = globalThis as Record<string, unknown>;
 for (const key of [
   "DOMParser",

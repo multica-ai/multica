@@ -82,6 +82,38 @@ describe("resolveTimelineHighlight", () => {
 });
 
 describe("getInboxDisplayTitle", () => {
+  it("shows the issue's current title once it has been renamed", () => {
+    expect(
+      getInboxDisplayTitle(item({ title: "Before rename", issue_title: "After rename" })),
+    ).toBe("After rename");
+    expect(getInboxDisplayTitle(item({ title: "Before rename" }))).toBe("Before rename");
+  });
+
+  it("shows a renamed quick-create issue's current title as is", () => {
+    const quickCreate = {
+      type: "quick_create_done" as const,
+      title: "Created OPS-42: Old",
+      details: { identifier: "OPS-42" },
+    };
+    expect(getInboxDisplayTitle(item({ ...quickCreate, issue_title: "New name" }))).toBe("New name");
+    expect(
+      getInboxDisplayTitle(item({ ...quickCreate, issue_title: "Created OPS-42: Investigate timeout" })),
+    ).toBe("Created OPS-42: Investigate timeout");
+    expect(getInboxDisplayTitle(item(quickCreate))).toBe("Old");
+  });
+
+  it("caps a long quick-create prompt title like web", () => {
+    const title = getInboxDisplayTitle(
+      item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: "a".repeat(200) } }),
+    );
+    expect(title).toBe(`${"a".repeat(80)}…`);
+    expect(
+      getInboxDisplayTitle(
+        item({ type: "quick_create_failed", issue_id: null, details: { original_prompt: "Fix login" } }),
+      ),
+    ).toBe("Fix login");
+  });
+
   it("uses the same stable quota title as web instead of backend fallback copy", () => {
     expect(
       getInboxDisplayTitle(

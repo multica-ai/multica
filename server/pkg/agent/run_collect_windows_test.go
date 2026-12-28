@@ -161,6 +161,23 @@ func TestWindowsRunCollectReturnsAndLeavesNoGoroutines(t *testing.T) {
 	windowsAssertNoGoroutineGrowth(t, before)
 }
 
+// Use a real child process to check that Antigravity resolves the same
+// mixed-case environment override that Windows delivers to the CLI.
+func TestWindowsRunCollectEnvMatchesAntigravityMcp(t *testing.T) {
+	env := append(os.Environ(), "AGY_MCP_CASE_TEST=daemon", "agy_mcp_case_test=custom")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	out, _, _, err := RunCollectQuiet(ctx, env, 0, nil, "cmd.exe", "/d", "/c", "echo", "%AGY_MCP_CASE_TEST%")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := strings.TrimSpace(string(out))
+	resolved := newAntigravityMcpEnvResolver(env).expand("${AGY_MCP_CASE_TEST}", map[string]bool{})
+	if child != "custom" || resolved != child {
+		t.Fatalf("child = %q, MCP = %q, want custom for both", child, resolved)
+	}
+}
+
 func TestWindowsRunCollectKillsDescendant(t *testing.T) {
 	tempDir := t.TempDir()
 	sourcePath := filepath.Join(tempDir, "fake_cli.go")

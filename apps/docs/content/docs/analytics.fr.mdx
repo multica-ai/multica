@@ -12,7 +12,7 @@ La page **Statistiques** de la barre latérale regroupe la consommation des agen
 
 La page a deux onglets, **Consommation** et **Erreurs**, qui partagent les filtres en haut à droite :
 
-- **Période** : `1d`, `7d`, `30d` (par défaut), `90d`, `180d`, `365d`. `1d` signifie aujourd'hui, à partir de minuit dans votre fuseau horaire, et non les dernières 24 heures.
+- **Période** : `1d`, `7d`, `30d` (par défaut), `90d`, `180d`, `365d`. `1d` signifie aujourd'hui, à partir de minuit dans votre fuseau horaire, et non les dernières 24 heures. Sur Multica Cloud, les périodes proposées dépendent du forfait ; voir [Forfaits et facturation](/billing#analytics-history).
 - **Projet** : **Tous les projets** par défaut. Avec un projet sélectionné, seules les exécutions des tâches de ce projet comptent ; celles qui n'appartiennent à aucune tâche, comme les exécutions de chat, sont exclues.
 - **Attribution** (affiché dès que l'espace de travail contient des squads) : **Toute attribution** par défaut. Choisissez **Agents autonomes uniquement** pour voir les exécutions qui ne passent par aucun squad, ou sélectionnez un squad précis pour limiter tous les graphiques, indicateurs et listes des deux onglets à ce squad — y compris les exécutions de son leader, les exécutions déléguées à ses membres et celles des sous-tâches créées par le squad.
 
@@ -83,6 +83,8 @@ Tous les coûts affichés dans Statistiques sont des estimations en USD, pas une
 - Certains modèles appliquent un tarif plus élevé au-delà d'une certaine longueur de prompt. Les données agrégées ne disent pas quelle était la longueur de chaque requête, tout est donc compté au tarif standard, et ces exécutions peuvent être sous-estimées.
 
 Les tokens sont transmis par l'outil de codage IA. Quand un outil n'en transmet aucun, l'exécution compte quand même dans le temps d'exécution et le nombre d'exécutions, mais n'ajoute ni tokens ni coût. Par exemple, le GitHub Copilot CLI actuel n'indique pas de nombre de tokens dans sa sortie ; les agents qui l'utilisent affichent donc `≥` et le nombre d'exécutions non transmises dans le classement.
+
+Si le daemon confirme que le fournisseur a refusé la première requête de Codex ou d’Antigravity pour dépassement de quota avant que le modèle ne commence à travailler, il transmet une consommation nulle. Si la consommation reste incertaine, elle reste non transmise. Les exécutions passées ne changent pas.
 
 ## Consommation d'un runtime
 

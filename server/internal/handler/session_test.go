@@ -195,3 +195,65 @@ func TestRefreshSession_MigratesLegacySession(t *testing.T) {
 		t.Error("the refreshed legacy session must carry a session id")
 	}
 }
+
+// requireSplitLoginSessions checks that a sign-in's cookie and response body
+// carry separate sessions, and that only the cookie is marked as a browser
+// login. Failures name the field, never the tokens.
+func requireSplitLoginSessions(t *testing.T, cookieToken, bodyToken string) {
+	t.Helper()
+	cookie, err := auth.ParseSessionToken(cookieToken)
+	if err != nil {
+		t.Fatalf("auth cookie does not parse: %v", err)
+	}
+	body, err := auth.ParseSessionToken(bodyToken)
+	if err != nil {
+		t.Fatalf("response token does not parse: %v", err)
+	}
+	if got := cookie[auth.SessionClientClaim]; got != auth.SessionClientLogin {
+		t.Errorf("auth cookie client = %v, want %q", got, auth.SessionClientLogin)
+	}
+	if got := body[auth.SessionClientClaim]; got != auth.SessionClientLoginToken {
+		t.Errorf("response token client = %v, want %q", got, auth.SessionClientLoginToken)
+	}
+	if cookie["sid"] == body["sid"] {
+		t.Error("the cookie and the response token must be separate sessions")
+	}
+}
+
+// A browser login presented as a bearer token renews as a body token; the
+// same session renewed through its cookie stays a browser login.
+func TestRefreshSession_BearerRenewalDropsTheBrowserLoginMarker(t *testing.T) {
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": testUserID, "email": handlerTestEmail, "sid": "sid-login",
+		"exp":                   time.Now().Add(auth.AuthRenewThreshold() / 2).Unix(),
+		auth.SessionClientClaim: auth.SessionClientLogin,
+	}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	clientOf := func(token string) any {
+		claims, err := auth.ParseSessionToken(token)
+		if err != nil {
+			t.Fatalf("renewed token does not parse: %v", err)
+		}
+		return claims[auth.SessionClientClaim]
+	}
+
+	var resp RefreshSessionResponse
+	testutil.Call(t, testHandler.RefreshSession, bearerRefreshRequest(t, signed)).
+		Want(http.StatusOK).JSON(&resp)
+	if got := clientOf(resp.Token); got != auth.SessionClientLoginToken {
+		t.Errorf("bearer renewal client = %v, want %q", got, auth.SessionClientLoginToken)
+	}
+
+	res := testutil.Call(t, testHandler.RefreshSession, cookieRefreshRequest(t, signed)).Want(http.StatusOK)
+	for _, c := range res.Result().Cookies() {
+		if c.Name == auth.AuthCookieName {
+			if got := clientOf(c.Value); got != auth.SessionClientLogin {
+				t.Errorf("cookie renewal client = %v, want %q", got, auth.SessionClientLogin)
+			}
+			return
+		}
+	}
+	t.Fatal("cookie renewal set no auth cookie")
+}

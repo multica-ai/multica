@@ -186,6 +186,117 @@ func assertUserCanManageInstallation(
 	return errGitHubInstallationNotAuthorized
 }
 
+type githubManageableInstallation struct {
+	InstallationID int64
+	AccountLogin   string
+	AccountType    string
+	AvatarURL      string
+}
+
+// listUserManageableInstallations enumerates every GitHub App installation the
+// OAuth user truly controls (owning User account or full repo-admin on an Org
+// installation), reusing the exact same ownership checks as
+// assertUserCanManageInstallation. Used by the pre-installed App connect flow
+// (#6280) when GitHub's install page never redirects back to /api/github/setup.
+func listUserManageableInstallations(
+	ctx context.Context,
+	client *http.Client,
+	userToken string,
+) ([]githubManageableInstallation, error) {
+	var userID int64
+	var userFetched bool
+	var out []githubManageableInstallation
+	seen := make(map[int64]struct{})
+
+	for page := 1; page <= githubUserInstallationsMaxPages; page++ {
+		endpoint := fmt.Sprintf(
+			"%s/user/installations?per_page=%d&page=%d",
+			strings.TrimRight(githubAPIBase, "/"),
+			githubUserInstallationsPageSize,
+			page,
+		)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, err
+		}
+		setGitHubAPIHeaders(req, userToken)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("list user installations: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, githubAPIResponseLimit))
+			resp.Body.Close()
+			return nil, fmt.Errorf("list user installations: github status %d", resp.StatusCode)
+		}
+		var body struct {
+			Installations []struct {
+				ID      int64 `json:"id"`
+				Account struct {
+					ID        int64  `json:"id"`
+					Login     string `json:"login"`
+					Type      string `json:"type"`
+					AvatarURL string `json:"avatar_url"`
+				} `json:"account"`
+			} `json:"installations"`
+		}
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, githubAPIResponseLimit)).Decode(&body)
+		resp.Body.Close()
+		if decodeErr != nil {
+			return nil, fmt.Errorf("decode user installations: %w", decodeErr)
+		}
+		for _, inst := range body.Installations {
+			if inst.ID <= 0 {
+				continue
+			}
+			if _, dup := seen[inst.ID]; dup {
+				continue
+			}
+			seen[inst.ID] = struct{}{}
+			switch inst.Account.Type {
+			case "User":
+				if !userFetched {
+					var u struct {
+						ID int64 `json:"id"`
+					}
+					if err := getGitHubOwnershipJSON(ctx, client, "/user", userToken, &u); err != nil {
+						return nil, err
+					}
+					userID = u.ID
+					userFetched = true
+				}
+				if userID > 0 && userID == inst.Account.ID {
+					out = append(out, githubManageableInstallation{
+						InstallationID: inst.ID,
+						AccountLogin:   strings.TrimSpace(inst.Account.Login),
+						AccountType:    "User",
+						AvatarURL:      strings.TrimSpace(inst.Account.AvatarURL),
+					})
+				}
+			case "Organization":
+				err := assertUserAdministersInstallationRepositories(ctx, client, userToken, inst.ID)
+				if err == nil {
+					out = append(out, githubManageableInstallation{
+						InstallationID: inst.ID,
+						AccountLogin:   strings.TrimSpace(inst.Account.Login),
+						AccountType:    "Organization",
+						AvatarURL:      strings.TrimSpace(inst.Account.AvatarURL),
+					})
+				} else if !errors.Is(err, errGitHubInstallationNotAuthorized) {
+					// Distinguish confirmed non-admin from transient GitHub
+					// API failures (e.g. HTTP 503): never drop an unverified
+					// org and accidentally auto-bind a remaining installation.
+					return nil, err
+				}
+			}
+		}
+		if len(body.Installations) < githubUserInstallationsPageSize {
+			break
+		}
+	}
+	return out, nil
+}
+
 func getGitHubOwnershipJSON(ctx context.Context, client *http.Client, path, token string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(githubAPIBase, "/")+path, nil)
 	if err != nil {

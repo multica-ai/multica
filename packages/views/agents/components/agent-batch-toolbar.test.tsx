@@ -149,7 +149,7 @@ beforeEach(() => {
 
 describe("AgentBatchToolbar — action order", () => {
   it("renders Archive last, after the other batch actions", () => {
-    // One archived + one active owned row surfaces all three actions at once.
+    // One archived + one active owned row surfaces every action at once.
     renderToolbar([
       makeRow("a", "user-1", { archived_at: "2026-01-01T00:00:00Z" }),
       makeRow("b", "user-1"),
@@ -161,7 +161,7 @@ describe("AgentBatchToolbar — action order", () => {
       .map((b) => b.textContent?.trim())
       .filter((text): text is string => !!text);
 
-    expect(actions).toEqual(["Restore", "Set access scope", "Archive"]);
+    expect(actions).toEqual(["Restore", "Set access scope", "Environment variables", "Archive"]);
   });
 });
 
@@ -202,31 +202,19 @@ describe("AgentBatchToolbar — bulk Set access scope", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps Apply disabled until a scope is picked", async () => {
-    renderToolbar([makeRow("a", "user-1")]);
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Set access scope" }),
-    );
-    await screen.findByText(/Applies to 1 agent/);
-
-    // No radio clicked yet — Apply must be disabled
-    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
-  });
-
   // Regression: AgentBatchToolbar <-> AccessPicker used to notify each other on
   // every render (unstable onReadyChange + a change object rebuilt per render,
   // plus a cleanup that cleared the parent on each dependency change). Picking a
   // scope never settled, so this whole flow could not complete.
-  it("settles after picking a scope: Apply enables and stays enabled", async () => {
+  it("disables Apply until a scope is picked and then keeps it enabled", async () => {
     renderToolbar([makeRow("a", "user-1")]);
 
     fireEvent.click(screen.getByRole("button", { name: "Set access scope" }));
     await screen.findByText(/Applies to 1 agent/);
 
-    fireEvent.click(screen.getByRole("radio", { name: /Entire workspace/ }));
-
     const apply = screen.getByRole("button", { name: "Apply" });
+    expect(apply).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: /Entire workspace/ }));
     await waitFor(() => expect(apply).toBeEnabled());
 
     // Reaching a fixed point is the point: further flushes must not flip the
@@ -335,7 +323,7 @@ describe("AgentBatchToolbar — plan without member access (MUL-9491)", () => {
       MEMBERS,
     );
     fireEvent.click(screen.getByRole("button", { name: "Set access scope" }));
-    await screen.findByText("Read-only. Upgrade to edit.");
+    await screen.findByText("You can still remove, but adding needs an upgrade.");
     const members = screen.getByRole("radio", { name: /^Specific people/ });
     expect(members).toBeEnabled();
     fireEvent.click(members);
@@ -362,7 +350,7 @@ describe("AgentBatchToolbar — plan without member access (MUL-9491)", () => {
       MEMBERS,
     );
     fireEvent.click(screen.getByRole("button", { name: "Set access scope" }));
-    await screen.findByText("Read-only. Upgrade to edit.");
+    await screen.findByText("You can still remove, but adding needs an upgrade.");
     const members = screen.getByRole("radio", { name: /^Specific people/ });
     expect(members).toBeEnabled();
     fireEvent.click(members);

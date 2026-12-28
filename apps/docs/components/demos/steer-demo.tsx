@@ -34,6 +34,11 @@ const copy = {
     chapters: ["Exécution active", "Envoyer correction", "Résultat ajusté"],
     caption: "Envoyez une correction pendant le travail : elle s'ajoute à l'exécution en cours sans tout redémarrer.",
   },
+  "pt-BR": {
+    title: "Direcione um agente no meio da execução",
+    chapters: ["Execução ativa", "Enviar correção", "Resultado direcionado"],
+    caption: "Envie um comentário enquanto o agente trabalha para adicioná-lo à execução atual em vez de parar e recomeçar.",
+  },
 };
 
 export function SteerDemo() {

@@ -175,22 +175,27 @@ async function applyImageDimensions(editor: any, file: File, src: string) {
   editor.view.dispatch(tr);
 }
 
-function moveSelectionToParagraphAfterImage(editor: any, src: string) {
-  const imagePos = findImagePosBySrc(editor, src);
-  if (imagePos === null) return;
+function moveSelectionAfterUploadNode(editor: any, uploadId: string) {
+  if (editor.isDestroyed) return;
+  const hit = findUploadNode(editor, uploadId);
+  if (!hit) return;
 
-  const imageNode = editor.state.doc.nodeAt(imagePos);
-  if (!imageNode) return;
+  const afterPos = hit.pos + hit.node.nodeSize;
+  const $after = editor.state.doc.resolve(afterPos);
+  if ($after.nodeAfter?.type.name === "paragraph") {
+    const tr = editor.state.tr
+      .setSelection(TextSelection.create(editor.state.doc, afterPos + 1))
+      .scrollIntoView();
+    editor.view.dispatch(tr);
+    return;
+  }
 
-  const afterImagePos = imagePos + imageNode.nodeSize;
-  const $afterImage = editor.state.doc.resolve(afterImagePos);
-  if ($afterImage.nodeAfter?.type.name !== "paragraph") return;
-
-  const paragraphStart = afterImagePos + 1;
-  const tr = editor.state.tr
-    .setSelection(TextSelection.create(editor.state.doc, paragraphStart))
-    .scrollIntoView();
-  editor.view.dispatch(tr);
+  const paragraphType = editor.schema.nodes.paragraph;
+  if (paragraphType && $after.parent.canReplaceWith($after.index(), $after.index(), paragraphType)) {
+    const tr = editor.state.tr.insert(afterPos, paragraphType.create());
+    tr.setSelection(TextSelection.create(tr.doc, afterPos + 1)).scrollIntoView();
+    editor.view.dispatch(tr);
+  }
 }
 
 /**
@@ -217,8 +222,8 @@ export async function uploadAndInsertFile(
       editor.chain().focus().insertContentAt(pos, { type: "image", attrs: imgAttrs }).run();
     } else {
       editor.chain().focus().setImage(imgAttrs).run();
-      moveSelectionToParagraphAfterImage(editor, blobUrl);
     }
+    moveSelectionAfterUploadNode(editor, uploadId);
 
     // Reserve the image box ASAP so the async decode doesn't shift layout.
     // Fire-and-forget: must not delay the handler() call below, which the
@@ -248,6 +253,7 @@ export async function uploadAndInsertFile(
     } else {
       editor.chain().focus().insertContent(insertContent).run();
     }
+    moveSelectionAfterUploadNode(editor, uploadId);
 
     try {
       const result = await handler(file, uploadId);
@@ -324,6 +330,7 @@ export function createFileUploadExtension(
         const handler = onUploadFileRef.current;
         if (!handler) return false;
         for (const file of files) {
+          if (editor.isDestroyed) return true;
           await uploadAndInsertFile(editor, file, handler);
         }
         return true;
@@ -365,8 +372,9 @@ export function createFileUploadExtension(
               const handler = onUploadFileRef.current;
               if (!handler) return false;
               // Resolve drop position from mouse coordinates.
-              // Only the first file uses the drop position; subsequent files
-              // append to the end to avoid stale position issues.
+              // The first file inserts at the drop position; each insert
+              // advances the caret past the new node so subsequent files
+              // insert right after it in order without replacing it.
               const dropPos = view.posAtCoords({ left: dragEvent.clientX, top: dragEvent.clientY });
               const unique = dedupFiles(files);
               for (let i = 0; i < unique.length; i++) {

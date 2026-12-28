@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -39,12 +40,14 @@ var (
 	viewVisibilities      = []string{"private", "workspace"}
 	viewModes             = []string{"board", "list", "table", "gantt", "swimlane"}
 	viewGroupings         = []string{"status", "assignee", "project"}
+	viewListGroupings     = []string{"status", "none"}
 	viewTableGroupings    = []string{"none", "status", "assignee", "project"}
 	viewSwimlaneGroupings = []string{"parent", "project", "assignee"}
 	viewGanttZooms        = []string{"day", "week", "month"}
 	viewSortFields        = []string{"position", "status", "priority", "start_date", "due_date", "created_at", "updated_at", "title"}
 	viewRelations         = []string{"assigned", "created", "my_agents", "subscribed"}
 	viewDueDates          = []string{"overdue", "today", "this_week", "next_7_days", "none"}
+	viewDatePresets       = []string{"today", "last_3_days", "last_7_days"}
 	// viewNegatableDimensions maps each --negate value to its query key, in
 	// the client's canonical order.
 	viewNegatableDimensions = []struct{ flag, dimension string }{
@@ -69,10 +72,10 @@ var viewFlatFilterFlags = []string{
 	"relation", "due", "property", "negate",
 }
 
-var viewFilterFlags = append(slices.Clone(viewFlatFilterFlags), "agent-running", "agent-idle", "unread")
+var viewFilterFlags = append(slices.Clone(viewFlatFilterFlags), "agent-running", "agent-idle", "unread", "created", "updated")
 
 var viewDisplayFlags = []string{
-	"view-mode", "grouping", "table-grouping", "swimlane-grouping", "gantt-zoom",
+	"view-mode", "grouping", "list-grouping", "table-grouping", "swimlane-grouping", "gantt-zoom",
 	"sort", "direction", "show-sub-issues",
 }
 
@@ -94,7 +97,8 @@ what the view lists with ` + "`multica view issues <view>`" + `.
 Inside an agent run the view is created for, and owned by, the runtime owner.`,
 	Example: `  multica view create --name "Open bugs" --label Bug --status done --status cancelled --negate status
   multica view create --name "My review queue" --scope my --scope-variant assigned --status in_review --view-mode list
-  multica view create --name "Launch" --project "Website" --view-mode table --sort due_date --visibility workspace`,
+  multica view create --name "Launch" --project "Website" --view-mode table --sort due_date --visibility workspace
+  multica view create --name "Created today" --created today --sort created_at`,
 	Args: exactArgs(0),
 	RunE: runViewCreate,
 }
@@ -159,7 +163,7 @@ func init() {
 	viewCreateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	viewUpdateCmd.Flags().String("name", "", "New name (at most 80 characters)")
-	viewUpdateCmd.Flags().String("scope-variant", "", "New tab within the view's scope (see `view create --help`); the scope itself cannot change")
+	viewUpdateCmd.Flags().String("scope-variant", "", "New tab within the view's scope (see view create --help); the scope itself cannot change")
 	viewUpdateCmd.Flags().String("visibility", "", "private or workspace")
 	addViewDefinitionFlags(viewUpdateCmd, true)
 	viewUpdateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -185,14 +189,17 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.StringArray("label", nil, "Label to match (name, ID, or ID prefix)")
 	f.StringArray("relation", nil, "How the viewer relates to the issue: "+strings.Join(viewRelations, ", ")+"; not available on my views")
 	f.StringArray("due", nil, "Due date bucket to match: "+strings.Join(viewDueDates, ", "))
-	f.StringArray("property", nil, `Custom property condition, written as for `+"`issue list --property`"+`: "Name=Value", "Score>=3", "Notes~=review" (one per flag; repeating a property matches any of its values)`)
+	f.StringArray("property", nil, `Custom property condition, written as for issue list --property: "Name=Value", "Score>=3", "Notes~=review" (one per flag; repeating a property matches any of its values)`)
 	f.StringArray("negate", nil, "Filter that matches \"is not\" instead of \"is\": "+strings.Join(viewNegatableFlagNames(), ", "))
 	f.Bool("agent-running", false, "Only issues an agent is working on right now")
 	f.Bool("agent-idle", false, "Only issues without running or queued agent work")
 	f.Bool("unread", false, "Only issues with an agent result the viewer has not seen")
+	f.String("created", "", "Created date to match: "+strings.Join(viewDatePresets, ", ")+" (relative to the viewer's day), a day YYYY-MM-DD, or a range FROM..TO")
+	f.String("updated", "", "Updated date to match, in the same forms as --created; a view keeps one date condition")
 
 	f.String("view-mode", "", "Layout: "+strings.Join(viewModes, ", "))
 	f.String("grouping", "", "Board columns: status, assignee, project, or property:<name> for a select property")
+	f.String("list-grouping", "", "List groups: status, none")
 	f.String("table-grouping", "", "Table groups: none, status, assignee, project, or property:<name> for a select or checkbox property")
 	f.String("swimlane-grouping", "", "Swimlanes: "+strings.Join(viewSwimlaneGroupings, ", "))
 	f.String("gantt-zoom", "", "Gantt zoom: "+strings.Join(viewGanttZooms, ", "))
@@ -200,7 +207,7 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.String("direction", "", "Sort direction: asc or desc (default: desc for created_at and updated_at, asc otherwise)")
 	f.Bool("show-sub-issues", true, "Show sub-issues (--show-sub-issues=false lists top-level issues only)")
 
-	f.String("definition-file", "", `JSON file with "query" and/or "display" objects (e.g. edited `+"`view get`"+` output); flags apply on top`)
+	f.String("definition-file", "", `JSON file with "query" and/or "display" objects (e.g. edited "view get" output); flags apply on top`)
 	if clearable {
 		f.Bool("clear-filters", false, "Drop every saved filter before the filter flags apply")
 	}
@@ -628,6 +635,23 @@ func (b *viewDefinitionBuilder) applyFilters(query map[string]any, scopeType str
 			query[flag.key] = value
 		}
 	}
+	if b.changed("created") && b.changed("updated") {
+		return fmt.Errorf("--created and --updated cannot both be set; a view keeps one date condition")
+	}
+	for _, flag := range []struct{ name, field string }{
+		{"created", "created_at"},
+		{"updated", "updated_at"},
+	} {
+		if !b.changed(flag.name) {
+			continue
+		}
+		value, _ := cmd.Flags().GetString(flag.name)
+		condition, err := viewDateCondition(flag.name, flag.field, value)
+		if err != nil {
+			return err
+		}
+		query["dateFilter"] = condition
+	}
 	running, _ := cmd.Flags().GetBool("agent-running")
 	idle, _ := cmd.Flags().GetBool("agent-idle")
 	if running && idle {
@@ -648,6 +672,37 @@ func (b *viewDefinitionBuilder) applyFilters(query map[string]any, scopeType str
 	return nil
 }
 
+// viewDateCondition is the query.dateFilter a --created or --updated value
+// writes: a preset, which the app resolves against the viewer's day; one day;
+// or an inclusive FROM..TO range of days. An empty value clears the
+// condition.
+func viewDateCondition(flag, field, value string) (any, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if slices.Contains(viewDatePresets, value) {
+		return map[string]any{"field": field, "preset": value}, nil
+	}
+	from, to, isRange := strings.Cut(value, "..")
+	if !isRange {
+		to = from
+	}
+	fromDay, fromErr := time.Parse(time.DateOnly, strings.TrimSpace(from))
+	toDay, toErr := time.Parse(time.DateOnly, strings.TrimSpace(to))
+	if fromErr != nil || toErr != nil {
+		return nil, fmt.Errorf("invalid --%s %q; use %s, a day YYYY-MM-DD, or a range YYYY-MM-DD..YYYY-MM-DD", flag, value, strings.Join(viewDatePresets, ", "))
+	}
+	if toDay.Before(fromDay) {
+		fromDay, toDay = toDay, fromDay
+	}
+	return map[string]any{
+		"field": field,
+		"from":  fromDay.Format(time.DateOnly),
+		"to":    toDay.Format(time.DateOnly),
+	}, nil
+}
+
 func (b *viewDefinitionBuilder) applyDisplay(display map[string]any) error {
 	cmd := b.cmd
 	enums := []struct {
@@ -658,6 +713,7 @@ func (b *viewDefinitionBuilder) applyDisplay(display map[string]any) error {
 	}{
 		{"view-mode", "viewMode", viewModes, nil},
 		{"grouping", "grouping", viewGroupings, []string{"select"}},
+		{"list-grouping", "listGrouping", viewListGroupings, nil},
 		{"table-grouping", "tableGrouping", viewTableGroupings, []string{"select", "checkbox"}},
 		{"swimlane-grouping", "swimlaneGrouping", viewSwimlaneGroupings, nil},
 		{"gantt-zoom", "ganttZoom", viewGanttZooms, nil},
@@ -722,13 +778,23 @@ func (b *viewDefinitionBuilder) applyDisplay(display map[string]any) error {
 
 	// Manual order is one shared position sequence per status column, so the
 	// client only honours it under status grouping.
-	if anyFlagChanged(cmd, []string{"sort", "grouping"}) {
+	if anyFlagChanged(cmd, []string{"sort", "grouping", "list-grouping", "view-mode"}) {
 		grouping, ok := display["grouping"].(string)
 		if !ok {
 			grouping = "status"
 		}
-		if sortBy, _ := display["sortBy"].(string); sortBy == "position" && grouping != "status" {
-			return fmt.Errorf("--sort position (manual order) needs status grouping, but the view groups by %s", grouping)
+		viewMode, _ := display["viewMode"].(string)
+		listGrouping, ok := display["listGrouping"].(string)
+		if !ok {
+			listGrouping = "status"
+		}
+		if sortBy, _ := display["sortBy"].(string); sortBy == "position" {
+			if grouping != "status" {
+				return fmt.Errorf("--sort position (manual order) needs status grouping, but the view groups by %s", grouping)
+			}
+			if viewMode == "list" && listGrouping != "status" {
+				return fmt.Errorf("--sort position (manual order) needs status grouping, but the list view uses %s grouping", listGrouping)
+			}
 		}
 	}
 	return nil

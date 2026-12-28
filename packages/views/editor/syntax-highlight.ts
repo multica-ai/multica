@@ -32,20 +32,32 @@ const highlightedHtml = new Map<string, string>();
  * `highlightCode` serialized to HTML, cached by language and source. A code
  * block highlights again every time its comment remounts (scrolled back into a
  * virtualized timeline, the issue reopened), for an identical result.
+ *
+ * Pass `{ cache: false }` for open streaming code fences so intermediate
+ * token prefixes never evict settled code blocks from the 300-entry LRU.
  */
-export function highlightCodeHtml(value: string, language?: string): string {
+export function highlightCodeHtml(
+  value: string,
+  language?: string,
+  options?: { cache?: boolean },
+): string {
+  const useCache = options?.cache !== false;
   const key = `${language?.trim().toLowerCase() ?? ""}\u0000${value}`;
   const hit = highlightedHtml.get(key);
   if (hit !== undefined) {
-    // Least recently used goes first.
-    highlightedHtml.delete(key);
-    highlightedHtml.set(key, hit);
+    if (useCache) {
+      // Least recently used goes first.
+      highlightedHtml.delete(key);
+      highlightedHtml.set(key, hit);
+    }
     return hit;
   }
   const html = toHtml(highlightCode(value, language));
-  highlightedHtml.set(key, html);
-  if (highlightedHtml.size > HIGHLIGHTED_HTML_LIMIT) {
-    highlightedHtml.delete(highlightedHtml.keys().next().value!);
+  if (useCache) {
+    highlightedHtml.set(key, html);
+    if (highlightedHtml.size > HIGHLIGHTED_HTML_LIMIT) {
+      highlightedHtml.delete(highlightedHtml.keys().next().value!);
+    }
   }
   return html;
 }

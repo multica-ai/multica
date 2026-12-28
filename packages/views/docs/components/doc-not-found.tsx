@@ -1,7 +1,10 @@
 "use client";
+import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { DocTree } from "@multica/core/types";
 import { FileQuestion } from "@multica/ui/icons";
 import { buttonVariants } from "@multica/ui/components/ui/button";
-import { useDocDraftStore } from "@multica/core/docs";
+import { docKeys, useDocDraftStore } from "@multica/core/docs";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { CollectionPageState } from "../../layout/collection-page";
@@ -16,6 +19,17 @@ export function DocNotFound({ docId }: { docId: string }) {
   const { t } = useT("docs");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
+  const qc = useQueryClient();
+  useEffect(() => {
+    const key = docKeys.tree(wsId);
+    const tree = qc.getQueryData<DocTree>(key);
+    if (!tree?.docs.some((doc) => doc.id === docId)) return;
+    qc.setQueryData<DocTree>(key, {
+      ...tree,
+      docs: tree.docs.filter((doc) => doc.id !== docId),
+    });
+    void qc.invalidateQueries({ queryKey: key, exact: true });
+  }, [qc, wsId, docId]);
   const draft = useDocDraftStore((s) => s.draft.entries[`${wsId}:${docId}`]);
   const unsaved =
     draft &&

@@ -379,7 +379,7 @@ func (h *Handler) InitiateUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can update runtimes")
 		return
 	}
@@ -395,6 +395,20 @@ func (h *Handler) InitiateUpdate(w http.ResponseWriter, r *http.Request) {
 	if req.TargetVersion == "" {
 		writeError(w, http.StatusBadRequest, "target_version is required")
 		return
+	}
+
+	// Reject an overlapping request up front. The daemon also arbitrates
+	// concurrent requests and requests from different workspaces.
+	if key := restartKey(rt); h.Restarts != nil && key != "" {
+		snapshot, _, err := h.Restarts.access(r.Context(), key, nil)
+		if err != nil {
+			writeRestartError(w, err)
+			return
+		}
+		if op := snapshot.Operation; op != nil && (op.Status == "queued" || op.Status == "restarting") {
+			writeError(w, http.StatusConflict, "a CLI restart is active")
+			return
+		}
 	}
 
 	update, err := h.UpdateStore.Create(
@@ -434,7 +448,7 @@ func (h *Handler) GetActiveUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeJSON(w, http.StatusOK, map[string]any{"update": nil})
 		return
 	}
@@ -480,7 +494,7 @@ func (h *Handler) GetUpdate(w http.ResponseWriter, r *http.Request) {
 	// Keep an in-flight poll alive if an admin is downgraded after starting
 	// the update. This exception is scoped to the immutable request initiator;
 	// other plain members still cannot read another runtime's update status.
-	if !canEditRuntime(member, rt) && update.InitiatorUserID != uuidToString(member.UserID) {
+	if !h.canEditRuntime(r, member, rt) && (update.InitiatorUserID != uuidToString(member.UserID) || !h.requestIsUser(r, member.UserID)) {
 		writeError(w, http.StatusForbidden, "only runtime owners, workspace admins, and the update initiator can view this update")
 		return
 	}
@@ -495,7 +509,7 @@ func (h *Handler) CancelUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !canEditRuntime(member, rt) {
+	if !h.canEditRuntime(r, member, rt) {
 		writeError(w, http.StatusForbidden, "only runtime owners and workspace admins can cancel updates")
 		return
 	}

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  canStartShortcutSequence,
   createShortcutChord,
+  createShortcutSequence,
   formatShortcut,
   isShortcutAllowedForAction,
+  isShortcutSafeInEditable,
   isReservedShortcut,
   parseLegacyShortcut,
   SHORTCUT_ACTIONS,
@@ -10,6 +13,7 @@ import {
   shortcutChordEquals,
   shortcutFromEvent,
   shortcutMatchesEvent,
+  shortcutModifiersMatchEvent,
 } from "./definitions";
 import {
   configureShortcutPlatform,
@@ -115,8 +119,42 @@ describe("keyboard shortcut definitions", () => {
     expect(shortcutMatchesEvent(chord, keyEvent("j", { metaKey: true }), "macos")).toBe(false);
   });
 
+  it("ships defaults for Copy issue link (⇧L) and Copy issue ID (⌘.) on every platform/runtime", () => {
+    expect(SHORTCUT_ACTION_BY_ID.copyIssueLink.defaultShortcut).toEqual(
+      createShortcutChord("L", { shift: true }),
+    );
+    expect(SHORTCUT_ACTION_BY_ID.copyIssueId.defaultShortcut).toEqual(
+      createShortcutChord(".", { primary: true }),
+    );
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      for (const runtime of ["web", "desktop"] as const) {
+        expect(
+          isShortcutAllowedForAction("copyIssueLink", SHORTCUT_ACTION_BY_ID.copyIssueLink.defaultShortcut!, platform, runtime),
+        ).toBe(true);
+        expect(
+          isShortcutAllowedForAction("copyIssueId", SHORTCUT_ACTION_BY_ID.copyIssueId.defaultShortcut!, platform, runtime),
+        ).toBe(true);
+      }
+    }
+  });
+
   it("keeps the plain inbox archive key out of editable controls", () => {
     expect(SHORTCUT_ACTION_BY_ID.archiveInboxItem.allowInEditable).toBe(false);
+  });
+
+  it("lets only Command/Control chords run inside editable controls", () => {
+    expect(isShortcutSafeInEditable(createShortcutChord("/", { primary: true }))).toBe(true);
+    expect(isShortcutSafeInEditable(createShortcutChord("/", { control: true, alt: true }))).toBe(true);
+    for (const typed of [
+      createShortcutChord("]"),
+      createShortcutChord("B", { shift: true }),
+      createShortcutChord("B", { alt: true }),
+      null,
+    ]) {
+      expect(isShortcutSafeInEditable(typed)).toBe(false);
+    }
+    // Existing plain-key bindings for the sidebar stay valid outside editors.
+    expect(isShortcutAllowedForAction("toggleRightSidebar", createShortcutChord("]"))).toBe(true);
   });
 
   it("strictly distinguishes Command and Control on macOS", () => {
@@ -278,8 +316,19 @@ describe("keyboard shortcut definitions", () => {
     );
   });
 
+  it("reserves Cmd/Ctrl+T and Cmd/Ctrl+Shift+T on both web and desktop (new/reopen tab)", () => {
+    for (const shift of [false, true]) {
+      const chord = createShortcutChord("T", { primary: true, shift });
+      expect(isReservedShortcut(chord, "macos", "web")).toBe(true);
+      expect(isReservedShortcut(chord, "windows", "web")).toBe(true);
+      expect(isReservedShortcut(chord, "macos", "desktop")).toBe(true);
+      expect(isReservedShortcut(chord, "windows", "desktop")).toBe(true);
+      expect(isReservedShortcut(chord, "linux", "desktop")).toBe(true);
+    }
+  });
+
   it("reserves browser-owned accelerators on web but frees the bare chords on desktop", () => {
-    for (const key of ["P", "L", "T", "N", "D", "U"]) {
+    for (const key of ["P", "L", "N", "D", "U"]) {
       const chord = createShortcutChord(key, { primary: true });
       expect(isReservedShortcut(chord, "macos", "web")).toBe(true);
       expect(isReservedShortcut(chord, "windows", "web")).toBe(true);
@@ -434,6 +483,16 @@ describe("keyboard shortcut definitions", () => {
     ).toBe(false);
   });
 
+  it("matches the exact modifiers before the action key without firing the shortcut", () => {
+    const shortcut = createShortcutChord("Enter", { primary: true, alt: true });
+    const held = keyEvent("Alt", { metaKey: true, altKey: true });
+    expect(shortcutModifiersMatchEvent(shortcut, held, "macos")).toBe(true);
+    expect(shortcutMatchesEvent(shortcut, held, "macos")).toBe(false);
+    expect(shortcutModifiersMatchEvent(shortcut, held, "linux")).toBe(false);
+    const extra = keyEvent("Shift", { metaKey: true, altKey: true, shiftKey: true });
+    expect(shortcutModifiersMatchEvent(shortcut, extra, "macos")).toBe(false);
+  });
+
   it("treats AltGraph as Option on macOS but as character input elsewhere", () => {
     const altGraph = (fields: Parameters<typeof keyEvent>[1]) => ({
       ...keyEvent("©", { code: "KeyG", altKey: true, ...fields }),
@@ -443,6 +502,8 @@ describe("keyboard shortcut definitions", () => {
       createShortcutChord("G", { primary: true, alt: true }),
     );
     expect(shortcutFromEvent(altGraph({ ctrlKey: true }), "windows")).toBeNull();
+    const shortcut = createShortcutChord("Enter", { primary: true, alt: true });
+    expect(shortcutModifiersMatchEvent(shortcut, altGraph({ ctrlKey: true }), "windows")).toBe(false);
   });
 
   it("allows recording bare Cmd/Ctrl+P for an action on desktop only", () => {
@@ -573,5 +634,68 @@ describe("keyboard shortcut definitions", () => {
       createShortcutChord("K", { primary: true, shift: true }),
     );
     expect(parseLegacyShortcut("Bogus+K")).toBeNull();
+  });
+});
+
+describe("shortcut sequences", () => {
+  const seq = (first: string, then: string, thenModifiers = {}) =>
+    createShortcutSequence(first, createShortcutChord(then, thenModifiers));
+
+  it("binds G then a letter to the main pages, and ? to the shortcut sheet", () => {
+    expect(SHORTCUT_ACTION_BY_ID.goInbox.defaultShortcut).toEqual(seq("G", "I"));
+    expect(SHORTCUT_ACTION_BY_ID.goMyIssues.defaultShortcut).toEqual(seq("G", "M"));
+    expect(SHORTCUT_ACTION_BY_ID.goIssues.defaultShortcut).toEqual(seq("G", "T"));
+    expect(SHORTCUT_ACTION_BY_ID.goProjects.defaultShortcut).toEqual(seq("G", "P"));
+    expect(SHORTCUT_ACTION_BY_ID.goChat.defaultShortcut).toEqual(seq("G", "C"));
+    expect(SHORTCUT_ACTION_BY_ID.goAgents.defaultShortcut).toEqual(seq("G", "A"));
+    expect(SHORTCUT_ACTION_BY_ID.goSettings.defaultShortcut).toBeNull();
+    expect(SHORTCUT_ACTION_BY_ID.showShortcuts.defaultShortcut).toEqual(createShortcutChord("?", { shift: true }));
+    for (const action of SHORTCUT_ACTIONS) {
+      if (action.defaultShortcut) expect(isShortcutAllowedForAction(action.id, action.defaultShortcut)).toBe(true);
+    }
+  });
+
+  it("compares both keys", () => {
+    expect(shortcutChordEquals(seq("G", "I"), seq("G", "I"))).toBe(true);
+    expect(shortcutChordEquals(seq("G", "I"), seq("G", "M"))).toBe(false);
+    expect(shortcutChordEquals(seq("G", "I"), createShortcutChord("G"))).toBe(false);
+    expect(shortcutChordEquals(createShortcutChord("G"), seq("G", "I"))).toBe(false);
+  });
+
+  it("never matches a single event", () => {
+    expect(shortcutMatchesEvent(seq("G", "I"), keyEvent("g"))).toBe(false);
+    expect(shortcutMatchesEvent(seq("G", "I"), keyEvent("i"))).toBe(false);
+  });
+
+  it("formats as the two keys", () => {
+    expect(formatShortcut(seq("G", "I"), "macos")).toBe("G I");
+    expect(formatShortcut(seq("G", "S", { shift: true }), "windows")).toBe("G Shift+S");
+  });
+
+  it("goes only to navigation, from a bare printable key to another, Shift allowed", () => {
+    expect(isShortcutAllowedForAction("goSettings", seq("G", "S"))).toBe(true);
+    expect(isShortcutAllowedForAction("goSettings", seq("G", "S", { shift: true }))).toBe(true);
+    expect(isShortcutAllowedForAction("goSettings", seq("G", "S", { primary: true }))).toBe(false);
+    expect(isShortcutAllowedForAction("goSettings", seq("G", "S", { alt: true }))).toBe(false);
+    expect(isShortcutAllowedForAction("goSettings", seq("G", "Enter"))).toBe(false);
+    expect(isShortcutAllowedForAction("goSettings", seq("G", "Space"))).toBe(false);
+    expect(
+      isShortcutAllowedForAction("goSettings", {
+        ...createShortcutChord("G", { shift: true }),
+        then: createShortcutChord("S"),
+      }),
+    ).toBe(false);
+    expect(
+      isShortcutAllowedForAction("goSettings", createShortcutSequence("G", seq("S", "T"))),
+    ).toBe(false);
+    expect(isShortcutAllowedForAction("createIssue", seq("G", "N"))).toBe(false);
+    expect(isShortcutAllowedForAction("openSearch", seq("G", "K"))).toBe(false);
+  });
+
+  it("says which keys may start one", () => {
+    expect(canStartShortcutSequence("goInbox", createShortcutChord("G"))).toBe(true);
+    expect(canStartShortcutSequence("goInbox", createShortcutChord("G", { shift: true }))).toBe(false);
+    expect(canStartShortcutSequence("goInbox", createShortcutChord("Enter"))).toBe(false);
+    expect(canStartShortcutSequence("createIssue", createShortcutChord("G"))).toBe(false);
   });
 });

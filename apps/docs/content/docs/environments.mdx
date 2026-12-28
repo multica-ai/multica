@@ -14,7 +14,7 @@ An environment gets there in one of two ways:
 |---|---|---|
 | Where it comes from | The daemon finds a server listening inside a run's directory | The repository describes it in `.multica/environments.toml`, and an agent starts it with `multica env start` |
 | Setup | None | Add the file to the repository |
-| After the run ends | Keeps running as long as the process does | Supervised by the daemon until it is stopped or its TTL runs out |
+| After the run ends | Stopped with the run's other processes | Supervised by the daemon until it is stopped or its TTL runs out |
 | From the sidebar | Open, copy the URL, stop | Open, copy the URL, start, stop, restart, view logs |
 
 Detection makes the section useful with no setup. Declaring is what makes an environment repeatable: every run starts it the same way, on its own ports, with a log you can read from the sidebar.
@@ -35,7 +35,7 @@ These are left out:
 
 A desktop app (for example an Electron app) is listed once as an app instead of as a list of ports. It has no URL; from Multica Desktop on the same machine, **Switch to window** brings it forward. Its remote-debugging ports are not offered as links.
 
-A detected server keeps showing after its run ends, for as long as it keeps listening. Members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, declare it.
+A detected server is stopped when its run ends, together with every other process the run started (see [Processes a run starts](/daemon-runtimes#run-processes)). Until then, members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, and to keep it running after the run, declare it.
 
 ## Declare environments [#declare]
 
@@ -189,7 +189,7 @@ All three accept `--output json`. `multica environment` is the long form of `mul
 These commands use the running task's credential, so they **only work inside an agent run**. Running them in your own terminal fails with `MULTICA_DAEMON_PORT not set`. To start or stop an environment yourself, use the sidebar.
 </Callout>
 
-If the start command exits before it is ready, `multica env start` fails and prints the last lines of its log. If it is still not answering after 10 minutes, the command returns, the environment stays **Starting**, and the reason (such as "not answering at http://localhost:41000") is shown with it.
+If the start command exits before it is ready, `multica env start` fails and prints the last lines of its log. If it is still not answering after 10 minutes, the command returns, the environment stays **Starting**, and the reason (such as `not answering at http://localhost:41000`) is shown with it.
 
 Environments belong to the issue, not to a single run: a later run on the same issue can list and stop what an earlier one started. Starting a name again reuses the running environment only when it runs from the same checkout on this machine. A run with a different checkout starts a second instance under the same name, on its own ports, so check `multica env list` before starting one.
 
@@ -197,7 +197,7 @@ Environments belong to the issue, not to a single run: a later run on the same i
 
 Each environment shows its state, when it started or ended, and who started it. When it expires shows on the row once that is under an hour away, and in the row's tooltip before then. **Open** opens its URL and **Copy URL** copies it. Environments that ended are folded under "N ended".
 
-- **Start**: click **+** next to **Environments**. The menu lists the environments the latest run on each machine declared, and starts the one you pick in that run's code. It also offers to ask an agent instead, for example when that code has been cleaned up: the agent gets the code ready and runs `multica env start`, or works out how to start the project if it declares nothing. While the issue has no environments, the section is hidden; once a run has declared one, use the **Add …** row at the bottom of the sidebar instead, such as **Add environment** or **Add wakeup or environment**. To have an agent start one on an issue whose runs declared none, mention the agent in a comment.
+- **Start**: click **+** next to **Environments**. The menu lists the environments the latest run on each machine declared, and starts the one you pick in that run's code. It also offers to ask an agent instead, for example when that code has been cleaned up: the agent gets the code ready and runs `multica env start`, or works out how to start the project if it declares nothing. While the issue has no environments, the section is hidden; once a run has declared one, choose **Add → Environment** at the end of **Properties** instead. To have an agent start one on an issue whose runs declared none, mention the agent in a comment.
 - **Stop, restart, view logs**: open an environment's **More actions** menu. **Restart** reads the declaration in the checkout again, so the checkout and its `.multica/environments.toml` must still exist. A detected server offers only **Stop**, after a confirmation.
 
 Starting, stopping, and restarting require a workspace member who can access the issue and use that machine's runtime (see [Daemon and runtimes](/daemon-runtimes)). The machine must be online, and its Multica must be recent enough to support environment controls; otherwise the buttons explain what is missing. Reading logs only requires access to the issue.
@@ -222,7 +222,7 @@ Anyone with access to the issue can read an environment's logs. Multica redacts 
 | Running | Ready, or listening (for a detected server). |
 | Exited | Its processes ended on their own, for example after a crash. The exit code and last lines of output are shown. |
 | Stopped | Stopped by an agent, a member, or its TTL ("Stopped when it expired"). |
-| Not responding | The machine running it has not reported it for three minutes: the daemon stopped, or the machine is asleep or offline. It shows its real state again once the daemon reports in. |
+| Not responding | The machine running it is offline, as its runtime shows: the daemon stopped, or the machine is asleep or lost its connection. It shows its real state again once the runtime is back online. |
 
 While the daemon is down, it does not supervise anything; environments whose processes are still alive are picked up again when it restarts. A run directory with a running environment is not removed by the daemon's workspace cleanup until the environment stops.
 
@@ -238,7 +238,7 @@ The agent reads how the project starts, writes the file with ports taken from `M
 
 - **macOS and Linux only.** On Windows, servers are not detected and `multica env start` reports that environments are not supported yet.
 - **A localhost URL opens only on the machine running it.** When the environment runs on another machine, such as a build server or a teammate's computer, the sidebar says so; open it on that machine, or forward the port yourself.
-- **Daemon restarts under systemd.** On Linux with [start at login](/daemon-runtimes#autostart), restarting or updating the daemon also stops its declared environments. Start them again afterwards.
+- **Daemon restarts under systemd.** On Linux with [start at login](/daemon-runtimes#autostart), stopping or restarting the daemon from the terminal also stops its declared environments. Start them again afterwards. A CLI update, or [**Restart CLI**](/daemon-runtimes#restarting-cli) on **Runtimes**, leaves them running.
 - **One machine per environment.** An environment runs where the run that started it ran; it does not move with the issue.
 
 ## Next steps

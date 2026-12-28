@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Globe, Loader2, Lock, Users } from "@multica/ui/icons";
+import { Globe, Loader2, Lock, TriangleAlert, Users } from "@multica/ui/icons";
 import type {
   AgentInvocationTarget,
   AgentInvocationTargetInput,
@@ -55,6 +55,7 @@ export function AccessPicker({
   hideFooter = false,
   membersAccess,
   lockedMemberPool,
+  workspaceId,
 }: {
   permissionMode: AgentPermissionMode;
   invocationTargets: AgentInvocationTarget[] | undefined;
@@ -80,6 +81,7 @@ export function AccessPicker({
    *  agent's own list. Bulk edit passes the people every selected agent
    *  already has, so any subset is a reduction for each of them. */
   lockedMemberPool?: string[];
+  workspaceId?: string;
 }) {
   const { t } = useT("agents");
   const { t: tc } = useT("common");
@@ -296,7 +298,11 @@ export function AccessPicker({
 
       {paidState === "read_only" || paidState === "unavailable" ? (
         <div className="border-t border-surface-border px-4 py-3 sm:px-6">
-          <PaidFeatureNotice state={paidState} />
+          <PaidFeatureNotice
+            state={paidState}
+            feature="agent_invocation_members"
+            workspaceId={workspaceId}
+          />
         </div>
       ) : null}
 
@@ -352,15 +358,19 @@ export function AccessPicker({
       ) : null}
 
       {hasComposioAllowlist && persistedPrivate && draftScope !== "private" ? (
-        <div className="border-t border-surface-border bg-muted/20 px-4 py-4 sm:px-6">
-          <p className="border-l-2 border-warning pl-3 text-caption leading-5 text-muted-foreground">
-            {t(($) => $.access.composio_switch_hint)}
+        <div className="border-t border-surface-border bg-muted/20 px-4 py-3 sm:px-6">
+          <p className="flex items-start gap-2 text-caption leading-5 text-muted-foreground">
+            <TriangleAlert
+              className="mt-0.5 size-3.5 shrink-0 text-warning"
+              aria-hidden="true"
+            />
+            <span>{t(($) => $.access.composio_switch_hint)}</span>
           </p>
         </div>
       ) : null}
 
       {hideFooter ? null : (
-        <div className="flex justify-end border-t border-surface-border px-4 py-3.5">
+        <div className="flex justify-end border-t border-surface-border px-4 py-3">
           <Button
             type="button"
             onClick={() => void save()}
@@ -409,7 +419,7 @@ function AccessChoice({
   // loads must not remount (and unfocus) the radio.
   return (
     <div className="flex items-start">
-      <label className="flex min-h-16 flex-1 cursor-pointer items-start gap-3 px-4 py-3.5 transition-colors hover:bg-surface-hover has-disabled:cursor-default has-disabled:opacity-60 has-disabled:hover:bg-transparent">
+      <label className="flex min-h-16 flex-1 cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-hover has-disabled:cursor-default has-disabled:opacity-60 has-disabled:hover:bg-transparent">
         <input
           type="radio"
           name={name}

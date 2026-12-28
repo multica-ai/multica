@@ -13,6 +13,7 @@ import {
 import { Switch } from "@multica/ui/components/ui/switch";
 import { cn } from "@multica/ui/lib/utils";
 import { useShortcut } from "@multica/core/shortcuts";
+import { isImeComposing } from "@multica/core/utils";
 import {
   MAX_VOCABULARY_WORDS,
   pickVoiceModel,
@@ -46,7 +47,6 @@ export function VoiceInputTab() {
   return (
     <SettingsTab
       title={t(($) => $.page.tabs.voice_input)}
-      description={t(($) => $.voice_input.description)}
       scope="device"
     >
       <SettingsSection>
@@ -299,7 +299,7 @@ function VocabularyRow() {
               if (draft.trim()) add();
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              if (event.key === "Enter" && !isImeComposing(event)) {
                 event.preventDefault();
                 add();
               } else if (event.key === "Backspace" && !draft && vocabulary.length > 0) {
