@@ -42,16 +42,6 @@ const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
 );
 const mockArchiveSession = vi.hoisted(() => vi.fn());
 const mockSelectSession = vi.hoisted(() => vi.fn());
-const mockSessions = vi.hoisted(() => ({
-  current: [] as {
-    id: string;
-    agent_id: string;
-    status: string;
-    pinned: boolean;
-    updated_at: string;
-    last_message: null;
-  }[],
-}));
 const mockSelectFromKeyboard = vi.hoisted(() => vi.fn());
 
 // These tests target the page-level URL wiring (`?agent=` / `?session=`), so
@@ -124,7 +114,14 @@ vi.mock("./components/chat-thread-list", () => ({
   ),
 }));
 const mockSessions = vi.hoisted(() => ({
-  current: [] as { id: string; agent_id: string }[],
+  current: [] as {
+    id: string;
+    agent_id: string;
+    status?: string;
+    pinned?: boolean;
+    updated_at?: string;
+    last_message?: null;
+  }[],
 }));
 const mockCurrentSession = vi.hoisted(() => ({
   current: null as { id: string; agent_id: string } | null,
@@ -1293,6 +1290,17 @@ describe("ChatPage Previous / Next chat keys", () => {
     act(() => mockSetActiveSession("archived"));
     press("[");
     expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "older" }));
+  });
+
+  it("keeps the compact list in history when a key opens the first chat from it", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { pushWithReturnPath, replace, rerender } = renderPage("");
+
+    press("]");
+    expect(pushWithReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat?session=pinned");
+    rerender({ search: "session=pinned" });
+    expect(mockSelectFromKeyboard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "pinned" }));
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("does nothing once another route is current", () => {

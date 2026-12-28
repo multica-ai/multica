@@ -98,7 +98,7 @@ export function ChatPage() {
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
   const urlNew = searchParams.get("new") === "1";
-  const pendingListSelection = useRef<ChatSession | null>(null);
+  const pendingListSelection = useRef<{ session: ChatSession; fromKeyboard: boolean } | null>(null);
   // Back or Forward just landed on the bare list entry.
   const steppedToList = useRef(false);
 
@@ -130,8 +130,9 @@ export function ChatPage() {
     // shows the list instead of returning to the chat the user just left.
     const steppedBack = isCompact && steppedToList.current;
     steppedToList.current = false;
-    if (selection && selection.id === urlSession) {
-      c.handleSelectSession(selection);
+    if (selection && selection.session.id === urlSession) {
+      if (selection.fromKeyboard) c.handleSelectSessionFromKeyboard(selection.session);
+      else c.handleSelectSession(selection.session);
       return;
     }
     if (resumesLastChat && !steppedBack) return;
@@ -240,11 +241,15 @@ export function ChatPage() {
       ? sessionTransition.direction
       : null;
 
-  const handleSelect = (session: ChatSession) => {
+  const openSession = (
+    session: ChatSession,
+    direction: ChatMessageEnterTransition,
+    fromKeyboard: boolean,
+  ) => {
     if (pendingListSelection.current) return;
     supersedeAgentIntent();
     if (session.id !== c.activeSessionId) {
-      setSessionTransition({ sessionId: session.id, direction: "fade" });
+      setSessionTransition({ sessionId: session.id, direction });
     }
     setComposingNew(false);
     if (
@@ -256,12 +261,14 @@ export function ChatPage() {
       !urlAgent
     ) {
       // Let the URL commit before showing the conversation's Back button.
-      pendingListSelection.current = session;
+      pendingListSelection.current = { session, fromKeyboard };
       pushWithReturnPath(`${wsPaths.chat()}?session=${session.id}`);
       return;
     }
-    c.handleSelectSession(session);
+    if (fromKeyboard) c.handleSelectSessionFromKeyboard(session);
+    else c.handleSelectSession(session);
   };
+  const handleSelect = (session: ChatSession) => openSession(session, "fade", false);
 
   // Previous / Next chat: the chat above or below the open one in the list,
   // archived chats left out as the list leaves them out. The pane glides the
@@ -273,11 +280,7 @@ export function ChatPage() {
       const ordered = sortChatSessions(c.sessions.filter((s) => s.status !== "archived"));
       const targetId = stepChat(ordered.map((s) => s.id), c.activeSessionId, step);
       const target = ordered.find((s) => s.id === targetId);
-      if (!target) return;
-      supersedeAgentIntent();
-      setSessionTransition({ sessionId: target.id, direction: step === "next" ? "next" : "prev" });
-      c.handleSelectSessionFromKeyboard(target);
-      setComposingNew(false);
+      if (target) openSession(target, step === "next" ? "next" : "prev", true);
     },
   });
 
