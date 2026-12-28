@@ -22,7 +22,7 @@
  * fallback. Differences are visual-only.
  */
 import { useEffect, useState } from "react";
-import { View, type TextStyle } from "react-native";
+import { View } from "react-native";
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -39,6 +39,7 @@ import type {
 import type { AgentAvailability } from "@multica/core/agents";
 import { Text } from "@/components/ui/text";
 import { formatElapsedSecs } from "@/lib/format-elapsed";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
@@ -115,16 +116,6 @@ function pickStage(
   return { label: t("chat:status.thinking") };
 }
 
-// Tabular figures for the 1Hz counter — proportional digits change the text
-// width on 9s → 10s, which reflows the whole row once a second.
-//
-// This CANNOT be `className="tabular-nums"`. Tailwind compiles that utility to
-// `font-variant-numeric`, and react-native-css-interop's property allow-list
-// only carries `font-variant-caps` — the declaration is dropped, so the class
-// is a silent no-op on RN. `fontVariant` is the working equivalent. Hoisted so
-// the once-a-second re-render doesn't hand Text a fresh style object.
-const TABULAR_NUMS: TextStyle = { fontVariant: ["tabular-nums"] };
-
 export function StatusPill({
   pendingTask,
   taskMessages = [],
@@ -171,7 +162,7 @@ function ActiveStatusPill({ pendingTask, taskMessages = [], availability }: Prop
       accessibilityLiveRegion="polite"
     >
       {stage.static ? null : <BreathingDots />}
-      <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+      <Text className="text-xs text-muted-foreground shrink" numberOfLines={1}>
         {stage.label}
         <Text className="text-xs text-muted-foreground/70" style={TABULAR_NUMS}>
           {" · "}
