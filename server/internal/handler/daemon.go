@@ -2002,6 +2002,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	if err == nil && ack != nil {
 		ack.PendingRestart = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+		// The hint is delivered by connection user, which an owner-bound daemon
+		// token does not set. An ownerless token's list is always empty.
+		if identity.UserID != "" || identity.DaemonTokenOwnerID == "" {
+			ack.ServerCapabilities = append(ack.ServerCapabilities, protocol.DaemonCapabilityLocalPRHintV1)
+		}
 	}
 	return ack, err
 }
