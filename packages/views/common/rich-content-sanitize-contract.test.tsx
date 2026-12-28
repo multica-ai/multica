@@ -167,7 +167,7 @@ describe.each(SURFACES)("sanitize contract — $name", ({ render: renderSurface 
   it("allows the slash:// protocol", () => {
     const container = renderSurface("[/deploy](slash://skill/abc-123)");
 
-    expect(container.querySelector(".slash-command")?.textContent).toBe("/deploy");
+    expect(container.querySelector(".slash-command")?.textContent).toBe("$deploy");
   });
 });
 

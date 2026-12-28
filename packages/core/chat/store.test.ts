@@ -498,3 +498,28 @@ describe("chat store — draft upload ops", () => {
     );
   });
 });
+
+describe("chat store — draft quotes", () => {
+  it("survives a reload, is replaced by the next quote, and leaves with the draft", () => {
+    const storage = memStorage();
+    const store = createChatStore({ storage });
+    store.getState().setInputDraftQuote("s1", { id: "m1", role: "assistant", content: "Plan A" });
+    store.getState().setInputDraftQuote("s1", { id: "m2", role: "user", content: "x".repeat(5000) });
+    store.getState().setInputDraftQuote("s2", { id: "m3" });
+
+    const reloaded = createChatStore({ storage });
+    expect(reloaded.getState().inputDraftQuotes.s1?.id).toBe("m2");
+    // Only a preview is stored; the server resolves the original.
+    expect(reloaded.getState().inputDraftQuotes.s1?.content).toHaveLength(200);
+
+    // A quote without text is still part of the draft being cleared.
+    reloaded.getState().clearInputDraft("s1");
+    expect(createChatStore({ storage }).getState().inputDraftQuotes).toEqual({ s2: { id: "m3" } });
+  });
+
+  it("ignores stored quotes it cannot read", () => {
+    const storage = memStorage();
+    storage.setItem("multica:chat:draft-quotes", JSON.stringify({ s1: "m1", s2: { id: "m2" }, s3: null }));
+    expect(createChatStore({ storage }).getState().inputDraftQuotes).toEqual({ s2: { id: "m2" } });
+  });
+});

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/httptransport"
 )
 
 // Real Lark/飞书 Open Platform HTTP APIClient.
@@ -164,11 +166,26 @@ func (c HTTPClientConfig) withDefaults() HTTPClientConfig {
 // tenant_access_token across calls to the same app.
 func NewHTTPAPIClient(cfg HTTPClientConfig) APIClient {
 	cfg = cfg.withDefaults()
-	return &httpAPIClient{cfg: cfg, tokens: make(map[string]*cachedToken)}
+	return &httpAPIClient{cfg: cfg, uploads: uploadClient(cfg.ResourceHTTPClient), tokens: make(map[string]*cachedToken)}
+}
+
+// uploadClient is base without HTTP/2. Feishu gives each HTTP/2 stream a
+// 64 KiB window, so from a server 200 ms away a 15 MB file would not get
+// through within the transfer timeout.
+func uploadClient(base *http.Client) *http.Client {
+	client := *base
+	if client.Transport == nil {
+		client.Transport = http.DefaultTransport
+	}
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		client.Transport = httptransport.HTTP1Only(tr)
+	}
+	return &client
 }
 
 type httpAPIClient struct {
-	cfg HTTPClientConfig
+	cfg     HTTPClientConfig
+	uploads *http.Client // for Feishu and Lark themselves; see uploadClientFor
 
 	mu sync.Mutex
 	// tokens caches tenant_access_token keyed by app_id only — NOT by
@@ -266,6 +283,16 @@ func (c *httpAPIClient) resolveBaseURL(creds InstallationCredentials) string {
 		return c.cfg.BaseURL
 	}
 	return creds.Region.OpenPlatformBaseURL()
+}
+
+// uploadClientFor keeps HTTP/2 available to a custom BaseURL: a reverse proxy
+// there sets its own stream window and may accept nothing but HTTP/2.
+func (c *httpAPIClient) uploadClientFor(baseURL string) *http.Client {
+	switch baseURL {
+	case defaultLarkBaseURL, larkInternationalOpenBaseURL:
+		return c.uploads
+	}
+	return c.cfg.ResourceHTTPClient
 }
 
 // invalidateToken drops the cached token for an app_id. Called when

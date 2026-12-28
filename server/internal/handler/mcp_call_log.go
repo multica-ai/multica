@@ -226,13 +226,17 @@ func (h *Handler) ListMCPCallLogs(w http.ResponseWriter, r *http.Request) {
 		nextCursor = encodeMCPCallLogCursor(rows[len(rows)-1])
 	}
 
-	clients, err := h.Queries.ListMCPCallLogClientsForUserInWorkspace(r.Context(), db.ListMCPCallLogClientsForUserInWorkspaceParams{
-		WorkspaceID: wsUUID,
-		UserID:      filterUserUUID,
-	})
-	if err != nil {
-		slog.Warn("list mcp call log clients failed", append(logger.RequestAttrs(r), "error", err)...)
-		clients = []string{}
+	// Cursor callers can reuse the first page's scoped filter options.
+	var clients []string
+	if q.Get("include_clients") != "false" {
+		clients, err = h.Queries.ListMCPCallLogClientsForUserInWorkspace(r.Context(), db.ListMCPCallLogClientsForUserInWorkspaceParams{
+			WorkspaceID: wsUUID,
+			UserID:      filterUserUUID,
+		})
+		if err != nil {
+			slog.Warn("list mcp call log clients failed", append(logger.RequestAttrs(r), "error", err)...)
+			clients = nil
+		}
 	}
 	if clients == nil {
 		clients = []string{}

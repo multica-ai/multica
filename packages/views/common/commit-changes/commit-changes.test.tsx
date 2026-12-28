@@ -172,7 +172,7 @@ describe("CommitChanges", () => {
     client.setQueryData(chatKeys.taskMessages(message.task_id), [message]);
     renderWithI18n(
       <QueryClientProvider client={client}>
-        <TaskCommitChanges taskId={message.task_id} />
+        <TaskCommitChanges task={{ id: message.task_id, completed_at: null }} />
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Run changes · 2 files" }));
@@ -217,7 +217,7 @@ describe("CommitChanges", () => {
     const client = new QueryClient();
     renderWithI18n(
       <QueryClientProvider client={client}>
-        <TaskCommitChanges taskId={message.task_id} />
+        <TaskCommitChanges task={{ id: message.task_id, completed_at: null }} />
       </QueryClientProvider>,
     );
     expect(screen.queryByRole("button", { name: /Run changes/ })).not.toBeInTheDocument();
@@ -229,7 +229,7 @@ describe("CommitChanges", () => {
     client.setQueryData(chatKeys.taskMessages(message.task_id), clean);
     renderWithI18n(
       <QueryClientProvider client={client}>
-        <TaskCommitChanges taskId={message.task_id} />
+        <TaskCommitChanges task={{ id: message.task_id, completed_at: null }} />
         <CommitChanges messages={clean} />
       </QueryClientProvider>,
     );

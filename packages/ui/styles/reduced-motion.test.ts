@@ -224,7 +224,6 @@ describe("base.css under the system reduced-motion setting", () => {
         ".animate-nav-progress-sweep",
         ".animate-onboarding-enter",
         ".animate-skeleton",
-        ".border-beam-light",
         ".multica-pop",
         ".shimmer-text-window",
       ]),

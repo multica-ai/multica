@@ -169,18 +169,22 @@ services:
       # when the daemon reaches the API through a different URL than the one
       # used for public webhook URLs; otherwise MULTICA_PUBLIC_URL is used.
       MULTICA_DAEMON_SERVER_URL: ${MULTICA_DAEMON_SERVER_URL:-}
-      # Comma-separated CIDRs whose source IP is allowed to set
-      # X-Forwarded-For / X-Real-IP for the webhook per-IP rate limiter.
-      # Empty default = headers ignored, RemoteAddr used. Set e.g.
-      # "127.0.0.1/32" when running behind a same-host reverse proxy.
+      # Comma-separated CIDRs whose source IP is allowed to report the client
+      # address through X-Forwarded-For / X-Real-IP (rate limits, webhooks,
+      # request logs, audit records). Empty default = headers ignored,
+      # RemoteAddr used. Set e.g. "127.0.0.1/32" behind a same-host reverse
+      # proxy; leaving it empty there attributes every request to the proxy.
       MULTICA_TRUSTED_PROXIES: ${MULTICA_TRUSTED_PROXIES:-}
-      # The same for the auth endpoints' per-IP limiter, which is active once
-      # REDIS_URL is set. Behind a reverse proxy, leaving it empty puts every
-      # user in the proxy's single bucket.
+      # Deprecated alias of MULTICA_TRUSTED_PROXIES, still honored.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
       # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
       # = unlimited; see .env.example for what each one counts.
       RATE_LIMIT_API_PAT_PER_HOUR: ${RATE_LIMIT_API_PAT_PER_HOUR:-}
+      RATE_LIMIT_API_PAT_UNIT_BYTES: ${RATE_LIMIT_API_PAT_UNIT_BYTES:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR: ${RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST: ${RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES: ${RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES:-}
+      RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION: ${RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION:-}
       RATE_LIMIT_API_SESSION_PER_HOUR: ${RATE_LIMIT_API_SESSION_PER_HOUR:-}
       RATE_LIMIT_API_TASK_PER_HOUR: ${RATE_LIMIT_API_TASK_PER_HOUR:-}
       RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR: ${RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR:-}
@@ -277,7 +281,10 @@ services:
       FF_ISSUE_DESCRIPTION_LIVE:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
-      FF_AGENT_QUESTIONS:
+      # Encrypts authenticator secrets for two-step verification at rest.
+      MULTICA_TWO_FACTOR_SECRET_KEY: ${MULTICA_TWO_FACTOR_SECRET_KEY:-}
+      # Optional parent domain to bind passkeys to; defaults to the app host.
+      MULTICA_PASSKEY_RP_ID: ${MULTICA_PASSKEY_RP_ID:-}
       # Live co-editing for Workspace Docs, served by the optional collab
       # service below. Setting COLLAB_SECRET turns it on and points the API at
       # that service; enable the service with COMPOSE_PROFILES=collab.

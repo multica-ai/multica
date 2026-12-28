@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // buildTestZip packs the given path->content map into an in-memory zip and
@@ -347,7 +349,7 @@ func TestImportSkill_ArchiveUploadCreatesSkill(t *testing.T) {
 		name + "/scripts/run.sh": "echo hi",
 	})
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteSkillsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 
 	w := httptest.NewRecorder()

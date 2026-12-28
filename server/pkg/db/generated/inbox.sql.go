@@ -167,25 +167,31 @@ const archiveInboxByIssueKeepingQuestions = `-- name: ArchiveInboxByIssueKeeping
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
   AND type <> 'agent_question'
+  AND ($5::timestamptz IS NULL OR GREATEST(created_at, result_at) < $5::timestamptz)
 `
 
 type ArchiveInboxByIssueKeepingQuestionsParams struct {
-	WorkspaceID   pgtype.UUID `json:"workspace_id"`
-	RecipientType string      `json:"recipient_type"`
-	RecipientID   pgtype.UUID `json:"recipient_id"`
-	IssueID       pgtype.UUID `json:"issue_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RecipientType string             `json:"recipient_type"`
+	RecipientID   pgtype.UUID        `json:"recipient_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	ArrivedBefore pgtype.Timestamptz `json:"arrived_before"`
 }
 
 // The actor auto-archive (acting on an issue clears your own notifications
 // for it) without the agent_question rows: acting on the issue, even
 // answering one question, does not answer another agent's question. Those
 // rows are archived when their own question is answered (MUL-7067).
+// With arrived_before set, rows that arrived since are kept too: the action
+// could not have been about them. A handoff that became a result arrived when it
+// did (result_at).
 func (q *Queries) ArchiveInboxByIssueKeepingQuestions(ctx context.Context, arg ArchiveInboxByIssueKeepingQuestionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, archiveInboxByIssueKeepingQuestions,
 		arg.WorkspaceID,
 		arg.RecipientType,
 		arg.RecipientID,
 		arg.IssueID,
+		arg.ArrivedBefore,
 	)
 	if err != nil {
 		return 0, err
@@ -242,7 +248,7 @@ func (q *Queries) ArchiveInboxByIssueTypeAndComment(ctx context.Context, arg Arc
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE id = $1
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 // Archiving ends a snooze (MUL-9333), on every archive path below: a row
@@ -270,6 +276,8 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxIt
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }
@@ -529,9 +537,16 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
-WHERE (($2::text = 'member' AND EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
+      -- Recheck guest access at delivery, including for workspace-visible projects.
+      AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member pm ON pm.workspace_id = guest_issue.workspace_id AND pm.project_id = guest_issue.project_id
+          WHERE guest_issue.workspace_id = $1 AND guest_issue.id = $6 AND pm.user_id = $3
+      ))
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -545,7 +560,8 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 type CreateInboxItemParams struct {
@@ -572,10 +588,16 @@ type CreateInboxItemParams struct {
 // wakes it. A joining row is the issue's newest, so it carries the issue's
 // return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 // row that held it (HandInboxReturnToRow).
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 // A role this build does not know is no membership (see
 // GetMemberByUserAndWorkspace), so it is sent nothing.
 // MUL-8472: a member outside a private project gets no notification about its
 // issues, whatever their workspace role. Only project members do.
+// MUL-11573: the FOR KEY SHARE lock on the issue that the inbox_item.issue_id
+// foreign key used to take. A row for an issue that is being deleted waits for
+// the delete and then is not written, the same quiet skip as a missing
+// recipient.
 func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, createInboxItem,
 		arg.WorkspaceID,
@@ -612,6 +634,8 @@ func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }
@@ -627,7 +651,8 @@ SELECT $1, 'member', $2,
        'issue_snoozed', 'info', $3, $4,
        'system', false, false,
        now(), $5::timestamptz, now(), $5::timestamptz
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+AND NOT EXISTS (
     SELECT 1 FROM inbox_item active
     WHERE active.workspace_id = $1
       AND active.recipient_type = 'member'
@@ -635,7 +660,10 @@ WHERE NOT EXISTS (
       AND active.issue_id = $3
       AND active.archived = false
 )
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+  -- The FOR KEY SHARE lock the inbox_item.issue_id foreign key used to take
+  -- (MUL-11573); see CreateInboxItem.
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = $3 FOR KEY SHARE)
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 type CreateSnoozedInboxItemParams struct {
@@ -651,6 +679,8 @@ type CreateSnoozedInboxItemParams struct {
 // concurrent snooze requests cannot insert duplicates; a caller receiving
 // pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
 // keeps the initial updates-while-snoozed count at 0.
+//
+// Takes the workspace write fence (see LockWorkspaceForDelete).
 func (q *Queries) CreateSnoozedInboxItem(ctx context.Context, arg CreateSnoozedInboxItemParams) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, createSnoozedInboxItem,
 		arg.WorkspaceID,
@@ -680,22 +710,38 @@ func (q *Queries) CreateSnoozedInboxItem(ctx context.Context, arg CreateSnoozedI
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }
 
-const deleteInboxGroup = `-- name: DeleteInboxGroup :execrows
+const deleteInboxGroup = `-- name: DeleteInboxGroup :one
 WITH target AS (
-    SELECT selected.id, selected.workspace_id, selected.recipient_type, selected.recipient_id, selected.type, selected.severity, selected.issue_id, selected.title, selected.body, selected.read, selected.archived, selected.created_at, selected.actor_type, selected.actor_id, selected.details, selected.section, selected.snoozed_until, selected.snoozed_at, selected.returned_at FROM inbox_item selected
-    WHERE selected.id = $1 AND selected.workspace_id = $2
-      AND selected.recipient_type = 'member' AND selected.recipient_id = $3
+    DELETE FROM inbox_item selected
+    WHERE selected.id = $1
+      AND selected.workspace_id IS NOT DISTINCT FROM $2
+      AND selected.recipient_type IS NOT DISTINCT FROM 'member'
+      AND selected.recipient_id IS NOT DISTINCT FROM $3
+    RETURNING selected.issue_id, selected.archived
+), active_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND NOT target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = false AND sibling.id <> $1
+    RETURNING sibling.id
+), archived_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = true AND sibling.id <> $1
+    RETURNING sibling.id
 )
-DELETE FROM inbox_item item USING target
-WHERE item.workspace_id = target.workspace_id
-  AND item.recipient_type = target.recipient_type
-  AND item.recipient_id = target.recipient_id
-  AND item.archived = target.archived
-  AND (item.id = target.id OR item.issue_id = target.issue_id)
+SELECT ((SELECT count(*) FROM target)
+     + (SELECT count(*) FROM active_siblings)
+     + (SELECT count(*) FROM archived_siblings))::bigint AS deleted
 `
 
 type DeleteInboxGroupParams struct {
@@ -707,12 +753,25 @@ type DeleteInboxGroupParams struct {
 // A visible inbox row groups notifications on an issue. Remove that group
 // only in the selected view, so older siblings cannot bring the row back and
 // deleting an active row does not erase its archived history.
+//
+// The selected row goes by primary key and its siblings by recipient and
+// issue, one statement per view so each can use that view's partial index:
+// idx_inbox_active_by_issue or idx_inbox_archived_by_issue (MUL-11578).
+// Matching siblings on the selected row's archived flag, or on its id OR its
+// issue, can use neither index, and the planner then read every row the
+// recipient has in the view, which for the archive is unbounded. The EXISTS
+// gate skips the other view's statement, and both when the row has no issue.
+//
+// The owner check on the selected row uses IS NOT DISTINCT FROM (the columns
+// are NOT NULL, so it means =) to keep it out of index conditions. The planner
+// estimates a recipient's rows at about one, the same as the primary key, and
+// on that tie it can pick idx_inbox_recipient_archived_created and read the
+// recipient's whole history to find one row.
 func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
+	var deleted int64
+	err := row.Scan(&deleted)
+	return deleted, err
 }
 
 const deleteSnoozedReminderByIssue = `-- name: DeleteSnoozedReminderByIssue :execrows
@@ -750,8 +809,51 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 	return result.RowsAffected(), nil
 }
 
+const followUpDismissedQuestion = `-- name: FollowUpDismissedQuestion :many
+UPDATE inbox_item
+SET type = 'question_follow_up', read = read OR recipient_id = $1
+WHERE workspace_id = $2 AND issue_id = $3
+  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
+  AND details->>'comment_id' = $4::text
+RETURNING recipient_id
+`
+
+type FollowUpDismissedQuestionParams struct {
+	DismissedBy pgtype.UUID `json:"dismissed_by"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   string      `json:"comment_id"`
+}
+
+// Keep each existing reminder's rank and snooze. Only mark the dismisser's
+// reminder read. Leave previously archived or deleted reminders alone.
+func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDismissedQuestionParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, followUpDismissedQuestion,
+		arg.DismissedBy,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var recipient_id pgtype.UUID
+		if err := rows.Scan(&recipient_id); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
-SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at FROM inbox_item
+SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at FROM inbox_item
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -783,6 +885,8 @@ func (q *Queries) GetInboxItemInWorkspace(ctx context.Context, arg GetInboxItemI
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }
@@ -989,7 +1093,7 @@ WITH active_issue AS MATERIALIZED (
     UNION
     SELECT id FROM comment_anchors
 )
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at,
        iss.number AS issue_number,
        iss.status AS issue_status,
        iss.priority AS issue_priority,
@@ -1034,6 +1138,8 @@ type ListArchivedInboxItemsRow struct {
 	SnoozedUntil      pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt         pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt        pgtype.Timestamptz `json:"returned_at"`
+	SettledAt         pgtype.Timestamptz `json:"settled_at"`
+	ResultAt          pgtype.Timestamptz `json:"result_at"`
 	IssueNumber       pgtype.Int4        `json:"issue_number"`
 	IssueStatus       pgtype.Text        `json:"issue_status"`
 	IssuePriority     pgtype.Text        `json:"issue_priority"`
@@ -1100,6 +1206,8 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
 			&i.IssueNumber,
 			&i.IssueStatus,
 			&i.IssuePriority,
@@ -1121,7 +1229,7 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 }
 
 const listInboxItems = `-- name: ListInboxItems :many
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at,
        iss.number AS issue_number,
        iss.status AS issue_status,
        iss.priority AS issue_priority,
@@ -1173,6 +1281,8 @@ type ListInboxItemsRow struct {
 	SnoozedUntil      pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt         pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt        pgtype.Timestamptz `json:"returned_at"`
+	SettledAt         pgtype.Timestamptz `json:"settled_at"`
+	ResultAt          pgtype.Timestamptz `json:"result_at"`
 	IssueNumber       pgtype.Int4        `json:"issue_number"`
 	IssueStatus       pgtype.Text        `json:"issue_status"`
 	IssuePriority     pgtype.Text        `json:"issue_priority"`
@@ -1226,6 +1336,8 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
 			&i.IssueNumber,
 			&i.IssueStatus,
 			&i.IssuePriority,
@@ -1407,7 +1519,7 @@ WITH target AS (
 )
 UPDATE inbox_item AS item SET read = true
 WHERE item.id = $1
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, (SELECT count(*) FROM siblings)::bigint AS siblings_read
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.settled_at, item.result_at, (SELECT count(*) FROM siblings)::bigint AS siblings_read
 `
 
 type MarkInboxReadRow struct {
@@ -1447,6 +1559,8 @@ func (q *Queries) MarkInboxRead(ctx context.Context, id pgtype.UUID) (MarkInboxR
 		&i.InboxItem.SnoozedUntil,
 		&i.InboxItem.SnoozedAt,
 		&i.InboxItem.ReturnedAt,
+		&i.InboxItem.SettledAt,
+		&i.InboxItem.ResultAt,
 		&i.SiblingsRead,
 	)
 	return i, err
@@ -1487,7 +1601,7 @@ func (q *Queries) MarkInboxReadByIssue(ctx context.Context, arg MarkInboxReadByI
 const markInboxUnread = `-- name: MarkInboxUnread :one
 UPDATE inbox_item SET read = false
 WHERE id = $1
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 // Item-level, unlike MarkInboxRead: the inbox renders one row per issue
@@ -1519,6 +1633,8 @@ func (q *Queries) MarkInboxUnread(ctx context.Context, id pgtype.UUID) (InboxIte
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }
@@ -1618,6 +1734,105 @@ func (q *Queries) NormalizeInboxReturns(ctx context.Context, arg NormalizeInboxR
 	return result.RowsAffected(), nil
 }
 
+const restoreQuestionCardsClosedByAnswer = `-- name: RestoreQuestionCardsClosedByAnswer :many
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = $1 AND issue_id = $2 AND type = 'agent_question' AND archived = true
+  AND details->>'comment_id' = $3::text
+  AND details->>'closed_by_answer' = $4::text
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
+`
+
+type RestoreQuestionCardsClosedByAnswerParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	CommentID       string      `json:"comment_id"`
+	AnswerCommentID string      `json:"answer_comment_id"`
+}
+
+// Brings back the cards of one agent question that were written already
+// archived because this answer had closed it (inbox.ClosedByAnswerDetail). A
+// card its recipient archived does not carry the answer and stays archived.
+func (q *Queries) RestoreQuestionCardsClosedByAnswer(ctx context.Context, arg RestoreQuestionCardsClosedByAnswerParams) ([]InboxItem, error) {
+	rows, err := q.db.Query(ctx, restoreQuestionCardsClosedByAnswer,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.AnswerCommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InboxItem{}
+	for rows.Next() {
+		var i InboxItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.Type,
+			&i.Severity,
+			&i.IssueID,
+			&i.Title,
+			&i.Body,
+			&i.Read,
+			&i.Archived,
+			&i.CreatedAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Details,
+			&i.Section,
+			&i.SnoozedUntil,
+			&i.SnoozedAt,
+			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const settleInboxByIssueKeepingQuestions = `-- name: SettleInboxByIssueKeepingQuestions :execrows
+UPDATE inbox_item SET settled_at = $5::timestamptz
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question'
+  AND GREATEST(created_at, result_at) < $5::timestamptz
+  AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < $5::timestamptz))
+`
+
+type SettleInboxByIssueKeepingQuestionsParams struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	RecipientType string             `json:"recipient_type"`
+	RecipientID   pgtype.UUID        `json:"recipient_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	ActedAt       pgtype.Timestamptz `json:"acted_at"`
+}
+
+// The recipient put an agent to work on the issue at acted_at: what its active
+// rows asked of them by then is dealt with. An open question is not, only its
+// answer settles it. A row settled before is left alone unless a snooze brings it
+// back after that.
+func (q *Queries) SettleInboxByIssueKeepingQuestions(ctx context.Context, arg SettleInboxByIssueKeepingQuestionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleInboxByIssueKeepingQuestions,
+		arg.WorkspaceID,
+		arg.RecipientType,
+		arg.RecipientID,
+		arg.IssueID,
+		arg.ActedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const snoozeInboxByIssue = `-- name: SnoozeInboxByIssue :many
 WITH newest AS (
     SELECT n.id
@@ -1640,7 +1855,7 @@ WHERE item.workspace_id = $2
   AND item.recipient_id = $4
   AND item.issue_id = $5
   AND item.archived = false
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.settled_at, item.result_at
 `
 
 type SnoozeInboxByIssueParams struct {
@@ -1690,6 +1905,8 @@ func (q *Queries) SnoozeInboxByIssue(ctx context.Context, arg SnoozeInboxByIssue
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1730,7 +1947,7 @@ WHERE item.workspace_id = target.workspace_id
   AND item.recipient_id = target.recipient_id
   AND item.issue_id = target.issue_id
   AND item.archived = false
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.settled_at, item.result_at
 `
 
 type SnoozeInboxGroupParams struct {
@@ -1772,6 +1989,8 @@ func (q *Queries) SnoozeInboxGroup(ctx context.Context, arg SnoozeInboxGroupPara
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1784,8 +2003,19 @@ func (q *Queries) SnoozeInboxGroup(ctx context.Context, arg SnoozeInboxGroupPara
 }
 
 const unarchiveInboxByIssue = `-- name: UnarchiveInboxByIssue :execrows
-UPDATE inbox_item SET archived = false
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true
+UPDATE inbox_item i SET archived = false
+WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.issue_id = $4 AND i.archived = true
+  AND NOT (
+    i.type = 'agent_question'
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = $1
+        AND c.issue_id = $4
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
 `
 
 type UnarchiveInboxByIssueParams struct {
@@ -1797,7 +2027,10 @@ type UnarchiveInboxByIssueParams struct {
 
 // Issue-level restore, mirroring ArchiveInboxByIssue: archiving one item
 // archives every sibling for the same issue, so unarchiving must bring the
-// whole group back. Leaves `read` untouched for the same reason as above.
+// whole group back, except agent_question rows whose question is already
+// closed (answered, dismissed, or deleted) — reviving those would falsely
+// show "Waiting for your answer" and pin the issue in Needs me.
+// Leaves `read` untouched for the same reason as above.
 func (q *Queries) UnarchiveInboxByIssue(ctx context.Context, arg UnarchiveInboxByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, unarchiveInboxByIssue,
 		arg.WorkspaceID,
@@ -1859,9 +2092,21 @@ func (q *Queries) UnarchiveInboxByIssueTypeAndComment(ctx context.Context, arg U
 }
 
 const unarchiveInboxItem = `-- name: UnarchiveInboxItem :one
-UPDATE inbox_item SET archived = false, returned_at = now()
-WHERE id = $1
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+UPDATE inbox_item i SET archived = false, returned_at = now()
+WHERE i.id = $1
+  AND NOT (
+    i.type = 'agent_question'
+    AND i.issue_id IS NOT NULL
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = i.workspace_id
+        AND c.issue_id = i.issue_id
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at
 `
 
 // Deliberately does not touch `read`: unarchiving restores an item to the main
@@ -1871,6 +2116,11 @@ RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_
 // old notification is not trimmed straight back into the archive. Only the
 // restored row: its issue's older rows, restored by UnarchiveInboxByIssue,
 // keep their rank so a busy issue does not outrank the whole inbox.
+//
+// Shares the closed agent_question guard with UnarchiveInboxByIssue: restoring
+// an answered, dismissed, or deleted question directly would falsely resurrect
+// "Waiting for your answer". Returns pgx.ErrNoRows when skipped so the caller
+// can still restore eligible sibling notifications on the issue.
 func (q *Queries) UnarchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, unarchiveInboxItem, id)
 	var i InboxItem
@@ -1894,6 +2144,8 @@ func (q *Queries) UnarchiveInboxItem(ctx context.Context, id pgtype.UUID) (Inbox
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.SettledAt,
+		&i.ResultAt,
 	)
 	return i, err
 }
@@ -1910,7 +2162,7 @@ UPDATE inbox_item AS item SET snoozed_until = NULL, snoozed_at = NULL,
     returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN now() END
 WHERE item.workspace_id = $1 AND item.recipient_type = $2 AND item.recipient_id = $3 AND item.issue_id = $4
   AND item.archived = false AND item.snoozed_until > now()
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.settled_at, item.result_at
 `
 
 type UnsnoozeActiveSnoozedGroupParams struct {
@@ -1957,6 +2209,8 @@ func (q *Queries) UnsnoozeActiveSnoozedGroup(ctx context.Context, arg UnsnoozeAc
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1980,7 +2234,7 @@ UPDATE inbox_item AS item SET snoozed_until = NULL, snoozed_at = NULL,
     returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN LEAST(item.snoozed_until, now()) END
 WHERE item.workspace_id = $1 AND item.recipient_type = $2 AND item.recipient_id = $3 AND item.issue_id = $4
   AND item.archived = false AND item.snoozed_until IS NOT NULL
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.settled_at, item.result_at
 `
 
 type UnsnoozeInboxGroupParams struct {
@@ -2028,6 +2282,8 @@ func (q *Queries) UnsnoozeInboxGroup(ctx context.Context, arg UnsnoozeInboxGroup
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.SettledAt,
+			&i.ResultAt,
 		); err != nil {
 			return nil, err
 		}

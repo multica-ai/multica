@@ -163,7 +163,7 @@ function FocusableWhenTruncated({
     tabIndex: truncated ? 0 : children.props.tabIndex,
     // The trigger's own rounding wins over the ring's default.
     className: cn(
-      "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+      "rounded-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring",
       children.props.className as string | undefined,
     ),
   });

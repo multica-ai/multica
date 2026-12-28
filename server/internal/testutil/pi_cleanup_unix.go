@@ -78,8 +78,8 @@ func RunPiCleanupFixture() bool {
 	if mode == "success" {
 		fmt.Println(`{"type":"tool_execution_end","toolCallId":"fixture","result":"server started"}`)
 		fmt.Println(`{"type":"agent_end"}`)
-		// A successful run may intentionally leave a detached service. Keep
-		// inherited output open too: finalization must not wait for the service.
+		// The detached writer stands in for a service the run started. Keep
+		// inherited output open too: finalization must not wait for it.
 		return true
 	}
 	if mode == "exit" {

@@ -17,7 +17,6 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     runtime_id: "rt-1",
     name: "Test Agent",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},

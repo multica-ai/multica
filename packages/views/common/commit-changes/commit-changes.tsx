@@ -6,7 +6,7 @@ import {
   type CommitDiff,
 } from "@multica/core/chat/commit-diff";
 import { useTaskMessages } from "@multica/core/chat/queries";
-import type { TaskMessagePayload } from "@multica/core/types";
+import type { AgentTask, TaskMessagePayload } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Dialog,
@@ -21,10 +21,10 @@ import { useT } from "../../i18n";
 import { DiffDetailSurface } from "../task-transcript/detail-surfaces";
 import { parseUnifiedDiff } from "../task-transcript/trace-event-presenter";
 
-export function TaskCommitChanges({ taskId }: { taskId: string }) {
+export function TaskCommitChanges({ task }: { task: Pick<AgentTask, "id" | "completed_at"> }) {
   const [open, setOpen] = useState(false);
   const { data, isPending, isError, refetch } = useTaskMessages(
-    taskId,
+    task,
     false,
     open,
   );

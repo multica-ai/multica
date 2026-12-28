@@ -133,6 +133,8 @@ WHERE id = $1 AND workspace_id = $2;
 -- wakes it. A joining row is the issue's newest, so it carries the issue's
 -- return rank (returned_at, the snooze end); inbox.Deliver clears it from the
 -- row that held it (HandInboxReturnToRow).
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title, body,
@@ -150,11 +152,18 @@ LEFT JOIN LATERAL (
     ORDER BY s.snoozed_until DESC
     LIMIT 1
 ) AS snoozed ON true
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 -- A role this build does not know is no membership (see
 -- GetMemberByUserAndWorkspace), so it is sent nothing.
-WHERE (($2::text = 'member' AND EXISTS (
+AND (($2::text = 'member' AND EXISTS (
     SELECT 1 FROM member WHERE workspace_id = $1 AND user_id = $3
       AND role IN ('owner', 'admin', 'member', 'guest')
+      -- Recheck guest access at delivery, including for workspace-visible projects.
+      AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM issue guest_issue
+          JOIN project_member pm ON pm.workspace_id = guest_issue.workspace_id AND pm.project_id = guest_issue.project_id
+          WHERE guest_issue.workspace_id = $1 AND guest_issue.id = $6 AND pm.user_id = $3
+      ))
 )) OR ($2::text = 'agent' AND EXISTS (
     SELECT 1 FROM agent WHERE workspace_id = $1 AND id = $3
 )))
@@ -170,6 +179,11 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
+-- MUL-11573: the FOR KEY SHARE lock on the issue that the inbox_item.issue_id
+-- foreign key used to take. A row for an issue that is being deleted waits for
+-- the delete and then is not written, the same quiet skip as a missing
+-- recipient.
+AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM issue WHERE issue.id = $6 FOR KEY SHARE))
 RETURNING *;
 
 -- name: MarkInboxRead :one
@@ -219,21 +233,49 @@ UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, 
 WHERE id = $1
 RETURNING *;
 
--- name: DeleteInboxGroup :execrows
+-- name: DeleteInboxGroup :one
 -- A visible inbox row groups notifications on an issue. Remove that group
 -- only in the selected view, so older siblings cannot bring the row back and
 -- deleting an active row does not erase its archived history.
+--
+-- The selected row goes by primary key and its siblings by recipient and
+-- issue, one statement per view so each can use that view's partial index:
+-- idx_inbox_active_by_issue or idx_inbox_archived_by_issue (MUL-11578).
+-- Matching siblings on the selected row's archived flag, or on its id OR its
+-- issue, can use neither index, and the planner then read every row the
+-- recipient has in the view, which for the archive is unbounded. The EXISTS
+-- gate skips the other view's statement, and both when the row has no issue.
+--
+-- The owner check on the selected row uses IS NOT DISTINCT FROM (the columns
+-- are NOT NULL, so it means =) to keep it out of index conditions. The planner
+-- estimates a recipient's rows at about one, the same as the primary key, and
+-- on that tie it can pick idx_inbox_recipient_archived_created and read the
+-- recipient's whole history to find one row.
 WITH target AS (
-    SELECT selected.* FROM inbox_item selected
-    WHERE selected.id = $1 AND selected.workspace_id = $2
-      AND selected.recipient_type = 'member' AND selected.recipient_id = $3
+    DELETE FROM inbox_item selected
+    WHERE selected.id = $1
+      AND selected.workspace_id IS NOT DISTINCT FROM $2
+      AND selected.recipient_type IS NOT DISTINCT FROM 'member'
+      AND selected.recipient_id IS NOT DISTINCT FROM $3
+    RETURNING selected.issue_id, selected.archived
+), active_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND NOT target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = false AND sibling.id <> $1
+    RETURNING sibling.id
+), archived_siblings AS (
+    DELETE FROM inbox_item sibling
+    WHERE EXISTS (SELECT 1 FROM target WHERE target.issue_id IS NOT NULL AND target.archived)
+      AND sibling.workspace_id = $2 AND sibling.recipient_type = 'member' AND sibling.recipient_id = $3
+      AND sibling.issue_id = (SELECT target.issue_id FROM target)
+      AND sibling.archived = true AND sibling.id <> $1
+    RETURNING sibling.id
 )
-DELETE FROM inbox_item item USING target
-WHERE item.workspace_id = target.workspace_id
-  AND item.recipient_type = target.recipient_type
-  AND item.recipient_id = target.recipient_id
-  AND item.archived = target.archived
-  AND (item.id = target.id OR item.issue_id = target.issue_id);
+SELECT ((SELECT count(*) FROM target)
+     + (SELECT count(*) FROM active_siblings)
+     + (SELECT count(*) FROM archived_siblings))::bigint AS deleted;
 
 -- name: ArchiveInboxByIssue :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
@@ -244,9 +286,24 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- for it) without the agent_question rows: acting on the issue, even
 -- answering one question, does not answer another agent's question. Those
 -- rows are archived when their own question is answered (MUL-7067).
+-- With arrived_before set, rows that arrived since are kept too: the action
+-- could not have been about them. A handoff that became a result arrived when it
+-- did (result_at).
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND type <> 'agent_question';
+  AND type <> 'agent_question'
+  AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR GREATEST(created_at, result_at) < sqlc.narg('arrived_before')::timestamptz);
+
+-- name: SettleInboxByIssueKeepingQuestions :execrows
+-- The recipient put an agent to work on the issue at acted_at: what its active
+-- rows asked of them by then is dealt with. An open question is not, only its
+-- answer settles it. A row settled before is left alone unless a snooze brings it
+-- back after that.
+UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question'
+  AND GREATEST(created_at, result_at) < sqlc.arg('acted_at')::timestamptz
+  AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < sqlc.arg('acted_at')::timestamptz));
 
 -- name: UnarchiveInboxByIssueTypeAndComment :many
 -- Brings back one comment's rows of a type, e.g. an agent question's rows
@@ -256,6 +313,16 @@ WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = @type AND
   AND details->>'comment_id' = @comment_id::text
 RETURNING id, recipient_type, recipient_id;
 
+-- name: RestoreQuestionCardsClosedByAnswer :many
+-- Brings back the cards of one agent question that were written already
+-- archived because this answer had closed it (inbox.ClosedByAnswerDetail). A
+-- card its recipient archived does not carry the answer and stays archived.
+UPDATE inbox_item SET archived = false, returned_at = now()
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND type = 'agent_question' AND archived = true
+  AND details->>'comment_id' = @comment_id::text
+  AND details->>'closed_by_answer' = @answer_comment_id::text
+RETURNING *;
+
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
 -- inbox in the exact read/unread state it was archived in, so restoring an
@@ -264,21 +331,62 @@ RETURNING id, recipient_type, recipient_id;
 -- old notification is not trimmed straight back into the archive. Only the
 -- restored row: its issue's older rows, restored by UnarchiveInboxByIssue,
 -- keep their rank so a busy issue does not outrank the whole inbox.
-UPDATE inbox_item SET archived = false, returned_at = now()
-WHERE id = $1
+--
+-- Shares the closed agent_question guard with UnarchiveInboxByIssue: restoring
+-- an answered, dismissed, or deleted question directly would falsely resurrect
+-- "Waiting for your answer". Returns pgx.ErrNoRows when skipped so the caller
+-- can still restore eligible sibling notifications on the issue.
+UPDATE inbox_item i SET archived = false, returned_at = now()
+WHERE i.id = $1
+  AND NOT (
+    i.type = 'agent_question'
+    AND i.issue_id IS NOT NULL
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = i.workspace_id
+        AND c.issue_id = i.issue_id
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  )
 RETURNING *;
 
 -- name: UnarchiveInboxByIssue :execrows
 -- Issue-level restore, mirroring ArchiveInboxByIssue: archiving one item
 -- archives every sibling for the same issue, so unarchiving must bring the
--- whole group back. Leaves `read` untouched for the same reason as above.
-UPDATE inbox_item SET archived = false
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true;
+-- whole group back, except agent_question rows whose question is already
+-- closed (answered, dismissed, or deleted) — reviving those would falsely
+-- show "Waiting for your answer" and pin the issue in Needs me.
+-- Leaves `read` untouched for the same reason as above.
+UPDATE inbox_item i SET archived = false
+WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.issue_id = $4 AND i.archived = true
+  AND NOT (
+    i.type = 'agent_question'
+    AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM comment c
+      WHERE c.workspace_id = $1
+        AND c.issue_id = $4
+        AND c.id::text = i.details->>'comment_id'
+        AND (c.question_answered_at IS NOT NULL OR c.deleted_at IS NOT NULL)
+    )
+  );
 
 -- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
 RETURNING recipient_type, recipient_id;
+
+-- name: FollowUpDismissedQuestion :many
+-- Keep each existing reminder's rank and snooze. Only mark the dismisser's
+-- reminder read. Leave previously archived or deleted reminders alone.
+UPDATE inbox_item
+SET type = 'question_follow_up', read = read OR recipient_id = @dismissed_by
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
+  AND details->>'comment_id' = @comment_id::text
+RETURNING recipient_id;
 
 -- name: ArchiveInboxByIssueTypeAndComment :many
 -- Archives one comment's rows of a type, e.g. the agent_question rows of a
@@ -499,6 +607,8 @@ RETURNING item.*;
 -- concurrent snooze requests cannot insert duplicates; a caller receiving
 -- pgx.ErrNoRows retries SnoozeInboxByIssue. created_at = snoozed_at = now()
 -- keeps the initial updates-while-snoozed count at 0.
+--
+-- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title,
@@ -509,7 +619,8 @@ SELECT sqlc.arg('workspace_id'), 'member', sqlc.arg('recipient_id'),
        'issue_snoozed', 'info', sqlc.arg('issue_id'), sqlc.arg('title'),
        'system', false, false,
        now(), sqlc.arg('snoozed_until')::timestamptz, now(), sqlc.arg('snoozed_until')::timestamptz
-WHERE NOT EXISTS (
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = sqlc.arg('workspace_id') FOR KEY SHARE)
+AND NOT EXISTS (
     SELECT 1 FROM inbox_item active
     WHERE active.workspace_id = sqlc.arg('workspace_id')
       AND active.recipient_type = 'member'
@@ -517,6 +628,9 @@ WHERE NOT EXISTS (
       AND active.issue_id = sqlc.arg('issue_id')
       AND active.archived = false
 )
+  -- The FOR KEY SHARE lock the inbox_item.issue_id foreign key used to take
+  -- (MUL-11573); see CreateInboxItem.
+  AND EXISTS (SELECT 1 FROM issue WHERE issue.id = sqlc.arg('issue_id') FOR KEY SHARE)
 RETURNING *;
 
 -- name: LockInboxIssueSnooze :exec

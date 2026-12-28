@@ -71,10 +71,15 @@ type taskEnvFilePayload struct {
 // WriteTaskEnvFile atomically writes the active turn's whitelisted volatile
 // variables to path (mode 0o600).
 func WriteTaskEnvFile(path string, sourceEnv map[string]string) error {
-	filtered := make(map[string]string, len(TaskEnvVolatileKeys))
+	filtered := make(map[string]string, len(TaskEnvVolatileKeys)+1)
 	for _, key := range TaskEnvVolatileKeys {
 		if val, ok := sourceEnv[key]; ok && val != "" {
 			filtered[key] = val
+		}
+	}
+	if isManagedGHEnv(sourceEnv) {
+		if val := strings.TrimSpace(sourceEnv["GH_TOKEN"]); val != "" {
+			filtered["GH_TOKEN"] = val
 		}
 	}
 	return writeTaskEnvFilePayload(path, taskEnvFilePayload{
@@ -173,9 +178,10 @@ func ApplyTaskEnvFileOverlay() error {
 // and temp-directory variables are repointed to sessionTempDir so they outlive
 // Task 1's per-task temp directory cleanup.
 func PreparePooledChildEnv(baseEnv map[string]string, taskEnvFile, sessionTempDir string) map[string]string {
+	managedGH := isManagedGHEnv(baseEnv)
 	out := make(map[string]string, len(baseEnv)+2)
 	for k, v := range baseEnv {
-		if IsTaskEnvVolatileKey(k) {
+		if IsTaskEnvVolatileKey(k) || (managedGH && isManagedGHBlockedHostKey(strings.ToUpper(k))) {
 			continue
 		}
 		out[k] = v
@@ -214,5 +220,10 @@ func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, 
 		_ = os.RemoveAll(sessionDir)
 		return "", "", nil, fmt.Errorf("write warm %s task env overlay: %w", provider, err)
 	}
-	return sessionDir, taskEnvFile, PreparePooledChildEnv(env, taskEnvFile, sessionTempDir), nil
+	childEnv = PreparePooledChildEnv(env, taskEnvFile, sessionTempDir)
+	if err := prepareWarmGHShim(sessionDir, env, childEnv); err != nil {
+		_ = os.RemoveAll(sessionDir)
+		return "", "", nil, err
+	}
+	return sessionDir, taskEnvFile, childEnv, nil
 }

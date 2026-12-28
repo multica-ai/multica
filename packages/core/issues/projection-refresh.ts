@@ -1,5 +1,6 @@
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { flushCoalescedRefresh, markForCoalescedRefresh } from "../realtime/coalesced-refresh";
+import type { IssueTreeResponse } from "../types";
 import { issueKeys } from "./queries";
 
 /**
@@ -23,6 +24,37 @@ export function refreshIssueTableQueries(qc: QueryClient, wsId: string, predicat
 /** Refresh the issue lists of expanded sidebar rows. */
 export function refreshSidebarIssueQueries(qc: QueryClient, wsId: string, predicate?: QueryPredicate) {
   markForCoalescedRefresh(qc, wsId, [{ queryKey: issueKeys.sidebarAll(wsId), predicate }]);
+}
+
+/**
+ * Refresh the issue trees that hold any of `issueIds`: an open tree refetches
+ * in the coalesced window, a closed one loads again when it is reopened. Pass
+ * the issue an event names and the parents it left or joined.
+ *
+ * A tree still loading or refetching may answer with the state from before
+ * this event, which its last response cannot tell, so it is refreshed
+ * whatever it holds. A delete names no parent, so with `truncated` a tree
+ * the server cut short is refreshed too: the issue may lie past the cut.
+ */
+export function refreshIssueTreeQueries(
+  qc: QueryClient,
+  wsId: string,
+  issueIds: readonly (string | null | undefined)[],
+  options: { truncated?: boolean } = {},
+) {
+  const ids = new Set(issueIds.filter((id): id is string => !!id));
+  if (ids.size === 0) return;
+  markForCoalescedRefresh(qc, wsId, [
+    {
+      queryKey: issueKeys.treeAll(wsId),
+      predicate: (query) => {
+        const tree = query.state.data as IssueTreeResponse | undefined;
+        if (!tree || query.state.fetchStatus !== "idle") return true;
+        if (options.truncated && tree.truncated) return true;
+        return tree.nodes.some((node) => ids.has(node.id));
+      },
+    },
+  ]);
 }
 
 function hasPrefix(queryKey: QueryKey, prefix: QueryKey) {

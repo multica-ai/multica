@@ -65,7 +65,7 @@ type CreateVerificationCodeParams struct {
 	Purpose   string             `json:"purpose"`
 }
 
-// Every code carries a purpose ('login' or 'account_deletion'). Each query
+// Every code carries a purpose ('login', 'account_deletion' or 'two_factor'). Each query
 // below is scoped to one purpose, so a code is only ever redeemed, invalidated
 // or rate-limited within the flow it was sent for.
 func (q *Queries) CreateVerificationCode(ctx context.Context, arg CreateVerificationCodeParams) (VerificationCode, error) {

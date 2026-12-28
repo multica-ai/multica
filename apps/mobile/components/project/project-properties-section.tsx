@@ -30,6 +30,9 @@ interface Props {
   onPressStatus: () => void;
   onPressPriority: () => void;
   onPressLead: () => void;
+  /** Shown separately from legacy `lead` when Project Chat is active for the owner. */
+  onPressLeadAgent?: () => void;
+  leadAgentDisabled?: boolean;
 }
 
 export function ProjectPropertiesSection({
@@ -37,6 +40,8 @@ export function ProjectPropertiesSection({
   onPressStatus,
   onPressPriority,
   onPressLead,
+  onPressLeadAgent,
+  leadAgentDisabled = false,
 }: Props) {
   const { getName } = useActorLookup();
   const { t } = useT("projects");
@@ -44,6 +49,9 @@ export function ProjectPropertiesSection({
     project.lead_type && project.lead_id
       ? getName(project.lead_type, project.lead_id)
       : null;
+  const leadAgentName = project.lead_agent_id
+    ? getName("agent", project.lead_agent_id)
+    : null;
 
   return (
     <View className="border-y border-border bg-background">
@@ -96,6 +104,29 @@ export function ProjectPropertiesSection({
           </Text>
         }
       />
+      {onPressLeadAgent && project.lead_agent_id ? (
+        <>
+          <Separator />
+          <Row
+            label={t("properties.lead_agent")}
+            onPress={onPressLeadAgent}
+            disabled={leadAgentDisabled}
+            left={
+              <ActorAvatar
+                type="agent"
+                id={project.lead_agent_id}
+                size={20}
+                showPresence
+              />
+            }
+            right={
+              <Text className="text-sm text-foreground" numberOfLines={1}>
+                {leadAgentName ?? t("chat.lead_agent")}
+              </Text>
+            }
+          />
+        </>
+      ) : null}
     </View>
   );
 }
@@ -103,25 +134,30 @@ export function ProjectPropertiesSection({
 function Row({
   label,
   onPress,
+  disabled = false,
   left,
   right,
 }: {
   label: string;
   onPress: () => void;
+  disabled?: boolean;
   left: React.ReactNode;
   right: React.ReactNode;
 }) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={disabled}
       className="flex-row items-center gap-3 px-4 py-3 active:bg-secondary"
     >
-      <Text className="text-sm text-muted-foreground w-20">{label}</Text>
+      <Text className="text-sm text-muted-foreground w-24" numberOfLines={1}>
+        {label}
+      </Text>
       <View className="flex-row items-center gap-2 flex-1">
         {left}
         {right}
       </View>
-      <Chevron />
+      {!disabled ? <Chevron /> : null}
     </Pressable>
   );
 }

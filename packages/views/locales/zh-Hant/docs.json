@@ -13,7 +13,9 @@
     "history": "歷史",
     "more": "更多",
     "copy_link": "複製連結",
-    "open_folder": "開啟資料夾頁"
+    "open_folder": "開啟資料夾頁",
+    "open_in_new_tab": "在新標籤頁開啟",
+    "open_in_new_window": "在新視窗中開啟"
   },
   "errors": {
     "move": "無法移動項目",
@@ -85,11 +87,12 @@
     "current": "目前",
     "restore": "還原此版本",
     "loading": "載入中...",
-    "from_discussion": "來自評論：{{quote}}"
+    "from_discussion": "來自評論：{{quote}}",
+    "from_doc_discussion": "來自文件評論"
   },
   "not_found": {
     "title": "未找到該文件",
-    "description": "它可能已被刪除。"
+    "description": "它可能已被刪除，或你沒有存取權限。"
   },
   "edited": "{{time}}編輯",
   "view_history": "查看歷史",
@@ -105,6 +108,9 @@
     "quote_changed": "原文已修改",
     "reply_placeholder": "回覆，或 @ 某人…",
     "new_placeholder": "新增評論，或 @ 提及某人...",
+    "doc_placeholder": "評論這份文件，或 @ 提及某人...",
+    "clear_quote": "取消引用",
+    "doc_comment_label": "文件評論",
     "submit": "評論",
     "reply": "回覆",
     "cancel": "取消",
@@ -113,7 +119,7 @@
     "delete": "刪除評論",
     "resolved_by": "{{name}} 已解決",
     "replies_other": "{{count}} 則回覆",
-    "empty_open": "沒有未解決的評論。選取文字後點「評論」即可發起。",
+    "empty_open": "還沒有未解決的評論。可在下方直接評論整份文件，或在內文中選取文字加入劃線評論。",
     "empty_resolved": "沒有已解決的評論。",
     "errors": {
       "save": "評論送出失敗",
@@ -147,7 +153,7 @@
       },
       "agents": {
         "title": "@AI 代理，讓它接著寫",
-        "description": "選取一段文字發起評論並 @AI 代理，它會在討論裡回覆，也能直接修改文件。"
+        "description": "對文件或選取文字發起評論並 @AI 代理，它會在討論裡回覆，也能直接修改文件。"
       },
       "history": {
         "title": "每次修改都能找回",

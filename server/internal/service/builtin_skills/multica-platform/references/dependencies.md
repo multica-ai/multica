@@ -7,9 +7,11 @@ does not change.
 
 `issue create` and `issue update` take repeatable `--blocked-by <issue>` flags
 (UUID or identifier) that make an issue wait for other issues in the workspace.
-A non-backlog issue enqueues its agent assignee once every blocker enters a done
-or closed category (including cancellation), or is removed; a `backlog` issue
-stays parked. `issue update --remove-blocked-by <issue>` removes a manual
+An issue in a non-parked, non-terminal status enqueues its agent or squad
+assignee once every blocker enters a done or closed category (including
+cancellation), or is removed; an issue in a parked status (such as `backlog`
+when parking is enabled, or a custom parked status) stays parked until moved
+out. `issue update --remove-blocked-by <issue>` removes a manual
 dependency. `issue get` lists `blocked_by` references, each with
 `via: manual|stage`, and `issue list --blocked` finds waiting work. An edge that
 would form a cycle is rejected.

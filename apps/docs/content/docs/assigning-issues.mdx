@@ -60,13 +60,13 @@ For a project that repeatedly passes work between people or agents, use a [workf
 
 **Don't start yet** in the confirmation dialog saves the assignee without creating a run this time. Use it to settle ownership first and start once the background or dependencies are ready.
 
-`backlog` doesn't start a run on assignment either. Execution only follows after you move the issue out of `backlog`, or ask the assignee for something in a follow-up comment.
+Creating an issue or assigning an agent or squad in a **parked status** leaves the work on hold. Check the **Auto-start** column in **Settings → Workflows → Status library**. For example, with auto-start off for Backlog, choose **Assign in Backlog** to wait or **Move to Todo & start** to begin.
 
-When the issue already has an agent or squad owner, moving it out of `backlog` opens the same dialog, because that status change is what starts the run. It offers the same **Don't start yet**, which changes the status without waking the agent. The dialog appears for every target other than `backlog` itself and any status in the `done` or `closed` category.
+When an issue already has an agent or squad owner, moving it out of a parked status opens the confirmation dialog, because that status change is what starts the run. It offers **Don't start yet** to change the status without waking the agent. The dialog appears for every target other than another parked status or a `done` / `closed` status.
 
-Only the fixed `backlog` status works this way. A [custom status](/issues#custom-statuses) in the `unstarted` category does **not** park work: assigning an agent to an issue there starts a run right away. Issues already in `done` or `cancelled` still start a run immediately when assigned or reassigned to an agent.
+Workspace admins can change **Auto-start** for `backlog` and any non-terminal [custom status](/issues#custom-statuses). New workspaces enable it for `backlog` by default. Existing workspaces keep their setting. Changing the switch does not start runs for existing assignments. `todo` always has auto-start enabled. Terminal statuses (the `done` and `closed` categories, including `cancelled`) never auto-start runs.
 
-An issue with unfinished [blockers](/issues#relations) (manual blockers or earlier sub-issue stages) also holds off starting a run on assignment until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed, and then starts automatically unless the issue is in `backlog`.
+An issue with unfinished [blockers](/issues#relations) (manual blockers or earlier sub-issue stages) also holds off starting a run on assignment until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed, and then starts automatically unless the issue is in a parked status.
 
 ## Assignment permissions
 
@@ -97,9 +97,9 @@ multica issue assign MUL-42 --unassign
 
 In scripts, use `--to-id <uuid>` to avoid matching the wrong object with the same name. Look up UUIDs with `multica agent list --output json` or `multica workspace member list --output json`.
 
-Use `--no-start` when the assignment should record ownership without creating a new run — for example, when the same agent is already handling the issue from another run. The same flag is available on `issue update` and `issue status`. If an ownership-only flow changes both assignment and status, pass it to both commands; suppressing the assignment does not suppress a later status-triggered run.
+Use `--no-start` when the assignment should record ownership without creating a new run — for example, when the same agent is already handling the issue from another run. The same flag is available on `issue create`, `issue update` and `issue status`. If an ownership-only flow changes both assignment and status, pass it to both commands; suppressing the assignment does not suppress a later status-triggered run.
 
-If an assignment or status change starts no run — for example because the issue is in `backlog` or the agent has no runtime — the command says why on stderr. When you pass `--no-start`, it prints a note on stderr only if the flag actually suppressed a run the change would otherwise have started (such as a workflow handoff to an agent), leaving other non-starting outcomes quiet. `issue batch update` shows the same note in its reason column.
+If an assignment or status change starts no run — for example because the issue is in a parked status or the agent has no runtime — the command says why on stderr. When you pass `--no-start`, it prints a note on stderr only if the flag actually suppressed a run the change would otherwise have started (such as a workflow handoff to an agent), leaving other non-starting outcomes quiet. `issue batch update` shows the same note in its reason column.
 
 ## Next steps
 

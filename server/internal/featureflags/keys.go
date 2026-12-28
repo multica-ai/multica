@@ -43,12 +43,11 @@ const (
 	// as off, so a newer client never offers 365 days to a server that would
 	// read days=371 as the default 30.
 	DashboardHistory365d = "dashboard_history_365d"
-	// AgentQuestions tells agents they can ask a structured question on an
-	// issue (MUL-7067). On by default; FF_AGENT_QUESTIONS=off takes the
-	// `multica issue question ask` guidance out of new agent briefs without a
-	// client release. It only gates the brief: questions already posted stay
-	// answerable either way.
-	AgentQuestions = "agent_questions"
+	// MulticaV1 gates Multica 1.0 workspace-scoped rollout capabilities (starting
+	// with the dual-pane Project workbench and shared by subsequent 1.0 slices)
+	// so internal dogfood workspaces can enable them on main without affecting
+	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
+	MulticaV1 = "multica_v1"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -104,8 +103,18 @@ func DashboardHistory365dEnabled(ctx context.Context, flags *featureflag.Service
 	return flags.IsEnabled(ctx, DashboardHistory365d, true)
 }
 
-func AgentQuestionsEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, AgentQuestions, true)
+func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, MulticaV1, false)
+}
+
+// EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
+// workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
+// so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
+// exposing internal rollout rules on the unauthenticated /api/config endpoint.
+func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
+	return map[string]bool{
+		MulticaV1: MulticaV1Enabled(ctx, flags),
+	}
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {

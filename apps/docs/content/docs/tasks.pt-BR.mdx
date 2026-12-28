@@ -23,7 +23,7 @@ A mesma tarefa pode passar por diferentes agentes em sequência ou rodar novamen
 
 ## Origens de disparo
 
-Cada ação abaixo dispara uma execução:
+As ações e os eventos a seguir podem iniciar uma execução.
 
 - Atribuir uma tarefa a um agente ou a um squad.
 - Mencionar um agente em um comentário.
@@ -31,7 +31,9 @@ Cada ação abaixo dispara uma execução:
 - Uma Automação disparada por agendamento ou evento externo.
 - Um [despertar de tarefa](/issue-wakeups) disparado por evento, horário ou condição.
 
-O agente recebe um contexto diferente conforme o ponto de entrada, mas a execução funciona da mesma maneira: o Multica cria uma execução, um runtime a assume e esse runtime invoca a ferramenta de código com IA configurada no agente.
+Se o agente já estiver trabalhando, um [comentário](/mentioning-agents) ou uma [mensagem de chat](/chat) pode entrar na execução atual. No chat, **Guiar** adiciona instruções a essa execução. **Fila** guarda a mensagem para uma nova execução após o fim da resposta atual.
+
+Cada nova execução recebe o contexto do gatilho. Um runtime assume a execução e chama a ferramenta de código com IA configurada para o agente.
 
 ## Ciclo de vida da execução
 
@@ -70,6 +72,7 @@ No registro de execução você pode:
 - Interromper execuções que estejam na fila, iniciando, aguardando diretório local ou trabalhando.
 - Clicar em **Trocar agente** em uma execução de tarefa no estado `queued` (também disponível na linha de execução dentro do comentário e no indicador ao vivo do cabeçalho da tarefa) para transferi-la a outro agente elegível sem cancelar e publicar uma nova `@menção`. Os agentes são agrupados em **Disponível agora**, **Ocupado (continuará na fila)** e **Offline**. Em execuções disparadas por comentário, o comentário e o responsável pela tarefa permanecem inalterados; ao trocar uma execução de atribuição direta, o responsável pela tarefa também é atualizado. Se a execução já tiver começado, a troca é recusada sem interrompê-la.
 - Tentar novamente uma execução que falhou ou foi cancelada.
+- Marcar **Incluir subtarefas**, exibido quando a tarefa tem subtarefas, para somar as execuções de todas as subtarefas, em todos os níveis, à lista, ao número de execuções e ao custo. A escolha fica salva neste dispositivo para todas as tarefas; alterá-la no diálogo **Execuções** afeta apenas esse diálogo.
 
 O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma execução, incluindo o caminho de nova tentativa após falha e o cancelamento enquanto está na fila ou em andamento. Selecione qualquer estado para inspecionar suas transições.
 
@@ -155,9 +158,31 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para iniciar uma sessão e um diretório de trabalho novos.
+Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para tentar novamente com uma nova sessão. Os arquivos visíveis dependem dos recursos do projeto; consulte [Executar novamente com uma nova sessão](#fresh-rerun).
 
-O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma sessão e um diretório de trabalho novos.
+O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma nova sessão, com as [mesmas regras sobre arquivos visíveis](#fresh-rerun).
+
+### Executar novamente com uma nova sessão [#fresh-rerun]
+
+`rerun-task --fresh` envia novamente a solicitação original ao agente original, sem a conversa anterior. Use essa opção para repetir aquela solicitação, não para avançar para a próxima etapa: executar novamente uma execução que deveria publicar pede ao agente que publique outra vez. Para a próxima etapa, escreva uma nova instrução na tarefa. A execução de acompanhamento iniciada assim só continua a sessão anterior se ocorrer no mesmo runtime e a sessão ainda puder ser usada.
+
+Os arquivos visíveis em uma nova execução com `--fresh` dependem da origem do código:
+
+| Origem do código | O que a nova execução com `--fresh` vê |
+|---|---|
+| Repositório gerenciado | Um novo diretório de trabalho, sem os arquivos não commitados do anterior. `multica repo checkout` parte do `ref` indicado ou, se não houver, da branch padrão do repositório remoto |
+| Diretório local, `in_place` | A mesma pasta, incluindo alterações não commitadas |
+| Diretório local, `worktree` | A branch do agente para esta tarefa, se o Multica puder confirmar que ela lhe pertence e se ela ainda não tiver sido mesclada ao seu `HEAD`. Caso contrário, em geral, o seu `HEAD` atual. As execuções de atribuição e todos os tópicos de comentários da tarefa compartilham essa branch. Suas alterações locais não commitadas são incluídas |
+
+Para diretórios locais, consulte [Como as execuções compartilham o diretório](/project-resources#how-runs-share-the-directory).
+
+Antes de executar novamente, salve o progresso onde a nova sessão possa encontrá-lo:
+
+- **Progresso e próximas etapas de uma tarefa**: a descrição da tarefa ou um comentário.
+- **Convenções compartilhadas entre tarefas**: um [documento do espaço de trabalho](/workspace-docs) com link na tarefa.
+- **Planos que mudam com o código**: arquivos no repositório. Em um repositório gerenciado, um commit que existe apenas na branch da execução anterior não aparece por padrão em um novo checkout. Mescle-o na branch de onde os checkouts partem ou faça push da branch e informe na tarefa o repositório, a branch e o caminho do arquivo. Peça ao agente que execute `multica repo checkout <url> --ref <branch>` antes de ler o arquivo.
+
+Nas instruções do agente, peça que ele leia primeiro os materiais indicados pela tarefa e os mantenha atualizados. Mantenha na tarefa os caminhos que só valem para ela, pois as instruções do agente se aplicam a todo o trabalho dele. As instruções orientam o agente, mas não garantem que ele leia ou atualize um arquivo todas as vezes; confirme que o progresso foi salvo antes de executar novamente.
 
 ## Conclusão da execução e conclusão da tarefa
 

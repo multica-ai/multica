@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/inboxread"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // Every inbox endpoint beyond the list reads, writes included, shares the
@@ -151,20 +153,22 @@ func TestInboxEndpointsShareOwnerGate(t *testing.T) {
 	}
 }
 
+func inboxEndpoint(t *testing.T, name string) inboxOwnerEndpoint {
+	t.Helper()
+	for _, e := range inboxOwnerEndpoints {
+		if e.name == name {
+			return e
+		}
+	}
+	t.Fatalf("no endpoint %q", name)
+	return inboxOwnerEndpoint{}
+}
+
 // Per-item writes report how many notifications they actually changed, the
 // issue group included, so repeating one reports 0.
 func TestInboxItemWritesReportChangedCount(t *testing.T) {
 	f := newInboxWriteFixture(t)
 	token := f.taskToken(t, testUserID)
-	endpoint := func(name string) inboxOwnerEndpoint {
-		for _, e := range inboxOwnerEndpoints {
-			if e.name == name {
-				return e
-			}
-		}
-		t.Fatalf("no endpoint %q", name)
-		return inboxOwnerEndpoint{}
-	}
 	items := []string{f.item(t), f.item(t), f.item(t)}
 	dbfx.Exec(t, `UPDATE inbox_item SET read = true WHERE id = $1`, items[2])
 	for _, step := range []struct {
@@ -181,7 +185,7 @@ func TestInboxItemWritesReportChangedCount(t *testing.T) {
 		{"unarchive", items[2], 3},
 		{"unarchive", items[2], 0},
 	} {
-		e := endpoint(step.action)
+		e := inboxEndpoint(t, step.action)
 		var resp struct {
 			ID    string `json:"id"`
 			Count *int64 `json:"count"`
@@ -190,6 +194,48 @@ func TestInboxItemWritesReportChangedCount(t *testing.T) {
 		if resp.ID != step.item || resp.Count == nil || *resp.Count != step.want {
 			t.Fatalf("%s %s: id=%s count=%v, want %d", step.action, step.item, resp.ID, resp.Count, step.want)
 		}
+	}
+}
+
+// Every inbox event makes the recipient's open clients refetch the whole inbox,
+// so a write publishes one only when it changed a row. Repeating it does not.
+func TestInboxWritesPublishOnlyWhenRowsChange(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		read     bool // the item's state before the first call
+		event    string
+	}{
+		{"read", false, protocol.EventInboxRead},
+		{"unread", true, protocol.EventInboxUnread},
+		{"archive", false, protocol.EventInboxArchived},
+		{"mark all read", false, protocol.EventInboxBatchRead},
+		{"archive all", false, protocol.EventInboxBatchArchived},
+		{"archive all read", true, protocol.EventInboxBatchArchived},
+		{"archive completed", false, protocol.EventInboxBatchArchived},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			f := newInboxWriteFixture(t)
+			dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, f.issueID)
+			item := f.item(t)
+			dbfx.Exec(t, `UPDATE inbox_item SET read = $2 WHERE id = $1`, item, tc.read)
+			token := f.taskToken(t, testUserID)
+			seen := subscribeInboxEvents(f.workspaceID)
+
+			e := inboxEndpoint(t, tc.endpoint)
+			for _, want := range []struct {
+				count  int64
+				events []string
+			}{{1, []string{tc.event}}, {0, nil}} {
+				*seen = nil
+				var resp struct {
+					Count int64 `json:"count"`
+				}
+				testutil.Call(t, serveInboxEndpoint(e.handler), e.request(f, item, token)).Want(http.StatusOK).JSON(&resp)
+				if resp.Count != want.count || !slices.Equal(*seen, want.events) {
+					t.Fatalf("count=%d events=%v, want count=%d events=%v", resp.Count, *seen, want.count, want.events)
+				}
+			}
+		})
 	}
 }
 

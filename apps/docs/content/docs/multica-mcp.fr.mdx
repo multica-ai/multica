@@ -9,7 +9,7 @@ Multica expose un **serveur MCP Streamable HTTP** public permettant aux outils e
 
 ## URL du point de terminaison
 
-Ouvrez **Paramètres → Multica MCP** dans votre espace de travail pour copier votre URL dédiée :
+Ouvrez **Paramètres → Accès développeur → Clients externes (MCP)** dans votre espace de travail pour copier votre URL dédiée :
 
 ```text
 https://api.multica.ai/w/<workspace-slug>/mcp
@@ -22,6 +22,10 @@ https://api.multica.ai/w/<workspace-slug>/mcp
 ## Connexion avec OAuth 2.1 (recommandé)
 
 Multica implémente le standard MCP **OAuth 2.1** — RFC 9728 Protected Resource Metadata, RFC 8414 Authorization Server Metadata, RFC 7591 Dynamic Client Registration (prenant en charge HTTPS, la boucle locale `http://127.0.0.1` / `localhost` et les schémas natifs RFC 8252), PKCE `S256` et rotation des jetons de rafraîchissement avec détection de réutilisation. Lors de la première connexion, votre client ouvre Multica dans le navigateur pour approuver l'accès sans clé statique à copier.
+
+Pour un client personnalisé, utilisez le même `redirect_uri` lors de l’enregistrement, de l’autorisation et de l’échange de jetons, y compris la même graphie du nom de domaine internationalisé. Multica vérifie à nouveau l’URL de rappel choisie lors de l’autorisation.
+
+Si une URL de rappel est refusée, mettez à jour votre client MCP et reconnectez-vous. Pour un client personnalisé, utilisez une autre URL de rappel valide déjà enregistrée pour ce client ou enregistrez un nouveau client. Supprimez tout fragment de l’URL, y compris un `#` final.
 
 ### JSON MCP générique (OpenCode, Windsurf, Cline, Cursor, clients personnalisés)
 
@@ -54,7 +58,7 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 
 ### Cursor et Claude.ai
 
-- **Cursor** : cliquez sur **Ajouter à Cursor** dans **Paramètres → Multica MCP** ou collez le JSON générique dans `mcp.json`.
+- **Cursor** : cliquez sur **Ajouter à Cursor** dans **Paramètres → Accès développeur → Clients externes (MCP)** ou collez le JSON générique dans `mcp.json`.
 - **Claude.ai** : ouvrez **Settings → Connectors → Add custom connector** et collez l'URL du point de terminaison.
 
 ### CLI locale (stdio)
@@ -69,7 +73,7 @@ Un slug limite la connexion à un seul espace de travail. Un UUID définit uniqu
 
 ## Solution de secours par jeton statique (scripts ou sans navigateur)
 
-Pour les pipelines CI, scripts ou clients sans OAuth navigateur, développez la section de jeton statique dans **Paramètres → Multica MCP**. Multica génère un jeton `mul_` limité à cet espace de travail avec la portée `mcp:read` (lecture seule) ou `mcp:read` + `mcp:write` (lecture et écriture). Ce jeton ne peut ni appeler l'API REST générale ni accéder à un autre espace de travail.
+Pour les pipelines CI, scripts ou clients sans OAuth navigateur, développez la section de jeton statique dans **Paramètres → Accès développeur → Clients externes (MCP)**. Multica génère un jeton `mul_` limité à cet espace de travail avec la portée `mcp:read` (lecture seule) ou `mcp:read` + `mcp:write` (lecture et écriture). Ce jeton ne peut ni appeler l'API REST générale ni accéder à un autre espace de travail.
 
 ```json
 {
@@ -85,7 +89,7 @@ Pour les pipelines CI, scripts ou clients sans OAuth navigateur, développez la 
 ```
 
 <Callout type="warning">
-Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dans un dépôt et ne l'exposez pas dans des journaux. Révoquez immédiatement tout jeton compromis depuis **Paramètres → Multica MCP**.
+Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dans un dépôt et ne l'exposez pas dans des journaux. Révoquez immédiatement tout jeton compromis depuis **Paramètres → Accès développeur → Clients externes (MCP)**.
 </Callout>
 
 ## Outils et ressources MCP en lecture seule
@@ -94,11 +98,19 @@ Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dan
 
 Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
 
+`search` renvoie `comments_incomplete: true` lorsque tous les commentaires des tâches n'ont pas pu être parcourus à temps. `issues` ne contient alors que les tâches trouvées par titre et description ; une tâche qui correspond par un commentaire peut manquer.
+
 `list_members` recherche les membres visibles par nom ou e-mail (`query`) et renvoie `current_user_id`. Utilisez le `user_id` d'un membre comme `assignee_id` avec `assignee_type: member` pour créer ou modifier une tâche, ou pour filtrer les tâches. Les identifiants des lignes d'adhésion ne sont pas des identifiants d'assignation.
+
+Tant que `list_docs` renvoie `next_offset`, passez cette valeur dans `offset` à l’appel suivant en gardant le même `scope`. Ce décalage compte les documents. Chaque page reprend la liste des dossiers. Un ajout ou une suppression entre deux appels peut entraîner des doublons ou des omissions.
 
 Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 
+`create_issue` et `update_issue` acceptent `start_date` et `due_date` au format `YYYY-MM-DD`. Dans `update_issue`, envoyez `null` ou `""` pour effacer une date, ou omettez le champ pour la conserver. Si vous envoyez `description_edits` avec d’autres champs, les modifications de la description sont appliquées en premier. Si la seconde écriture échoue, relisez la tâche avant de réessayer.
+
 Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.
+
+Le JSON dans `content[0].text` est limité à 60 000 octets. Si un résultat dépasse cette limite, le serveur raccourcit les textes et les listes longs, définit `truncated` sur `true`, liste les champs de premier niveau concernés dans `truncated_fields` et indique dans `continuation` comment lire la suite, par exemple en ouvrant la tâche dans Multica. Certains outils ajustent eux-mêmes leur résultat : `list_docs`, `get_doc` et `get_issue` renvoient `next_offset` ou `next_cursor` pour lire la suite, et `list_members` ne définit que `truncated`. Si une lecture ne peut renvoyer aucune donnée utile dans cette limite, l’outil fixe `isError` à `true` et renvoie le code `result_too_large`. Une écriture réussie n’est jamais signalée comme une erreur : si même un aperçu court ne tient pas, le résultat ne garde que les identifiants et les révisions des objets écrits. Ne répétez pas une écriture simplement parce que son résultat a été raccourci.
 
 ### Lire les longs documents et les discussions
 
@@ -108,7 +120,7 @@ Chaque appel applique vos droits de membre, les ACL des projets/documents privé
 - Pour parcourir une **discussion**, appelez `get_issue` avec `issue` pour obtenir les résumés des fils. Pour ouvrir un fil, indiquez l’identifiant du commentaire initial dans `thread_id`. Pour lire les fils ou réponses plus anciens, passez `next_cursor` dans `cursor` sans changer `thread_id`. Pour les commentaires épinglés plus anciens, faites un appel séparé avec `pinned_next_cursor` dans `cursor`.
 - Pour continuer à lire une **description ou un commentaire**, appelez `get_issue`. Donnez à `content_of` la valeur `"description"` ou l’identifiant du commentaire et passez respectivement `description_next_offset` ou `content_next_offset` dans `offset`. Pour un champ de `omitted_issue_fields`, indiquez son nom dans `content_of`, commencez à l’octet 0 et renvoyez le `digest` du premier fragment à chaque appel suivant. Suivez `next_offset` jusqu’à sa disparition.
 
-Les décalages sont en octets. Si la révision change ou si l’empreinte ne correspond plus, ignorez les fragments déjà lus et recommencez à l’octet 0.
+Pour le texte, `get_doc` et `get_issue` mesurent les décalages en octets. Si la révision change ou si l’empreinte ne correspond plus, ignorez les fragments déjà lus et recommencez à l’octet 0.
 
 ### Ressources MCP en lecture seule
 
@@ -120,8 +132,8 @@ Les clients prenant en charge les mentions `@` ou le parcours de ressources peuv
 
 ## Clients connectés et journaux
 
-- **Clients connectés** : **Paramètres → Multica MCP → Connexions** regroupe les autorisations OAuth 2.1 et les jetons statiques MCP. Cliquer sur **Déconnecter** révoque immédiatement l'autorisation et tous les jetons associés.
-- **Journaux** : **Paramètres → Multica MCP → Journaux** conserve les 30 derniers jours d'appels d'outils et lectures de ressources MCP externes. Chaque membre consulte ses propres appels et peut filtrer par **Tous**, **Écritures** ou **Échecs** (incluant les appels refusés et en erreur) ainsi que par client ; les **Owners** et **Admins** peuvent en plus basculer entre **Mes appels** et **Espace de travail**. Cliquez sur une ligne pour voir les métadonnées diagnostiques et de courts résumés (titres ou extraits de commentaires) ; les charges utiles complètes des requêtes, réponses et identifiants ne sont jamais stockés. Les commentaires publiés via `add_comment` affichent aussi un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie, avec un lien direct vers l'entrée du journal pour l'auteur non invité.
+- **Clients connectés** : **Paramètres → Accès développeur → Clients externes (MCP)** regroupe les autorisations OAuth 2.1 et les jetons statiques MCP. Cliquer sur **Déconnecter** révoque immédiatement l'autorisation et tous les jetons associés.
+- **Journaux** : **Paramètres → Accès développeur → Journaux** conserve les 30 derniers jours d'appels d'outils et lectures de ressources MCP externes. Chaque membre consulte ses propres appels et peut filtrer par **Tous**, **Écritures** ou **Échecs** (incluant les appels refusés et en erreur) ainsi que par client ; les **Owners** et **Admins** peuvent en plus basculer entre **Mes appels** et **Espace de travail**. Cliquez sur une ligne pour voir les métadonnées diagnostiques et de courts résumés (titres ou extraits de commentaires) ; les charges utiles complètes des requêtes, réponses et identifiants ne sont jamais stockés. Les commentaires publiés via `add_comment` affichent aussi un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie, avec un lien direct vers l'entrée du journal pour l'auteur non invité.
 
 ## Étapes suivantes
 
