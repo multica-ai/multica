@@ -208,3 +208,129 @@ describe("api.getAttachmentForDownload & subscribeApiToken", () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("api.uploadFile (Expo 57 multipart encoding)", () => {
+  const ATT_ID = "01a2bbbd-052c-70bb-b4bd-1c4249b5d480";
+  const SESSION_ID = "01a2bbbd-052c-70bb-b4bd-1c4249b5d499";
+
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    api.setToken(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("reads local file:// bytes and posts a Uint8Array multipart payload accepted by Expo 57 fetch with chat_session_id", async () => {
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 42]);
+    api.setToken("jwt-upload-1");
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.startsWith("file://")) {
+        return new Response(pngBytes, { status: 200 });
+      }
+      expect(input).toBe("https://api.example.test/api/upload-file");
+      expect(init?.method).toBe("POST");
+      // Expo 57's expo/fetch normalizes Uint8Array via ArrayBuffer.isView
+      // without invoking convertFormDataAsync's RN FormDataPart branch.
+      expect(ArrayBuffer.isView(init?.body)).toBe(true);
+      const headers = init?.headers as Record<string, string>;
+      expect(headers["Authorization"]).toBe("Bearer jwt-upload-1");
+      expect(headers["Content-Type"]).toMatch(/^multipart\/form-data; boundary=/);
+
+      const parsed = (await new Response(init?.body as Uint8Array<ArrayBuffer>, {
+        headers: { "Content-Type": headers["Content-Type"] },
+      }).formData()) as unknown as { get(name: string): string | File | null };
+      expect(parsed.get("chat_session_id")).toBe(SESSION_ID);
+      const uploaded = parsed.get("file") as File;
+      expect(uploaded.name).toBe("photo 1.png");
+      expect(uploaded.type).toBe("image/png");
+      expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(pngBytes);
+
+      return Response.json({
+        id: ATT_ID,
+        filename: uploaded.name,
+        url: `/api/attachments/${ATT_ID}/download`,
+        download_url: `/api/attachments/${ATT_ID}/download`,
+        markdown_url: `/api/attachments/${ATT_ID}/download`,
+        content_type: "image/png",
+        size_bytes: pngBytes.byteLength,
+        chat_session_id: SESSION_ID,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await api.uploadFile(
+      { uri: "file:///var/mobile/Caches/photo.png", name: "photo 1.png", type: "image/png" },
+      { chatSessionId: SESSION_ID },
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(res.id).toBe(ATT_ID);
+    expect(res.chat_session_id).toBe(SESSION_ID);
+  });
+
+  it("uploads a non-image document and supports retry after transient network failure", async () => {
+    const pdfBytes = new TextEncoder().encode("%PDF-1.7 sample");
+    api.setToken("jwt-upload-2");
+    let postAttempts = 0;
+
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      if (input.startsWith("file://")) {
+        return new Response(pdfBytes, { status: 200 });
+      }
+      postAttempts += 1;
+      if (postAttempts === 1) {
+        return new Response(JSON.stringify({ message: "temporary error" }), { status: 503 });
+      }
+      const headers = init?.headers as Record<string, string>;
+      const parsed = (await new Response(init?.body as Uint8Array<ArrayBuffer>, {
+        headers: { "Content-Type": headers["Content-Type"] },
+      }).formData()) as unknown as { get(name: string): string | File | null };
+      expect(parsed.get("chat_session_id")).toBe(SESSION_ID);
+      expect((parsed.get("file") as File).name).toBe("需求.pdf");
+      return Response.json({
+        id: ATT_ID,
+        filename: "需求.pdf",
+        url: `/api/attachments/${ATT_ID}/download`,
+        download_url: `/api/attachments/${ATT_ID}/download`,
+        markdown_url: `/api/attachments/${ATT_ID}/download`,
+        content_type: "application/pdf",
+        size_bytes: pdfBytes.byteLength,
+        chat_session_id: SESSION_ID,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const asset = {
+      uri: "file:///var/mobile/Caches/DocumentPicker/doc.pdf",
+      name: "需求.pdf",
+      type: "application/pdf",
+    };
+    await expect(api.uploadFile(asset, { chatSessionId: SESSION_ID })).rejects.toThrow(
+      "temporary error",
+    );
+    const retried = await api.uploadFile(asset, { chatSessionId: SESSION_ID });
+    expect(retried.id).toBe(ATT_ID);
+    expect(postAttempts).toBe(2);
+  });
+
+  it("fails cleanly when the local file cannot be read without sending an upload request", async () => {
+    const fetchMock = vi.fn(async (input: string) => {
+      expect(input).toBe("file:///missing.png");
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      api.uploadFile(
+        { uri: "file:///missing.png", name: "missing.png", type: "image/png" },
+        { chatSessionId: SESSION_ID },
+      ),
+    ).rejects.toThrow("Failed to read local file: 404");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

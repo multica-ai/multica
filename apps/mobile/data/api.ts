@@ -140,6 +140,7 @@ import type { ZodType } from "zod";
 import { getCurrentSlug, getCurrentWorkspaceId } from "./workspace-store";
 import { getApiToken, setApiToken } from "./auth-token";
 import { parseWithFallback } from "@/lib/parse-response";
+import { encodeMultipartFormData } from "@/lib/multipart";
 import { createRequestId } from "@/lib/request-id";
 import { buildCommentUpdateBody } from "./revision";
 
@@ -1344,33 +1345,61 @@ class ApiClient {
   // --- File Upload ---
 
   /**
-   * Multipart-stream a file to `/api/upload-file`. Mirrors the web
-   * implementation in `packages/core/api/client.ts:uploadFile` but with the
-   * RN-shaped `FileAsset` instead of a browser `File`. The fetch FormData
-   * polyfill recognises `{ uri, name, type }` and reads the file off disk.
+   * Multipart-upload a picked local file to `/api/upload-file`. Mirrors the
+   * web implementation in `packages/core/api/client.ts:uploadFile` for
+   * mobile `FileAsset` (`file://` URI from `expo-image-picker` or
+   * `expo-document-picker`).
    *
-   * `opts.issueId` / `opts.commentId` link the attachment record. Pass
-   * `issueId` when uploading from a comment composer / reply input; leave
-   * both empty when uploading from a not-yet-created issue (the attachment
-   * is hooked to the issue once it's created — same flow as web).
+   * Reads the local file bytes via `fetch(fileUri)` (Expo 57's native
+   * `URLSession` handles `file://` URIs zero-copy via `arrayBuffer()`) and
+   * encodes an RFC 7578 `multipart/form-data` `Uint8Array` body directly.
+   * Expo 57's `expo/fetch` passes `Uint8Array` straight through to native
+   * `Data`, avoiding its `FormData` part-type restriction on `{ uri, name, type }`
+   * objects while keeping `chat_session_id` / `issue_id` / `comment_id` and
+   * UTF-8 filenames intact.
    *
-   * Does NOT use `this.fetch` because:
-   *   - FormData must not have a `Content-Type` header preset (the browser /
-   *     RN fetch needs to set the multipart boundary itself).
-   *   - `this.fetch` hard-codes `application/json`.
-   *
-   * So we re-implement the auth + slug + logging shell inline.
+   * Does NOT use `this.fetch` because `this.fetch` hard-codes
+   * `application/json` and applies the 30s JSON timeout.
    */
   async uploadFile(
     asset: FileAsset,
     opts?: { issueId?: string; commentId?: string; chatSessionId?: string },
   ): Promise<Attachment> {
+    if (!asset.uri) {
+      throw new ApiError("Missing local file URI", 0);
+    }
+
     const rid = createRequestId();
     const start = Date.now();
     const path = "/api/upload-file";
 
+    const localUrl = asset.uri.startsWith("/") ? `file://${asset.uri}` : asset.uri;
+    const localRes = await fetch(localUrl);
+    if (!localRes.ok) {
+      throw new ApiError(`Failed to read local file: ${localRes.status}`, localRes.status);
+    }
+    const bytes = new Uint8Array(await localRes.arrayBuffer());
+    if (bytes.byteLength > MAX_FILE_SIZE) {
+      throw new ApiError("File exceeds maximum upload size", 413);
+    }
+
+    const fields = [
+      ...(opts?.issueId ? [{ name: "issue_id", value: opts.issueId }] : []),
+      ...(opts?.commentId ? [{ name: "comment_id", value: opts.commentId }] : []),
+      ...(opts?.chatSessionId ? [{ name: "chat_session_id", value: opts.chatSessionId }] : []),
+    ];
+    const encoded = encodeMultipartFormData(
+      {
+        fieldName: "file",
+        filename: asset.name,
+        contentType: asset.type || "application/octet-stream",
+        bytes,
+      },
+      fields,
+    );
+
     const headers: Record<string, string> = {
-      // No Content-Type — let fetch set the multipart boundary.
+      "Content-Type": encoded.contentType,
       "X-Client-Platform": "mobile",
       "X-Client-OS": "ios",
       "X-Client-Version": "0.1.0",
@@ -1385,23 +1414,12 @@ class ApiClient {
       if (wsId) headers["X-Workspace-ID"] = wsId;
     }
 
-    const formData = new FormData();
-    // RN's FormData accepts `{ uri, name, type }` as the file value.
-    // `as never` quiets TS (the global FormData type expects `Blob | string`).
-    formData.append(
-      "file",
-      { uri: asset.uri, name: asset.name, type: asset.type } as never,
-    );
-    if (opts?.issueId) formData.append("issue_id", opts.issueId);
-    if (opts?.commentId) formData.append("comment_id", opts.commentId);
-    if (opts?.chatSessionId) formData.append("chat_session_id", opts.chatSessionId);
-
     console.log(`[api] → POST ${path}`, { rid, filename: asset.name });
 
     const res = await fetch(`${API_URL}${path}`, {
       method: "POST",
       headers,
-      body: formData,
+      body: encoded.body,
     });
     const duration = Date.now() - start;
 
