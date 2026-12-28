@@ -8443,6 +8443,117 @@ func (q *Queries) ListTasksByIssueSubtree(ctx context.Context, arg ListTasksByIs
 	return items, nil
 }
 
+const listUnlistedAgentNames = `-- name: ListUnlistedAgentNames :many
+WITH visible_doc AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id FROM doc d
+    WHERE d.workspace_id = $1
+      AND (d.visibility = 'workspace' OR d.owner_id = $4::uuid)
+), doc_agent AS MATERIALIZED (
+    SELECT d.created_by_id AS agent_id FROM visible_doc d WHERE d.created_by_type = 'agent'
+    UNION
+    SELECT v.author_id FROM doc_version v JOIN visible_doc d ON d.id = v.doc_id
+    WHERE v.workspace_id = $1 AND v.author_type = 'agent'
+    UNION
+    SELECT c.author_id FROM doc_comment c JOIN visible_doc d ON d.id = c.doc_id
+    WHERE c.workspace_id = $1 AND c.author_type = 'agent'
+)
+SELECT a.id, a.name, a.avatar_url
+FROM agent a
+WHERE a.workspace_id = $1
+  AND a.kind = 'user'
+  AND NOT (a.id = ANY($2::uuid[]))
+  AND (
+    EXISTS (
+        SELECT 1 FROM issue i
+        WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND i.assignee_id = a.id
+          AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+    )
+    OR EXISTS (
+        SELECT 1 FROM project p
+        WHERE p.workspace_id = $1
+          AND ((p.lead_type = 'agent' AND p.lead_id = a.id) OR p.lead_agent_id = a.id)
+          AND ($3::uuid[] IS NULL OR NOT (p.id = ANY($3::uuid[])))
+    )
+    OR a.id IN (SELECT da.agent_id FROM doc_agent da)
+    OR EXISTS (
+        SELECT 1 FROM issue_subscriber s JOIN issue i ON i.id = s.issue_id
+        WHERE s.user_type = 'agent' AND s.user_id = a.id AND i.workspace_id = $1
+          AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+    )
+    OR EXISTS (
+        SELECT 1 FROM agent_task_queue t
+        WHERE t.agent_id = a.id AND (
+            EXISTS (
+                SELECT 1 FROM issue i
+                WHERE i.id = t.issue_id AND i.workspace_id = $1
+                  AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+            )
+            OR EXISTS (SELECT 1 FROM visible_doc d WHERE d.id = t.doc_id)
+            OR EXISTS (
+                SELECT 1 FROM comment c JOIN issue i ON i.id = c.issue_id
+                WHERE c.source_task_id = t.id AND c.author_type = 'agent' AND c.author_id = a.id
+                  AND i.workspace_id = $1
+                  AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+            )
+            OR EXISTS (
+                SELECT 1 FROM issue i
+                WHERE i.origin_type IN ('agent_create', 'quick_create') AND i.origin_id = t.id
+                  AND i.creator_type = 'agent' AND i.creator_id = a.id AND i.workspace_id = $1
+                  AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+            )
+        )
+    )
+  )
+ORDER BY a.created_at ASC
+`
+
+type ListUnlistedAgentNamesParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	ListedAgentIds   []pgtype.UUID `json:"listed_agent_ids"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	ViewerID         pgtype.UUID   `json:"viewer_id"`
+}
+
+type ListUnlistedAgentNamesRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Name      string      `json:"name"`
+	AvatarUrl pgtype.Text `json:"avatar_url"`
+}
+
+// Name and avatar of the agents a member may not open (everything outside
+// listed_agent_ids) but meets in content they can read: an issue it is
+// assigned to, follows, created, commented on or ran for, a project it leads,
+// a doc it ran for, wrote or commented on. An agent met nowhere is not
+// returned, so its existence stays private (MUL-5409).
+//
+// What an agent did is reached through its own runs, which are indexed by
+// agent: the comments and issues it wrote carry the run that wrote them. The
+// cheap lookups come first, and one hit is enough.
+func (q *Queries) ListUnlistedAgentNames(ctx context.Context, arg ListUnlistedAgentNamesParams) ([]ListUnlistedAgentNamesRow, error) {
+	rows, err := q.db.Query(ctx, listUnlistedAgentNames,
+		arg.WorkspaceID,
+		arg.ListedAgentIds,
+		arg.HiddenProjectIds,
+		arg.ViewerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnlistedAgentNamesRow{}
+	for rows.Next() {
+		var i ListUnlistedAgentNamesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.AvatarUrl); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserAgentIDsByRuntime = `-- name: ListUserAgentIDsByRuntime :many
 SELECT id FROM agent
 WHERE runtime_id = $1 AND kind = 'user'

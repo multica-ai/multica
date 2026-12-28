@@ -77,6 +77,7 @@ import type {
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   Agent,
+  AgentName,
   AgentDetail,
   MikaBootstrapResponse,
   CreateAgentRequest,
@@ -380,6 +381,7 @@ import {
   AgentTaskPageSchema,
   AgentActivityBucketListSchema,
   WorkspaceWorkingAgentListSchema,
+  AgentNameListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -3064,6 +3066,24 @@ export class ApiClient {
     if (params?.include_archived) search.set("include_archived", "true");
     return this.fetch(`/api/agents?${search}`, {
       headers: { "X-Client-Capabilities": AGENT_LIST_SUMMARY_CAPABILITY },
+    });
+  }
+
+  /**
+   * Agents `listAgents` leaves out for this caller but that appear in content
+   * they can read. For display only: they cannot be opened, assigned or
+   * mentioned. Null when the server predates the endpoint.
+   */
+  async listAgentNames(): Promise<AgentName[] | null> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/agent-names");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+    return parseWithFallback<AgentName[]>(raw, AgentNameListSchema, [], {
+      endpoint: "GET /api/agent-names",
     });
   }
 

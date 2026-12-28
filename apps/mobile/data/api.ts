@@ -15,6 +15,7 @@
  */
 import type {
   Agent,
+  AgentName,
   AgentTask,
   Attachment,
   ChatMessage,
@@ -62,6 +63,7 @@ import type {
   WorkspaceSubscriptionSummary,
 } from "@multica/core/types";
 import {
+  AgentNameListSchema,
   AppConfigSchema,
   EMPTY_APP_CONFIG,
   EMPTY_REFRESH_SESSION_RESPONSE,
@@ -606,6 +608,20 @@ class ApiClient {
     return parseWithFallback(raw, AgentListSchema, EMPTY_AGENT_LIST, {
       endpoint: "listAgents",
     });
+  }
+
+  // Agents this member meets in content but cannot list, to name them. A server
+  // from before the endpoint answers 404: nothing more to name.
+  async listAgentNames(opts?: { signal?: AbortSignal }): Promise<AgentName[]> {
+    try {
+      return await this.fetchValidated<AgentName[]>("/api/agent-names", AgentNameListSchema, [], {
+        ...opts,
+        endpoint: "listAgentNames",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return [];
+      throw err;
+    }
   }
 
   // Workspace runtimes — feeds the presence dot's availability dimension

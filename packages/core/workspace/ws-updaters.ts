@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { Agent, AgentDetail, AgentStatus } from "../types";
+import type { Agent, AgentDetail, AgentName, AgentStatus } from "../types";
 import { workspaceKeys } from "./queries";
 
 const VALID_AGENT_STATUSES: ReadonlySet<string> = new Set<AgentStatus>([
@@ -76,6 +76,44 @@ function evaluateAgentStatusPatch<T extends Agent>(
       updated_at: patch.updatedAt,
     },
   };
+}
+
+/** The agent an event shows to everyone who can read the content it is about. */
+function agentShownByEvent(type: string, payload: unknown): string | null {
+  const p = payload as {
+    comment?: { author_type?: string; author_id?: string };
+    issue?: { assignee_type?: string | null; assignee_id?: string | null };
+    agent_id?: string;
+    issue_id?: string;
+    doc_id?: string;
+  } | null;
+  switch (type) {
+    case "comment:created":
+      return (p?.comment?.author_type === "agent" && p.comment.author_id) || null;
+    case "issue:created":
+    case "issue:updated":
+      return (p?.issue?.assignee_type === "agent" && p.issue.assignee_id) || null;
+    case "task:queued":
+    case "task:dispatch":
+      return ((p?.issue_id || p?.doc_id) && p.agent_id) || null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether an event shows an agent that neither the directory nor the cached
+ * names know: someone's private agent the viewer meets for the first time, so
+ * the names are out of date.
+ */
+export function showsUnnamedAgent(qc: QueryClient, wsId: string, type: string, payload: unknown): boolean {
+  const agentId = agentShownByEvent(type, payload);
+  if (!agentId) return false;
+  const agents = qc.getQueryData<Agent[]>(workspaceKeys.agents(wsId));
+  const names = qc.getQueryData<AgentName[] | null>(workspaceKeys.agentNames(wsId));
+  // Null names: the server has no such endpoint, so asking again is no use.
+  if (!agents || !names) return false;
+  return !agents.some((a) => a.id === agentId) && !names.some((a) => a.id === agentId);
 }
 
 /**

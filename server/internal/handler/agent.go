@@ -1447,6 +1447,63 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	writeAgentList(w, r, visible)
 }
 
+// AgentNameResponse is all a member learns about an agent they may not open.
+type AgentNameResponse struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	AvatarURL *string `json:"avatar_url"`
+}
+
+// ListAgentNames returns the name and avatar of the agents ListAgents leaves
+// out for this member but that appear in issues, projects and docs they can
+// read. ListAgents itself stays the directory: clients build pickers and
+// profile links from it, so an agent the member may not open cannot be added
+// there. Agents, owners and admins are listed every agent and get none here.
+func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	names := []AgentNameResponse{}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	if actorType != "member" || roleAllowed(member.Role, "owner", "admin") || projectaccess.IsGuestRole(member.Role) {
+		writeJSON(w, http.StatusOK, names)
+		return
+	}
+	listed, ok := h.accessibleAgentIDs(r.Context(), workspaceID, actorType, actorID, member.Role)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	listedIDs := make([]pgtype.UUID, 0, len(listed))
+	for id := range listed {
+		listedIDs = append(listedIDs, parseUUID(id))
+	}
+	rows, err := h.Queries.ListUnlistedAgentNames(r.Context(), db.ListUnlistedAgentNamesParams{
+		WorkspaceID:      member.WorkspaceID,
+		ViewerID:         h.docViewerID(r),
+		ListedAgentIds:   listedIDs,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	for _, row := range rows {
+		names = append(names, AgentNameResponse{
+			ID:        uuidToString(row.ID),
+			Name:      row.Name,
+			AvatarURL: h.resolveAvatarURLPtr(textToPtr(row.AvatarUrl)),
+		})
+	}
+	writeJSON(w, http.StatusOK, names)
+}
+
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	agent, ok := h.loadAgentForUser(w, r, id)

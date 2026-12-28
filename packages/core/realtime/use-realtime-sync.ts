@@ -111,7 +111,7 @@ import {
   notificationPreferenceKeys,
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
-import { patchAgentStatusFromEvent } from "../workspace/ws-updaters";
+import { patchAgentStatusFromEvent, showsUnnamedAgent } from "../workspace/ws-updaters";
 import { memberLimitKeys } from "../billing/member-limit";
 import { guestLimitKeys } from "../billing/guest-limit";
 import { isWorkspaceDeletePending } from "../workspace/pending-delete";
@@ -871,6 +871,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // the reconnect must be followed by a refetch, not joined.
     markForCoalescedRefresh(qc, wsId, [
       { queryKey: workspaceKeys.agents(wsId) },
+      { queryKey: workspaceKeys.agentNames(wsId) },
       { queryKey: runtimeKeys.all(wsId) },
     ]);
     // Every open tab reconnects, and these two stay mounted for the whole
@@ -1440,6 +1441,10 @@ export function useRealtimeSync(
     ]);
 
     const unsubAny = ws.onAny((msg) => {
+      const currentWsId = getCurrentWsId();
+      if (currentWsId && showsUnnamedAgent(qc, currentWsId, msg.type, msg.payload)) {
+        markForCoalescedRefresh(qc, currentWsId, [{ queryKey: workspaceKeys.agentNames(currentWsId) }]);
+      }
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task") {
@@ -1636,6 +1641,11 @@ export function useRealtimeSync(
             // skill summaries (description, restricted flag) used by the skills
             // tab and duplication; an edit or a visibility change rewrites them.
             const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
+            // An edited agent may have a new name, or have moved in or out of
+            // this member's list. A run status change does neither.
+            if (prefix === "agent" && (msg.payload as { status_only?: unknown } | undefined)?.status_only !== true) {
+              filters.push({ queryKey: workspaceKeys.agentNames(wsId) });
+            }
             // A run only counts as active work, which an issue can be waiting
             // for, while its runtime is online.
             if (prefix === "daemon") {
