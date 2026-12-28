@@ -886,6 +886,7 @@
       "dismiss_hint": "{{name}} won't be started, and this can't be answered later",
       "dismissed": "Dismissed",
       "dismiss_failed": "Couldn't dismiss the question. Try again.",
+      "dismiss_unsupported": "This server doesn't support dismissing questions yet. Ask your administrator to update it.",
       "dismiss_not_allowed": "You can't start {{name}}, so you can't dismiss this question. Ask someone who can.",
       "already_dismissed": "This question was already dismissed."
     },

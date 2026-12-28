@@ -855,6 +855,7 @@
       "dismiss_hint": "不會啟動 {{name}}，之後也不能再回答",
       "dismissed": "已忽略",
       "dismiss_failed": "沒能忽略這個問題，請重試。",
+      "dismiss_unsupported": "目前的伺服器不支援忽略問題，請聯絡管理員升級。",
       "dismiss_not_allowed": "你沒有啟動 {{name}} 的權限，所以不能忽略這個問題。請讓有權限的人來處理。",
       "already_dismissed": "這個問題已經被忽略了。"
     },

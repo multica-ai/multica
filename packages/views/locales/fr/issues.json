@@ -886,6 +886,7 @@
       "dismiss_hint": "{{name}} ne sera pas lancé et il ne sera plus possible de répondre",
       "dismissed": "Ignorée",
       "dismiss_failed": "La question n'a pas pu être ignorée. Réessayez.",
+      "dismiss_unsupported": "Ce serveur ne permet pas encore d'ignorer les questions. Demandez à votre administrateur de le mettre à jour.",
       "dismiss_not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas ignorer cette question. Demandez à quelqu'un qui le peut.",
       "already_dismissed": "Quelqu'un a déjà ignoré cette question."
     },

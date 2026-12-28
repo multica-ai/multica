@@ -855,6 +855,7 @@
       "dismiss_hint": "{{name}}은(는) 시작되지 않으며 나중에 답할 수 없습니다",
       "dismissed": "답하지 않고 닫음",
       "dismiss_failed": "질문을 닫지 못했습니다. 다시 시도하세요.",
+      "dismiss_unsupported": "이 서버는 아직 답하지 않고 질문 닫기를 지원하지 않습니다. 관리자에게 서버 업데이트를 요청하세요.",
       "dismiss_not_allowed": "{{name}}을(를) 시작할 권한이 없어 이 질문을 닫을 수 없습니다. 권한이 있는 사람에게 요청하세요.",
       "already_dismissed": "이미 닫힌 질문입니다."
     },
