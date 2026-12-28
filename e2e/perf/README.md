@@ -36,7 +36,9 @@ history, bottom-bar chips, bottom-bar history and Ask Multica. In each case
 `document.activeElement` must be the compose editor, and typing must land in it.
 A page load, a reload and Back/Forward must leave focus alone, and so must a
 switch on a touch screen (`hasTouch`, `pointer: coarse`), where focusing would
-raise the keyboard over the conversation. Same synthetic boundaries as the
+raise the keyboard over the conversation. With the chat topics flag on, a topic
+picked in the rail (click and Enter) must land in the compose editor too, while
+a `&topic=` link and a topic's actions menu must not move focus there. Same synthetic boundaries as the
 chat session lists; only unanswered chat calls fail it.
 
 ```bash

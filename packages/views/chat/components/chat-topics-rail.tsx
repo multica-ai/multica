@@ -271,13 +271,17 @@ export function ChatTopicsRail({
   sessionId,
   filter,
   onFilterChange,
+  onPick,
   onClose,
   focusRequest,
   readOnly = false,
 }: {
   sessionId: string;
   filter: ChatTopicFilter;
+  /** The view follows the rail: a new topic, a merge, a topic whose actions open. */
   onFilterChange: (filter: ChatTopicFilter) => void;
+  /** The person picked a row (a click, Enter or Space) to read or continue it. */
+  onPick: (filter: ChatTopicFilter) => void;
   onClose: () => void;
   /** Bumped when the rail opens; focus moves into the list. */
   focusRequest: number;
@@ -459,7 +463,7 @@ export function ChatTopicsRail({
         label={t(($) => $.topics.list_label)}
         options={mainOptions}
         filter={filter}
-        onSelect={(option) => onFilterChange(optionValue(option))}
+        onSelect={(option) => onPick(optionValue(option))}
         onRename={readOnly ? undefined : (option) => setRenamingId(option.id)}
         onOpenActions={readOnly ? undefined : openActions}
         busyIds={mergingIds}
@@ -493,7 +497,7 @@ export function ChatTopicsRail({
               label={t(($) => $.topics.closed_group)}
               options={closedOptions}
               filter={filter}
-              onSelect={(option) => onFilterChange(optionValue(option))}
+              onSelect={(option) => onPick(optionValue(option))}
               onRename={readOnly ? undefined : (option) => setRenamingId(option.id)}
               onOpenActions={readOnly ? undefined : openActions}
               busyIds={mergingIds}

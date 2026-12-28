@@ -30,12 +30,28 @@ const sessions = titles.map((title, i) => ({
   updated_at: new Date(Date.parse(at) - i * 60_000).toISOString(),
 }));
 const idOf = (title: string) => sessions[titles.indexOf(title)]!.id;
+// Topics of "Release plan". Pricing has a message; Launch checklist is empty,
+// so picking it swaps the transcript for the topic's empty state.
+const topics = ["Pricing", "Launch checklist"].map((title, i) => ({
+  id: `cccc000${i}-5555-4555-8555-555555555555`,
+  chat_session_id: idOf("Release plan"), number: i + 1, ref: `T${i + 1}`, title, status: "open",
+  merged_into_id: null, open_question_count: 0, status_line: "",
+  last_activity_at: at, created_at: at, updated_at: at,
+  created_by_type: "member", created_by_id: userId, restarted_at: null,
+}));
+const topicIdOf = (title: string) => topics.find((topic) => topic.title === title)!.id;
+const pricingMessage = {
+  id: "dddd0000-6666-4666-8666-666666666666", chat_session_id: idOf("Release plan"),
+  role: "user", content: "What do we charge?", task_id: null, topic_id: topicIdOf("Pricing"),
+  created_at: at,
+};
 
 test.use({ viewport: { width: 1280, height: 800 }, locale: "en-US", serviceWorkers: "block" });
 
-function responseFor(path: string, method: string): unknown {
+function responseFor(url: URL, method: string, withTopics: boolean): unknown {
+  const path = url.pathname;
   switch (path) {
-    case "/api/config": return { feature_flags: {}, allow_signup: true };
+    case "/api/config": return { feature_flags: withTopics ? { chat_topics: true } : {}, allow_signup: true };
     case "/api/me": return {
       id: userId, name: "Focus User", email: "focus@example.test", avatar_url: null,
       language: "en", onboarded_at: at, onboarding_questionnaire: { source: "other" },
@@ -76,17 +92,32 @@ function responseFor(path: string, method: string): unknown {
   const session = sessions.find((row) => row.id === match[1]);
   if (!session) return undefined;
   switch (match[2]) {
-    case "/messages/page": return { messages: [], limit: 50, has_more: false, next_cursor: null };
+    case "/messages/page": {
+      const topic = url.searchParams.get("topic_id");
+      const shown = withTopics && session.id === pricingMessage.chat_session_id
+        && (!topic || topic === pricingMessage.topic_id);
+      return { messages: shown ? [pricingMessage] : [], limit: 50, has_more: false, next_cursor: null };
+    }
     case "/messages": return [];
     case "/pending-task": case "/read": return {};
     case "/draft-restores": return { restores: [] };
     case "/wakeups": return [];
     case "": return session;
-    default: return undefined;
+    case "/topics": return withTopics
+      ? { topics: session.id === idOf("Release plan") ? topics : [] }
+      : undefined;
+    default: {
+      const note = /^\/topics\/([^/]+)\/note$/.exec(match[2]!);
+      if (!withTopics || !note) return undefined;
+      return {
+        topic_id: note[1], revision: 0, summary: "", status: "", decisions: [], open_questions: [],
+        links: [], updated_at: null, updated_by_type: null, updated_by_id: null,
+      };
+    }
   }
 }
 
-async function setup(page: Page, baseURL: string, { windowOpen = false } = {}) {
+async function setup(page: Page, baseURL: string, { windowOpen = false, withTopics = false } = {}) {
   const origin = new URL(baseURL).origin;
   const errors: string[] = [];
   const unexpected: string[] = [];
@@ -109,7 +140,7 @@ async function setup(page: Page, baseURL: string, { windowOpen = false } = {}) {
       return route.abort();
     }
     if (!url.pathname.startsWith("/api/")) return route.continue();
-    const body = responseFor(url.pathname, route.request().method());
+    const body = responseFor(url, route.request().method(), withTopics);
     if (url.pathname === "/api/chat/sessions" && body !== undefined) sessionLists += 1;
     if (body === undefined) {
       // Other pages' data (the Inbox and sidebar sections these flows start
@@ -297,6 +328,39 @@ test("Floating window: history, bottom-bar chips and new chat put the cursor in 
   await page.locator("body").click({ position: { x: 5, y: 400 } });
   await page.keyboard.press("ControlOrMeta+Shift+j");
   await expectComposerFocused(page);
+  expect(state.errors).toEqual([]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test("Chat page: picking a topic in the rail puts the cursor in the compose box, a topic link doesn't", async ({ page, baseURL }) => {
+  const state = await setup(page, baseURL!, { withTopics: true });
+  // A link to a topic opens the rail on it and leaves focus alone.
+  await page.goto(`/focus/chat?session=${idOf("Release plan")}&topic=${topicIdOf("Pricing")}`);
+  await ready(page);
+  const rail = page.getByRole("listbox", { name: "Topics in this chat" });
+  await expect(rail.getByRole("option", { name: /Pricing/ })).toHaveAttribute("aria-selected", "true");
+  await expectComposerNotFocused(page);
+
+  // A click, onto a topic with no messages yet.
+  await rail.getByRole("option", { name: /Launch checklist/ }).click();
+  await expect(page).toHaveURL(new RegExp(`topic=${topicIdOf("Launch checklist")}`));
+  await expectComposerFocused(page);
+  expect(await typeAndRead(page, "Next step?")).toContain("Next step?");
+
+  // The keyboard: arrows move through the list and stay in it, Enter picks.
+  await rail.focus();
+  await page.keyboard.press("Home");
+  await expectComposerNotFocused(page);
+  await page.keyboard.press("Enter");
+  await expect(page).not.toHaveURL(/topic=/);
+  await expect(page.getByText("What do we charge?")).toBeVisible();
+  await expectComposerFocused(page);
+
+  // A right click opens the topic's actions; focus belongs to the menu.
+  await rail.getByRole("option", { name: /Pricing/ }).click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Rename topic" })).toBeVisible();
+  await expectComposerNotFocused(page);
+  await expect(page.getByRole("menuitem", { name: "Rename topic" })).toBeVisible();
   expect(state.errors).toEqual([]);
   expect(state.unexpected).toEqual([]);
 });

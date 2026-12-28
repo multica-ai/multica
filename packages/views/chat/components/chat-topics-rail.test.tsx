@@ -61,6 +61,7 @@ function renderRail(props: Partial<React.ComponentProps<typeof ChatTopicsRail>> 
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(chatTopicKeys.list("s1"), TOPICS);
   const onFilterChange = vi.fn();
+  const onPick = vi.fn();
   const onClose = vi.fn();
   const element = (next: Partial<React.ComponentProps<typeof ChatTopicsRail>>) => (
     <QueryClientProvider client={qc}>
@@ -69,6 +70,7 @@ function renderRail(props: Partial<React.ComponentProps<typeof ChatTopicsRail>> 
           sessionId="s1"
           filter={null}
           onFilterChange={onFilterChange}
+          onPick={onPick}
           onClose={onClose}
           focusRequest={0}
           {...next}
@@ -81,6 +83,7 @@ function renderRail(props: Partial<React.ComponentProps<typeof ChatTopicsRail>> 
     ...utils,
     qc,
     onFilterChange,
+    onPick,
     onClose,
     /** Re-render with changed props, as the page does when the URL moves. */
     rerender: (next: Partial<React.ComponentProps<typeof ChatTopicsRail>>) =>
@@ -123,20 +126,41 @@ describe("ChatTopicsRail", () => {
   });
 
   it("moves with the arrow keys and selects with Enter", () => {
-    const { onFilterChange } = renderRail();
+    const { onPick } = renderRail();
     const list = mainList();
     list.focus();
     fireEvent.keyDown(list, { key: "ArrowDown" });
     fireEvent.keyDown(list, { key: "ArrowDown" });
     const active = list.getAttribute("aria-activedescendant");
     expect(document.getElementById(active ?? "")).toHaveTextContent("Billing export");
+    // Moving through the list picks nothing.
+    expect(onPick).not.toHaveBeenCalled();
     fireEvent.keyDown(list, { key: "Enter" });
-    expect(onFilterChange).toHaveBeenLastCalledWith("t1");
+    expect(onPick).toHaveBeenLastCalledWith("t1");
 
     fireEvent.keyDown(list, { key: "Home" });
     fireEvent.keyDown(list, { key: "ArrowDown" });
     fireEvent.keyDown(list, { key: " " });
-    expect(onFilterChange).toHaveBeenLastCalledWith("general");
+    expect(onPick).toHaveBeenLastCalledWith("general");
+  });
+
+  it("reports a click on a row, open or closed, as a pick", () => {
+    const { onPick, onFilterChange } = renderRail();
+    fireEvent.click(within(mainList()).getByRole("option", { name: /Login bug/ }));
+    expect(onPick).toHaveBeenLastCalledWith("t2");
+    fireEvent.click(within(mainList()).getByRole("option", { name: enChat.topics.all_messages }));
+    expect(onPick).toHaveBeenLastCalledWith(null);
+    fireEvent.click(screen.getByRole("button", { name: /Closed/ }));
+    fireEvent.click(screen.getByRole("option", { name: /Old idea/ }));
+    expect(onPick).toHaveBeenLastCalledWith("t3");
+    expect(onFilterChange).not.toHaveBeenCalled();
+  });
+
+  it("selects a topic to open its actions without picking it, so focus stays in the menu", () => {
+    const { onPick, onFilterChange } = renderRail();
+    fireEvent.contextMenu(within(mainList()).getByRole("option", { name: /Login bug/ }));
+    expect(onFilterChange).toHaveBeenLastCalledWith("t2");
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("renames the active topic with F2 and saves on Enter", () => {
@@ -154,7 +178,7 @@ describe("ChatTopicsRail", () => {
 
   it("creates a topic from the input and selects it", async () => {
     createMutateAsync.mockResolvedValue(topic({ id: "t9", number: 9, title: "Pricing" }));
-    const { onFilterChange } = renderRail();
+    const { onFilterChange, onPick } = renderRail();
     const input = screen.getByRole("textbox", { name: enChat.topics.new_topic });
     fireEvent.change(input, { target: { value: "  Pricing  " } });
     await act(async () => {
@@ -163,6 +187,8 @@ describe("ChatTopicsRail", () => {
     expect(createMutateAsync).toHaveBeenCalledWith({ sessionId: "s1", title: "Pricing" });
     expect(input).toHaveValue("");
     expect(onFilterChange).toHaveBeenCalledWith("t9");
+    // It lands when the server answers, wherever the person is by then.
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("shows the selected topic's notes and closes on Escape", () => {
@@ -188,7 +214,7 @@ describe("ChatTopicsRail", () => {
 
   it("merges the selected topic into another open topic and follows it", async () => {
     mergeMutateAsync.mockResolvedValue(topic({ id: "t2", number: 2, title: "Login bug" }));
-    const { onFilterChange } = renderRail({ filter: "t1" });
+    const { onFilterChange, onPick } = renderRail({ filter: "t1" });
     fireEvent.click(screen.getByRole("button", { name: enChat.topics.topic_actions }));
     fireEvent.click(screen.getByRole("menuitem", { name: enChat.topics.merge_into }));
     expect(await screen.findByText("Merge T1 Billing export into")).toBeInTheDocument();
@@ -200,6 +226,7 @@ describe("ChatTopicsRail", () => {
     });
     expect(mergeMutateAsync).toHaveBeenCalledWith({ sessionId: "s1", topicId: "t1", intoTopicId: "t2" });
     expect(onFilterChange).toHaveBeenCalledWith("t2");
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("selects the merge target before the server answers, and goes back if the merge fails", async () => {

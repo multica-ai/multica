@@ -134,6 +134,15 @@ export function ChatPage() {
         : wsPaths.chatSession(c.activeSessionId),
     );
   };
+  // Picking a topic in the rail puts the cursor in the compose box, like
+  // picking a chat (`useComposerFocusRequest`). A `&topic=` link, a merge and
+  // a page load change the filter without asking. Neither does a pick in the
+  // compact sheet, which stays open over the compose box.
+  const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
+  const pickTopic = (filter: ChatTopicFilter) => {
+    if (c.activeSessionId && !topicsRail.isMobile) requestComposerFocus(c.activeSessionId, "page");
+    setTopicFilter(filter);
+  };
   const activeSessionId = c.activeSessionId;
   useEffect(() => {
     if (!filterMergedInto || !activeSessionId || !isSurfaceActive) return;
@@ -647,6 +656,7 @@ export function ChatPage() {
                 sessionId={c.activeSessionId}
                 filter={topicFilter}
                 onFilterChange={setTopicFilter}
+                onPick={pickTopic}
                 onClose={() => topicsRail.setOpen(false, { returnFocus: true })}
                 focusRequest={topicsRail.focusRequest}
                 readOnly={c.isSessionArchived}
