@@ -292,7 +292,7 @@ func (d *Daemon) probeRateLimitsRound(ctx context.Context, state *rateLimitProbe
 			}
 			report := *snap
 			if target.provider == "antigravity" && runtimeID != "" && runtimeID == os.Getenv("MULTICA_GEMINI_QUOTA_RUNTIME_ID") {
-				report, _ = agent.GeminiQuota(report, time.Now())
+				report, _ = agent.GeminiQuota(report, "", time.Now())
 			}
 			// A fresh wallet sample matters even if the amount is unchanged.
 			if target.provider != "dsh" && d.hasPostedRateLimits(runtimeID, report) {

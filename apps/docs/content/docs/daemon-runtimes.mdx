@@ -148,7 +148,7 @@ On Web and Desktop, click **Runtime quota** near the bottom of the left navigati
 
 Claude Code updates from rate-limit events emitted while running tasks; Codex, Antigravity (`agy` 1.5.22+), and Grok CLI are also checked periodically while idle through their own read-only CLI commands (without reading local OAuth tokens directly). Earlier `agy` builds skip background quota checks. API-key accounts have no plan limits to show.
 
-To show only unexpired **Gemini Models** windows on a dedicated Antigravity runtime, set `MULTICA_GEMINI_QUOTA_RUNTIME_ID` to its ID in the daemon environment. Other runtimes keep all pools.
+To show only unexpired **Gemini Models** / **Gemini Pro** / **Gemini Flash** windows on a dedicated Antigravity runtime, set `MULTICA_GEMINI_QUOTA_RUNTIME_ID` to its ID in the daemon environment. Other runtimes keep all pools.
 
 Upgrade the server first. To report a DeepSeek account balance, set `MULTICA_DSH_QUOTA_RUNTIME_ID` to the ID of a private, unshared built-in DSH runtime. An external helper must maintain `~/.dsh/.dshw-usage.json` for that account. Multica checks that `DSH_HOME` uses the same `.credentials.yaml` file as `~/.dsh` without reading its contents. Only the owner can read the CNY balance for up to 15 minutes after observation.
 

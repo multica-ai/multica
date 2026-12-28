@@ -62,7 +62,7 @@ func runAgentQuota(cmd *cobra.Command, args []string) error {
 	if limits := snapshot.Limits; limits != nil {
 		now := time.Now()
 		if (snapshot.Provider == "antigravity" || snapshot.Provider == "") && strings.HasPrefix(a.Model, "gemini-") {
-			*limits, state = agent.GeminiQuota(*limits, now)
+			*limits, state = agent.GeminiQuota(*limits, a.Model, now)
 		}
 		if snapshot.Provider == "dsh" && limits.Credits != nil {
 			switch {

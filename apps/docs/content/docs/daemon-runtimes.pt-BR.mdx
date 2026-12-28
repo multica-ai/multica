@@ -148,7 +148,7 @@ Na Web e no aplicativo Desktop, clique em **Cota dos ambientes** na parte inferi
 
 O Claude Code atualiza a partir dos eventos de limite emitidos durante a execução de tarefas; Codex, Antigravity (`agy` 1.5.22+) e Grok CLI também são consultados periodicamente quando ociosos por meio de seus próprios comandos oficiais de CLI somente leitura (sem ler tokens OAuth locais diretamente). Versões anteriores do `agy` pulam a verificação em segundo plano. Contas baseadas em chave de API não têm limites de plano para exibir.
 
-Para exibir apenas as janelas válidas de **Gemini Models** em um runtime Antigravity dedicado, defina `MULTICA_GEMINI_QUOTA_RUNTIME_ID` com o ID dele no ambiente do daemon. Os demais runtimes mantêm todos os grupos.
+Para exibir apenas as janelas válidas de **Gemini Models** / **Gemini Pro** / **Gemini Flash** em um runtime Antigravity dedicado, defina `MULTICA_GEMINI_QUOTA_RUNTIME_ID` com o ID dele no ambiente do daemon. Os demais runtimes mantêm todos os grupos.
 
 Atualize o servidor primeiro. Para enviar o saldo da conta DeepSeek, defina `MULTICA_DSH_QUOTA_RUNTIME_ID` com o ID de um runtime DSH integrado, privado e sem compartilhamento. Uma ferramenta externa deve atualizar `~/.dsh/.dshw-usage.json` para essa conta. O Multica verifica se `DSH_HOME` e `~/.dsh` usam o mesmo arquivo `.credentials.yaml` sem ler seu conteúdo. Só o proprietário pode consultar o saldo em CNY por até 15 minutos após a coleta.
 

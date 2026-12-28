@@ -164,6 +164,11 @@ func (h *Handler) publishRuntimeRateLimitsUpdated(rt db.AgentRuntime) {
 }
 
 func (h *Handler) storeRuntimeRateLimits(w http.ResponseWriter, r *http.Request, rt db.AgentRuntime, logAttrKey, logAttrVal string) {
+	// The daemon may still have the visibility from registration.
+	if rt.Provider == "dsh" && !privateDSHRuntime(rt) {
+		writeError(w, http.StatusForbidden, "DSH balance requires a private, unshared runtime")
+		return
+	}
 	var req struct {
 		RateLimits *runtimeRateLimitSnapshot `json:"rate_limits"`
 	}
@@ -234,14 +239,17 @@ func (h *Handler) ReportRuntimeRateLimits(w http.ResponseWriter, r *http.Request
 	h.storeRuntimeRateLimits(w, r, rt, "daemon_id", rt.DaemonID.String)
 }
 
+func privateDSHRuntime(rt db.AgentRuntime) bool {
+	return rt.Visibility == "private" && len(rt.SharedWith) == 0 && rt.OwnerID.Valid
+}
+
 // Recheck sharing at read time. A runtime may have been shared since the
 // daemon registered it, or gone offline while a wallet sample was current.
 func visibleRuntimeQuota(rt db.AgentRuntime, member db.Member, observedAt, now time.Time) bool {
 	if rt.Provider != "dsh" {
 		return true
 	}
-	return rt.Visibility == "private" && len(rt.SharedWith) == 0 && rt.OwnerID.Valid &&
-		rt.OwnerID == member.UserID && agent.FreshDSHBalance(observedAt, now)
+	return privateDSHRuntime(rt) && rt.OwnerID == member.UserID && agent.FreshDSHBalance(observedAt, now)
 }
 
 // ListRuntimeRateLimits returns the latest rate-limit snapshots for every

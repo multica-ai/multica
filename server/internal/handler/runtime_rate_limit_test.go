@@ -237,21 +237,23 @@ func TestRuntimeRateLimits_DSHBalanceVisibility(t *testing.T) {
 			t.Fatalf("expected wallet visibility %v in list and detail", want)
 		}
 	}
-	report := func(age time.Duration) {
+	report := func(age time.Duration, want int) {
 		t.Helper()
 		snap := map[string]any{"observed_at": time.Now().Add(-age), "windows": []any{},
 			"credits": map[string]any{"has_credits": true, "balance": "¥0.00000000"}}
 		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+id+"/rate-limits", map[string]any{"rate_limits": snap}), "runtimeId", id)
-		testutil.Call(t, testHandler.ReportRuntimeRateLimits, req).Want(http.StatusNoContent)
+		testutil.Call(t, testHandler.ReportRuntimeRateLimits, req).Want(want)
 	}
-	report(16 * time.Minute)
+	report(16*time.Minute, http.StatusNoContent)
 	check(false)
-	report(time.Minute)
+	report(time.Minute, http.StatusNoContent)
 	check(true)
 	dbfx.Exec(t, `UPDATE agent_runtime SET visibility='public' WHERE id=$1`, id)
+	report(0, http.StatusForbidden)
 	check(false)
 	other := dbfx.User(t, "wallet-reader@example.com", "Wallet reader")
 	dbfx.Exec(t, `UPDATE agent_runtime SET visibility='private', shared_with=ARRAY[$2::uuid] WHERE id=$1`, id, other)
+	report(0, http.StatusForbidden)
 	check(false)
 }
 
