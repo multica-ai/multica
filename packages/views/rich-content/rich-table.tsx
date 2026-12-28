@@ -764,7 +764,7 @@ export function RichTableFrame({
           keyboard focus. */}
       <div
         {...chrome}
-        className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 pointer-events-none opacity-0 group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+        className="rich-table-toolbar absolute right-0 bottom-full z-10 flex h-6 items-center gap-0.5 pointer-events-none opacity-0 group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
       >
         {resized && (
           <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>

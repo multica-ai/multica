@@ -499,6 +499,19 @@
   margin: 1.5rem 0;
 }
 
+/* Keep the top-margin hover path continuous: the toolbar is hidden with
+   pointer-events: none, so without this bridge moving the pointer from the
+   table up to its toolbar would leave the table box and dismiss the toolbar
+   before the pointer reaches it. The bridge is part of the table frame, so
+   hovering it counts as hovering the table. */
+.rich-text-editor .rich-table::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 1.5rem;
+}
+
 .rich-text-editor > .rich-table:last-child,
 .rich-text-editor > .table-node:last-child > .rich-table {
   margin-bottom: 0;
