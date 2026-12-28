@@ -244,7 +244,7 @@ describe("subtree execution log", () => {
     const toggle = within(dialog).getByRole("checkbox", { name: "Include sub-issues" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
-    expect(list).toHaveBeenCalledWith("issue-1", true);
+    expect(list).toHaveBeenCalledWith("issue-1", true, { view: "history" });
     expect(within(dialog).getByRole("status", { name: "Loading runs..." })).toBeInTheDocument();
     expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
     await act(async () => { rejectRequest(new Error("unavailable")); });

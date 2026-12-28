@@ -451,8 +451,8 @@ RETURNING *;
 -- name: ListAgentTasks :many
 -- Run history never returns a run's final output or the other columns that
 -- only claim / transcript paths read. Every column is named in table order so
--- the handler can convert a row to AgentTaskQueue; a column added to the table
--- must be added here too, and that conversion fails to compile until it is.
+-- the handler can convert a row to AgentTaskQueue, and a column added to the
+-- table must be added here too or that conversion fails to compile.
 -- The dropped columns are placeholders, never read from the row.
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        completed_at, NULL::jsonb AS result, error, created_at, context,
