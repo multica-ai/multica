@@ -209,6 +209,10 @@ type ExecOptions struct {
 	// with EnableTaskSupplement, to accept additional messages; other
 	// providers ignore it.
 	SupplementHookCommand []string
+	// TraecliHookCommand is the argv of the hook that keeps TRAE subagents in
+	// the foreground (the daemon's own binary followed by
+	// TraecliHookHelperArg). Empty disables them; other providers ignore it.
+	TraecliHookCommand []string
 	// OnUsage optionally receives the backend's cumulative usage snapshot while
 	// the run is still live, keyed exactly like Result.Usage so a mid-run flush
 	// and the terminal report upsert the same (task, provider, model) rows
