@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -97,10 +98,12 @@ type antigravitySupplementSession struct {
 	active         bool
 	ended          bool
 	stopContinued  bool
-	// turnStart is the step index of this run's opening user_input step and
-	// sawReplyText whether the run already streamed visible reply text.
+	// turnStart is the step index of this run's opening user_input step,
+	// replyStep the latest step that streamed visible reply text, and
+	// boundaryStep the latest one that supersedes the text before it.
 	turnStart    *int
-	sawReplyText bool
+	replyStep    int
+	boundaryStep int
 	pending      []*antigravitySupplementInput
 	inflight     []*antigravitySupplementInput
 	closeOnce    sync.Once
@@ -336,22 +339,35 @@ func (s *antigravitySupplementSession) openTurn(index int) {
 	}
 }
 
-// observeReplyText notes streamed reply text; once it is visible, a Stop
-// needs no transcript read to know the turn has an answer.
-func (s *antigravitySupplementSession) observeReplyText(text string) {
-	if s == nil || strings.TrimSpace(text) == "" {
+// observeStep follows, by the rules of finalDeliverable, whether the streamed
+// turn has a reply to deliver: visible text with no boundary step after it. A
+// Stop then needs no transcript read to know the turn has an answer.
+func (s *antigravitySupplementSession) observeStep(step *antigravityStreamStepUpdate) {
+	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sawReplyText = true
+	indexed := step.StepIndex != nil && *step.StepIndex >= 0
+	switch {
+	case isAntigravityReplyBoundary(step.StepType):
+		if indexed {
+			s.boundaryStep = max(s.boundaryStep, *step.StepIndex)
+		}
+	case step.StepType != "agent_response" || strings.TrimSpace(step.TextDelta) == "" || isAntigravityRetryNotice(step.TextDelta):
+	case indexed:
+		s.replyStep = max(s.replyStep, *step.StepIndex)
+	default:
+		// Text without a step index is always delivered.
+		s.replyStep = math.MaxInt
+	}
 }
 
 // stopEligible reports, with s.mu held, whether a Stop event may still be
 // continued, and returns the turn it would read.
 func (s *antigravitySupplementSession) stopEligible(req antigravityHookRequest) (string, int, bool) {
 	if !s.expectTextReply || !s.active || s.ended || s.ctx.Err() != nil || req.ConversationID != s.conversationID ||
-		s.stopContinued || s.sawReplyText || s.turnStart == nil {
+		s.stopContinued || s.replyStep > s.boundaryStep || s.turnStart == nil {
 		return "", 0, false
 	}
 	return s.conversationID, *s.turnStart, true
@@ -390,10 +406,13 @@ func (s *antigravitySupplementSession) answerStop(ctx context.Context, req antig
 }
 
 // antigravityWhitespaceOnlyTurn reports whether the transcript's current turn
-// ends on a whitespace-only model reply, with no visible model text and no
+// ends on a whitespace-only model reply, with no text left to deliver and no
 // attachment upload. agy writes each step to the transcript before the Stop
 // hook. The turn opens at the USER_INPUT record of the run's opening step;
-// guidance injected later in the run belongs to the same turn. Anything it
+// guidance injected later in the run belongs to the same turn, so an upload
+// before it still counts. Text counts by readAntigravityTranscriptOutput's
+// rules: narration before a tool, wakeup or guidance record is not the reply,
+// and neither is agy's empty-output retry notice. Anything the check
 // cannot read with certainty — no app data dir, no opening record, a record
 // of the turn that does not decode, a transcript or line over the limit, a
 // cancelled read — answers false, so the turn ends as before.
@@ -447,7 +466,11 @@ func antigravityWhitespaceOnlyTurn(ctx context.Context, appDataDir, conversation
 				if text != nil {
 					reply = *text
 				}
-				visible = visible || strings.TrimSpace(reply) != ""
+				if len(rec.ToolCalls) > 0 {
+					visible = false
+				} else if strings.TrimSpace(reply) != "" && !isAntigravityRetryNotice(reply) {
+					visible = true
+				}
 				blank = len(rec.ToolCalls) == 0 && reply != "" && strings.TrimSpace(reply) == ""
 				for _, call := range rec.ToolCalls {
 					if call.Name != "run_command" {
@@ -459,6 +482,8 @@ func antigravityWhitespaceOnlyTurn(ctx context.Context, appDataDir, conversation
 					}
 					uploaded = uploaded || upload
 				}
+			} else if rec.Type != "" && rec.Type != "PLANNER_RESPONSE" && rec.Type != "CHECKPOINT" {
+				visible = false
 			}
 		}
 		if err != nil {

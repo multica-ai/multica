@@ -171,14 +171,17 @@ func testAntigravityHookEnv(t *testing.T, cwd string) func(string) string {
 	}
 }
 
-// A turn that ends on a whitespace-only reply continues in the same agy
-// process: agy runs the managed Stop hook, the relay answers from the run's
-// transcript, agy injects a system_message step, and the hooks file is gone after the run.
+// A turn that narrates, runs a tool and ends on a whitespace-only reply would
+// deliver nothing, so it continues in the same agy process: agy runs the
+// managed Stop hook, the relay answers from the run's transcript, agy injects a
+// system_message step, and the hooks file is gone after the run.
 func TestAntigravityExecuteContinuesBlankReplyThroughStopHook(t *testing.T) {
 	t.Parallel()
 	cwd, appDataDir := t.TempDir(), t.TempDir()
 	seedAntigravityTranscript(t, appDataDir, "conv-blank", []string{
 		antigravityUserInputRecord(t, 0, "goal"),
+		`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Let me check.","tool_calls":[{"name":"view_file","args":{}}]}`,
+		`{"type":"VIEW_FILE","source":"MODEL","status":"DONE","content":"package main"}`,
 		`{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"\n"}`,
 	})
 	script := `#!/bin/sh
@@ -193,11 +196,13 @@ printf 'I0630 1 common.go:156] CLI app data directory: %s\n' '` + appDataDir + `
 printf '%s\n' "$MULTICA_ANTIGRAVITY_HOOK_URL" "$MULTICA_ANTIGRAVITY_HOOK_TOKEN" > hook-env.txt
 printf '%s\n' '{"event":"init","conversation_id":"conv-blank","init":{}}'
 printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":0,"state":"DONE","step_type":"user_input"}}'
-printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Let me check."}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":2,"state":"DONE","step_type":"tool","tool_name":"view_file"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n"}}'
 while [ ! -f continued ]; do sleep 0.02; done
-printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":2,"state":"DONE","step_type":"system_message"}}'
-printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"Here is the answer."}}'
-printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-blank","status":"SUCCESS","response":"\nHere is the answer."}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":4,"state":"DONE","step_type":"system_message"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-blank","step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"Here is the answer."}}'
+printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-blank","status":"SUCCESS","response":"Let me check.\nHere is the answer."}}'
 `
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte(script))
@@ -215,10 +220,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-blank","statu
 	var reply map[string]any
 	for message := range session.Messages {
 		// agy has streamed the blank reply and now stops the turn.
-		if reply == nil && message.Type == MessageText {
-			if strings.TrimSpace(message.Content) != "" {
-				t.Fatalf("first streamed text = %q, want the whitespace-only reply", message.Content)
-			}
+		if reply == nil && message.Type == MessageText && strings.TrimSpace(message.Content) == "" {
 			reply = relayAntigravityHook(t, testAntigravityHookEnv(t, cwd), stopEvent("conversationId", "conv-blank"))
 			if err := os.WriteFile(filepath.Join(cwd, "continued"), nil, 0o600); err != nil {
 				t.Fatal(err)
@@ -228,7 +230,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-blank","statu
 	if reply["decision"] != "continue" {
 		t.Fatalf("Stop hook replied %#v, want the turn continued", reply)
 	}
-	if result := <-session.Result; result.Status != "completed" || strings.TrimSpace(result.Output) != "Here is the answer." {
+	if result := <-session.Result; result.Status != "completed" || result.Output != "Here is the answer." {
 		t.Fatalf("result = status %q, output %q, error %q", result.Status, result.Output, result.Error)
 	}
 	if _, err := os.Stat(filepath.Join(cwd, ".agents", "hooks.json")); !errors.Is(err, os.ErrNotExist) {
