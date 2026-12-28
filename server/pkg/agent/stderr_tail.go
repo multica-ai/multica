@@ -67,18 +67,18 @@ type stderrTail struct {
 	mu    sync.Mutex
 	buf   []byte
 	total int64
-	// signal is an optional text to watch for; signalEnd is the TotalBytes
-	// position right after its latest occurrence. Unlike the tail, it survives
-	// any amount of later output.
-	signal    string
-	signalEnd int64
+	// signal is an optional text to watch for; signalStart is the TotalBytes
+	// position where its latest occurrence begins, or -1. Unlike the tail, it
+	// survives any amount of later output.
+	signal      string
+	signalStart int64
 }
 
 func newStderrTail(inner io.Writer, max int) *stderrTail {
 	if max <= 0 {
 		max = agentStderrTailBytes
 	}
-	return &stderrTail{inner: inner, max: max}
+	return &stderrTail{inner: inner, max: max, signalStart: -1}
 }
 
 func (s *stderrTail) Write(p []byte) (int, error) {
@@ -92,7 +92,7 @@ func (s *stderrTail) Write(p []byte) (int, error) {
 	s.buf = append(s.buf, p...)
 	if s.signal != "" {
 		if i := bytes.LastIndex(s.buf[from:], []byte(s.signal)); i >= 0 {
-			s.signalEnd = s.total - int64(len(s.buf)-from-i-len(s.signal))
+			s.signalStart = s.total - int64(len(s.buf)-from-i)
 		}
 	}
 	if len(s.buf) > s.max {
@@ -102,12 +102,13 @@ func (s *stderrTail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// SignalSince reports whether the watched signal was written after the first
-// start bytes, as counted by TotalBytes.
+// SignalSince reports whether the watched signal was written entirely after
+// the first start bytes, as counted by TotalBytes. One that began earlier
+// belongs to the output before start.
 func (s *stderrTail) SignalSince(start int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.signalEnd > start
+	return s.signalStart >= start
 }
 
 func (s *stderrTail) TotalBytes() int64 {

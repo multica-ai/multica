@@ -2030,6 +2030,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 			// progress so later turn stderr cannot pollute first-item telemetry.
 			if strings.HasSuffix(outcome, "_timeout") {
 				classification = classifyCodexStartupStderr(stderrTail, true)
+				// Later logs may have pushed the recorded failure out of the tail.
+				if modelCatalogFailed && classification.modelRefreshFailure == 0 {
+					classification.modelRefreshFailure = 1
+					classification.bareTimeout = 0
+				}
 			}
 			fields := []any{
 				"phase", "first_item_wait",

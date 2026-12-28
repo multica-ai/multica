@@ -3388,9 +3388,13 @@ func TestStderrTailSignalSince(t *testing.T) {
 	if s.SignalSince(0) {
 		t.Fatal("half a signal must not match")
 	}
+	middle := s.TotalBytes()
 	write("om then more")
-	if !s.SignalSince(0) {
+	if !s.SignalSince(0) || !s.SignalSince(middle-2) {
 		t.Fatal("a signal split across two writes was missed")
+	}
+	if s.SignalSince(middle-1) || s.SignalSince(middle) {
+		t.Fatal("a signal that began before start must not count")
 	}
 	next := s.TotalBytes()
 	write(strings.Repeat("x", 100))
@@ -5759,15 +5763,15 @@ func TestCodexExecuteQuietFirstTurnKeepsWaiting(t *testing.T) {
 	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
 	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
 
-	// Default window 800ms (4/5 of the semantic timeout); output after ~2s.
-	fakePath := writeFakeCodexAppServer(t, codexQuietFirstTurnFixture(10, "",
+	// Default window 2.4s (4/5 of the semantic timeout); output after ~3s.
+	fakePath := writeFakeCodexAppServer(t, codexQuietFirstTurnFixture(15, "",
 		`echo '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-quiet","item":{"type":"agentMessage","id":"msg-1","text":"Slow but done"}}}'`+"\n"+
 			`echo '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"thr-quiet","turn":{"id":"turn-quiet","status":"completed"}}}'`+"\n"))
 
-	result := executeFakeCodex(t, fakePath, ExecOptions{
-		Timeout:                   9 * time.Second,
-		SemanticInactivityTimeout: time.Second,
-	})
+	result, _ := executeFakeCodexCollectingMessages(t, fakePath, ExecOptions{
+		Timeout:                   20 * time.Second,
+		SemanticInactivityTimeout: 3 * time.Second,
+	}, 25*time.Second)
 	if result.Status != "completed" || result.Output != "Slow but done" {
 		t.Fatalf("a slow first output must not fail the turn: status=%q output=%q error=%q", result.Status, result.Output, result.Error)
 	}
@@ -5775,7 +5779,7 @@ func TestCodexExecuteQuietFirstTurnKeepsWaiting(t *testing.T) {
 }
 
 // TestCodexExecuteQuietFirstTurnStops pins what still ends a turn with no
-// output. The window is 800ms, so six windows end at 4.8s.
+// output. The window is 1.6s, so six windows end at 9.6s.
 func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
 	if runtime.GOOS == "windows" {
@@ -5798,17 +5802,17 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 	}{
 		{
 			name:         "silence ends after the last window",
-			min:          4700 * time.Millisecond,
-			max:          10 * time.Second,
+			min:          9500 * time.Millisecond,
+			max:          18 * time.Second,
 			wantErr:      "received turn start but no item",
 			wantAttempts: "1",
 		},
 		{
-			// Reported at ~1s, after the first window: caught at the 1.6s check.
+			// Reported at ~2s, after the first window: caught at a later check.
 			name:         "a reconnect after the first window ends the wait at the next check",
-			extra:        `  if [ $i -eq 5 ]; then ` + reconnect + `; fi` + "\n",
-			min:          1500 * time.Millisecond,
-			max:          4500 * time.Millisecond,
+			extra:        `  if [ $i -eq 10 ]; then ` + reconnect + `; fi` + "\n",
+			min:          3100 * time.Millisecond,
+			max:          9 * time.Second,
 			wantErr:      "last reconnect: Reconnecting... waiting for network",
 			wantAttempts: "1",
 		},
@@ -5816,8 +5820,8 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 			// Two attempts of one window each, plus the retry backoff.
 			name:         "a model catalog failure ends the first window and retries",
 			extra:        `  if [ $i -eq 0 ]; then ` + catalog + `; fi` + "\n",
-			min:          1500 * time.Millisecond,
-			max:          8 * time.Second,
+			min:          3100 * time.Millisecond,
+			max:          14 * time.Second,
 			wantErr:      "Codex could not load its model catalog",
 			wantAttempts: "2",
 		},
@@ -5825,39 +5829,43 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 			// The failure leaves the 2 KiB stderr tail before the first check.
 			name:         "a model catalog failure counts after other logs push it out",
 			extra:        `  if [ $i -eq 0 ]; then ` + catalog + `; fi` + "\n" + `  if [ $i -eq 1 ]; then printf 'WARN %04000d\n' 0 >&2; fi` + "\n",
-			min:          1500 * time.Millisecond,
-			max:          8 * time.Second,
+			min:          3100 * time.Millisecond,
+			max:          14 * time.Second,
 			wantErr:      "Codex could not load its model catalog",
 			wantAttempts: "2",
 		},
 		{
-			// Counted reconnects every ~0.6s from ~3s on would each restart the
-			// window, well past the 4.8s end.
+			// Counted reconnects every ~1.2s from ~4.8s on would each restart the
+			// window, well past the 9.6s end.
 			name:         "late reconnects do not move the end",
-			extra:        `  if [ $i -ge 15 ] && [ $((i % 3)) -eq 0 ]; then echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-quiet","error":{"message":"Reconnecting... 1/5"},"willRetry":true}}'; fi` + "\n",
-			min:          3 * time.Second,
-			max:          10 * time.Second,
-			maxWaited:    5100 * time.Millisecond,
+			extra:        `  if [ $i -ge 20 ] && [ $((i % 6)) -eq 0 ]; then echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-quiet","error":{"message":"Reconnecting... 1/5"},"willRetry":true}}'; fi` + "\n",
+			min:          6 * time.Second,
+			max:          18 * time.Second,
+			maxWaited:    10 * time.Second,
 			wantErr:      "last reconnect: Reconnecting... 1/5",
 			wantAttempts: "1",
 		},
 		{
 			name:         "an explicit first-turn timeout is never extended",
 			override:     400 * time.Millisecond,
-			max:          2 * time.Second,
+			max:          6 * time.Second,
 			wantErr:      "after 400ms:",
 			wantAttempts: "1",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fakePath := writeFakeCodexAppServer(t, codexQuietFirstTurnFixture(40, tc.extra, ""))
+			t.Parallel() // the parent restores the global after all cases finish
+			fakePath := writeFakeCodexAppServer(t, codexQuietFirstTurnFixture(80, tc.extra, ""))
 			started := time.Now()
-			result, _ := executeFakeCodexCollectingMessages(t, fakePath, ExecOptions{
-				Timeout:                    15 * time.Second,
-				SemanticInactivityTimeout:  time.Second,
+			var logs bytes.Buffer
+			result, _ := executeFakeCodexCollectingMessagesWithConfig(t, fakePath, Config{
+				Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+			}, ExecOptions{
+				Timeout:                    25 * time.Second,
+				SemanticInactivityTimeout:  2 * time.Second,
 				FirstTurnNoProgressTimeout: tc.override,
-			}, 20*time.Second)
+			}, 30*time.Second)
 			elapsed := time.Since(started)
 			if result.Status != "timeout" {
 				t.Fatalf("expected timeout, got status=%q error=%q", result.Status, result.Error)
@@ -5869,6 +5877,14 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 			}
 			if elapsed < tc.min || elapsed > tc.max {
 				t.Fatalf("ended after %s, want between %s and %s", elapsed, tc.min, tc.max)
+			}
+			wantCatalog, wantBare := float64(0), float64(1)
+			if strings.Contains(tc.wantErr, "model catalog") {
+				wantCatalog, wantBare = 1, 0
+			}
+			entry := findCodexLifecyclePhase(t, parseJSONLogEntries(t, logs.String()), "first_item_wait")
+			if entry["stderr_model_refresh_failure_count"] != wantCatalog || entry["stderr_bare_timeout_count"] != wantBare {
+				t.Fatalf("first_item_wait classification: %v", entry)
 			}
 			if tc.maxWaited > 0 {
 				_, rest, _ := strings.Cut(result.Error, " after ")
@@ -5923,17 +5939,19 @@ func TestCodexExecuteWarmTurnIgnoresEarlierCatalogFailure(t *testing.T) {
 	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
 	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
 
-	// The first-turn window is 800ms and the wait ends at 4.8s.
+	// The first-turn window is 4/5 of the semantic timeout.
 	for _, tc := range []struct {
 		name       string
 		steps      int // 200ms each before the second turn answers
+		semantic   time.Duration
 		wantStatus string
 		wantOutput string
 	}{
-		{name: "slow turn completes", steps: 8, wantStatus: "completed", wantOutput: "answer 2"},
-		{name: "silent turn times out without a replay", steps: 60, wantStatus: "timeout"},
+		{name: "slow turn completes", steps: 15, semantic: 3 * time.Second, wantStatus: "completed", wantOutput: "answer 2"},
+		{name: "silent turn times out without a replay", steps: 80, semantic: 2 * time.Second, wantStatus: "timeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // the parent restores the global after both cases finish
 			fakePath := writeFakeCodexAppServer(t, fmt.Sprintf(`echo spawn >> "$(dirname "$0")/spawns"
 turn=0
 while IFS= read -r line; do
@@ -5981,8 +5999,8 @@ done
 				session, err := b.Execute(t.Context(), "hi", ExecOptions{
 					Cwd:                       dir,
 					ResumeSessionID:           resume,
-					Timeout:                   15 * time.Second,
-					SemanticInactivityTimeout: time.Second,
+					Timeout:                   25 * time.Second,
+					SemanticInactivityTimeout: tc.semantic,
 				})
 				if err != nil {
 					t.Fatal(err)
