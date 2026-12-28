@@ -120,6 +120,13 @@ func init() {
 	autopilotCmd.AddCommand(autopilotDeleteCmd)
 	autopilotCmd.AddCommand(autopilotTriggerCmd)
 	autopilotCmd.AddCommand(autopilotRunsCmd)
+	autopilotCmd.AddCommand(&cobra.Command{
+		Use:   "feishu-results <autopilot-id> <enable|disable|status>",
+		Short: "Manage private Feishu delivery of scheduled run-only results",
+		Long:  "As the automation creator, send future scheduled results (up to 2500 characters) to your personal binding on the assigned agent's Feishu bot. Private projects and squad assignments are excluded.",
+		Args:  cobra.ExactArgs(2),
+		RunE:  runFeishuResults,
+	})
 	autopilotCmd.AddCommand(autopilotDeliveriesCmd)
 	autopilotCmd.AddCommand(autopilotTriggerAddCmd)
 	autopilotCmd.AddCommand(autopilotTriggerListCmd)
@@ -1324,4 +1331,43 @@ func formatAutopilotAssignee(autopilot map[string]any, actors actorDisplayLookup
 		aType = "agent"
 	}
 	return actors.actor(aType, aID)
+}
+
+func runFeishuResults(cmd *cobra.Command, args []string) error {
+	action := args[1]
+	if action != "enable" && action != "disable" && action != "status" {
+		return fmt.Errorf("expected enable, disable or status")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(cmd.Context())
+	defer cancel()
+	ref, err := resolveAutopilotID(ctx, client, args[0])
+	if err != nil {
+		return err
+	}
+	path := "/api/autopilots/" + ref.ID + "/feishu-results"
+	switch action {
+	case "enable":
+		err = client.PutJSON(ctx, path, struct{}{}, nil)
+	case "disable":
+		err = client.DeleteJSON(ctx, path)
+	case "status":
+		var status struct {
+			Enabled      bool   `json:"enabled"`
+			LastDelivery string `json:"last_delivery"`
+		}
+		if err := client.GetJSON(ctx, path, &status); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Enabled: %t. Latest delivery: %s.\n", status.Enabled, status.LastDelivery)
+		return nil
+	}
+	if err != nil {
+		return autopilotWriteRequestError("change Feishu delivery", err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Feishu results %sd.\n", action)
+	return nil
 }

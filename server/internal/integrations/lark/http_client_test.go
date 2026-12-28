@@ -1634,3 +1634,33 @@ type fakeClock struct{ now time.Time }
 
 func (c *fakeClock) Now() time.Time          { return c.now }
 func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
+func TestFeishuResultAcknowledgement(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		code      int
+		permanent bool
+	}{
+		{"empty success", 0, false}, {"rate limited", 230020, false}, {"pending duplicate", 230049, false}, {"outside bot scope", codeNoAvailability, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newLarkFake(t)
+			fake.stubToken("fixture", 7200)
+			fake.stubSend(map[string]any{"code": tc.code, "data": map[string]string{}}, func(r *http.Request, body map[string]string) {
+				if body["uuid"] != "fixture-run" || r.URL.Query().Get("receive_id_type") != "open_id" {
+					t.Error("missing idempotency key or private destination")
+				}
+			})
+			c := newTestClient(fake, time.Now)
+			p := SendTextParams{InstallationID: testCreds(), OpenID: "ou_recipient", DeliveryUUID: "fixture-run", Text: "hello"}
+			id, err := c.SendTextMessage(t.Context(), p)
+			if id != "" || err == nil || PermanentResultFailure(err) != tc.permanent {
+				t.Fatalf("unexpected response id=%q error=%v", id, err)
+			}
+			p.ChatID = "oc_group"
+			if _, err := c.SendTextMessage(t.Context(), p); err == nil {
+				t.Fatal("mixed destination accepted")
+			}
+		})
+	}
+}
