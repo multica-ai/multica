@@ -5034,6 +5034,30 @@ func workspaceSyncBackoff(base time.Duration, consecutiveFailures int) time.Dura
 	return interval
 }
 
+// NoUsableAgentCLI starts the part of the startup error that says this machine
+// has no agent to run. `daemon start` looks for it in the exit reason.
+const NoUsableAgentCLI = "no usable agent CLI found"
+
+// noUsableAgentCLIMessage explains a machine with nothing to register: why each
+// discovered CLI was dropped, and what to install. A command on PATH is not
+// proof of an installed agent (VS Code ships a `copilot` that only says Copilot
+// CLI is missing), and whether that matters is known only here, after the
+// workspaces' custom runtimes were considered too.
+func noUsableAgentCLIMessage(unusable map[string]string) string {
+	names := make([]string, 0, len(unusable))
+	for name := range unusable {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString(NoUsableAgentCLI + ": ")
+	for _, name := range names {
+		fmt.Fprintf(&b, "%s: %s; ", name, unusable[name])
+	}
+	b.WriteString(installAgentCLIHint)
+	return b.String()
+}
+
 // syncWorkspacesFromAPI fetches all workspaces the user belongs to and
 // registers runtimes for any that aren't already tracked. When reconcile is
 // true (after a daemon WS connect/reconnect), tracked workspaces re-read the
@@ -5078,10 +5102,14 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	var (
 		builtins       []map[string]string
 		builtinsProbed bool
+		// unusable is why each discovered CLI is missing from builtins.
+		unusable map[string]string
 	)
 	probeBuiltins := func() []map[string]string {
 		if !builtinsProbed {
-			builtins, _, _ = d.detectBuiltinRuntimes(ctx)
+			var demotable map[string]runtimeVerdict
+			builtins, demotable, unusable = d.detectBuiltinRuntimes(ctx)
+			unusable = preserveProvidersFromProbe(unusable, demotable)
 			builtinsProbed = true
 		}
 		return builtins
@@ -5106,6 +5134,8 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 	// that is not a refusal, so a round that registered nothing can tell an
 	// outage from a refusal.
 	var registerErr error
+	// nothingToRegister counts workspaces known to have no runtime for this host.
+	var nothingToRegister int
 	for id, info := range apiIDs {
 		name := info.Name
 		if currentIDs[id] {
@@ -5197,6 +5227,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 			if registerErr == nil || !isStartupRefusal(err) {
 				registerErr = err
 			}
+			if errors.Is(err, ErrNoRuntimesToRegister) && !errors.Is(err, errCustomRuntimesUnknown) {
+				nothingToRegister++
+			}
 			continue
 		}
 
@@ -5250,6 +5283,9 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		err := fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
 		if registerErr != nil {
 			err = fmt.Errorf("%w: %w", err, registerErr)
+		}
+		if nothingToRegister == len(workspaces) {
+			err = fmt.Errorf("%w: %s", err, noUsableAgentCLIMessage(unusable))
 		}
 		return err
 	}
