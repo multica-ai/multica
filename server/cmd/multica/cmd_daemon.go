@@ -463,12 +463,32 @@ func daemonPIDRecorded(profile string, pid float64) bool {
 	if record, ok := readDaemonPortRecord(profile); ok && float64(record.PID) == pid {
 		return true
 	}
+	if daemonDirForProfile(profile) == "" {
+		return false
+	}
 	data, err := os.ReadFile(daemonPIDPathForProfile(profile))
 	if err != nil {
 		return false
 	}
 	recorded, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	return err == nil && float64(recorded) == pid
+	return err == nil && recorded > 0 && float64(recorded) == pid
+}
+
+// probeDaemonToStop returns the port and health of the daemon that stop and
+// restart act on. When another user's daemon answers on the shared port, ours
+// has no health endpoint: it is stopped, or still shutting down. It is then
+// reported as not running, with port 0 so that nothing reaches the other one.
+func probeDaemonToStop(profile string) (int, map[string]any) {
+	port := resolveHealthPort(profile)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	health := checkDaemonHealthOnPort(ctx, port)
+	var mismatch *daemonProfileMismatchError
+	if daemonAlive(health) && errors.As(daemonIdentityMismatch(health, profile, port), &mismatch) && mismatch.Unrecorded {
+		fmt.Fprintln(os.Stderr, mismatch.statusNote())
+		return 0, nil
+	}
+	return port, health
 }
 
 // unknownProfileError reports an explicitly named --profile that has no
@@ -1544,11 +1564,7 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 	if err := requireKnownProfile(profile); err != nil {
 		return err
 	}
-	healthPort := resolveHealthPort(profile)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	health := checkDaemonHealthOnPort(ctx, healthPort)
+	healthPort, health := probeDaemonToStop(profile)
 	if daemonAlive(health) {
 		// Identity before preflight, and well before the stop phase: restart
 		// kills whatever answered on this port, so a collision would take out
@@ -1600,12 +1616,7 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 	if err := requireKnownProfile(profile); err != nil {
 		return err
 	}
-	healthPort := resolveHealthPort(profile)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	health := checkDaemonHealthOnPort(ctx, healthPort)
+	healthPort, health := probeDaemonToStop(profile)
 	if force, _ := cmd.Flags().GetBool("force"); force {
 		if err := stopDaemonAndWait(profile, healthPort, health, daemonShutdownLockWait, 2*time.Second); err != nil {
 			return err

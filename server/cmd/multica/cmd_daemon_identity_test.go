@@ -260,29 +260,28 @@ func TestDaemonCommandsLeaveAnotherUsersDaemonAlone(t *testing.T) {
 		cmd.Flags().Bool("foreground", false, "")
 		return command(cmd, nil)
 	}
+	// The Desktop stops before it starts, so with nothing of ours running stop
+	// has to succeed here as it does on a free port.
+	t.Run("stop has nothing to do", func(t *testing.T) {
+		stub := serveAnotherUsersDaemon(t, profile)
+		if err := run(t, runDaemonStop); err != nil {
+			t.Fatalf("stop = %v, want nil", err)
+		}
+		if got := stub.shutdownCount(); got != 0 {
+			t.Fatalf("stop sent %d shutdown requests to another user's daemon", got)
+		}
+	})
+	// All reach the login check, which sits past the already-running one.
 	for name, command := range map[string]func(*cobra.Command, []string) error{
-		"stop": runDaemonStop, "restart": runDaemonRestart,
+		"start": runDaemonStart, "restart": runDaemonRestart, "setup": runDaemonAfterSetup,
 	} {
-		t.Run(name+" refuses", func(t *testing.T) {
+		t.Run(name+" starts our own", func(t *testing.T) {
 			stub := serveAnotherUsersDaemon(t, profile)
-			err := run(t, command)
-			var mismatch *daemonProfileMismatchError
-			if !errors.As(err, &mismatch) || !mismatch.Unrecorded {
-				t.Fatalf("%s = %v, want a refusal", name, err)
+			if err := run(t, command); err == nil || !strings.Contains(err.Error(), "not logged in") {
+				t.Fatalf("%s = %v, want it to go on to start a daemon", name, err)
 			}
 			if got := stub.shutdownCount(); got != 0 {
 				t.Fatalf("%s sent %d shutdown requests to another user's daemon", name, got)
-			}
-		})
-	}
-	// Both reach the login check, which sits past the already-running one.
-	for name, command := range map[string]func(*cobra.Command, []string) error{
-		"start": runDaemonStart, "setup": runDaemonAfterSetup,
-	} {
-		t.Run(name+" starts our own", func(t *testing.T) {
-			serveAnotherUsersDaemon(t, profile)
-			if err := run(t, command); err == nil || !strings.Contains(err.Error(), "not logged in") {
-				t.Fatalf("%s = %v, want it to go on to start a daemon", name, err)
 			}
 		})
 	}
