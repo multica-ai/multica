@@ -464,9 +464,9 @@
       "user_message": "Rends le site bilingue en chinois et en anglais.",
       "agent_reply": "Découpé en 3 tâches. La page d'accueil est traduite, ajout du sélecteur de langue en cours.",
       "issues_title": "Tâches",
-      "issue_1": "Traduire la page d'accueil",
-      "issue_2": "Ajouter le sélecteur de langue",
-      "issue_3": "Vérifier la mise en page bilingue"
+      "issue_1": "Traduire l'accueil",
+      "issue_2": "Sélecteur de langue",
+      "issue_3": "Vérifier l'affichage"
     },
     "highlights": {
       "start_title": "Commencez par une phrase",

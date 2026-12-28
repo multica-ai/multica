@@ -37,6 +37,7 @@ import {
   XIcon,
   type IconComponent,
 } from "@multica/ui/icons";
+import { createQuietTypingTracker } from "../../common/quiet-moment";
 import { useT } from "../../i18n";
 
 export const PROJECTS_FEATURE_INTRO_DIALOG_ID = "projects-feature-intro";
@@ -48,11 +49,13 @@ const PREVIEW_AGENT_NAME = "Nova";
 const PREVIEW_DONE_COUNT = 1;
 const PREVIEW_TOTAL_COUNT = 3;
 
-const OTHER_MODAL_SURFACE_SELECTOR = [
-  '[role="dialog"][aria-modal="true"]',
-  '[role="alertdialog"]',
-  '[data-modal-surface]:not([data-closed])',
-].join(", ");
+/**
+ * Approved 01 Flat pure-blue preview backdrop (#5482FF), distinct from the
+ * `variant="brand"` confirmation button below in both light and dark modes.
+ */
+const PREVIEW_CANVAS_STYLE: CSSProperties = {
+  backgroundColor: "#5482FF",
+};
 
 /**
  * Light-surface status & progress tokens scoped strictly to the static white
@@ -64,16 +67,6 @@ const PREVIEW_CARD_TOKENS = {
   "--warning": "oklch(0.7 0.18 70)",
   "--brand": "oklch(0.56 0.195 256.4)",
 } as CSSProperties;
-
-function hasOtherOpenModal(): boolean {
-  if (typeof document === "undefined") return false;
-  for (const el of document.querySelectorAll(OTHER_MODAL_SURFACE_SELECTOR)) {
-    if (el.getAttribute("data-slot") !== PROJECTS_FEATURE_INTRO_DIALOG_ID) {
-      return true;
-    }
-  }
-  return false;
-}
 
 interface ProjectsFeatureIntroModalProps {
   /** Suppresses opening while a full-window overlay (e.g. Desktop onboarding) covers the workspace. */
@@ -131,6 +124,7 @@ export function ProjectsFeatureIntroModal({
 
     let cancelled = false;
     let timer: number | undefined;
+    const typing = createQuietTypingTracker();
 
     const consider = () => {
       if (cancelled) return;
@@ -142,9 +136,13 @@ export function ProjectsFeatureIntroModal({
         session.surveyPending ||
         hasOtherSessionDialog ||
         useModalStore.getState().modal !== null ||
-        hasOtherOpenModal();
+        !typing.isQuiet();
       if (stillBlocked) {
-        timer = window.setTimeout(consider, PROJECTS_FEATURE_INTRO_RETRY_MS);
+        const waitMs = Math.max(
+          typing.msUntilQuiet(),
+          PROJECTS_FEATURE_INTRO_RETRY_MS,
+        );
+        timer = window.setTimeout(consider, waitMs);
         return;
       }
       setOpenForUserId(userId);
@@ -156,6 +154,7 @@ export function ProjectsFeatureIntroModal({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      typing.dispose();
     };
   }, [eligible, blocked, open, userId]);
 
@@ -179,9 +178,9 @@ export function ProjectsFeatureIntroModal({
     setOpenForUserId(null);
   }, [markSeen]);
 
-  if (!open) return null;
-
-  return <ProjectsFeatureIntroDialog open onDismiss={handleDismiss} />;
+  // Keep Dialog mounted across open/close transitions so Base UI runs its
+  // enter and exit animations instead of cutting in/out in a single frame.
+  return <ProjectsFeatureIntroDialog open={open} onDismiss={handleDismiss} />;
 }
 
 interface HighlightItem {
@@ -297,10 +296,11 @@ export function ProjectsFeatureIntroDialog({
           <div
             aria-hidden="true"
             data-slot="projects-feature-intro-preview"
-            className="@container rounded-xl bg-brand p-5 sm:p-6"
+            className="@container rounded-xl p-5 sm:p-6"
+            style={PREVIEW_CANVAS_STYLE}
           >
             <div
-              className="grid grid-cols-1 gap-3 @[380px]:grid-cols-2"
+              className="grid grid-cols-1 gap-3 @[380px]:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]"
               style={PREVIEW_CARD_TOKENS}
             >
               {/* Left preview card: Private chat with Lead Agent */}
@@ -352,7 +352,7 @@ export function ProjectsFeatureIntroDialog({
                   </span>
                   <Plus className="size-3.5 shrink-0 text-multica-ink/55" />
                 </div>
-                <ul className="flex flex-1 flex-col justify-center gap-3 px-3 py-3">
+                <ul className="flex flex-1 flex-col justify-between gap-3 px-3 py-4">
                   {previewIssues.map((issue) => {
                     const StatusGlyph = issue.icon;
                     return (
@@ -391,7 +391,7 @@ export function ProjectsFeatureIntroDialog({
               <li key={id} className="flex items-start gap-3">
                 <Icon
                   aria-hidden="true"
-                  className="mt-0.5 size-4 shrink-0 text-foreground/85"
+                  className="mt-0.5 size-4 shrink-0 text-foreground"
                 />
                 <div className="min-w-0">
                   <p className="text-body font-semibold text-foreground text-balance">

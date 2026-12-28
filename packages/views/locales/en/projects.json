@@ -465,8 +465,8 @@
       "agent_reply": "Split into 3 issues. Homepage is translated, adding the language switcher now.",
       "issues_title": "Issues",
       "issue_1": "Translate homepage",
-      "issue_2": "Add language switcher",
-      "issue_3": "Check bilingual layout"
+      "issue_2": "Language switcher",
+      "issue_3": "Check layout"
     },
     "highlights": {
       "start_title": "Start with one sentence",

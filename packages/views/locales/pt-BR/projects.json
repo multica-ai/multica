@@ -464,9 +464,9 @@
       "user_message": "Deixe o site bilíngue em chinês e inglês.",
       "agent_reply": "Dividi em 3 tarefas. A página inicial já foi traduzida e estou adicionando o seletor de idioma.",
       "issues_title": "Tarefas",
-      "issue_1": "Traduzir textos da página inicial",
-      "issue_2": "Adicionar seletor de idioma",
-      "issue_3": "Revisar layout bilíngue"
+      "issue_1": "Traduzir início",
+      "issue_2": "Seletor de idioma",
+      "issue_3": "Revisar layout"
     },
     "highlights": {
       "start_title": "Comece com uma frase",

@@ -6,6 +6,7 @@ import { useProjectsFeatureIntroStore } from "@multica/core/projects/feature-int
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { User } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { QUIET_TYPING_WINDOW_MS } from "../../common/quiet-moment";
 import {
   PROJECTS_FEATURE_INTRO_DELAY_MS,
   PROJECTS_FEATURE_INTRO_DIALOG_ID,
@@ -272,6 +273,38 @@ describe("ProjectsFeatureIntroModal", () => {
 
     rerender(<ProjectsFeatureIntroModal suppressed={false} />);
     await flushIntroDelay();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("defers while the user is typing and opens after typing stops", async () => {
+    renderWithI18n(
+      <>
+        <textarea aria-label="Description" />
+        <ProjectsFeatureIntroModal />
+      </>,
+    );
+
+    const textarea = screen.getByLabelText("Description");
+    textarea.focus();
+    fireEvent.keyDown(textarea, { key: "a" });
+    fireEvent.input(textarea, { target: { value: "a" } });
+
+    // Stays closed while focused and actively typing so keystrokes are never dropped.
+    await flushIntroDelay(PROJECTS_FEATURE_INTRO_DELAY_MS + PROJECTS_FEATURE_INTRO_RETRY_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(textarea);
+
+    fireEvent.keyDown(textarea, { key: "b" });
+    fireEvent.input(textarea, { target: { value: "ab" } });
+    await flushIntroDelay(PROJECTS_FEATURE_INTRO_RETRY_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Leaving the editor still waits out the quiet typing window before opening.
+    textarea.blur();
+    await flushIntroDelay(PROJECTS_FEATURE_INTRO_RETRY_MS);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await flushIntroDelay(QUIET_TYPING_WINDOW_MS);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

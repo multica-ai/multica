@@ -41,7 +41,6 @@ export interface ProjectsFeatureIntroState {
   /** Map of user IDs that have dismissed the standalone Projects intro modal. */
   seenByUserId: Record<string, true>;
   markSeen: (userId: string) => void;
-  resetUser: (userId: string) => void;
 }
 
 function sanitizeSeenByUserId(raw: unknown): Record<string, true> {
@@ -66,15 +65,6 @@ export const useProjectsFeatureIntroStore = create<ProjectsFeatureIntroState>()(
           return {
             seenByUserId: { ...state.seenByUserId, [userId]: true },
           };
-        });
-      },
-      resetUser: (userId) => {
-        if (!userId) return;
-        set((state) => {
-          if (state.seenByUserId[userId] !== true) return state;
-          const next = { ...state.seenByUserId };
-          delete next[userId];
-          return { seenByUserId: next };
         });
       },
     }),
