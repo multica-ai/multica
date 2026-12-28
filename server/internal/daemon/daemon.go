@@ -11387,7 +11387,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Prepending the full runtime brief into the ACP user prompt duplicates that
 	// context and bloats every turn.
 	if traeFileDelivery {
-		prompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(prompt, runtimeBrief, runtimeBriefWritten)
+		prompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(prompt, runtimeBrief, env.WorkDir, runtimeBriefWritten)
 	} else if providerNeedsInlineSystemPrompt(provider) {
 		execOpts.SystemPrompt = runtimeBrief
 	}
@@ -11618,7 +11618,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 		freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 		if traeFileDelivery {
-			freshPrompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(freshPrompt, freshBrief, runtimeBriefWritten)
+			freshPrompt, execOpts.SystemPrompt = traeRuntimeBriefPrompt(freshPrompt, freshBrief, env.WorkDir, runtimeBriefWritten)
 		}
 		execOpts.SkillInvocation = freshSkills
 		execOpts.WarmPoolBriefHash = agent.HashWarmBrief(runtimeBrief)

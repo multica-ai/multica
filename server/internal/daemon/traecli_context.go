@@ -2,11 +2,16 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
+
+// traeProjectDocLimit is TraeX's default project_doc_max_bytes, documented as
+// 32 KB. TraeX reads AGENTS.md only up to that size.
+const traeProjectDocLimit = 32_000
 
 func probeTraeLaunchVersion(ctx context.Context, executable string, prefix []string) (string, string) {
 	path, err := exec.LookPath(executable)
@@ -26,11 +31,18 @@ func probeTraeLaunchVersion(ctx context.Context, executable string, prefix []str
 	return target, version
 }
 
-func traeRuntimeBriefPrompt(prompt, brief string, fileWritten bool) (string, string) {
+// traeRuntimeBriefPrompt returns the turn prompt and the brief to send inline.
+// The brief stays inline unless TraeX can read all of the task's AGENTS.md,
+// which may also hold the repository's own instructions.
+func traeRuntimeBriefPrompt(prompt, brief, workDir string, fileWritten bool) (string, string) {
 	if !fileWritten {
 		return prompt, brief
 	}
-	// Project instructions can be overridden or exceed TraeX's read limit.
+	info, err := os.Stat(filepath.Join(workDir, "AGENTS.md"))
+	if err != nil || info.Size() > traeProjectDocLimit {
+		return prompt, brief
+	}
+	// Project instructions can be overridden or have a lower configured limit.
 	const reference = "Follow the Multica runtime brief in the task's `AGENTS.md`. " +
 		"If the `MULTICA-RUNTIME` block is missing or incomplete in your context, read the block before acting."
 	return reference + "\n\n" + prompt, ""

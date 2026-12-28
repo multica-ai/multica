@@ -264,8 +264,23 @@ func TestRunTaskTraeRuntimeBriefUnverifiedLaunch(t *testing.T) {
 }
 
 func TestTraeRuntimeBriefInlineWhenFileWriteFails(t *testing.T) {
-	prompt, inline := traeRuntimeBriefPrompt("task prompt", traeBriefCanary, false)
+	prompt, inline := traeRuntimeBriefPrompt("task prompt", traeBriefCanary, t.TempDir(), false)
 	if prompt != "task prompt" || inline != traeBriefCanary {
 		t.Fatalf("prompt = %q and inline brief = %q, want plain task prompt and complete inline brief", prompt, inline)
+	}
+}
+
+// TraeX stops reading AGENTS.md at its size limit, which would drop the end of
+// a long brief.
+func TestRunTaskTraeRuntimeBriefOverReadLimit(t *testing.T) {
+	d, task, capture := newTraeBriefTest(t)
+	const tail = "TRAE_BRIEF_TAIL"
+	task.Agent.Instructions = traeBriefCanary + strings.Repeat("\nlong rule", traeProjectDocLimit/len("\nlong rule")) + "\n" + tail
+	result, err := d.runTask(t.Context(), task, "traecli", 0, d.logger)
+	if err != nil || result.Status != "completed" {
+		t.Fatalf("Trae run = %+v, error = %v", result, err)
+	}
+	if prompt := readTraeBriefPrompt(t, capture, "initial"); !strings.Contains(prompt, traeBriefCanary) || !strings.Contains(prompt, tail) {
+		t.Error("a brief over TraeX's AGENTS.md limit must be sent inline in full")
 	}
 }
