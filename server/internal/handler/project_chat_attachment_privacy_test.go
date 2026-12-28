@@ -8,9 +8,11 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -166,7 +168,10 @@ func runProjectChatAttachmentPrivacyMatrix(t *testing.T, newProject, multicaV1 b
 			call("GET /api/attachments/{id}/preview-binary", h.GetAttachmentBinaryPreview, "/api/attachments/"+attID+"/preview-binary", true)
 		}
 		if checkThumb {
-			call("GET /api/attachments/{id}/thumbnail", h.GetAttachmentThumbnail, "/api/attachments/"+attID+"/thumbnail", false)
+			thumbRec := call("GET /api/attachments/{id}/thumbnail", h.GetAttachmentThumbnail, "/api/attachments/"+attID+"/thumbnail", false)
+			if wantCode == http.StatusOK && thumbRec.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("[%s] project chat thumbnail Cache-Control = %q, want no-store", stage, thumbRec.Header().Get("Cache-Control"))
+			}
 			call("GET /api/attachments/{id}/original", h.GetAttachmentOriginal, "/api/attachments/"+attID+"/original", false)
 		}
 	}
@@ -317,32 +322,182 @@ func runProjectChatAttachmentPrivacyMatrix(t *testing.T, newProject, multicaV1 b
 	assertAccess("sent-final", retryAtt.ID, testUserID, http.StatusNotFound, "", true, false, false)
 	assertAccess("sent-final", retryAtt.ID, outsiderC, http.StatusNotFound, "", true, false, false)
 
-	// 6. Defense-in-depth: task token outside sessionB (e.g., an issue task
-	// originated by B) cannot read B's unsent project-chat draft.
+	// 6. Agent task access rules (Must-fix 2):
+	//   - Member's unsent, removed, and cancel-detached drafts are strictly
+	//     human-only: denied to BOTH same-session tasks and cross-session tasks.
+	//   - Member's sent attachment is readable by the same-session task while
+	//     access holds, and denied once revoked or detached back to a draft.
+	//   - Agent's own in-progress upload (task_id set, uploader_type='agent')
+	//     stays readable by the producing task (and owner B) only.
+	sameSessionTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id": leadB, "runtime_id": rtB, "chat_session_id": sessionB,
+		"status": "running", "priority": 3, "originator_user_id": memberB, "accountable_user_id": memberB,
+	})
+	otherSameSessionTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
+		"agent_id": leadB, "runtime_id": rtB, "chat_session_id": sessionB,
+		"status": "queued", "priority": 3, "originator_user_id": memberB, "accountable_user_id": memberB,
+	})
 	issueTaskID := dbfx.Insert(t, "agent_task_queue", testutil.Cols{
 		"agent_id": leadB, "runtime_id": rtB, "issue_id": sharedIssueID,
 		"status": "running", "priority": 1, "originator_user_id": memberB, "accountable_user_id": memberB,
 	})
-	taskReq := withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodGet, "/api/attachments/"+unsent.ID+"/download", nil), memberB), "id", unsent.ID)
-	taskReq.Header.Set("X-Actor-Source", "task_token")
-	taskReq.Header.Set("X-Task-ID", issueTaskID)
-	taskReq.Header.Set("X-Agent-ID", leadB)
-	taskW := httptest.NewRecorder()
-	h.DownloadAttachment(taskW, taskReq)
-	if taskW.Code != http.StatusNotFound {
-		t.Fatalf("issue task reading unsent project chat draft got %d, want 404", taskW.Code)
+
+	callAsTask := func(taskID, attID string) int {
+		t.Helper()
+		req := withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodGet, "/api/attachments/"+attID+"/download", nil), memberB), "id", attID)
+		req.Header.Set("X-Actor-Source", "task_token")
+		req.Header.Set("X-Task-ID", taskID)
+		req.Header.Set("X-Agent-ID", leadB)
+		rec := httptest.NewRecorder()
+		h.DownloadAttachment(rec, req)
+		return rec.Code
 	}
 
-	// 7. Stage 4: Revoke member B from the private project -> B loses access to
-	// unsent draft, removed draft, sent file, and cannot upload new drafts.
+	// Same-session AND cross-session tasks cannot read member's unsent/removed draft.
+	if code := callAsTask(sameSessionTaskID, unsent.ID); code != http.StatusNotFound {
+		t.Fatalf("same-session task reading member unsent/removed draft got %d, want 404", code)
+	}
+	if code := callAsTask(issueTaskID, unsent.ID); code != http.StatusNotFound {
+		t.Fatalf("issue task reading member unsent draft got %d, want 404", code)
+	}
+
+	// Same-session task CAN read member's sent attachment (chat_message_id set).
+	if code := callAsTask(sameSessionTaskID, retryAtt.ID); code != http.StatusOK {
+		t.Fatalf("same-session task reading sent member attachment got %d, want 200", code)
+	}
+	// Mint a capability URL as the task while sent; verify it works before revocation/detach.
+	taskMetaReq := withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodGet, "/api/attachments/"+retryAtt.ID, nil), memberB), "id", retryAtt.ID)
+	taskMetaReq.Header.Set("X-Actor-Source", "task_token")
+	taskMetaReq.Header.Set("X-Task-ID", sameSessionTaskID)
+	taskMetaReq.Header.Set("X-Agent-ID", leadB)
+	var taskMetaResp AttachmentResponse
+	testutil.Call(t, h.GetAttachmentByID, taskMetaReq).Want(http.StatusOK).JSON(&taskMetaResp)
+	redeemCap := func(stage, rawCapURL string, wantCode int, wantBody string) {
+		t.Helper()
+		parsed, err := url.Parse(rawCapURL)
+		if err != nil {
+			t.Fatalf("[%s] parse capability %q: %v", stage, rawCapURL, err)
+		}
+		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+		if len(parts) < 4 || parts[3] != "signed-download" {
+			t.Fatalf("[%s] expected /api/attachments/{id}/signed-download, got %q", stage, rawCapURL)
+		}
+		capReq, capRec := newCapabilityRequest(parts[2], parsed.Query())
+		h.DownloadAttachmentWithCapability(capRec, capReq)
+		if capRec.Code != wantCode {
+			t.Errorf("[%s] redeem %q got %d, want %d (body=%s)", stage, rawCapURL, capRec.Code, wantCode, capRec.Body.String())
+		}
+		if wantCode == http.StatusOK && wantBody != "" && capRec.Body.String() != wantBody {
+			t.Errorf("[%s] redeem body = %q, want %q", stage, capRec.Body.String(), wantBody)
+		}
+	}
+	redeemCap("task-sent-cap-before-detach", taskMetaResp.DownloadURL, http.StatusOK, retryBody)
+
+	// Cancel-detached member draft: detach retryResp.MessageID -> same-session task
+	// AND its previously minted capability immediately get 404, then re-send restores access.
+	if _, err := h.Queries.DetachAttachmentsFromChatMessage(t.Context(), parseUUID(retryResp.MessageID)); err != nil {
+		t.Fatalf("detach retryResp: %v", err)
+	}
+	if code := callAsTask(sameSessionTaskID, retryAtt.ID); code != http.StatusNotFound {
+		t.Fatalf("same-session task reading cancel-detached draft got %d, want 404", code)
+	}
+	redeemCap("task-cap-after-detach", taskMetaResp.DownloadURL, http.StatusNotFound, "")
+	var finalSendResp SendChatMessageResponse
+	testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodPost, "/api/chat/sessions/"+sessionB+"/messages", map[string]any{
+		"content":        "Final send " + retryAtt.MarkdownURL,
+		"attachment_ids": []string{retryAtt.ID},
+	}), memberB), "sessionId", sessionB)).Want(http.StatusCreated).JSON(&finalSendResp)
+	if code := callAsTask(sameSessionTaskID, retryAtt.ID); code != http.StatusOK {
+		t.Fatalf("same-session task reading re-sent attachment got %d, want 200", code)
+	}
+
+	// Agent's own in-progress artifact (uploaded with task_id, chat_message_id NULL):
+	// readable by producing task and owner B; denied to another task, A, and C.
+	var agentUploadBody bytes.Buffer
+	agentMW := multipart.NewWriter(&agentUploadBody)
+	agentPart, _ := agentMW.CreateFormFile("file", "agent-output.txt")
+	const agentArtifactText = "SYNTHETIC-AGENT-ARTIFACT"
+	_, _ = agentPart.Write([]byte(agentArtifactText))
+	_ = agentMW.WriteField("task_id", sameSessionTaskID)
+	agentMW.Close()
+	agentUpReq := httptest.NewRequest(http.MethodPost, "/api/upload-file", &agentUploadBody)
+	agentUpReq.Header.Set("Content-Type", agentMW.FormDataContentType())
+	agentUpReq.Header.Set("X-User-ID", memberB)
+	agentUpReq.Header.Set("X-Workspace-ID", testWorkspaceID)
+	agentUpReq.Header.Set("X-Actor-Source", "task_token")
+	agentUpReq.Header.Set("X-Task-ID", sameSessionTaskID)
+	agentUpReq.Header.Set("X-Agent-ID", leadB)
+	agentUpRec := httptest.NewRecorder()
+	h.UploadFile(agentUpRec, agentUpReq)
+	if agentUpRec.Code != http.StatusOK {
+		t.Fatalf("agent task upload failed: %d %s", agentUpRec.Code, agentUpRec.Body.String())
+	}
+	var agentAtt AttachmentResponse
+	if err := json.Unmarshal(agentUpRec.Body.Bytes(), &agentAtt); err != nil {
+		t.Fatalf("decode agent upload: %v", err)
+	}
+	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, agentAtt.ID) })
+	if code := callAsTask(sameSessionTaskID, agentAtt.ID); code != http.StatusOK {
+		t.Fatalf("producing task reading its own in-progress artifact got %d, want 200", code)
+	}
+	if code := callAsTask(otherSameSessionTaskID, agentAtt.ID); code != http.StatusNotFound {
+		t.Fatalf("other task reading producing task's in-progress artifact got %d, want 404", code)
+	}
+	assertAccess("agent-artifact-owner", agentAtt.ID, memberB, http.StatusOK, agentArtifactText, true, false, false)
+	assertAccess("agent-artifact-other-member", agentAtt.ID, testUserID, http.StatusNotFound, "", true, false, false)
+	assertAccess("agent-artifact-outsider", agentAtt.ID, outsiderC, http.StatusNotFound, "", true, false, false)
+
+	// 7. Pre-revocation minted links (Must-fix 1): mint all 8 preview/download
+	// capability URLs (GetAttachmentByID + GetAttachmentForDownload × load + dl=1
+	// × unsent/removed + sent) BEFORE revoking B, verify 8/8 return 200 before
+	// revocation and 8/8 return 404 immediately after revocation.
+	mintLinks := func(attID string) []string {
+		t.Helper()
+		var byID, byDL AttachmentResponse
+		testutil.Call(t, h.GetAttachmentByID, withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodGet, "/api/attachments/"+attID, nil), memberB), "id", attID)).Want(http.StatusOK).JSON(&byID)
+		dlReq := newRequestAs(memberB, http.MethodGet, "/api/attachments/"+attID+"/download-metadata", nil)
+		dlReq.Header.Del("X-Workspace-ID")
+		testutil.Call(t, h.GetAttachmentForDownload, withURLParam(withMemberEvalCtx(t, dlReq, memberB), "id", attID)).Want(http.StatusOK).JSON(&byDL)
+		return []string{byID.DownloadURL, byID.AttachmentDownloadURL, byDL.DownloadURL, byDL.AttachmentDownloadURL}
+	}
+	unsentLinks := mintLinks(unsent.ID)
+	sentLinks := mintLinks(retryAtt.ID)
+	for i, link := range unsentLinks {
+		redeemCap(fmt.Sprintf("pre-revoke-unsent-%d", i), link, http.StatusOK, unsentBody)
+	}
+	for i, link := range sentLinks {
+		redeemCap(fmt.Sprintf("pre-revoke-sent-%d", i), link, http.StatusOK, retryBody)
+	}
+	// An unbound legacy capability (no uid) must fail closed on a project-chat attachment.
+	legacyCap := attachmentCapabilityPath(unsent.ID, time.Now())
+	redeemCap("legacy-unbound-cap-denied", legacyCap, http.StatusNotFound, "")
+
+	// Stage 4: Revoke member B from the private project -> B loses access to
+	// unsent draft, removed draft, sent file, agent artifact, AND every
+	// pre-revocation minted link (8/8 + task link) immediately returns 404.
 	revokeReq := withMemberEvalCtx(t, newRequest(http.MethodDelete, "/api/projects/"+project.ID+"/members/"+memberB, nil), testUserID)
 	revokeReq = withURLParams(revokeReq, "id", project.ID, "userId", memberB)
 	testutil.Call(t, h.RemoveProjectMember, revokeReq).Want(http.StatusNoContent)
+
+	for i, link := range unsentLinks {
+		redeemCap(fmt.Sprintf("post-revoke-unsent-%d", i), link, http.StatusNotFound, "")
+	}
+	for i, link := range sentLinks {
+		redeemCap(fmt.Sprintf("post-revoke-sent-%d", i), link, http.StatusNotFound, "")
+	}
+	redeemCap("post-revoke-task-cap", taskMetaResp.DownloadURL, http.StatusNotFound, "")
+	if code := callAsTask(sameSessionTaskID, retryAtt.ID); code != http.StatusNotFound {
+		t.Fatalf("same-session task reading sent attachment after B revoked got %d, want 404", code)
+	}
+	if code := callAsTask(sameSessionTaskID, agentAtt.ID); code != http.StatusNotFound {
+		t.Fatalf("producing task reading artifact after B revoked got %d, want 404", code)
+	}
 
 	assertAccess("revoked-unsent", unsent.ID, memberB, http.StatusNotFound, "", true, false, false)
 	assertAccess("revoked-zip", zipAtt.ID, memberB, http.StatusNotFound, "", false, true, false)
 	assertAccess("revoked-png", pngAtt.ID, memberB, http.StatusNotFound, "", false, false, true)
 	assertAccess("revoked-sent", retryAtt.ID, memberB, http.StatusNotFound, "", true, false, false)
+	assertAccess("revoked-agent-artifact", agentAtt.ID, memberB, http.StatusNotFound, "", true, false, false)
 	assertDelete("revoked-delete", unsent.ID, memberB, http.StatusNotFound)
 
 	recAfterRevoke, _ := upload(memberB, "after-revoke.txt", []byte("blocked"), map[string]string{"chat_session_id": sessionB})
@@ -513,4 +668,316 @@ func TestUploadFile_RejectsArchivedProjectChat(t *testing.T) {
 	}
 	_ = pgtype.UUID{}
 	_ = db.Attachment{}
+}
+
+// fakeCloudStorage implements storage.Storage + storage.DownloadPresigner to
+// exercise S3 presign, public CDN, and CloudFront modes without touching real
+// cloud infrastructure.
+type fakeCloudStorage struct {
+	cdnDomain string
+	objects   map[string][]byte
+}
+
+func (s *fakeCloudStorage) Upload(_ context.Context, key string, data []byte, _, _ string) (string, error) {
+	if s.objects == nil {
+		s.objects = map[string][]byte{}
+	}
+	cp := make([]byte, len(data))
+	copy(cp, data)
+	s.objects[key] = cp
+	return s.ObjectURL(key), nil
+}
+
+func (s *fakeCloudStorage) Delete(_ context.Context, key string) {
+	delete(s.objects, key)
+}
+
+func (s *fakeCloudStorage) DeleteObject(_ context.Context, key string) error {
+	delete(s.objects, key)
+	return nil
+}
+
+func (s *fakeCloudStorage) DeleteKeys(_ context.Context, keys []string) {
+	for _, k := range keys {
+		delete(s.objects, k)
+	}
+}
+
+func (s *fakeCloudStorage) KeyFromURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	return strings.TrimPrefix(u.Path, "/")
+}
+
+func (s *fakeCloudStorage) ObjectURL(key string) string {
+	base := s.cdnDomain
+	if base == "" {
+		base = "https://s3.example.test"
+	}
+	return strings.TrimRight(base, "/") + "/" + strings.TrimPrefix(key, "/")
+}
+
+func (s *fakeCloudStorage) GetReader(_ context.Context, key string) (io.ReadCloser, error) {
+	data, ok := s.objects[key]
+	if !ok {
+		return nil, fmt.Errorf("missing object %q", key)
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
+func (s *fakeCloudStorage) CdnDomain() string {
+	return s.cdnDomain
+}
+
+func (s *fakeCloudStorage) PresignGetWithContentDisposition(_ context.Context, key string, _ time.Duration, contentDisposition string) (string, error) {
+	q := url.Values{}
+	q.Set("X-Amz-Signature", "fake-presign-sig")
+	if contentDisposition != "" {
+		q.Set("response-content-disposition", contentDisposition)
+	}
+	return s.ObjectURL(key) + "?" + q.Encode(), nil
+}
+
+// TestProjectChatAttachment_CloudModesUseRevocableProxyLinks verifies that even
+// when CloudFront signing, S3 presigning, or a public CDN domain is configured:
+//   - Project-chat attachments never emit direct CDN/S3 signed or raw URLs in
+//     upload responses, message lists, metadata endpoints, or /download.
+//   - Pre-revocation capability links minted for project-chat files work (200)
+//     before revocation and immediately fail (404) after revocation.
+//   - Ordinary chat attachments keep using CloudFront / S3 presigned URLs as
+//     before (no regression to non-project-chat storage modes).
+func TestProjectChatAttachment_CloudModesUseRevocableProxyLinks(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+
+	cloudModes := []struct {
+		name      string
+		cdnDomain string
+		cfSigned  bool
+		dlMode    string
+	}{
+		{name: "cloudfront_signed", cdnDomain: "https://static.example.test", cfSigned: true, dlMode: "auto"},
+		{name: "s3_presign", cdnDomain: "", cfSigned: false, dlMode: "presign"},
+		{name: "public_cdn_domain", cdnDomain: "https://public-cdn.example.test", cfSigned: false, dlMode: "auto"},
+	}
+
+	for _, cm := range cloudModes {
+		t.Run(cm.name, func(t *testing.T) {
+			h, _, _ := newWorkspaceFlagHandler(t, true, false)
+			cloudStore := &fakeCloudStorage{cdnDomain: cm.cdnDomain, objects: map[string][]byte{}}
+			h.Storage = cloudStore
+			h.cfg.PublicURL = "https://app.example.test"
+			h.cfg.AttachmentDownloadMode = cm.dlMode
+			if cm.cfSigned {
+				h.CFSigner = testCloudFrontSigner(t)
+			} else {
+				h.CFSigner = nil
+			}
+
+			suffix := time.Now().UnixNano()
+			memberB := createWorkspaceMemberUser(t, "Cloud Member B", fmt.Sprintf("cloud-b-%d@example.test", suffix))
+			rtA := dbfx.Runtime(t, fmt.Sprintf("cloud-rt-a-%d", suffix), testutil.Cols{"owner_id": testUserID, "status": "online"})
+			leadA := dbfx.Agent(t, fmt.Sprintf("Cloud Lead A %d", suffix), rtA, testutil.Cols{"owner_id": testUserID, "visibility": "private"})
+			rtB := dbfx.Runtime(t, fmt.Sprintf("cloud-rt-b-%d", suffix), testutil.Cols{"owner_id": memberB, "status": "online"})
+			leadB := dbfx.Agent(t, fmt.Sprintf("Cloud Lead B %d", suffix), rtB, testutil.Cols{"owner_id": memberB, "visibility": "private"})
+
+			var project ProjectResponse
+			testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+				"title":         fmt.Sprintf("Cloud Private %d", suffix),
+				"visibility":    projectaccess.VisibilityPrivate,
+				"member_ids":    []string{testUserID, memberB},
+				"lead_agent_id": leadA,
+			}), testUserID)).Want(http.StatusCreated).JSON(&project)
+			cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+			var projB ProjectResponse
+			testutil.Call(t, h.UpdateProject, withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodPut, "/api/projects/"+project.ID, map[string]any{
+				"lead_agent_id": leadB,
+			}), memberB), "id", project.ID)).Want(http.StatusOK).JSON(&projB)
+			sessionB := *projB.ChatSessionID
+			cleanupProjectChat(t, sessionB)
+
+			uploadToSession := func(userID, sessID, filename, body string) AttachmentResponse {
+				t.Helper()
+				var buf bytes.Buffer
+				mw := multipart.NewWriter(&buf)
+				part, _ := mw.CreateFormFile("file", filename)
+				_, _ = part.Write([]byte(body))
+				_ = mw.WriteField("chat_session_id", sessID)
+				mw.Close()
+				req := httptest.NewRequest(http.MethodPost, "/api/upload-file", &buf)
+				req.Header.Set("Content-Type", mw.FormDataContentType())
+				req.Header.Set("X-User-ID", userID)
+				req.Header.Set("X-Workspace-ID", testWorkspaceID)
+				req = withMemberEvalCtx(t, req, userID)
+				rec := httptest.NewRecorder()
+				h.UploadFile(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("upload failed: %d %s", rec.Code, rec.Body.String())
+				}
+				var resp AttachmentResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("decode upload: %v", err)
+				}
+				t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, resp.ID) })
+				return resp
+			}
+
+			const secretBody = "CLOUD-STUB-PROJECT-CHAT-BODY"
+			upResp := uploadToSession(memberB, sessionB, "cloud-draft.txt", secretBody)
+			wantStable := "/api/attachments/" + upResp.ID + "/download"
+			wantMarkdown := "https://app.example.test" + wantStable
+			if upResp.DownloadURL != wantStable {
+				t.Fatalf("project-chat upload download_url = %q, want stable %q", upResp.DownloadURL, wantStable)
+			}
+			if upResp.MarkdownURL != wantMarkdown || upResp.URL != wantMarkdown {
+				t.Fatalf("project-chat upload markdown/url leaked raw storage URL: url=%q markdown=%q", upResp.URL, upResp.MarkdownURL)
+			}
+
+			// Send so ListChatMessages also returns the attachment; verify no CDN URL leaks there either.
+			testutil.Call(t, h.SendChatMessage, withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodPost, "/api/chat/sessions/"+sessionB+"/messages", map[string]any{
+				"content":        "Cloud test " + upResp.MarkdownURL,
+				"attachment_ids": []string{upResp.ID},
+			}), memberB), "sessionId", sessionB)).Want(http.StatusCreated)
+			var msgs []ChatMessageResponse
+			testutil.Call(t, h.ListChatMessages, withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodGet, "/api/chat/sessions/"+sessionB+"/messages", nil), memberB), "sessionId", sessionB)).Want(http.StatusOK).JSON(&msgs)
+			foundMsgAtt := false
+			for _, m := range msgs {
+				for _, a := range m.Attachments {
+					if a.ID == upResp.ID {
+						foundMsgAtt = true
+						if a.DownloadURL != wantStable || a.URL != wantMarkdown || a.MarkdownURL != wantMarkdown {
+							t.Fatalf("ListChatMessages leaked direct storage URL: %+v", a)
+						}
+					}
+				}
+			}
+			if !foundMsgAtt {
+				t.Fatal("expected attachment in ListChatMessages")
+			}
+
+			// GetAttachmentByID & GetAttachmentForDownload must mint revocable actor capabilities, NOT CDN/S3 URLs.
+			var metaResp, dlMetaResp AttachmentResponse
+			testutil.Call(t, h.GetAttachmentByID, withURLParam(withMemberEvalCtx(t, newRequestAs(memberB, http.MethodGet, "/api/attachments/"+upResp.ID, nil), memberB), "id", upResp.ID)).Want(http.StatusOK).JSON(&metaResp)
+			dlMetaReq := newRequestAs(memberB, http.MethodGet, "/api/attachments/"+upResp.ID+"/download-metadata", nil)
+			dlMetaReq.Header.Del("X-Workspace-ID")
+			testutil.Call(t, h.GetAttachmentForDownload, withURLParam(withMemberEvalCtx(t, dlMetaReq, memberB), "id", upResp.ID)).Want(http.StatusOK).JSON(&dlMetaResp)
+
+			for _, link := range []string{metaResp.DownloadURL, metaResp.AttachmentDownloadURL, dlMetaResp.DownloadURL, dlMetaResp.AttachmentDownloadURL} {
+				if !strings.HasPrefix(link, "/api/attachments/"+upResp.ID+"/signed-download?") {
+					t.Fatalf("expected actor capability URL in %s mode, got %q", cm.name, link)
+				}
+				if strings.Contains(link, "X-Amz-Signature") || strings.Contains(link, "Policy=") || strings.Contains(link, "example.test") {
+					t.Fatalf("project-chat metadata leaked direct cloud URL: %q", link)
+				}
+			}
+
+			// /download must stream 200 directly (NO 302 redirect to CDN/S3).
+			dlReq := newRequestAs(memberB, http.MethodGet, "/api/attachments/"+upResp.ID+"/download", nil)
+			dlReq.Header.Del("X-Workspace-ID")
+			dlRec := httptest.NewRecorder()
+			h.DownloadAttachment(dlRec, withURLParam(withMemberEvalCtx(t, dlReq, memberB), "id", upResp.ID))
+			if dlRec.Code != http.StatusOK || dlRec.Body.String() != secretBody {
+				t.Fatalf("/download in %s mode = %d %q, want 200 %q (no redirect)", cm.name, dlRec.Code, dlRec.Body.String(), secretBody)
+			}
+
+			// Redeem all 4 capability links before revocation -> 200 with exact bytes.
+			redeem := func(raw string, want int) {
+				t.Helper()
+				u, err := url.Parse(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req, rec := newCapabilityRequest(upResp.ID, u.Query())
+				h.DownloadAttachmentWithCapability(rec, req)
+				if rec.Code != want {
+					t.Errorf("capability %q got %d, want %d (%s)", raw, rec.Code, want, rec.Body.String())
+				}
+				if want == http.StatusOK && rec.Body.String() != secretBody {
+					t.Errorf("capability body = %q, want %q", rec.Body.String(), secretBody)
+				}
+			}
+			for _, link := range []string{metaResp.DownloadURL, metaResp.AttachmentDownloadURL, dlMetaResp.DownloadURL, dlMetaResp.AttachmentDownloadURL} {
+				redeem(link, http.StatusOK)
+			}
+
+			// Revoke B -> all 4 pre-revocation capability links AND /download immediately return 404.
+			revokeReq := withURLParams(withMemberEvalCtx(t, newRequest(http.MethodDelete, "/api/projects/"+project.ID+"/members/"+memberB, nil), testUserID), "id", project.ID, "userId", memberB)
+			testutil.Call(t, h.RemoveProjectMember, revokeReq).Want(http.StatusNoContent)
+
+			for _, link := range []string{metaResp.DownloadURL, metaResp.AttachmentDownloadURL, dlMetaResp.DownloadURL, dlMetaResp.AttachmentDownloadURL} {
+				redeem(link, http.StatusNotFound)
+			}
+			dlAfterRec := httptest.NewRecorder()
+			h.DownloadAttachment(dlAfterRec, withURLParam(withMemberEvalCtx(t, dlReq, memberB), "id", upResp.ID))
+			if dlAfterRec.Code != http.StatusNotFound {
+				t.Fatalf("/download after revoke got %d, want 404", dlAfterRec.Code)
+			}
+
+			// Control: ordinary chat attachment keeps existing CloudFront / S3 presign behavior.
+			ordSession := dbfx.Insert(t, "chat_session", testutil.Cols{
+				"workspace_id": testWorkspaceID, "agent_id": leadA, "creator_id": testUserID,
+				"title": "Ordinary Cloud Chat", "explicitly_created_at": time.Now(),
+			})
+			ordUp := uploadToSession(testUserID, ordSession, "ordinary.txt", "ORDINARY-CLOUD")
+			var ordMeta AttachmentResponse
+			testutil.Call(t, h.GetAttachmentByID, withURLParam(withMemberEvalCtx(t, newRequestAs(testUserID, http.MethodGet, "/api/attachments/"+ordUp.ID, nil), testUserID), "id", ordUp.ID)).Want(http.StatusOK).JSON(&ordMeta)
+			if cm.cfSigned && !strings.Contains(ordMeta.DownloadURL, "Signature=") {
+				t.Fatalf("ordinary chat under CloudFront lost signed download_url: %q", ordMeta.DownloadURL)
+			}
+			if !cm.cfSigned && cm.dlMode == "presign" && !strings.Contains(ordMeta.DownloadURL, "X-Amz-Signature=") {
+				t.Fatalf("ordinary chat under S3 presign lost presigned download_url: %q", ordMeta.DownloadURL)
+			}
+		})
+	}
+}
+
+func TestAttachmentActorCapability_VerifyAndTamperRejection(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	attID := "01a2bbbd-0000-7000-8000-000000000001"
+	userID := "01a2bbbd-0000-7000-8000-000000000002"
+	otherUser := "01a2bbbd-0000-7000-8000-000000000003"
+	taskID := "01a2bbbd-0000-7000-8000-000000000004"
+
+	loadURL := attachmentActorCapabilityPath(attID, userID, "", now, false)
+	dlURL := attachmentActorCapabilityPath(attID, userID, taskID, now, true)
+
+	parseQ := func(raw string) url.Values {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", raw, err)
+		}
+		return u.Query()
+	}
+
+	qLoad := parseQ(loadURL)
+	if !verifyAttachmentActorCapability(attID, qLoad.Get("exp"), qLoad.Get("sig"), "", qLoad.Get("uid"), qLoad.Get("tid"), now.Add(30*time.Second)) {
+		t.Fatal("expected valid load actor capability to verify")
+	}
+	if verifyAttachmentActorCapability(attID, qLoad.Get("exp"), qLoad.Get("sig"), "", otherUser, "", now.Add(30*time.Second)) {
+		t.Fatal("tampered uid must fail verification")
+	}
+	if verifyAttachmentActorCapability(attID, qLoad.Get("exp"), qLoad.Get("sig"), attachmentCapabilityDownloadIntent, qLoad.Get("uid"), "", now.Add(30*time.Second)) {
+		t.Fatal("flipped dl=1 intent must fail verification")
+	}
+	if verifyAttachmentActorCapability("01a2bbbd-0000-7000-8000-000000000099", qLoad.Get("exp"), qLoad.Get("sig"), "", qLoad.Get("uid"), "", now.Add(30*time.Second)) {
+		t.Fatal("replayed capability against another attachment id must fail verification")
+	}
+	if verifyAttachmentActorCapability(attID, qLoad.Get("exp"), qLoad.Get("sig"), "", qLoad.Get("uid"), "", now.Add(attachmentCapabilityTTL+time.Second)) {
+		t.Fatal("expired actor capability must fail verification")
+	}
+	if verifyAttachmentActorCapability(attID, qLoad.Get("exp"), qLoad.Get("sig"), "", "", "", now.Add(30*time.Second)) {
+		t.Fatal("missing actor must fail verification")
+	}
+
+	qDL := parseQ(dlURL)
+	if !verifyAttachmentActorCapability(attID, qDL.Get("exp"), qDL.Get("sig"), attachmentCapabilityDownloadIntent, qDL.Get("uid"), qDL.Get("tid"), now.Add(30*time.Second)) {
+		t.Fatal("expected valid task download actor capability to verify")
+	}
+	if verifyAttachmentActorCapability(attID, qDL.Get("exp"), qDL.Get("sig"), attachmentCapabilityDownloadIntent, qDL.Get("uid"), "", now.Add(30*time.Second)) {
+		t.Fatal("stripped tid must fail verification")
+	}
 }
