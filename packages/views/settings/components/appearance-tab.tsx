@@ -862,7 +862,6 @@ function InterfaceTextSection() {
           label={sizeLabel}
           description={t(($) => $.appearance.font_size.description)}
           anchor="font-size"
-          size="text"
         >
           <FontSizeSlider
             label={sizeLabel}
@@ -893,26 +892,28 @@ function FontSizeSlider({
 }) {
   const { t } = useT("settings");
   return (
-    <div className="flex w-full items-center gap-3 sm:w-56">
-      <span aria-hidden="true" className="text-caption text-muted-foreground">
-        A
-      </span>
-      <Slider
-        aria-label={label}
-        min={sizes[0]}
-        max={sizes[sizes.length - 1]}
-        step={1}
-        value={value}
-        onValueChange={(next) => {
-          const size = Array.isArray(next) ? next[0] : next;
-          if (typeof size === "number" && sizes.includes(size)) onChange(size);
-        }}
-        className="flex-1"
-      />
-      <span aria-hidden="true" className="text-title-sm text-muted-foreground">
-        A
-      </span>
-      <span className="min-w-24 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">
+    <div className="flex w-72 max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex min-w-28 flex-1 items-center gap-3">
+        <span aria-hidden="true" className="text-caption text-muted-foreground">
+          A
+        </span>
+        <Slider
+          aria-label={label}
+          min={sizes[0]}
+          max={sizes[sizes.length - 1]}
+          step={1}
+          value={value}
+          onValueChange={(next) => {
+            const size = Array.isArray(next) ? next[0] : next;
+            if (typeof size === "number" && sizes.includes(size)) onChange(size);
+          }}
+          className="flex-1"
+        />
+        <span aria-hidden="true" className="text-title-sm text-muted-foreground">
+          A
+        </span>
+      </div>
+      <span className="ml-auto min-w-24 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">
         {isDefault
           ? t(($) => $.appearance.font_size.default, { size: value })
           : t(($) => $.appearance.font_size.value, { size: value })}
@@ -1004,7 +1005,6 @@ function ContentTextSection() {
           label={sizeLabel}
           description={t(($) => $.appearance.content_size.description)}
           anchor="content-size"
-          size="text"
         >
           <FontSizeSlider
             label={sizeLabel}

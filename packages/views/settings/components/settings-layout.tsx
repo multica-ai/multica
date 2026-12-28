@@ -462,7 +462,7 @@ export function SettingsRow({
         className={cn(
           size
             ? cn("w-full shrink-0 sm:w-auto sm:max-w-[56%]", SETTINGS_CONTROL_WIDTHS[size])
-            : "max-w-full shrink-0",
+            : "min-w-0 max-w-full shrink-0",
         )}
       >
         {children}
