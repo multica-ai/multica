@@ -459,6 +459,13 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		return nil, fmt.Errorf("hermes executable not found at %q: %w", execPath, err)
 	}
 
+	// With the warm session pool enabled, the process is owned by the pool and
+	// reused across turns of the same conversation (see hermes_process.go).
+	// Without it, the one-shot path below runs exactly as before.
+	if b.cfg.WarmPool != nil {
+		return b.executePooledHermes(ctx, prompt, opts)
+	}
+
 	// Translate the agent's mcp_config (Claude-style object of objects)
 	// into the array shape ACP `session/new` expects. Fail closed on
 	// malformed JSON so the launch surfaces the real error instead of

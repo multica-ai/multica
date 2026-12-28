@@ -32,7 +32,7 @@ const (
 // return false always launch cold and must use cold per-task preparation even
 // when the daemon has a warm pool enabled.
 func SupportsWarmPool(provider string) bool {
-	return provider == "claude" || provider == "codex"
+	return provider == "claude" || provider == "codex" || provider == "hermes"
 }
 
 type warmPoolKey struct {
