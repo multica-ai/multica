@@ -20,8 +20,9 @@ describe("shared quick action creation", () => {
 
   function deferred() {
     let resolve!: () => void;
-    const promise = new Promise<void>((done) => { resolve = done; });
-    return { promise, resolve };
+    let reject!: (error: Error) => void;
+    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
   }
 
   function ReopeningDialog() {
@@ -122,6 +123,42 @@ describe("shared quick action creation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Other renamed" }));
+  });
+
+  describe("when saves of two actions are both pending and the first is reopened", () => {
+    async function reopenFirstWithBothPending() {
+      const first = deferred();
+      const second = deferred();
+      const submit = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      renderWithI18n(<ReopeningEditor submit={submit} />);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit second" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit first" }));
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      // The other action's save must neither close nor unlock this editor.
+      await act(async () => { second.resolve(); await second.promise; });
+      expect(screen.getByLabelText("Name")).toHaveValue("Review");
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      return first;
+    }
+
+    it("closes once the first save succeeds", async () => {
+      const first = await reopenFirstWithBothPending();
+      await act(async () => { first.resolve(); await first.promise; });
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
+
+    it("unlocks once the first save fails", async () => {
+      const first = await reopenFirstWithBothPending();
+      await act(async () => { first.reject(new Error("Save failed")); await first.promise.catch(() => {}); });
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
   });
 
   it("unlocks the same action once its earlier save has settled", async () => {

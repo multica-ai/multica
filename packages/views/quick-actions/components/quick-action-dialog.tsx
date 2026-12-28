@@ -67,18 +67,18 @@ export function QuickActionDialog({
   // newer draft.
   const sessionCounter = useRef(0);
   const dialogSession = useRef(0);
-  // An edit whose save is still in flight. Reopening that same action joins
-  // the pending session instead of starting a fresh one: the reopened form
-  // holds the pre-save snapshot, so saving it again would write those old
-  // values back over the earlier save.
-  const pendingEdit = useRef<{ actionId: string; session: number } | null>(null);
+  // Edits whose save is still in flight, as action id -> submitting session.
+  // Reopening such an action joins its pending session instead of starting a
+  // fresh one: the reopened form holds the pre-save snapshot, so saving it
+  // again would write those old values back over the earlier save.
+  const pendingEdits = useRef(new Map<string, number>());
   const startSession = () => { dialogSession.current = ++sessionCounter.current; };
 
   useEffect(() => {
     if (!open) return;
-    const pending = pendingEdit.current;
-    if (action && pending?.actionId === action.id) {
-      dialogSession.current = pending.session;
+    const pendingSession = action ? pendingEdits.current.get(action.id) : undefined;
+    if (pendingSession !== undefined) {
+      dialogSession.current = pendingSession;
       setSaving(true);
     } else {
       startSession();
@@ -101,7 +101,7 @@ export function QuickActionDialog({
   const handleSubmit = async () => {
     if (!canSave) return;
     const session = dialogSession.current;
-    if (action) pendingEdit.current = { actionId: action.id, session };
+    if (action) pendingEdits.current.set(action.id, session);
     setSaving(true);
     try {
       await onSubmit(form);
@@ -109,7 +109,7 @@ export function QuickActionDialog({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
-      if (pendingEdit.current?.session === session) pendingEdit.current = null;
+      if (action) pendingEdits.current.delete(action.id);
       if (session === dialogSession.current) setSaving(false);
     }
   };
