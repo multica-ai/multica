@@ -3,8 +3,10 @@ package handler
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -221,4 +223,64 @@ func TestIssueTaskHistoryViewUsesHistoryQueries(t *testing.T) {
 
 	req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+f.parentID+"/task-runs?view=unknown", nil), "id", f.parentID)
 	testutil.Call(t, h.ListTasksByIssue, req).Want(http.StatusBadRequest)
+}
+
+// BenchmarkIssueTaskHistoryView reproduces the response-size and latency
+// comparison for a 100-run issue where each completed run stored a 64 KiB
+// result. Run with:
+//
+//	go test ./internal/handler -run '^$' -bench '^BenchmarkIssueTaskHistoryView$' -benchtime=5x -count=1
+func BenchmarkIssueTaskHistoryView(b *testing.B) {
+	if testHandler == nil || testPool == nil {
+		b.Skip("database not available")
+	}
+	runtimeID := dbfx.Runtime(b, "history view benchmark runtime")
+	agentID := dbfx.Agent(b, "history view benchmark agent", runtimeID)
+	issueID := dbfx.Issue(b, "history view benchmark issue")
+	payload := strings.Repeat("x", 64*1024)
+	for i := range 100 {
+		dbfx.Task(b, agentID, testutil.Cols{
+			"issue_id":   issueID,
+			"runtime_id": runtimeID,
+			"status":     "completed",
+			"created_at": testutil.Raw(fmt.Sprintf("now() - interval '%d seconds'", i+1)),
+			"result":     testutil.Raw(`'{"output":"` + payload + `","comment":"done"}'::jsonb`),
+			"issue_snapshot": testutil.Raw(`'{"v":1,"title_sha256":"` + strings.Repeat("a", 64) +
+				`","description_sha256":"` + strings.Repeat("b", 64) + `"}'::jsonb`),
+		})
+	}
+	request := func(query string) *http.Request {
+		return withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs"+query, nil), "id", issueID)
+	}
+	for _, tc := range []struct {
+		name       string
+		query      string
+		wantResult bool
+	}{
+		{name: "legacy", query: "", wantResult: true},
+		{name: "history", query: "?view=history", wantResult: false},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			// Verify the benchmark hit the intended projection before timing.
+			var rows []AgentTaskResponse
+			testutil.Call(b, testHandler.ListTasksByIssue, request(tc.query)).Want(http.StatusOK).JSON(&rows)
+			if len(rows) != 100 {
+				b.Fatalf("rows = %d, want 100", len(rows))
+			}
+			for _, row := range rows {
+				if (row.Result != nil) != tc.wantResult {
+					b.Fatalf("result present = %v, want %v", row.Result != nil, tc.wantResult)
+				}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			var responseBytes int
+			for range b.N {
+				resp := testutil.Call(b, testHandler.ListTasksByIssue, request(tc.query)).Want(http.StatusOK)
+				responseBytes = resp.Body.Len()
+			}
+			b.StopTimer()
+			b.ReportMetric(float64(responseBytes), "response-bytes")
+		})
+	}
 }
