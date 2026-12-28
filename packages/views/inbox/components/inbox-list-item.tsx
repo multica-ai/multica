@@ -233,7 +233,7 @@ export function InboxListItem({
             nor push the time out (MUL-12021). */}
         <div className={compact ? "contents" : "mt-0.5 flex items-center gap-1.5"}>
           {(!compact || kept) && (
-            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : `min-w-8 flex-1 basis-20 ${openQuestions > 0 ? "shrink-[999999]" : "shrink-[9999]"}`}`}>
+            <p className={`truncate text-caption text-muted-foreground ${compact ? "max-w-[32%]" : `min-w-8 flex-1 basis-20 ${openQuestions > 0 ? "shrink-[99999999]" : "shrink-[9999]"}`}`}>
               {kept ? (
                 <span data-slot="inbox-kept-label" title={kept}>
                   {kept}
@@ -298,7 +298,8 @@ export function InboxListItem({
 /**
  * A compact row has no room for the words: it keeps the icon and the number. In
  * a standard row the mark gives up width after the detail text and before
- * "Working".
+ * "Working". Each weight is thousands of times the next, because losing a
+ * fraction of a pixel already draws an "…".
  */
 function OpenQuestionsMark({ label, count, compact }: { label: string; count: number; compact: boolean }) {
   const icon = <MessageCircleQuestion aria-hidden="true" className="size-3 shrink-0" />;
