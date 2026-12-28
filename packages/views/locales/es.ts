@@ -25,6 +25,7 @@ import esUsage from "./es/usage.json";
 import esUi from "./es/ui.json";
 import esSquads from "./es/squads.json";
 import esBilling from "./es/billing.json";
+import esIntents from "./es/intents.json";
 
 const resources: LocaleResources = {
   docs: esDocs,
@@ -53,6 +54,7 @@ const resources: LocaleResources = {
   ui: esUi,
   squads: esSquads,
   billing: esBilling,
+  intents: esIntents,
 };
 
 export default resources;

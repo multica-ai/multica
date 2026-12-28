@@ -1,0 +1,130 @@
+{
+  "page": {
+    "title": "ウォーテーブル",
+    "create": "新しいインテント",
+    "error": "ウォーテーブルを読み込めませんでした。",
+    "retry": "再試行",
+    "empty_title": "インテントはまだありません",
+    "empty_body": "インテントは、一連の作業が目指す成果です。作成して課題に設定すると、それぞれの進み具合がこのページに表示されます。",
+    "updated": "{{time}}に更新",
+    "unavailable": "このワークスペースではインテントが有効になっていません。"
+  },
+  "summary": {
+    "label": "概要",
+    "waiting_on_you": "あなた待ち",
+    "stuck": "停滞中のインテント",
+    "live_runs": "実行中のラン"
+  },
+  "status": {
+    "on_track": "順調",
+    "at_risk": "リスクあり",
+    "stuck": "停滞",
+    "met": "達成",
+    "paused": "一時停止",
+    "unknown": "不明",
+    "for": "{{duration}}継続",
+    "change": "ステータスを変更",
+    "error": "ステータスを変更できませんでした。"
+  },
+  "duration": {
+    "minutes": "{{n}}分",
+    "hours": "{{n}}時間",
+    "days": "{{n}}日"
+  },
+  "bar": {
+    "label": "状態別の課題",
+    "aria": "{{label}}: {{n}}",
+    "segments": {
+      "done_7d": "完了（過去7日）",
+      "in_review": "レビュー中",
+      "in_progress": "進行中",
+      "todo": "未着手",
+      "blocked": "ブロック中"
+    }
+  },
+  "card": {
+    "open_detail": "{{title}}を開く",
+    "working_now": "作業中",
+    "stalled": "停滞",
+    "last_movement": "最新の動き",
+    "waiting": "人の対応待ち",
+    "you": "あなた",
+    "stuck": "停滞のサイン",
+    "blocked": "ブロック中: {{n}}",
+    "stalled_runs": "停滞したラン: {{n}}",
+    "stale_reviews": "3日以上前のレビュー: {{n}}",
+    "tokens_7d": "トークン（過去7日）: {{n}}",
+    "open_issues": "未完了の課題: {{n}}",
+    "more": "他{{n}}件",
+    "sub_intents": "{{title}}のサブインテント"
+  },
+  "movement": {
+    "handback": "差し戻し",
+    "landed": "反映済み",
+    "pr_opened": "PR作成",
+    "pr_merged": "PRマージ",
+    "done": "完了",
+    "in_review": "レビュー依頼",
+    "intent_created": "インテント作成",
+    "intent_status": "ステータス変更",
+    "intent_updated": "インテント編集",
+    "other": "更新"
+  },
+  "waiting_kind": {
+    "review": "レビューが必要",
+    "decision": "判断が必要",
+    "action": "対応が必要",
+    "blocked": "ブロック中"
+  },
+  "unassigned": {
+    "title": "インテントなし",
+    "measure": "まだどのインテントにも属していない未完了の課題です。"
+  },
+  "detail": {
+    "issues": "課題",
+    "timeline": "タイムライン",
+    "decisions": "判断事項",
+    "decision_open": "未解決",
+    "decision_resolved": "解決済み",
+    "owner": "オーナー",
+    "target_date": "目標日",
+    "parent": "親インテント",
+    "measure": "指標",
+    "inherited": "継承",
+    "edit": "編集",
+    "delete": "削除",
+    "more": "その他の操作",
+    "delete_title": "このインテントを削除しますか？",
+    "delete_body": "課題は親課題のインテントに戻るか、インテントなしになります。サブインテントは親を失います。",
+    "delete_confirm": "削除",
+    "delete_error": "インテントを削除できませんでした。",
+    "cancel": "キャンセル",
+    "not_found": "このインテントは存在しないか、削除されました。",
+    "status_change": "{{from}} → {{to}}",
+    "buckets": {
+      "todo": "未着手",
+      "in_progress": "進行中",
+      "in_review": "レビュー中",
+      "blocked": "ブロック中",
+      "done": "完了（過去7日）"
+    }
+  },
+  "form": {
+    "create_title": "新しいインテント",
+    "edit_title": "インテントを編集",
+    "title": "成果",
+    "title_placeholder": "達成されたときに成り立っていること",
+    "measure": "指標",
+    "measure_placeholder": "達成をどう確かめるか",
+    "status": "ステータス",
+    "owner": "オーナー",
+    "target_date": "目標日",
+    "parent": "親インテント",
+    "none": "なし",
+    "save": "保存",
+    "create": "作成",
+    "cancel": "キャンセル",
+    "title_required": "成果を入力してください。",
+    "save_error": "インテントを保存できませんでした。"
+  }
+}

@@ -106,6 +106,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"mcp-servers/{serverId}":         {why: "a workspace MCP server"},
 	"squads/{id}":                    {why: "a workspace squad"},
 	"labels/{id}":                    {why: "a workspace label"},
+	"intents/{id}":                   {why: "a workspace intent; issues in private projects are left out of its rollups"},
 	"labels/{labelId}":               {why: "a workspace label", value: func(f *privateRouteFixture) string { return f.shared.labelID }},
 	"properties/{id}":                {why: "a workspace issue property definition"},
 	"properties/{propertyId}":        {why: "a workspace issue property definition", value: func(f *privateRouteFixture) string { return f.shared.propertyID }},
@@ -513,6 +514,9 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		AllowBy: "workspace_id",
 		Allow:   []string{fx.WorkspaceID},
 	})
+	// Flagged routes are probed with their flag on, or every answer would be
+	// the disabled 404 and prove nothing.
+	flagProvider.Set(featureflags.IntentsV1, featureflag.Rule{Default: true})
 	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
 		FeatureFlags: featureflag.NewService(flagProvider),
 	})

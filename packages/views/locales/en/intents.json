@@ -1,0 +1,130 @@
+{
+  "page": {
+    "title": "War table",
+    "create": "New intent",
+    "error": "Couldn't load the war table.",
+    "retry": "Retry",
+    "empty_title": "No intents yet",
+    "empty_body": "An intent is the outcome a body of work serves. Create one, set it on issues, and this page shows where each one stands.",
+    "updated": "Updated {{time}}",
+    "unavailable": "Intents aren't turned on for this workspace."
+  },
+  "summary": {
+    "label": "At a glance",
+    "waiting_on_you": "Waiting on you",
+    "stuck": "Stuck intents",
+    "live_runs": "Live runs"
+  },
+  "status": {
+    "on_track": "On track",
+    "at_risk": "At risk",
+    "stuck": "Stuck",
+    "met": "Met",
+    "paused": "Paused",
+    "unknown": "Unknown",
+    "for": "for {{duration}}",
+    "change": "Change status",
+    "error": "Couldn't change the status."
+  },
+  "duration": {
+    "minutes": "{{n}} min",
+    "hours": "{{n}} h",
+    "days": "{{n}} d"
+  },
+  "bar": {
+    "label": "Issues by state",
+    "aria": "{{label}}: {{n}}",
+    "segments": {
+      "done_7d": "Done, last 7 days",
+      "in_review": "In review",
+      "in_progress": "In progress",
+      "todo": "To do",
+      "blocked": "Blocked"
+    }
+  },
+  "card": {
+    "open_detail": "Open {{title}}",
+    "working_now": "Working now",
+    "stalled": "stalled",
+    "last_movement": "Last movement",
+    "waiting": "Waiting on a person",
+    "you": "You",
+    "stuck": "Stuck signals",
+    "blocked": "Blocked: {{n}}",
+    "stalled_runs": "Stalled runs: {{n}}",
+    "stale_reviews": "Reviews older than 3 days: {{n}}",
+    "tokens_7d": "Tokens, last 7 days: {{n}}",
+    "open_issues": "Open issues: {{n}}",
+    "more": "+{{n}} more",
+    "sub_intents": "Sub-intents of {{title}}"
+  },
+  "movement": {
+    "handback": "Handed back",
+    "landed": "Landed",
+    "pr_opened": "PR opened",
+    "pr_merged": "PR merged",
+    "done": "Done",
+    "in_review": "Sent for review",
+    "intent_created": "Intent created",
+    "intent_status": "Status changed",
+    "intent_updated": "Intent edited",
+    "other": "Update"
+  },
+  "waiting_kind": {
+    "review": "Review needed",
+    "decision": "Decision needed",
+    "action": "Action needed",
+    "blocked": "Blocked"
+  },
+  "unassigned": {
+    "title": "No intent",
+    "measure": "Open issues that aren't under any intent yet."
+  },
+  "detail": {
+    "issues": "Issues",
+    "timeline": "Timeline",
+    "decisions": "Decisions",
+    "decision_open": "Open",
+    "decision_resolved": "Resolved",
+    "owner": "Owner",
+    "target_date": "Target date",
+    "parent": "Parent intent",
+    "measure": "Measure",
+    "inherited": "Inherited",
+    "edit": "Edit",
+    "delete": "Delete",
+    "more": "More actions",
+    "delete_title": "Delete this intent?",
+    "delete_body": "Its issues fall back to their parent issue's intent, or to none. Sub-intents lose their parent.",
+    "delete_confirm": "Delete",
+    "delete_error": "Couldn't delete the intent.",
+    "cancel": "Cancel",
+    "not_found": "This intent doesn't exist, or it was deleted.",
+    "status_change": "{{from}} to {{to}}",
+    "buckets": {
+      "todo": "To do",
+      "in_progress": "In progress",
+      "in_review": "In review",
+      "blocked": "Blocked",
+      "done": "Done, last 7 days"
+    }
+  },
+  "form": {
+    "create_title": "New intent",
+    "edit_title": "Edit intent",
+    "title": "Outcome",
+    "title_placeholder": "What is true when this is met",
+    "measure": "Measure",
+    "measure_placeholder": "How you'll know it's met",
+    "status": "Status",
+    "owner": "Owner",
+    "target_date": "Target date",
+    "parent": "Parent intent",
+    "none": "None",
+    "save": "Save",
+    "create": "Create",
+    "cancel": "Cancel",
+    "title_required": "Describe the outcome.",
+    "save_error": "Couldn't save the intent."
+  }
+}

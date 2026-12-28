@@ -13,6 +13,7 @@ import { appCatalogOptions, appsOverviewOptions } from "@multica/core/connected-
 import { issueViewPreferenceOptions } from "@multica/core/issue-views/preferences";
 import { V1_SIDEBAR_PREFS_SCOPE } from "@multica/core/navigation";
 import { inboxListOptions } from "@multica/core/inbox/queries";
+import { intentWarTableOptions } from "@multica/core/intents";
 import { fetchIssueByRef, prefetchIssuePage } from "@multica/core/issues/queries";
 import { useAuthStore } from "@multica/core/auth";
 import { useIsGuest } from "@multica/core/permissions";
@@ -64,6 +65,12 @@ const ROUTES = {
   },
   autopilots: (qc, wsId) => {
     void qc.prefetchQuery(autopilotListOptions(wsId));
+  },
+  // Reached only through the flag-gated nav entry, so no flag check here.
+  intents: (qc, wsId) => {
+    void qc.prefetchQuery(intentWarTableOptions(wsId));
+    void qc.prefetchQuery(agentListOptions(wsId));
+    void qc.prefetchQuery(memberListOptions(wsId));
   },
   projects: (qc, wsId, userId) => {
     void qc.prefetchQuery(projectListOptions(wsId));
