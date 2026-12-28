@@ -373,7 +373,7 @@ func TestChaseSettlementKeepsGenericRetry(t *testing.T) {
 		m.fetch = func(context.Context, *Client, int64, string, string, int32) (*PRSnapshot, error) {
 			return &PRSnapshot{}, nil
 		}
-		addr := address{Number: 1}
+		addr := address{InstallationID: 1, Number: 1}
 		finishUndecidedRefresh(m, addr)
 		m.scheduleRetry(addr, time.Hour)
 		beginChaseRefresh(m, addr)
