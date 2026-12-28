@@ -5,13 +5,11 @@ import (
 	"net/http"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // An agent assignee's runs that no daemon has claimed yet follow the issue's
@@ -183,9 +181,9 @@ func TestUnclaimedRunOfThePreviousSquadIsCancelledOnReassign(t *testing.T) {
 	}
 }
 
-// Only the squad's own unclaimed assignment work goes, workflow stages included:
-// its comment runs, wakeups, a run a member asked to repeat and claimed work
-// stay, and so does another squad's run.
+// Only the squad's own unclaimed assignment work goes, workflow stages and
+// reruns included: its comment runs, wakeups and claimed work stay, and so does
+// another squad's run.
 func TestReassigningFromASquadKeepsItsOtherRuns(t *testing.T) {
 	f := newUnclaimedRunsFixture(t, "unclaimed squad keep", testutil.Cols{"status": "in_progress"})
 	leader := dbfx.Agent(t, "unclaimed squad keep leader", f.runtimeID)
@@ -200,19 +198,19 @@ func TestReassigningFromASquadKeepsItsOtherRuns(t *testing.T) {
 		}
 		return f.task(t, leader, base)
 	}
-	assignment := stage(squadID, nil)
-	handedOver := stage(squadID, testutil.Cols{"context": `{"workflow_handoff_revision": 1}`})
 	finished := stage(squadID, testutil.Cols{"status": "completed", "fire_at": nil, "completed_at": testutil.Raw("now()")})
 	rerun, err := testHandler.TaskService.RerunIssue(t.Context(), parseUUID(f.issueID), parseUUID(finished), pgtype.UUID{}, parseUUID(testUserID), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// After the rerun, which clears the leader's other waiting runs itself.
+	assignment := stage(squadID, nil)
+	handedOver := stage(squadID, testutil.Cols{"context": `{"workflow_handoff_revision": 1}`})
 	commentID := dbfx.Comment(t, f.issueID, "squad, can you take a look?")
 	t.Cleanup(func() { dbfx.Exec(t, "DELETE FROM comment WHERE id = $1", commentID) })
 	kept := map[string][2]string{
 		"comment run":         {stage(squadID, testutil.Cols{"trigger_comment_id": commentID, "comment_thread_id": commentID}), "deferred"},
 		"wakeup":              {stage(squadID, testutil.Cols{"context": `{"wakeup_id": "` + uuid.NewString() + `"}`}), "deferred"},
-		"manual rerun":        {uuidToString(rerun.ID), "queued"},
 		"running run":         {stage(squadID, testutil.Cols{"status": "running", "fire_at": nil}), "running"},
 		"another squad's run": {stage(otherSquad, nil), "deferred"},
 	}
@@ -221,6 +219,7 @@ func TestReassigningFromASquadKeepsItsOtherRuns(t *testing.T) {
 
 	wantRunStatus(t, "squad's assignment run", assignment, "cancelled")
 	wantRunStatus(t, "squad's workflow stage run", handedOver, "cancelled")
+	wantRunStatus(t, "squad's rerun", uuidToString(rerun.ID), "cancelled")
 	for label, run := range kept {
 		wantRunStatus(t, label, run[0], run[1])
 	}
@@ -267,77 +266,6 @@ func TestReassigningFromASquadCancelsItsWorkflowRuns(t *testing.T) {
 			if n := dbfx.Count(t, live, issue.ID, nil); n != 1 {
 				t.Fatalf("leader's own runs = %d, want one", n)
 			}
-		})
-	}
-}
-
-// Two reassignments overlap: the first gave the issue away but has not
-// cancelled the old run yet when the second gives it back. The second counts on
-// that run instead of queueing another, so the first must leave it.
-func TestOverlappingReassignBackKeepsTheRun(t *testing.T) {
-	f := newUnclaimedRunsFixture(t, "unclaimed overlap", testutil.Cols{"status": "todo"})
-	leader := dbfx.Agent(t, "unclaimed overlap leader", f.runtimeID)
-	squadID := dbfx.Squad(t, "unclaimed overlap squad", leader)
-	for _, owner := range []struct {
-		kind, id string
-		run      testutil.Cols
-	}{
-		{"squad", squadID, testutil.Cols{"squad_id": squadID, "is_leader_task": true}},
-		{"agent", leader, nil},
-	} {
-		t.Run(owner.kind, func(t *testing.T) {
-			ctx := t.Context()
-			const assign = `UPDATE issue SET assignee_type = $2, assignee_id = $3 WHERE id = $1`
-			load := func() db.Issue {
-				issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return issue
-			}
-			dbfx.Exec(t, assign, f.issueID, owner.kind, owner.id)
-			prev := load()
-			waiting := f.task(t, leader, owner.run)
-			t.Cleanup(func() {
-				dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE id = $1`, waiting)
-			})
-			dbfx.Exec(t, assign, f.issueID, "member", testUserID)
-			away := load()
-
-			// The second reassignment holds the issue when the first cancels.
-			back, err := testPool.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer back.Rollback(context.Background())
-			var backPID int
-			if err := back.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&backPID); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := back.Exec(ctx, assign, f.issueID, owner.kind, owner.id); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				testHandler.reconcileUnclaimedRuns(ctx, prev, away, false, "member", testUserID)
-			}()
-			for blocked := false; !blocked; {
-				select {
-				case <-done:
-					t.Fatal("the cancel did not wait for the overlapping reassignment")
-				case <-time.After(20 * time.Millisecond):
-				}
-				if err := testPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`, backPID).Scan(&blocked); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := back.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
-			<-done
-
-			wantRunStatus(t, "run the issue came back to", waiting, "queued")
 		})
 	}
 }

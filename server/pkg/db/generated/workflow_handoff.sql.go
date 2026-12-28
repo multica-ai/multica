@@ -26,8 +26,7 @@ WHERE issue_id = $4
   AND context->>'wakeup_id' IS NULL
   AND (
     ($5::text = 'agent' AND agent_id = $6 AND squad_id IS NULL)
-    OR ($5::text = 'squad' AND squad_id = $6 AND is_leader_task
-        AND rerun_of_task_id IS NULL)
+    OR ($5::text = 'squad' AND squad_id = $6 AND is_leader_task)
   )
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
@@ -52,9 +51,7 @@ type CancelUnclaimedAssignmentTasksParams struct {
 // run already holds its brief and is never interrupted here
 // (MUL-4113, MUL-10597, MUL-10519).
 // The issue left the state these runs were queued for. For a squad these are
-// its leader's runs, whoever led it when they were queued, except one a member
-// asked to repeat by naming it: that is their request, not the assignment
-// (MUL-12381).
+// its leader's runs, whoever led it when they were queued (MUL-12381).
 func (q *Queries) CancelUnclaimedAssignmentTasks(ctx context.Context, arg CancelUnclaimedAssignmentTasksParams) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, cancelUnclaimedAssignmentTasks,
 		arg.CancelledByType,

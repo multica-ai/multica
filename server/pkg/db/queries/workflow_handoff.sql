@@ -43,9 +43,7 @@ ORDER BY created_at DESC, id DESC;
 
 -- name: CancelUnclaimedAssignmentTasks :many
 -- The issue left the state these runs were queued for. For a squad these are
--- its leader's runs, whoever led it when they were queued, except one a member
--- asked to repeat by naming it: that is their request, not the assignment
--- (MUL-12381).
+-- its leader's runs, whoever led it when they were queued (MUL-12381).
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = sqlc.arg('cancelled_by_type'),
@@ -59,8 +57,7 @@ WHERE issue_id = @issue_id
   AND context->>'wakeup_id' IS NULL
   AND (
     (sqlc.arg('assignee_type')::text = 'agent' AND agent_id = @assignee_id AND squad_id IS NULL)
-    OR (sqlc.arg('assignee_type')::text = 'squad' AND squad_id = @assignee_id AND is_leader_task
-        AND rerun_of_task_id IS NULL)
+    OR (sqlc.arg('assignee_type')::text = 'squad' AND squad_id = @assignee_id AND is_leader_task)
   )
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
 RETURNING *;
