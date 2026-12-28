@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"io"
 	"regexp"
 	"strings"
@@ -66,6 +67,11 @@ type stderrTail struct {
 	mu    sync.Mutex
 	buf   []byte
 	total int64
+	// signal is an optional text to watch for; signalEnd is the TotalBytes
+	// position right after its latest occurrence. Unlike the tail, it survives
+	// any amount of later output.
+	signal    string
+	signalEnd int64
 }
 
 func newStderrTail(inner io.Writer, max int) *stderrTail {
@@ -81,12 +87,27 @@ func (s *stderrTail) Write(p []byte) (int, error) {
 	}
 	s.mu.Lock()
 	s.total += int64(len(p))
+	// Start early enough to find a signal split across two writes.
+	from := max(0, len(s.buf)-len(s.signal))
 	s.buf = append(s.buf, p...)
+	if s.signal != "" {
+		if i := bytes.LastIndex(s.buf[from:], []byte(s.signal)); i >= 0 {
+			s.signalEnd = s.total - int64(len(s.buf)-from-i-len(s.signal))
+		}
+	}
 	if len(s.buf) > s.max {
 		s.buf = s.buf[len(s.buf)-s.max:]
 	}
 	s.mu.Unlock()
 	return len(p), nil
+}
+
+// SignalSince reports whether the watched signal was written after the first
+// start bytes, as counted by TotalBytes.
+func (s *stderrTail) SignalSince(start int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signalEnd > start
 }
 
 func (s *stderrTail) TotalBytes() int64 {

@@ -3372,6 +3372,43 @@ func TestStderrTailForwardsAndCapturesTail(t *testing.T) {
 	}
 }
 
+// The watched signal must be found when split across writes, must survive
+// output that pushes it out of the tail, and must be attributed by position.
+func TestStderrTailSignalSince(t *testing.T) {
+	t.Parallel()
+	s := newStderrTail(io.Discard, 16)
+	s.signal = "boom"
+	write := func(text string) {
+		t.Helper()
+		if _, err := s.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("quiet start bo")
+	if s.SignalSince(0) {
+		t.Fatal("half a signal must not match")
+	}
+	write("om then more")
+	if !s.SignalSince(0) {
+		t.Fatal("a signal split across two writes was missed")
+	}
+	next := s.TotalBytes()
+	write(strings.Repeat("x", 100))
+	if strings.Contains(s.Tail(), "boom") || !s.SignalSince(0) {
+		t.Fatalf("the signal must outlive the tail %q", s.Tail())
+	}
+	if s.SignalSince(next) {
+		t.Fatal("an earlier signal must not count for later output")
+	}
+	write("boom" + strings.Repeat("y", 100))
+	if !s.SignalSince(next) {
+		t.Fatal("a new signal in one large write was missed")
+	}
+	if got := s.TailSince(s.TotalBytes()); got != "" {
+		t.Fatalf("TailSince(now) = %q, want empty", got)
+	}
+}
+
 func TestStderrTailEmptyWhenNothingWritten(t *testing.T) {
 	t.Parallel()
 
@@ -5755,6 +5792,7 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 		extra        string
 		override     time.Duration
 		min, max     time.Duration
+		maxWaited    time.Duration // as reported in the error; 0 skips the check
 		wantErr      string
 		wantAttempts string
 	}{
@@ -5784,6 +5822,26 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 			wantAttempts: "2",
 		},
 		{
+			// The failure leaves the 2 KiB stderr tail before the first check.
+			name:         "a model catalog failure counts after other logs push it out",
+			extra:        `  if [ $i -eq 0 ]; then ` + catalog + `; fi` + "\n" + `  if [ $i -eq 1 ]; then printf 'WARN %04000d\n' 0 >&2; fi` + "\n",
+			min:          1500 * time.Millisecond,
+			max:          8 * time.Second,
+			wantErr:      "Codex could not load its model catalog",
+			wantAttempts: "2",
+		},
+		{
+			// Counted reconnects every ~0.6s from ~3s on would each restart the
+			// window, well past the 4.8s end.
+			name:         "late reconnects do not move the end",
+			extra:        `  if [ $i -ge 15 ] && [ $((i % 3)) -eq 0 ]; then echo '{"jsonrpc":"2.0","method":"error","params":{"threadId":"thr-quiet","error":{"message":"Reconnecting... 1/5"},"willRetry":true}}'; fi` + "\n",
+			min:          3 * time.Second,
+			max:          10 * time.Second,
+			maxWaited:    5100 * time.Millisecond,
+			wantErr:      "last reconnect: Reconnecting... 1/5",
+			wantAttempts: "1",
+		},
+		{
 			name:         "an explicit first-turn timeout is never extended",
 			override:     400 * time.Millisecond,
 			max:          2 * time.Second,
@@ -5811,6 +5869,14 @@ func TestCodexExecuteQuietFirstTurnStops(t *testing.T) {
 			}
 			if elapsed < tc.min || elapsed > tc.max {
 				t.Fatalf("ended after %s, want between %s and %s", elapsed, tc.min, tc.max)
+			}
+			if tc.maxWaited > 0 {
+				_, rest, _ := strings.Cut(result.Error, " after ")
+				reported, _, _ := strings.Cut(rest, ":")
+				waited, err := time.ParseDuration(reported)
+				if err != nil || waited > tc.maxWaited {
+					t.Fatalf("waited %q (err %v), want at most %s", reported, err, tc.maxWaited)
+				}
 			}
 			assertCodexAttemptCount(t, fakePath, tc.wantAttempts)
 		})
@@ -5848,7 +5914,7 @@ func TestCodexExecuteUnstartedTurnEndsAtFirstWindow(t *testing.T) {
 
 // TestCodexExecuteWarmTurnIgnoresEarlierCatalogFailure: a reused process keeps
 // the stderr of its earlier turns. A catalog failure from one of them must not
-// end a later turn that is only slow.
+// end, explain or replay a later turn.
 func TestCodexExecuteWarmTurnIgnoresEarlierCatalogFailure(t *testing.T) {
 	// Not t.Parallel(): this test mutates codexGracefulShutdownTimeoutNanos.
 	if runtime.GOOS == "windows" {
@@ -5857,9 +5923,21 @@ func TestCodexExecuteWarmTurnIgnoresEarlierCatalogFailure(t *testing.T) {
 	codexGracefulShutdownTimeoutNanos.Store(int64(100 * time.Millisecond))
 	t.Cleanup(func() { codexGracefulShutdownTimeoutNanos.Store(0) })
 
-	fakePath := writeFakeCodexAppServer(t, `turn=0
+	// The first-turn window is 800ms and the wait ends at 4.8s.
+	for _, tc := range []struct {
+		name       string
+		steps      int // 200ms each before the second turn answers
+		wantStatus string
+		wantOutput string
+	}{
+		{name: "slow turn completes", steps: 8, wantStatus: "completed", wantOutput: "answer 2"},
+		{name: "silent turn times out without a replay", steps: 60, wantStatus: "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakePath := writeFakeCodexAppServer(t, fmt.Sprintf(`echo spawn >> "$(dirname "$0")/spawns"
+turn=0
 while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  id=$(printf '%%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{}}' ;;
     *'"method":"thread/'*) echo '{"jsonrpc":"2.0","id":'"$id"',"result":{"thread":{"id":"thr-warm"}}}' ;;
@@ -5870,7 +5948,7 @@ while IFS= read -r line; do
         echo 'ERROR codex_models_manager::manager: failed to refresh available models: stream disconnected before completion' >&2
       fi
       i=0
-      while [ "$turn" = 2 ] && [ $i -lt 8 ]; do
+      while [ "$turn" = 2 ] && [ $i -lt %d ]; do
         echo '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-warm","turn":{"id":"turn-2"}}}'
         sleep 0.2
         i=$((i+1))
@@ -5880,45 +5958,58 @@ while IFS= read -r line; do
       ;;
   esac
 done
-`)
-	pool := NewWarmSessionPool(WarmSessionPoolConfig{
-		IdleTTL: 30 * time.Second,
-		MaxIdle: 1,
-		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	defer pool.Close()
+`, tc.steps))
+			pool := NewWarmSessionPool(WarmSessionPoolConfig{
+				IdleTTL: 30 * time.Second,
+				MaxIdle: 1,
+				Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+			})
+			defer pool.Close()
 
-	dir, home := t.TempDir(), t.TempDir()
-	var logs bytes.Buffer
-	for turn, resume := range []string{"", "thr-warm"} {
-		b, err := New("codex", Config{
-			ExecutablePath: fakePath,
-			Logger:         slog.New(slog.NewJSONHandler(&logs, nil)),
-			WarmPool:       pool,
-			Env:            map[string]string{"CODEX_HOME": home},
+			dir, home := t.TempDir(), t.TempDir()
+			run := func(resume string) Result {
+				t.Helper()
+				b, err := New("codex", Config{
+					ExecutablePath: fakePath,
+					Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+					WarmPool:       pool,
+					Env:            map[string]string{"CODEX_HOME": home},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				session, err := b.Execute(t.Context(), "hi", ExecOptions{
+					Cwd:                       dir,
+					ResumeSessionID:           resume,
+					Timeout:                   15 * time.Second,
+					SemanticInactivityTimeout: time.Second,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range session.Messages {
+				}
+				return <-session.Result
+			}
+
+			if first := run(""); first.Status != "completed" || first.Output != "answer 1" {
+				t.Fatalf("first turn: %+v", first)
+			}
+			second := run("thr-warm")
+			if second.Status != tc.wantStatus || second.Output != tc.wantOutput {
+				t.Fatalf("second turn: status=%q output=%q error=%q, want %q %q", second.Status, second.Output, second.Error, tc.wantStatus, tc.wantOutput)
+			}
+			if strings.Contains(second.Error, "model catalog") || strings.Contains(second.Error, codexModelCatalogRefreshFailureSignal) {
+				t.Fatalf("the earlier turn's catalog failure was blamed on this one: %q", second.Error)
+			}
+			spawns, err := os.ReadFile(filepath.Join(filepath.Dir(fakePath), "spawns"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(spawns), "spawn"); got != 1 {
+				t.Fatalf("spawned %d processes, want the first one reused and no replay", got)
+			}
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The first-turn window is 800ms; the second turn answers after ~1.6s.
-		session, err := b.Execute(t.Context(), "hi", ExecOptions{
-			Cwd:                       dir,
-			ResumeSessionID:           resume,
-			Timeout:                   10 * time.Second,
-			SemanticInactivityTimeout: time.Second,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for range session.Messages {
-		}
-		result := <-session.Result
-		if want := fmt.Sprintf("answer %d", turn+1); result.Status != "completed" || result.Output != want {
-			t.Fatalf("turn %d: status=%q output=%q error=%q, want %q", turn+1, result.Status, result.Output, result.Error, want)
-		}
-	}
-	if !strings.Contains(logs.String(), `"warm_hit":true`) {
-		t.Fatal("the second turn did not reuse the process, so the test proves nothing")
 	}
 }
 

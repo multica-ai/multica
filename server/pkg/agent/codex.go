@@ -52,7 +52,7 @@ const (
 	// model progress after the app-server accepts turn/start before the daemon
 	// checks it for signs of trouble. A turn with such a sign fails here instead
 	// of waiting out defaultCodexSemanticInactivityTimeout; a silent one gets
-	// more windows, see codexFirstTurnQuietWindows.
+	// more windows, see codexFirstTurnMaxWindows.
 	//
 	// 30s turned out to sit inside the normal range rather than above it: two
 	// independent field reports measured the first progress event landing just
@@ -60,13 +60,13 @@ const (
 	// healthy turns the watchdog killed. 60s clears that evidence with margin
 	// while keeping the fast-fail value (MUL-5542).
 	defaultCodexFirstTurnNoProgressTimeout = 60 * time.Second
-	// codexFirstTurnQuietWindows is how many first-turn windows a started turn
-	// may stay silent when nothing points to a failure. Codex reports nothing
-	// while the model works on its first output, so silence alone does not
-	// separate a slow model from a hung one (GH #13904). Six default windows
-	// outlast Codex's own 5 minute stream idle timeout, so Codex gets to report
-	// a dead stream itself.
-	codexFirstTurnQuietWindows = 6
+	// codexFirstTurnMaxWindows bounds the whole wait for the first output, in
+	// first-turn windows. A started turn may stay silent that long when nothing
+	// points to a failure: Codex reports nothing while the model works on its
+	// first output, so silence alone does not separate a slow model from a hung
+	// one (GH #13904). Six default windows outlast Codex's own 5 minute stream
+	// idle timeout, so Codex gets to report a dead stream itself.
+	codexFirstTurnMaxWindows = 6
 	// Hard cap on first-turn window restarts, whatever retry count Codex reports.
 	codexFirstTurnReconnectRearmLimit = 5
 	defaultCodexHandshakeTimeout      = 30 * time.Second
@@ -348,6 +348,9 @@ type codexTimeoutDiagnostic struct {
 	// Codex sleep ended without its item/completed; Timeout then holds the
 	// awake time waited since the last sleep event.
 	SleepExpired bool
+	// ModelCatalogFailed records that Codex reported a model catalog failure
+	// during this turn, even if the stderr tail no longer shows it.
+	ModelCatalogFailed bool
 }
 
 // codexFirstItemWaitObservation records the interval from turn/started to the
@@ -1675,11 +1678,17 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		waitingForTurn := true
 		var timeoutDiagnostic codexTimeoutDiagnostic
 		var processExitErr error
+		// A reused process still holds stderr from its earlier turns, which must
+		// not be blamed on this one.
+		var turnStderrStart int64
+		if warmHit {
+			turnStderrStart = proc.stderrBuf.TotalBytes()
+		}
 		finishFirstItemWait := func(outcome string) {
 			firstItemWait.finish(
 				time.Now(),
 				outcome,
-				classifyCodexStartupStderr(proc.stderrBuf.Tail(), strings.HasSuffix(outcome, "_timeout")),
+				classifyCodexStartupStderr(proc.stderrBuf.TailSince(turnStderrStart), strings.HasSuffix(outcome, "_timeout")),
 			)
 		}
 		finishTurn := func(aborted bool) {
@@ -1715,11 +1724,6 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				finalError = "execution cancelled"
 			}
 		}
-		// A reused process still holds stderr from its earlier turns.
-		var turnStderrStart int64
-		if warmHit {
-			turnStderrStart = proc.stderrBuf.TotalBytes()
-		}
 		turnNotificationGate.arm()
 		_, err := c.request(runCtx, "turn/start", turnParams)
 		if err != nil {
@@ -1735,7 +1739,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				default:
 					closeProc() // flush os/exec stderr goroutine before sampling Tail
 					finalStatus = "failed"
-					finalError = withAgentStderr(fmt.Sprintf("codex turn/start failed: %v", err), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.Tail()))
+					finalError = withAgentStderr(fmt.Sprintf("codex turn/start failed: %v", err), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)))
 					resCh <- Result{Status: finalStatus, Error: finalError, DurationMs: time.Since(startTime).Milliseconds()}
 					return
 				}
@@ -1761,7 +1765,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		firstTurnArmedAt := time.Now()
 		firstTurnRearmsLeft := codexFirstTurnReconnectRearmLimit
 		firstTurnRearmed := false
-		firstTurnQuietWindowsLeft := codexFirstTurnQuietWindows - 1
+		// Reconnects and quiet windows both extend the wait, but share this end.
+		firstTurnLatest := firstTurnArmedAt.Add(codexFirstTurnMaxWindows * firstTurnNoProgressTimeout)
 		turnStarted := false
 		if waitingForTurn {
 			firstTurnNoProgressTimer = time.NewTimer(firstTurnNoProgressTimeout)
@@ -1794,12 +1799,15 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					// An explicit first-turn override stays a ceiling.
 					if firstTurnNoProgressTimerC != nil && event.counted && opts.FirstTurnNoProgressTimeout <= 0 && firstTurnRearmsLeft > 0 {
 						end := time.Now().Add(firstTurnNoProgressTimeout)
+						if end.After(firstTurnLatest) {
+							end = firstTurnLatest
+						}
 						deadline, hasDeadline := runCtx.Deadline()
 						// Strictly inside both, so this watchdog still fires first.
 						if end.Before(lastSemanticActivity.Add(semanticInactivityTimeout)) && (!hasDeadline || end.Before(deadline)) {
 							firstTurnRearmsLeft--
 							firstTurnRearmed = true
-							resetTimer(firstTurnNoProgressTimer, firstTurnNoProgressTimeout)
+							resetTimer(firstTurnNoProgressTimer, time.Until(end))
 						}
 					}
 					break
@@ -1827,11 +1835,10 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 				// Keep waiting for a turn that is only silent. A reconnect, a
 				// model catalog failure or a missing turn/started ends it now,
 				// and so does an explicit first-turn override.
-				if opts.FirstTurnNoProgressTimeout <= 0 && firstTurnQuietWindowsLeft > 0 && turnStarted && lastReconnect == "" &&
-					!strings.Contains(sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)), codexModelCatalogRefreshFailureSignal) {
-					firstTurnQuietWindowsLeft--
+				if left := time.Until(firstTurnLatest); opts.FirstTurnNoProgressTimeout <= 0 && left > 0 && turnStarted &&
+					lastReconnect == "" && !proc.stderrBuf.SignalSince(turnStderrStart) {
 					firstTurnRearmed = true
-					firstTurnNoProgressTimer.Reset(firstTurnNoProgressTimeout)
+					firstTurnNoProgressTimer.Reset(min(firstTurnNoProgressTimeout, left))
 					b.cfg.Logger.Info("codex still waiting for the first model output",
 						"pid", proc.cmd.Process.Pid,
 						"thread_id", threadID,
@@ -1983,11 +1990,13 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		}
 
 		if processExitErr != nil {
-			finalError = withAgentStderr(processExitErr.Error(), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.Tail()))
+			finalError = withAgentStderr(processExitErr.Error(), "codex", sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart)))
 		}
-		stderrTail := sanitizeCodexDiagnostic(proc.stderrBuf.Tail())
+		stderrTail := sanitizeCodexDiagnostic(proc.stderrBuf.TailSince(turnStderrStart))
+		modelCatalogFailed := proc.stderrBuf.SignalSince(turnStderrStart)
 		if timeoutDiagnostic.Kind != codexTimeoutNone {
 			timeoutDiagnostic.CodexVersion = detectCodexVersionForDiagnostics(context.Background(), b.cfg.commandAt(execPath), proc.cmd.Env, b.cfg.Logger)
+			timeoutDiagnostic.ModelCatalogFailed = modelCatalogFailed
 			finalError = buildCodexTimeoutDiagnosticError(timeoutDiagnostic, stderrTail)
 		}
 
@@ -2000,7 +2009,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// is gone, and a surviving app-server would race the retry.
 		startupRefreshRetrySafe := timeoutDiagnostic.Kind == codexTimeoutFirstTurnNoProgress &&
 			!firstTurnProgressObserved &&
-			strings.Contains(stderrTail, codexModelCatalogRefreshFailureSignal) &&
+			modelCatalogFailed &&
 			cleanupConfirmed && codexInitializeRetrySupported()
 		if startupRefreshRetrySafe {
 			b.cfg.Logger.Warn("codex startup model catalog refresh failure is retry safe",
@@ -2390,7 +2399,7 @@ func stopTimer(timer *time.Timer) {
 // codexFirstTurnNoProgressTimeout resolves the first-turn watchdog window:
 // how long a turn may go without model progress after turn/start is accepted
 // before that one watchdog checks it. The run loop fails the turn then, or
-// grants a silent turn another default window (codexFirstTurnQuietWindows).
+// grants a silent turn another default window (codexFirstTurnMaxWindows).
 // This is only the first-turn timer's own duration — NOT the effective
 // first-item wait. The semantic-inactivity timer is armed concurrently (both
 // start at the accepted turn/start) and, like the execution timeout, can end
@@ -2473,7 +2482,9 @@ func buildCodexTimeoutDiagnosticError(diag codexTimeoutDiagnostic, stderrTail st
 	default:
 		msg = "codex timed out"
 	}
-	msg = appendCodexKnownStderrHint(msg, stderrTail)
+	if diag.ModelCatalogFailed {
+		msg += codexModelCatalogFailureHint
+	}
 	return withAgentStderr(msg, "codex", stderrTail)
 }
 
@@ -2500,12 +2511,7 @@ func formatCodexDiagnosticModel(model string) string {
 	return model
 }
 
-func appendCodexKnownStderrHint(msg, stderrTail string) string {
-	if strings.Contains(stderrTail, codexModelCatalogRefreshFailureSignal) {
-		return msg + "; diagnosis: Codex could not load its model catalog, which blocks the first turn. This is usually a transient network failure reaching the Codex service. Check network/proxy connectivity and retry the task, or switch to another runtime while the Codex service is unreachable"
-	}
-	return msg
-}
+const codexModelCatalogFailureHint = "; diagnosis: Codex could not load its model catalog, which blocks the first turn. This is usually a transient network failure reaching the Codex service. Check network/proxy connectivity and retry the task, or switch to another runtime while the Codex service is unreachable"
 
 func detectCodexVersionForDiagnostics(ctx context.Context, runtimeCmd Command, env []string, logger *slog.Logger) string {
 	versionCtx, cancel := context.WithTimeout(ctx, codexVersionDiagnosticTimeout)
