@@ -297,6 +297,7 @@ import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
 import { useStickyComposer } from "../hooks/use-sticky-composer";
+import { useScrollHoverGuard } from "../hooks/use-scroll-hover-guard";
 import { FindBar } from "./find-bar";
 import {
   AnimatedRightSidebar,
@@ -1608,6 +1609,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Read once when the container attaches, for the timeline's row height
   // estimates; 0 while it is not laid out (a hidden desktop tab).
   const [scrollContainerWidth, setScrollContainerWidth] = useState(0);
+  // Wheel/trackpad scrolling slides rows under a stationary pointer; the
+  // browser's synthetic hover changes would otherwise dispatch pointer/mouse
+  // over/out through React for every row crossing it, and pop hover cards or
+  // arm tooltips for content merely passing under the cursor.
+  useScrollHoverGuard(scrollContainerEl);
   // Matches `@xl` (36rem) on the scroll container (`@container`) using the exact
   // fractional content-box inline size — never rounded integer `clientWidth` —
   // so sub-pixel widths like 575.64px stay consistent with CSS container queries

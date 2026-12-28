@@ -755,10 +755,16 @@ export function RichTableFrame({
     >
       {/* Above the table, inside its top margin: over the table it would cover
           the last columns' headers and resize handles, and in the flow it
-          would make the space above the table taller than the space below. */}
+          would make the space above the table taller than the space below.
+          No fade and no pointer events while hidden: as tables scroll under a
+          stationary pointer, a hover transition on every table restarts
+          continually (keeping style and paint on the main thread), and hidden
+          buttons passing under the cursor must not capture hover or arm
+          tooltips. They become interactive once the table is hovered or holds
+          keyboard focus. */}
       <div
         {...chrome}
-        className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+        className="rich-table-toolbar absolute right-0 bottom-full flex h-6 items-center gap-0.5 pointer-events-none opacity-0 group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
       >
         {resized && (
           <button type="button" onClick={resetWidths} className={cn(toolbarButton, "px-1.5 text-caption")}>
