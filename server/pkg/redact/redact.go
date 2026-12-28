@@ -608,9 +608,12 @@ const credentialNames = `API_KEY|API_SECRET|SECRET_KEY|SECRET|ACCESS_TOKEN|AUTH_
 // A value is kept only when it is exactly one of the markers Multica emits, in
 // its exact case: a looser match such as `\[REDACTED[^\]]*\]` would pass
 // `PASSWORD=[REDACTED hunter2]` through untouched.
+//
+// A marker inside a longer value may hold a space. It is still part of that
+// value, so the rest of the value after it is masked too.
 var credentialAssignment = regexp.MustCompile(
 	`(?i)(\b[A-Z0-9_]*(?:` + credentialNames + `)\s*[=:]\s*)` +
-		`(?:(["']?)(?-i:(` + Marker + `))(\S*)|\S+)`,
+		`(?:(["']?)(?-i:(` + Marker + `))((?:(?-i:` + Marker + `)|\S)*)|(?:(?-i:` + Marker + `)|\S)+)`,
 )
 
 // Marker is a case-sensitive regular expression matching exactly the markers
@@ -808,10 +811,12 @@ var (
 // the run is still seen, and masked, as one value.
 const escapedMarker = "[REDACTED_CREDENTIAL]"
 
-// escapedConnection is the connection-string rule kept inside one field: it stops
-// at a quote or a comma, so a URL without a password cannot reach the "@" of a
-// value in a later field and leave the rest of that value in the clear.
-var escapedConnection = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^:/\\s\"'`,]*:(?:[^@/\\s\"'`,]+(?:/[^@?#\\s\"'`,]*)?|/[^@?#\\s\"'`,]*)@")
+// escapedConnection is the connection-string rule for text that holds an
+// escapedMarker. Digits followed by a delimiter are the port of a URL without a
+// password, as in "redis://cache:6379","TOKEN=...", so the match cannot run on
+// to the "@" of a value in a later field and leave the rest of it in the clear.
+var escapedConnection = regexp.MustCompile("(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?)://[^:/\\s\"'`,]*:" +
+	"(?:[0-9]*[^0-9@/\\s\"'`,;&\\\\)\\]}<>][^@/\\s]*(?:/[^@?#\\s]*)?|[0-9]+(?:/[^@?#\\s\"'`,]*)?|/[^@?#\\s\"'`,]*)@")
 
 func redactEscapedRuns(s string, depth int, rules ruleSet) string {
 	if !strings.Contains(s, `\_`) && !strings.Contains(s, `\-`) {

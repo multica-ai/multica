@@ -251,6 +251,16 @@ func TestRedactConnectionStringWithMarkdownEscapedToken(t *testing.T) {
 			"redis://" + asm("ya29.", "01234567890123456789") + `\_` + "XYZ:secret@cache:6379",
 			"[REDACTED CONNECTION STRING]@cache:6379",
 		},
+		{
+			"token as the user name and a comma in the password",
+			"redis://" + asm("ya29.", "01234567890123456789") + `\_` + "XYZ:secret,part@cache:6379",
+			"[REDACTED CONNECTION STRING]@cache:6379",
+		},
+		{
+			"comma after the token in the password",
+			"redis://app:" + asm("ya29.", "01234567890123456789") + `\_` + "XYZ,tail@cache:6379",
+			"[REDACTED CONNECTION STRING]@cache:6379",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for name, redact := range map[string]func(string) string{"Text": Text, "Prose": Prose} {
@@ -303,5 +313,17 @@ func TestRedactLabelledPasswordWithMarkdownEscapedToken(t *testing.T) {
 	in := "密码：" + asm("ya29.", "01234567890123456789") + `\_XYZ!tail`
 	if got, want := Text(in), "密码：[REDACTED]"; got != want {
 		t.Errorf("Text(%q) = %q, want %q", in, got, want)
+	}
+}
+
+// An escaped token in the middle of an assigned value must not end that value.
+func TestRedactAssignmentWithMarkdownEscapedToken(t *testing.T) {
+	t.Parallel()
+	in := "TOKEN=x@y:" + asm("ya29.", "01234567890123456789") + `\_XYZ!tail next`
+	want := "TOKEN=[REDACTED CREDENTIAL] next"
+	for name, redact := range map[string]func(string) string{"Text": Text, "Prose": Prose} {
+		if got := redact(in); got != want {
+			t.Errorf("%s(%q) = %q, want %q", name, in, got, want)
+		}
 	}
 }
