@@ -536,6 +536,27 @@ func TestSecretServiceOutputParsers(t *testing.T) {
 	if parseBusctlListActivatableNames(`as 2 "org.freedesktop.DBus" "org.freedesktop.systemd1"`) {
 		t.Fatal("parseBusctlListActivatableNames should reject absent service")
 	}
+	if path, ok := parseBusctlReadAlias(`o "/"` + "\n"); !ok || path != "/" {
+		t.Fatalf("parseBusctlReadAlias(/) = (%q, %v), want (/, true)", path, ok)
+	}
+	if path, ok := parseBusctlReadAlias(`o "/org/freedesktop/secrets/collection/login"` + "\n"); !ok || path != "/org/freedesktop/secrets/collection/login" {
+		t.Fatalf("parseBusctlReadAlias(login) = (%q, %v), want (/org/freedesktop/secrets/collection/login, true)", path, ok)
+	}
+	if _, ok := parseBusctlReadAlias(`o "relative"`); ok {
+		t.Fatal("parseBusctlReadAlias should reject non-path")
+	}
+	if _, ok := parseBusctlReadAlias("b true\n"); ok {
+		t.Fatal("parseBusctlReadAlias should reject non-object-path signature")
+	}
+	if locked, ok := parseBusctlLocked("b true\n"); !ok || !locked {
+		t.Fatalf("parseBusctlLocked(true) = (%v, %v), want (true, true)", locked, ok)
+	}
+	if locked, ok := parseBusctlLocked("b false\n"); !ok || locked {
+		t.Fatalf("parseBusctlLocked(false) = (%v, %v), want (false, true)", locked, ok)
+	}
+	if _, ok := parseBusctlLocked("s \"true\"\n"); ok {
+		t.Fatal("parseBusctlLocked should reject non-boolean signature")
+	}
 	if !parseDbusSendNameHasOwner("method return time=1\n   boolean true\n") {
 		t.Fatal("parseDbusSendNameHasOwner should accept boolean true")
 	}
@@ -548,11 +569,30 @@ func TestSecretServiceOutputParsers(t *testing.T) {
 	if parseDbusSendListActivatableNames("method return\n   array [\n      string \"org.freedesktop.systemd1\"\n   ]\n") {
 		t.Fatal("parseDbusSendListActivatableNames should reject absent service")
 	}
+	if path, ok := parseDbusSendReadAlias("method return time=1\n   object path \"/\"\n"); !ok || path != "/" {
+		t.Fatalf("parseDbusSendReadAlias(/) = (%q, %v), want (/, true)", path, ok)
+	}
+	if path, ok := parseDbusSendReadAlias("method return time=1\n   object path \"/org/freedesktop/secrets/collection/login\"\n"); !ok || path != "/org/freedesktop/secrets/collection/login" {
+		t.Fatalf("parseDbusSendReadAlias(login) = (%q, %v), want (/org/freedesktop/secrets/collection/login, true)", path, ok)
+	}
+	if _, ok := parseDbusSendReadAlias("method return time=1\n   string \"/\"\n"); ok {
+		t.Fatal("parseDbusSendReadAlias should reject non-object-path")
+	}
+	if locked, ok := parseDbusSendLocked("method return time=1\n   variant       boolean true\n"); !ok || !locked {
+		t.Fatalf("parseDbusSendLocked(true) = (%v, %v), want (true, true)", locked, ok)
+	}
+	if locked, ok := parseDbusSendLocked("method return time=1\n   variant       boolean false\n"); !ok || locked {
+		t.Fatalf("parseDbusSendLocked(false) = (%v, %v), want (false, true)", locked, ok)
+	}
+	if _, ok := parseDbusSendLocked("method return time=1\n   variant       string \"true\"\n"); ok {
+		t.Fatal("parseDbusSendLocked should reject non-boolean variant")
+	}
 }
 
 // TestProbeLinuxSecretServiceAvailable puts a scripted busctl or dbus-send on
-// PATH. Only an unreachable bus or a definite "not there" may report false;
-// a slow or half-answering bus says nothing about the keyring.
+// PATH. Only an unreachable bus, a definite "not there", or a confirmed
+// missing/locked default collection may report false; a slow, malformed, or
+// half-answering bus says nothing about the keyring.
 func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the probe only runs on Linux and the fakes are shell scripts")
@@ -564,9 +604,11 @@ func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 	const (
 		unreachable = "echo 'connection refused' >&2; exit 1"
 		slow        = "exec /bin/sleep 30"
+		malformed   = "echo 'unexpected output'"
 	)
 	clis := []struct {
-		name, notOwned, owned, listWithout, listWith string
+		name, notOwned, owned, listWithout, listWith   string
+		aliasRoot, aliasLogin, lockedTrue, lockedFalse string
 	}{
 		{
 			name:        "busctl",
@@ -574,6 +616,10 @@ func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 			owned:       "echo 'b true'",
 			listWithout: `echo 'as 1 "org.freedesktop.systemd1"'`,
 			listWith:    `echo 'as 1 "org.freedesktop.secrets"'`,
+			aliasRoot:   `echo 'o "/"'`,
+			aliasLogin:  `echo 'o "/org/freedesktop/secrets/collection/login"'`,
+			lockedTrue:  "echo 'b true'",
+			lockedFalse: "echo 'b false'",
 		},
 		{
 			name:        "dbus-send",
@@ -581,6 +627,10 @@ func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 			owned:       "echo '   boolean true'",
 			listWithout: `echo '      string "org.freedesktop.systemd1"'`,
 			listWith:    `echo '      string "org.freedesktop.secrets"'`,
+			aliasRoot:   `echo '   object path "/"'`,
+			aliasLogin:  `echo '   object path "/org/freedesktop/secrets/collection/login"'`,
+			lockedTrue:  "echo '   variant       boolean true'",
+			lockedFalse: "echo '   variant       boolean false'",
 		},
 	}
 	for _, cli := range clis {
@@ -588,26 +638,41 @@ func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 			name         string
 			nameHasOwner string
 			listNames    string
+			readAlias    string
+			locked       string
 			want         bool
 		}{
-			{"owned", cli.owned, unreachable, true},
-			{"activatable", cli.notOwned, cli.listWith, true},
-			{"confirmed absent", cli.notOwned, cli.listWithout, false},
-			{"bus unreachable", unreachable, unreachable, false},
-			{"NameHasOwner times out", slow, cli.listWithout, true},
-			{"ListActivatableNames fails", cli.notOwned, unreachable, true},
-			{"ListActivatableNames times out", cli.notOwned, slow, true},
+			{"owned with unlocked default", cli.owned, unreachable, cli.aliasLogin, cli.lockedFalse, true},
+			{"activatable with unlocked default", cli.notOwned, cli.listWith, cli.aliasLogin, cli.lockedFalse, true},
+			{"owned with missing default", cli.owned, unreachable, cli.aliasRoot, unreachable, false},
+			{"activatable with missing default", cli.notOwned, cli.listWith, cli.aliasRoot, unreachable, false},
+			{"owned with locked default", cli.owned, unreachable, cli.aliasLogin, cli.lockedTrue, false},
+			{"activatable with locked default", cli.notOwned, cli.listWith, cli.aliasLogin, cli.lockedTrue, false},
+			{"confirmed absent", cli.notOwned, cli.listWithout, unreachable, unreachable, false},
+			{"bus unreachable", unreachable, unreachable, unreachable, unreachable, false},
+			{"NameHasOwner times out", slow, cli.listWithout, unreachable, unreachable, true},
+			{"ListActivatableNames fails", cli.notOwned, unreachable, unreachable, unreachable, true},
+			{"ListActivatableNames times out", cli.notOwned, slow, unreachable, unreachable, true},
+			{"ReadAlias fails", cli.owned, unreachable, unreachable, unreachable, true},
+			{"ReadAlias times out", cli.owned, unreachable, slow, unreachable, true},
+			{"ReadAlias malformed", cli.owned, unreachable, malformed, unreachable, true},
+			{"Locked fails", cli.owned, unreachable, cli.aliasLogin, unreachable, true},
+			{"Locked times out", cli.owned, unreachable, cli.aliasLogin, slow, true},
+			{"Locked malformed", cli.owned, unreachable, cli.aliasLogin, malformed, true},
 		}
 		for _, tt := range tests {
 			t.Run(cli.name+"/"+tt.name, func(t *testing.T) {
 				bin := t.TempDir()
-				script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n*NameHasOwner*) %s ;;\n*) %s ;;\nesac\n", tt.nameHasOwner, tt.listNames)
+				script := fmt.Sprintf(
+					"#!/bin/sh\ncase \"$*\" in\n*NameHasOwner*) %s ;;\n*ListActivatableNames*) %s ;;\n*ReadAlias*) %s ;;\n*/org/freedesktop/secrets/collection/login*Locked*) %s ;;\n*) echo \"unexpected args: $*\" >&2; exit 2 ;;\nesac\n",
+					tt.nameHasOwner, tt.listNames, tt.readAlias, tt.locked,
+				)
 				writeTestExecutable(t, filepath.Join(bin, cli.name), []byte(script))
 				t.Setenv("PATH", bin)
 				// Generous unless the case is about the timeout, so a loaded
 				// machine cannot turn a prompt answer into a timed-out one.
 				antigravitySecretServiceProbeTimeout = 30 * time.Second
-				if tt.nameHasOwner == slow || tt.listNames == slow {
+				if tt.nameHasOwner == slow || tt.listNames == slow || tt.readAlias == slow || tt.locked == slow {
 					antigravitySecretServiceProbeTimeout = 200 * time.Millisecond
 				}
 
