@@ -27,6 +27,22 @@ SELECT * FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentAccessRows :many
+-- Visibility-only projection for ListAllAgents callers. `instructions`,
+-- `mcp_config` and `custom_env` live in TOAST and are discarded by every
+-- visibility check; selecting only the fields the predicate reads avoids
+-- de-TOASTing every agent row on chat / wakeup / aggregation request paths.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC;
+
+-- name: ListAgentAccessRowsAnyKind :many
+-- Visibility-only projection including system execution carriers, matching
+-- ListAllAgentsAnyKind for restrictedAgentIDs.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC;
+
 -- name: GetAgent :one
 SELECT * FROM agent
 WHERE id = $1;

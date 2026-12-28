@@ -788,3 +788,93 @@ func TestShouldEnqueueOnComment_PrivateAgentGate(t *testing.T) {
 		})
 	}
 }
+
+// Visibility checks only need identity, ownership and permission mode. They
+// must use the slim projection instead of loading full agent rows (including
+// TOASTed instructions/mcp_config), and privileged actors must skip the
+// invocation-target lookup entirely.
+func TestAccessibleAgentIDsUsesSlimProjection(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID, ownerID, memberID := privateAgentTestFixture(t)
+	h, recorder := newRecordingSearchHandler(t)
+	ctx := context.Background()
+
+	const (
+		accessRowsQuery  = "-- name: ListAgentAccessRows :many"
+		allAgentsQuery   = "-- name: ListAllAgents :many"
+		allAnyKindQuery  = "-- name: ListAllAgentsAnyKind :many"
+		anyKindAccessSQL = "-- name: ListAgentAccessRowsAnyKind :many"
+		invocationQuery  = "-- name: ListAgentInvocationTargetsByAgentIDs :many"
+	)
+
+	// Workspace owner: sees the private agent, uses the slim query, no targets.
+	recorder.reset()
+	allowed, ok := h.accessibleAgentIDs(ctx, testWorkspaceID, "member", testUserID, "owner")
+	if !ok {
+		t.Fatal("accessibleAgentIDs(owner) failed")
+	}
+	if _, exists := allowed[agentID]; !exists {
+		t.Fatalf("owner cannot see private agent %s", agentID)
+	}
+	if got := recorder.count(accessRowsQuery); got != 1 {
+		t.Fatalf("ListAgentAccessRows queries = %d, want 1", got)
+	}
+	if got := recorder.count(allAgentsQuery); got != 0 {
+		t.Fatalf("ListAllAgents queries = %d, want 0", got)
+	}
+	if got := recorder.count(invocationQuery); got != 0 {
+		t.Fatalf("invocation target queries for owner = %d, want 0", got)
+	}
+
+	// Plain member: private agent hidden; private agents need no target lookup.
+	recorder.reset()
+	allowed, ok = h.accessibleAgentIDs(ctx, testWorkspaceID, "member", memberID, "member")
+	if !ok {
+		t.Fatal("accessibleAgentIDs(member) failed")
+	}
+	if _, exists := allowed[agentID]; exists {
+		t.Fatalf("plain member sees private agent %s", agentID)
+	}
+	if got := recorder.count(accessRowsQuery); got != 1 {
+		t.Fatalf("member ListAgentAccessRows queries = %d, want 1", got)
+	}
+	if got := recorder.count(allAgentsQuery); got != 0 {
+		t.Fatalf("member ListAllAgents queries = %d, want 0", got)
+	}
+	// The shared fixture workspace may hold public_to agents, so the target
+	// lookup is allowed here; the private agent itself must not need it.
+
+	// Agent actor: no per-agent visibility check or target lookup.
+	recorder.reset()
+	allowed, ok = h.accessibleAgentIDs(ctx, testWorkspaceID, "agent", ownerID, "member")
+	if !ok {
+		t.Fatal("accessibleAgentIDs(agent) failed")
+	}
+	if _, exists := allowed[agentID]; !exists {
+		t.Fatalf("agent actor cannot see user agent %s", agentID)
+	}
+	if got := recorder.count(accessRowsQuery); got != 1 {
+		t.Fatalf("agent-actor ListAgentAccessRows queries = %d, want 1", got)
+	}
+	if got := recorder.count(invocationQuery); got != 0 {
+		t.Fatalf("agent-actor invocation target queries = %d, want 0", got)
+	}
+
+	// restrictedAgentIDs also uses the slim any-kind projection.
+	recorder.reset()
+	restricted, ok := h.restrictedAgentIDs(ctx, testWorkspaceID, "member", testUserID, "owner")
+	if !ok {
+		t.Fatal("restrictedAgentIDs(owner) failed")
+	}
+	if _, exists := restricted[agentID]; exists {
+		t.Fatalf("owner restricted from user agent %s", agentID)
+	}
+	if got := recorder.count(anyKindAccessSQL); got != 1 {
+		t.Fatalf("ListAgentAccessRowsAnyKind queries = %d, want 1", got)
+	}
+	if got := recorder.count(allAnyKindQuery); got != 0 {
+		t.Fatalf("ListAllAgentsAnyKind queries = %d, want 0", got)
+	}
+}
