@@ -179,11 +179,11 @@ export function InboxListItem({
             {compact ? (
               <DeferredTooltip
                 trigger={title}
-                contentClassName="flex-col items-start break-words"
+                contentClassName="flex-col items-start"
                 content={
                   <>
-                    <span className="block font-medium">{displayTitle}</span>
-                    <span className="text-muted-foreground">
+                    <span className="block max-w-full font-medium">{displayTitle}</span>
+                    <span className="max-w-full text-muted-foreground">
                       {kept ?? <InboxDetailLabel item={item} />}
                     </span>
                   </>

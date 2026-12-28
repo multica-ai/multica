@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
@@ -564,5 +564,42 @@ describe("InboxListItem compact archive swap", () => {
     expect(standardBtn?.className).toContain("transition-opacity");
     expect(standardBtn?.className).toContain("duration-100");
     standardView.unmount();
+  });
+});
+
+describe("InboxListItem compact tooltip wrapping", () => {
+  it("keeps TooltipContent wrap-anywhere and caps flex-col children width so long URLs never spill outside", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, unmount } = renderRow({
+        item: item({
+          title: "Release sync",
+          body: "See https://github.com/acme/widget/commit/7c4e91a2fd3bc656bf82721ea9264badc3b361f8",
+        }),
+        compact: true,
+        view: "inbox",
+      });
+      const trigger = title(container)!;
+      act(() => {
+        fireEvent.pointerEnter(trigger);
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+
+      const popup = document.querySelector("[data-slot='tooltip-content']") as HTMLElement | null;
+      expect(popup).not.toBeNull();
+      expect(popup).toHaveClass("flex-col", "items-start", "wrap-anywhere");
+      expect(popup).not.toHaveClass("break-words");
+
+      const spans = Array.from(popup!.children).filter((el) => el.tagName === "SPAN");
+      expect(spans).toHaveLength(2);
+      for (const span of spans) {
+        expect(span).toHaveClass("max-w-full");
+      }
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
