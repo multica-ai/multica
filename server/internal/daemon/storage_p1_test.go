@@ -1312,4 +1312,208 @@ func TestStorageReviewRegressions(t *testing.T) {
 			t.Fatalf("expected new job baseSeq > %d, got %d", minSeq, job.baseSeq)
 		}
 	})
+
+	t.Run("invalidated scan cannot publish or return stale Stage 1 or Stage 2 results", func(t *testing.T) {
+		// Stage 1: plain non-refresh read from empty cache invalidated mid-scan.
+		d1 := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d1.stopStorageScan()
+		s1Started := make(chan struct{})
+		s1Release := make(chan struct{})
+		var s1Count int
+		d1.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d1.storageCache.mu.Lock()
+			s1Count++
+			n := s1Count
+			d1.storageCache.mu.Unlock()
+			if n == 1 {
+				close(s1Started)
+				<-s1Release
+				return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 1}, nil
+			}
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 2}, nil
+		}
+
+		resCh := make(chan DiskUsageReport, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			rep, err := d1.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false})
+			resCh <- rep
+			errCh <- err
+		}()
+		<-s1Started
+		d1.invalidateStorageCache()
+		close(s1Release)
+		if err := <-errCh; err != nil {
+			t.Fatalf("plain read after Stage 1 invalidation failed: %v", err)
+		}
+		if rep := <-resCh; rep.TotalTaskCount != 2 {
+			t.Fatalf("expected post-invalidation Stage 1 report count=2, got %d", rep.TotalTaskCount)
+		}
+
+		// Stage 2: plain non-refresh Git read invalidated mid-enrich.
+		d2 := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d2.stopStorageScan()
+		s2Started := make(chan struct{})
+		s2Release := make(chan struct{})
+		var s2ScanCount int
+		d2.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d2.storageCache.mu.Lock()
+			s2ScanCount++
+			n := s2ScanCount
+			d2.storageCache.mu.Unlock()
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: n * 10}, nil
+		}
+		var s2EnrichCount int
+		d2.storageCache.enrichGitFn = func(_ context.Context, base DiskUsageReport, _ func(int, int)) (DiskUsageReport, error) {
+			d2.storageCache.mu.Lock()
+			s2EnrichCount++
+			n := s2EnrichCount
+			d2.storageCache.mu.Unlock()
+			if n == 1 {
+				close(s2Started)
+				<-s2Release
+			}
+			return cloneDiskUsageReport(base), nil
+		}
+
+		res2Ch := make(chan DiskUsageReport, 1)
+		err2Ch := make(chan error, 1)
+		go func() {
+			rep, err := d2.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: true})
+			res2Ch <- rep
+			err2Ch <- err
+		}()
+		<-s2Started
+		d2.invalidateStorageCache()
+		close(s2Release)
+		if err := <-err2Ch; err != nil {
+			t.Fatalf("plain read after Stage 2 invalidation failed: %v", err)
+		}
+		if rep := <-res2Ch; rep.TotalTaskCount != 20 {
+			t.Fatalf("expected post-invalidation Stage 2 report count=20, got %d", rep.TotalTaskCount)
+		}
+	})
+
+	t.Run("last sync caller cancellation revokes job so late result is never cached", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		exited := make(chan struct{})
+		d.storageCache.scanDiskUsageFn = func(_ context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			close(started)
+			<-release
+			defer close(exited)
+			return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 42}, nil
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := d.BuildStorageReport(ctx, StorageReportOptions{IncludeGit: false})
+			errCh <- err
+		}()
+		<-started
+		cancel()
+		if err := <-errCh; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		d.storageCache.mu.Lock()
+		// Grab job done? It was revoked and removed from inFlight; wait for scan goroutine exit + settle.
+		d.storageCache.mu.Unlock()
+		close(release)
+		<-exited
+		// Give runStorageScanJob a moment to finish its post-scan lock section.
+		time.Sleep(30 * time.Millisecond)
+
+		d.storageCache.mu.Lock()
+		baseAt := d.storageCache.baseGeneratedAt
+		fullAt := d.storageCache.fullGeneratedAt
+		d.storageCache.mu.Unlock()
+		if !baseAt.IsZero() || !fullAt.IsZero() {
+			t.Fatalf("late cancelled scan populated cache: baseAt=%v fullAt=%v", baseAt, fullAt)
+		}
+	})
+
+	t.Run("repeated invalidation hits overall sync deadline and returns HTTP 504", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+		d.storageCache.syncRequestTimeout = 80 * time.Millisecond
+
+		d.storageCache.scanDiskUsageFn = func(ctx context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			// Hold each scan until invalidated so the request must retry repeatedly.
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				if ctx.Err() == nil {
+					d.invalidateStorageCache()
+				}
+			}()
+			<-ctx.Done()
+			return DiskUsageReport{}, ctx.Err()
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/disk-usage?include_git=false", nil)
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		d.diskUsageHandler()(rec, req)
+		elapsed := time.Since(start)
+		if rec.Code != http.StatusGatewayTimeout {
+			t.Fatalf("expected HTTP 504 on overall sync deadline, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if elapsed > time.Second {
+			t.Fatalf("sync deadline took too long: %v", elapsed)
+		}
+	})
+
+	t.Run("one waiter timing out does not cancel a shared scan", func(t *testing.T) {
+		d := New(Config{WorkspacesRoot: t.TempDir(), GCClaudeSessionTTL: 0}, slog.Default())
+		defer d.stopStorageScan()
+
+		var scanCalls int
+		started := make(chan struct{})
+		release := make(chan struct{})
+		d.storageCache.scanDiskUsageFn = func(ctx context.Context, root string, _ []string, _ []string, _ func(int, int)) (DiskUsageReport, error) {
+			d.storageCache.mu.Lock()
+			scanCalls++
+			n := scanCalls
+			d.storageCache.mu.Unlock()
+			if n == 1 {
+				close(started)
+			}
+			select {
+			case <-release:
+				return DiskUsageReport{WorkspacesRoot: root, TotalTaskCount: 5}, nil
+			case <-ctx.Done():
+				return DiskUsageReport{}, ctx.Err()
+			}
+		}
+
+		err2 := make(chan error, 1)
+		rep2 := make(chan DiskUsageReport, 1)
+		go func() {
+			r, err := d.BuildStorageReport(context.Background(), StorageReportOptions{IncludeGit: false})
+			rep2 <- r
+			err2 <- err
+		}()
+		<-started
+
+		ctx1, cancel1 := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel1()
+		if _, err := d.BuildStorageReport(ctx1, StorageReportOptions{IncludeGit: false}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected waiter 1 context.DeadlineExceeded, got %v", err)
+		}
+		close(release)
+		if err := <-err2; err != nil {
+			t.Fatalf("waiter 2 failed after waiter 1 timed out: %v", err)
+		}
+		if r := <-rep2; r.TotalTaskCount != 5 {
+			t.Fatalf("expected waiter 2 report count=5, got %d", r.TotalTaskCount)
+		}
+		d.storageCache.mu.Lock()
+		calls := scanCalls
+		d.storageCache.mu.Unlock()
+		if calls != 1 {
+			t.Fatalf("expected shared scan to run once, got %d calls", calls)
+		}
+	})
 }

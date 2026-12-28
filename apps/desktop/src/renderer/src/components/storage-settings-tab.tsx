@@ -60,6 +60,15 @@ function isLegacyDaemonReport(report: StorageReport): boolean {
   );
 }
 
+function shouldPreserveFullReport(prev: StorageReport | null, next: StorageReport): boolean {
+  return (
+    prev !== null &&
+    prev.with_git === true &&
+    next.with_git === false &&
+    prev.workspaces_root === next.workspaces_root
+  );
+}
+
 const SCAN_TIMEOUT_ERROR_RE = /context deadline exceeded|timed out/i;
 
 function storageErrorFromReport(report: StorageReport): StorageError | null {
@@ -164,6 +173,13 @@ export function StorageSettingsTab() {
     setError(null);
     setScanProgress(null);
 
+    const applyReportSnapshot = (nextReport: StorageReport) => {
+      if (!shouldPreserveFullReport(reportRef.current, nextReport)) {
+        reportRef.current = nextReport;
+        setReport(nextReport);
+      }
+    };
+
     const pollAsyncScan = async (startedAt: number) => {
       if (!isCurrent()) return;
       if (Date.now() - startedAt >= STORAGE_MAX_POLL_DURATION_MS) {
@@ -191,13 +207,15 @@ export function StorageSettingsTab() {
         setSource(nextRes.source);
         const hasSnapshot = nextReport.has_snapshot !== false;
         if (hasSnapshot) {
-          setReport(nextReport);
+          applyReportSnapshot(nextReport);
           setLoading(false);
         }
         if (nextReport.scanning === true) {
           setRefreshing(true);
           setScanProgressIfChanged(
-            hasSnapshot ? null : updateScanProgressFromReport(nextReport),
+            hasSnapshot || reportRef.current !== null
+              ? null
+              : updateScanProgressFromReport(nextReport),
           );
           pollTimerRef.current = setTimeout(() => {
             void pollAsyncScan(startedAt);
@@ -249,12 +267,14 @@ export function StorageSettingsTab() {
       if (firstReport.scanning === true) {
         const hasSnapshot = firstReport.has_snapshot !== false;
         if (hasSnapshot) {
-          setReport(firstReport);
+          applyReportSnapshot(firstReport);
           setLoading(false);
         }
         setRefreshing(true);
         setScanProgressIfChanged(
-          hasSnapshot ? null : updateScanProgressFromReport(firstReport),
+          hasSnapshot || reportRef.current !== null
+            ? null
+            : updateScanProgressFromReport(firstReport),
         );
         pollTimerRef.current = setTimeout(() => {
           void pollAsyncScan(Date.now());
@@ -262,7 +282,7 @@ export function StorageSettingsTab() {
         return;
       }
 
-      setReport(firstReport);
+      applyReportSnapshot(firstReport);
       setLoading(false);
       setScanProgressIfChanged(null);
       const firstReportErr = storageErrorFromReport(firstReport);
@@ -439,6 +459,7 @@ export function StorageSettingsTab() {
   const barBase = Math.max(quotaBytes, totalOccupied, 1);
 
   const isDaemonOffline = source === "cli";
+  const gitStatePending = report?.with_git === false;
   const deleteTargetRisky = deleteTarget !== null && !deleteTarget.safe_to_delete;
 
   return (
@@ -716,7 +737,7 @@ export function StorageSettingsTab() {
                                   className="hover:text-destructive"
                                   aria-label={t(($) => $.desktop.storage.action_delete)}
                                   title={t(($) => $.desktop.storage.action_delete)}
-                                  disabled={cleaning || isDaemonOffline}
+                                  disabled={cleaning || isDaemonOffline || gitStatePending}
                                   onClick={() => setDeleteTarget(item)}
                                 >
                                   <Trash2 className="size-3.5" />
