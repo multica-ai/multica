@@ -17,12 +17,34 @@ import (
 )
 
 func TestBrowserPushDestination(t *testing.T) {
-	for _, raw := range []string{"https://web.push.apple.com/device", "https://updates.push.services.mozilla.com/wpush/v2/device", "https://fcm.googleapis.com/fcm/send/device", "https://fcm.googleapis.com/wp/device"} {
+	for _, raw := range []string{
+		"https://web.push.apple.com/device",
+		"https://updates.push.services.mozilla.com/wpush/v2/device",
+		"https://fcm.googleapis.com/fcm/send/device",
+		"https://fcm.googleapis.com/wp/device",
+		"https://wns2-example.notify.windows.com/w/?token=device",
+		"https://cloud.notify.windows.com:443/?token=device",
+	} {
 		if !pushEndpointAllowed(raw) {
 			t.Errorf("rejected %s", raw)
 		}
 	}
-	for _, raw := range []string{"https://example.org/wp/device", "http://web.push.apple.com/device", "https://web.push.apple.com:80/device", "https://fcm.googleapis.com@localhost/wp/device", "https://fcm.googleapis.com/other", "https://web.push.apple.com.example.org/device"} {
+	for _, raw := range []string{
+		"https://example.org/wp/device",
+		"http://web.push.apple.com/device",
+		"https://web.push.apple.com:80/device",
+		"https://fcm.googleapis.com@localhost/wp/device",
+		"https://fcm.googleapis.com/other",
+		"https://web.push.apple.com.example.org/device",
+		"https://fake-notify.windows.com/device",
+		"https://edge.notify.windows.com.example.org/device",
+		"https://edge.notify.windows.com@other.example.org/device",
+		"https://notify.windows.com/device",
+		"https://.notify.windows.com/device",
+		"https://edge.notify.windows.com:8443/device",
+		"http://edge.notify.windows.com/device",
+		"https://edge.notify.windows.com/",
+	} {
 		if pushEndpointAllowed(raw) {
 			t.Errorf("accepted %s", raw)
 		}

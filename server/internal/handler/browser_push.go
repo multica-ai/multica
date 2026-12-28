@@ -46,7 +46,16 @@ func loadBrowserPush() *browserPushConfig {
 // storage. Never follow redirects or log subscription URLs or key material.
 func pushEndpointAllowed(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Path == "" || u.Path == "/" {
+	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	// Windows Push Notification Services assigns a variable subdomain and
+	// can put the channel token in the query. Keep the DNS label boundary.
+	host := strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	if prefix, ok := strings.CutSuffix(host, ".notify.windows.com"); ok {
+		return prefix != "" && (len(u.Path) > 1 || u.RawQuery != "")
+	}
+	if u.Path == "" || u.Path == "/" {
 		return false
 	}
 	switch u.Host {
