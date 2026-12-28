@@ -80,6 +80,8 @@ O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma
 
 ![Registro de execução: linha do tempo de status, resumo do agente e chamadas individuais de ferramentas](/images/docs/task-transcript.webp)
 
+Quando o Antigravity inicia um subagente, a execução principal registra a delegação como uma chamada à ferramenta `invoke_subagent`.
+
 <Callout type="warning">
 Alterar o responsável ou o status de uma tarefa não interrompe uma execução que já começou; para interrompê-la, pare-a no registro de execução. Excluir uma tarefa cancela suas execuções ativas.
 </Callout>

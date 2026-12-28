@@ -80,6 +80,8 @@ AI 代理工作期間，任務頂部還有一個實時狀態條，例如 "Engine
 
 ![執行記錄：狀態時間軸、AI 代理總結與逐條工具呼叫](/images/docs/task-transcript.webp)
 
+Antigravity 啟動子代理時，主執行會將這次派工記錄為一筆 `invoke_subagent` 工具呼叫。
+
 <Callout type="warning">
 修改任務的負責人或狀態不會停止已經開始的執行，要中斷就在執行日誌中停止對應的執行。刪除任務時，關聯的活動執行會一併取消。
 </Callout>

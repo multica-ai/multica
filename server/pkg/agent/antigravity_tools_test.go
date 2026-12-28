@@ -286,6 +286,53 @@ func TestAntigravityToolMessages(t *testing.T) {
 
 // The fake stays alive until the test receives its tool event. This proves
 // delivery is live, rather than reconstructed after process completion.
+func TestAntigravitySubagentToolLifecycle(t *testing.T) {
+	t.Parallel()
+	fakePath := filepath.Join(t.TempDir(), "agy")
+	writeTestExecutable(t, fakePath, []byte(`#!/bin/sh
+cat <<'EOF'
+{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"subagent","tool_name":"invoke_subagent"}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"send_message","tool_info":{"output":"sent"}}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"subagent"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"subagent"}}
+{"event":"step_update","step_update":{"step_index":3,"state":"ERROR","step_type":"subagent"}}
+{"event":"step_update","step_update":{"step_index":4,"state":"DONE","step_type":"tool","tool_name":"send_message","tool_info":{"output":"sent"}}}
+{"event":"result","result":{"status":"SUCCESS","response":"Finished"}}
+EOF
+`))
+	backend, err := New("antigravity", Config{ExecutablePath: fakePath, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(t.Context(), "ignored", ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Message
+	for msg := range session.Messages {
+		if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+			got = append(got, msg)
+		}
+	}
+	want := []Message{
+		{Type: MessageToolUse, Tool: "invoke_subagent", CallID: "agy-step-1"},
+		{Type: MessageToolUse, Tool: "send_message", CallID: "agy-step-2"},
+		{Type: MessageToolResult, Tool: "send_message", CallID: "agy-step-2", Output: "sent"},
+		{Type: MessageToolResult, Tool: "invoke_subagent", CallID: "agy-step-1"},
+		{Type: MessageToolUse, Tool: "invoke_subagent", CallID: "agy-step-3"},
+		{Type: MessageToolResult, Tool: "invoke_subagent", CallID: "agy-step-3", Output: "Tool error: tool failed"},
+		{Type: MessageToolUse, Tool: "send_message", CallID: "agy-step-4"},
+		{Type: MessageToolResult, Tool: "send_message", CallID: "agy-step-4", Output: "sent"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("tool lifecycle messages = %+v, want %+v", got, want)
+	}
+	if result := <-session.Result; result.Status != "completed" || result.Output != "Finished" {
+		t.Fatalf("unexpected execution result: %+v", result)
+	}
+}
+
 func TestAntigravityToolsStreamBeforeProcessExit(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
