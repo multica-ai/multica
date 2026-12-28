@@ -83,19 +83,25 @@ export default function AddResourceRoute() {
 
   return (
     <View className="flex-1">
-      <View className="flex-row items-center justify-between px-4 pt-4 pb-2">
-        <Text className="text-base font-semibold text-foreground">
+      <View className="flex-row items-center justify-between gap-2 px-4 pt-4 pb-2">
+        <Text
+          className="flex-1 min-w-0 text-base font-semibold text-foreground"
+          numberOfLines={1}
+        >
           {t("resources.title")}
         </Text>
         <Pressable
           onPress={onSubmit}
           disabled={!valid || submitting}
           hitSlop={6}
-          className={`px-3 py-1.5 rounded-md ${
+          className={`shrink-0 px-3 py-1.5 rounded-md ${
             !valid || submitting ? "opacity-50" : "active:bg-secondary"
           }`}
         >
-          <Text className="text-sm font-semibold text-primary">
+          <Text
+            className="text-sm font-semibold text-primary"
+            numberOfLines={1}
+          >
             {submitting ? t("resources.attaching") : t("resources.attach")}
           </Text>
         </Pressable>
