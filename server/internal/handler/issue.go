@@ -1097,10 +1097,14 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	commentWhere := "c.workspace_id = " + wsParam
 	if terminalStatusesParam != "" || projectParam != "" {
 		// Prune comments for ineligible issues before LOWER(c.content) and
-		// aggregation. Repeating the workspace predicate lets the planner drive
-		// comment index lookups from eligible issues.
+		// aggregation. ARRAY(...) collects the eligible issue IDs once, so
+		// comment is scanned once. Do not turn it into a correlated EXISTS or a
+		// join: the planner can then loop over the issues and AND a full
+		// idx_comment_workspace scan into every iteration (MUL-12502). Keep the
+		// workspace predicate plain, so a long ID list can still use that index
+		// instead of scanning the whole comment table.
 		commentWhere += fmt.Sprintf(
-			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
+			" AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE %s))",
 			issueWhere,
 		)
 	}
