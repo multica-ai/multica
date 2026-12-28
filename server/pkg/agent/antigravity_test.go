@@ -593,6 +593,33 @@ func TestReadAntigravityTranscriptOutput(t *testing.T) {
 	}
 }
 
+func TestReadAntigravityTranscriptOutputKeepsFinalAnswer(t *testing.T) {
+	t.Parallel()
+
+	const answer = `{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":1,"content":"Final answer."}`
+	for _, tc := range []struct{ name, trailing string }{
+		{"checkpoint after answer", `{"type":"CHECKPOINT","source":"SYSTEM","status":"DONE","step_index":2}`},
+		{"retry notice after answer", `{"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","step_index":2,"content":"\n` + antigravityRetryNotice + `\n"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			appDataDir := t.TempDir()
+			cid := "3b0f7c52-6d1e-4a8b-9c57-2f4e8d9a1b60"
+			logPath := filepath.Join(t.TempDir(), "agy.log")
+			if err := os.WriteFile(logPath, []byte("CLI app data directory: "+appDataDir+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			seedAntigravityTranscript(t, appDataDir, cid, []string{
+				`{"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","step_index":0,"content":"hi"}`,
+				answer,
+				tc.trailing,
+			})
+			if got := readAntigravityTranscriptOutput(logPath, cid); got != "Final answer." {
+				t.Fatalf("readAntigravityTranscriptOutput = %q, want the final answer", got)
+			}
+		})
+	}
+}
+
 // TestReadAntigravityTranscriptOutputResumeReturnsCurrentTurnOnly is the
 // regression guard for the PR #4744 review must-fix: the transcript accumulates
 // across resumed turns (daemon reuses the conversation via --conversation), so
@@ -1063,7 +1090,7 @@ JSONL
 	t.Run("same-index boundary collision treats text as dropped", func(t *testing.T) {
 		turn := antigravityTurn{
 			steps: map[int]antigravityStepSummary{
-				2: {kind: "tool", state: "DONE", hasText: true},
+				2: {kind: "tool", state: "DONE"},
 			},
 		}
 		turn.observeAgentText(2, "Narration on colliding index")
@@ -1675,6 +1702,7 @@ func TestAntigravityCurrentTurnRecovery(t *testing.T) {
 	}
 	boundary := step(10, "user_input", "DONE", "")
 	answer := step(14, "agent_response", "ACTIVE", "Final answer.") + step(14, "agent_response", "DONE", "\n")
+	const retryNotice = "\n" + antigravityRetryNotice + "\n"
 	const retryError = "Malformed function call: Function call is empty - no input to parse. Retries remaining: 3"
 	const resumeEOF = "API error (attempt 3): request failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse\": EOF"
 	for _, tc := range []struct {
@@ -1707,10 +1735,16 @@ func TestAntigravityCurrentTurnRecovery(t *testing.T) {
 		{name: "unfinished metadata", steps: boundary + answer + step(15, "checkpoint", "ACTIVE", "")},
 		{name: "quota without recovery", steps: boundary + step(13, "error_message", "DONE", ""), cause: "RESOURCE_EXHAUSTED (429)"},
 		{name: "permission without recovery", steps: boundary + step(13, "error_message", "DONE", ""), cause: "PERMISSION_DENIED (403)"},
+		{name: "retry notice only", steps: boundary + step(11, "agent_response", "DONE", retryNotice), response: retryNotice},
+		{name: "retry notice only in chunks", steps: boundary + step(11, "agent_response", "ACTIVE", "\n⚠ Model produced ") + step(11, "agent_response", "DONE", "invalid output.\n"), response: retryNotice},
+		{name: "retry notice only after tool", steps: boundary + step(11, "agent_response", "DONE", "Working.\n") + step(12, "tool", "DONE", "") + step(13, "agent_response", "DONE", retryNotice), response: "Working.\n" + retryNotice},
+		{name: "retry notice after answer", steps: boundary + answer + step(15, "agent_response", "DONE", retryNotice)},
+		{name: "wakeup without reply", steps: boundary + step(11, "agent_response", "DONE", "Waiting.\n") + step(12, "system_message", "DONE", ""), response: "Waiting.\n"},
 		{name: "cancelled result", steps: boundary + answer, status: "CANCELLED"},
 		{name: "legacy fresh transport", steps: answer, cause: antigravityNetworkIssueError, exit: 1, completed: true},
 		{name: "legacy resumed EOF exit 0", steps: step(1, "agent_response", "DONE", "RESUME-BC-OK"), response: "RESUME-BC-OK\n", cause: resumeEOF, exit: 0, resumed: true, completed: true},
 		{name: "legacy resumed EOF exit 1", steps: step(1, "agent_response", "DONE", "RESUME-BC-OK"), response: "RESUME-BC-OK\n", cause: resumeEOF, exit: 1, resumed: true, completed: true},
+		{name: "legacy retry notice only", steps: step(1, "agent_response", "DONE", retryNotice), response: retryNotice, cause: antigravityNetworkIssueError},
 		{name: "legacy trailing error", steps: answer + step(15, "error_message", "DONE", ""), cause: antigravityNetworkIssueError},
 		{name: "legacy trailing tool", steps: answer + step(15, "tool", "ACTIVE", ""), cause: antigravityNetworkIssueError},
 		{name: "legacy unfinished metadata", steps: answer + step(15, "checkpoint", "ACTIVE", ""), cause: antigravityNetworkIssueError},
@@ -2034,6 +2068,12 @@ func TestAntigravityStreamResultPrintTimeout(t *testing.T) {
 			name:     "SUCCESS status with finished_reason print_timeout",
 			status:   "SUCCESS",
 			errText:  "",
+			wantText: "agy --print-timeout elapsed after 5s",
+		},
+		{
+			name:     "blank error with finished_reason print_timeout",
+			status:   "ERROR",
+			errText:  " \n",
 			wantText: "agy --print-timeout elapsed after 5s",
 		},
 	} {

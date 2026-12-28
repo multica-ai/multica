@@ -199,7 +199,6 @@ type antigravityStreamEvent struct {
 
 type antigravityStepSummary struct {
 	kind, state string
-	hasText     bool
 }
 
 type antigravityTurn struct {
@@ -370,7 +369,14 @@ func (t *antigravityTurn) toolSeen() bool {
 func (t *antigravityTurn) completed(response string) bool {
 	latest := t.settledResponse()
 	return !t.invalid && strings.TrimSpace(response) != "" && t.start != nil && t.steps[*t.start].state == "DONE" &&
-		latest > *t.start && t.steps[latest].state == "DONE" && t.steps[latest].hasText
+		latest > *t.start && t.steps[latest].state == "DONE" && t.hasAnswer(latest)
+}
+
+// hasAnswer reports whether the step's accumulated agent text is more than
+// whitespace or the empty-output retry notice.
+func (t *antigravityTurn) hasAnswer(index int) bool {
+	buf := t.stepText[index]
+	return buf != nil && strings.TrimSpace(buf.String()) != "" && !isAntigravityRetryNotice(buf.String())
 }
 
 // antigravityNetworkIssueError is the provider sentence some agy releases
@@ -715,7 +721,6 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						}
 						turn.steps[*idx] = antigravityStepSummary{
 							kind: step.StepType, state: strings.ToUpper(step.State),
-							hasText: turn.steps[*idx].hasText || strings.TrimSpace(step.TextDelta) != "",
 						}
 					}
 					if event.StepUpdate.ConversationID != "" {
@@ -812,6 +817,12 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			sessionID = readAntigravityConversationID(logPath)
 		}
 
+		// Structured step_updates can show that earlier agent_response subturns
+		// (pre-tool narration, background-wakeup wait messages, or retried
+		// partial attempts) were superseded by a later boundary.
+		deliverable, droppedEarlier := turn.finalDeliverable()
+		useDeliverable := droppedEarlier && !unindexedAgentText
+
 		if runCtx.Err() == context.DeadlineExceeded {
 			finalStatus = "timeout"
 			finalError = fmt.Sprintf("agy timed out after %s", timeout)
@@ -823,7 +834,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			// Handle it before result.status recovery so a partial response is never
 			// promoted to completed or misclassified as a generic failure.
 			finalStatus = "timeout"
-			finalError = streamResultError
+			finalError = strings.TrimSpace(streamResultError)
 			if finalError == "" {
 				finalError = fmt.Sprintf(
 					"agy --print-timeout elapsed after %s waiting for the agent response; a long-running command likely outlived the print timeout",
@@ -834,6 +845,11 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			recovered := strings.EqualFold(strings.TrimSpace(streamResultStatus), "ERROR") && waitErr == nil && turn.completed(streamResponse)
 			if latest := turn.settledResponse(); turn.start == nil && latest >= 0 {
 				recovered = antigravityCompletedDespiteTrailingNetworkError(streamResultError, streamResponse, turn.steps[latest].state == "DONE", waitErr == nil)
+			}
+			if useDeliverable && deliverable == "" {
+				// Nothing but superseded text or a retry notice: recovering
+				// would hide the error behind a blank completed run.
+				recovered = false
 			}
 			if recovered {
 				b.cfg.Logger.Warn("agy reported an error after a completed response", "err", streamResultError)
@@ -891,13 +907,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 
 		finalOutput := output.String()
-		deliverable, droppedEarlier := turn.finalDeliverable()
-		if finalStatus == "completed" && droppedEarlier && !unindexedAgentText {
-			// Structured step_updates show earlier agent_response subturns
-			// (pre-tool narration, background-wakeup wait messages, or retried
-			// partial attempts) were superseded by a later boundary. Do not
-			// replace that slice with result.response, which agy builds by
-			// concatenating every agent_response step in the turn.
+		if finalStatus == "completed" && useDeliverable {
+			// Do not replace the final slice with result.response, which agy
+			// builds by concatenating every agent_response step in the turn.
 			finalOutput = deliverable
 		} else if streamResponse != "" {
 			// result.response is agy's canonical complete reply. Deltas normally
