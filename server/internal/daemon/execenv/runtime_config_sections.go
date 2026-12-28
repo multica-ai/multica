@@ -1254,9 +1254,10 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 	return "", false
 }
 
-// writeSkills keeps native discovery's names-only index, except for TRAE:
-// its task-local skills need descriptions and file-loading instructions when
-// the runtime does not discover them.
+// writeSkills keeps native discovery's names-only index plus the directory the
+// skills are installed in, except for TRAE: its task-local skills need
+// descriptions and file-loading instructions when the runtime does not
+// discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
@@ -1272,6 +1273,14 @@ func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 		fmt.Fprintf(b, "- **%s**\n", skill.Name)
 	}
 	b.WriteString("\n")
+	// Instructions may name a skill's script without loading the skill, and a
+	// bare name then sends the agent searching the whole filesystem (#13103).
+	// The path stays relative so the brief is identical in every work directory
+	// (MUL-5377). Runtimes that load skills from a private per-task home report
+	// another delivery location and get no hint.
+	if dir := filepath.ToSlash(skillsDirPath("", provider)); dir == SkillDeliveryLocation("", provider) {
+		fmt.Fprintf(b, "Skill files, including scripts, are under `%s/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n", dir)
+	}
 	platformSlug, _ := builtinSlug(skills, platformSkillName)
 	// One recall hint for the platform skill, because it is the only listed
 	// skill whose trigger is "the platform itself" rather than a task the
