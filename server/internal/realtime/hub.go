@@ -1146,7 +1146,9 @@ func (c *Client) handleSubscribe(scope, id string) {
 		// Already auto-subscribed at connect time; reply ack idempotently.
 		c.hub.subscribe(c, scope, id)
 	case ScopeTask, ScopeChat:
+		c.hub.mu.RLock()
 		auth := c.hub.authorizer
+		c.hub.mu.RUnlock()
 		if auth != nil {
 			// Bounded like the membership check: this runs on readPump, so a
 			// stalled database would otherwise stop the connection's pings too.

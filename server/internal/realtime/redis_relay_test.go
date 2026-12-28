@@ -473,3 +473,59 @@ func TestAccountDeletionWithoutUserRoom(t *testing.T) {
 		})
 	}
 }
+
+func TestRedisRelayStopConsumerSkipsActiveLocalRoom(t *testing.T) {
+	hub := NewHub()
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})
+	t.Cleanup(func() { client.Close() })
+	relay := NewRedisRelay(hub, client)
+
+	sub := &Client{hub: hub, workspaceID: "ws-1", userID: "u-1", send: make(chan []byte, 4)}
+	hub.mu.Lock()
+	hub.clients[sub] = true
+	hub.mu.Unlock()
+	hub.subscribe(sub, ScopeWorkspace, "ws-1")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	relay.mu.Lock()
+	relay.consumers[sk(ScopeWorkspace, "ws-1")] = &scopeConsumer{cancel: cancel, done: make(chan struct{})}
+	relay.mu.Unlock()
+
+	relay.stopConsumer(ScopeWorkspace, "ws-1")
+
+	relay.mu.Lock()
+	_, stillPresent := relay.consumers[sk(ScopeWorkspace, "ws-1")]
+	relay.mu.Unlock()
+	if !stillPresent || ctx.Err() != nil {
+		t.Fatalf("stopConsumer canceled active room: stillPresent=%v ctxErr=%v", stillPresent, ctx.Err())
+	}
+}
+
+type noopAuthorizer struct{}
+
+func (noopAuthorizer) AuthorizeScope(context.Context, string, string, string, string) (bool, error) {
+	return true, nil
+}
+
+func TestHubSetAuthorizerConcurrentWithHandleSubscribe(t *testing.T) {
+	hub := NewHub()
+	c := &Client{
+		hub:         hub,
+		workspaceID: "ws-1",
+		userID:      "u-1",
+		send:        make(chan []byte, 64),
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			hub.SetAuthorizer(noopAuthorizer{})
+			hub.SetAuthorizer(nil)
+		}
+	}()
+	for range 50 {
+		c.handleSubscribe(ScopeTask, "task-1")
+	}
+	<-done
+}

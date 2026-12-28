@@ -390,6 +390,12 @@ func (r *RedisRelay) startConsumer(parent context.Context, scopeType, scopeID st
 func (r *RedisRelay) stopConsumer(scopeType, scopeID string) {
 	key := sk(scopeType, scopeID)
 	r.mu.Lock()
+	// Re-check local subscribers under r.mu: onLastSubscriber fires after Hub unlocks
+	// and can be overtaken by a new subscription's onFirstSubscriber callback.
+	if r.hub != nil && r.hub.HasLocalSubscribers(scopeType, scopeID) {
+		r.mu.Unlock()
+		return
+	}
 	c, ok := r.consumers[key]
 	if ok {
 		delete(r.consumers, key)
