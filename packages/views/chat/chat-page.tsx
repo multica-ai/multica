@@ -31,6 +31,7 @@ import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatContextItems } from "./components/use-chat-context-items";
+import { useComposerFocusRequest } from "./components/use-chat-input-focus";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
@@ -71,6 +72,17 @@ export function ChatPage() {
     isActive: isSurfaceActive,
   });
   const contextItems = useChatContextItems(c.wsId, isSurfaceActive);
+  // A switch to a chat (this page's list, the command palette, the sidebar's
+  // Chat peek) leaves a composer focus request for this page; it is taken
+  // once the chat shows here with its draft loaded. A page load, a reload,
+  // Back/Forward or a `?session=` link leaves none.
+  const composerFocus = useComposerFocusRequest({
+    surface: "page",
+    isActive: isSurfaceActive,
+    sessionId: c.activeSessionId,
+    ready: !!c.currentSession && c.agentsSettled,
+    disabled: c.conversation.inputDisabled,
+  });
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
@@ -367,6 +379,10 @@ export function ChatPage() {
         allowBodyFocusRedirect
         onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
         inputContextItems={contextItems}
+        extraFocusRequest={composerFocus.focusRequest}
+        appliedFocusRequest={composerFocus.appliedFocusRequest}
+        onFocusRequestApplied={composerFocus.onFocusRequestApplied}
+        onComposerDraftLoaded={composerFocus.onDraftLoaded}
         emptyState={
           <div
             key={c.activeSessionId ?? "new"}
