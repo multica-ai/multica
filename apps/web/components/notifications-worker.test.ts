@@ -24,18 +24,22 @@ function load(origin: string, windows: object[] = []) {
   return { emit, click, openWindow, showNotification };
 }
 
-it("routes through one open workspace without reloading it or opening another tab", async () => {
+it.each([
+  ["/dev/issues", "/dev/inbox?issue=1"],
+  // The initial client URL may still match after an in-app navigation away.
+  ["/dev/inbox?issue=1", "/dev/inbox?issue=1"],
+  ["/dev/chat?session=2", "/dev/chat?session=2"],
+])("routes from initial URL %s to %s in one open workspace without reloading", async (initial, path) => {
   const origin = "https://one.example.org";
   const login = { url: origin + "/login", focus: vi.fn(), postMessage: vi.fn() };
   const workspace = () => ({
-    url: origin + "/dev/issues", focus: vi.fn(), navigate: vi.fn(),
+    url: origin + initial, focus: vi.fn(), navigate: vi.fn(),
     postMessage: vi.fn((message, ports?: MessagePort[]) => {
       if (message.type === "notification-ready") ports?.[0]?.postMessage(true);
     }),
   });
   const tabs = [workspace(), workspace()];
   const { click, openWindow } = load(origin, [login, ...tabs]);
-  const path = "/dev/inbox?issue=1";
   await click(path);
   expect(openWindow).not.toHaveBeenCalled();
   expect(login.focus).not.toHaveBeenCalled();

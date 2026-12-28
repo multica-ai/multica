@@ -49,12 +49,12 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     const windows = clients.filter((tab) => tab.frameType !== "nested");
-    const exact = windows.find((tab) => tab.url === target.href);
-    const tab = exact ?? await findDashboard(windows);
+    const tab = await findDashboard(windows);
     if (tab) {
       try {
         await tab.focus();
-        if (!exact) tab.postMessage({ type: "notification-open", path: data.path });
+        // Client.url can still show the initial URL after in-app navigation.
+        tab.postMessage({ type: "notification-open", path: data.path });
         return;
       } catch { /* tab closed before focus */ }
     }
