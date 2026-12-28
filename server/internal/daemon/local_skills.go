@@ -253,6 +253,8 @@ func localSkillRootsForProvider(provider string) ([]localSkillRoot, bool, error)
 				}
 			}
 			providerRoot = filepath.Join(qwenpawHome, "skill_pool")
+		case "areal":
+			// Only the universal ~/.agents/skills root applies.
 		case "mcode":
 			// MCode's default data directory is ~/.minimax; global skills live
 			// directly below it. Project skills are injected separately under

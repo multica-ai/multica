@@ -171,6 +171,7 @@ var acpDeliverableCases = []acpDeliverableCase{
 	{backend: "zeroclaw", binary: "zeroclaw", notification: "session/update"},
 	{backend: "traecli", binary: "traecli", notification: "session/update"},
 	{backend: "grok", binary: "grok", notification: "session/update"},
+	{backend: "areal", binary: "areal-harness", notification: "session/update"},
 	{backend: "mcode", binary: "mcode", notification: "session/update"},
 	{backend: "devin", binary: "devin", notification: "session/update"},
 	{backend: "kiro", binary: "kiro-cli", notification: "session/notification", camelUpdates: true},
@@ -278,6 +279,13 @@ func runACPDeliverableTurn(t *testing.T, c acpDeliverableCase, env map[string]st
 	fakePath := filepath.Join(t.TempDir(), c.binary)
 	writeTestExecutable(t, fakePath, []byte(fakeACPDeliverableScript(c)))
 
+	if c.backend == "areal" {
+		taskEnv := map[string]string{"MULTICA_TASK_CONFIG_ROOT": t.TempDir(), "MULTICA_CLI_PATH": fakePath}
+		for key, value := range env {
+			taskEnv[key] = value
+		}
+		env = taskEnv
+	}
 	backend, err := New(c.backend, Config{ExecutablePath: fakePath, Logger: slog.Default(), Env: env})
 	if err != nil {
 		t.Fatalf("new %s backend: %v", c.backend, err)

@@ -34,6 +34,7 @@ Multica currently detects these commands:
 | Hermes Agent | `hermes` | [Hermes quickstart](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart/) |
 | Kimi CLI | `kimi` | [Kimi CLI](https://github.com/MoonshotAI/kimi-cli) |
 | Kiro CLI | `kiro-cli` | [Install Kiro CLI](https://kiro.dev/docs/cli/installation/) |
+| AReaL Harness | `areal-harness` | [AReaL Harness CLI](https://github.com/areal-project/AReaL-Harness/releases) |
 | MiniMax Code | `mcode` | [Install MiniMax Code CLI](https://www.npmjs.com/package/@minimax-ai/code) |
 | Muse Code | `muse` | [Install Muse Code](https://dev.meta.ai/docs/muse-code) |
 | ZCode | `zcode` / ZCode Desktop | [ZCode](https://zcode.z.ai/) |
@@ -75,6 +76,7 @@ Below the minimum version, the daemon does not register the corresponding runtim
 | Grok | 0.2.89 |
 | Qwen Code | 0.20.0 |
 | Factory Droid | 1.8.0 |
+| AReaL Harness | 0.1.30 |
 | MiniMax Code | 0.1.2 |
 | Muse Code | 1.4.10 |
 | OpenCode | 1.1.54 |
@@ -143,6 +145,12 @@ The daemon registers DeepSeek Harness only after `dsh --profile multica --probe`
 Devin runs locally through `devin acp`, not cloud Devin VMs. Run `devin auth login` first. Multica checks the binary's version, not ACP's `agentInfo.version` (which can be `0.0.0-dev`).
 
 </Accordion>
+<Accordion title="AReaL Harness" id="areal-harness">
+
+Run `areal-harness acp --setup` as the daemon user, then check available models with `areal-harness models --json`. Use the full `provider:model` ID. HTTP MCP accepts a single Bearer authorization header or no headers.
+
+</Accordion>
+
 <Accordion title="MiniMax Code" id="minimax-code">
 
 Install a supported Node.js release (`>=22.19 <23` or `>=24 <27`) and run `npm install --global @minimax-ai/code@latest`. A global npm install places `mcode` on npm's global binary path; if `command -v mcode` or `Get-Command mcode` cannot find it, add that path to `PATH`. Then run `mcode login`. The model picker lists the models and thinking-effort levels your local MCode CLI reports, and Multica applies the pick to the session. The picker was verified on 0.7.4; a CLI that advertises neither leaves the list empty, and registering the runtime still only needs 0.1.2.

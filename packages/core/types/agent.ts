@@ -144,6 +144,7 @@ export const RUNTIME_PROFILE_PROTOCOL_FAMILIES = [
   "qwenpaw",
   "droid",
   "amp",
+  "areal",
   "mcode",
   "muse",
   "devin",

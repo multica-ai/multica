@@ -93,7 +93,7 @@ exit 0
 	}
 	acpScript := strings.Replace(fakeACPStopReasonScript(), "while IFS= read -r line; do",
 		runScopeLeftoverScript+"while IFS= read -r line; do", 1)
-	for _, name := range []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "mcode", "reasonix", "opencode"} {
+	for _, name := range []string{"kimi", "hermes", "kiro", "devin", "dim", "qoder", "traecli", "zeroclaw", "qwenpaw", "grok", "areal", "mcode", "reasonix", "opencode"} {
 		cases[name] = acpScript
 	}
 
@@ -110,12 +110,14 @@ exit 0
 				CLIVersion:     "1.15.0",
 				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Env: map[string]string{
-					"SCOPE_PID_FILE":     pidFile,
-					"ACP_STOP_REASON":    "end_turn",
-					"IS_SANDBOX":         "1",
-					"HOME":               t.TempDir(),
-					"KIMI_CODE_HOME":     t.TempDir(),
-					opencodeTransportEnv: "",
+					"MULTICA_TASK_CONFIG_ROOT": t.TempDir(),
+					"MULTICA_CLI_PATH":         fakePath,
+					"SCOPE_PID_FILE":           pidFile,
+					"ACP_STOP_REASON":          "end_turn",
+					"IS_SANDBOX":               "1",
+					"HOME":                     t.TempDir(),
+					"KIMI_CODE_HOME":           t.TempDir(),
+					opencodeTransportEnv:       "",
 				},
 			})
 			if err != nil {

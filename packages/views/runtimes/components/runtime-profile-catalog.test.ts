@@ -69,6 +69,10 @@ describe("buildRuntimeCatalog", () => {
 });
 
 describe("runtimeTypeLabel", () => {
+  it("uses the AReaL Harness product name in the profile picker", () => {
+    expect(runtimeTypeLabel("areal")).toBe("AReaL Harness");
+  });
+
   // The picker and the profile it creates must not disagree about what the
   // target is called: every surface reads the label from here.
   it("names a target whose product name differs from its stored id", () => {
