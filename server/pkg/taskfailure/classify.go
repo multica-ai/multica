@@ -564,10 +564,27 @@ func classifyAgentErrorText(lower string) Reason {
 		"initialize failed",
 	):
 		return ReasonAgentProcessFailure
+
+	// 14. ZCode account sign-in. Last on purpose: the hint only says that
+	//     ZCode's credential request was rejected earlier in the run, so any
+	//     rule above that recognizes the failure itself knows more.
+	case strings.Contains(lower, zcodeAccountSignInHintLower):
+		return ReasonAgentMissingConfig
 	}
 
 	return ReasonAgentUnknown
 }
+
+// ZcodeAccountSignInHint is the sentence the ZCode adapter (pkg/agent/zcode.go)
+// adds to a failure after it rejected ZCode's request to decrypt the stored
+// account credentials. Classify reads it back as missing_config, the reason
+// whose error text clients show without a hover. It is stored in the task's
+// error, so keep it clear of the phrases the other rules and the resume guards
+// match.
+const ZcodeAccountSignInHint = "Models from a ZCode account sign-in can't run in Multica. " +
+	"Use a model from an API-key connection instead: https://multica.ai/docs/providers#zcode"
+
+var zcodeAccountSignInHintLower = strings.ToLower(ZcodeAccountSignInHint)
 
 // providerUnconfiguredPhrase is the runtime's wording for "I resolved no LLM
 // provider at all" — structurally a configuration gap, not a rejected
