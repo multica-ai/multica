@@ -1363,9 +1363,17 @@ func compareVersion4(a, b [4]int) int {
 	return 0
 }
 
-// dshDesktopAppBundlePaths finds the CLI launchers shipped by the official
-// DeepSeek Harness and community DSH Desktop apps when the launchers are absent
-// from PATH. Installations outside the default locations can use MULTICA_DSH_PATH.
+// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that a
+// desktop app manages: the community DSH Desktop, or the official DeepSeek
+// Harness. The community app never installs `dsh` onto PATH and the official one
+// only does when the user opts in, so a GUI-launched daemon misses it on
+// exec.LookPath and the login-shell fallback cannot rescue it either — a user's
+// rc files have no reason to know that path.
+//
+// Only DEFAULT locations are covered, and nothing here reads an install receipt
+// or the registry, so an install put somewhere else still needs
+// MULTICA_DSH_PATH. This is a convenience for the common case, never a contract
+// — which is why a miss falls through to "dsh not found" rather than to a guess.
 var dshDesktopAppBundlePaths = func() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1381,15 +1389,25 @@ var dshDesktopAppBundlePaths = func() []string {
 // The alternative leaves the Windows branch testable only on Windows, which in
 // this package has meant untested.
 //
-// Prefer the community app's generated shims. On macOS, the official launcher
-// also uses its bundled Electron runtime, so it ranks ahead of the community
-// app's bundle script, which needs Node on PATH.
+// Generated shims come first on BOTH platforms, and that order is the point: a
+// shim runs the Desktop app's own Electron binary as node, by absolute path, so
+// it needs nothing on PATH. The macOS app-bundle script below is the same CLI
+// entered through `#!/usr/bin/env node`, so it only works on a machine that
+// happens to have node installed.
+//
+// The official app's launcher comes after every community candidate, so
+// installing it next to a working community app does not switch the CLI under an
+// existing `multica` profile whose bridge may not support the other DSH version.
+// MULTICA_DSH_PATH selects the official launcher explicitly.
 func dshDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
 	paths := dshDesktopShimCandidates(dshDesktopAppDataDir(goos, env, home), dshDesktopShimNames(goos))
 	if goos == "darwin" {
+		// The CLI entry points inside the app bundles. System-wide
+		// /Applications before the per-user ~/Applications, matching
+		// codexDesktopAppBundlePaths.
 		for _, bundle := range []string{
-			"DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
 			"DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js",
+			"DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
 		} {
 			paths = append(paths, filepath.Join("/Applications", bundle))
 			if home != "" {
