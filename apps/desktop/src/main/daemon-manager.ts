@@ -2024,16 +2024,17 @@ export function setupDaemonManager(
     }
     hiddenQuitWindows = [];
   };
-  const show = (options: MessageBoxOptions) => {
+  const confirm = async (options: MessageBoxOptions) => {
     const window = getMainWindow();
-    return window && !window.isDestroyed() && window.isVisible()
-      ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
+    const { response, checkboxChecked } = await (window && !window.isDestroyed() && window.isVisible()
+      ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+    return { confirmed: response !== options.cancelId, checkboxChecked };
   };
   const handleQuit = createDaemonQuitHandler({
     loadPrefs,
     activity: quitActivity,
     update: () => options.updater?.quitUpdate(),
-    confirm: (activity, stopping) => show(quitConfirmationOptions(currentLanguage(), activity, stopping)),
+    confirm: (activity, stopping) => confirm(quitConfirmationOptions(currentLanguage(), activity, stopping)),
     skipIdleConfirmation: async () => {
       try {
         await savePrefs({ ...await loadPrefs(), confirmQuitWhenIdle: false });
@@ -2094,7 +2095,7 @@ export function setupDaemonManager(
       const health = active ? await fetchProfileHealth(active) : null;
       const daemonStopped = Boolean(active && !daemonStatusAlive(health?.status)
         && await daemonProcessIsConfirmedAbsent(active.name));
-      return (await show(quitFailureOptions(currentLanguage(), daemonStopped))).response === 1;
+      return (await confirm(quitFailureOptions(currentLanguage(), daemonStopped))).confirmed;
     },
     quit: (install) => {
       stopLogTail();

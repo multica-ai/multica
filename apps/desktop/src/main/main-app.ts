@@ -1520,10 +1520,9 @@ function startPrimaryInstance(): void {
         // Fall back to the tray's latest known active count.
       }
       if (activeCount > 0) {
-        const { response } = await dialog.showMessageBox(
-          stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount),
-        );
-        if (response !== 1) return;
+        const options = stopDaemonConfirmationOptions(getEffectiveLocale(), activeCount);
+        const { response } = await dialog.showMessageBox(options);
+        if (response === options.cancelId) return;
       }
       void daemonController.stop();
     };
