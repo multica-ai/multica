@@ -601,9 +601,16 @@ export function ChatInput({
   // yet, so this works even on the first render of a freshly-mounted compose
   // box. `0` is inert on purpose. Handled requests are reported back so the
   // owner can stop passing them to a later composer.
+  //
+  // Loading another draft keeps the previous draft's caret offset, so the first
+  // focus in a draft goes to its end. Later ones (the window reopening on the
+  // same chat) leave the caret where the person left it.
+  const lastFocusedDraftKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!focusRequest) return;
-    editorRef.current?.focus();
+    const heldDraftKey = editorDraftKeyRef.current;
+    editorRef.current?.focus(lastFocusedDraftKeyRef.current === heldDraftKey ? undefined : "end");
+    lastFocusedDraftKeyRef.current = heldDraftKey;
     onFocusRequestApplied?.(focusRequest);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [focusRequest]);
