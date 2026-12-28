@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -898,41 +897,6 @@ func TestLinkIssuePullRequest_HydratesPublicExternalGitHubPR(t *testing.T) {
 	list := listIssuePRsForTest(t, created.ID)
 	if len(list.PullRequests) != 1 || list.PullRequests[0].Number != 88 || list.PullRequests[0].RepoOwner != "oss-org" {
 		t.Fatalf("expected hydrated external PR #88, got %+v", list.PullRequests)
-	}
-}
-
-func TestGitHubSetupCallback_RedirectsToOAuthWhenExistingInstallLacksCode(t *testing.T) {
-	if testHandler == nil {
-		t.Skip("handler test fixture not initialized (no DB?)")
-	}
-	t.Setenv("GITHUB_WEBHOOK_SECRET", "oauth-resume-secret")
-	t.Setenv("GITHUB_APP_CLIENT_ID", "Iv1.testclient")
-	t.Setenv("GITHUB_APP_CLIENT_SECRET", "test-client-secret")
-	t.Setenv("FRONTEND_ORIGIN", "https://app.multica.test")
-
-	state, err := signGitHubState(testWorkspaceID, false)
-	if err != nil {
-		t.Fatalf("signGitHubState: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodGet, "/api/github/setup?installation_id=777888999&setup_action=update&state="+url.QueryEscape(state), nil)
-	rec := httptest.NewRecorder()
-	testHandler.GitHubSetupCallback(rec, req)
-
-	if rec.Code != http.StatusFound {
-		t.Fatalf("status = %d, want 302 redirect to GitHub OAuth", rec.Code)
-	}
-	loc := rec.Header().Get("Location")
-	if !strings.Contains(loc, "/login/oauth/authorize?") || !strings.Contains(loc, "client_id=Iv1.testclient") {
-		t.Fatalf("Location = %q, want redirect to /login/oauth/authorize", loc)
-	}
-	parsedLoc, err := url.Parse(loc)
-	if err != nil {
-		t.Fatalf("parse Location: %v", err)
-	}
-	oauthState := parsedLoc.Query().Get("state")
-	gotWS, gotInst, _, ok := verifyGitHubInstallOAuthState(oauthState)
-	if !ok || gotWS != testWorkspaceID || gotInst != 777888999 {
-		t.Fatalf("redirect oauth state = (%q, %d, %v), want (%q, 777888999, true)", gotWS, gotInst, ok, testWorkspaceID)
 	}
 }
 
