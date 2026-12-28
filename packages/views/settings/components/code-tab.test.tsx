@@ -519,4 +519,18 @@ describe("CodeTab — pull requests", () => {
       });
     },
   );
+
+  it("keeps the GitHub connection status single-line without clipping action focus rings", () => {
+    installationsRef.current = { installations: [], configured: false, can_manage: true };
+    workspaceRef.current.settings = {};
+
+    render(<CodeTab />, { wrapper: Wrapper });
+
+    const status = screen.getByText("Not connected");
+    expect(status).toHaveClass("shrink-0", "whitespace-nowrap");
+    const row = status.closest('[data-settings-anchor="github"]');
+    expect(row).toHaveClass("flex-wrap");
+    const actionsBtn = screen.getByRole("button", { name: "GitHub actions" });
+    expect(actionsBtn.closest(".overflow-x-auto")).toBeNull();
+  });
 });

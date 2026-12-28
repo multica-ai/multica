@@ -354,6 +354,7 @@ export function ProjectChatView({ project, sessionId }: Props) {
         <RuntimeRequiredBanner agentName={leadAgent.name} />
       ) : null}
       <ChatComposer
+        sessionId={sessionId}
         value={draft}
         onChangeText={(next) => setDraft(draftKey, next)}
         onSend={handleSend}

@@ -92,6 +92,9 @@ type wsRPCClient struct {
 	// taskTerminalHints records that the attached connection's server pushes
 	// daemon:task_terminal hints. Reset by attach, exactly like rpcV1Supported.
 	taskTerminalHints bool
+	// localPRHints records that the attached connection's server pushes
+	// daemon:local_prs_changed to it. Reset by attach.
+	localPRHints bool
 	// taskCheckSupported records that the attached connection's server answers
 	// tasks.check; taskCheckOK that the latest one on it succeeded. Both are
 	// reset by attach.
@@ -121,6 +124,7 @@ func (c *wsRPCClient) attach(sendFrame func([]byte) (*wsOutbound, error)) uint64
 	c.generation++
 	c.rpcV1Supported = false
 	c.taskTerminalHints = false
+	c.localPRHints = false
 	c.taskCheckSupported = false
 	c.taskCheckOK = false
 	c.sendFrame = sendFrame
@@ -170,6 +174,30 @@ func (c *wsRPCClient) supportsTaskTerminalHints() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sendFrame != nil && c.taskTerminalHints
+}
+
+// markLocalPRHintsSupported records, for the connection identified by
+// generation, that its server advertised protocol.DaemonCapabilityLocalPRHintV1.
+func (c *wsRPCClient) markLocalPRHintsSupported(generation uint64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.sendFrame != nil && c.generation == generation {
+		c.localPRHints = true
+	}
+	c.mu.Unlock()
+}
+
+// supportsLocalPRHints reports whether a live connection is attached and its
+// server pushes daemon:local_prs_changed to it.
+func (c *wsRPCClient) supportsLocalPRHints() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendFrame != nil && c.localPRHints
 }
 
 // markTaskCheckSupported records, for the connection identified by generation,

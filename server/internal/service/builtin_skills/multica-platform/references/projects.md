@@ -102,7 +102,7 @@ clear a date; an unset flag leaves it untouched.
 
 `--lead-agent` is distinct from legacy `--lead` (project lead metadata):
 `--lead-agent` binds the Project's canonical Lead Agent and main chat session
-(requires the workspace's `multica_v1` workbench feature flag). Opening kickoff
+(requires the workspace's `new_project` or `multica_v1` workbench feature flag). Opening kickoff
 turns are off by default in the CLI; pass `--kickoff` to trigger one on creation
 or first-time binding. Unbinding requires `--clear-lead-agent`, which archives
 the main chat, cancels queued tasks, and disables proactive check-in. Proactive

@@ -4,12 +4,12 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  ArrowDownToLine,
   Check,
   ChevronDown,
   FileArchive,
   FolderOpen,
   Loader2,
-  Sparkles,
   X,
 } from "@multica/ui/icons";
 import { toast } from "sonner";
@@ -707,7 +707,7 @@ export function ImportSquadModal({
                 </>
               ) : (
                 <>
-                  <Sparkles className="size-3.5" />
+                  <ArrowDownToLine className="size-3.5" />
                   {t(($) => $.import_dialog.submit)}
                 </>
               )}

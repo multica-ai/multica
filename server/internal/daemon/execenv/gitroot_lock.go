@@ -191,7 +191,7 @@ type gitRootHolder struct {
 // gitSection names the work a task is about to do under the lock.
 type gitSection struct {
 	TaskID string
-	Op     string // "prepare", "finalize", "discard"
+	Op     string // "prepare", "finalize", "discard", "release"
 }
 
 func (h gitRootHolder) describe(now time.Time) string {

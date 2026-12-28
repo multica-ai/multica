@@ -117,6 +117,8 @@ Desktop은 macOS 메뉴 막대와 Windows·Linux 시스템 트레이에 로컬 �
 
 수동 확인이나 다운로드에 실패하면 설정에 짧은 안내와 **다시 시도** 버튼이 표시됩니다. 다시 시도하는 동안 현재 버전을 계속 사용할 수 있습니다.
 
+업데이트 설정이 빠진 macOS용 0.14.1은 한 번 수동으로 업데이트해야 합니다. Desktop을 종료하고 [다운로드 페이지](https://multica.ai/download)에서 macOS와 호환되는 0.14.3 이상 버전을 설치하세요. **다시 시도**로는 설치된 앱에서 누락된 파일을 복구할 수 없습니다.
+
 업데이트는 운영체제와 프로세서 아키텍처에 따라 배포됩니다.
 
 - Windows arm64와 macOS x64(Intel)는 각각 별도 업데이트 소스를 사용합니다.
@@ -222,7 +224,7 @@ C:\Users\<사용자>\AppData\Local\Programs\@multicadesktop\resources\app.asar.u
 
 오탐입니다. `!ml` 접미사는 이 판정이 악성코드 시그니처 일치가 아니라 Defender의 머신러닝 휴리스틱에서 나왔다는 뜻입니다. Multica의 Windows 빌드는 아직 Authenticode 코드 서명을 하지 않았고, 갓 배포된 서명 없는 바이너리가 백그라운드 프로세스를 띄우고 네트워크 연결을 여는 바이너리는 이런 휴리스틱에서 의심스럽게 평가되기 쉽습니다. 모든 Windows 산출물은 이 저장소의 공개 소스에서 GitHub Actions로 빌드됩니다.
 
-직접 검증할 수도 있습니다. 모든 GitHub 릴리스에는 CLI 아카이브 전체를 포함한 `checksums.txt`가 함께 게시됩니다.
+직접 검증할 수도 있습니다. 모든 GitHub 릴리스에는 CLI 아카이브와 데스크톱 패키지 전체를 포함한 `checksums.txt`가 함께 게시됩니다.
 
 ```powershell
 Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256

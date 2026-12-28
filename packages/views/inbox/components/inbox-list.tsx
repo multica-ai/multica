@@ -86,6 +86,7 @@ export function InboxList({
   view,
   selectedKey,
   keptRow,
+  openQuestions,
   onLoadMore,
   loadingMore = false,
   loadMoreError = false,
@@ -106,6 +107,8 @@ export function InboxList({
   selectedKey: string;
   /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
   keptRow?: InboxListKeptRow | null;
+  /** Open questions to mark a row with, by notification id (`v1OpenQuestionMarks`). */
+  openQuestions?: ReadonlyMap<string, number>;
   onLoadMore?: () => void;
   loadingMore?: boolean;
   loadMoreError?: boolean;
@@ -324,6 +327,7 @@ export function InboxList({
                     isSelected={rowKey === selectedKey}
                     kept={keptRow?.itemId === item.id ? keptRow.label : null}
                     settled={keptRow?.itemId === item.id && keptRow.settled}
+                    openQuestions={openQuestions?.get(item.id)}
                     onClick={() => selectItem(item)}
                     onAction={() => onAction(item.id)}
                   />
@@ -389,6 +393,7 @@ export function InboxList({
           isSelected={rowKey === selectedKey}
           kept={keptRow?.itemId === item.id ? keptRow.label : null}
           settled={keptRow?.itemId === item.id && keptRow.settled}
+          openQuestions={openQuestions?.get(item.id)}
           onClick={() => selectItem(item)}
           onAction={() => onAction(item.id)}
         />

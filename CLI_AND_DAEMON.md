@@ -306,6 +306,20 @@ multica daemon gc --output json
 
 Reclaims disk space from daemon workspaces and repository caches on demand. When the daemon for the active profile is running (and `--workspaces-root` is not overridden to another root), the request is delegated to the live daemon so in-memory running-task and local-environment guards remain authoritative; when the daemon is stopped, GC runs directly against the workspaces root. `daemon gc` is unavailable inside a daemon-managed agent task.
 
+### Managing Runtimes
+
+```bash
+multica runtime list
+multica runtime rename <runtime-id> "Office Mac"            # Add --machine to relabel runtimes on the same machine
+multica runtime concurrency <runtime-id> 2                  # Cap combined runs across all agents on this runtime (1–50)
+multica runtime concurrency <runtime-id> none               # Remove the runtime-wide concurrency cap
+multica runtime usage <runtime-id> --days 30
+multica runtime activity <runtime-id>
+multica runtime update <runtime-id> --target-version <version> --wait
+```
+
+`runtime concurrency` caps how many runs may be in progress at once across every agent bound to that runtime (unset by default; accepts `1`–`50` or `none`). Each agent's own concurrency limit and the daemon's `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` cap still apply. Only the runtime owner or a workspace owner/admin can rename a runtime or change its concurrency limit; with `rename --machine`, in the current workspace non-admin owners relabel only their own runtimes on that machine while workspace owners/admins relabel every runtime on it.
+
 ### Supported Agents
 
 The daemon auto-detects these AI CLIs on your PATH:
@@ -428,7 +442,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Agent idle watchdog | `--agent-idle-watchdog` | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` (`0` disables the daemon's idle and tool watchdogs). A Codex `clock.sleep` pauses the idle timer until the sleep finishes or reaches its announced end, capped at `12h` |
 | Agent tool watchdog | `--agent-tool-watchdog` | `MULTICA_AGENT_TOOL_WATCHDOG` | same as the idle watchdog (`0` = never force-stop during a tool call) |
 | Codex semantic inactivity timeout | `--codex-semantic-inactivity-timeout` | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | Larger of the idle and tool budgets, or `10m` when the daemon watchdogs are off. During `clock.sleep`, Codex allows at least this long and waits until the announced end (capped at `12h`) plus up to `1m` |
-| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (keeps the built-in `60s` ceiling) |
+| Codex first-turn no-progress timeout | — | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` (checks a silent first turn every `60s`: ends it if Codex could not load its model catalog, never started the turn, or has stayed offline for `60s`; otherwise keeps waiting, including through numbered Codex retries such as `Reconnecting... 2/5`. The whole wait ends after `6m`). A positive value is a fixed limit |
 | Codex handshake timeout | `--codex-handshake-timeout` | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start` and `thread/resume`: `60s` (an explicit value overrides both budgets globally) |
 | [Codex user hooks](https://multica.ai/docs/daemon-runtimes#codex-hooks) | — | `MULTICA_CODEX_INHERIT_USER_HOOKS` | Off. `1` enables inheritance and `0` disables it, overriding the profile. Restart the daemon after changes. |
 | Codex turn-interrupt timeout | — | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` (bounded grace period for `turn/interrupt` acknowledgement and `turn/completed`; tune from the logged interrupt latency on unusually slow hosts) |
@@ -701,6 +715,7 @@ Passing no `<workspace-id>` resolves to the current default workspace, so `multi
 
 ```bash
 multica workspace member list <workspace-id>
+multica workspace member invite teammate@example.com --role member   # --role member (default) or admin
 ```
 
 ### Repositories & Sparse Checkout

@@ -27,6 +27,22 @@ SELECT * FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentAccessRows :many
+-- Visibility-only projection for ListAllAgents callers. `instructions`,
+-- `mcp_config` and `custom_env` live in TOAST and are discarded by every
+-- visibility check; selecting only the fields the predicate reads avoids
+-- de-TOASTing every agent row on chat / wakeup / aggregation request paths.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC;
+
+-- name: ListAgentAccessRowsAnyKind :many
+-- Visibility-only projection including system execution carriers, matching
+-- ListAllAgentsAnyKind for restrictedAgentIDs.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC;
+
 -- name: GetAgent :one
 SELECT * FROM agent
 WHERE id = $1;
@@ -3588,6 +3604,16 @@ ORDER BY a.created_at ASC;
 
 -- name: ListTasksByIssue :many
 SELECT * FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC;
+
+-- name: ListIssueHandoffTasks :many
+-- The issue timeline only classifies handoff_foldable from a task's identity,
+-- status and planned/delivered comment links. The full task row also carries
+-- result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+-- projection narrow so opening a long issue does not load its whole run history.
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
 WHERE issue_id = $1
 ORDER BY created_at DESC;
 

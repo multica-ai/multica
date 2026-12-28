@@ -168,7 +168,7 @@ A run that could not record its branch — it failed before finishing, the recor
 </Accordion>
 <Accordion title="Nothing is silently dropped" id="nothing-is-silently-lost">
 
-During a worktree run, a tracked runtime instruction file such as `CLAUDE.md` or `AGENTS.md` is marked `skip-worktree` in the task's private index. This keeps the injected brief out of the agent's commits without changing your checkout. Intentional edits to that file remain uncommitted until cleanup restores normal tracking: they follow the delivery rules below. Untracked runtime files and skill directories still need to be excluded from the agent's commits.
+During a worktree run, a tracked runtime instruction file such as `CLAUDE.md` or `AGENTS.md` is marked `skip-worktree` in the task's private index. This keeps the injected brief out of the agent's commits without changing your checkout. Intentional edits to that file remain uncommitted until cleanup restores normal tracking: they follow the delivery rules below. Files Multica adds that your repository does not track, such as a newly created `CLAUDE.md` or `AGENTS.md`, skills, and `.multica/` context files, are ignored by the git commands the agent runs, so they stay out of its commits too. The agent can still commit its own new files in those directories. If it writes its own content into the instruction file Multica created, that content also follows the rules below. A negated pattern in your `.gitignore` (such as `!CLAUDE.md`) overrides this.
 
 Nothing the agent leaves uncommitted is deleted with the worktree, including when the run fails partway. Where it goes depends on whether the agent committed during the run:
 
@@ -189,7 +189,7 @@ Its branch is deleted rather than left as an empty entry in `git branch`, unless
 </Accordion>
 <Accordion title="The branch and hidden refs left in your repo" id="what-stays-in-your-repo">
 
-The daemon normally removes the worktree when the run finishes. If the same agent continues the conversation in the same local directory, the daemon can recreate the worktree at the previous path so the CLI can resume its session. It never overwrites a worktree kept for recovery.
+The daemon normally removes the worktree when the run finishes. If an environment started with `multica env start` still runs from it, the worktree stays until that [environment](/environments) ends. Its branch is released right away, so later runs continue the same branch, in a worktree of their own. If the same agent continues the conversation in the same local directory, the daemon can recreate the worktree at the previous path so the CLI can resume its session. It never overwrites a worktree kept for recovery.
 
 What persists in your repo is the branch; one hidden ref per branch under `refs/multica/local-state/`, recording who owns it and what your directory looked like when it was last continued; and one hidden ref under `refs/multica/leftovers/` for each run that left uncommitted changes after making commits of its own.
 

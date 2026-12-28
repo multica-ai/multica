@@ -169,7 +169,7 @@ AI 代理看到什麼、你拿回什麼：
 </Accordion>
 <Accordion title="不會靜默丟東西" id="nothing-is-silently-lost">
 
-在 worktree 執行期間，受追蹤的執行時指令檔（如 `CLAUDE.md` 或 `AGENTS.md`）會在任務獨立的索引中標記為 `skip-worktree`，避免注入的簡報進入代理的提交，不影響你的 checkout。對該檔案的正常修改會保持未提交狀態，直到清理階段恢復追蹤，再依下列規則交付。未追蹤的執行時檔案和技能目錄仍需從代理的提交中排除。
+在 worktree 執行期間，受追蹤的執行時指令檔（如 `CLAUDE.md` 或 `AGENTS.md`）會在任務獨立的索引中標記為 `skip-worktree`，避免注入的簡報進入代理的提交，不影響你的 checkout。對該檔案的正常修改會保持未提交狀態，直到清理階段恢復追蹤，再依下列規則交付。Multica 新增、倉庫未追蹤的檔案（如新建的 `CLAUDE.md` 或 `AGENTS.md`、技能、`.multica/` 下的上下文檔案）會被 AI 代理執行的 git 命令忽略，同樣不會進入它的提交。AI 代理自己在這些目錄下新建的檔案仍可正常提交。如果 AI 代理在 Multica 新建的指令檔裡寫入自己的內容，這些內容也依下列規則交付。`.gitignore` 中的否定規則（如 `!CLAUDE.md`）會使忽略失效。
 
 AI 代理留下的未提交改動不會隨 worktree 一起刪除，執行中途失敗時同樣如此。它們去哪裡，取決於 AI 代理這次執行有沒有自己提交：
 
@@ -190,7 +190,7 @@ AI 代理留下的未提交改動不會隨 worktree 一起刪除，執行中途�
 </Accordion>
 <Accordion title="留在你倉庫裡的分支和隱藏 ref" id="what-stays-in-your-repo">
 
-執行結束時，守護行程通常會移除 worktree。同一個 AI 代理在同一本機目錄繼續這段對話時，守護行程可以在原路徑重建 worktree，讓 CLI 恢復工作階段。為了復原而保留的 worktree 不會被覆寫。
+執行結束時，守護行程通常會移除 worktree。如果用 `multica env start` 啟動的[環境](/environments)還在其中執行，worktree 會保留到該環境結束；分支會立即釋放，後續執行在各自的 worktree 裡繼續同一條分支。同一個 AI 代理在同一本機目錄繼續這段對話時，守護行程可以在原路徑重建 worktree，讓 CLI 恢復工作階段。為了復原而保留的 worktree 不會被覆寫。
 
 留在你倉庫裡的有：分支；每條分支對應的一個隱藏 ref（在 `refs/multica/local-state/` 下），記錄這條分支歸誰所有、以及上次續接時你目錄裡的內容；以及 AI 代理自己提交後又留下未提交改動的每次執行，各對應一個隱藏 ref（在 `refs/multica/leftovers/` 下）。
 

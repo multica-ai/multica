@@ -19,7 +19,7 @@ import {
   useSetChatSessionProject,
   useSetChatSessionArchived,
 } from "@multica/core/chat/mutations";
-import { useChatStore } from "@multica/core/chat";
+import { useChatStore, type ComposerFocusSurface } from "@multica/core/chat";
 import { refetchChatSessionsAfterCommit } from "@multica/core/chat/session-list";
 import { useChatProjectContextSupport } from "./use-chat-project-context-support";
 import {
@@ -138,8 +138,11 @@ export function hasInFlightPendingTask(
  */
 export function useChatWorkspaceController(opts?: {
   isActive?: boolean;
+  /** The surface a history pick asks to focus its compose box on. */
+  focusSurface?: ComposerFocusSurface;
 }) {
   const isActive = opts?.isActive ?? true;
+  const focusSurface = opts?.focusSurface ?? "page";
   const wsId = useWorkspaceId();
   const qc = useQueryClient();
   const activeSessionId = useChatStore((s) => s.activeSessionId);
@@ -148,6 +151,7 @@ export function useChatWorkspaceController(opts?: {
   const setActiveSession = useChatStore((s) => s.setActiveSession);
   const setSelectedAgentId = useChatStore((s) => s.setSelectedAgentId);
   const setSelectedProjectId = useChatStore((s) => s.setSelectedProjectId);
+  const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
   const user = useAuthStore((s) => s.user);
   const shell = useAppShell();
   const addsAgentToSidebar = V1_SIDEBAR_AGENTS_ENABLED && Boolean(shell?.v1Enabled);
@@ -418,7 +422,9 @@ export function useChatWorkspaceController(opts?: {
     ],
   );
 
-  const handleSelectSession = useCallback(
+  // Moves the selection without touching focus; the archive auto-advance uses
+  // it directly so archiving from the history list leaves focus in the list.
+  const selectSession = useCallback(
     (session: { id: string; agent_id: string; project_id?: string | null }) => {
       if (activeAgent && session.agent_id !== activeAgent.id) {
         uiLogger.info("selectSession (cross-agent)", {
@@ -431,6 +437,16 @@ export function useChatWorkspaceController(opts?: {
       setActiveSession(session.id);
     },
     [activeAgent, setSelectedAgentId, setActiveSession],
+  );
+
+  // The person picked a chat from the history: they came to continue it, so
+  // ask this surface to put the cursor in its compose box once it shows it.
+  const handleSelectSession = useCallback(
+    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+      requestComposerFocus(session.id, focusSurface);
+      selectSession(session);
+    },
+    [requestComposerFocus, focusSurface, selectSession],
   );
 
   const handleProjectChange = useCallback(
@@ -484,18 +500,18 @@ export function useChatWorkspaceController(opts?: {
       const idx = history.findIndex((s) => s.id === session.id);
       const next = history[idx + 1] ?? null;
       if (next) {
-        handleSelectSession(next);
+        selectSession(next);
         return { moved: true, targetSessionId: next.id, direction: "next" };
       }
       const prev = history[idx - 1] ?? null;
       if (prev) {
-        handleSelectSession(prev);
+        selectSession(prev);
         return { moved: true, targetSessionId: prev.id, direction: "prev" };
       }
       setActiveSession(null);
       return { moved: true, targetSessionId: null, direction: null };
     },
-    [activeSessionId, sessions, handleSelectSession, setActiveSession],
+    [activeSessionId, sessions, selectSession, setActiveSession],
   );
 
   const archiveSession = useCallback(
@@ -577,7 +593,7 @@ export function useChatController(opts?: {
   isActive?: boolean;
 }) {
   const isActive = opts?.isActive ?? true;
-  const workspace = useChatWorkspaceController({ isActive });
+  const workspace = useChatWorkspaceController({ isActive, focusSurface: "page" });
   const sessionMessages = useChatSessionMessages({
     sessionId: workspace.activeSessionId,
     enabled: isActive,

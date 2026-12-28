@@ -134,11 +134,11 @@ Detailed states and retry rules are in [Runs](/tasks).
 
 ## Concurrency limits
 
-One daemon executes at most 20 runs at a time by default; each agent at most 6. Effective concurrency is the smaller of the two.
+One daemon executes at most 20 runs at a time by default; each agent at most 6; each runtime has no separate cap by default, and can optionally cap combined runs across all agents bound to it (1–50). Effective concurrency is bounded by every active limit.
 
 Runs waiting for a Direct local directory do not use a daemon execution slot. They reacquire a slot before starting and still count as owned work for shutdown and update safety.
 
-Once a limit is reached, new runs keep queueing. Higher-priority runs start first, and each hour of waiting raises a run by one priority level, so newer urgent work cannot hold back an older run forever. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once.
+Once a limit is reached, new runs keep queueing. Higher-priority runs start first, and each hour of waiting raises a run by one priority level, so newer urgent work cannot hold back an older run forever. Adjust a single agent's concurrency in the agent settings, a runtime's cap under **Concurrency** on its detail page or with `multica runtime concurrency <runtime-id> <limit|none>` (runtime owner or workspace owner/admin), and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once.
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
@@ -166,7 +166,7 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 | OpenClaw | `mcp.servers` in `$CLAWDBOT_CONFIG_PATH`, or in `$OPENCLAW_STATE_DIR/openclaw.json` (default `~/.openclaw/openclaw.json`) |
 | CodeArts | `mcp` in `~/.codeartsdoer/codearts_cli.json` or `codearts_cli.jsonc` |
 
-Antigravity, CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configuration themselves at startup and combine it with what Multica sends, so the daemon does not pre-merge for them; doing so would start the same server twice. CodeBuddy keeps the Multica entry when names collide. Antigravity keeps its own: a server in `~/.gemini/config/mcp_config.json`, or in `.agents/mcp_config.json` at the root of the run's working directory, would replace the Multica server of the same name, so the run fails before Antigravity starts and names the server and the file. Rename one of the two to fix it. Other tools not in the table receive only the agent's configuration.
+Antigravity, CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configuration themselves at startup and combine it with what Multica sends, so the daemon does not pre-merge for them; doing so would start the same server twice. CodeBuddy keeps the Multica entry when names collide. Antigravity keeps its own: when a server in `~/.gemini/config/mcp_config.json`, or in `.agents/mcp_config.json` at the root of the run's working directory, has the same name as one you configured in Multica, the run uses Antigravity's entry, with that entry's command and credentials, and the run's transcript says which server it was and which files it is in. To use the Multica server instead, rename it in Multica or remove the entry from every file listed. If the server is one Multica added to the run itself, the run fails before Antigravity starts. Other tools not in the table receive only the agent's configuration.
 
 The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica" (for Antigravity, "Name conflict"). If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
 

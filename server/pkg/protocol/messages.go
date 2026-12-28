@@ -38,6 +38,12 @@ const (
 	// connection asks about all of its running tasks in one request instead of
 	// running a safety-net HTTP poll per task (MUL-12343).
 	DaemonCapabilityTaskCheckV1 = "task-check-v1"
+	// DaemonCapabilityLocalPRHintV1 is a server capability, sent in the
+	// WebSocket heartbeat ack: the server pushes EventDaemonLocalPRsChanged to
+	// this connection for the workspaces its runtimes belong to. Only then may
+	// the daemon poll a workspace without local PRs at its long safety-net
+	// interval (MUL-12420).
+	DaemonCapabilityLocalPRHintV1 = "local-pr-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -258,6 +264,12 @@ type RuntimeProfilesChangedPayload struct {
 // reconcile its workspace membership set. The server remains authoritative;
 // no workspace data is embedded in the event.
 type WorkspacesChangedPayload struct{}
+
+// LocalPRsChangedPayload names the workspace whose local-prs list the daemon
+// should read again.
+type LocalPRsChangedPayload struct {
+	WorkspaceID string `json:"workspace_id"`
+}
 
 // PendingWorkKind values carried by PendingWorkPayload.Kind. The kind is
 // advisory only — the daemon reacts identically to every kind (one immediate

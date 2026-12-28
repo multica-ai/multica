@@ -37,4 +37,11 @@ describe("Kbd", () => {
       unmount();
     }
   });
+
+  it("stays atomic inside wrapping flex containers such as tooltips", () => {
+    const { container } = render(<Kbd>Shift</Kbd>);
+    const kbd = container.querySelector("[data-slot='kbd']") as HTMLElement;
+    expect(kbd.className).toContain("shrink-0");
+    expect(kbd.className).toContain("whitespace-nowrap");
+  });
 });

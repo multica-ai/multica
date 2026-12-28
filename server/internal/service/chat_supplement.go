@@ -363,7 +363,7 @@ func checkActiveChatSessionForSupplement(
 		wsCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 			WorkspaceID: util.UUIDToString(session.WorkspaceID),
 		})
-		if !featureflags.MulticaV1Enabled(wsCtx, s.FeatureFlags) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, s.FeatureFlags) {
 			return false, db.Project{}, false
 		}
 	}
