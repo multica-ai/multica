@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildCursorArgs(t *testing.T) {
@@ -937,5 +941,113 @@ func TestCursorNonTranscriptEventType(t *testing.T) {
 		if cursorNonTranscriptEventType(eventType) {
 			t.Errorf("%q is handled by the parser and must not be in the suppression list", eventType)
 		}
+	}
+}
+
+// The daemon persists the resume pointer when a backend reports it on a
+// MessageStatus (PinTaskSession). Cursor only returned the id in the final
+// Result, so a daemon shutdown mid-run left nothing to resume and the
+// runtime_recovery retry started over.
+func TestCursorBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+
+	for _, tt := range []struct {
+		name      string
+		resumeID  string
+		lines     []string
+		wantID    string
+		expectPin bool
+	}{
+		{
+			name: "fresh",
+			lines: []string{
+				`{"type":"system","subtype":"init","session_id":"cur-new","model":"composer-1.5"}`,
+			},
+			wantID:    "cur-new",
+			expectPin: true,
+		},
+		{
+			name:     "resumed",
+			resumeID: "cur-old",
+			lines: []string{
+				`{"type":"system","subtype":"init","session_id":"cur-old","model":"composer-1.5"}`,
+			},
+			wantID:    "cur-old",
+			expectPin: true,
+		},
+		{
+			name: "session_id arrives after init",
+			lines: []string{
+				`{"type":"system","subtype":"init","model":"composer-1.5"}`,
+				`{"type":"assistant","session_id":"cur-late","message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}`,
+			},
+			wantID:    "cur-late",
+			expectPin: true,
+		},
+		{
+			name: "error event with session_id does not pin",
+			lines: []string{
+				`{"type":"system","subtype":"error","session_id":"cur-bad","error":"invalid session"}`,
+			},
+			wantID:    "",
+			expectPin: false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var script strings.Builder
+			script.WriteString("#!/bin/sh\ncat >/dev/null\n")
+			for _, line := range tt.lines {
+				script.WriteString("printf '%s\\n' '" + line + "'\n")
+			}
+			if tt.expectPin {
+				script.WriteString("exec sleep 30\n")
+			} else {
+				script.WriteString("exit 1\n")
+			}
+
+			fakePath := filepath.Join(t.TempDir(), "cursor-agent")
+			writeTestExecutable(t, fakePath, []byte(script.String()))
+
+			backend, err := New("cursor", Config{ExecutablePath: fakePath, Logger: slog.Default()})
+			if err != nil {
+				t.Fatalf("new cursor backend: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+
+			session, err := backend.Execute(ctx, "long task", ExecOptions{
+				ResumeSessionID: tt.resumeID,
+				Timeout:         20 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+
+			var pinnedID string
+			for msg := range session.Messages {
+				if msg.Type == MessageStatus && msg.SessionID != "" {
+					pinnedID = msg.SessionID
+					cancel() // simulate daemon shutdown while the turn is in flight
+				}
+			}
+			if tt.expectPin {
+				if pinnedID != tt.wantID {
+					t.Errorf("pinned status session = %q, want %q", pinnedID, tt.wantID)
+				}
+				if result := <-session.Result; result.SessionID != tt.wantID {
+					t.Errorf("result session = %q, want %q", result.SessionID, tt.wantID)
+				}
+			} else {
+				if pinnedID != "" {
+					t.Errorf("error event unexpectedly pinned session %q", pinnedID)
+				}
+				<-session.Result
+			}
+		})
 	}
 }
