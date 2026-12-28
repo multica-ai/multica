@@ -158,7 +158,7 @@ func patchWorkspaceRepos(ctx context.Context, client *cli.APIClient, workspaceID
 		return repoWorkspaceResponse{}, fmt.Errorf("update workspace repos: %w", err)
 	}
 	if ws.Repos == nil {
-		ws.Repos = []workspaceRepo{}
+		return repoWorkspaceResponse{}, errors.New("workspace response did not confirm repository changes: missing repos")
 	}
 	return ws, nil
 }
@@ -226,6 +226,7 @@ func runRepoAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	description, _ := cmd.Flags().GetString("description")
+	description = strings.TrimSpace(description)
 	descriptionChanged := cmd.Flags().Changed("description")
 	if descriptionChanged && len(urls) > 1 {
 		return fmt.Errorf("--description can only be used when adding one repository URL")
@@ -308,8 +309,25 @@ func runRepoAdd(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-	} else {
-		ws.Repos = repos
+
+		// Check only the requested URLs and fields. Other entries can change independently.
+		returned := make(map[string]workspaceRepo, len(ws.Repos))
+		for _, repo := range ws.Repos {
+			returned[repo.URL] = repo
+		}
+		for _, u := range urls {
+			repo, ok := returned[u]
+			if !ok || (descriptionChanged && repo.Description != description) ||
+				((sparsePathsChanged || clearSparsePaths) && !util.SparsePathsEqual(repo.SparsePaths, sparsePaths)) {
+				return errors.New("workspace response did not confirm all requested repository changes; check 'multica repo list'")
+			}
+		}
+		for i, repo := range added {
+			added[i] = returned[repo.URL]
+		}
+		for i, repo := range updated {
+			updated[i] = returned[repo.URL]
+		}
 	}
 
 	result := repoMutationResult{
@@ -371,19 +389,19 @@ func runRepoRemove(cmd *cobra.Command, args []string) error {
 		}
 		repos = append(repos, repo)
 	}
-	missing := []string{}
-	for _, u := range urls {
-		if _, ok := removedSet[u]; !ok {
-			missing = append(missing, u)
-		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("repository not found in workspace registry: %s", strings.Join(missing, ", "))
+	if len(removedSet) != len(removeSet) {
+		return errors.New("repository not found in workspace registry")
 	}
 
 	ws, err = patchWorkspaceRepos(ctx, client, workspaceID, repos)
 	if err != nil {
 		return err
+	}
+
+	for _, repo := range ws.Repos {
+		if _, ok := removeSet[repo.URL]; ok {
+			return errors.New("workspace response did not confirm all requested repository removals; check 'multica repo list'")
+		}
 	}
 
 	result := repoMutationResult{
