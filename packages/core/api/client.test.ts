@@ -1571,6 +1571,52 @@ describe("ApiClient", () => {
     await expect(client.listAgentTasksPage("agent-1")).resolves.toEqual({ tasks: [], nextCursor: null });
   });
 
+  it("requests task message pages with keyset cursors and signal", async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify({
+        messages: [{ task_id: "task-1", issue_id: "issue-1", seq: 2, type: "text", content: "older" }],
+        limit: 2,
+        has_more_before: true,
+        has_more_after: false,
+        next_cursor: { seq: 2, id: "00000000-0000-0000-0000-000000000002" },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    const controller = new AbortController();
+    const page = await client.listTaskMessagesPage("task-1", {
+      limit: 2,
+      before: { seq: 4, id: "00000000-0000-0000-0000-000000000004" },
+      signal: controller.signal,
+    });
+    const request = new URL(fetchMock.mock.calls[0]![0]);
+    expect(request.pathname).toBe("/api/tasks/task-1/messages/page");
+    expect(request.searchParams.get("limit")).toBe("2");
+    expect(request.searchParams.get("before_seq")).toBe("4");
+    expect(request.searchParams.get("before_id")).toBe("00000000-0000-0000-0000-000000000004");
+    expect(fetchMock.mock.calls[0]![1].signal).toBe(controller.signal);
+    expect(page.messages.map((m) => m.seq)).toEqual([2]);
+    expect(page.next_cursor).toEqual({ seq: 2, id: "00000000-0000-0000-0000-000000000002" });
+    expect(page.has_more_before).toBe(true);
+  });
+
+  it("falls back to an empty task message page for a malformed response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ messages: "nope" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )));
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.listTaskMessagesPage("task-1")).resolves.toEqual({
+      messages: [],
+      limit: 50,
+      has_more_before: false,
+      has_more_after: false,
+      next_cursor: null,
+      prev_cursor: null,
+    });
+  });
+
   it("falls back to an empty agent task history for a malformed response", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ tasks: "not-an-array" }), {

@@ -415,11 +415,31 @@ export interface TaskMessagePayload {
   output_truncated?: boolean;
   created_at?: string;
   /**
+   * Whether the paginated transcript endpoint clipped oversized content,
+   * input or output to stay within its per-item byte budget. The legacy
+   * array endpoint never sets this and returns the complete message.
+   */
+  payload_truncated?: boolean;
+  /**
    * The agent restricts its tool inputs and outputs and this reader is not
    * allowed them: `input`, `output` and `content` were removed from this
    * tool_use/tool_result by the server, not empty to begin with.
    */
   details_hidden?: boolean;
+}
+
+export interface TaskMessageCursor {
+  seq: number;
+  id: string;
+}
+
+export interface TaskMessagesPage {
+  messages: TaskMessagePayload[];
+  limit: number;
+  has_more_before: boolean;
+  has_more_after: boolean;
+  next_cursor?: TaskMessageCursor | null;
+  prev_cursor?: TaskMessageCursor | null;
 }
 
 export interface TaskQueuedPayload {

@@ -180,6 +180,46 @@ SELECT * FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC;
 
+-- name: ListTaskMessagesPage :many
+-- Cursor-paginated transcript page, fetched newest-first and reversed by the
+-- handler into chronological order. The open upper bound keeps the
+-- (task_id, seq) index in the plan even when no cursor is supplied, and id is
+-- the tie-breaker because seq is not unique. The column list matches
+-- TaskMessage so the handler can convert each row directly.
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+FROM task_message
+WHERE task_id = @task_id
+  AND (seq, id) < (
+    COALESCE(sqlc.narg('before_seq')::int4, 2147483647),
+    COALESCE(sqlc.narg('before_id')::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+  )
+ORDER BY seq DESC, id DESC
+LIMIT @page_limit;
+
+-- name: ListTaskMessagesPageAfter :many
+-- Forward page for reconnect catch-up: oldest rows after the cursor first.
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id
+FROM task_message
+WHERE task_id = @task_id
+  AND (seq, id) > (@after_seq::int4, @after_id::uuid)
+ORDER BY seq ASC, id ASC
+LIMIT @page_limit;
+
+-- name: TaskMessagePageHasMore :one
+-- One index probe per side for the page boundaries. The page response reports
+-- both directions so a client can load older history or catch up newer rows.
+SELECT
+    EXISTS (
+        SELECT 1 FROM task_message AS m
+        WHERE m.task_id = @target_task_id
+          AND (m.seq, m.id) < (@oldest_seq::int4, @oldest_id::uuid)
+    ) AS has_more_before,
+    EXISTS (
+        SELECT 1 FROM task_message AS m
+        WHERE m.task_id = @target_task_id
+          AND (m.seq, m.id) > (@newest_seq::int4, @newest_id::uuid)
+    ) AS has_more_after;
+
 -- name: ListTaskProgressSince :many
 -- The rows a WeCom bubble shows while a run works: tool calls, reasoning and
 -- errors past the last seq the bubble has folded in. Read by the replica that

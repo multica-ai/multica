@@ -688,6 +688,8 @@
     "failed_indicator": "失敗"
   },
   "transcript": {
+    "load_earlier_messages": "以前のメッセージを読み込む",
+    "payload_truncated_note": "メッセージが大きすぎるため、一部の内容を省略しました。",
     "dialog_title": "エージェント実行トランスクリプト",
     "status_running": "実行中",
     "status_completed": "完了",

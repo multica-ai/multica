@@ -832,6 +832,8 @@
     "failed_indicator": "Fallida"
   },
   "transcript": {
+    "load_earlier_messages": "Cargar mensajes anteriores",
+    "payload_truncated_note": "Se omitió parte del contenido porque este mensaje es demasiado grande.",
     "dialog_title": "Transcripción de ejecución del agente",
     "status_running": "En ejecución",
     "status_completed": "Completada",

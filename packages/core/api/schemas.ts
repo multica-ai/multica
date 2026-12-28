@@ -2972,10 +2972,25 @@ export const TaskMessagePayloadSchema = z.object({
   output: z.string().optional(),
   output_truncated: z.boolean().optional().catch(undefined),
   created_at: z.string().optional(),
+  payload_truncated: z.boolean().optional().catch(undefined),
   details_hidden: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const TaskMessageListSchema = z.array(TaskMessagePayloadSchema).default([]);
+
+const TaskMessageCursorSchema = z.object({
+  seq: z.number(),
+  id: z.string(),
+}).loose();
+
+export const TaskMessagesPageSchema = z.object({
+  messages: z.array(TaskMessagePayloadSchema).default([]),
+  limit: z.number().default(50),
+  has_more_before: z.boolean().default(false),
+  has_more_after: z.boolean().default(false),
+  next_cursor: TaskMessageCursorSchema.nullable().optional(),
+  prev_cursor: TaskMessageCursorSchema.nullable().optional(),
+}).loose();
 
 // Context receipt (`GET /api/tasks/:id/context-receipt`, MUL-9013). Lenient:
 // unknown enum values pass through as strings, and a malformed row is dropped

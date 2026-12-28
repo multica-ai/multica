@@ -13,7 +13,7 @@ import { api } from "../api";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import { useTaskMessageSubscription } from "../realtime/task-message-subscription";
 import type { AgentTask } from "../types/agent";
-import type { TaskMessagePayload } from "../types/events";
+import type { TaskMessageCursor, TaskMessagePayload, TaskMessagesPage } from "../types/events";
 import type {
   ChatMessagesPage,
   ChatPendingTask,
@@ -82,6 +82,8 @@ export const chatKeys = {
   /** Per-task execution messages — shared with issue agent cards. */
   taskMessagesAll: () => ["task-messages"] as const,
   taskMessages: (taskId: string) => [...chatKeys.taskMessagesAll(), taskId] as const,
+  taskMessagesPageAll: () => ["task-messages-page"] as const,
+  taskMessagesPage: (taskId: string) => [...chatKeys.taskMessagesPageAll(), taskId] as const,
 };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -401,6 +403,24 @@ export function taskMessagesOptions(taskId: string) {
         prev as TaskMessagePayload[] | undefined,
         next as TaskMessagePayload[],
       ),
+  });
+}
+
+/**
+ * Cursor-paginated transcript for terminal runs. The first page is the newest
+ * window; each next page loads older messages through the (seq, id) cursor so
+ * opening a long run does not download its whole history at once.
+ */
+export function taskMessagesPageOptions(taskId: string, limit = 50) {
+  return infiniteQueryOptions({
+    queryKey: chatKeys.taskMessagesPage(taskId),
+    queryFn: ({ pageParam, signal }) =>
+      api.listTaskMessagesPage(taskId, { before: pageParam, limit, signal }),
+    initialPageParam: null as TaskMessageCursor | null,
+    getNextPageParam: (lastPage: TaskMessagesPage) =>
+      lastPage.has_more_before ? lastPage.next_cursor ?? undefined : undefined,
+    enabled: isTaskMessageTaskId(taskId),
+    staleTime: Infinity,
   });
 }
 

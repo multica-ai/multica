@@ -84,6 +84,15 @@ describe("task transcript timeline", () => {
     expect(items[0]?.content).not.toContain("def456");
   });
 
+  it("carries the paginated payload truncation flag across coalesced fragments", () => {
+    const items = buildTimeline([
+      { ...message(1, "text", "hello "), payload_truncated: true },
+      { ...message(2, "text", "world") },
+    ]);
+
+    expect(items[0]?.payloadTruncated).toBe(true);
+  });
+
   it("keeps the latest created_at when coalescing streaming fragments", () => {
     const items = coalesceTimelineItems([
       { seq: 1, type: "text", content: "hello ", created_at: "2026-06-09T09:00:00.000Z" },

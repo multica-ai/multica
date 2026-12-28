@@ -857,6 +857,8 @@
     "failed_indicator": "En échec"
   },
   "transcript": {
+    "load_earlier_messages": "Charger les messages plus anciens",
+    "payload_truncated_note": "Une partie du contenu a été omise car ce message est trop volumineux.",
     "dialog_title": "Transcription d'exécution de l'agent",
     "status_running": "En cours",
     "status_completed": "Terminée",

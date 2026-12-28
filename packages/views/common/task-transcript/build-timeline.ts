@@ -18,6 +18,8 @@ export interface TimelineItem {
    */
   output_truncated?: boolean;
   created_at?: string;
+  /** The paginated transcript endpoint clipped this row to its item budget. */
+  payloadTruncated?: boolean;
   /** The server withheld this tool call's input and output from the viewer. */
   detailsHidden?: boolean;
 }
@@ -122,6 +124,7 @@ function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
     output: first.output,
     output_truncated: first.output_truncated,
     created_at: createdAt,
+    ...(run.some((message) => message.payload_truncated) ? { payloadTruncated: true } : {}),
     ...(first.details_hidden ? { detailsHidden: true } : {}),
   };
 }

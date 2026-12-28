@@ -831,6 +831,8 @@
     "failed_indicator": "失敗"
   },
   "transcript": {
+    "load_earlier_messages": "載入更早的訊息",
+    "payload_truncated_note": "訊息過大，部分內容已省略。",
     "dialog_title": "AI 代理執行記錄",
     "status_running": "進行中",
     "status_completed": "已完成",

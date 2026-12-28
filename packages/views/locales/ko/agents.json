@@ -688,6 +688,8 @@
     "failed_indicator": "실패"
   },
   "transcript": {
+    "load_earlier_messages": "이전 메시지 불러오기",
+    "payload_truncated_note": "메시지가 너무 커서 일부 내용을 생략했습니다.",
     "dialog_title": "에이전트 실행 트랜스크립트",
     "status_running": "실행 중",
     "status_completed": "완료됨",

@@ -292,6 +292,9 @@ function renderDialog(
     locale?: SupportedLocale;
     onOpenChange?: (open: boolean) => void;
     onTranscriptPurged?: () => void;
+    hasOlderMessages?: boolean;
+    isFetchingOlderMessages?: boolean;
+    onLoadOlderMessages?: () => void;
     steers?: readonly DeliveredSteer[];
   } = {},
 ) {
@@ -305,6 +308,9 @@ function renderDialog(
       agentName="Codex"
       isLive={options.isLive}
       onTranscriptPurged={options.onTranscriptPurged}
+      hasOlderMessages={options.hasOlderMessages}
+      isFetchingOlderMessages={options.isFetchingOlderMessages}
+      onLoadOlderMessages={options.onLoadOlderMessages}
     />,
     { locale: options.locale },
   );
@@ -334,6 +340,13 @@ afterEach(() => {
 function codeBlock(text: string) {
   return Array.from(document.querySelectorAll("pre")).find((pre) => pre.textContent === text);
 }
+
+  it("offers a load-earlier control for paginated transcripts", () => {
+    const onLoadOlder = vi.fn();
+    renderDialog(items, { hasOlderMessages: true, onLoadOlderMessages: onLoadOlder });
+    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  });
 
 describe("AgentTranscriptDialog", () => {
   it.each([

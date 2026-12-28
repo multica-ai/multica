@@ -857,6 +857,8 @@
     "failed_indicator": "Failed"
   },
   "transcript": {
+    "load_earlier_messages": "Load earlier messages",
+    "payload_truncated_note": "Some content was omitted because this message is very large.",
     "dialog_title": "Agent execution transcript",
     "status_running": "Running",
     "status_completed": "Completed",

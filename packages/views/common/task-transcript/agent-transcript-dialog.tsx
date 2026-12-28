@@ -197,6 +197,10 @@ interface AgentTranscriptDialogProps {
   /** Called after an admin clears this run's log, so a caller holding its own
    * copy of the timeline can drop it. */
   onTranscriptPurged?: () => void;
+  /** Whether the paginated transcript has older messages to load. */
+  hasOlderMessages?: boolean;
+  isFetchingOlderMessages?: boolean;
+  onLoadOlderMessages?: () => void;
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];
@@ -411,6 +415,9 @@ export function AgentTranscriptDialog({
   headerSlot,
   contentState,
   onTranscriptPurged,
+  hasOlderMessages = false,
+  isFetchingOlderMessages = false,
+  onLoadOlderMessages,
 }: AgentTranscriptDialogProps) {
   const { t } = useT("agents");
   const { t: tIssues } = useT("issues");
@@ -1647,6 +1654,24 @@ export function AgentTranscriptDialog({
 
         {/* ── Unified Waterfall Table (full width, inline details) ─────── */}
         <div className="transcript-wf relative flex min-h-0 flex-1 flex-col" style={waterfallVars}>
+          {!purge && onLoadOlderMessages && (hasOlderMessages || isFetchingOlderMessages) && (
+            <div className="flex shrink-0 justify-center border-b px-3 py-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onLoadOlderMessages}
+                disabled={isFetchingOlderMessages}
+                aria-busy={isFetchingOlderMessages}
+                className="text-muted-foreground"
+              >
+                {isFetchingOlderMessages && (
+                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                )}
+                {t(($) => $.transcript.load_earlier_messages)}
+              </Button>
+            </div>
+          )}
           {!contentState && displayRows.length > 0 && (
             <div
               aria-hidden="true"
@@ -2416,7 +2441,11 @@ export function StepBody({ item }: { item: TimelineItem }) {
   const { t } = useT("agents");
   const detail = useMemo(() => traceEventDetail(item), [item]);
   const image = useMemo(() => readImageResult(item.output), [item.output]);
-  const note = isOutputTruncated(item) ? t(($) => $.transcript.output_truncated_note) : undefined;
+  const note = item.payloadTruncated
+    ? t(($) => $.transcript.payload_truncated_note)
+    : isOutputTruncated(item)
+      ? t(($) => $.transcript.output_truncated_note)
+      : undefined;
 
   if (image) {
     return (

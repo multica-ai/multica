@@ -413,6 +413,11 @@ type TaskMessagePayload struct {
 	// present as unknown rather than as complete.
 	OutputTruncated *bool  `json:"output_truncated,omitempty"`
 	CreatedAt       string `json:"created_at,omitempty"`
+	// PayloadTruncated reports that this paginated transcript response clipped
+	// oversized content, input or output to stay within the per-item byte
+	// budget. The legacy array endpoint never sets it and still returns the
+	// complete message.
+	PayloadTruncated bool `json:"payload_truncated,omitempty"`
 	// DetailsHidden reports that the agent restricts its tool inputs and
 	// outputs and this reader is not allowed them: Input, Output and Content
 	// were removed from this tool_use/tool_result, not empty to begin with.

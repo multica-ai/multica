@@ -23,6 +23,7 @@ import {
   ReassignTaskResponseSchema,
   AgentActivityBucketListSchema,
   TaskMessageListSchema,
+  TaskMessagesPageSchema,
   AutopilotQuotaUsageSchema,
   AutopilotRunSchema,
   FALLBACK_AUTOPILOT_RUN,
@@ -3153,6 +3154,38 @@ describe("TaskMessageListSchema", () => {
   });
 });
 
+
+describe("TaskMessagesPageSchema", () => {
+  it("parses the page envelope and both keyset cursors", () => {
+    const page = TaskMessagesPageSchema.parse({
+      messages: [{ task_id: "task-1", issue_id: "issue-1", seq: 4, type: "text", content: "hi", payload_truncated: true }],
+      limit: 2,
+      has_more_before: true,
+      has_more_after: true,
+      next_cursor: { seq: 4, id: "00000000-0000-0000-0000-000000000004" },
+      prev_cursor: { seq: 5, id: "00000000-0000-0000-0000-000000000005" },
+    });
+    expect(page.messages).toHaveLength(1);
+    expect(page.messages[0]?.payload_truncated).toBe(true);
+    expect(page.next_cursor).toEqual({ seq: 4, id: "00000000-0000-0000-0000-000000000004" });
+    expect(page.prev_cursor).toEqual({ seq: 5, id: "00000000-0000-0000-0000-000000000005" });
+  });
+
+  it("defaults missing page fields and falls back on a malformed envelope", () => {
+    expect(TaskMessagesPageSchema.parse({})).toMatchObject({
+      messages: [],
+      limit: 50,
+      has_more_before: false,
+      has_more_after: false,
+    });
+    expect(parseWithFallback(
+      { messages: "nope" },
+      TaskMessagesPageSchema,
+      { messages: [], limit: 50, has_more_before: false, has_more_after: false },
+      { endpoint: "GET /api/tasks/:id/messages/page" },
+    )).toMatchObject({ messages: [], limit: 50 });
+  });
+});
 
 describe("AgentActivityBucketListSchema duration", () => {
   const bucket = { agent_id: "a", bucket_at: "2026-09-24T00:00:00Z", task_count: 201,
