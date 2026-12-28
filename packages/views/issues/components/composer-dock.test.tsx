@@ -130,4 +130,26 @@ describe("ComposerDock", () => {
     expect(dock).toContainElement(screen.getByTestId("issue-question-dock-pill"));
     expect(dock).toContainElement(screen.getByRole("button", { name: "Jump to latest" }));
   });
+
+  it("renders a self-contained questionSlot alongside Jump to latest", () => {
+    const { container } = render(
+      <ComposerDock
+        className="bottom-full"
+        questionSlot={(
+          <OpenQuestionDockPill
+            key="open-question-slot"
+            direction="below"
+            label="Lambda has an unanswered question"
+            actionLabel="View"
+            onClick={() => {}}
+          />
+        )}
+        jump={<JumpToLatestButton key="jump" onClick={() => {}} label="Jump to latest" />}
+      />,
+    );
+
+    const dock = container.querySelector<HTMLElement>("[data-composer-dock]")!;
+    expect(dock).toContainElement(screen.getByTestId("issue-question-dock-pill"));
+    expect(dock).toContainElement(screen.getByRole("button", { name: "Jump to latest" }));
+  });
 });
