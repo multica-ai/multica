@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -546,12 +547,13 @@ func TestRepoCheckoutSparseNotice(t *testing.T) {
 }
 
 func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
+	t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", "")
 	tests := []struct {
 		name string
 		// handle answers the n-th (1-based) checkout request; cancel ends the
 		// caller's context.
-		handle   func(w http.ResponseWriter, r *http.Request, n int32, cancel context.CancelFunc)
-		wantBusy bool
+		handle  func(w http.ResponseWriter, r *http.Request, n int32, cancel context.CancelFunc)
+		wantErr error
 	}{
 		{
 			// The daemon holds a busy request while it waits for the repository
@@ -568,7 +570,7 @@ func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
 				io.Copy(io.Discard, r.Body)
 				<-r.Context().Done()
 			},
-			wantBusy: true,
+			wantErr: context.DeadlineExceeded,
 		},
 		{
 			name: "deadline during Retry-After wait",
@@ -577,7 +579,7 @@ func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
 				w.Header().Set("Retry-After", "10")
 				http.Error(w, "repository busy", http.StatusServiceUnavailable)
 			},
-			wantBusy: true,
+			wantErr: context.DeadlineExceeded,
 		},
 		{
 			name: "caller cancels during retry request",
@@ -619,12 +621,93 @@ func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
 			if strings.Contains(err.Error(), "connect to daemon") {
 				t.Fatalf("error = %q, must not blame the daemon connection", err)
 			}
-			if got := strings.Contains(err.Error(), "busy with another checkout"); got != tt.wantBusy {
-				t.Fatalf("error = %q, busy message = %v, want %v", err, got, tt.wantBusy)
+			wantErr := tt.wantErr
+			if wantErr == nil {
+				wantErr = context.Canceled
 			}
-			if !tt.wantBusy && !errors.Is(err, context.Canceled) {
-				t.Fatalf("error = %q, want the caller's cancellation", err)
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("error = %q, want %v", err, wantErr)
 			}
 		})
+	}
+}
+
+// A busy retry budget must not interrupt a request that proceeds to Git work.
+func TestRequestRepoCheckoutBusyBudget(t *testing.T) {
+	t.Run("active retry outlives busy budget", func(t *testing.T) {
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if attempts.Add(1) == 1 {
+				w.Header().Set("X-Multica-Retryable", "repo-busy")
+				w.Header().Set("Retry-After", "0")
+				http.Error(w, "busy", http.StatusServiceUnavailable)
+				return
+			}
+			time.Sleep(150 * time.Millisecond)
+			fmt.Fprint(w, `{"path":"/work/repo"}`)
+		}))
+		defer srv.Close()
+		body, err := requestRepoCheckout(t.Context(), srv.Client(), srv.URL, "token", []byte(`{}`), 100*time.Millisecond)
+		if err != nil || !strings.Contains(string(body), "/work/repo") {
+			t.Fatalf("body = %q, err = %v", body, err)
+		}
+	})
+	t.Run("repeated busy responses end retries", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Multica-Retryable", "repo-busy")
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+		_, err := requestRepoCheckout(t.Context(), srv.Client(), srv.URL, "token", []byte(`{}`), 50*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "busy with another checkout") {
+			t.Fatalf("error = %v, want busy timeout", err)
+		}
+	})
+}
+
+func TestRepoCheckoutTimeout(t *testing.T) {
+	// Cannot run t.Parallel(): t.Setenv forbids it.
+	cases := []struct {
+		name string
+		env  string
+		want time.Duration
+	}{
+		{name: "unset", env: "", want: 0},
+		{name: "duration string", env: "20m", want: 20 * time.Minute},
+		{name: "plain seconds", env: "90", want: 90 * time.Second},
+		{name: "invalid", env: "bogus", want: 0},
+		{name: "negative seconds", env: "-5", want: 0},
+		{name: "zero seconds", env: "0", want: 0},
+		{name: "overflow seconds", env: "999999999999999999", want: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env == "" {
+				t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", "")
+			} else {
+				t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", tc.env)
+			}
+			if got := repoCheckoutTimeout(); got != tc.want {
+				t.Fatalf("repoCheckoutTimeout() = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunRepoCheckoutHonorsOptionalDeadline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_AGENT_NAME", "Test Agent")
+	t.Setenv("MULTICA_TASK_ID", "task-1")
+	t.Setenv("MULTICA_TOKEN", "mat_repo_checkout_test")
+	t.Setenv("MULTICA_REPO_CHECKOUT_TIMEOUT", "100ms")
+	if err := runRepoCheckout(&cobra.Command{}, []string{"https://example.com/repo.git"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want configured deadline", err)
 	}
 }

@@ -126,6 +126,32 @@ func TestPatternsFromEnv_DefaultsWhenUnset(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_RepoGitTimeout(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	base := Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()}
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+	}{
+		{env: "", want: 10 * time.Minute},
+		{env: "25m", want: 25 * time.Minute},
+		{env: "0s", want: 10 * time.Minute},
+		{env: "-1s", want: 10 * time.Minute},
+	} {
+		t.Setenv("MULTICA_REPO_GIT_TIMEOUT", tc.env)
+		cfg, err := LoadConfig(base)
+		if err != nil || cfg.RepoGitTimeout != tc.want {
+			t.Fatalf("RepoGitTimeout for %q = %s, err = %v, want %s", tc.env, cfg.RepoGitTimeout, err, tc.want)
+		}
+	}
+	t.Setenv("MULTICA_REPO_GIT_TIMEOUT", "invalid")
+	if _, err := LoadConfig(base); err == nil {
+		t.Fatal("expected invalid timeout to fail configuration")
+	}
+}
+
 func TestLoadConfig_WSClaimPollIntervalPrecedence(t *testing.T) {
 	stageFakeAgent(t)
 	redirectTestHome(t, t.TempDir())

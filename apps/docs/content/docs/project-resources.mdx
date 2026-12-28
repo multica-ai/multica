@@ -42,7 +42,9 @@ For a managed repository, the agent starts in the task working directory. `multi
 
 If the repository's target subdirectory already contains another repository or leftover files and checkout reports a path conflict, run `multica repo checkout` from a different directory inside the same task working directory. Keep the original directory until you've checked whether it contains work you need.
 
-If `multica repo checkout` reports `the repository was busy with another checkout`, the CLI has already retried for up to five minutes. Wait for the other checkout to finish, then repeat the command in the same directory.
+If `multica repo checkout` reports `the repository was busy with another checkout`, the CLI has already retried for about five minutes. Wait for the other checkout to finish, then repeat the command in the same directory.
+
+By default, the CLI has no overall checkout deadline. To set one, define `MULTICA_REPO_CHECKOUT_TIMEOUT` in the CLI process environment, for example `30m` (or seconds as an integer). Task cancellation still applies.
 
 For large monorepos, you can configure optional Git cone-mode sparse checkout (`sparse_paths`) so worktrees materialize only the listed repository-relative directories (plus root files). Set workspace defaults with `multica repo add <url> --sparse-paths <dir1,dir2>` (`--clear-sparse-paths` clears them), project overrides with `multica project resource add/update --sparse-paths <dir1,dir2>` (`update --clear-sparse-paths` clears them), or per-checkout overrides with `multica repo checkout <url> --sparse-paths <dir1,dir2>` or `--no-sparse`. Precedence is `--no-sparse` > CLI `--sparse-paths` > project `github_repo.sparse_paths` > workspace `repos[].sparse_paths` > full checkout. `--no-sparse` only applies to a fresh checkout (such as the first checkout in a task, or with `--fresh`, which discards uncommitted changes); kept checkouts preserve their current sparse directories. An agent can expand an existing checkout on demand without discarding work using `git -C <path> sparse-checkout add <dir>` or `git -C <path> sparse-checkout disable` (to expand it fully).
 
