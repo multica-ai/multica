@@ -1,9 +1,10 @@
 "use client";
 
-import { memo, useCallback, type Ref } from "react";
+import { memo, useCallback, useRef, type Ref } from "react";
 import { useSortable, defaultAnimateLayoutChanges } from "@dnd-kit/sortable";
 import type { AnimateLayoutChanges } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { CalendarClock, CalendarDays, Folder } from "@multica/ui/icons";
 import { AppLink } from "../../navigation";
 import type {
@@ -59,6 +60,11 @@ import {
 import { useStatusLabel } from "../utils/status-label";
 import { Checkbox } from "@multica/ui/components/ui/checkbox";
 import { useLocale, useT } from "../../i18n";
+import {
+  ListRowArrivalHighlight,
+  useVirtualizedRowReveal,
+  type ListRowArrivalMark,
+} from "./list-motion";
 
 export interface ChildProgress {
   done: number;
@@ -82,6 +88,11 @@ const ROW_ICON_TRIGGER_CLASS =
 const ROW_EMPTY_REVEAL_CLASS =
   "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100";
 
+// A zero-height copy of the list's sample reserves its actual font width
+// without changing the visible, selectable or accessible identifier.
+const ROW_IDENTIFIER_CLASS =
+  "shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier after:block after:h-0 after:invisible after:overflow-hidden after:content-(--issue-identifier-sample)";
+
 const stopDrag = (e: React.SyntheticEvent) => {
   e.stopPropagation();
 };
@@ -98,6 +109,8 @@ function ListRowContent({
   project,
   hideProjectSlot = false,
   compact = false,
+  arrival,
+  revealOnArrival = false,
   isDragging,
   containerRef,
   containerStyle,
@@ -110,12 +123,27 @@ function ListRowContent({
   project?: Project;
   hideProjectSlot?: boolean;
   compact?: boolean;
+  arrival?: ListRowArrivalMark;
+  revealOnArrival?: boolean;
   isDragging?: boolean;
   containerRef?: Ref<HTMLDivElement>;
   containerStyle?: React.CSSProperties;
   containerProps?: Record<string, unknown>;
   checkboxProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "onPointerDown">;
 }) {
+  const rowElRef = useRef<HTMLDivElement | null>(null);
+  const mergedContainerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      rowElRef.current = node;
+      if (typeof containerRef === "function") {
+        containerRef(node);
+      } else if (containerRef) {
+        (containerRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+      }
+    },
+    [containerRef],
+  );
+  useVirtualizedRowReveal(rowElRef, arrival, revealOnArrival);
   const locale = useLocale();
   const { t } = useT("issues");
   const selection = useIssueSurfaceSelection();
@@ -123,6 +151,7 @@ function ListRowContent({
   const cursor = useIsIssueCursor(issue.id);
   const peekLinkProps = useIssuePeekLinkProps(issue);
   const selected = selection.selectedIds.has(issue.id);
+  const hasAnySelection = selection.selectedIds.size > 0;
   const toggle = selection.toggle;
   const p = useWorkspacePaths();
   const storeProperties = useViewStore((s) => s.cardProperties);
@@ -189,6 +218,7 @@ function ListRowContent({
       color={statusCatalog.colorOf(issue.status)}
       icon={statusCatalog.iconOf(issue.status)}
       className="size-3.5 shrink-0"
+      animateChange
     />
   );
 
@@ -228,7 +258,7 @@ function ListRowContent({
 
   if (compact) {
     const statusControl = (
-      <div data-slot="issue-row-status" className="flex w-[22px] shrink-0 items-center justify-center">
+      <div data-slot="issue-row-status" className="flex w-4 shrink-0 items-center justify-center">
         {canEdit ? (
           <DeferredPopup
             trigger={statusIconNode}
@@ -251,17 +281,20 @@ function ListRowContent({
             )}
           </DeferredPopup>
         ) : (
-          <span aria-label={statusLabel} className="inline-flex size-[22px] items-center justify-center">
+          <span aria-label={statusLabel} className="inline-flex size-4 items-center justify-center">
             {statusIconNode}
           </span>
         )}
       </div>
     );
 
+    // Fixed 24px avatar-only slot — aligns vertically with the group header's
+    // "+" button and keeps avatars on a single vertical rail regardless of
+    // assignee name length (MUL-11896). Full name & details stay on hover card.
     const assigneeControl = (
       <div
         data-slot="issue-row-assignee"
-        className="flex shrink-0 items-center justify-end"
+        className="flex w-6 shrink-0 items-center justify-center"
       >
         {canEdit ? (
           <AssigneePicker
@@ -275,23 +308,16 @@ function ListRowContent({
                 type="button"
                 aria-label={assigneeName ?? assigneeLabel}
                 {...stopPointerProps}
-                className="relative z-10 inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-sm px-1 transition-[background-color,border-color] duration-100 motion-reduce:transition-none outline-none hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-surface-selected"
+                className="relative z-10 inline-flex size-6 cursor-pointer items-center justify-center rounded-sm transition-[background-color,border-color] duration-100 motion-reduce:transition-none outline-none hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-surface-selected"
               >
                 {hasAssignee ? (
-                  <>
-                    <ActorAvatar
-                      actorType={issue.assignee_type!}
-                      actorId={issue.assignee_id!}
-                      size="sm"
-                      enableHoverCard
-                      profileLink={false}
-                    />
-                    {assigneeName && (
-                      <span className="hidden max-w-[96px] truncate text-caption text-muted-foreground @[560px]/workbench-list:inline">
-                        {assigneeName}
-                      </span>
-                    )}
-                  </>
+                  <ActorAvatar
+                    actorType={issue.assignee_type!}
+                    actorId={issue.assignee_id!}
+                    size="sm"
+                    enableHoverCard
+                    profileLink={false}
+                  />
                 ) : (
                   <span
                     aria-hidden
@@ -302,23 +328,18 @@ function ListRowContent({
             }
           />
         ) : hasAssignee ? (
-          <span className="relative z-10 inline-flex shrink-0 items-center gap-1.5 px-1">
+          <span className="relative z-10 inline-flex size-6 shrink-0 items-center justify-center">
             <ActorAvatar
               actorType={issue.assignee_type!}
               actorId={issue.assignee_id!}
               size="sm"
               enableHoverCard
             />
-            {assigneeName && (
-              <span className="hidden max-w-[96px] truncate text-caption text-muted-foreground @[560px]/workbench-list:inline">
-                {assigneeName}
-              </span>
-            )}
           </span>
         ) : (
           <span
             aria-hidden
-            className="mx-1 size-5 rounded-full border border-dashed border-muted-foreground/30"
+            className="size-5 rounded-full border border-dashed border-muted-foreground/30"
           />
         )}
       </div>
@@ -332,10 +353,25 @@ function ListRowContent({
       />
     );
 
+    const trailingMarkers = (
+      <>
+        <IssueParkedMarker issue={issue} className="relative z-10" />
+        <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
+        {showChildProgress && (
+          <Badge variant="neutral" size="sm" className="relative z-10 shrink-0 gap-1 bg-muted/60">
+            <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
+            <span className="tabular-nums">
+              {childProgress!.done}/{childProgress!.total}
+            </span>
+          </Badge>
+        )}
+      </>
+    );
+
     return (
       <IssueActionsContextMenu issue={issue}>
         <div
-          ref={containerRef}
+          ref={mergedContainerRef}
           data-slot="issue-list-row"
           data-mc="issue-row"
           data-compact="true"
@@ -349,17 +385,18 @@ function ListRowContent({
           data-cursor={cursor ? "" : undefined}
           style={containerStyle}
           {...containerProps}
-          className={`group/row relative isolate flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 px-4 py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
+          className={`group/row relative isolate ml-3 mr-[max(0.125rem,calc(0.75rem-var(--sb-gutter,0px)))] flex min-h-[var(--issue-row-height)] flex-col justify-center gap-0.5 rounded-md px-[var(--issue-row-padding-x,0.625rem)] py-1.5 text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none @[440px]/workbench-list:h-[var(--issue-row-height)] @[440px]/workbench-list:flex-row @[440px]/workbench-list:items-center @[440px]/workbench-list:gap-2 @[440px]/workbench-list:py-0 ${
             selected
               ? "bg-issue-row-selected hover:not-data-[popup-open]:bg-issue-row-selected data-[popup-open]:bg-issue-row-selected"
               : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"
           } ${PEEKED_ROW_CLASS} ${CURSOR_ROW_CLASS} ${isDragging ? "opacity-30" : ""}`}
         >
+          <ListRowArrivalHighlight arrival={arrival} />
           {/* Top / primary line */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            {/* Selection checkbox */}
+            {/* Left Track 1 (16px): aligned with the group header caret/checkbox */}
             <div
-              className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center"
+              className="relative z-10 flex size-4 shrink-0 items-center justify-center"
               {...checkboxProps}
             >
               <Checkbox
@@ -367,15 +404,15 @@ function ListRowContent({
                 onCheckedChange={() => toggle(issue.id)}
                 aria-label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
                 className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
-                  selected
+                  selected || hasAnySelection
                     ? "opacity-100"
                     : "opacity-0 group-hover/row:opacity-100 group-data-[cursor]/row:opacity-100 focus-visible:opacity-100"
                 }`}
               />
             </div>
 
-            {/* Wide layout: identifier before status */}
-            <span className="hidden min-w-[6.5ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier @[440px]/workbench-list:inline">
+            {/* Left Track 2: identifier aligns directly beneath group header StatusIcon */}
+            <span className={`hidden min-w-[7.5ch] @[440px]/workbench-list:inline ${ROW_IDENTIFIER_CLASS}`}>
               {issue.identifier}
             </span>
 
@@ -388,29 +425,28 @@ function ListRowContent({
               className={`flex min-w-0 flex-1 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
               {...peekLinkProps}
             >
-              <span className="truncate">{issue.title}</span>
-              <IssueBlockedMarker issue={issue} className="relative z-10" />
-              <IssueParkedMarker issue={issue} className="relative z-10" />
-              <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
+              <span className="truncate text-label font-medium">{issue.title}</span>
             </AppLink>
 
-            {/* Wide layout: trailing execution indicator + assignee */}
+            {/* Wide layout: trailing status cues + execution indicator + fixed avatar rail */}
             <div className="hidden shrink-0 items-center gap-2 @[440px]/workbench-list:flex">
+              {trailingMarkers}
               {activityIndicator}
               {assigneeControl}
             </div>
 
-            {/* Narrow layout: assignee avatar stays on line 1 */}
+            {/* Narrow layout: assignee avatar stays pinned on line 1 */}
             <div className="flex shrink-0 items-center @[440px]/workbench-list:hidden">
               {assigneeControl}
             </div>
           </div>
 
-          {/* Narrow layout (<440px) second line: identifier + live execution badge */}
-          <div className="flex items-center gap-2 pl-[50px] @[440px]/workbench-list:hidden">
+          {/* Narrow layout (<440px) second line: identifier + status cues + live execution badge */}
+          <div className="flex items-center gap-2 pl-[44px] @[440px]/workbench-list:hidden">
             <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-issue-row-identifier">
               {issue.identifier}
             </span>
+            {trailingMarkers}
             {activityIndicator}
           </div>
         </div>
@@ -421,7 +457,7 @@ function ListRowContent({
   return (
     <IssueActionsContextMenu issue={issue}>
       <div
-        ref={containerRef}
+        ref={mergedContainerRef}
         data-slot="issue-list-row"
         data-mc="issue-row"
         data-status={issue.status}
@@ -436,15 +472,16 @@ function ListRowContent({
         {...containerProps}
         // `isolate` scopes the row's internal z-10 controls (layered above the
         // stretched AppLink) so they never escape over the sticky group header.
-        className={`group/row relative isolate flex h-[var(--issue-row-height)] items-center gap-2 px-[var(--issue-row-padding-x,1rem)] text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none ${
+        className={`group/row relative isolate mx-[var(--page-padding-x,var(--space-md,1rem))] flex h-[var(--issue-row-height)] items-center gap-2 rounded-md px-[var(--issue-row-padding-x,0.625rem)] text-body transition-[background-color,color,opacity] duration-150 ease-ui-out motion-reduce:transition-none ${
           selected
             ? "bg-issue-row-selected hover:not-data-[popup-open]:bg-issue-row-selected data-[popup-open]:bg-issue-row-selected"
             : "hover:not-data-[popup-open]:bg-issue-row-hover data-[popup-open]:bg-issue-row-hover data-[cursor]:bg-issue-row-hover has-[[data-popup-open]]:bg-issue-row-hover"
         } ${PEEKED_ROW_CLASS} ${CURSOR_ROW_CLASS} ${isDragging ? "opacity-30" : ""}`}
       >
-        {/* Dedicated selection checkbox slot — aligned with the status group header checkbox so Priority stays clickable on hover. */}
+        <ListRowArrivalHighlight arrival={arrival} />
+        {/* Left Track 1 (16px): aligned with the group header caret/checkbox. */}
         <div
-          className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center"
+          className="relative z-10 flex size-4 shrink-0 items-center justify-center"
           {...checkboxProps}
         >
           <Checkbox
@@ -452,16 +489,16 @@ function ListRowContent({
             onCheckedChange={() => toggle(issue.id)}
             aria-label={t(($) => $.table.select_issue, { identifier: issue.identifier })}
             className={`cursor-pointer border-foreground/20 bg-background transition-[opacity,color,background-color,border-color] duration-100 motion-reduce:transition-none after:-inset-x-1.5 after:-inset-y-2 dark:border-input dark:bg-input/30 ${
-              selected
+              selected || hasAnySelection
                 ? "opacity-100"
                 : "opacity-0 group-hover/row:opacity-100 group-data-[cursor]/row:opacity-100 focus-visible:opacity-100"
             }`}
           />
         </div>
 
-        {/* Fixed Priority slot */}
+        {/* Left Track 2: Priority slot aligns directly beneath group header StatusIcon */}
         {showPrioritySlot && (
-          <div data-slot="issue-row-priority" className="flex w-[22px] shrink-0 items-center justify-center">
+          <div data-slot="issue-row-priority" className="flex w-4 shrink-0 items-center justify-center">
             {canEdit ? (
               <PriorityPicker
                 priority={issue.priority}
@@ -482,7 +519,7 @@ function ListRowContent({
                 }
               />
             ) : issue.priority !== "none" ? (
-              <span aria-label={priorityLabel} className="inline-flex size-[22px] items-center justify-center">
+              <span aria-label={priorityLabel} className="inline-flex size-4 items-center justify-center">
                 <PriorityIcon priority={issue.priority} />
               </span>
             ) : null}
@@ -490,12 +527,12 @@ function ListRowContent({
         )}
 
         {/* Identifier (tabular-nums; clicks fall through to the stretched row link) */}
-        <span className="min-w-[10ch] shrink-0 whitespace-nowrap text-caption tabular-nums text-issue-row-identifier">
+        <span className={`min-w-[8.5ch] ${ROW_IDENTIFIER_CLASS}`}>
           {issue.identifier}
         </span>
 
         {/* Inline Status picker slot (deferred until first click so long lists pay zero popup mount cost) */}
-        <div data-slot="issue-row-status" className="flex w-[22px] shrink-0 items-center justify-center">
+        <div data-slot="issue-row-status" className="flex w-4 shrink-0 items-center justify-center">
           {canEdit ? (
             <DeferredPopup
               trigger={statusIconNode}
@@ -518,7 +555,7 @@ function ListRowContent({
               )}
             </DeferredPopup>
           ) : (
-            <span aria-label={statusLabel} className="inline-flex size-[22px] items-center justify-center">
+            <span aria-label={statusLabel} className="inline-flex size-4 items-center justify-center">
               {statusIconNode}
             </span>
           )}
@@ -527,46 +564,47 @@ function ListRowContent({
         <IssueAgentActivityIndicator issueId={issue.id} className="relative z-10" />
 
         {/* Stretched row link: covers row whitespace & identifier while sibling z-10 controls stay independently interactive. */}
-        <AppLink
-          href={p.issueDetail(issueRouteRef(issue))}
-          newTabTitle={issue.identifier}
-          className={`flex min-w-0 flex-1 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
-          {...peekLinkProps}
-        >
-          <span className="truncate">{issue.title}</span>
-          {/* Keep custom names visible when this row appears outside a status section. */}
-          <CustomStatusChip status={issue.status} className="shrink-0" />
-          <IssueBlockedMarker issue={issue} className="relative z-10" />
-          <IssueParkedMarker issue={issue} className="relative z-10" />
-          <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
-          {showChildProgress && (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5">
-              <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
-              <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                {childProgress!.done}/{childProgress!.total}
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <AppLink
+            href={p.issueDetail(issueRouteRef(issue))}
+            newTabTitle={issue.identifier}
+            className={`flex min-w-0 items-center gap-1.5 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:outline-ring ${isDragging ? "pointer-events-none" : ""}`}
+            {...peekLinkProps}
+          >
+            <span className="truncate text-label font-medium">{issue.title}</span>
+            {/* Keep custom names visible when this row appears outside a status section. */}
+            <CustomStatusChip status={issue.status} className="shrink-0" />
+            <IssueBlockedMarker issue={issue} className="relative z-10 shrink-0" />
+            <IssueParkedMarker issue={issue} className="relative z-10" />
+            <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
+            {showChildProgress && (
+              <Badge variant="neutral" size="sm" className="gap-1 bg-muted/60">
+                <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
+                <span>
+                  {childProgress!.done}/{childProgress!.total}
+                </span>
+              </Badge>
+            )}
+            {showLabels && (
+              <span className="relative z-10 ml-1.5 hidden min-w-0 md:inline-flex items-center gap-1 max-w-[260px] overflow-hidden">
+                {labels.slice(0, 3).map((label) => (
+                  <LabelChip key={label.id} label={label} />
+                ))}
+                {labels.length > 3 && (
+                  <span className="text-micro text-muted-foreground">
+                    +{labels.length - 3}
+                  </span>
+                )}
               </span>
-            </span>
-          )}
+            )}
+          </AppLink>
           {showPullRequests && (
             // Capped so a long PR set never squeezes the title away.
             <IssuePullRequestChips
               pullRequests={pullRequests}
               max={2}
-              insideLink
               className="relative z-10 max-w-[40%]"
             />
-          )}
-          {showLabels && (
-            <span className="relative z-10 ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
-              {labels.slice(0, 3).map((label) => (
-                <LabelChip key={label.id} label={label} />
-              ))}
-              {labels.length > 3 && (
-                <span className="text-micro text-muted-foreground">
-                  +{labels.length - 3}
-                </span>
-              )}
-            </span>
           )}
           {cardCustomProperties.length > 0 && (
             <span className="ml-1.5 hidden md:inline-flex shrink-0 items-center gap-1 max-w-[260px] overflow-hidden">
@@ -581,7 +619,7 @@ function ListRowContent({
               ))}
             </span>
           )}
-        </AppLink>
+        </div>
 
         {/* Fixed-width trailing property slots — empty cells stay quiet at rest and reveal inline pickers on row hover. */}
         {(showProjectSlot || showStartDateSlot || showDueDateSlot || showAssigneeSlot) && (
@@ -715,7 +753,7 @@ function ListRowContent({
             {showAssigneeSlot && (
               <div
                 data-slot="issue-row-assignee"
-                className="flex w-[26px] shrink-0 items-center justify-center"
+                className="flex w-6 shrink-0 items-center justify-center"
               >
                 {canEdit ? (
                   <AssigneePicker
@@ -779,6 +817,8 @@ export const ListRow = memo(function ListRow({
   project,
   hideProjectSlot,
   compact,
+  arrival,
+  revealOnArrival,
 }: {
   issue: Issue;
   parity: RowParity;
@@ -786,6 +826,8 @@ export const ListRow = memo(function ListRow({
   project?: Project;
   hideProjectSlot?: boolean;
   compact?: boolean;
+  arrival?: ListRowArrivalMark;
+  revealOnArrival?: boolean;
 }) {
   return (
     <ListRowContent
@@ -795,6 +837,8 @@ export const ListRow = memo(function ListRow({
       project={project}
       hideProjectSlot={hideProjectSlot}
       compact={compact}
+      arrival={arrival}
+      revealOnArrival={revealOnArrival}
     />
   );
 });
@@ -813,6 +857,8 @@ export const DraggableListRow = memo(function DraggableListRow({
   hideProjectSlot,
   compact,
   disableSorting,
+  arrival,
+  revealOnArrival,
 }: {
   issue: Issue;
   parity: RowParity;
@@ -821,6 +867,8 @@ export const DraggableListRow = memo(function DraggableListRow({
   hideProjectSlot?: boolean;
   compact?: boolean;
   disableSorting?: boolean;
+  arrival?: ListRowArrivalMark;
+  revealOnArrival?: boolean;
 }) {
   const {
     attributes,
@@ -849,6 +897,8 @@ export const DraggableListRow = memo(function DraggableListRow({
       project={project}
       hideProjectSlot={hideProjectSlot}
       compact={compact}
+      arrival={arrival}
+      revealOnArrival={revealOnArrival}
       isDragging={isDragging}
       containerRef={setNodeRef}
       containerStyle={style}

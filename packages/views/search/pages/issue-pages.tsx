@@ -39,6 +39,7 @@ import { usePalette } from "../palette-context";
 import { PaletteGroup, ROW_CLASS, ROW_ICON_CLASS, RowCheck, RowHint } from "../rows";
 import { AgentPresenceText, ActorRow, IssueResultRow } from "../result-rows";
 import { useActorDirectory } from "../use-actor-directory";
+import { ServerSearchStatus } from "../server-search-status";
 import { useServerSearch } from "../use-server-search";
 import type { IssueTarget } from "../types";
 import { paletteColor } from "@multica/core/appearance";
@@ -231,6 +232,7 @@ export function IssueAssigneePage({ target, query }: { target: IssueTarget; quer
           <CommandPrimitive.Item
             data-mc="palette-item"
             data-type="option"
+            data-no-auto-select={q ? "true" : undefined}
             value="assignee:none"
             onSelect={() => select(null, null)}
             className={ROW_CLASS}
@@ -526,6 +528,7 @@ export function IssueProjectPage({ target, query }: { target: IssueTarget; query
         <CommandPrimitive.Item
           data-mc="palette-item"
           data-type="option"
+          data-no-auto-select={q ? "true" : undefined}
           value="project:none"
           onSelect={() => {
             palette.close();
@@ -568,7 +571,8 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
   const palette = usePalette();
   const writer = useIssueTargetWriter(target);
   const selectedIds = useMemo(() => new Set(writer.issues.map((issue) => issue.id)), [writer.issues]);
-  const { results, isLoading, stale } = useServerSearch(query, { projects: false });
+  const search = useServerSearch(query, { projects: false });
+  const { results, stale } = search;
   const candidates = results.issues.filter((issue) => !selectedIds.has(issue.id));
   const hasParent = writer.issues.some((issue) => !!issue.parent_issue_id);
 
@@ -594,6 +598,7 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
       {!query.trim() && (
         <div className="px-4 py-3 text-caption text-muted-foreground">{t(($) => $.empty.type_to_find_issue)}</div>
       )}
+      <ServerSearchStatus search={search} empty={!stale && !!query.trim() && candidates.length === 0} />
       {candidates.length > 0 && (
         <PaletteGroup heading={t(($) => $.groups.issues)}>
           {candidates.map((issue) => (
@@ -609,9 +614,6 @@ export function IssueParentPage({ target, query }: { target: IssueTarget; query:
             />
           ))}
         </PaletteGroup>
-      )}
-      {!isLoading && !stale && query.trim() && candidates.length === 0 && (
-        <div className="py-8 text-center text-body text-muted-foreground">{t(($) => $.empty.no_results)}</div>
       )}
     </>
   );

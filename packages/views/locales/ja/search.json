@@ -47,7 +47,9 @@
     "copy_issue_link": "タスクのリンクをコピー",
     "copy_identifier": "識別子をコピー ({{identifier}})",
     "fold_all_comments": "すべてのコメントを折りたたむ",
-    "unfold_all_comments": "すべてのコメントを展開"
+    "unfold_all_comments": "すべてのコメントを展開",
+    "switch_to_classic_layout": "クラシックレイアウトに切り替え",
+    "switch_to_new_layout": "新しいレイアウトに切り替え"
   },
   "issue": {
     "change_status": "ステータスを変更...",
@@ -75,7 +77,7 @@
     "copy_link": "プロジェクトのリンクをコピー"
   },
   "agent": {
-    "chat": "{{name}} とチャット",
+    "chat": "{{name}} と新しいチャット",
     "assign_issue": "タスクを {{name}} に割り当て...",
     "new_issue": "{{name}} 用の新規タスク",
     "pin_in_chat": "チャットにピン留め",
@@ -131,6 +133,12 @@
     "update_failed": "更新に失敗しました",
     "assigned": "{{identifier}} を {{name}} に割り当てました"
   },
+  "search_status": {
+    "comments_incomplete": "コメントの検索が完了しなかったため、表示されていないタスクがあるかもしれません。",
+    "no_title_matches": "タイトルと説明に一致するものはありません。コメントの検索は完了していません。",
+    "failed": "検索が完了しませんでした。",
+    "retry": "再試行"
+  },
   "empty": {
     "no_results": "結果が見つかりません。",
     "no_labels": "ラベルがありません",
@@ -143,7 +151,7 @@
   },
   "best": {
     "assign": "{{subject}} を {{name}} に割り当て",
-    "chat": "{{name}} とチャット",
+    "chat": "{{name}} と新しいチャット",
     "new_issue_in": "{{name}} にタスクを作成"
   },
   "types": {

@@ -473,7 +473,7 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 				}
 			}
 			procCancel() // group SIGKILL; a no-op for a group that already exited
-			_ = cmd.Wait()
+			_ = waitOwnedProcessLeader(cmd)
 			<-readerDone
 			<-stderrDone
 			releaseProcessGroup(cmd)

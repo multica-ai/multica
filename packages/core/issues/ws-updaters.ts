@@ -23,7 +23,11 @@ import {
   patchIssueInBuckets,
 } from "./cache-helpers";
 import { cleanupDeletedIssueCaches } from "./delete-cache";
-import { refreshIssueTableQueries, refreshSidebarIssueQueries } from "./projection-refresh";
+import {
+  refreshIssueTableQueries,
+  refreshIssueTreeQueries,
+  refreshSidebarIssueQueries,
+} from "./projection-refresh";
 import { markForCoalescedRefresh } from "../realtime/coalesced-refresh";
 import { markChildListOutdated } from "./outdated-child-lists";
 import { patchInboxIssueProjection, refreshArchivedInboxMatches } from "../inbox/ws-updaters";
@@ -476,7 +480,7 @@ function findIssueInFlatCaches(
 /**
  * An issue created in or deleted from a project changes what the project
  * pages read from the server: the issue and done counters of the list and of
- * the detail, the progress breakdown and the activity feed. The project's
+ * the detail, and the activity feed. The project's
  * members, subscription and resources and the owner's private overview do not
  * depend on its issues and are left alone.
  *
@@ -487,7 +491,7 @@ function findIssueInFlatCaches(
  * project's detail is refreshed; a deletion does not, so it refreshes every
  * project's detail.
  */
-const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "progress", "activity"]);
+const PROJECT_DETAIL_ISSUE_QUERIES = new Set<unknown>([undefined, "activity"]);
 
 export function refreshProjectIssueProjections(
   qc: QueryClient,
@@ -568,13 +572,14 @@ export function onIssueCreated(
   // issues in a row refetched each of them once per issue.
   markForCoalescedRefresh(qc, wsId, marks);
   refreshSidebarIssueQueries(qc, wsId);
+  refreshIssueTreeQueries(qc, wsId, [issue.parent_issue_id]);
 }
 
 /**
  * Refresh the project projections one `issue:updated` can move: counters and
  * every issue-derived detail query on a status or project change, the
- * assignee breakdown of progress on a reassignment, the activity feed on a
- * change it records, and otherwise only the list's last activity. A project
+ * activity feed on a change it records (including reassignment), and otherwise
+ * only the list's last activity. A project
  * id of `undefined` is unknown; `null` is no project. When the affected
  * projects cannot be named (no cached copy, or a move whose source the cache
  * no longer holds), every project's queries are refreshed.
@@ -601,11 +606,10 @@ function refreshProjectsForIssueUpdate(
     refreshProjectIssueProjections(qc, wsId, projectIds && [...projectIds]);
     return;
   }
-  const detailQueries = new Set<unknown>();
-  if (changed.assignee) detailQueries.add("progress");
-  if (changed.feed || changed.assignee) detailQueries.add("activity");
-  if (detailQueries.size > 0) {
-    markForCoalescedRefresh(qc, wsId, [projectDetailFilter(wsId, projectIds, detailQueries)]);
+  if (changed.feed || changed.assignee) {
+    markForCoalescedRefresh(qc, wsId, [
+      projectDetailFilter(wsId, projectIds, new Set<unknown>(["activity"])),
+    ]);
   }
   // Any other edit only moves the project's last_activity_at.
   refreshProjectActivity(qc, wsId);
@@ -788,6 +792,8 @@ export function onIssueUpdated(
     qc.invalidateQueries({ queryKey: issueKeys.childrenByParentsAll(wsId) });
   }
   reconcileIssueFullSnapshotRevision(qc, wsId, issue.id, issue.revision);
+  // Trees showing the issue, or the parent it left or joined.
+  refreshIssueTreeQueries(qc, wsId, [issue.id, oldParentId, newParentId]);
 }
 
 /**
@@ -801,14 +807,6 @@ export function onIssueUpdated(
  * remounts — `staleTime: Infinity` + `refetchOnWindowFocus: false` (see
  * `query-client.ts`) means focus changes won't recover it.
  */
-/** Progress counts issues by label, and a label event doesn't name the project. */
-export function invalidateProjectProgress(qc: QueryClient, wsId: string) {
-  qc.invalidateQueries({
-    queryKey: projectKeys.all(wsId),
-    predicate: ({ queryKey }) => queryKey[2] === "detail" && queryKey[4] === "progress",
-  });
-}
-
 export function onIssueLabelsChanged(
   qc: QueryClient,
   wsId: string,
@@ -819,7 +817,6 @@ export function onIssueLabelsChanged(
   // Runs after the change is committed (event or mutation success), so the
   // archive can be asked again; the optimistic patch below cannot.
   void refreshArchivedInboxMatches(qc, wsId);
-  invalidateProjectProgress(qc, wsId);
   if (refetchForUnversionedIssueEvent(qc, wsId, issueId, revision)) {
     qc.invalidateQueries({ queryKey: labelKeys.byIssue(wsId, issueId) });
     return;

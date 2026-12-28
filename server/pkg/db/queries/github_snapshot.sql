@@ -135,45 +135,44 @@ INSERT INTO github_pull_request_check_run (
 -- The caller advances an address cursor after each bounded batch. Rows after
 -- the cursor sort first, followed by a wrap to the start, so even perpetually
 -- failing addresses cannot pin the same first LIMIT rows forever.
--- linked_open is MATERIALIZED so the snapshot checks below, including the
--- per-PR check-run probe, run only on issue-linked open/draft rows (MUL-11199).
--- Inlined, the planner charged that probe to every row of the table, judged a
--- scan too expensive, and instead fetched every linked PR by primary key,
--- most of them merged or closed.
-WITH linked_open AS MATERIALIZED (
-    SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number,
-           pr.head_sha, pr.snapshot_head_sha, pr.snapshot_fetched_at,
-           pr.api_mergeable, pr.checks_rollup_state
+-- The snapshot checks run on the open/draft rows first, and only the rows they
+-- keep are looked up in idx_issue_pull_request_pr, one LIMIT 1 probe each. As
+-- an EXISTS semi-join the link check could be planned as a read of every
+-- issue_pull_request row, merged and closed PRs included, so its cost grew
+-- with link history rather than with the open PRs (MUL-11712). A LATERAL
+-- subquery with a LIMIT is never turned into a join: the probe cannot become
+-- that read, and the query cannot be driven from the link side, the plan that
+-- fetched every linked PR by primary key, most of them merged or closed
+-- (MUL-11199).
+WITH candidates AS (
+    SELECT pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
     FROM github_pull_request AS pr
+    CROSS JOIN LATERAL (
+        SELECT 1
+        FROM issue_pull_request AS ipr
+        WHERE ipr.pull_request_id = pr.id
+        LIMIT 1
+    ) AS linked
     WHERE pr.installation_id > 0
       AND pr.state IN ('open', 'draft')
-      AND EXISTS (
-          SELECT 1
-          FROM issue_pull_request AS ipr
-          WHERE ipr.pull_request_id = pr.id
-      )
-),
-candidates AS (
-    SELECT installation_id, repo_owner, repo_name, pr_number
-    FROM linked_open AS pr
-    WHERE (
-          snapshot_fetched_at IS NULL
-          OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
-          OR snapshot_fetched_at < sqlc.arg('older_than')
+      AND (
+          pr.snapshot_fetched_at IS NULL
+          OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
+          OR pr.snapshot_fetched_at < sqlc.arg('older_than')
       )
       AND (
-          snapshot_fetched_at IS NULL
-          OR (head_sha <> '' AND snapshot_head_sha <> head_sha)
-          OR api_mergeable IS NULL
-          OR api_mergeable = 'UNKNOWN'
-          OR checks_rollup_state IN ('PENDING', 'EXPECTED')
+          pr.snapshot_fetched_at IS NULL
+          OR (pr.head_sha <> '' AND pr.snapshot_head_sha <> pr.head_sha)
+          OR pr.api_mergeable IS NULL
+          OR pr.api_mergeable = 'UNKNOWN'
+          OR pr.checks_rollup_state IN ('PENDING', 'EXPECTED')
           OR EXISTS (
               SELECT 1
               FROM github_pull_request_check_run AS cr
               WHERE cr.pr_id = pr.id AND cr.status <> 'completed'
           )
       )
-    GROUP BY installation_id, repo_owner, repo_name, pr_number
+    GROUP BY pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
 )
 SELECT installation_id, repo_owner, repo_name, pr_number
 FROM candidates

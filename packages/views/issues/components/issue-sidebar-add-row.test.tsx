@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, renderHook, screen } from "@testing-library/react";
+import { fireEvent, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type {
@@ -119,47 +119,69 @@ describe("useIssueSidebarAddables", () => {
 });
 
 describe("IssueSidebarAddRow", () => {
-  it("renders nothing with nothing to add", () => {
-    const { container } = renderWithI18n(<IssueSidebarAddRow items={[]} onPick={vi.fn()} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("opens a lone section directly", () => {
-    const onPick = vi.fn();
-    renderWithI18n(<IssueSidebarAddRow items={["pull_requests"]} onPick={onPick} />);
-    fireEvent.click(screen.getByRole("button", { name: "Add pull request" }));
-    expect(onPick).toHaveBeenCalledWith("pull_requests");
-  });
-
-  it("lets the reader pick among several", async () => {
-    const onPick = vi.fn();
-    renderWithI18n(<IssueSidebarAddRow items={["wakeups", "environments"]} onPick={onPick} />, { locale: "zh-Hans" });
-    fireEvent.click(screen.getByRole("button", { name: "添加唤醒或环境" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "环境" }));
-    expect(onPick).toHaveBeenCalledWith("environments");
-  });
-
-  it("names two items and leaves more to the menu", () => {
-    const { unmount } = renderWithI18n(<IssueSidebarAddRow items={["wakeups", "pull_requests"]} onPick={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Add wakeup or pull request" })).toBeInTheDocument();
-    unmount();
-    renderWithI18n(<IssueSidebarAddRow items={["wakeups", "relations", "pull_requests"]} onPick={vi.fn()} issue={unrelated} />);
-    expect(screen.getByRole("button", { name: "Add..." })).toBeInTheDocument();
-  });
-
-  it("opens the relation types for relations alone", async () => {
-    renderWithI18n(
+  function renderAddRow(props: Partial<Parameters<typeof IssueSidebarAddRow>[0]> = {}, locale: "en" | "zh-Hans" = "en") {
+    const on = { onAddProperty: vi.fn(), onAddSection: vi.fn(), onAddCustomProperty: vi.fn() };
+    const { container } = renderWithI18n(
       <QueryClientProvider client={new QueryClient()}>
-        <IssueSidebarAddRow items={["relations"]} onPick={vi.fn()} issue={unrelated} />
+        <IssueSidebarAddRow issue={unrelated} properties={[]} sections={[]} customProperties={[]} {...on} {...props} />
       </QueryClientProvider>,
+      { locale },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add relation" }));
+    return { ...on, container };
+  }
+
+  it("renders nothing with nothing to add", () => {
+    expect(renderAddRow().container).toBeEmptyDOMElement();
+  });
+
+  it("offers properties, sections and custom properties in one grouped menu", async () => {
+    const { onAddProperty, onAddSection, onAddCustomProperty } = renderAddRow(
+      {
+        properties: [{ id: "due_date", label: "截止日期", icon: null }],
+        sections: ["wakeups", "relations", "pull_requests", "environments"],
+        customProperties: [{ id: "p-1", label: "客户", icon: null }],
+      },
+      "zh-Hans",
+    );
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "添加" }));
+
+    open();
+    const groups = await screen.findAllByRole("group");
+    expect(
+      groups.map((group) => [
+        group.getAttribute("aria-labelledby") && document.getElementById(group.getAttribute("aria-labelledby")!)!.textContent,
+        within(group).getAllByRole("menuitem").map((item) => item.textContent),
+      ]),
+    ).toEqual([
+      ["属性", ["截止日期"]],
+      ["关联内容", ["唤醒", "关系", "Pull Request", "环境"]],
+      ["自定义属性", ["客户"]],
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "环境" }));
+    expect(onAddSection).toHaveBeenCalledWith("environments");
+
+    open();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "截止日期" }));
+    expect(onAddProperty).toHaveBeenCalledWith("due_date");
+
+    open();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "客户" }));
+    expect(onAddCustomProperty).toHaveBeenCalledWith("p-1");
+  });
+
+  it("leaves out the heading of a group with nothing to add", async () => {
+    renderAddRow({ sections: ["pull_requests"] });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("menuitem", { name: "Pull request" })).toBeInTheDocument();
+    expect(screen.getAllByRole("group")).toHaveLength(1);
+    expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+  });
+
+  it("opens the relation types from the relations item", async () => {
+    renderAddRow({ sections: ["relations"] });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Relations" }));
     expect(await screen.findByRole("menuitem", { name: /Wait for another task/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Block another task/ })).toBeInTheDocument();
-  });
-
-  it("leaves relations out without an issue to relate", () => {
-    renderWithI18n(<IssueSidebarAddRow items={["wakeups", "relations"]} onPick={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Add wakeup" })).toBeInTheDocument();
   });
 });

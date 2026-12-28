@@ -108,16 +108,16 @@ const createAutopilot = `-- name: CreateAutopilot :one
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
     status, execution_mode, issue_title_template, project_id,
-    target_chat_session_id,
+    target_chat_session_id, quiet_hours,
     created_by_type, created_by_id
 )
 SELECT
     $1, $2, $9, $3, $4,
     $5, $6, $10, $11,
-    $12,
+    $12, $13::jsonb,
     $7, $8
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
 `
 
 type CreateAutopilotParams struct {
@@ -133,6 +133,7 @@ type CreateAutopilotParams struct {
 	IssueTitleTemplate  pgtype.Text `json:"issue_title_template"`
 	ProjectID           pgtype.UUID `json:"project_id"`
 	TargetChatSessionID pgtype.UUID `json:"target_chat_session_id"`
+	QuietHours          []byte      `json:"quiet_hours"`
 }
 
 // Takes the workspace write fence (see LockWorkspaceForDelete).
@@ -150,6 +151,7 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		arg.IssueTitleTemplate,
 		arg.ProjectID,
 		arg.TargetChatSessionID,
+		arg.QuietHours,
 	)
 	var i Autopilot
 	err := row.Scan(
@@ -170,6 +172,7 @@ func (q *Queries) CreateAutopilot(ctx context.Context, arg CreateAutopilotParams
 		&i.ProjectID,
 		&i.PauseReason,
 		&i.TargetChatSessionID,
+		&i.QuietHours,
 	)
 	return i, err
 }
@@ -291,9 +294,9 @@ type CreateAutopilotRunParams struct {
 // key's 23503 used to refuse it. The trigger must also belong to the run's
 // autopilot, which that cleanup's autopilot_id filter relies on.
 //
-// The run also takes FOR KEY SHARE on the autopilot, the lock the autopilot_id
-// foreign key takes, so the write stays fenced against workspace teardown once
-// that key is gone (see LockWorkspaceAutopilotsForDelete). The trigger check
+// The run also takes FOR KEY SHARE on the autopilot, the lock the dropped
+// autopilot_id foreign key took, so the write is fenced against workspace
+// teardown (see LockWorkspaceAutopilotsForDelete). The trigger check
 // sits inside the autopilot's so the trigger is locked first: teardown deletes
 // the triggers before it locks the autopilots.
 func (q *Queries) CreateAutopilotRun(ctx context.Context, arg CreateAutopilotRunParams) (AutopilotRun, error) {
@@ -528,9 +531,9 @@ type CreateAutopilotTriggerParams struct {
 	CreatedByID     pgtype.UUID        `json:"created_by_id"`
 }
 
-// Takes FOR KEY SHARE on the autopilot, the lock the autopilot_id foreign key
-// takes, so the write stays fenced against workspace teardown once that key is
-// gone (see LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
+// Takes FOR KEY SHARE on the autopilot, the lock the dropped autopilot_id
+// foreign key took, so the write is fenced against workspace teardown (see
+// LockWorkspaceAutopilotsForDelete). An autopilot deleted meanwhile
 // writes no row (pgx.ErrNoRows).
 func (q *Queries) CreateAutopilotTrigger(ctx context.Context, arg CreateAutopilotTriggerParams) (AutopilotTrigger, error) {
 	row := q.db.QueryRow(ctx, createAutopilotTrigger,
@@ -819,7 +822,7 @@ func (q *Queries) GetActiveAutopilotRuleVersion(ctx context.Context, arg GetActi
 }
 
 const getAutopilot = `-- name: GetAutopilot :one
-SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id FROM autopilot
+SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
 WHERE id = $1
 `
 
@@ -844,12 +847,13 @@ func (q *Queries) GetAutopilot(ctx context.Context, id pgtype.UUID) (Autopilot, 
 		&i.ProjectID,
 		&i.PauseReason,
 		&i.TargetChatSessionID,
+		&i.QuietHours,
 	)
 	return i, err
 }
 
 const getAutopilotInWorkspace = `-- name: GetAutopilotInWorkspace :one
-SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id FROM autopilot
+SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -879,6 +883,7 @@ func (q *Queries) GetAutopilotInWorkspace(ctx context.Context, arg GetAutopilotI
 		&i.ProjectID,
 		&i.PauseReason,
 		&i.TargetChatSessionID,
+		&i.QuietHours,
 	)
 	return i, err
 }
@@ -1312,6 +1317,90 @@ func (q *Queries) GetLatestAutopilotRunForIssueAttribution(ctx context.Context, 
 	return i, err
 }
 
+const getLatestAutopilotTaskByRun = `-- name: GetLatestAutopilotTaskByRun :one
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at FROM agent_task_queue
+WHERE autopilot_run_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+// Returns the newest task linked to an autopilot run via autopilot_run_id,
+// backed by idx_agent_task_queue_autopilot_run_created_at.
+func (q *Queries) GetLatestAutopilotTaskByRun(ctx context.Context, autopilotRunID pgtype.UUID) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, getLatestAutopilotTaskByRun, autopilotRunID)
+	var i AgentTaskQueue
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.IssueID,
+		&i.Status,
+		&i.Priority,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.Context,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.TriggerCommentID,
+		&i.ChatSessionID,
+		&i.AutopilotRunID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ParentTaskID,
+		&i.FailureReason,
+		&i.TriggerSummary,
+		&i.ForceFreshSession,
+		&i.IsLeaderTask,
+		&i.WaitReason,
+		&i.InitiatorUserID,
+		&i.HandoffNote,
+		&i.PrepareLeaseExpiresAt,
+		&i.SquadID,
+		&i.RuntimeMcpOverlay,
+		&i.EscalationForTaskID,
+		&i.FireAt,
+		&i.OriginatorUserID,
+		&i.RuntimeConnectedApps,
+		&i.CoalescedCommentIds,
+		&i.DeliveredCommentIds,
+		&i.ChatInputTaskID,
+		&i.ChatFinalizeDeferredAt,
+		&i.OriginatorSource,
+		&i.DelegatedFromTaskID,
+		&i.RetryOfTaskID,
+		&i.RerunOfTaskID,
+		&i.RuleVersionID,
+		&i.TriggerEvidenceKind,
+		&i.TriggerEvidenceRefID,
+		&i.AccountableUserID,
+		&i.SessionRolloutMissing,
+		&i.RetiredSessionID,
+		&i.QuickActionsDisabled,
+		&i.RegenerateQuickActionsFor,
+		&i.BranchName,
+		&i.DurableWorkDir,
+		&i.ChannelContextRevision,
+		&i.CommentThreadID,
+		&i.CancelledByType,
+		&i.CancelledByID,
+		&i.CancelledByName,
+		&i.IssueSnapshot,
+		&i.WorkflowStep,
+		&i.UsageSquadID,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.DocCommentID,
+		&i.TranscriptPurgedAt,
+		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
+	)
+	return i, err
+}
+
 const getWebhookTriggerByToken = `-- name: GetWebhookTriggerByToken :one
 SELECT t.id, t.autopilot_id, t.kind, t.enabled, t.cron_expression, t.timezone, t.next_run_at, t.webhook_token, t.label, t.last_fired_at, t.created_at, t.updated_at, t.provider, t.signing_secret, t.event_filters, t.published_by_type, t.published_by_id, t.created_by_type, t.created_by_id, t.schedule_changed_at, a.workspace_id AS autopilot_workspace_id
 FROM autopilot_trigger t
@@ -1460,6 +1549,36 @@ func (q *Queries) ListAutopilotIDsForCollaborator(ctx context.Context, userID pg
 	return items, nil
 }
 
+const listAutopilotIDsInheritingWorkspaceQuietHours = `-- name: ListAutopilotIDsInheritingWorkspaceQuietHours :many
+SELECT id FROM autopilot
+WHERE workspace_id = $1
+  AND status != 'archived'
+  AND quiet_hours IS NULL
+`
+
+// The autopilots a change of the workspace's default quiet hours applies to.
+// Their triggers are read separately, by autopilot id: autopilot_trigger has no
+// workspace_id, and a generic plan for the join reads every workspace's rows.
+func (q *Queries) ListAutopilotIDsInheritingWorkspaceQuietHours(ctx context.Context, workspaceID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listAutopilotIDsInheritingWorkspaceQuietHours, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutopilotInboxTitlesByTaskIDs = `-- name: ListAutopilotInboxTitlesByTaskIDs :many
 SELECT t.id AS task_id,
        t.trigger_summary,
@@ -1556,7 +1675,9 @@ func (q *Queries) ListAutopilotRunGCStatuses(ctx context.Context, arg ListAutopi
 }
 
 const listAutopilotRuns = `-- name: ListAutopilotRuns :many
-SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key FROM autopilot_run
+SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id,
+       triggered_at, completed_at, failure_reason, reason_code, result, created_at
+FROM autopilot_run
 WHERE autopilot_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -1568,15 +1689,33 @@ type ListAutopilotRunsParams struct {
 	Offset      int32       `json:"offset"`
 }
 
-func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsParams) ([]AutopilotRun, error) {
+type ListAutopilotRunsRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	AutopilotID   pgtype.UUID        `json:"autopilot_id"`
+	TriggerID     pgtype.UUID        `json:"trigger_id"`
+	Source        string             `json:"source"`
+	Status        string             `json:"status"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	TaskID        pgtype.UUID        `json:"task_id"`
+	TriggeredAt   pgtype.Timestamptz `json:"triggered_at"`
+	CompletedAt   pgtype.Timestamptz `json:"completed_at"`
+	FailureReason pgtype.Text        `json:"failure_reason"`
+	ReasonCode    pgtype.Text        `json:"reason_code"`
+	Result        []byte             `json:"result"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+// The list shows the result but never the webhook body (up to 256 KiB
+// per run). GetAutopilotRun fetches trigger_payload for the detail view.
+func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsParams) ([]ListAutopilotRunsRow, error) {
 	rows, err := q.db.Query(ctx, listAutopilotRuns, arg.AutopilotID, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AutopilotRun{}
+	items := []ListAutopilotRunsRow{}
 	for rows.Next() {
-		var i AutopilotRun
+		var i ListAutopilotRunsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.AutopilotID,
@@ -1588,15 +1727,9 @@ func (q *Queries) ListAutopilotRuns(ctx context.Context, arg ListAutopilotRunsPa
 			&i.TriggeredAt,
 			&i.CompletedAt,
 			&i.FailureReason,
-			&i.TriggerPayload,
+			&i.ReasonCode,
 			&i.Result,
 			&i.CreatedAt,
-			&i.SquadID,
-			&i.PlannedAt,
-			&i.WebhookDeliveryID,
-			&i.QuotaReservationID,
-			&i.ReasonCode,
-			&i.IdempotencyKey,
 		); err != nil {
 			return nil, err
 		}
@@ -1749,7 +1882,7 @@ func (q *Queries) ListAutopilotTriggers(ctx context.Context, autopilotID pgtype.
 const listAutopilots = `-- name: ListAutopilots :many
 
 SELECT
-  a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id,
+  a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id, a.quiet_hours,
   (
     SELECT array_agg(DISTINCT t.kind ORDER BY t.kind)
     FROM autopilot_trigger t
@@ -1827,6 +1960,7 @@ func (q *Queries) ListAutopilots(ctx context.Context, arg ListAutopilotsParams) 
 			&i.Autopilot.ProjectID,
 			&i.Autopilot.PauseReason,
 			&i.Autopilot.TargetChatSessionID,
+			&i.Autopilot.QuietHours,
 			&i.TriggerKinds,
 			&i.NextRunAt,
 			&i.LastRunStatus,
@@ -1841,11 +1975,49 @@ func (q *Queries) ListAutopilots(ctx context.Context, arg ListAutopilotsParams) 
 	return items, nil
 }
 
+const listEnabledAutopilotSchedules = `-- name: ListEnabledAutopilotSchedules :many
+SELECT autopilot_id, cron_expression::text AS cron_expression, COALESCE(timezone, 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY($1::uuid[])
+  AND kind = 'schedule' AND enabled AND cron_expression IS NOT NULL
+ORDER BY autopilot_id, next_run_at ASC NULLS LAST, created_at ASC, id ASC
+`
+
+type ListEnabledAutopilotSchedulesRow struct {
+	AutopilotID    pgtype.UUID `json:"autopilot_id"`
+	CronExpression string      `json:"cron_expression"`
+	Timezone       string      `json:"timezone"`
+}
+
+// The schedules behind a page of list rows, so a row can say how often it runs.
+// Pausing a routine leaves its triggers enabled, so a paused one keeps them.
+// idx_autopilot_trigger_autopilot supports ANY($1).
+func (q *Queries) ListEnabledAutopilotSchedules(ctx context.Context, autopilotIds []pgtype.UUID) ([]ListEnabledAutopilotSchedulesRow, error) {
+	rows, err := q.db.Query(ctx, listEnabledAutopilotSchedules, autopilotIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEnabledAutopilotSchedulesRow{}
+	for rows.Next() {
+		var i ListEnabledAutopilotSchedulesRow
+		if err := rows.Scan(&i.AutopilotID, &i.CronExpression, &i.Timezone); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSchedulableAutopilotTriggers = `-- name: ListSchedulableAutopilotTriggers :many
 
-SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at
+SELECT t.id, t.autopilot_id, t.cron_expression, t.timezone, t.created_at, t.last_fired_at, t.schedule_changed_at, a.quiet_hours, w.settings AS workspace_settings
 FROM autopilot_trigger t
 JOIN autopilot a ON a.id = t.autopilot_id
+JOIN workspace w ON w.id = a.workspace_id
 WHERE t.kind = 'schedule'
   AND t.enabled = TRUE
   AND a.status = 'active'
@@ -1862,6 +2034,8 @@ type ListSchedulableAutopilotTriggersRow struct {
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	LastFiredAt       pgtype.Timestamptz `json:"last_fired_at"`
 	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
+	QuietHours        []byte             `json:"quiet_hours"`
+	WorkspaceSettings []byte             `json:"workspace_settings"`
 }
 
 // =====================
@@ -1904,6 +2078,8 @@ func (q *Queries) ListSchedulableAutopilotTriggers(ctx context.Context) ([]ListS
 			&i.CreatedAt,
 			&i.LastFiredAt,
 			&i.ScheduleChangedAt,
+			&i.QuietHours,
+			&i.WorkspaceSettings,
 		); err != nil {
 			return nil, err
 		}
@@ -1915,8 +2091,46 @@ func (q *Queries) ListSchedulableAutopilotTriggers(ctx context.Context) ([]ListS
 	return items, nil
 }
 
+const listScheduleTriggersForAutopilots = `-- name: ListScheduleTriggersForAutopilots :many
+SELECT id, cron_expression::text AS cron_expression, COALESCE(NULLIF(timezone, ''), 'UTC')::text AS timezone
+FROM autopilot_trigger
+WHERE autopilot_id = ANY($1::uuid[])
+  AND kind = 'schedule'
+  AND cron_expression <> ''
+ORDER BY id
+`
+
+type ListScheduleTriggersForAutopilotsRow struct {
+	ID             pgtype.UUID `json:"id"`
+	CronExpression string      `json:"cron_expression"`
+	Timezone       string      `json:"timezone"`
+}
+
+// Schedule triggers whose next_run_at depends on their autopilot's quiet hours.
+// idx_autopilot_trigger_autopilot supports ANY($1). In id order, the order
+// RefreshTriggersNextRun needs across batches.
+func (q *Queries) ListScheduleTriggersForAutopilots(ctx context.Context, autopilotIds []pgtype.UUID) ([]ListScheduleTriggersForAutopilotsRow, error) {
+	rows, err := q.db.Query(ctx, listScheduleTriggersForAutopilots, autopilotIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScheduleTriggersForAutopilotsRow{}
+	for rows.Next() {
+		var i ListScheduleTriggersForAutopilotsRow
+		if err := rows.Scan(&i.ID, &i.CronExpression, &i.Timezone); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAutopilotForUpdate = `-- name: LockAutopilotForUpdate :one
-SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id FROM autopilot
+SELECT id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours FROM autopilot
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -1950,6 +2164,7 @@ func (q *Queries) LockAutopilotForUpdate(ctx context.Context, arg LockAutopilotF
 		&i.ProjectID,
 		&i.PauseReason,
 		&i.TargetChatSessionID,
+		&i.QuietHours,
 	)
 	return i, err
 }
@@ -2001,7 +2216,7 @@ SET status = 'paused',
 WHERE status = 'active'
   AND workspace_id = $1
   AND project_id = $2
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
 `
 
 type PauseAutopilotsByArchivedProjectParams struct {
@@ -2039,6 +2254,7 @@ func (q *Queries) PauseAutopilotsByArchivedProject(ctx context.Context, arg Paus
 			&i.ProjectID,
 			&i.PauseReason,
 			&i.TargetChatSessionID,
+			&i.QuietHours,
 		); err != nil {
 			return nil, err
 		}
@@ -2059,7 +2275,7 @@ WHERE workspace_id = $1
   AND created_by_type = 'member'
   AND created_by_id = $2
   AND status = 'active'
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
 `
 
 type PauseAutopilotsByCreatorParams struct {
@@ -2098,6 +2314,7 @@ func (q *Queries) PauseAutopilotsByCreator(ctx context.Context, arg PauseAutopil
 			&i.ProjectID,
 			&i.PauseReason,
 			&i.TargetChatSessionID,
+			&i.QuietHours,
 		); err != nil {
 			return nil, err
 		}
@@ -2127,7 +2344,7 @@ WHERE a.status = 'active'
       )
     )
   )
-RETURNING a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id
+RETURNING a.id, a.workspace_id, a.title, a.description, a.assignee_id, a.status, a.execution_mode, a.issue_title_template, a.created_by_type, a.created_by_id, a.last_run_at, a.created_at, a.updated_at, a.assignee_type, a.project_id, a.pause_reason, a.target_chat_session_id, a.quiet_hours
 `
 
 // A runtime delete is a persistent admission failure, not a per-tick event.
@@ -2161,6 +2378,7 @@ func (q *Queries) PauseAutopilotsByUnboundAgents(ctx context.Context, agentIds [
 			&i.ProjectID,
 			&i.PauseReason,
 			&i.TargetChatSessionID,
+			&i.QuietHours,
 		); err != nil {
 			return nil, err
 		}
@@ -2180,7 +2398,7 @@ SET status = 'paused',
 WHERE status = 'active'
   AND assignee_type = 'squad'
   AND assignee_id = $1
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
 `
 
 // Rotating a squad to an already-unbound leader has the same persistent
@@ -2213,6 +2431,7 @@ func (q *Queries) PauseAutopilotsByUnrunnableSquad(ctx context.Context, squadID 
 			&i.ProjectID,
 			&i.PauseReason,
 			&i.TargetChatSessionID,
+			&i.QuietHours,
 		); err != nil {
 			return nil, err
 		}
@@ -2290,6 +2509,42 @@ func (q *Queries) RecoverPartialAutopilotRun(ctx context.Context, id pgtype.UUID
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const refreshTriggersNextRun = `-- name: RefreshTriggersNextRun :exec
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE id = ANY($1::uuid[])
+    ORDER BY id
+    FOR NO KEY UPDATE
+), refreshed AS (
+    SELECT unnest($1::uuid[]) AS id,
+           unnest($2::timestamptz[]) AS next_run_at
+)
+UPDATE autopilot_trigger t
+SET next_run_at = refreshed.next_run_at,
+    updated_at = now()
+FROM locked
+JOIN refreshed ON refreshed.id = locked.id
+WHERE t.id = ANY($1::uuid[])
+  AND t.id = locked.id
+  AND t.next_run_at IS DISTINCT FROM refreshed.next_run_at
+`
+
+type RefreshTriggersNextRunParams struct {
+	TriggerIds []pgtype.UUID        `json:"trigger_ids"`
+	NextRunAts []pgtype.Timestamptz `json:"next_run_ats"`
+}
+
+// Batch form of SetTriggerNextRunOnly: next_run_ats[i] belongs to
+// trigger_ids[i]. A row that already holds its value is not written again.
+// Rows are locked in id order, so statements covering the same triggers cannot
+// deadlock; a transaction that runs several batches must pass ascending ids.
+// The UPDATE repeats the id filter because, with the join alone, the planner can
+// read the whole table to find the locked rows.
+func (q *Queries) RefreshTriggersNextRun(ctx context.Context, arg RefreshTriggersNextRunParams) error {
+	_, err := q.db.Exec(ctx, refreshTriggersNextRun, arg.TriggerIds, arg.NextRunAts)
+	return err
 }
 
 const resumeFailedWebhookIssueDelivery = `-- name: ResumeFailedWebhookIssueDelivery :one
@@ -2531,9 +2786,17 @@ func (q *Queries) SetAutopilotTriggerPublisher(ctx context.Context, arg SetAutop
 }
 
 const setAutopilotTriggerPublishersByAutopilot = `-- name: SetAutopilotTriggerPublishersByAutopilot :exec
-UPDATE autopilot_trigger
+WITH locked AS (
+    SELECT id FROM autopilot_trigger
+    WHERE autopilot_id = $1
+    ORDER BY id
+    FOR NO KEY UPDATE
+)
+UPDATE autopilot_trigger t
 SET published_by_type = $2, published_by_id = $3, updated_at = now()
-WHERE autopilot_id = $1
+FROM locked
+WHERE t.autopilot_id = $1
+  AND t.id = locked.id
 `
 
 type SetAutopilotTriggerPublishersByAutopilotParams struct {
@@ -2547,6 +2810,9 @@ type SetAutopilotTriggerPublishersByAutopilotParams struct {
 // Such a change governs every trigger's future runs, so responsibility transfers to
 // the editing member for all of them; a per-trigger edit uses the single-trigger
 // variant so it never reassigns another trigger (MUL-4302).
+//
+// Rows are locked in id order, as in RefreshTriggersNextRun: the two can cover
+// the same triggers at once, and opposite orders deadlock.
 func (q *Queries) SetAutopilotTriggerPublishersByAutopilot(ctx context.Context, arg SetAutopilotTriggerPublishersByAutopilotParams) error {
 	_, err := q.db.Exec(ctx, setAutopilotTriggerPublishersByAutopilot, arg.AutopilotID, arg.PublishedByType, arg.PublishedByID)
 	return err
@@ -2599,11 +2865,316 @@ func (q *Queries) SetAutopilotTriggerSigningSecret(ctx context.Context, arg SetA
 	return i, err
 }
 
+const setTriggerNextRunOnly = `-- name: SetTriggerNextRunOnly :exec
+UPDATE autopilot_trigger
+SET next_run_at = $2,
+    updated_at = now()
+WHERE id = $1
+`
+
+type SetTriggerNextRunOnlyParams struct {
+	ID        pgtype.UUID        `json:"id"`
+	NextRunAt pgtype.Timestamptz `json:"next_run_at"`
+}
+
+// Refreshes the display-only next_run_at after a quiet-hours config change
+// or mid-tick quiet skip without touching last_fired_at.
+func (q *Queries) SetTriggerNextRunOnly(ctx context.Context, arg SetTriggerNextRunOnlyParams) error {
+	_, err := q.db.Exec(ctx, setTriggerNextRunOnly, arg.ID, arg.NextRunAt)
+	return err
+}
+
+const settleAutopilotRunFromTask = `-- name: SettleAutopilotRunFromTask :one
+WITH task_outcome AS MATERIALIZED (
+    SELECT t.id AS task_id,
+           t.status AS task_status,
+           t.result AS task_result,
+           CASE
+               WHEN t.error IS NOT NULL AND btrim(t.error, E' \t\r\n') <> '' THEN t.error
+               WHEN t.failure_reason IS NOT NULL AND btrim(t.failure_reason, E' \t\r\n') <> '' THEN t.failure_reason
+               ELSE 'task failed'
+           END AS failure_reason
+    FROM agent_task_queue t
+    WHERE t.id = $1
+      AND t.status IN ('completed', 'failed', 'cancelled')
+    FOR KEY SHARE
+), locked_run AS MATERIALIZED (
+    SELECT ar.id,
+           o.task_id,
+           o.task_status,
+           o.task_result,
+           o.failure_reason
+    FROM autopilot_run ar
+    CROSS JOIN task_outcome o
+    WHERE ar.id = $2
+      AND ar.issue_id IS NULL
+      AND ar.status NOT IN ('completed', 'failed', 'skipped')
+      AND (
+          ar.task_id = o.task_id
+          OR EXISTS (
+              SELECT 1
+              FROM agent_task_queue linked
+              WHERE linked.id = o.task_id
+                AND linked.autopilot_run_id = ar.id
+          )
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM agent_task_queue active
+          WHERE active.autopilot_run_id = ar.id
+            AND active.status NOT IN ('completed', 'failed', 'cancelled')
+      )
+    FOR UPDATE OF ar
+), updated_run AS (
+    UPDATE autopilot_run AS ar
+    SET status = CASE WHEN lr.task_status = 'completed' THEN 'completed' ELSE 'failed' END,
+        completed_at = now(),
+        task_id = COALESCE(ar.task_id, lr.task_id),
+        result = CASE WHEN lr.task_status = 'completed' THEN lr.task_result ELSE ar.result END,
+        failure_reason = CASE WHEN lr.task_status = 'completed' THEN ar.failure_reason ELSE lr.failure_reason END
+    FROM locked_run lr
+    WHERE ar.id = lr.id
+    RETURNING ar.id, ar.autopilot_id, ar.trigger_id, ar.source, ar.status, ar.issue_id, ar.task_id, ar.triggered_at, ar.completed_at, ar.failure_reason, ar.trigger_payload, ar.result, ar.created_at, ar.squad_id, ar.planned_at, ar.webhook_delivery_id, ar.quota_reservation_id, ar.reason_code, ar.idempotency_key, (lr.task_status = 'completed') AS consume
+), locked_reservation AS MATERIALIZED (
+    SELECT qr.id,
+           qr.workspace_id,
+           qr.period_start,
+           qr.period_end,
+           ur.consume
+    FROM autopilot_quota_reservation qr
+    JOIN updated_run ur ON ur.quota_reservation_id = qr.id
+    WHERE qr.state = 'reserved'
+    FOR UPDATE OF qr
+), finalized_reservation AS (
+    UPDATE autopilot_quota_reservation AS qr
+    SET state = CASE WHEN locked.consume THEN 'consumed' ELSE 'released' END,
+        finalized_at = now()
+    FROM locked_reservation AS locked
+    WHERE qr.id = locked.id
+      AND EXISTS (
+          SELECT 1 FROM autopilot_quota_period p
+          WHERE p.workspace_id = locked.workspace_id
+            AND p.period_start = locked.period_start
+            AND p.period_end = locked.period_end
+      )
+    RETURNING locked.workspace_id, locked.period_start, locked.period_end, locked.consume
+), settled_period AS (
+    UPDATE autopilot_quota_period AS p
+    SET reserved_count = reserved_count - 1,
+        used_count = used_count + CASE WHEN finalized.consume THEN 1 ELSE 0 END,
+        updated_at = now()
+    FROM finalized_reservation AS finalized
+    WHERE p.workspace_id = finalized.workspace_id
+      AND p.period_start = finalized.period_start
+      AND p.period_end = finalized.period_end
+    RETURNING p.workspace_id
+)
+SELECT id, autopilot_id, trigger_id, source, status, issue_id, task_id,
+       triggered_at, completed_at, failure_reason, trigger_payload,
+       result, created_at, squad_id, planned_at, webhook_delivery_id,
+       quota_reservation_id, reason_code, idempotency_key
+FROM updated_run
+`
+
+type SettleAutopilotRunFromTaskParams struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	RunID  pgtype.UUID `json:"run_id"`
+}
+
+type SettleAutopilotRunFromTaskRow struct {
+	ID                 pgtype.UUID        `json:"id"`
+	AutopilotID        pgtype.UUID        `json:"autopilot_id"`
+	TriggerID          pgtype.UUID        `json:"trigger_id"`
+	Source             string             `json:"source"`
+	Status             string             `json:"status"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	TriggeredAt        pgtype.Timestamptz `json:"triggered_at"`
+	CompletedAt        pgtype.Timestamptz `json:"completed_at"`
+	FailureReason      pgtype.Text        `json:"failure_reason"`
+	TriggerPayload     []byte             `json:"trigger_payload"`
+	Result             []byte             `json:"result"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	SquadID            pgtype.UUID        `json:"squad_id"`
+	PlannedAt          pgtype.Timestamptz `json:"planned_at"`
+	WebhookDeliveryID  pgtype.UUID        `json:"webhook_delivery_id"`
+	QuotaReservationID pgtype.UUID        `json:"quota_reservation_id"`
+	ReasonCode         pgtype.Text        `json:"reason_code"`
+	IdempotencyKey     pgtype.Text        `json:"idempotency_key"`
+}
+
+// Atomically settles one non-terminal task-backed autopilot_run from a
+// terminal task (linked via autopilot_run_id or autopilot_run.task_id) and
+// finalizes its still-reserved quota slot. CAS-guarded on non-terminal
+// autopilot_run.status and absence of any active task for the run so
+// concurrent reconciler replicas settle each run at most once.
+//
+// The reconciler calls this outside a transaction, so nothing else holds the
+// task while its id is copied into autopilot_run.task_id. FOR KEY SHARE takes
+// the lock that column's dropped foreign key took (MUL-11577): the statement
+// waits for a concurrent delete of the task and then settles nothing
+// (pgx.ErrNoRows). It locks the task before the run, as
+// SettleAutopilotRunsByTasks does.
+func (q *Queries) SettleAutopilotRunFromTask(ctx context.Context, arg SettleAutopilotRunFromTaskParams) (SettleAutopilotRunFromTaskRow, error) {
+	row := q.db.QueryRow(ctx, settleAutopilotRunFromTask, arg.TaskID, arg.RunID)
+	var i SettleAutopilotRunFromTaskRow
+	err := row.Scan(
+		&i.ID,
+		&i.AutopilotID,
+		&i.TriggerID,
+		&i.Source,
+		&i.Status,
+		&i.IssueID,
+		&i.TaskID,
+		&i.TriggeredAt,
+		&i.CompletedAt,
+		&i.FailureReason,
+		&i.TriggerPayload,
+		&i.Result,
+		&i.CreatedAt,
+		&i.SquadID,
+		&i.PlannedAt,
+		&i.WebhookDeliveryID,
+		&i.QuotaReservationID,
+		&i.ReasonCode,
+		&i.IdempotencyKey,
+	)
+	return i, err
+}
+
+const settleAutopilotRunsByTasks = `-- name: SettleAutopilotRunsByTasks :one
+WITH task_outcomes AS MATERIALIZED (
+    SELECT DISTINCT ON (t.autopilot_run_id)
+        t.autopilot_run_id AS run_id,
+        t.id AS task_id,
+        t.status AS task_status,
+        t.result AS task_result,
+        CASE
+            WHEN t.error IS NOT NULL AND btrim(t.error, E' \t\r\n') <> '' THEN t.error
+            WHEN t.failure_reason IS NOT NULL AND btrim(t.failure_reason, E' \t\r\n') <> '' THEN t.failure_reason
+            ELSE 'task failed'
+        END AS failure_reason
+    FROM agent_task_queue t
+    WHERE t.id = ANY($1::uuid[])
+      AND t.autopilot_run_id IS NOT NULL
+      AND t.status IN ('completed', 'failed', 'cancelled')
+    ORDER BY t.autopilot_run_id, t.created_at DESC, t.id DESC
+), locked_runs AS MATERIALIZED (
+    SELECT ar.id,
+           o.task_id,
+           o.task_status,
+           o.task_result,
+           o.failure_reason
+    FROM autopilot_run ar
+    JOIN task_outcomes o ON o.run_id = ar.id
+    WHERE ar.issue_id IS NULL
+      AND ar.status NOT IN ('completed', 'failed', 'skipped')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM agent_task_queue active
+          WHERE active.autopilot_run_id = ar.id
+            AND active.status NOT IN ('completed', 'failed', 'cancelled')
+      )
+    ORDER BY ar.id
+    FOR UPDATE OF ar
+), updated_runs AS (
+    UPDATE autopilot_run AS ar
+    SET status = CASE WHEN lr.task_status = 'completed' THEN 'completed' ELSE 'failed' END,
+        completed_at = now(),
+        task_id = COALESCE(ar.task_id, lr.task_id),
+        result = CASE WHEN lr.task_status = 'completed' THEN lr.task_result ELSE ar.result END,
+        failure_reason = CASE WHEN lr.task_status = 'completed' THEN ar.failure_reason ELSE lr.failure_reason END
+    FROM locked_runs lr
+    WHERE ar.id = lr.id
+    RETURNING ar.id, ar.quota_reservation_id, (lr.task_status = 'completed') AS consume
+), locked_reservations AS MATERIALIZED (
+    SELECT qr.id,
+           qr.workspace_id,
+           qr.period_start,
+           qr.period_end,
+           ur.consume
+    FROM autopilot_quota_reservation qr
+    JOIN updated_runs ur ON ur.quota_reservation_id = qr.id
+    WHERE qr.state = 'reserved'
+    ORDER BY qr.id
+    FOR UPDATE OF qr
+), finalized_reservations AS (
+    UPDATE autopilot_quota_reservation AS qr
+    SET state = CASE WHEN locked.consume THEN 'consumed' ELSE 'released' END,
+        finalized_at = now()
+    FROM locked_reservations AS locked
+    WHERE qr.id = locked.id
+      AND EXISTS (
+          SELECT 1 FROM autopilot_quota_period p
+          WHERE p.workspace_id = locked.workspace_id
+            AND p.period_start = locked.period_start
+            AND p.period_end = locked.period_end
+      )
+    RETURNING locked.workspace_id, locked.period_start, locked.period_end, locked.consume
+), deltas_by_period AS MATERIALIZED (
+    SELECT workspace_id,
+           period_start,
+           period_end,
+           count(*)::bigint AS reserved_delta,
+           count(*) FILTER (WHERE consume)::bigint AS used_delta
+    FROM finalized_reservations
+    GROUP BY workspace_id, period_start, period_end
+), locked_periods AS MATERIALIZED (
+    SELECT p.workspace_id,
+           p.period_start,
+           p.period_end,
+           d.reserved_delta,
+           d.used_delta
+    FROM autopilot_quota_period p
+    JOIN deltas_by_period d
+      ON p.workspace_id = d.workspace_id
+     AND p.period_start = d.period_start
+     AND p.period_end = d.period_end
+    ORDER BY p.workspace_id, p.period_start, p.period_end
+    FOR UPDATE OF p
+), settled_periods AS (
+    UPDATE autopilot_quota_period AS p
+    SET reserved_count = reserved_count - lp.reserved_delta,
+        used_count = used_count + lp.used_delta,
+        updated_at = now()
+    FROM locked_periods lp
+    WHERE p.workspace_id = lp.workspace_id
+      AND p.period_start = lp.period_start
+      AND p.period_end = lp.period_end
+    RETURNING p.workspace_id
+)
+SELECT count(*)::bigint FROM updated_runs
+`
+
+// Atomically settles non-terminal task-backed autopilot_run rows (run_only and
+// chat_turn) for a batch of terminal tasks and finalizes their still-reserved
+// quota slots in one statement. Called from SettleTerminalTaskState inside the
+// same transaction as the task status flip so bulk cancellations, agent
+// archiving, runtime revocations, and mid-request client disconnects cannot
+// strand runs in 'running' with unreleased quota reservations.
+//
+// Completed tasks mark the run 'completed' (carrying task.result) and consume
+// the reservation; failed/cancelled tasks mark the run 'failed' (matching
+// taskFailureReasonForAutopilotRun) and release the reservation.
+//
+// Canonical lock order across all callers:
+//
+//	agent_task_queue (already locked by caller)
+//	-> autopilot_run (ORDER BY id)
+//	-> autopilot_quota_reservation (ORDER BY id)
+//	-> autopilot_quota_period (ORDER BY workspace_id, period_start, period_end)
+func (q *Queries) SettleAutopilotRunsByTasks(ctx context.Context, taskIds []pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, settleAutopilotRunsByTasks, taskIds)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const systemPauseAutopilot = `-- name: SystemPauseAutopilot :one
 UPDATE autopilot
 SET status = 'paused', pause_reason = NULL, updated_at = now()
 WHERE id = $1 AND status = 'active'
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
 `
 
 // Atomically pauses an autopilot only if it is currently active. Returns no
@@ -2631,6 +3202,7 @@ func (q *Queries) SystemPauseAutopilot(ctx context.Context, id pgtype.UUID) (Aut
 		&i.ProjectID,
 		&i.PauseReason,
 		&i.TargetChatSessionID,
+		&i.QuietHours,
 	)
 	return i, err
 }
@@ -2666,9 +3238,13 @@ UPDATE autopilot SET
     issue_title_template = $8,
     project_id = $9,
     target_chat_session_id = $10,
+    quiet_hours = CASE
+      WHEN $11::boolean THEN $12::jsonb
+      ELSE quiet_hours
+    END,
     updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id
+RETURNING id, workspace_id, title, description, assignee_id, status, execution_mode, issue_title_template, created_by_type, created_by_id, last_run_at, created_at, updated_at, assignee_type, project_id, pause_reason, target_chat_session_id, quiet_hours
 `
 
 type UpdateAutopilotParams struct {
@@ -2682,6 +3258,8 @@ type UpdateAutopilotParams struct {
 	IssueTitleTemplate  pgtype.Text `json:"issue_title_template"`
 	ProjectID           pgtype.UUID `json:"project_id"`
 	TargetChatSessionID pgtype.UUID `json:"target_chat_session_id"`
+	QuietHoursSet       bool        `json:"quiet_hours_set"`
+	QuietHours          []byte      `json:"quiet_hours"`
 }
 
 func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams) (Autopilot, error) {
@@ -2696,6 +3274,8 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		arg.IssueTitleTemplate,
 		arg.ProjectID,
 		arg.TargetChatSessionID,
+		arg.QuietHoursSet,
+		arg.QuietHours,
 	)
 	var i Autopilot
 	err := row.Scan(
@@ -2716,6 +3296,7 @@ func (q *Queries) UpdateAutopilot(ctx context.Context, arg UpdateAutopilotParams
 		&i.ProjectID,
 		&i.PauseReason,
 		&i.TargetChatSessionID,
+		&i.QuietHours,
 	)
 	return i, err
 }
@@ -2771,7 +3352,11 @@ func (q *Queries) UpdateAutopilotRunIssueCreated(ctx context.Context, arg Update
 
 const updateAutopilotRunRunning = `-- name: UpdateAutopilotRunRunning :one
 UPDATE autopilot_run
-SET status = 'running', task_id = $2
+SET status = CASE
+        WHEN status IN ('completed', 'failed', 'skipped') THEN status
+        ELSE 'running'
+    END,
+    task_id = COALESCE(task_id, $2)
 WHERE autopilot_run.id = $1
   AND EXISTS (SELECT 1 FROM agent_task_queue WHERE agent_task_queue.id = $2 FOR KEY SHARE)
 RETURNING id, autopilot_id, trigger_id, source, status, issue_id, task_id, triggered_at, completed_at, failure_reason, trigger_payload, result, created_at, squad_id, planned_at, webhook_delivery_id, quota_reservation_id, reason_code, idempotency_key
@@ -2782,6 +3367,9 @@ type UpdateAutopilotRunRunningParams struct {
 	TaskID pgtype.UUID `json:"task_id"`
 }
 
+// Links the created task and marks the run running, without reopening a run
+// that already reached a terminal state (e.g. a concurrent cancellation
+// committed and settled the run between CreateAutopilotTask and this call).
 func (q *Queries) UpdateAutopilotRunRunning(ctx context.Context, arg UpdateAutopilotRunRunningParams) (AutopilotRun, error) {
 	row := q.db.QueryRow(ctx, updateAutopilotRunRunning, arg.ID, arg.TaskID)
 	var i AutopilotRun
@@ -2874,8 +3462,19 @@ WITH updated_run AS (
         reason_code = CASE
             WHEN $1::text IN ('failed', 'skipped') THEN $4::text
             ELSE ar.reason_code
+        END,
+        idempotency_key = CASE
+            WHEN $5::boolean
+                AND ar.status NOT IN ('completed', 'failed', 'skipped')
+                AND ar.issue_id IS NULL
+                AND ar.task_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM agent_task_queue task WHERE task.autopilot_run_id = ar.id
+                )
+            THEN NULL
+            ELSE ar.idempotency_key
         END
-    WHERE ar.id = $5
+    WHERE ar.id = $6
     RETURNING ar.id, ar.autopilot_id, ar.trigger_id, ar.source, ar.status, ar.issue_id, ar.task_id, ar.triggered_at, ar.completed_at, ar.failure_reason, ar.trigger_payload, ar.result, ar.created_at, ar.squad_id, ar.planned_at, ar.webhook_delivery_id, ar.quota_reservation_id, ar.reason_code, ar.idempotency_key
 ), locked_reservation AS MATERIALIZED (
     SELECT qr.id, qr.workspace_id, qr.period_start, qr.period_end, qr.policy_revision, qr.subscription_version, qr.source, qr.idempotency_key, qr.state, qr.created_at, qr.finalized_at
@@ -2885,7 +3484,7 @@ WITH updated_run AS (
     FOR UPDATE
 ), finalized_reservation AS (
     UPDATE autopilot_quota_reservation AS qr
-    SET state = CASE WHEN $6::boolean THEN 'consumed' ELSE 'released' END,
+    SET state = CASE WHEN $7::boolean THEN 'consumed' ELSE 'released' END,
         finalized_at = now()
     FROM locked_reservation AS locked
     WHERE qr.id = locked.id
@@ -2899,7 +3498,7 @@ WITH updated_run AS (
 ), settled_period AS (
     UPDATE autopilot_quota_period AS p
     SET reserved_count = reserved_count - 1,
-        used_count = used_count + CASE WHEN $6::boolean THEN 1 ELSE 0 END,
+        used_count = used_count + CASE WHEN $7::boolean THEN 1 ELSE 0 END,
         updated_at = now()
     FROM finalized_reservation AS finalized
     WHERE p.workspace_id = finalized.workspace_id
@@ -2915,6 +3514,7 @@ type UpdateAutopilotRunTerminalWithQuotaParams struct {
 	Result         []byte      `json:"result"`
 	FailureReason  pgtype.Text `json:"failure_reason"`
 	ReasonCode     pgtype.Text `json:"reason_code"`
+	FreeRequestKey bool        `json:"free_request_key"`
 	RunID          pgtype.UUID `json:"run_id"`
 	Consume        bool        `json:"consume"`
 }
@@ -2949,12 +3549,17 @@ type UpdateAutopilotRunTerminalWithQuotaRow struct {
 // The CTE sequence is: update the run, lock a still-reserved slot, finalize
 // that slot exactly once, then move one unit from reserved_count to either
 // used_count (consume) or nowhere (release). used_count never decreases.
+// free_request_key is only for the dispatch that is ending its own run: it lets
+// the same request be tried again, provided the run has created nothing. That is
+// decided here, once: later the links prove nothing, because deleting the issue
+// clears them and removes its tasks.
 func (q *Queries) UpdateAutopilotRunTerminalWithQuota(ctx context.Context, arg UpdateAutopilotRunTerminalWithQuotaParams) (UpdateAutopilotRunTerminalWithQuotaRow, error) {
 	row := q.db.QueryRow(ctx, updateAutopilotRunTerminalWithQuota,
 		arg.TerminalStatus,
 		arg.Result,
 		arg.FailureReason,
 		arg.ReasonCode,
+		arg.FreeRequestKey,
 		arg.RunID,
 		arg.Consume,
 	)

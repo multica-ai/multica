@@ -222,8 +222,10 @@ cleared_draft_restores AS (
     WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)
 ),
 cleared_chat_session_agent_states AS (
+    -- = ANY(ARRAY(...)) keeps this a primary-key probe per session; see
+    -- deleted_chat_session_agent_states in DeleteWorkspaceLeafData (MUL-11712).
     DELETE FROM chat_session_agent_state
-    WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id = $1)
+    WHERE chat_session_id = ANY(ARRAY(SELECT id FROM chat_session WHERE workspace_id = $1))
 ),
 cleared_inbound_dedup AS (
     DELETE FROM channel_inbound_message_dedup WHERE installation_id IN (SELECT id FROM ws_installations)

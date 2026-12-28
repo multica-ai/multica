@@ -170,6 +170,26 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1062_browser_push_expires_idx":                             "idx_browser_push_expires",
+	"1061_browser_push_user_idx":                                "idx_browser_push_user",
+	"1059_comment_source_task_id_idx":                           "idx_comment_source_task_id",
+	"1054_project_member_chat_workspace_idx":                    "idx_project_member_chat_workspace",
+	"1051_agent_task_queue_claim_rank_idx":                      "idx_agent_task_queue_claim_rank",
+	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
+	"1046_agent_task_queue_issue_unfinished_idx":                "idx_agent_task_queue_issue_unfinished",
+	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1042_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1038_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1037_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
+	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
+	"1032_project_channel_session":                              "project_channel_session_idx",
+	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
+	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
+	"986_qoder_session_cleanup_due_idx":                         "idx_qoder_session_cleanup_due",
+	"985_qoder_session_cleanup_dedupe_idx":                      "uq_qoder_session_cleanup_session",
+	"983_activity_log_project_feed_idx":                         "idx_activity_log_project_feed",
+	"982_agent_task_queue_agent_completed_activity_idx":         "idx_agent_task_queue_agent_completed_activity",
 	"951_issue_wakeup_pr_checks_index":                          "idx_issue_wakeup_pr_checks_issue",
 	"905_workspace_invitation_workspace_idx":                    "idx_workspace_invitation_workspace",
 	"904_feedback_workspace_idx":                                "idx_feedback_workspace",
@@ -535,6 +555,8 @@ var concurrentIndexCleanups = map[string]string{
 	"537_issue_duplicate_of_index":                              "idx_issue_duplicate_of",
 	"954_project_chat_session_index":                            "idx_project_chat_session",
 	"955_project_checkin_due_index":                             "idx_project_checkin_due",
+	"962_github_pr_local_open_workspace_index":                  "idx_github_pull_request_local_open_workspace",
+	"963_activity_log_unlinked_workspace_index":                 "idx_activity_log_unlinked_workspace",
 }
 
 // concurrentDownIndexCleanups covers every migration whose down direction
@@ -543,6 +565,7 @@ var concurrentIndexCleanups = map[string]string{
 // the retry, while a bare CREATE would stay wedged on "already exists"; both
 // cases need direction-specific cleanup before the rollback can retry safely.
 var concurrentDownIndexCleanups = map[string]string{
+	"1052_drop_agent_task_queue_claim_candidates_index":     "idx_agent_task_queue_claim_candidates",
 	"885_drop_redundant_agent_task_queue_issue_id_index":    "idx_agent_task_queue_issue_id",
 	"886_drop_redundant_issue_project_index":                "idx_issue_project",
 	"887_drop_redundant_issue_workspace_index":              "idx_issue_workspace",

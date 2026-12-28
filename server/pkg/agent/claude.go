@@ -388,6 +388,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if len(lastRawModelUsage) > 0 {
 				proc.lastCumulativeModelUsage = lastRawModelUsage
 			}
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			// Attach the already-unbound slot before publishing proc to WarmPool
 			// so an immediate follow-up turn sees the slot ready without racing.
 			if mcpBinding != nil && mcpBinding.Finish != nil {
@@ -2036,6 +2039,60 @@ func buildEnv(extra map[string]string) []string {
 	return mergeEnv(os.Environ(), extra)
 }
 
+// withDefaultEnv appends each KEY=VALUE in defaults to env unless env already
+// carries a non-empty value for that key: a default fills a gap, it never
+// overrides what the agent's custom_env or the daemon's environment chose.
+// Keys compare the way the platform resolves them (envKeyEqual). An entry with
+// an empty value (`KEY=`) is not a choice; it is dropped so the default is the
+// only entry left. Order is otherwise preserved.
+func withDefaultEnv(env []string, defaults ...string) []string {
+	if len(defaults) == 0 {
+		return env
+	}
+	keys := make([]string, len(defaults))
+	satisfied := make([]bool, len(defaults))
+	for i, kv := range defaults {
+		keys[i], _, _ = strings.Cut(kv, "=")
+	}
+	out := make([]string, 0, len(env)+len(defaults))
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		keep := true
+		for i, defKey := range keys {
+			if !envKeyEqual(key, defKey) {
+				continue
+			}
+			if strings.TrimSpace(value) == "" {
+				keep = false
+				continue
+			}
+			satisfied[i] = true
+		}
+		if keep {
+			out = append(out, entry)
+		}
+	}
+	for i, kv := range defaults {
+		if !satisfied[i] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// envKeyEqual reports whether two environment entries name the same variable.
+// Windows resolves names case-insensitively and a differently-cased duplicate
+// would be ambiguous, so `key=false` from a shell is the same variable there.
+// Elsewhere names are case-sensitive: a lowercase variant is a different
+// variable the CLI never reads, so it is no choice at all and the default is
+// still added.
+func envKeyEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 func claudeRootSudoPreflight(args, env []string) error {
 	if !argsRequestBypassPermissions(args) || os.Geteuid() != 0 || envHasSandbox(env) {
 		return nil
@@ -2390,6 +2447,33 @@ func versionProbeRejectedArgs(ctx context.Context, err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() > 0
 }
 
+// versionProbeStderrBytes bounds the stderr excerpt in a version probe error,
+// which is read as one log line.
+const versionProbeStderrBytes = 512
+
+// withVersionProbeStderr adds what the CLI printed to stderr to the error of a
+// probe that exited non-zero: "exit status 127" alone does not say what is
+// wrong. Errors of a killed probe stay as they are.
+func withVersionProbeStderr(err error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 {
+		return err
+	}
+	// Redact before cutting, so a cut cannot hide the key that marks a secret.
+	// URL credentials (a proxy address, say) are not covered by the shared rules.
+	// Color codes go first: one inside a URL would hide part of it.
+	stderr := ansiControlSequenceRe.ReplaceAllString(string(exitErr.Stderr), "")
+	stderr = urlUserinfoRe.ReplaceAllString(stderr, "$1[REDACTED]@")
+	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(stderr)), " ")
+	if excerpt == "" {
+		return err
+	}
+	if len(excerpt) > versionProbeStderrBytes {
+		excerpt = "..." + excerpt[len(excerpt)-versionProbeStderrBytes:]
+	}
+	return fmt.Errorf("%w; stderr: %s", err, strings.ToValidUTF8(excerpt, ""))
+}
+
 // runVersionProbe runs one `<cli> <args>` version probe and returns the
 // recognised version line. detectCLIVersion adds the command and the exec
 // diagnosis to any probe error.
@@ -2404,13 +2488,20 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 	} else {
 		cmd = runtimeCmd.exec(ctx, args...)
 	}
-	if len(env) > 0 {
-		cmd.Env = append(cmd.Environ(), env...)
+	if len(env) > 0 || len(runtimeCmd.versionEnv) > 0 {
+		// env (mise shim resolution) is appended last so it still wins over the
+		// inherited environment; versionEnv (Command.ForVersionProbe) only fills
+		// a key nothing else set.
+		cmd.Env = withDefaultEnv(append(cmd.Environ(), env...), runtimeCmd.versionEnv...)
 	}
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = probeWaitDelay
 	data, err := outputOwned(cmd, runtimeCmd.logger)
-	version, recognised := extractVersionLine(string(data))
+	output := string(data)
+	version, recognised := extractVersionLine(output)
+	if recognised {
+		version = traeVersionWithPublicEdition(version, output)
+	}
 	if err != nil {
 		// recognised, not `version != ""`. The two differ exactly where it
 		// matters: extractVersionLine falls back to the trimmed raw output when
@@ -2433,7 +2524,7 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
 		}
-		return "", err
+		return "", withVersionProbeStderr(err)
 	}
 	return version, nil
 }

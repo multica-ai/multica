@@ -15,6 +15,14 @@ ORDER BY name ASC;
 SELECT * FROM skill
 WHERE id = $1;
 
+-- name: ListSkillsByIDs :many
+-- Batch variant of GetSkill scoped to a workspace so squad export loads all
+-- bundled skill bodies in one round trip instead of one query per skill.
+SELECT * FROM skill
+WHERE workspace_id = $1
+  AND id = ANY(sqlc.arg('skill_ids')::uuid[])
+ORDER BY name ASC;
+
 -- name: GetSkillInWorkspace :one
 SELECT * FROM skill
 WHERE id = $1 AND workspace_id = $2;

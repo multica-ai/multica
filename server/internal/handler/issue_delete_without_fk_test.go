@@ -27,8 +27,9 @@ import (
 
 // The relationships an issue delete used to leave to foreign keys (MUL-11573):
 // the 13 keys to issue, and the keys to the comments and tasks it deletes with
-// it. MUL-11577 drops them; until then these tests drop them in a database of
-// their own, so no cascade can do the work the delete path must do itself.
+// it. Migrations 972-975 dropped the comment keys (MUL-11576) and 999-1018 the
+// rest (MUL-11577). These tests check that they are gone from the shared
+// database, so no cascade can do the work the delete path must do itself.
 var (
 	noFKActivityRef    = testutil.Reference{Table: "activity_log", Column: "issue_id", Parent: "issue"}
 	noFKTaskRef        = testutil.Reference{Table: "agent_task_queue", Column: "issue_id", Parent: "issue"}
@@ -71,9 +72,9 @@ var (
 	}
 )
 
-// noFKIssueDB is a migrated database of its own with every foreign key into
-// issue, comment and agent_task_queue dropped, and a handler, workspace,
-// member, runtime and agent on it.
+// noFKIssueDB is a handler and a workspace of the test's own, with a member,
+// runtime and agent, on the shared database, which has no foreign key into
+// issue, comment or agent_task_queue.
 type noFKIssueDB struct {
 	pool    *pgxpool.Pool
 	fx      *testutil.Fixture
@@ -89,23 +90,12 @@ func newNoFKIssueDB(t *testing.T) *noFKIssueDB {
 	if testPool == nil {
 		t.Skip("database not available")
 	}
-	pool := testutil.IsolatedDB(t, testPool.Config().ConnString())
+	requireNoForeignKeys(t, slices.Concat(issueForeignRefs, commentForeignRefs, taskForeignRefs)...)
+	pool := testPool
 	fx := testutil.New(pool, "", "")
-	for _, refs := range [][]testutil.Reference{issueForeignRefs, commentForeignRefs, taskForeignRefs} {
-		for _, ref := range refs {
-			if name := fx.ForeignKey(t, ref); name != "" {
-				if err := testutil.ExecDDL(t.Context(), pool, fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT %s`,
-					pgx.Identifier{ref.Table}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if name := fx.ForeignKey(t, ref); name != "" {
-				t.Fatalf("%s is still enforced by %s", ref, name)
-			}
-		}
-	}
-	fx.UserID = fx.User(t, "No FK Owner", "nofk-owner@multica.test")
-	fx.WorkspaceID = fx.Workspace(t, "No FK", "nofk")
+	suffix := uuid.NewString()
+	fx.UserID = fx.User(t, "No FK Owner", "nofk-owner-"+suffix+"@multica.test")
+	fx.WorkspaceID = fx.Workspace(t, "No FK", "nofk-"+suffix)
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	runtime := fx.Runtime(t, "No FK Runtime")
 	agent := fx.Agent(t, "No FK Agent", runtime)
@@ -185,9 +175,8 @@ func (d *noFKIssueDB) seedIssueRows(t *testing.T, issueID, other, label, pullReq
 	return rows
 }
 
-// TestIssueDeleteWithoutForeignKeys runs the issue delete on a database
-// without the foreign keys. Its cases share that database: creating it is
-// most of their run time.
+// TestIssueDeleteWithoutForeignKeys runs the issue delete on the database
+// without the foreign keys. Its cases share one workspace.
 func TestIssueDeleteWithoutForeignKeys(t *testing.T) {
 	d := newNoFKIssueDB(t)
 	t.Run("cleans up", func(t *testing.T) { testIssueDeleteCleansUp(t, d) })

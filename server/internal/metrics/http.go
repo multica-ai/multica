@@ -57,6 +57,8 @@ var clientRouteAllowList = map[string]struct{}{
 	"/api/agents":              {},
 	"/api/runtimes":            {},
 	"/api/agent-task-snapshot": {},
+	// Local search copies catching up on events and on a timer.
+	"/api/search-index/changes": {},
 }
 
 // daemonVersionRoutes are the routes a daemon calls on a timer or per running
@@ -74,6 +76,8 @@ var daemonVersionRoutes = map[string]struct{}{
 	"/api/daemon/tasks/{taskId}/supplements/claim": {},
 	"/api/daemon/tasks/{taskId}/messages":          {},
 	"/api/daemon/tasks/{taskId}/environments":      {},
+
+	"/api/daemon/workspaces/{workspaceId}/github/local-prs": {},
 }
 
 // DaemonVersionRoutes returns the routes split by daemon version on

@@ -8,6 +8,8 @@ import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useScrollFade } from "@multica/ui/hooks/use-scroll-fade";
 import { AppLink } from "../navigation";
+import { usePageHeaderTitleBar } from "./page-header";
+import { PANEL_SURFACE_CLASS } from "./rail-styles";
 
 /**
  * Building blocks of the space panels. Rows share the Settings navigation
@@ -41,19 +43,26 @@ export function PanelHeader({
   /** Trailing actions (icon buttons). */
   children?: React.ReactNode;
 }) {
+  const titleBar = usePageHeaderTitleBar();
   // `pe-panel-header` centres a 28px action on the same line as a section's
   // 24px action (`PanelBody` `scrollbar-gutter-panel` + `PanelSection pr-1`)
   // under standard overlay and fine-pointer WebKit/Blink scrollbars (in
   // `forced-colors: active` native `thin` scrollbar width is OS-defined).
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header">
+    <div
+      className={cn(
+        "flex h-12 shrink-0 items-center gap-1 ps-5 pe-panel-header",
+        titleBar.className,
+      )}
+      style={titleBar.style}
+    >
       {leading}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {/* A control passed as the title truncates its own label; clipping
             here would also cut off its hover background. */}
         <Heading
           className={cn(
-            "text-title-sm font-semibold",
+            "text-body font-medium tracking-[-0.005em]",
             typeof title === "string" ? "truncate" : "flex min-w-0",
           )}
         >
@@ -308,7 +317,7 @@ export function PanelStickyCollapse({
         className={cn(
           "sticky bottom-0 z-sticky border-t py-1 transition-colors duration-150 ease-ui-out motion-reduce:transition-none",
           bleedClass,
-          isStuck ? "border-surface-border bg-page-canvas" : "border-transparent bg-transparent",
+          isStuck ? cn("border-surface-border", PANEL_SURFACE_CLASS) : "border-transparent bg-transparent",
           className,
         )}
       >
@@ -333,7 +342,7 @@ const DISCLOSURE_INITIAL = { height: 0, opacity: 0 };
 const DISCLOSURE_OPEN = {
   height: "auto",
   opacity: 1,
-  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+  transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
 };
 const DISCLOSURE_EXIT = {
   height: 0,
@@ -541,7 +550,7 @@ export function PanelList({
 }
 
 export const PANEL_ROW_CLASS =
-  "flex min-h-[var(--nav-item-height,2rem)] w-full items-center gap-2.5 rounded-nav-item px-3 py-[var(--nav-item-padding-y,0.375rem)] text-left text-body transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
+  "flex min-h-[var(--nav-item-height,1.75rem)] w-full items-center gap-2 rounded-nav-item px-2.5 py-[var(--nav-item-padding-y,0.25rem)] text-left text-label transition-colors outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring";
 
 /** The `nav-item` theme anchor; every row with an active state carries it. */
 export function panelRowAnchor(active: boolean) {
@@ -606,7 +615,7 @@ export function PanelLink({
         className={cn(
           PANEL_ROW_CLASS,
           panelRowStateClass(active),
-          "[&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
+          "[&_svg:not([class*='size-'])]:size-[15px] [&_svg]:shrink-0",
           className,
         )}
       >

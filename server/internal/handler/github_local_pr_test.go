@@ -608,7 +608,7 @@ func TestSyncDaemonGitHubPRs_ReopenClosedPRAndNoAppAutoLinkStatus(t *testing.T) 
 	// can be verified cleanly.
 	wsID := createTestWorkspaceForBindExisting(t)
 	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, wsID)
+		dbfx.Exec(t, testutil.DeleteWorkspaceByID, wsID)
 	})
 	createIssueReq := newRequest(http.MethodPost, "/api/workspaces/"+wsID+"/issues", map[string]any{
 		"title":  "no-app local gh status & reopen",
@@ -933,5 +933,141 @@ func TestGitHubSetupCallback_RedirectsToOAuthWhenExistingInstallLacksCode(t *tes
 	gotWS, gotInst, _, ok := verifyGitHubInstallOAuthState(oauthState)
 	if !ok || gotWS != testWorkspaceID || gotInst != 777888999 {
 		t.Fatalf("redirect oauth state = (%q, %d, %v), want (%q, 777888999, true)", gotWS, gotInst, ok, testWorkspaceID)
+	}
+}
+
+func TestDaemonLocalGitHubPRs_SingleMemberLookupAndGuestHidden(t *testing.T) {
+	h, recorder := newRecordingSearchHandler(t)
+	const memberLookup = "-- name: GetMemberByUserAndWorkspace :one"
+	stamp := time.Now().UnixNano()
+	guest := dbfx.User(t, "Local PR Guest", fmt.Sprintf("local-pr-guest-%d@example.test", stamp))
+	dbfx.Member(t, testWorkspaceID, guest, "guest")
+	outsider := dbfx.User(t, "Local PR Outsider", fmt.Sprintf("local-pr-outsider-%d@example.test", stamp))
+
+	listPath := "/api/daemon/workspaces/" + testWorkspaceID + "/github/local-prs"
+	syncPath := "/api/daemon/workspaces/" + testWorkspaceID + "/github/sync-prs"
+	list := func(ownerID string) *http.Request {
+		return withURLParam(newLocalPRDaemonRequest("GET", listPath, nil, testWorkspaceID, "daemon-lookup", ownerID), "workspaceId", testWorkspaceID)
+	}
+	sync := func(ownerID string) *http.Request {
+		return withURLParam(newLocalPRDaemonRequest("POST", syncPath, map[string]any{"pull_requests": []map[string]any{}}, testWorkspaceID, "daemon-lookup", ownerID), "workspaceId", testWorkspaceID)
+	}
+
+	// An owner-bound daemon reads the owner's member row once per call.
+	recorder.reset()
+	testutil.Call(t, h.ListDaemonLocalGitHubPRs, list(testUserID)).Want(http.StatusOK)
+	if got := recorder.count(memberLookup); got != 1 {
+		t.Fatalf("local-prs member lookups = %d, want 1", got)
+	}
+	recorder.reset()
+	testutil.Call(t, h.SyncDaemonGitHubPRs, sync(testUserID)).Want(http.StatusOK)
+	if got := recorder.count(memberLookup); got != 1 {
+		t.Fatalf("sync-prs member lookups = %d, want 1", got)
+	}
+
+	// Guest and non-member owners still cannot see the routes.
+	for _, ownerID := range []string{guest, outsider} {
+		testutil.Call(t, h.ListDaemonLocalGitHubPRs, list(ownerID)).Want(http.StatusNotFound)
+		testutil.Call(t, h.SyncDaemonGitHubPRs, sync(ownerID)).Want(http.StatusNotFound)
+	}
+}
+
+// Local-gh sync can deliver an earlier edit with the same updated_at as the
+// merge. The merge must win in either delivery order, a delayed pre-merge edit
+// must not undo it, and a metadata edit of the merged PR must still apply
+// without re-completing a reopened issue.
+func TestSyncDaemonLocalGitHubPRs_EqualTimestampMergeWinsOverDelayedEdit(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	issue := prAutoCompleteTestIssue(t, "local equal timestamp merge", 0)
+	const ts = "2026-12-20T20:00:00Z"
+	const repoOwner, repoName = "tie-org", "tie-repo"
+	const prNumber = 1
+
+	syncPR := func(state, title string, updatedAt string, merged bool) int {
+		t.Helper()
+		item := map[string]any{
+			"repo_owner": repoOwner,
+			"repo_name":  repoName,
+			"number":     prNumber,
+			"title":      title,
+			"state":      state,
+			"html_url":   "https://github.com/tie-org/tie-repo/pull/1",
+			"created_at": "2026-12-20T18:00:00Z",
+			"updated_at": updatedAt,
+		}
+		if merged {
+			item["merged"] = true
+			item["merged_at"] = updatedAt
+		}
+		req := withURLParam(newLocalPRDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/github/sync-prs", map[string]any{
+			"pull_requests": []map[string]any{item},
+		}, testWorkspaceID, "daemon-tie", testUserID), "workspaceId", testWorkspaceID)
+		w := testutil.Call(t, testHandler.SyncDaemonGitHubPRs, req).Want(http.StatusOK)
+		var body struct {
+			Synced int `json:"synced"`
+		}
+		if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
+			t.Fatalf("decode sync response: %v", err)
+		}
+		return body.Synced
+	}
+
+	title := "Closes " + issue.Identifier + ": local tie"
+	if got := syncPR("open", title, ts, false); got != 1 {
+		t.Fatalf("initial local sync synced = %d, want 1", got)
+	}
+	// An equal-time edit delivered first must not block the merge.
+	if got := syncPR("merged", title, ts, true); got != 1 {
+		t.Fatalf("merge after equal-time edit synced = %d, want 1", got)
+	}
+	if got := issueStatusForTest(t, issue.ID); got != "done" {
+		t.Fatalf("merge after equal-time edit: issue status = %s, want done", got)
+	}
+
+	if _, err := testHandler.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+		ID: parseUUID(issue.ID), WorkspaceID: parseUUID(testWorkspaceID), Status: "in_progress",
+	}); err != nil {
+		t.Fatalf("reopen issue: %v", err)
+	}
+
+	// The delayed pre-merge edit ties the merge timestamp; it must be rejected.
+	if got := syncPR("open", "stale title", ts, false); got != 0 {
+		t.Fatalf("delayed equal-time open sync synced = %d, want 0", got)
+	}
+	stored, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID),
+		RepoOwner:   repoOwner,
+		RepoName:    repoName,
+		PrNumber:    prNumber,
+	})
+	if err != nil {
+		t.Fatalf("GetGitHubPullRequest: %v", err)
+	}
+	if stored.State != "merged" || stored.Title != title {
+		t.Fatalf("delayed open edit changed merged PR: state=%q title=%q", stored.State, stored.Title)
+	}
+
+	// A metadata edit of the already-merged PR is still accepted.
+	editedTitle := "Closes " + issue.Identifier + ": local tie edited"
+	if got := syncPR("merged", editedTitle, ts, true); got != 1 {
+		t.Fatalf("post-merge metadata edit synced = %d, want 1", got)
+	}
+	stored, err = testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID),
+		RepoOwner:   repoOwner,
+		RepoName:    repoName,
+		PrNumber:    prNumber,
+	})
+	if err != nil {
+		t.Fatalf("GetGitHubPullRequest after edit: %v", err)
+	}
+	if stored.State != "merged" || stored.Title != editedTitle {
+		t.Fatalf("post-merge edit not applied: state=%q title=%q", stored.State, stored.Title)
+	}
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("post-merge edit re-completed reopened issue: got %s, want in_progress", got)
 	}
 }

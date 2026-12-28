@@ -139,6 +139,8 @@ Abra o **log de execução** da tarefa e confira o status atual da execução e 
 3. O agente ainda tem margem de concorrência disponível?
 4. O daemon ainda tem capacidade global de execução?
 
+A barra de status inferior só avisa sobre execuções que aguardam suas próprias máquinas offline. Se o runtime pertencer a um colega, peça a ele que coloque a máquina online novamente.
+
 Um agente executa no máximo 6 execuções simultâneas por padrão; um único daemon executa no máximo 20. Ao atingir o limite, novas execuções ficam na fila até que uma ativa termine. As execuções também continuam na fila enquanto o runtime está offline; elas só falham quando o runtime deixa de enviar heartbeats por mais tempo do que a janela de reconexão e a própria execução aguardou por esse mesmo tempo, então uma fila longa atrás de um runtime ocupado nunca expira por espera, e atribuir trabalho a uma máquina já offline ainda oferece a janela completa para trazê-la de volta.
 
 ```bash
@@ -184,6 +186,24 @@ Para um único agente, adicione as variáveis de proxy de que a ferramenta preci
 Essas configurações se aplicam apenas ao processo da ferramenta daquele agente, não ao daemon. Se o daemon precisar do proxy para alcançar o servidor do Multica ou para buscar listas atualizadas de modelos (ele busca usando seu próprio ambiente), configure o ambiente de inicialização do daemon separadamente. Para um daemon que inicia no login, veja [Iniciar no login](/daemon-runtimes#autostart).
 
 </Accordion>
+<Accordion title="A atualização da CLI falha com permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+Se `multica update`, **Atualizar** na página Runtimes ou a atualização automática do daemon falhar com `create temp file: open /usr/local/bin/multica-update-…: permission denied`, seu usuário não pode gravar no diretório em que a CLI está. Uma atualização substitui a CLI no próprio diretório dela, com as permissões do usuário que a executa. Versões anteriores do script de instalação usavam `sudo` para colocar a CLI em `/usr/local/bin`.
+
+**Se só você usa esta CLI**, mova-a para o seu diretório pessoal. Espere as tarefas em andamento terminarem e execute:
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Adicione a linha `export` ao `~/.bashrc` ou `~/.zshrc` para que novos terminais encontrem a CLI. A reinicialização também atualiza o caminho usado para [iniciar no login](/daemon-runtimes#autostart). Se você usa perfis nomeados, execute `multica daemon restart --profile <name>` para cada um.
+
+**Se várias contas compartilham esta CLI**, deixe-a onde está e peça a um administrador que execute o [script de instalação](/cli) novamente. O script atualiza a CLI no mesmo lugar com `sudo`. Para interromper as atualizações automáticas que falham, cada conta pode executar `multica config set disable_auto_update true` e depois `multica daemon restart`.
+
+</Accordion>
 <Accordion title="Execuções travam no macOS após atualizar a CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 Depois de atualizar a CLI `multica` instalada via Homebrew — por `brew upgrade`, `multica update`, **Atualizar** na página Runtimes ou pela atualização automática do daemon — uma execução que lê `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive ou outra pasta protegida pode parar de avançar: o processo do agente não consome CPU, e a execução nem termina nem falha.
@@ -197,6 +217,21 @@ Para restaurar o acesso:
 3. Reinicie o daemon da mesma forma que o iniciou: `multica daemon restart`, ou `launchctl kickstart -k gui/$(id -u)/<label>` para um LaunchAgent.
 
 Repita isso após cada atualização da CLI. A atualização automática vem ativada por padrão apenas para daemons conectados ao Multica Cloud; inicie o daemon com `--no-auto-update` para que atualizações aconteçam apenas quando você as executar. A CLI empacotada no [Multica Desktop](/desktop-app) é assinada com um Developer ID, portanto suas permissões sobrevivem às atualizações.
+
+</Accordion>
+<Accordion title="O Hermes não encontra um login para um perfil nomeado" id="hermes-cannot-find-a-login-for-a-named-profile" value="hermes-cannot-find-a-login-for-a-named-profile">
+
+Se um agente usa um perfil nomeado do Hermes, as execuções dele podem falhar com `No Codex credentials stored`, mesmo que `hermes -p <name>` funcione no seu terminal. Se o agente define o próprio modelo, o erro também pode ser `model_resolution_failed`.
+
+Quando você executa o Hermes diretamente, um perfil nomeado pode usar logins salvos no perfil padrão. O Multica dá a cada execução seu próprio home do Hermes, que usa os logins do próprio perfil nomeado, mas não os que estão salvos apenas no perfil padrão. Isso não vale só para o Codex: outros provedores em que você entrou apenas no perfil padrão também são afetados. As chaves de API no `.env` do próprio perfil nomeado continuam funcionando.
+
+Faça login no perfil nomeado uma vez e inicie uma nova execução:
+
+```bash
+hermes -p <name> auth add openai-codex --type oauth
+```
+
+Substitua `<name>` e `openai-codex` pelo seu perfil e provedor. Mantenha o `-p <name>`: o comando na mensagem do Hermes não o inclui e, executado como está, não faz login no perfil nomeado.
 
 </Accordion>
 <Accordion title="Execuções do Hermes reinstalam dependências após você usar a CLI do Hermes" id="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli" value="hermes-runs-reinstall-dependencies-after-you-use-the-hermes-cli">
@@ -248,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: nenhum e-mail é enviado; códigos de verificação e links de convite são gravados apenas no log do backend.
+- **DEV mode**: nenhum e-mail é enviado; códigos de verificação e links de convite são gravados no log do backend. Proprietários e administradores também podem copiar o [link de convite](/members-roles) em Configurações → Membros.
 - **Resend**: confirme se a chave de API é válida e se o domínio do endereço remetente está verificado.
 - **SMTP**: confirme host, porta, credenciais e endereço remetente, e use o log de erro para identificar se a falha ocorreu na etapa de conexão, TLS, autenticação ou entrega.
 

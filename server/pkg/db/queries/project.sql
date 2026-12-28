@@ -110,10 +110,6 @@ UPDATE project SET
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
 
--- name: GetProjectByChatSessionID :one
-SELECT * FROM project
-WHERE workspace_id = $1 AND chat_session_id = $2;
-
 -- name: DeleteProject :exec
 -- Defense-in-depth: workspace_id is a SQL-layer tenant guard. See DeleteIssue.
 DELETE FROM project WHERE id = $1 AND workspace_id = $2;
@@ -123,7 +119,13 @@ DELETE FROM project WHERE id = $1 AND workspace_id = $2;
 -- (MUL-11572): issues and autopilots stay, without a project; resources go.
 -- Runs after LockProjectForDelete, so no write that names the project is in
 -- flight. Each statement uses the index that leads with project_id.
-WITH detached_issues AS (
+WITH removed_channel_posts AS (
+    DELETE FROM project_channel_post WHERE project_id = @project_id AND workspace_id = @workspace_id
+), removed_channel_readers AS (
+    DELETE FROM project_channel_reader WHERE project_id = @project_id AND workspace_id = @workspace_id
+), removed_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_id = @project_id AND workspace_id = @workspace_id
+), detached_issues AS (
     UPDATE issue SET project_id = NULL
     WHERE issue.project_id = @project_id AND issue.workspace_id = @workspace_id
 ), detached_autopilots AS (
@@ -170,21 +172,36 @@ ORDER BY created_at, id;
 
 -- name: ListProjectActivity :many
 -- The newest activity on a project's issues, newest first, keyset-paged on
--- (created_at, id). Only the given actions are read, so autosaves and run
--- bookkeeping stay out of the project feed. A zero cursor reads from the top.
+-- (created_at, id). An infinite before_at reads the first page. Only the
+-- changes a person following the project acts on are read, so description
+-- autosaves, run bookkeeping and squad evaluations stay on the issue's own
+-- timeline. The action list must match the predicate of
+-- idx_activity_log_project_feed (migration 983) word for word: the page is
+-- picked from that index alone, each issue's newest rows first, and only the
+-- rows on the page are read from the heap. (MUL-11444)
+WITH page AS (
+    SELECT f.id, i.number, i.title, i.status
+    FROM issue i
+    CROSS JOIN LATERAL (
+        SELECT a.id, a.created_at
+        FROM activity_log a
+        WHERE a.issue_id = i.id
+          AND a.action IN ('created', 'status_changed', 'assignee_changed', 'priority_changed',
+                           'start_date_changed', 'due_date_changed', 'title_changed', 'duplicate_marked')
+          AND (a.created_at, a.id) < (sqlc.arg('before_at')::timestamptz, sqlc.arg('before_id')::uuid)
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT sqlc.arg('row_limit')
+    ) f
+    WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
+      AND i.project_id = sqlc.arg('project_id')::uuid
+    ORDER BY f.created_at DESC, f.id DESC
+    LIMIT sqlc.arg('row_limit')
+)
 SELECT a.id, a.issue_id, a.actor_type, a.actor_id, a.action, a.details, a.created_at,
-       i.number AS issue_number, i.title AS issue_title, i.status AS issue_status
-FROM activity_log a
-JOIN issue i ON i.id = a.issue_id
-WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
-  AND i.project_id = sqlc.arg('project_id')::uuid
-  AND a.action = ANY(sqlc.arg('actions')::text[])
-  AND (
-      sqlc.narg('before_at')::timestamptz IS NULL
-      OR (a.created_at, a.id) < (sqlc.narg('before_at')::timestamptz, sqlc.narg('before_id')::uuid)
-  )
-ORDER BY a.created_at DESC, a.id DESC
-LIMIT sqlc.arg('row_limit');
+       page.number AS issue_number, page.title AS issue_title, page.status AS issue_status
+FROM page
+JOIN activity_log a ON a.id = page.id
+ORDER BY a.created_at DESC, a.id DESC;
 
 -- name: LockAutopilotProject :one
 -- Concurrent saves may share the lock, but archiving must wait until the
@@ -197,6 +214,11 @@ FOR SHARE;
 UPDATE project SET
     checkin_enabled = $3,
     checkin_interval_seconds = $4,
+    checkin_quiet_hours = CASE
+      WHEN @checkin_quiet_hours_clear::boolean THEN NULL
+      ELSE COALESCE(sqlc.narg('checkin_quiet_hours')::jsonb, checkin_quiet_hours)
+    END,
+    checkin_daily_time = COALESCE(sqlc.narg('checkin_daily_time')::jsonb, checkin_daily_time),
     checkin_paused_reason = sqlc.narg('checkin_paused_reason'),
     checkin_next_at = sqlc.narg('checkin_next_at'),
     checkin_last_activity_at = COALESCE(sqlc.narg('checkin_last_activity_at'), checkin_last_activity_at),
@@ -204,9 +226,18 @@ UPDATE project SET
 WHERE id = $1 AND workspace_id = $2
 RETURNING *;
 
+-- name: UpdateProjectCheckinInstructions :one
+-- Separate from the schedule: editing the text never moves the next check-in.
+UPDATE project SET
+    checkin_instructions = sqlc.narg('checkin_instructions'),
+    updated_at = now()
+WHERE id = $1 AND workspace_id = $2
+RETURNING *;
+
 -- name: ListDueProjectCheckinIDs :many
 SELECT id FROM project
 WHERE checkin_enabled = TRUE
+  AND channel_checkin_user_id IS NULL
   AND archived_at IS NULL
   AND lead_agent_id IS NOT NULL
   AND chat_session_id IS NOT NULL
@@ -262,6 +293,18 @@ WHERE root.id = @task_id AND root.chat_session_id = @chat_session_id
 ORDER BY t.created_at DESC, t.id DESC
 LIMIT 1;
 
+-- name: GetLastProjectCheckinBrief :one
+-- The newest brief a check-in sent to this chat. Silent turns leave none.
+SELECT m.content, m.created_at
+FROM chat_message m
+JOIN agent_task_queue t ON t.id = m.task_id
+JOIN agent_task_queue root ON root.id = COALESCE(t.chat_input_task_id, t.id)
+WHERE m.chat_session_id = $1 AND m.role = 'assistant'
+  AND t.status = 'completed'
+  AND root.context @> '{"project_checkin":true}'::jsonb
+ORDER BY m.created_at DESC, m.id DESC
+LIMIT 1;
+
 -- name: RecordProjectCheckinResult :one
 UPDATE project SET
     checkin_enabled = $2,
@@ -281,34 +324,28 @@ UPDATE project SET
     checkin_last_outcome = 'checked_in_silent',
     checkin_last_note = $3,
     checkin_last_silent_task_id = $4
-WHERE id = $1 AND workspace_id = $2
+WHERE id = $1 AND workspace_id = $2 AND channel_checkin_user_id IS NULL
 RETURNING *;
 
 -- name: TouchProjectCheckinActivityByChatSession :one
 UPDATE project SET
-    checkin_last_activity_at = now(),
-    checkin_enabled = CASE
-        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL THEN TRUE
-        ELSE checkin_enabled
-    END,
-    checkin_paused_reason = CASE
-        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL THEN NULL
-        ELSE checkin_paused_reason
-    END,
-    checkin_next_at = CASE
-        WHEN checkin_paused_reason = 'idle_paused' AND archived_at IS NULL AND lead_agent_id IS NOT NULL
-            THEN now() + make_interval(secs => checkin_interval_seconds)
-        ELSE checkin_next_at
-    END
-WHERE workspace_id = $1 AND chat_session_id = $2
+    checkin_last_activity_at = now()
+WHERE workspace_id = $1 AND chat_session_id = $2 AND channel_checkin_user_id IS NULL
 RETURNING *;
 
 -- name: ShouldSilenceProjectCheckin :one
 -- A retry shares the original input, but must earn its own silent receipt.
 -- A user message (including an old steer) always takes precedence.
+-- The session supplies the workspace, which idx_project_chat_session starts
+-- with: without it, every check-in reads all projects on the server. A subquery
+-- rather than a join, so that the workspace is always an index condition.
 SELECT ((@empty_reply::boolean OR EXISTS (
     SELECT 1 FROM project p
-    WHERE p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
+    WHERE p.workspace_id = (SELECT s.workspace_id FROM chat_session s WHERE s.id = @chat_session_id)
+      AND p.chat_session_id = @chat_session_id AND p.checkin_last_silent_task_id = @task_id
+) OR EXISTS (
+    SELECT 1 FROM project_member_chat mc
+    WHERE mc.chat_session_id = @chat_session_id AND mc.checkin_last_silent_task_id = @task_id
 )) AND NOT EXISTS (
     SELECT 1 FROM chat_message u
     WHERE u.task_id IN (@input_task_id, @task_id) AND u.role = 'user' AND u.message_kind = 'message'

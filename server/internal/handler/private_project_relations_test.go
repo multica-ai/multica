@@ -177,7 +177,7 @@ func TestPrivateProjectAttachmentAdoptionSkipsHidden(t *testing.T) {
 	testutil.Call(t, testHandler.CreateIssue, asUser(newRequest(http.MethodPost, "/api/issues", map[string]any{
 		"title": f.marker + " adopting create", "attachment_ids": []string{hiddenAtt},
 	}), f.outsider)).Want(http.StatusCreated).JSON(&created)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, created.ID)
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, created.ID)
 	if got := attachmentIssueID(t, hiddenAtt); got != nil {
 		t.Fatalf("outsider create adopted the hidden attachment into %s", *got)
 	}
@@ -269,7 +269,7 @@ func TestPrivateProjectSourceContextLiveThreadHidden(t *testing.T) {
 		"issue": map[string]any{"title": f.marker + " public target", "status": "todo", "priority": "none", "project_id": publicProject},
 	}), f.insider), "commentId", anchor)
 	testutil.Call(t, testHandler.CreateCommentSubIssue, createReq).Want(http.StatusCreated).JSON(&target)
-	dbfx.Cleanup(t, `DELETE FROM issue WHERE id = $1`, target.ID)
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, target.ID)
 	dbfx.Cleanup(t, `DELETE FROM issue_source_context WHERE issue_id = $1`, target.ID)
 
 	// After capture, a file lands in the private description, and a comment

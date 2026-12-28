@@ -160,7 +160,7 @@ Pour déboguer un expéditeur, comparez les réponses de Multica à ce tableau :
 
 Les cas ignorés au niveau métier — mise en pause, archivage et filtrage d'événements — renvoient 200 plutôt qu'un code 4xx, afin que les expéditeurs ne réessaient pas indéfiniment. Sur Multica Cloud, une livraison reçue après que l'espace de travail a épuisé ses exécutions d'automatisation mensuelles renvoie aussi 200 `ignored`, avec le `reason_code` `quota_exceeded`, et ne crée aucune exécution.
 
-Chaque déclencheur webhook exécute au plus 60 livraisons par minute, par rafales de 60 au maximum. Les livraisons au-delà de ce rythme sont tout de même acceptées et attendent dans la file du déclencheur ; leurs exécutions démarrent donc plus tard. Dès que la file contient 5 minutes de livraisons, les nouvelles requêtes vers ce déclencheur renvoient 429 sans être mises en file. Les expéditeurs qui ne réessaient pas automatiquement, comme GitHub, doivent renvoyer ces livraisons.
+Chaque déclencheur webhook exécute au plus 60 livraisons par minute, par rafales de 60 au maximum. Les livraisons au-delà de ce rythme sont tout de même acceptées et attendent dans la file du déclencheur ; leurs exécutions démarrent donc plus tard. Si l'automatisation est en pause ou archivée, ou si le déclencheur est désactivé, quand vient le tour d'une livraison en file, celle-ci est enregistrée comme ignorée et ne s'exécute jamais. Dès que la file contient 5 minutes de livraisons, les nouvelles requêtes vers ce déclencheur renvoient 429 sans être mises en file. Les expéditeurs qui ne réessaient pas automatiquement, comme GitHub, doivent renvoyer ces livraisons.
 
 Ordre de déduction de l'événement et de l'action :
 

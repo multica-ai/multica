@@ -1,14 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import type { createOverviewDraft } from "@multica/core/projects";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import {
   Check,
   ChevronRight,
-  User,
 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { Button } from "@multica/ui/components/ui/button";
@@ -18,13 +16,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
-import { useWorkspaceId } from "@multica/core/hooks";
 import {
   PROJECT_PRIORITY_ORDER,
   PROJECT_STATUS_CONFIG,
   PROJECT_STATUS_ORDER,
 } from "@multica/core/projects/config";
-import { projectProgressOptions } from "@multica/core/projects/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type {
   Project,
@@ -35,7 +31,6 @@ import type {
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ContentEditor, type ContentEditorRef } from "../../editor";
 import { PriorityIcon } from "../../issues/components/priority-icon";
-import { ObjectSection } from "../../layout/object-page";
 import { ProjectWorkflowControl } from "../../workflows/project-workflow-row";
 import { useT } from "../../i18n";
 import {
@@ -43,25 +38,22 @@ import {
   useProjectPriorityLabels,
   useProjectStatusLabels,
 } from "./labels";
+import { ArchivedProjectTag } from "./project-archive";
+import { ProjectIdentity } from "./project-identity";
 import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
-import { getProjectProgress } from "./project-issue-metrics";
 import { ProjectLeadPicker } from "./project-lead-picker";
-import {
-  ProjectBreakdown,
-  ProjectProgressSection,
-  type BreakdownFilter,
-} from "./project-progress-section";
+import { ProjectLeadValue } from "./project-lead-value";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
 /** Shared trigger style for all inline core properties so font size, height, and hover match pixel-for-pixel. */
 const INLINE_PROPERTY_TRIGGER =
-  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring cursor-pointer";
 
 /** Shared trigger style for properties inside the collapsible More properties 2-column grid. */
 const GRID_PROPERTY_TRIGGER =
-  "-ml-1.5 inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer";
+  "-ml-1.5 inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-1.5 text-caption text-foreground outline-none transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring cursor-pointer";
 
 interface ProjectWorkbenchOverviewProps {
   project: Project;
@@ -69,7 +61,6 @@ interface ProjectWorkbenchOverviewProps {
   onUpdate: (data: UpdateProjectRequest) => void;
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
-  onBreakdownFilter: (filter: BreakdownFilter) => void;
 }
 
 /**
@@ -77,7 +68,7 @@ interface ProjectWorkbenchOverviewProps {
  * - Title + flush-left inline core properties (Status, Project Lead, Due date) + More properties toggle
  * - Collapsible More properties 2-column grid (Priority, Start date, Access, Workflow)
  * - Living Markdown Overview editor with optimistic-concurrency conflict guard
- * - Bottom Resources + Progress sections (both using native ObjectSection for identical heading/chevron rhythm)
+ * - Bottom Resources section
  * - No persistent properties sidebar and no Recent activity block.
  */
 export function ProjectWorkbenchOverview({
@@ -86,11 +77,9 @@ export function ProjectWorkbenchOverview({
   onUpdate,
   onStatusChange,
   onOpenWorkflow,
-  onBreakdownFilter,
 }: ProjectWorkbenchOverviewProps) {
   const { t } = useT("projects");
   const { t: tIssues } = useT("issues");
-  const wsId = useWorkspaceId();
   const draft = useStore(overview.draft);
   const { getActorName } = useActorName();
   const statusLabels = useProjectStatusLabels();
@@ -98,12 +87,8 @@ export function ProjectWorkbenchOverview({
   const formatRelativeDate = useFormatRelativeDate();
 
   const [morePropertiesOpen, setMorePropertiesOpen] = useState(false);
-  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
   const overviewEditorRef = useRef<ContentEditorRef>(null);
-
-  const { data: progressDetail } = useQuery(projectProgressOptions(wsId, project.id));
-  const progress = progressDetail?.progress ?? getProjectProgress(project);
 
   const isArchived = Boolean(project.archived_at);
 
@@ -118,9 +103,12 @@ export function ProjectWorkbenchOverview({
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Title + Flush-Left Core Properties Strip */}
         <div className="border-b border-border/60 pb-4">
-          <h2 className="text-title font-semibold tracking-tight text-foreground">
-            {project.title}
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex min-w-0 flex-1">
+              <ProjectIdentity project={project} onUpdate={onUpdate} />
+            </h2>
+            {isArchived && <ArchivedProjectTag />}
+          </div>
 
           {/* -mx-1.5 aligns the inner text/glyph of both the first item and any
               wrapped More properties toggle flush with the project title above. */}
@@ -175,22 +163,10 @@ export function ProjectWorkbenchOverview({
                   data-testid="project-overview-lead-trigger"
                   className={INLINE_PROPERTY_TRIGGER}
                 >
-                  {project.lead_type && project.lead_id ? (
-                    <>
-                      <ActorAvatar
-                        actorType={project.lead_type}
-                        actorId={project.lead_id}
-                        size="xs"
-                        showStatusDot
-                      />
-                      <span className="max-w-[140px] truncate">{leadName}</span>
-                    </>
-                  ) : (
-                    <>
-                      <User className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="text-muted-foreground">{t(($) => $.lead.no_lead)}</span>
-                    </>
-                  )}
+                  <ProjectLeadValue
+                    lead={project.lead_type && project.lead_id ? { type: project.lead_type, id: project.lead_id } : null}
+                    name={leadName}
+                  />
                 </button>
               )}
             />
@@ -234,7 +210,7 @@ export function ProjectWorkbenchOverview({
             <div className="pt-1">
               <div
                 data-testid="project-overview-more-properties-panel"
-                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 px-3.5 py-2.5 @min-[460px]/workbench-overview:grid-cols-2"
+                className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-lg border border-border/70 bg-surface/40 p-3 @min-[460px]/workbench-overview:grid-cols-2"
               >
                 {/* Priority */}
                 <div className="flex min-h-8 items-center gap-3 text-caption">
@@ -336,7 +312,7 @@ export function ProjectWorkbenchOverview({
           <div
             data-testid="project-overview-conflict-banner"
             role="status"
-            className="space-y-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-caption"
+            className="space-y-2 rounded-lg border border-border bg-surface p-3 text-caption"
           >
             <p>{conflict
               ? t(($) => $.workbench.overview_conflict, { revision: version })
@@ -402,63 +378,13 @@ export function ProjectWorkbenchOverview({
           </div>
         </div>
 
-        {/* Bottom Section 1: Resources (native ObjectSection) */}
+        {/* Bottom Section: Resources (native ObjectSection) */}
         <div className="border-t border-border/60 pt-5">
           <ProjectResourcesSection
             projectId={project.id}
             readOnly={isArchived}
             defaultOpen={false}
           />
-        </div>
-
-        {/* Bottom Section 2: Progress + View breakdown (native ObjectSection — pixel-identical heading to Resources) */}
-        <div
-          data-testid="project-overview-progress-section"
-          className="border-t border-border/60 pt-5"
-        >
-          <ObjectSection
-            collapsible
-            defaultOpen
-            title={t(($) => $.detail.section_progress)}
-            action={
-              progress.scope > 0 ? (
-                <button
-                  type="button"
-                  data-testid="project-overview-breakdown-toggle"
-                  aria-expanded={breakdownOpen}
-                  onClick={() => setBreakdownOpen((prev) => !prev)}
-                  className="-mr-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground cursor-pointer"
-                >
-                  <span>
-                    {breakdownOpen
-                      ? t(($) => $.workbench.hide_breakdown)
-                      : t(($) => $.workbench.view_breakdown)}
-                  </span>
-                  <ChevronRight
-                    aria-hidden="true"
-                    className={cn(
-                      "!size-3 shrink-0 stroke-[2.5] transition-transform duration-150 ease-ui-out motion-reduce:transition-none",
-                      breakdownOpen && "rotate-90",
-                    )}
-                  />
-                </button>
-              ) : undefined
-            }
-          >
-            <div>
-              <ProjectProgressSection project={project} readOnly={isArchived} />
-              <PanelDisclosure open={breakdownOpen}>
-                <div className="pt-4">
-                  <div
-                    data-testid="project-overview-breakdown-panel"
-                    className="border-t border-border/50 pt-3"
-                  >
-                    <ProjectBreakdown project={project} onFilter={onBreakdownFilter} />
-                  </div>
-                </div>
-              </PanelDisclosure>
-            </div>
-          </ObjectSection>
         </div>
       </div>
     </div>

@@ -7,7 +7,7 @@
  * inline appear as standalone cards. Long-press actions highlight the target
  * without adding a border that would shift the layout.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
@@ -30,6 +30,10 @@ import { ImageSequenceProvider } from "@/lib/markdown/image-sequence";
 import { failureReasonKey } from "@/lib/failure-reason-label";
 import type { QueuedChatMessage } from "@/lib/chat-queued-messages";
 import { formatElapsedMs, formatMessageTime } from "@/lib/format-elapsed";
+import {
+  isPendingChatTurnVisible,
+  shouldShowChatEmptyState,
+} from "@/lib/project-chat";
 import { cn } from "@/lib/utils";
 import { useChatSelectStore } from "@/data/chat-select-store";
 import { useChatMessageLongPress } from "./message-long-press";
@@ -74,6 +78,8 @@ interface Props {
   /** Resolved availability — drives the StatusPill's "Offline" /
    *  "Reconnecting" stages. Pass `undefined` while loading. */
   availability?: AgentAvailability;
+  /** Optional custom empty state (e.g. Project Chat origin header & starters). */
+  emptyState?: ReactNode;
 }
 
 export function ChatMessageList({
@@ -88,6 +94,7 @@ export function ChatMessageList({
   liveTaskMessages,
   queuedMessages = [],
   availability,
+  emptyState,
 }: Props) {
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
   // Pressable below. When null, the Pressable stays disabled and every tap
@@ -125,7 +132,22 @@ export function ChatMessageList({
     [messages],
   );
 
-  if (loading && messages.length === 0) {
+  // Show the live trace + status line until the persisted assistant
+  // message lands. Once chat:done writes the assistant row, AssistantRow's
+  // own timeline (read from the same cache entry) owns the render — no
+  // double-rendering. Evaluate BEFORE the empty-state guard so a kickoff turn
+  // (whose hidden prompt yields zero visible messages) or queued follow-ups
+  // still render live status and queued rows instead of hiding behind emptyState.
+  const showLiveSection = isPendingChatTurnVisible(messages, pendingTask);
+  const showLiveTimeline =
+    showLiveSection && (liveTaskMessages?.length ?? 0) > 0;
+  const showEmpty = shouldShowChatEmptyState({
+    visibleMessages: messages,
+    pendingTask,
+    queuedCount: queuedMessages.length,
+  });
+
+  if (loading && showEmpty) {
     return (
       <View className="flex-1 items-center justify-center">
         <ActivityIndicator />
@@ -133,7 +155,10 @@ export function ChatMessageList({
     );
   }
 
-  if (messages.length === 0) {
+  if (showEmpty) {
+    if (emptyState) {
+      return <>{emptyState}</>;
+    }
     // Empty new-chat state. Lives here (rather than the parent screen) so
     // the empty state and the rendered list share spacing/layout rules.
     return (
@@ -144,20 +169,6 @@ export function ChatMessageList({
       />
     );
   }
-
-  // Show the live trace + status line until the persisted assistant
-  // message lands. Once chat:done writes the assistant row, AssistantRow's
-  // own timeline (read from the same cache entry) owns the render — no
-  // double-rendering.
-  const pendingTaskId = pendingTask?.task_id ?? null;
-  const pendingAlreadyPersisted =
-    !!pendingTaskId &&
-    messages.some(
-      (m) => m.role === "assistant" && m.task_id === pendingTaskId,
-    );
-  const showLiveSection = !!pendingTaskId && !pendingAlreadyPersisted;
-  const showLiveTimeline =
-    showLiveSection && (liveTaskMessages?.length ?? 0) > 0;
 
   return (
     // Outer Pressable owns the "tap anywhere outside the selected bubble
@@ -312,6 +323,16 @@ function MessageRow({
     (s) => s.selectingId === message.id,
   );
   const longPress = useChatMessageLongPress(message);
+
+  if (message.message_kind === "project_notice") {
+    return (
+      <View className="items-center px-6 py-1.5">
+        <Text className="text-xs text-muted-foreground text-center">
+          {message.content}
+        </Text>
+      </View>
+    );
+  }
 
   if (isFailure) {
     return (
@@ -491,7 +512,9 @@ function QuickActions({
     if (blocked) return;
     setSubmitting(true);
     try {
-      await onSelect(action);
+      await onSelect(
+        action.prompt === action.label ? action : { ...action, prompt: action.label },
+      );
     } catch {
       // The send path rolls back its optimistic message. Keep the action usable
       // so a transient request failure can be retried.

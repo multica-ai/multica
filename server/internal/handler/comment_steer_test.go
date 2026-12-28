@@ -65,7 +65,7 @@ func TestCreateCommentSteersTheThreadAgentsRunningTurn(t *testing.T) {
 			dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 				agentMention("Supplement", f.agentID)+" original objective")
 			dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 			var created CommentResponse
 			postSteeredComment(t, f.issueID, f.triggerID, "Only fix web.", f.taskID).Want(http.StatusCreated).JSON(&created)
@@ -100,7 +100,7 @@ func TestSteerAllSkipsATurnThatCannotTakeInput(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 		agentMention("Supplement", f.agentID)+" original objective")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	var created CommentResponse
 	body := map[string]any{"content": agentMention("Supplement", f.agentID) + " only fix web", "steer": true}
@@ -137,7 +137,7 @@ func TestCreateCommentSteerKeepsTheNormalTriggerWhenTheTurnCannotTakeInput(t *te
 			dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 				agentMention("Supplement", f.agentID)+" original objective")
 			dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 			var created CommentResponse
 			postSteeredComment(t, f.issueID, f.triggerID, "Only fix web.", f.taskID).Want(http.StatusCreated).JSON(&created)
@@ -164,7 +164,7 @@ func TestCreateCommentSteerKeepsTheNormalTriggerWhenTheTurnCannotTakeInput(t *te
 
 func TestCreateCommentSteersOnlyRunningRecipients(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	idleAgentID := dbfx.Agent(t, "Idle recipient", f.runtimeID)
 	content := agentMention("Supplement", f.agentID) + " only web; " + agentMention("Idle recipient", idleAgentID) + " check desktop"
 
@@ -215,7 +215,7 @@ func TestCreateCommentSteersSeveralRunningTurns(t *testing.T) {
 func TestCompletionReplaysASteeredCommentOnlyForAgentsItDidNotSteer(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	otherAgentID, otherTaskID := runningSteerableTask(t, f, "Waits its turn")
 	content := agentMention("Supplement", f.agentID) + " only web; " + agentMention("Waits its turn", otherAgentID) + " next round"
 
@@ -238,7 +238,7 @@ func TestCompletionReplaysASteeredCommentOnlyForAgentsItDidNotSteer(t *testing.T
 func TestCreateCommentSteerNeverRetargetsAnotherTurn(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID, agentMention("A", f.agentID)+" original thread")
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	// The chosen turn ends before the send arrives, and the same agent has
 	// meanwhile started a turn for another thread.
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
@@ -264,7 +264,7 @@ func TestCreateCommentSteerNeverRetargetsAnotherTurn(t *testing.T) {
 
 func TestCompletionKeepsAnAgentTheAuthorChoseNotToStart(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	otherAgent, otherTask := runningSteerableTask(t, f, "Other recipient")
 	content := agentMention("A", f.agentID) + " and " + agentMention("B", otherAgent) + " only do this once"
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID, content)
@@ -285,7 +285,7 @@ func TestCompletionKeepsAnAgentTheAuthorChoseNotToStart(t *testing.T) {
 
 func TestCreateCommentSteerIgnoresATurnOfAnotherIssue(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	// The same agent is also running on another issue.
 	otherIssueID := dbfx.Issue(t, "Another issue")
 	elsewhere := dbfx.Task(t, f.agentID, testutil.Cols{
@@ -311,7 +311,7 @@ func TestCreateCommentSteerIgnoresATurnOfAnotherIssue(t *testing.T) {
 
 func TestUpdateCommentKeepsTheLatestEditsSuppression(t *testing.T) {
 	f := newSupplementFixture(t, "codex", "running", true)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 	commentID := dbfx.Comment(t, f.issueID, "initial body")
 	h := *testHandler
 	h.Bus = events.New()
@@ -349,7 +349,7 @@ func TestCreateCommentSteerKeepsSkillCapsuleCommentsAsOwnTurns(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 		agentMention("Supplement", f.agentID)+" original objective")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	// A member's explicit skill selection cannot ride the text-only
 	// supplement channel: the comment must keep its own deferred turn even
@@ -394,7 +394,7 @@ func TestCreateCommentSteersWithAttachments(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 		agentMention("Supplement", f.agentID)+" original objective")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	referenced := steerMemberAttachment(t, f.issueID, testUserID, "referenced.png")
 	unreferenced := steerMemberAttachment(t, f.issueID, testUserID, "unreferenced.png")

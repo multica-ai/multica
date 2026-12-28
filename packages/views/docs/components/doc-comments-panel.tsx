@@ -539,7 +539,7 @@ function ThreadCard({
         }
       }}
       className={cn(
-        "group/thread rounded-lg border bg-card px-3 py-2.5 outline-none transition-[border-color,box-shadow] focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none",
+        "group/thread rounded-lg border bg-card p-3 outline-none transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none",
         active ? "border-input shadow-menu" : "cursor-pointer hover:border-input",
       )}
     >

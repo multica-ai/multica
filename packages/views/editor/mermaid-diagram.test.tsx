@@ -332,8 +332,9 @@ describe("MermaidDiagram inline presentation", () => {
     );
 
     const frame = await findFrame();
-    expect(frame.style.height).toBe("420px");
-    expect(frame.parentElement?.style.maxHeight).toBe("420px");
+    // 480px collapse cap minus 40px framed inset (12px top + 4px bottom + 2px gap + 22px zoom row).
+    expect(frame.style.height).toBe("440px");
+    expect(frame.parentElement?.style.maxHeight).toBe("440px");
   });
 
   it("never upscales a diagram that already fits", async () => {
@@ -359,6 +360,8 @@ describe("MermaidDiagram inline presentation", () => {
     const zoomIn = screen.getByRole("button", { name: "Zoom in" });
     const zoomOut = screen.getByRole("button", { name: "Zoom out" });
     const fit = screen.getByRole("button", { name: "Fit to view" });
+    const zoomBar = document.querySelector<HTMLElement>(".mermaid-diagram-zoom")!;
+    expect(zoomBar.hasAttribute("data-zoomed")).toBe(false);
     expect(zoomOut).toBeDisabled();
     expect(fit).toBeDisabled();
 
@@ -366,6 +369,7 @@ describe("MermaidDiagram inline presentation", () => {
     // 80% x 1.2 = 96%.
     expect(frame.style.width).toBe("960px");
     expect(screen.getByText("96%")).toBeInTheDocument();
+    expect(zoomBar.hasAttribute("data-zoomed")).toBe(true);
     expect(zoomOut).toBeEnabled();
     expect(fit).toBeEnabled();
 
@@ -380,12 +384,15 @@ describe("MermaidDiagram inline presentation", () => {
     // Stepping below the fit stops at the fit: it already shows everything.
     fireEvent.click(zoomOut);
     expect(frame.style.width).toBe("800px");
+    expect(zoomBar.hasAttribute("data-zoomed")).toBe(false);
     expect(zoomOut).toBeDisabled();
 
     fireEvent.click(zoomIn);
     fireEvent.click(zoomIn);
+    expect(zoomBar.hasAttribute("data-zoomed")).toBe(true);
     fireEvent.click(fit);
     expect(frame.style.width).toBe("800px");
+    expect(zoomBar.hasAttribute("data-zoomed")).toBe(false);
     expect(fit).toBeDisabled();
   });
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -22,7 +23,7 @@ func TestTaskEnqueueRefreshesBindingAfterLockWait(t *testing.T) {
 			agentID := dbfx.Agent(t, "enqueue-snapshot-agent", oldRuntime)
 			issueID := dbfx.Issue(t, "enqueue binding snapshot")
 			chatID := dbfx.ChatSession(t, agentID)
-			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE agent_id=$1", agentID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("agent_id=$1"), agentID)
 			tx, err := testPool.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)

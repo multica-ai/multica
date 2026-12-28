@@ -97,6 +97,14 @@ export function rankSettingsForPalette(
 
     const rawTitleScore = scoreText(entry.title, q);
     let score = rawTitleScore >= MIN_TITLE_MATCH_SCORE ? rawTitleScore : 0;
+    if (entry.keywords) {
+      for (const kw of entry.keywords) {
+        const kwScore = scoreText(kw, q);
+        if (kwScore >= MIN_TITLE_MATCH_SCORE && kwScore > score) {
+          score = kwScore;
+        }
+      }
+    }
     let snippet: string | undefined;
 
     if (

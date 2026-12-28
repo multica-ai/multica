@@ -172,7 +172,7 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
         data-kind="block"
         role="listbox"
         aria-label={t(($) => $.block_menu.label)}
-        className="w-64 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-md border bg-popover p-1 shadow-menu"
+        className="w-64 max-h-[min(320px,var(--suggestion-available-height,320px))] overflow-y-auto rounded-menu border bg-popover p-1 shadow-menu"
       >
         {visible.map((item, index) => {
           const Icon = item.icon;
@@ -186,7 +186,7 @@ export const BlockInsertList = forwardRef<BlockInsertListRef, BlockInsertListPro
                 itemRefs.current[index] = el;
               }}
               className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-body transition-colors",
+                "flex w-full items-center gap-2 rounded-menu-item px-2 py-1 text-left text-body transition-colors",
                 selectedIndex === index ? "bg-accent" : "hover:bg-accent/50",
               )}
               onMouseMove={(event) => handleRowMouseMove(event, () => setSelectedKey(item.kind))}

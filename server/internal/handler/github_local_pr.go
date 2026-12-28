@@ -19,6 +19,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -96,22 +97,26 @@ func authenticatedDaemonOwnerID(r *http.Request) string {
 	return strings.TrimSpace(requestUserID(r))
 }
 
-func (h *Handler) requireAuthenticatedDaemonOwner(ctx context.Context, wsUUID pgtype.UUID, r *http.Request) (pgtype.UUID, bool) {
+// daemonLocalPROwner gates the local PR routes with a single member lookup.
+// visible=false means the credential may not see workspace config (404), the
+// same rule as daemonCredentialSeesWorkspaceConfig; hasOwner=false means an
+// ownerless credential. An owner-bound credential's config check reads the
+// owner's own member row, which also proves the owner is a member, so the
+// row is read once instead of twice (MUL-11804).
+func (h *Handler) daemonLocalPROwner(r *http.Request, workspaceID string) (owner pgtype.UUID, hasOwner, visible bool) {
 	ownerID := authenticatedDaemonOwnerID(r)
 	if ownerID == "" {
-		return pgtype.UUID{}, false
+		return pgtype.UUID{}, false, h.daemonCredentialSeesWorkspaceConfig(r, workspaceID)
+	}
+	member, err := h.getWorkspaceMember(r.Context(), ownerID, workspaceID)
+	if err != nil || projectaccess.IsGuestRole(member.Role) {
+		return pgtype.UUID{}, false, false
 	}
 	ownerUUID, err := parseStrictUUID(ownerID)
 	if err != nil {
-		return pgtype.UUID{}, false
+		return pgtype.UUID{}, false, true
 	}
-	if _, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		UserID:      ownerUUID,
-		WorkspaceID: wsUUID,
-	}); err != nil {
-		return pgtype.UUID{}, false
-	}
-	return ownerUUID, true
+	return ownerUUID, true, true
 }
 
 // ListDaemonLocalGitHubPRs (GET /api/daemon/workspaces/{workspaceId}/github/local-prs)
@@ -124,7 +129,8 @@ func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Reques
 	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
 		return
 	}
-	if !h.daemonCredentialSeesWorkspaceConfig(r, workspaceID) {
+	ownerUUID, hasOwner, visible := h.daemonLocalPROwner(r, workspaceID)
+	if !visible {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -133,8 +139,7 @@ func (h *Handler) ListDaemonLocalGitHubPRs(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid workspace id")
 		return
 	}
-	ownerUUID, ok := h.requireAuthenticatedDaemonOwner(r.Context(), wsUUID, r)
-	if !ok {
+	if !hasOwner {
 		writeJSON(w, http.StatusOK, map[string]any{"pull_requests": []daemonLocalGitHubPRItem{}})
 		return
 	}
@@ -203,7 +208,8 @@ func (h *Handler) SyncDaemonGitHubPRs(w http.ResponseWriter, r *http.Request) {
 	if !h.requireDaemonWorkspaceAccess(w, r, workspaceID) {
 		return
 	}
-	if !h.daemonCredentialSeesWorkspaceConfig(r, workspaceID) {
+	ownerUUID, hasOwner, visible := h.daemonLocalPROwner(r, workspaceID)
+	if !visible {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -212,8 +218,7 @@ func (h *Handler) SyncDaemonGitHubPRs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid workspace id")
 		return
 	}
-	ownerUUID, ok := h.requireAuthenticatedDaemonOwner(r.Context(), wsUUID, r)
-	if !ok {
+	if !hasOwner {
 		writeError(w, http.StatusForbidden, "local pull request sync requires an owner-bound workspace daemon")
 		return
 	}
@@ -303,6 +308,7 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	var (
 		pr             db.GithubPullRequest
 		prevState      string
+		newLink        bool
 		touched        = map[pgtype.UUID]struct{}{}
 		linkedIssueIDs = make([]string, 0)
 	)
@@ -350,12 +356,14 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 				permits:   func(string) bool { return true },
 				ambiguous: func(string) bool { return false },
 				link: func(issueID pgtype.UUID) (int64, error) {
-					return q.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
+					rows, err := q.LinkIssueToPullRequestWithOwner(ctx, db.LinkIssueToPullRequestWithOwnerParams{
 						IssueID:             issueID,
 						PullRequestID:       pr.ID,
 						LinkedByID:          ownerUUID,
 						ExpectedPrUpdatedAt: pr.PrUpdatedAt,
 					})
+					newLink = newLink || rows > 0
+					return rows, err
 				},
 				unlink: func(issueID pgtype.UUID) (int64, error) {
 					return q.UnlinkLocalIssueFromPullRequest(ctx, db.UnlinkLocalIssueFromPullRequestParams{
@@ -423,6 +431,13 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 		}
 	}
 
+	// A routine re-sync of an open PR changes neither, so it sends no hint.
+	// This runs before the re-check below: a newer sync that supersedes this
+	// one finds the link and state already in place and would not hint.
+	if isOpenPRState(state) && (newLink || !isOpenPRState(prevState)) {
+		h.notifyLocalPRLinkers(ctx, ws.ID, pr.ID)
+	}
+
 	// Re-check ownership/version after commit before triggering post-commit
 	// side effects so a superseding App webhook or newer update owns the
 	// issue auto-completion and realtime broadcast.
@@ -432,14 +447,39 @@ func (h *Handler) syncOneDaemonLocalGitHubPR(
 	}
 	pr = fresh
 
+	// The merge is known only from this daemon's report, so an issue it
+	// completes is completed by the daemon's owner.
+	completeCtx := withMemberWakeupActor(ctx, ownerUUID)
 	for issueID := range touched {
-		h.maybeAutoCompleteIssue(ctx, ws.ID, issueID, resolver)
+		h.maybeAutoCompleteIssue(completeCtx, ws.ID, issueID, resolver)
 	}
 	h.publish(protocol.EventPullRequestUpdated, uuidToString(ws.ID), "system", "", map[string]any{
 		"pull_request":     githubPullRequestToResponse(pr, true),
 		"linked_issue_ids": linkedIssueIDs,
 	})
 	return true
+}
+
+// isOpenPRState matches the states ListLocalSyncedOpenGitHubPRsForOwner lists.
+func isOpenPRState(state string) bool {
+	return state == "open" || state == "draft"
+}
+
+// notifyLocalPRLinkers tells the daemons of everyone who linked prID that
+// their local-prs list may have gained it. Best-effort: a daemon that misses
+// the hint finds the PR on its fallback poll.
+func (h *Handler) notifyLocalPRLinkers(ctx context.Context, workspaceID, prID pgtype.UUID) {
+	if h.DaemonLocalPRs == nil {
+		return
+	}
+	linkerIDs, err := h.Queries.ListGitHubPullRequestLinkerIDs(ctx, prID)
+	if err != nil {
+		slog.WarnContext(ctx, "local github pr hint: list linkers failed", "pull_request_id", uuidToString(prID), "error", err)
+		return
+	}
+	for _, linkerID := range linkerIDs {
+		h.DaemonLocalPRs.NotifyLocalPRsChanged(uuidToString(linkerID), uuidToString(workspaceID))
+	}
 }
 
 func (h *Handler) writeLocalGitHubPRSnapshot(ctx context.Context, prID pgtype.UUID, headSHA string, item daemonSyncGitHubPRItem) (applied bool, lostOwnership bool) {
@@ -705,16 +745,8 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 	if err != nil {
 		return linkedPR{}, false
 	}
-	if pr.InstallationID > 0 && (state == "open" || state == "draft") {
+	if pr.InstallationID > 0 && isOpenPRState(state) {
 		h.PRRefresh.Enqueue(pr.InstallationID, repoOwner, repoName, payload.Number)
 	}
-	return linkedPR{
-		ID:        pr.ID,
-		Provider:  "github",
-		Number:    pr.PrNumber,
-		RepoOwner: pr.RepoOwner,
-		RepoName:  pr.RepoName,
-		URL:       pr.HtmlUrl,
-		github:    true,
-	}, true
+	return linkedGitHubPR(pr), true
 }

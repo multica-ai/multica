@@ -236,8 +236,11 @@ func fetchSupersededSuites(ctx context.Context, c *Client, installationID int64,
 			failing = true
 		}
 	}
-	if len(shown) < 2 || !failing || !c.tokenCanRead(installationID, "actions") {
+	if len(shown) < 2 || !failing {
 		return nil, nil
+	}
+	if canRead, err := c.installationCanRead(ctx, installationID, "actions"); err != nil || !canRead {
+		return nil, err
 	}
 	workflowRuns, err := fetchSnapshotPages[restWorkflowRun](ctx, c, installationID,
 		base+"/actions/runs?exclude_pull_requests=true&head_sha="+url.QueryEscape(headSHA), "workflow_runs")

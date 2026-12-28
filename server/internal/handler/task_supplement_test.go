@@ -246,7 +246,7 @@ func TestPiTaskSupplementLifecycle(t *testing.T) {
 	dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, f.triggerID,
 		agentMention("Pi", f.agentID)+" original objective")
 	dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, f.taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	for range 2 {
 		var started AgentTaskResponse
@@ -311,7 +311,7 @@ func TestTaskSupplementCompletionDoesNotReplayBoundComments(t *testing.T) {
 					dbfx.Exec(t, `UPDATE comment SET content = $2 WHERE id = $1`, fixture.triggerID,
 						fmt.Sprintf("[@Supplement](mention://agent/%s) original objective", fixture.agentID))
 					dbfx.Exec(t, `UPDATE agent_task_queue SET delivered_comment_ids = ARRAY[trigger_comment_id] WHERE id = $1`, fixture.taskID)
-					dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, fixture.issueID)
+					dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), fixture.issueID)
 
 					var ordinaryID, queuedID string
 					if ordinary != "none" {
@@ -526,7 +526,7 @@ func TestTaskSupplementTimestampOrderAndCommentIDTieBreak(t *testing.T) {
 			}
 			dbfx.Exec(t, `UPDATE task_supplement SET created_at = $2 WHERE comment_id = $1`, first.ID, firstTime)
 			dbfx.Exec(t, `UPDATE task_supplement SET created_at = $2 WHERE comment_id = $1`, second.ID, secondTime)
-			rows, err := testHandler.Queries.ListTaskSupplementMetadata(context.Background(), db.ListTaskSupplementMetadataParams{
+			rows, err := testHandler.Queries.ListTaskSupplementCommentIDs(context.Background(), db.ListTaskSupplementCommentIDsParams{
 				WorkspaceID: parseUUID(testWorkspaceID), TaskIds: []pgtype.UUID{parseUUID(fixture.taskID)},
 			})
 			if err != nil || len(rows) != 1 {

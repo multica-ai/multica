@@ -519,6 +519,30 @@ func DelegatedSubscriber(f SubscriptionFacts) (pgtype.UUID, string, bool) {
 	}
 }
 
+// RequesterFacts are the already-fetched facts about one run, used to decide
+// whether the human it carries asked for its work (GetDelegatedSubscriptionFacts
+// with through_wakeups).
+type RequesterFacts struct {
+	Originator pgtype.UUID
+	// RootSource is the originator_source of the chain root behind the run.
+	RootSource Source
+	// RootMemberWakeup is true when that root is a wakeup a member registered
+	// themselves. Such a run is labelled trigger_owner like an autopilot's, but
+	// a person asked for it.
+	RootMemberWakeup bool
+}
+
+// HumanRequester resolves the member who asked for the work a run is doing.
+// The originator alone does not say so: an autopilot run carries whoever armed
+// its trigger, who lent authorization and is not waiting for a result
+// (MUL-11905). An unproven root is not a human request.
+func HumanRequester(f RequesterFacts) (pgtype.UUID, bool) {
+	if !f.Originator.Valid || (f.RootSource != SourceDirectHuman && !f.RootMemberWakeup) {
+		return pgtype.UUID{}, false
+	}
+	return f.Originator, true
+}
+
 // OwnerFallback degrades an UNATTRIBUTED result to owner_fallback (MUL-4302 §3.5):
 // the agent owner becomes the accountable human so no run is left without one, but
 // this is a DEGRADED label (Source.Precise() == false) and must be surfaced

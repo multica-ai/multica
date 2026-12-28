@@ -159,13 +159,14 @@ func (s *TaskService) finalizeChatWakeupEnqueue(ctx context.Context, task db.Age
 // is persisted as a hidden message_kind='wakeup' row so the UI stays clean and
 // the agent may exit silently via check-in when there is nothing actionable.
 type AutomatedChatTurnParams struct {
-	ChatSessionID  pgtype.UUID
-	RequesterID    pgtype.UUID
-	Content        string
-	MessageKind    string
-	TaskContext    []byte
-	AutopilotRunID pgtype.UUID
-	Priority       int32
+	ChatSessionID     pgtype.UUID
+	RequesterID       pgtype.UUID
+	Content           string
+	MessageKind       string
+	TaskContext       []byte
+	AutopilotRunID    pgtype.UUID
+	Priority          int32
+	ForceFreshSession bool
 }
 
 // EnqueueAutomatedChatTurnTx enqueues an automated turn into a chat session
@@ -215,6 +216,7 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 		InitiatorUserID:      requesterID,
 		OriginatorUserID:     requesterID,
 		AccountableUserID:    prepared.accountableUser,
+		ForceFreshSession:    pgtype.Bool{Bool: params.ForceFreshSession, Valid: params.ForceFreshSession},
 		RuntimeMcpOverlay:    prepared.runtimeOverlay.Overlay,
 		RuntimeConnectedApps: prepared.runtimeOverlay.ConnectedApps,
 		OriginatorSource:     prepared.attrSource,
@@ -286,10 +288,13 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 			return false, fmt.Errorf("load chat wakeup: %w", err)
 		}
 		// An automatic retry inherits the original check-in until Finish.
-		// Its own check-in always keeps the turn quiet.
+		// Its own check-in or silent dismissal always keeps the turn quiet.
 		finished := w.Status == "fired" && w.EndReason.String == "finished"
+		silentDismissed := w.Status == "fired" && w.EndReason.String == "silent_dismissed"
 		silent = err == nil && w.LastCheckinTaskID.Valid &&
-			(w.LastCheckinTaskID == task.ID || (!finished && w.LastCheckinTaskID == chatInputOwnerID(task)))
+			(w.LastCheckinTaskID == task.ID ||
+				(silentDismissed && w.LastCheckinTaskID == chatInputOwnerID(task)) ||
+				(!finished && w.LastCheckinTaskID == chatInputOwnerID(task)))
 	} else if row.MessageKind == protocol.ChatMessageKindProjectCheckin && !task.AutopilotRunID.Valid {
 		isSilent, err := qtx.ShouldSilenceProjectCheckin(ctx, db.ShouldSilenceProjectCheckinParams{
 			ChatSessionID: task.ChatSessionID,
@@ -306,8 +311,9 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 		return false, nil
 	}
 	// A wakeup input is written by the platform and never has files bound to
-	// it, so nothing locks it first; this only keeps the cleanup the foreign
-	// key cascade did (MUL-11572), and there are no stored objects to delete.
+	// it, so nothing locks it first; this only does the cleanup the dropped
+	// foreign key's cascade did (MUL-11572), and there are no stored objects to
+	// delete.
 	if _, err := qtx.DeleteChatMessageAttachments(ctx, []pgtype.UUID{row.ID}); err != nil {
 		return false, fmt.Errorf("delete silent chat wakeup input attachments: %w", err)
 	}

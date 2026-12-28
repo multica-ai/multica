@@ -342,7 +342,7 @@ func resolveSkillsDir(workDir, provider string, manifest *sidecarManifest) (stri
 // skillsDirPath returns the provider-native skills parent directory under
 // workDir WITHOUT creating it or recording anything. resolveSkillsDir wraps
 // this with the MkdirAll/manifest bookkeeping; the reuse-path skill rollback
-// (removeReusedManagedSkillDirs) needs the bare path with no side effects so
+// (cleanupSidecars) needs the bare path with no side effects so
 // it can match the managed skill roots the prior manifest recorded.
 func skillsDirPath(workDir, provider string) string {
 	// Built-in runtime identities (e.g. "omp") declare their skills dir in

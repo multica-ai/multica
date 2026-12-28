@@ -153,14 +153,14 @@ func TestAntigravityMcpEnvResolverReportsOnlyUnresolvedReferences(t *testing.T) 
 		Env:    map[string]string{"AGY_MCP_LOG_TOKEN": "abc${private_fragment}"},
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}}
-	dir, _, err := backend.prepareAntigravityMcp(ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"remote":{
+	run, err := backend.prepareAntigravityMcp(ExecOptions{McpConfig: json.RawMessage(`{"mcpServers":{"remote":{
 		"url":"https://example.test/mcp",
 		"headers":{"Cookie":"${AGY_MCP_LOG_GONE}","X-Token":"${AGY_MCP_LOG_TOKEN}","X-Left":"${AGY_MCP_LOG_MISSING}"},
 		"env_http_headers":{"Cookie":"AGY_MCP_LOG_TOKEN"}}}}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	removeAntigravityMcpDir(dir)
+	removeAntigravityMcpDir(run.dir)
 	if !strings.Contains(logs.String(), "AGY_MCP_LOG_MISSING") ||
 		strings.Contains(logs.String(), "AGY_MCP_LOG_GONE") || strings.Contains(logs.String(), "private_fragment") {
 		t.Fatalf("log = %s", logs.String())
@@ -183,51 +183,52 @@ func TestAntigravityMcpEnvResolverFollowsPlatformNameCase(t *testing.T) {
 	}
 }
 
-func TestAntigravityMcpNameClash(t *testing.T) {
+func TestAntigravityMcpNameClashes(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	global := filepath.Join(dir, "global.json")
-	cwd := filepath.Join(dir, "work")
+	const globalLabel = "~/.gemini/config/mcp_config.json"
+	const workdirLabel = ".agents/mcp_config.json in the working directory"
+	servers := map[string]any{"github": map[string]any{}, "docs": map[string]any{}}
+	for name, tc := range map[string]struct {
+		global, workdir string
+		want            map[string][]string
+	}{
+		"missing files":             {want: map[string][]string{}},
+		"empty and malformed files": {global: " ", workdir: "{not json", want: map[string][]string{}},
+		"distinct names":            {global: `{"mcpServers":{"other":{"command":"x"}}}`, want: map[string][]string{}},
+		"global file":               {global: `{"mcpServers":{"github":{"command":"x"}}}`, want: map[string][]string{"github": {globalLabel}}},
+		"working directory file":    {workdir: `{"mcpServers":{"docs":{"command":"x"}}}`, want: map[string][]string{"docs": {workdirLabel}}},
+		// Removing only one of the two would leave the server replaced.
+		"both files": {
+			global:  `{"mcpServers":{"github":{"command":"x"}}}`,
+			workdir: `{"mcpServers":{"github":{"command":"y"},"docs":{"command":"z"}}}`,
+			want:    map[string][]string{"github": {globalLabel, workdirLabel}, "docs": {workdirLabel}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			global, cwd := filepath.Join(t.TempDir(), "global.json"), t.TempDir()
+			if tc.global != "" {
+				if err := os.WriteFile(global, []byte(tc.global), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.workdir != "" {
+				writeAntigravityWorkdirMcp(t, cwd, tc.workdir)
+			}
+			if got := antigravityMcpNameClashes(servers, global, cwd); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("clashes = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func writeAntigravityWorkdirMcp(t *testing.T, cwd, content string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(cwd, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	servers := map[string]any{"github": map[string]any{}, "multica_apps": map[string]any{}}
-
-	write := func(path, content string) {
-		t.Helper()
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Missing, empty and malformed files name nothing.
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("missing files: %v", err)
-	}
-	write(global, "")
-	write(filepath.Join(cwd, ".agents", "mcp_config.json"), "{not json")
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("empty/malformed files: %v", err)
-	}
-
-	write(global, `{"mcpServers":{"other":{"command":"x"}}}`)
-	if err := antigravityMcpNameClash(servers, global, cwd); err != nil {
-		t.Fatalf("distinct names: %v", err)
-	}
-
-	write(global, `{"mcpServers":{"github":{"command":"x"}}}`)
-	err := antigravityMcpNameClash(servers, global, cwd)
-	if err == nil || !strings.Contains(err.Error(), "`github`") || !strings.Contains(err.Error(), global) {
-		t.Fatalf("global clash error = %v", err)
-	}
-
-	write(global, `{}`)
-	workdirConfig := filepath.Join(cwd, ".agents", "mcp_config.json")
-	write(workdirConfig, `{"mcpServers":{"multica_apps":{"url":"https://example.test"}}}`)
-	err = antigravityMcpNameClash(servers, global, cwd)
-	if err == nil || !strings.Contains(err.Error(), "`multica_apps`") || !strings.Contains(err.Error(), workdirConfig) {
-		t.Fatalf("working directory clash error = %v", err)
+	if err := os.WriteFile(filepath.Join(cwd, ".agents", "mcp_config.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -237,7 +238,7 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 		t.Skip("POSIX permission bits")
 	}
 
-	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}})
+	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}}, "agent/issue")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +267,49 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 	removeAntigravityMcpDir(dir)
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("run directory survived removal: %v", err)
+	}
+}
+
+// Resuming a conversation has to pass the same --add-dir path again, or the
+// provider's prompt cache misses (MUL-11997). agy also reloads the paths a
+// conversation used before, so no other conversation may ever get that path.
+func TestAntigravityMcpDirNameIsPerConversation(t *testing.T) {
+	setTestTempDir(t, t.TempDir())
+	write := func(conversationKey, token string) string {
+		t.Helper()
+		dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"url": token}}, conversationKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	first := write("agent/chat_a", "first-run")
+	taken := write("agent/chat_a", "name-taken")
+	if taken == first {
+		t.Fatalf("two live runs share %q", first)
+	}
+	removeAntigravityMcpDir(taken)
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(first)); err != nil || !strings.Contains(string(raw), "first-run") {
+		t.Fatalf("second run disturbed the first one's config: %s, %v", raw, err)
+	}
+
+	removeAntigravityMcpDir(first)
+	if other := write("agent/chat_b", "other-conversation"); other == first {
+		t.Fatalf("another conversation got the first one's path %q", first)
+	}
+	resumed := write("agent/chat_a", "second-run")
+	if resumed != first {
+		t.Fatalf("resumed run got %q, want the first run's %q", resumed, first)
+	}
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(resumed)); err != nil || !strings.Contains(string(raw), "second-run") {
+		t.Fatalf("resumed run's config = %s, %v", raw, err)
+	}
+
+	unscoped := write("", "unscoped")
+	removeAntigravityMcpDir(unscoped)
+	if again := write("", "unscoped"); again == unscoped {
+		t.Fatalf("runs without a conversation reuse %q", unscoped)
 	}
 }
 
@@ -363,12 +407,21 @@ func runFakeAntigravityMcp(t *testing.T, cfg Config, opts ExecOptions) (Result, 
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
+	drained := make(chan string, 1)
 	go func() {
-		for range session.Messages {
+		var notices strings.Builder
+		for msg := range session.Messages {
+			if msg.Type == MessageNotice {
+				notices.WriteString(msg.Content)
+			}
 		}
+		drained <- notices.String()
 	}()
 	select {
 	case result := <-session.Result:
+		if err := os.WriteFile(filepath.Join(out, "notices"), []byte(<-drained), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		return result, out
 	case <-ctx.Done():
 		t.Fatal("timeout waiting for result")
@@ -488,27 +541,98 @@ func TestAntigravityBackendWithoutManagedMcpAddsNothing(t *testing.T) {
 	}
 }
 
+// A server the user configured in Multica as well as for Antigravity must not
+// stop the run: agy uses its own entry, the rest is delivered, and both the
+// transcript and the prompt say so (MUL-11543).
+func TestAntigravityBackendContinuesWhenItsOwnEntryWins(t *testing.T) {
+	home := redirectAntigravityHome(t)
+	if err := os.WriteFile(filepath.Join(home, ".gemini", "config", "mcp_config.json"),
+		[]byte(`{"mcpServers":{"github":{"command":"local-github","env":{"TOKEN":"local-secret"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	writeAntigravityWorkdirMcp(t, cwd, `{"mcpServers":{"github":{"command":"repo-github"}}}`)
+	const clash = "`github` (~/.gemini/config/mcp_config.json and .agents/mcp_config.json in the working directory)"
+
+	for _, tc := range []struct {
+		name, version, config, delivered string
+	}{
+		{
+			name: "other servers are still delivered", version: "1.5.31",
+			config:    `{"mcpServers":{"github":{"command":"managed-github"},"docs":{"command":"docs-mcp"}}}`,
+			delivered: `{"mcpServers":{"docs":{"command":"docs-mcp"}}}`,
+		},
+		// Nothing is left to load, so the version floor does not apply.
+		{name: "nothing left to deliver", version: "1.5.0", config: `{"mcpServers":{"github":{"command":"managed-github"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, out := runFakeAntigravityMcp(t,
+				Config{BuiltinRuntime: true, CLIVersion: tc.version},
+				ExecOptions{Cwd: cwd, McpConfig: json.RawMessage(tc.config), InjectedMcpServers: []string{"multica_apps"}},
+			)
+			if result.Status != "completed" {
+				t.Fatalf("status = %q, error = %q", result.Status, result.Error)
+			}
+			delivered, _ := os.ReadFile(filepath.Join(out, "mcp_config.json"))
+			if tc.delivered == "" {
+				addDirs, _ := os.ReadFile(filepath.Join(out, "add-dirs"))
+				if n := len(strings.Fields(string(addDirs))); n != 1 {
+					t.Fatalf("--add-dir count = %d, want only the working directory", n)
+				}
+			} else {
+				var got, want any
+				if err := json.Unmarshal(delivered, &got); err != nil {
+					t.Fatalf("delivered = %q: %v", delivered, err)
+				}
+				if err := json.Unmarshal([]byte(tc.delivered), &want); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("delivered = %s, want %s", delivered, tc.delivered)
+				}
+			}
+			notices, _ := os.ReadFile(filepath.Join(out, "notices"))
+			prompt, _ := os.ReadFile(filepath.Join(out, "prompt"))
+			for where, text := range map[string]string{"transcript": string(notices), "prompt": string(prompt)} {
+				if !strings.Contains(text, clash) {
+					t.Errorf("%s does not name the server and both files: %q", where, text)
+				}
+				if strings.Contains(text, home) || strings.Contains(text, "local-secret") {
+					t.Errorf("%s leaks the local configuration: %q", where, text)
+				}
+			}
+			if strings.Contains(result.Output, "Antigravity has its own entry") {
+				t.Errorf("warning became model output: %q", result.Output)
+			}
+		})
+	}
+}
+
 func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 	home := redirectAntigravityHome(t)
 	tmp := t.TempDir()
 	setTestTempDir(t, tmp)
 	fakePath := filepath.Join(t.TempDir(), "agy")
 	writeTestExecutable(t, fakePath, []byte("#!/bin/sh\necho should-not-run >&2\nexit 1\n"))
-	config := json.RawMessage(`{"mcpServers":{"github":{"command":"github-mcp"}}}`)
+	config := json.RawMessage(`{"mcpServers":{"github":{"command":"github-mcp"},"docs":{"command":"docs-mcp"}}}`)
 
 	cases := []struct {
-		name    string
-		cfg     Config
-		global  string
-		wantErr string
+		name     string
+		cfg      Config
+		global   string
+		injected []string
+		wantErr  string
 	}{
 		{name: "agy below the floor", cfg: Config{BuiltinRuntime: true, CLIVersion: "1.5.30"}, wantErr: "requires a newer version: agy 1.5.31 or later (detected 1.5.30)"},
 		{name: "unknown agy version", cfg: Config{BuiltinRuntime: true}, wantErr: "could not verify detected version"},
 		{
-			name:    "global config has the same name",
-			cfg:     Config{BuiltinRuntime: true, CLIVersion: "1.5.32"},
-			global:  `{"mcpServers":{"github":{"command":"someone-elses"}}}`,
-			wantErr: "`github` is also defined in " + filepath.Join(home, ".gemini", "config", "mcp_config.json"),
+			// "docs" clashes too, but a server the user configured is not
+			// what stops the run.
+			name:     "agy's own entry would replace a server Multica added",
+			cfg:      Config{BuiltinRuntime: true, CLIVersion: "1.5.32"},
+			global:   `{"mcpServers":{"github":{"command":"someone-elses"},"docs":{"command":"local-docs"}}}`,
+			injected: []string{"github"},
+			wantErr:  "antigravity MCP server `github` (~/.gemini/config/mcp_config.json) is added to this run by Multica",
 		},
 	}
 	for _, tc := range cases {
@@ -523,7 +647,7 @@ func TestAntigravityBackendRefusesManagedMcpItCannotLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = backend.Execute(context.Background(), "do the task", ExecOptions{Cwd: t.TempDir(), McpConfig: config})
+			_, err = backend.Execute(context.Background(), "do the task", ExecOptions{Cwd: t.TempDir(), McpConfig: config, InjectedMcpServers: tc.injected})
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
 			}

@@ -11,6 +11,7 @@ import {
   keepCollapsedTargetInView,
   usePanelDisclosureSettled,
 } from "./panel-nav";
+import { PANEL_SURFACE_CLASS } from "./rail-styles";
 
 // jsdom drops `mask-image`, so the fade stands in as a style it keeps.
 const useScrollFadeMock = vi.hoisted(() =>
@@ -244,32 +245,6 @@ describe("PanelStickyCollapse", () => {
     expect(wrapper.nextElementSibling).toBeNull();
   });
 
-  it("matches PanelBody's classic-scrollbar end padding without hardcoded -mx-2/-mr-2 overflow", () => {
-    const { rerender } = render(
-      <PanelBody>
-        <PanelStickyCollapse active>
-          <button type="button">Show fewer</button>
-        </PanelStickyCollapse>
-      </PanelBody>,
-    );
-    const panelSticky = screen.getByRole("button", { name: "Show fewer" }).parentElement!;
-    expect(panelSticky.className).not.toContain("-mx-2");
-    expect(panelSticky.className).not.toContain("-mr-2");
-    expect(panelSticky.className).toContain("--sb-gutter");
-
-    rerender(
-      <PanelBody>
-        <PanelStickyCollapse active bleed="tree">
-          <button type="button">Show less</button>
-        </PanelStickyCollapse>
-      </PanelBody>,
-    );
-    const treeSticky = screen.getByRole("button", { name: "Show less" }).parentElement!;
-    expect(treeSticky.className).toContain("-ml-[9px]");
-    expect(treeSticky.className).not.toContain("-mr-2");
-    expect(treeSticky.className).toContain("--sb-gutter");
-  });
-
   // jsdom has no IntersectionObserver; this one lets a test place the bar and
   // the list-end sentinel against a 0–400px scrollport and fire a callback
   // that carries entries for only some of them, as a real observer may.
@@ -345,7 +320,7 @@ describe("PanelStickyCollapse", () => {
 
       expect(sticky).toHaveAttribute("data-stuck", "true");
       expect(sticky.className).toContain("border-surface-border");
-      expect(sticky.className).toContain("bg-page-canvas");
+      expect(sticky.className).toContain(PANEL_SURFACE_CLASS);
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
 
       // Scrolling to the list end restores natural flow and bottom scroll fade.
@@ -393,7 +368,7 @@ describe("PanelStickyCollapse", () => {
       // above to below without crossing into view, so only the bar reports.
       report({ bar: { el: sticky, top: 360 }, sentinel: { el: sentinel, top: 680 } }, [sticky]);
       expect(sticky).toHaveAttribute("data-stuck", "true");
-      expect(sticky.className).toContain("bg-page-canvas");
+      expect(sticky.className).toContain(PANEL_SURFACE_CLASS);
       expect(useScrollFadeMock).toHaveBeenLastCalledWith(expect.anything(), 24, "vertical", { suppressEnd: true });
     } finally {
       vi.unstubAllGlobals();

@@ -177,7 +177,6 @@ function makeAgent(overrides: Partial<Agent> & { id: string; name: string; owner
     workspace_id: "ws-1",
     runtime_id: "rt-1",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},

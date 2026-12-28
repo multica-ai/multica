@@ -45,7 +45,7 @@ func TestDocCommentMentionsStartAgentRunsInTheDiscussion(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -169,7 +169,7 @@ func TestDocCommentClaimCarriesDiscussionAndResumesDocSession(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Claim %d", time.Now().UnixNano()), nil)
@@ -227,7 +227,7 @@ func TestDocCommentClaimCarriesDiscussionAndResumesDocSession(t *testing.T) {
 	if status != "cancelled" {
 		t.Fatalf("orphaned doc run status = %q, want cancelled", status)
 	}
-	testPool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE id = $1", tasks[1].ID)
+	testPool.Exec(context.Background(), testutil.DeleteTaskByID, tasks[1].ID)
 }
 
 // Deleting a discussion stops its runs: they have nothing left to answer, and
@@ -237,7 +237,7 @@ func TestDocCommentDeleteStopsTheDiscussionsRuns(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -288,7 +288,7 @@ func TestDocCommentRunWithoutReplyPostsItsOutput(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Fallback %d", time.Now().UnixNano()), nil)
@@ -365,7 +365,7 @@ func TestDocCommentClaimFailsOnDaemonWithoutDocSupport(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Old Daemon %d", time.Now().UnixNano()), nil)
@@ -398,7 +398,7 @@ func TestDocCommentFollowUpMovesQueuedRunToItsAuthor(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -445,7 +445,7 @@ func TestDocCommentReplyGoesToTheAgentItAnswers(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	stamp := time.Now().UnixNano()
@@ -489,11 +489,11 @@ func TestDocTaskRunsHideDetailsOfAgentsTheViewerCannotSee(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 	})
 	stamp := time.Now().UnixNano()
 	private := dbfx.Agent(t, fmt.Sprintf("Doc Private %d", stamp), handlerTestRuntimeID(t), testutil.Cols{"visibility": "private"})
-	t.Cleanup(func() { testPool.Exec(context.Background(), "DELETE FROM agent WHERE id = $1", private) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteAgentByID, private) })
 	colleague := dbfx.User(t, "He Yu", fmt.Sprintf("he-yu-%d@example.test", stamp))
 	dbfx.Member(t, testWorkspaceID, colleague, "member")
 	thread := "01a20000-0000-7000-8000-000000000001"
@@ -559,7 +559,7 @@ func TestDocLevelCommentTriggersAgentClaimAndHistory(t *testing.T) {
 	doc := createDocForTest(t)
 	t.Cleanup(func() {
 		ctx := context.Background()
-		testPool.Exec(ctx, "DELETE FROM agent_task_queue WHERE doc_id = $1", doc.ID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere("doc_id = $1"), doc.ID)
 		testPool.Exec(ctx, "DELETE FROM doc_comment WHERE doc_id = $1", doc.ID)
 	})
 	agentID := createHandlerTestAgent(t, fmt.Sprintf("Doc Level %d", time.Now().UnixNano()), nil)

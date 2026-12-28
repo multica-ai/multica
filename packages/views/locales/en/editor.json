@@ -45,6 +45,7 @@
     "copy_image_failed": "Couldn't copy image",
     "canvas_label": "Image canvas. Drag to pan, scroll to zoom, double-click to toggle actual size.",
     "unavailable": "This image is no longer available and was skipped.",
+    "load_failed": "Couldn't load image",
     "resize_left": "Resize image from left edge",
     "resize_right": "Resize image from right edge",
     "caption_placeholder": "Add a caption...",
@@ -156,6 +157,7 @@
     "tab_people": "People",
     "tab_objects": "Issues & Docs",
     "doc_badge": "Doc",
+    "private_doc": "Private doc",
     "project_badge": "Project",
     "search_objects_hint": "Type to search issues, projects, or docs"
   },
@@ -185,6 +187,7 @@
     "view": "View",
     "copy_source": "Copy source",
     "show_all": "Show all",
+    "show_less": "Show less",
     "rendering": "Rendering...",
     "generating_html": "Generating HTML preview...",
     "generating_mermaid": "Generating Mermaid diagram...",

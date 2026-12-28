@@ -162,6 +162,10 @@ export const ProjectSchema = z.object({
   // parses to null instead of degrading the batch to the empty fallback.
   start_date: z.string().nullable().default(null),
   due_date: z.string().nullable().default(null),
+  lead_agent_id: z.string().nullable().optional().catch(undefined),
+  chat_session_id: z.string().nullable().optional().catch(undefined),
+  chat_session_owner_id: z.string().nullable().optional().catch(undefined),
+  archived_at: z.string().nullable().optional().catch(undefined),
   created_at: z.string(),
   updated_at: z.string(),
   issue_count: z.number().default(0),
@@ -291,6 +295,8 @@ const ChatQueuedTaskSchema = z.object({
   status: z.string().default("queued"),
   created_at: z.string().default(""),
   message_id: z.string().optional(),
+  message_kind: z.enum(["message", "no_response", "wakeup", "project_notice", "project_kickoff", "project_checkin"]).optional().catch(undefined),
+  wakeup_id: z.string().optional().catch(undefined),
   content: z.string().optional(),
 }).loose();
 
@@ -376,6 +382,7 @@ const SearchIssueResultSchema = IssueSchema.safeExtend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
@@ -527,6 +534,7 @@ export const WorkspaceSchema: z.ZodType<Workspace> = z.object({
   repos: z.array(z.object({ url: z.string() }).loose()).default([]),
   issue_prefix: z.string().default(""),
   avatar_url: z.string().nullable().default(null),
+  feature_flags: z.record(z.string(), z.boolean()).optional().catch(undefined),
   created_at: z.string().default(""),
   updated_at: z.string().default(""),
 }).loose();

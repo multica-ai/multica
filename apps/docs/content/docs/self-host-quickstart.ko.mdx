@@ -147,7 +147,7 @@ handle @auth {
 }
 ```
 
-또한 `.env`의 [`RATE_LIMIT_TRUSTED_PROXIES`](/environment-variables)에 백엔드에서 보이는 신뢰할 수 있는 프록시 주소를 설정하세요(단일 IPv4는 `/32`, IPv6는 `/128`). 비워 두면 Redis 없이도 프록시 뒤의 사용자들이 로그인 한도를 공유합니다. 예시의 `/collab`은 문서 공동 편집에 사용됩니다.
+또한 `.env`의 [`MULTICA_TRUSTED_PROXIES`](/environment-variables)에 백엔드에서 보이는 신뢰할 수 있는 프록시 주소를 설정하세요(단일 IPv4는 `/32`, IPv6는 `/128`). 비워 두면 Redis 없이도 프록시 뒤의 사용자들이 로그인 한도를 공유합니다. 예시의 `/collab`은 문서 공동 편집에 사용됩니다.
 
 <Tabs items={["두 개의 도메인", "단일 오리진"]}>
 <Tab value="두 개의 도메인">

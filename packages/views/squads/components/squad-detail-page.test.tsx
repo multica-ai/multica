@@ -1,6 +1,6 @@
 import { useImperativeHandle, type Ref } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Issue, Squad, SquadMember, SquadMemberStatus } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -258,6 +258,13 @@ describe("SquadDetailPage", () => {
     expect(mocks.copyText).toHaveBeenCalledWith("https://multica.test/acme/squads/sq-1");
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Export squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("export-squad", {
+      squadId: "sq-1",
+      squadName: "Strike Team",
+    });
+
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Create agent" }));
     expect(push).toHaveBeenCalledWith("/acme/agents/new?squad=sq-1");
 
@@ -422,6 +429,20 @@ describe("SquadDetailPage", () => {
     expect(screen.queryByRole("textbox", { name: "What is this squad responsible for?" })).toBeNull();
   });
 
+  it("saves the description when the page goes away", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Ships the risky stuff" }));
+    await user.type(screen.getByRole("textbox", { name: "What is this squad responsible for?" }), " carefully");
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(mocks.api.updateSquad).toHaveBeenCalledExactlyOnceWith("sq-1", {
+      description: "Ships the risky stuff carefully",
+    });
+  });
+
   it("keeps a description draft whose save failed so it can be retried", async () => {
     const user = userEvent.setup();
     mocks.api.updateSquad.mockRejectedValueOnce(new Error("offline"));
@@ -472,6 +493,7 @@ describe("SquadDetailPage", () => {
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Export squad" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
   });
 

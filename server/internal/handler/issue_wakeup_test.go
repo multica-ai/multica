@@ -104,6 +104,52 @@ func TestIssueWakeupAPIAndTrustedOrigin(t *testing.T) {
 	}
 }
 
+// Undo goes through its own endpoint and answers the same refusals as enable.
+func TestRestoreIssueWakeup(t *testing.T) {
+	issue := dbfx.Issue(t, "wake restore")
+	agent := dbfx.Agent(t, "wake restore agent", testRuntimeID)
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	ctx := context.Background()
+	w, err := svc.Create(ctx, parseUUID(issue), parseUUID(testUserID), pgtype.UUID{}, service.WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := func(id string, body any) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		testHandler.RestoreIssueWakeup(rec, withURLParams(newRequest("POST", "/", body), "id", issue, "wakeupID", id))
+		return rec
+	}
+	id := uuidToString(w.ID)
+	if _, err := svc.Disable(ctx, parseUUID(issue), w.ID, parseUUID(testUserID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		id   string
+		body any
+		want int
+	}{
+		{"not a wakeup id", "nope", map[string]any{"revision": w.Revision}, 400},
+		{"unknown wakeup", uuidToString(parseUUID(issue)), map[string]any{"revision": w.Revision}, 404},
+		{"no revision", id, map[string]any{}, 400},
+		{"stale revision", id, map[string]any{"revision": w.Revision + 1}, 409},
+		{"undo", id, map[string]any{"revision": w.Revision}, 200},
+	} {
+		if rec := restore(tc.id, tc.body); rec.Code != tc.want {
+			t.Fatalf("%s: %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body.String())
+		} else if tc.want == 200 {
+			var got db.IssueWakeup
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Enabled || got.Revision != w.Revision || !got.NextFireAt.Time.Equal(w.NextFireAt.Time) {
+				t.Fatalf("restored = %+v", got)
+			}
+		}
+	}
+}
+
 // A refusal caused by the agent carries its own code, so the form can point
 // at the agent; other refusals keep the plain 403.
 func TestCreateIssueWakeupAgentNotInvocableCode(t *testing.T) {
@@ -246,16 +292,19 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 	dbfx.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", testRuntimeID)
 
 	type waitingRow struct {
-		IssueID        string          `json:"issue_id"`
-		ID             string          `json:"id"`
-		WaitingSource  string          `json:"waiting_source"`
-		Kind           string          `json:"kind"`
-		Mode           string          `json:"mode"`
-		Condition      json.RawMessage `json:"condition"`
-		CreatedByAgent bool            `json:"created_by_agent"`
-		FilterAgent    *string         `json:"filter_agent_name"`
-		FilterTaskID   *string         `json:"filter_task_id"`
-		WaitingUntil   *string         `json:"waiting_until"`
+		IssueID         string          `json:"issue_id"`
+		ID              string          `json:"id"`
+		WaitingSource   string          `json:"waiting_source"`
+		Kind            string          `json:"kind"`
+		Mode            string          `json:"mode"`
+		Condition       json.RawMessage `json:"condition"`
+		CreatedByAgent  bool            `json:"created_by_agent"`
+		FilterAgent     *string         `json:"filter_agent_name"`
+		FilterTaskID    *string         `json:"filter_task_id"`
+		WaitingUntil    *string         `json:"waiting_until"`
+		IssueTitle      string          `json:"issue_title"`
+		IssueIdentifier string          `json:"issue_identifier"`
+		IssueStatus     string          `json:"issue_status"`
 	}
 	readWaiting := func(req *http.Request) map[string]waitingRow {
 		t.Helper()
@@ -336,14 +385,20 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 	got := readWaiting(newRequest("GET", "/api/issue-waiting-summaries", nil))
 	if row, ok := got[fourthIssue]; !ok || row.WaitingSource != "self" || row.ID != fourthCondID {
 		t.Fatalf("expected 4th continuation wakeup for %s, got %+v", fourthIssue, got[fourthIssue])
+	} else if row.IssueTitle != "fourth wakeup waiting" || row.IssueIdentifier == "" || row.IssueStatus != "in_progress" {
+		t.Fatalf("expected hydrated issue metadata on self waiting row, got %+v", row)
 	}
 	if row, ok := got[parentIssue]; !ok || row.WaitingSource != "child_done" {
 		t.Fatalf("expected child_done waiting row for %s, got %+v", parentIssue, got[parentIssue])
+	} else if row.IssueTitle != "parent waiting on child" || row.IssueIdentifier == "" || row.IssueStatus != "in_progress" {
+		t.Fatalf("expected hydrated issue metadata on child_done waiting row, got %+v", row)
 	}
 	if row, ok := got[blockedIssue]; !ok || row.WaitingSource != "blockers_done" {
 		t.Fatalf("expected blockers_done waiting row for %s, got %+v", blockedIssue, got[blockedIssue])
 	} else if strings.Contains(string(row.Condition), "SECRET-1") {
 		t.Fatalf("blockers_done waiting row leaked raw blocker metadata: %s", string(row.Condition))
+	} else if row.IssueTitle != "blocked issue waiting" || row.IssueIdentifier == "" || row.IssueStatus != "in_progress" {
+		t.Fatalf("expected hydrated issue metadata on blockers_done waiting row, got %+v", row)
 	}
 
 	// Private filter_agent_name / filter_task_id are redacted for members without access to the private agent.
@@ -403,6 +458,83 @@ func TestWorkspaceWaitingSummaries(t *testing.T) {
 	if row := gotUnbounded[overlapIssue]; row.WaitingUntil != nil {
 		t.Fatalf("overlapping unbounded condition wakeup should yield waiting_until=nil, got %q", *row.WaitingUntil)
 	}
+}
+
+// One issue can wait in all three ways at once. The row describes the issue's
+// own wakeup first, then its sub-issues, then its blockers, and waiting_until is
+// set only while nothing open-ended is waiting too (MUL-11906).
+func TestWorkspaceWaitingSummaryPrecedence(t *testing.T) {
+	agent := dbfx.Agent(t, "waiting precedence agent", testRuntimeID)
+	dbfx.Exec(t, "UPDATE agent_runtime SET status='online' WHERE id=$1", testRuntimeID)
+	issue := dbfx.Issue(t, "waits three ways", testutil.Cols{"status": "in_progress"})
+	child := dbfx.Issue(t, "open sub-issue", testutil.Cols{"status": "in_progress", "parent_issue_id": issue})
+	blocker := dbfx.Issue(t, "open blocker", testutil.Cols{"status": "in_progress"})
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id IN ($1,$2,$3)", issue, child, blocker)
+	dbfx.Cleanup(t, "DELETE FROM issue_blocker WHERE issue_id=$1", issue)
+
+	deadline := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	self := uuidToString(dbid.NewV7())
+	dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+		"id": self, "workspace_id": testWorkspaceID, "issue_id": issue, "agent_id": agent, "created_by": testUserID,
+		"instruction": "check later", "kind": "at", "mode": "once", "next_fire_at": deadline, "enabled": true,
+	})
+	if _, err := testHandler.Queries.CreateSystemWakeup(t.Context(), db.CreateSystemWakeupParams{
+		ID: dbid.NewV7(), WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(issue),
+		EventTypes: []string{"issue.status_changed"}, Condition: []byte(`{"type":"children_done","each_stage":true}`),
+		Enabled: true, SystemRule: pgtype.Text{String: service.SystemRuleChildDone, Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The blocker trigger creates the blockers_done rule.
+	dbfx.Exec(t, "INSERT INTO issue_blocker (workspace_id, issue_id, blocker_issue_id, created_by_type, created_by_id) VALUES ($1, $2, $3, 'member', $4)",
+		testWorkspaceID, issue, blocker, testUserID)
+	childTask := dbfx.Task(t, agent, testutil.Cols{"issue_id": child, "runtime_id": testRuntimeID, "status": "running"})
+	blockerTask := dbfx.Task(t, agent, testutil.Cols{"issue_id": blocker, "runtime_id": testRuntimeID, "status": "queued"})
+
+	check := func(step, source, condition string, until *time.Time) {
+		t.Helper()
+		var rows []struct {
+			IssueID       string          `json:"issue_id"`
+			WaitingSource string          `json:"waiting_source"`
+			Condition     json.RawMessage `json:"condition"`
+			WaitingUntil  *time.Time      `json:"waiting_until"`
+		}
+		testutil.Call(t, testHandler.ListWorkspaceWaitingSummaries, newRequest("GET", "/api/issue-waiting-summaries", nil)).Want(http.StatusOK).JSON(&rows)
+		found := 0
+		for _, row := range rows {
+			if row.IssueID != issue {
+				continue
+			}
+			found++
+			if row.WaitingSource != source || string(row.Condition) != condition {
+				t.Errorf("%s: got %s %s, want %s %s", step, row.WaitingSource, row.Condition, source, condition)
+			}
+			if (row.WaitingUntil == nil) != (until == nil) || (until != nil && !row.WaitingUntil.Equal(*until)) {
+				t.Errorf("%s: waiting_until = %v, want %v", step, row.WaitingUntil, until)
+			}
+		}
+		if want := min(len(source), 1); found != want {
+			t.Errorf("%s: %d rows for the issue, want %d", step, found, want)
+		}
+	}
+	complete := func(task string) {
+		t.Helper()
+		dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", task)
+	}
+
+	check("all three", "self", "null", nil)
+	dbfx.Exec(t, "UPDATE issue_wakeup SET enabled=false WHERE id=$1", self)
+	check("sub-issue and blocker", "child_done", `{"type":"children_done","each_stage":true}`, nil)
+	complete(childTask)
+	check("blocker only", "blockers_done", `{"type":"blockers_done"}`, nil)
+
+	// A queued run counts only while its runtime is online.
+	offline := dbfx.Runtime(t, "waiting precedence offline", testutil.Cols{"status": "offline"})
+	dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", blockerTask, offline)
+	check("blocker queued on an offline runtime", "", "", nil)
+	complete(blockerTask)
+	dbfx.Exec(t, "UPDATE issue_wakeup SET enabled=true WHERE id=$1", self)
+	check("own wakeup only", "self", "null", &deadline)
 }
 
 func TestWakeupDeferredRunSnapshotPreservesOrigin(t *testing.T) {

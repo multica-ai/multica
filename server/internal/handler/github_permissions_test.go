@@ -415,7 +415,7 @@ func createTestWorkspaceForBindExisting(t *testing.T) string {
 		t.Fatalf("CreateWorkspace response decode failed: err=%v id=%q", err, resp.ID)
 	}
 	t.Cleanup(func() {
-		dbfx.Exec(t, `DELETE FROM workspace WHERE id = $1`, resp.ID)
+		dbfx.Exec(t, testutil.DeleteWorkspaceByID, resp.ID)
 	})
 	return resp.ID
 }
