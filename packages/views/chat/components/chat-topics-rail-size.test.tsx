@@ -34,7 +34,7 @@ describe("useChatTopicsRail size", () => {
   });
 
   it("opens at the default width the first time, then keeps the restored size", () => {
-    const { result } = renderHook(() => useChatTopicsRail({ openOnMount: false }));
+    const { result } = renderHook(() => useChatTopicsRail({ selection: null }));
     act(() => result.current.setOpen(true));
     expect(panel.expand).toHaveBeenCalledTimes(1);
     expect(panel.resize).toHaveBeenCalledWith(320);
@@ -49,7 +49,7 @@ describe("useChatTopicsRail size", () => {
 
   it("restores a saved width instead of the default", () => {
     savedLayout = { content: 75, sidebar: 25 };
-    const { result } = renderHook(() => useChatTopicsRail({ openOnMount: false }));
+    const { result } = renderHook(() => useChatTopicsRail({ selection: null }));
     act(() => result.current.setOpen(true));
     expect(panel.expand).toHaveBeenCalledTimes(1);
     expect(panel.resize).not.toHaveBeenCalled();

@@ -124,13 +124,8 @@ export function ChatPage() {
   const filterMergedInto = topicFilter ? topicMerges[topicFilter] : undefined;
   const targetMergedInto = topicMerges[composerTarget];
   if (targetMergedInto && !filterMergedInto) setComposerTarget(targetMergedInto);
-  const topicsRail = useChatTopicsRail({ openOnMount: !!topicFilter });
-  const setTopicRailOpen = topicsRail.setOpen;
   // A deep link to a topic (a mention chip) opens the rail on it.
-  useEffect(() => {
-    if (topicFilter && !topicsRail.isMobile) setTopicRailOpen(true, { focus: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open on a new selection, not on a layout change
-  }, [topicFilter, setTopicRailOpen]);
+  const topicsRail = useChatTopicsRail({ selection: topicFilter });
   const setTopicFilter = (filter: ChatTopicFilter) => {
     if (!c.activeSessionId) return;
     replace(

@@ -75,16 +75,17 @@ const RAIL_DEFAULT_SIZE = 320;
  * split) and the split itself. Desktop uses the issue page's animated,
  * resizable right panel and remembers its size and open state; compact
  * widths use a sheet. Opening moves focus into the rail; closing it from
- * inside returns focus to the header button.
+ * inside returns focus to the header button. A new `selection` opens the
+ * desktop panel without moving focus.
  */
-export function useChatTopicsRail({ openOnMount }: { openOnMount: boolean }) {
+export function useChatTopicsRail({ selection }: { selection: ChatTopicFilter }) {
   const isMobile = useIsMobile();
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: RAIL_LAYOUT_ID });
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const shortcutTargetRef = useRef<HTMLDivElement | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const desktop = useAnimatedRightSidebarState(
-    openOnMount || getAnimatedRightSidebarInitialOpen(false, defaultLayout),
+    !!selection || getAnimatedRightSidebarInitialOpen(false, defaultLayout),
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   // expand() restores a panel's most recent size, which is its minimum when it
@@ -120,6 +121,15 @@ export function useChatTopicsRail({ openOnMount }: { openOnMount: boolean }) {
     [isMobile, panelRef, toggleDesktop],
   );
   const toggle = useCallback(() => setOpen(!open), [open, setOpen]);
+  // On a cold topic link the selection resolves in the same commit that adds
+  // the panel to the group, and the group answers for a panel only after it
+  // has re-rendered with it. Wait a frame, or the panel's handle throws.
+  useEffect(() => {
+    if (!selection || isMobile) return;
+    const frame = window.requestAnimationFrame(() => setOpen(true, { focus: false }));
+    return () => window.cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open on a new selection, not on a layout change
+  }, [selection, setOpen]);
   useRightSidebarShortcut(shortcutTargetRef, toggle);
 
   return {
