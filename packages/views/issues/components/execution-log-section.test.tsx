@@ -608,7 +608,7 @@ describe("execution log header geometry", () => {
     );
   }
 
-  it("requests complete run history only when its dialog opens", async () => {
+  it("requests lightweight run history only when its dialog opens", async () => {
     const client = new ApiClient("http://localhost");
     setApiInstance(client);
     const request = vi.spyOn(client, "listTasksByIssue").mockResolvedValue([]);
@@ -616,7 +616,7 @@ describe("execution log header geometry", () => {
       renderSection([makeTask({ status: "completed", completed_at: "2026-06-08T08:01:00Z" })], false);
       expect(request).not.toHaveBeenCalled();
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open timeline" })));
-      expect(request).toHaveBeenCalledWith("issue-1", false);
+      expect(request).toHaveBeenCalledWith("issue-1", false, { view: "history" });
     } finally { request.mockRestore(); }
   });
 

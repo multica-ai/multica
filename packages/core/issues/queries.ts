@@ -30,9 +30,7 @@ export function issueTasksOptions(issueId: string, includeDescendants = false, v
   const key = includeDescendants ? issueKeys.subtreeTasks(issueId) : issueKeys.tasks(issueId);
   return queryOptions({
     queryKey: view === "history" ? [...key, "history"] : key,
-    queryFn: () => view === "timeline"
-      ? api.listTasksByIssue(issueId, includeDescendants, { view })
-      : api.listTasksByIssue(issueId, includeDescendants),
+    queryFn: () => api.listTasksByIssue(issueId, includeDescendants, { view }),
     enabled: !!issueId,
     staleTime: 30_000,
     refetchOnWindowFocus: true,

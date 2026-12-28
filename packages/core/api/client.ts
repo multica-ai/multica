@@ -4363,7 +4363,11 @@ export class ApiClient {
     ).usage;
   }
 
-  async listTasksByIssue(issueId: string, includeDescendants = false, options?: { view: "timeline" }): Promise<AgentTask[]> {
+  async listTasksByIssue(
+    issueId: string,
+    includeDescendants = false,
+    options?: { view?: "timeline" | "history" },
+  ): Promise<AgentTask[]> {
     const search = new URLSearchParams();
     if (includeDescendants) search.set("scope", "subtree");
     if (options?.view) search.set("view", options.view);

@@ -782,8 +782,11 @@ class ApiClient {
     issueId: string,
     opts?: { signal?: AbortSignal },
   ): Promise<AgentTask[]> {
+    // Mobile run rows read status, timing and trigger labels, never the run's
+    // final output. Ask for the lightweight history projection so opening an
+    // issue does not download every stored result.
     return this.fetchValidated(
-      `/api/issues/${issueId}/task-runs`,
+      `/api/issues/${issueId}/task-runs?view=history`,
       AgentTaskListSchema,
       EMPTY_AGENT_TASK_LIST,
       { ...opts, endpoint: "GET /api/issues/:id/task-runs" },

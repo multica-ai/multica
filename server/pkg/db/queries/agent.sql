@@ -449,29 +449,33 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ListAgentTasks :many
--- result is selected as NULL: run history does not return a run's final output,
--- so that column is never read. Every other column is named, in table order,
--- so the handler can convert a row to AgentTaskQueue. A column added to the
--- table must be added here too, and that conversion fails to compile until it
--- is.
+-- Run history never returns a run's final output or the other columns that
+-- only claim / transcript paths read. Every column is named in table order so
+-- the handler can convert a row to AgentTaskQueue; a column added to the table
+-- must be added here too, and that conversion fails to compile until it is.
+-- The dropped columns are placeholders, never read from the row.
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        completed_at, NULL::jsonb AS result, error, created_at, context,
-       runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id,
-       autopilot_run_id, attempt, max_attempts, parent_task_id,
-       failure_reason, trigger_summary, force_fresh_session, is_leader_task,
-       wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at,
-       squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at,
-       originator_user_id, runtime_connected_apps, coalesced_comment_ids,
-       delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at,
-       originator_source, delegated_from_task_id, retry_of_task_id,
-       rerun_of_task_id, rule_version_id, trigger_evidence_kind,
-       trigger_evidence_ref_id, accountable_user_id, session_rollout_missing,
-       retired_session_id, quick_actions_disabled,
-       regenerate_quick_actions_for, branch_name, durable_work_dir,
-       channel_context_revision, comment_thread_id, cancelled_by_type,
-       cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
+       runtime_id, NULL::text AS session_id, work_dir, trigger_comment_id,
+       chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id,
+       failure_reason, trigger_summary, false AS force_fresh_session,
+       is_leader_task, NULL::text AS wait_reason, NULL::uuid AS initiator_user_id,
+       handoff_note, NULL::timestamptz AS prepare_lease_expires_at, squad_id,
+       NULL::jsonb AS runtime_mcp_overlay, escalation_for_task_id,
+       NULL::timestamptz AS fire_at, originator_user_id,
+       NULL::jsonb AS runtime_connected_apps, coalesced_comment_ids,
+       delivered_comment_ids, NULL::uuid AS chat_input_task_id,
+       NULL::timestamptz AS chat_finalize_deferred_at, originator_source,
+       delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id,
+       trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id,
+       false AS session_rollout_missing, NULL::text AS retired_session_id,
+       false AS quick_actions_disabled, NULL::uuid AS regenerate_quick_actions_for,
+       branch_name, durable_work_dir, NULL::bigint AS channel_context_revision,
+       NULL::uuid AS comment_thread_id, cancelled_by_type, cancelled_by_id,
+       cancelled_by_name, NULL::jsonb AS issue_snapshot, NULL::text AS workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
-       transcript_purged_at, transcript_purged_by, first_dispatched_at
+       transcript_purged_at, transcript_purged_by,
+       NULL::timestamptz AS first_dispatched_at
 FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -3607,6 +3611,63 @@ SELECT * FROM agent_task_queue
 WHERE issue_id = $1
 ORDER BY created_at DESC;
 
+-- name: ListTasksByIssueHistory :many
+-- Lightweight history projection for callers that do not read a run's final
+-- output (`?view=history`). Same rows and order as ListTasksByIssue; dropped
+-- columns are placeholders so the handler can cast to AgentTaskQueue.
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
+       completed_at, NULL::jsonb AS result, error, created_at, context,
+       runtime_id, NULL::text AS session_id, work_dir, trigger_comment_id,
+       chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id,
+       failure_reason, trigger_summary, false AS force_fresh_session,
+       is_leader_task, NULL::text AS wait_reason, NULL::uuid AS initiator_user_id,
+       handoff_note, NULL::timestamptz AS prepare_lease_expires_at, squad_id,
+       NULL::jsonb AS runtime_mcp_overlay, escalation_for_task_id,
+       NULL::timestamptz AS fire_at, originator_user_id,
+       NULL::jsonb AS runtime_connected_apps, coalesced_comment_ids,
+       delivered_comment_ids, NULL::uuid AS chat_input_task_id,
+       NULL::timestamptz AS chat_finalize_deferred_at, originator_source,
+       delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id,
+       trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id,
+       false AS session_rollout_missing, NULL::text AS retired_session_id,
+       false AS quick_actions_disabled, NULL::uuid AS regenerate_quick_actions_for,
+       branch_name, durable_work_dir, NULL::bigint AS channel_context_revision,
+       NULL::uuid AS comment_thread_id, cancelled_by_type, cancelled_by_id,
+       cancelled_by_name, NULL::jsonb AS issue_snapshot, NULL::text AS workflow_step,
+       usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
+       transcript_purged_at, transcript_purged_by,
+       NULL::timestamptz AS first_dispatched_at
+FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC;
+
+-- name: ListActiveTasksByIssueHistory :many
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
+       completed_at, NULL::jsonb AS result, error, created_at, context,
+       runtime_id, NULL::text AS session_id, work_dir, trigger_comment_id,
+       chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id,
+       failure_reason, trigger_summary, false AS force_fresh_session,
+       is_leader_task, NULL::text AS wait_reason, NULL::uuid AS initiator_user_id,
+       handoff_note, NULL::timestamptz AS prepare_lease_expires_at, squad_id,
+       NULL::jsonb AS runtime_mcp_overlay, escalation_for_task_id,
+       NULL::timestamptz AS fire_at, originator_user_id,
+       NULL::jsonb AS runtime_connected_apps, coalesced_comment_ids,
+       delivered_comment_ids, NULL::uuid AS chat_input_task_id,
+       NULL::timestamptz AS chat_finalize_deferred_at, originator_source,
+       delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id,
+       trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id,
+       false AS session_rollout_missing, NULL::text AS retired_session_id,
+       false AS quick_actions_disabled, NULL::uuid AS regenerate_quick_actions_for,
+       branch_name, durable_work_dir, NULL::bigint AS channel_context_revision,
+       NULL::uuid AS comment_thread_id, cancelled_by_type, cancelled_by_id,
+       cancelled_by_name, NULL::jsonb AS issue_snapshot, NULL::text AS workflow_step,
+       usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
+       transcript_purged_at, transcript_purged_by,
+       NULL::timestamptz AS first_dispatched_at
+FROM agent_task_queue
+WHERE issue_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+ORDER BY created_at DESC;
+
 -- name: ListIssueHandoffTasks :many
 -- The issue timeline only classifies handoff_foldable from a task's identity,
 -- status and planned/delivered comment links. The full task row also carries
@@ -3629,6 +3690,55 @@ WITH RECURSIVE subtree(id) AS (
     WHERE child.workspace_id = sqlc.arg(workspace_id)
 )
 SELECT sqlc.embed(atq), i.title AS issue_title, i.number AS issue_number, w.issue_prefix
+FROM agent_task_queue atq
+JOIN subtree ON subtree.id = atq.issue_id
+JOIN issue i ON i.id = atq.issue_id
+JOIN workspace w ON w.id = i.workspace_id
+WHERE NOT sqlc.arg(active_only)::boolean
+   OR atq.status IN ('queued', 'dispatched', 'waiting_local_directory', 'running')
+ORDER BY atq.created_at DESC, atq.id;
+
+-- name: ListTasksByIssueSubtreeHistory :many
+-- Lightweight subtree history for `?view=history`: same rows and ordering as
+-- ListTasksByIssueSubtree, without reading run results or unused columns.
+WITH RECURSIVE subtree(id) AS (
+    SELECT root.id FROM issue root
+    WHERE root.id = sqlc.arg(root_issue_id) AND root.workspace_id = sqlc.arg(workspace_id)
+    UNION
+    SELECT child.id FROM issue child
+    JOIN subtree parent ON child.parent_issue_id = parent.id
+    WHERE child.workspace_id = sqlc.arg(workspace_id)
+)
+SELECT atq.id, atq.agent_id, atq.issue_id, atq.status, atq.priority,
+       atq.dispatched_at, atq.started_at, atq.completed_at,
+       NULL::jsonb AS result, atq.error, atq.created_at, atq.context,
+       atq.runtime_id, NULL::text AS session_id, atq.work_dir,
+       atq.trigger_comment_id, atq.chat_session_id, atq.autopilot_run_id,
+       atq.attempt, atq.max_attempts, atq.parent_task_id,
+       atq.failure_reason, atq.trigger_summary,
+       false AS force_fresh_session, atq.is_leader_task,
+       NULL::text AS wait_reason, NULL::uuid AS initiator_user_id,
+       atq.handoff_note, NULL::timestamptz AS prepare_lease_expires_at,
+       atq.squad_id, NULL::jsonb AS runtime_mcp_overlay,
+       atq.escalation_for_task_id, NULL::timestamptz AS fire_at,
+       atq.originator_user_id, NULL::jsonb AS runtime_connected_apps,
+       atq.coalesced_comment_ids, atq.delivered_comment_ids,
+       NULL::uuid AS chat_input_task_id,
+       NULL::timestamptz AS chat_finalize_deferred_at,
+       atq.originator_source, atq.delegated_from_task_id,
+       atq.retry_of_task_id, atq.rerun_of_task_id, atq.rule_version_id,
+       atq.trigger_evidence_kind, atq.trigger_evidence_ref_id,
+       atq.accountable_user_id, false AS session_rollout_missing,
+       NULL::text AS retired_session_id, false AS quick_actions_disabled,
+       NULL::uuid AS regenerate_quick_actions_for, atq.branch_name,
+       atq.durable_work_dir, NULL::bigint AS channel_context_revision,
+       NULL::uuid AS comment_thread_id, atq.cancelled_by_type,
+       atq.cancelled_by_id, atq.cancelled_by_name,
+       NULL::jsonb AS issue_snapshot, NULL::text AS workflow_step,
+       atq.usage_squad_id, atq.doc_id, atq.doc_thread_id, atq.doc_comment_id,
+       atq.transcript_purged_at, atq.transcript_purged_by,
+       NULL::timestamptz AS first_dispatched_at,
+       i.title AS issue_title, i.number AS issue_number, w.issue_prefix
 FROM agent_task_queue atq
 JOIN subtree ON subtree.id = atq.issue_id
 JOIN issue i ON i.id = atq.issue_id
