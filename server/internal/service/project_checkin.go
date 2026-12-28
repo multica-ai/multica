@@ -925,7 +925,9 @@ func (s *ProjectCheckinService) RecordSilentCheckin(
 // with a live (unarchived, non-snoozed) inbox item is in `Needs me` unless an
 // agent run is active on it (`Working`), EXCEPT when it still holds something
 // for the user, in which case `Needs me` takes priority:
-//   - a live `agent_question` (MUL-12001);
+//   - a live `agent_question` (MUL-12001) the user has not set aside by
+//     commenting to put an agent to work since it arrived or came back from a
+//     snooze (MUL-12436);
 //   - a live result: a mention, a question follow-up, a failed run or a
 //     comment that is not a squad handoff, unless the user has started a
 //     newer run that is still active (MUL-12028);
@@ -984,7 +986,8 @@ func (s *ProjectCheckinService) listInboxNeedsMeIssuesForCheckin(
 				  AND ii.archived = FALSE
 				  AND (ii.snoozed_until IS NULL OR ii.snoozed_until <= $5)
 				  AND (
-					ii.type = 'agent_question'
+					(ii.type = 'agent_question'
+					 AND (ii.settled_at IS NULL OR ii.settled_at < GREATEST(ii.created_at, ii.snoozed_until)))
 					OR (
 						(ii.type IN ('mentioned', 'question_follow_up', 'task_failed')
 						 OR (ii.type = 'new_comment' AND ii.details->>'squad_handoff' IS DISTINCT FROM 'true'))
