@@ -692,8 +692,6 @@
     "task_tree_zoom_in": "Aumentar zoom",
     "task_tree_zoom_reset": "Redefinir zoom para 100%",
     "task_tree_fit_view": "Ajustar à tela",
-    "task_tree_layout_horizontal": "Mudar para layout da esquerda para a direita",
-    "task_tree_layout_vertical": "Mudar para layout de cima para baixo",
     "task_tree_node_count_one": "{{count}} tarefa",
     "task_tree_node_count_other": "{{count}} tarefas",
     "task_tree_level_count_one": "{{count}} nível",

@@ -692,8 +692,6 @@
     "task_tree_zoom_in": "Zoom avant",
     "task_tree_zoom_reset": "Réinitialiser le zoom à 100 %",
     "task_tree_fit_view": "Ajuster à la vue",
-    "task_tree_layout_horizontal": "Passer à la disposition de gauche à droite",
-    "task_tree_layout_vertical": "Passer à la disposition de haut en bas",
     "task_tree_node_count_one": "{{count}} tâche",
     "task_tree_node_count_other": "{{count}} tâches",
     "task_tree_level_count_one": "{{count}} niveau",

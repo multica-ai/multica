@@ -681,8 +681,6 @@
     "task_tree_zoom_in": "放大",
     "task_tree_zoom_reset": "重置缩放为 100%",
     "task_tree_fit_view": "适配视图",
-    "task_tree_layout_horizontal": "切换为从左到右布局",
-    "task_tree_layout_vertical": "切换为从上到下布局",
     "task_tree_node_count_other": "{{count}} 个任务",
     "task_tree_level_count_other": "{{count}} 层",
     "task_tree_summary": "共 {{nodes}} · {{levels}}",

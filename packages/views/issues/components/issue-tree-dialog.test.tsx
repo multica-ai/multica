@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAppearanceStore } from "@multica/core/appearance";
-import { useIssueTreeViewStore } from "@multica/core/issues/stores";
 import { onIssueCreated, onIssueDeleted } from "@multica/core/issues/ws-updaters";
 import type { Issue, IssueTreeNode, IssueTreeResponse } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -133,7 +132,6 @@ describe("IssueTreeDialog", () => {
     mockApiObj.getIssueTree.mockReset();
     mockApiObj.listIssueStatuses.mockReset().mockResolvedValue({ statuses: [] });
     useAppearanceStore.setState({ reduceMotion: false });
-    useIssueTreeViewStore.setState({ direction: "vertical" });
   });
 
   it("renders loading skeleton with disabled zoom controls while fetching", () => {
@@ -189,9 +187,10 @@ describe("IssueTreeDialog", () => {
     });
 
     // Zoom in / reset
+    // Without a measured canvas, three levels open at 98% of the 880px fallback.
     const zoomIn = screen.getByRole("button", { name: "Zoom in" });
     fireEvent.click(zoomIn);
-    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("110%");
+    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("108%");
     fireEvent.click(screen.getByRole("button", { name: "Reset zoom to 100%" }));
     expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("100%");
 
@@ -447,7 +446,7 @@ describe("IssueTreeDialog", () => {
 
     // User zooms and collapses a branch while background refetch is still pending
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("110%");
+    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("108%");
     fireEvent.click(screen.getByRole("button", { name: "Collapse TES-12 (1 sub-issue)" }));
     expect(screen.getByText("3 issues · 2 levels")).toBeInTheDocument();
     await waitFor(() => {
@@ -464,11 +463,11 @@ describe("IssueTreeDialog", () => {
     });
 
     await waitFor(() => expect(screen.getByText("Updated Root Task")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("110%");
+    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("108%");
     expect(screen.queryByText("Child Leaf")).not.toBeInTheDocument();
   });
 
-  it("re-initializes collapse state and fit zoom on reopen when fresh data crosses threshold", async () => {
+  it("re-initializes collapse state and opening zoom on reopen when fresh data crosses threshold", async () => {
     const buildTree = (leafCount: number): IssueTreeResponse => {
       const nodes: IssueTreeNode[] = [
         makeNode("root-1", "TES-1", "Root", null, "in_progress", 1),
@@ -491,7 +490,7 @@ describe("IssueTreeDialog", () => {
 
     const { rerenderOpen } = renderTreeDialog({ issueId: "root-1" });
     await waitFor(() => expect(screen.getByText("40 issues · 3 levels")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("60%");
+    expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("98%");
 
     rerenderOpen(false);
     rerenderOpen(true);
@@ -535,12 +534,12 @@ describe("IssueTreeDialog", () => {
     const swSpy = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.dataset?.slot === "task-tree-canvas" ? 2000 : 0;
+      return this.dataset?.slot === "task-tree-canvas" ? 6000 : 0;
     });
     const shSpy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (
       this: HTMLElement,
     ) {
-      return this.dataset?.slot === "task-tree-canvas" ? 5000 : 0;
+      return this.dataset?.slot === "task-tree-canvas" ? 600 : 0;
     });
 
     try {
@@ -549,18 +548,18 @@ describe("IssueTreeDialog", () => {
 
       const canvas = document.querySelector('[data-slot="task-tree-canvas"]') as HTMLElement;
       await waitFor(() => {
-        expect(canvas.scrollTop).toBeGreaterThan(400);
+        expect(canvas.scrollLeft).toBeGreaterThan(400);
       });
 
       rerenderOpen(false);
-      canvas.scrollTop = 0;
+      canvas.scrollLeft = 0;
       rerenderOpen(true);
 
       await waitFor(() => {
         const reopenedCanvas = document.querySelector(
           '[data-slot="task-tree-canvas"]',
         ) as HTMLElement;
-        expect(reopenedCanvas.scrollTop).toBeGreaterThan(400);
+        expect(reopenedCanvas.scrollLeft).toBeGreaterThan(400);
       });
     } finally {
       cwSpy.mockRestore();
@@ -591,7 +590,7 @@ describe("IssueTreeDialog", () => {
     expect(screen.queryByText("Hidden Child 1")).not.toBeInTheDocument();
   });
 
-  it("constrains motion wrapper and stage to scaled horizontal bounds when zoomed out", async () => {
+  it("fits the whole tree on request and constrains motion wrapper and stage to scaled bounds", async () => {
     const nodes: IssueTreeNode[] = [
       makeNode("root-1", "TES-1", "Root", null, "in_progress", 1),
       makeNode("branch-1", "TES-2", "Done Branch", "root-1", "done", 2),
@@ -620,7 +619,10 @@ describe("IssueTreeDialog", () => {
     try {
       renderTreeDialog({ issueId: "root-1" });
       await waitFor(() => expect(screen.getByText("40 issues · 3 levels")).toBeInTheDocument());
-      expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("60%");
+      const zoom = screen.getByRole("button", { name: "Reset zoom to 100%" });
+      expect(zoom).toHaveTextContent("100%");
+      fireEvent.click(screen.getByRole("button", { name: "Fit view" }));
+      expect(zoom).toHaveTextContent("25%");
 
       const stage = document.querySelector('[data-slot="task-tree-stage"]') as HTMLElement;
       const wrapper = document.querySelector('[data-slot="task-tree-motion-wrapper"]') as HTMLElement;
@@ -632,18 +634,19 @@ describe("IssueTreeDialog", () => {
       const scaledW = parseFloat(wrapper.style.width);
       const scaledH = parseFloat(wrapper.style.height);
       const stageW = parseFloat(stage.style.width);
+      const stageH = parseFloat(stage.style.height);
 
-      expect(scaledW).toBeCloseTo(unscaledW * 0.6, 1);
-      expect(scaledH).toBeCloseTo(unscaledH * 0.6, 1);
+      expect(scaledW).toBeCloseTo(unscaledW * 0.25, 1);
+      expect(scaledH).toBeCloseTo(unscaledH * 0.25, 1);
       expect(stageW).toBeCloseTo(Math.max(1120, scaledW), 1);
-      expect(scaledW).toBeLessThan(unscaledW * 0.7);
+      expect(stageH).toBeCloseTo(Math.max(674, scaledH), 1);
     } finally {
       cwSpy.mockRestore();
       chSpy.mockRestore();
     }
   });
 
-  it("constrains motion wrapper and scroll offset to scaled vertical bounds for deep tree", async () => {
+  it("constrains motion wrapper and scroll offset to scaled horizontal bounds for deep tree", async () => {
     const nodes: IssueTreeNode[] = [];
     for (let i = 0; i < 21; i++) {
       nodes.push(
@@ -700,29 +703,29 @@ describe("IssueTreeDialog", () => {
       const inner = document.querySelector('[data-slot="task-tree-inner"]') as HTMLElement;
       const canvas = document.querySelector('[data-slot="task-tree-canvas"]') as HTMLElement;
 
-      const unscaledH = parseFloat(inner.style.height);
-      const scaledH = parseFloat(wrapper.style.height);
-      const stageH = parseFloat(stage.style.height);
+      const unscaledW = parseFloat(inner.style.width);
+      const scaledW = parseFloat(wrapper.style.width);
+      const stageW = parseFloat(stage.style.width);
 
-      expect(scaledH).toBeCloseTo(unscaledH * 0.6, 1);
-      expect(stageH).toBeCloseTo(scaledH, 1);
+      expect(scaledW).toBeCloseTo(unscaledW * 0.85, 1);
+      expect(stageW).toBeCloseTo(scaledW, 1);
 
-      const maxTop = Math.round(stageH) - 674;
+      const maxLeft = Math.round(stageW) - 1120;
       await waitFor(() => {
-        expect(canvas.scrollTop).toBeGreaterThan(400);
+        expect(canvas.scrollLeft).toBeGreaterThan(400);
       });
-      expect(canvas.scrollTop).toBeLessThanOrEqual(maxTop);
+      expect(canvas.scrollLeft).toBeLessThanOrEqual(maxLeft);
 
       rerenderOpen(false);
-      canvas.scrollTop = 0;
+      canvas.scrollLeft = 0;
       rerenderOpen(true);
 
       await waitFor(() => {
         const reopenedCanvas = document.querySelector(
           '[data-slot="task-tree-canvas"]',
         ) as HTMLElement;
-        expect(reopenedCanvas.scrollTop).toBeGreaterThan(400);
-        expect(reopenedCanvas.scrollTop).toBeLessThanOrEqual(maxTop);
+        expect(reopenedCanvas.scrollLeft).toBeGreaterThan(400);
+        expect(reopenedCanvas.scrollLeft).toBeLessThanOrEqual(maxLeft);
       });
     } finally {
       cwSpy.mockRestore();
@@ -732,147 +735,47 @@ describe("IssueTreeDialog", () => {
     }
   });
 
-  describe("layout direction", () => {
-    const TO_HORIZONTAL = "Switch to left-to-right layout";
-    const TO_VERTICAL = "Switch to top-to-bottom layout";
-    const stage = () => document.querySelector('[data-slot="task-tree-stage"]') as HTMLElement;
-    const canvas = () => document.querySelector('[data-slot="task-tree-canvas"]') as HTMLElement;
-    const zoomText = () =>
-      screen.getByRole("button", { name: "Reset zoom to 100%" }).textContent;
-
-    // A root with a finished branch and 32 more children; the current issue is
-    // the last child.
-    const wideTree = (): IssueTreeResponse => ({
+  it("opens a parent with many children at full size, scrolled to the current issue", async () => {
+    mockApiObj.getIssueTree.mockResolvedValue({
       root_id: "root-1",
-      current_id: "kid-32",
+      current_id: "kid-34",
       truncated: false,
       nodes: [
         makeNode("root-1", "TES-1", "Root Task", null, "in_progress", 1),
-        makeNode("branch-1", "TES-2", "Branch", "root-1", "todo", 2),
-        makeNode("leaf-1", "TES-3", "Hidden Leaf", "branch-1", "todo", 3),
-        ...Array.from({ length: 32 }, (_, i) =>
-          makeNode(`kid-${i + 1}`, `TES-${i + 10}`, `Kid ${i + 1}`, "root-1", "todo", i + 10),
+        ...Array.from({ length: 34 }, (_, i) =>
+          makeNode(`kid-${i + 1}`, `TES-${i + 2}`, `Kid ${i + 1}`, "root-1", "todo", i + 2),
         ),
       ],
     });
 
-    function mockCanvas(width: number, height: number) {
-      const size = (prop: "clientWidth" | "clientHeight", value: number) =>
-        vi.spyOn(HTMLElement.prototype, prop, "get").mockImplementation(function (
-          this: HTMLElement,
-        ) {
-          return this.dataset?.slot === "task-tree-canvas" ? value : 0;
-        });
-      const scroll = (prop: "scrollWidth" | "scrollHeight", side: "width" | "height") =>
-        vi.spyOn(HTMLElement.prototype, prop, "get").mockImplementation(function (
-          this: HTMLElement,
-        ) {
-          if (this.dataset?.slot !== "task-tree-canvas") return 0;
-          const el = this.querySelector('[data-slot="task-tree-stage"]') as HTMLElement | null;
-          return el ? Math.round(parseFloat(el.style[side])) : 0;
-        });
-      const spies = [
-        size("clientWidth", width),
-        size("clientHeight", height),
-        scroll("scrollWidth", "width"),
-        scroll("scrollHeight", "height"),
-      ];
-      return () => spies.forEach((spy) => spy.mockRestore());
+    const stage = () => document.querySelector('[data-slot="task-tree-stage"]') as HTMLElement;
+    const canvasSize = {
+      clientWidth: () => 1120,
+      clientHeight: () => 674,
+      scrollWidth: () => Math.round(parseFloat(stage().style.width)),
+      scrollHeight: () => Math.round(parseFloat(stage().style.height)),
+    };
+    const spies = (Object.keys(canvasSize) as (keyof typeof canvasSize)[]).map((prop) =>
+      vi.spyOn(HTMLElement.prototype, prop, "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.dataset?.slot === "task-tree-canvas" && stage() ? canvasSize[prop]() : 0;
+      }),
+    );
+
+    try {
+      renderTreeDialog({ issueId: "kid-34" });
+      await waitFor(() => expect(screen.getByText("Kid 34")).toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Reset zoom to 100%" })).toHaveTextContent("100%");
+
+      // Siblings stack, so the tree is no wider than its two levels.
+      expect(stage().style.width).toBe("1120px");
+      const canvas = document.querySelector('[data-slot="task-tree-canvas"]') as HTMLElement;
+      // The last child is the bottom row, so the canvas scrolls to its end.
+      await waitFor(() => expect(canvas.scrollTop).toBeGreaterThan(2000));
+      expect(canvas.scrollTop).toBe(canvasSize.scrollHeight() - 674);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
     }
-
-    it("switches direction, keeps collapsed branches and refits on the current issue", async () => {
-      const restore = mockCanvas(1120, 674);
-      try {
-        mockApiObj.getIssueTree.mockResolvedValue(wideTree());
-        renderTreeDialog({ issueId: "kid-32" });
-        await waitFor(() => expect(screen.getByText("Kid 32")).toBeInTheDocument());
-        expect(stage()).toHaveAttribute("data-direction", "vertical");
-        expect(zoomText()).toBe("60%");
-
-        fireEvent.click(screen.getByRole("button", { name: "Collapse TES-2 (1 sub-issue)" }));
-        await waitFor(() => expect(screen.queryByText("Hidden Leaf")).not.toBeInTheDocument());
-
-        fireEvent.click(screen.getByRole("button", { name: TO_HORIZONTAL }));
-
-        expect(stage()).toHaveAttribute("data-direction", "horizontal");
-        expect(zoomText()).toBe("100%");
-        expect(screen.queryByText("Hidden Leaf")).not.toBeInTheDocument();
-        expect(
-          screen.getByRole("button", { name: "Expand TES-2 (1 sub-issue)" }),
-        ).toBeInTheDocument();
-        const current = document.querySelector('[data-current="true"]') as HTMLElement;
-        expect(current).toHaveTextContent("Kid 32");
-        // The current issue is the bottom row, so the canvas scrolls to its end.
-        await waitFor(() => expect(canvas().scrollTop).toBeGreaterThan(2000));
-        expect(canvas().scrollTop).toBe(Math.round(parseFloat(stage().style.height)) - 674);
-
-        fireEvent.click(screen.getByRole("button", { name: TO_VERTICAL }));
-        expect(stage()).toHaveAttribute("data-direction", "vertical");
-        expect(zoomText()).toBe("60%");
-        expect(screen.queryByText("Hidden Leaf")).not.toBeInTheDocument();
-        await waitFor(() => expect(canvas().scrollLeft).toBeGreaterThan(2000));
-      } finally {
-        restore();
-      }
-    });
-
-    it("keeps text readable when fitting a left-to-right tree with many children", async () => {
-      const restore = mockCanvas(1120, 674);
-      try {
-        useIssueTreeViewStore.setState({ direction: "horizontal" });
-        mockApiObj.getIssueTree.mockResolvedValue(wideTree());
-        renderTreeDialog({ issueId: "kid-32" });
-        await waitFor(() => expect(screen.getByText("Kid 32")).toBeInTheDocument());
-
-        fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-        expect(zoomText()).toBe("90%");
-        canvas().scrollTop = 0;
-        fireEvent.click(screen.getByRole("button", { name: "Fit view" }));
-
-        expect(zoomText()).toBe("100%");
-        await waitFor(() => expect(canvas().scrollTop).toBeGreaterThan(2000));
-      } finally {
-        restore();
-      }
-    });
-
-    it("opens in the direction saved on this device", async () => {
-      mockApiObj.getIssueTree.mockResolvedValue(wideTree());
-      const first = renderTreeDialog({ issueId: "kid-32" });
-      await waitFor(() => expect(screen.getByText("Kid 32")).toBeInTheDocument());
-      fireEvent.click(screen.getByRole("button", { name: TO_HORIZONTAL }));
-      first.unmount();
-
-      // A new page load: only what was written to storage survives.
-      const saved = localStorage.getItem("multica_issue_tree_view")!;
-      useIssueTreeViewStore.setState({ direction: "vertical" });
-      localStorage.setItem("multica_issue_tree_view", saved);
-      await useIssueTreeViewStore.persist.rehydrate();
-
-      renderTreeDialog({ issueId: "kid-32" });
-      await waitFor(() => expect(screen.getByText("Kid 32")).toBeInTheDocument());
-      expect(stage()).toHaveAttribute("data-direction", "horizontal");
-      expect(stage()).not.toHaveClass("animate-inbox-enter-fade");
-      expect(screen.getByRole("button", { name: TO_VERTICAL })).toBeEnabled();
-    });
-
-    it("fades the switched tree in, except under reduced motion", async () => {
-      mockApiObj.getIssueTree.mockResolvedValue(wideTree());
-      renderTreeDialog({ issueId: "kid-32" });
-      await waitFor(() => expect(screen.getByText("Kid 32")).toBeInTheDocument());
-
-      fireEvent.click(screen.getByRole("button", { name: TO_HORIZONTAL }));
-      expect(stage()).toHaveClass("animate-inbox-enter-fade");
-
-      act(() => useAppearanceStore.setState({ reduceMotion: true }));
-      fireEvent.click(screen.getByRole("button", { name: TO_VERTICAL }));
-      expect(stage()).not.toHaveClass("animate-inbox-enter-fade");
-    });
-
-    it("waits for the tree before it can switch", () => {
-      mockApiObj.getIssueTree.mockReturnValue(new Promise(() => {}));
-      renderTreeDialog();
-      expect(screen.getByRole("button", { name: TO_HORIZONTAL })).toBeDisabled();
-    });
   });
 });

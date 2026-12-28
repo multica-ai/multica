@@ -670,8 +670,6 @@
     "task_tree_zoom_in": "Acercar",
     "task_tree_zoom_reset": "Restablecer zoom al 100 %",
     "task_tree_fit_view": "Ajustar vista",
-    "task_tree_layout_horizontal": "Cambiar a disposición de izquierda a derecha",
-    "task_tree_layout_vertical": "Cambiar a disposición de arriba abajo",
     "task_tree_node_count_one": "{{count}} tarea",
     "task_tree_node_count_other": "{{count}} tareas",
     "task_tree_level_count_one": "{{count}} nivel",

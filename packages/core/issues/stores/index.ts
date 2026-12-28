@@ -118,7 +118,6 @@ export {
   type SubIssueRowProperties,
   type SubIssueRowPropertyKey,
 } from "./sub-issue-display-store";
-export { useIssueTreeViewStore, type IssueTreeDirection } from "./issue-tree-view-store";
 export {
   useAssigneePicksStore,
   selectAssigneePicks,

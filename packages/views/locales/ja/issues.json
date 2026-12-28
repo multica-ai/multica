@@ -681,8 +681,6 @@
     "task_tree_zoom_in": "拡大",
     "task_tree_zoom_reset": "ズームを 100% にリセット",
     "task_tree_fit_view": "全体を表示",
-    "task_tree_layout_horizontal": "左から右のレイアウトに切り替える",
-    "task_tree_layout_vertical": "上から下のレイアウトに切り替える",
     "task_tree_node_count_other": "{{count}} 件のタスク",
     "task_tree_level_count_other": "{{count}} 階層",
     "task_tree_summary": "{{nodes}} · {{levels}}",

@@ -458,10 +458,6 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ...(await vi.importActual<
     typeof import("@multica/core/issues/stores/sub-issue-display-store")
   >("@multica/core/issues/stores/sub-issue-display-store")),
-  // Real store: the issue tree dialog reads its layout direction from it.
-  ...(await vi.importActual<
-    typeof import("@multica/core/issues/stores/issue-tree-view-store")
-  >("@multica/core/issues/stores/issue-tree-view-store")),
   // Real store, in-memory (no localStorage): backs the sub-issues section's
   // collapsed state.
   ...(await vi.importActual<
