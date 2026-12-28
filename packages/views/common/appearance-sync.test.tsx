@@ -3,7 +3,10 @@ import { act, cleanup, render } from "@testing-library/react";
 import {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,
+  DEFAULT_THEME_ID,
   INSTALLED_THEMES_STORAGE_KEY,
+  MAX_INSTALLED_THEMES,
+  findBuiltInTheme,
   useAppearanceStore,
   useInstalledThemesStore,
   useThemeFolderStatus,
@@ -14,6 +17,7 @@ import { AppearanceSync } from "./appearance-sync";
 const html = () => document.documentElement;
 const sheet = () => document.getElementById("multica-appearance");
 const themeCss = () => document.getElementById("multica-theme-css");
+const DEFAULT_CSS = findBuiltInTheme(DEFAULT_THEME_ID)!.css;
 
 const PAPER = {
   apiVersion: 1,
@@ -27,7 +31,13 @@ describe("AppearanceSync", () => {
     localStorage.clear();
     sessionStorage.clear();
     useAppearanceStore.setState(DEFAULT_APPEARANCE);
-    useInstalledThemesStore.setState({ themes: [] });
+    useInstalledThemesStore.setState({
+      themes: [],
+      folders: {},
+      fromStore: {},
+      legacyBuiltInsMigrated: false,
+      legacyMigratedThemeId: null,
+    });
     useThemeSafeMode.setState({ active: false });
   });
   afterEach(cleanup);
@@ -37,7 +47,7 @@ describe("AppearanceSync", () => {
     expect(html().hasAttribute("data-theme")).toBe(false);
     expect(html().getAttribute("style") ?? "").toBe("");
     expect(sheet()).toBeNull();
-    expect(themeCss()).toBeNull();
+    expect(themeCss()?.textContent).toBe(DEFAULT_CSS);
   });
 
   it("marks the mode on <html> for theme CSS, following the dark class", async () => {
@@ -72,7 +82,55 @@ describe("AppearanceSync", () => {
     expect(html().classList.contains("is-focused")).toBe(false);
   });
 
+  it("migrates an active retired built-in theme synchronously on first mount with zero flash", () => {
+    useAppearanceStore.setState({
+      theme: "pop",
+      themeOptions: { pop: { signal: "mint", "status-blocks": false } },
+    });
+    render(<AppearanceSync />);
+    expect(html().getAttribute("data-theme")).toBe("pop");
+    expect(html().getAttribute("data-theme-option-signal")).toBe("mint");
+    expect(html().hasAttribute("data-theme-option-status-blocks")).toBe(false);
+    expect(html().getAttribute("data-theme-option-outlined-chips")).toBe("on");
+    expect(themeCss()?.textContent).toContain("--button-primary:");
+    expect(useInstalledThemesStore.getState().themes.map((t) => t.id)).toEqual(["pop"]);
+    expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.0.0" });
+    expect(useInstalledThemesStore.getState().legacyBuiltInsMigrated).toBe(true);
+  });
+
   it("mirrors the theme, its options, type and density onto <html>", () => {
+    const POP_FIXTURE = {
+      apiVersion: 1 as const,
+      id: "pop",
+      name: "Pop",
+      css: '.theme-light { --button-primary: #ffe047; }\n[data-mc="issue-group-header"] { box-shadow: none; }',
+      options: [
+        {
+          id: "signal",
+          type: "select" as const,
+          label: "Signal",
+          default: "yellow",
+          choices: [
+            { value: "yellow", label: "Yellow" },
+            { value: "mint", label: "Mint" },
+          ],
+        },
+        { id: "status-blocks", type: "toggle" as const, label: "Status blocks", default: true },
+        { id: "outlined-chips", type: "toggle" as const, label: "Outlined chips", default: true },
+      ],
+    };
+    const GITHUB_FIXTURE = {
+      apiVersion: 1 as const,
+      id: "github",
+      name: "GitHub",
+      css: ".theme-light { --page-canvas: #ffffff; }",
+    };
+    useInstalledThemesStore.setState({
+      themes: [POP_FIXTURE, GITHUB_FIXTURE],
+      folders: {},
+      fromStore: { pop: "1.0.0", github: "1.0.0" },
+      legacyBuiltInsMigrated: true,
+    });
     render(<AppearanceSync />);
     act(() => {
       const { set, setThemeOption } = useAppearanceStore.getState();
@@ -87,7 +145,7 @@ describe("AppearanceSync", () => {
     expect(html().style.getPropertyValue("--font-content-cjk")).toBe("var(--font-cjk-serif)");
     expect(html().style.getPropertyValue("--font-scale")).toBe(String(15 / 14));
     expect(html().style.getPropertyValue("--issue-row-height")).toBe("42px");
-    expect(html().style.getPropertyValue("--nav-item-height")).toBe("2.25rem");
+    expect(html().style.getPropertyValue("--nav-item-height")).toBe("2rem");
     expect(themeCss()?.textContent).toContain("--button-primary:");
     expect(themeCss()?.textContent).toContain('[data-mc="issue-group-header"]');
     expect(sheet()?.textContent).toContain("--muted-foreground: color-mix(");
@@ -101,13 +159,14 @@ describe("AppearanceSync", () => {
     expect(html().hasAttribute("data-theme")).toBe(false);
     expect(html().style.getPropertyValue("--font-ui")).toBe("");
     expect(sheet()).toBeNull();
-    expect(themeCss()).toBeNull();
+    expect(themeCss()?.textContent).toBe(DEFAULT_CSS);
   });
 
   it("keeps the adjustments after a theme stylesheet created later", () => {
+    useInstalledThemesStore.setState({ themes: [PAPER], folders: {}, fromStore: {}, legacyBuiltInsMigrated: true });
     useAppearanceStore.setState({ highContrast: true });
     render(<AppearanceSync />);
-    act(() => useAppearanceStore.getState().set({ theme: "notion" }));
+    act(() => useAppearanceStore.getState().set({ theme: "paper" }));
     expect(themeCss()!.compareDocumentPosition(sheet()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -120,7 +179,7 @@ describe("AppearanceSync", () => {
 
     act(() => useThemeSafeMode.getState().enter());
     expect(html().hasAttribute("data-theme")).toBe(false);
-    expect(themeCss()).toBeNull();
+    expect(themeCss()?.textContent).toBe(DEFAULT_CSS);
     expect(useAppearanceStore.getState().theme).toBe("paper");
 
     act(() => useThemeSafeMode.getState().exit());
@@ -231,6 +290,35 @@ describe("AppearanceSync", () => {
       await act(async () => onChange());
       await vi.waitFor(() => expect(themeCss()?.textContent).toContain("#f0f0ff"));
       expect(html().getAttribute("data-theme")).toBe("paper");
+    });
+
+    it("keeps a migrated legacy Pop theme and its options active when the themes folder already has 20 themes", async () => {
+      const entries = Array.from({ length: MAX_INSTALLED_THEMES }, (_, i) => {
+        const id = `folder-${i + 1}`;
+        return { folder: id, files: folder(".theme-light { --page-canvas: #fffdf8; }", id) };
+      });
+      desktop.readThemeFolder.mockResolvedValue({ path: "/data/themes", entries });
+      useAppearanceStore.setState({
+        theme: "pop",
+        themeOptions: { pop: { signal: "mint", "status-blocks": false } },
+      });
+
+      const { unmount } = render(<AppearanceSync />);
+      await vi.waitFor(() => expect(Object.keys(useInstalledThemesStore.getState().folders)).toHaveLength(MAX_INSTALLED_THEMES));
+      expect(html().getAttribute("data-theme")).toBe("pop");
+      expect(html().getAttribute("data-theme-option-signal")).toBe("mint");
+      expect(html().hasAttribute("data-theme-option-status-blocks")).toBe(false);
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.0.0" });
+      unmount();
+
+      // Simulate restart: rehydrate from localStorage and remount with the same 20 folder entries.
+      await useInstalledThemesStore.persist.rehydrate();
+      render(<AppearanceSync />);
+      await vi.waitFor(() => expect(Object.keys(useInstalledThemesStore.getState().folders)).toHaveLength(MAX_INSTALLED_THEMES));
+      expect(html().getAttribute("data-theme")).toBe("pop");
+      expect(html().getAttribute("data-theme-option-signal")).toBe("mint");
+      expect(html().hasAttribute("data-theme-option-status-blocks")).toBe(false);
+      expect(useInstalledThemesStore.getState().fromStore).toEqual({ pop: "1.0.0" });
     });
   });
 });

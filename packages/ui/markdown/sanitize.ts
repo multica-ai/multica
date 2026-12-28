@@ -35,6 +35,7 @@ export const markdownSanitizeSchema: Options = {
     div: [
       ...(defaultSchema.attributes?.div ?? []),
       'dataType',
+      'dataTone',
       'dataHref',
       'dataFilename',
     ],

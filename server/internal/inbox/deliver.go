@@ -50,7 +50,9 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 		if prefs == nil {
 			prefs = LoadPreferences(ctx, queries, n.Params.WorkspaceID, []pgtype.UUID{n.Params.RecipientID})
 		}
-		if Muted(prefs[util.UUIDToString(n.Params.RecipientID)], n.Params.Type) {
+		recipientPrefs := prefs[util.UUIDToString(n.Params.RecipientID)]
+		if Muted(recipientPrefs, n.Params.Type) ||
+			MutedSquadHandoff(recipientPrefs, n.Params.Type, n.Params.Details) {
 			return db.InboxItem{}, false, nil
 		}
 	}
@@ -58,8 +60,14 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 	if err != nil || !inserted {
 		return item, inserted, err
 	}
-	publish(pub, newEvent(item, n.IssueStatus))
+	Announce(pub, item, n.IssueStatus)
 	return item, true, nil
+}
+
+// Announce publishes the event for a new row. Deliver does this itself; call
+// it only for a row that was written without telling its recipient.
+func Announce(pub Publisher, item db.InboxItem, issueStatus *string) {
+	publish(pub, newEvent(item, issueStatus))
 }
 
 // Deferred holds announcing events until the transaction that wrote their rows

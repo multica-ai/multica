@@ -207,12 +207,6 @@ export interface PluginInvocation {
   created_at: string;
 }
 
-/** Both values are shown once, by the request that minted them. */
-export interface PluginTokenIssue {
-  token: string;
-  signing_secret: string;
-}
-
 /**
  * One tool an `mcp`-transport hook's server currently offers.
  *

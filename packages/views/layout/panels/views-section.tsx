@@ -18,10 +18,9 @@ import {
 } from "@multica/ui/components/ui/dropdown-menu";
 import type { IssueView } from "@multica/core/api/schemas";
 import type { IssueTableFacetsRequest } from "@multica/core/types";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspaceFeatureEnabled, useWorkspacePaths } from "@multica/core/paths";
 import { issueTableFacetsOptions, sidebarIssuesOptions } from "@multica/core/issues/queries";
 import { workspaceWorkingAgentsOptions } from "@multica/core/agents";
-import { snoozedInboxOptions } from "@multica/core/inbox/queries";
 import {
   SIDEBAR_FIRST_PAGE,
   builtinSidebarRequest,
@@ -51,14 +50,16 @@ import {
   type BuiltinViewKey,
   type SidebarViewItem,
 } from "@multica/core/issue-views/sidebar-views";
+import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import type { IssueViewActions } from "../../issue-views/use-view-actions";
 import { DeleteViewDialog } from "../../issue-views/delete-view-dialog";
 import { ViewNameInput } from "../../issue-views/view-name-input";
+import { ViewVisibilityMenuItems } from "../../issue-views/view-visibility-menu-items";
 import { BUILTIN_VIEW_ICON, useBuiltinViewLabel, useBuiltinViewNavigation } from "../../issue-views/builtin-views";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { useT } from "../../i18n";
-import { PANEL_ROW_CLASS, PanelCount, PanelLink, PanelList, PanelSection, isPathWithin, panelRowAnchor, panelRowStateClass } from "../panel-nav";
+import { PANEL_ROW_CLASS, PanelCount, PanelDisclosure, PanelLink, PanelList, PanelSection, isPathWithin, panelRowAnchor, panelRowStateClass } from "../panel-nav";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import { SECTION_SETTINGS_REVEAL_CLASS, ViewsSectionSettings } from "./sidebar-settings";
 import { SidebarIssueList, TREE_ROW_BUTTON_CLASS, TreeRow } from "./sidebar-tree";
@@ -68,7 +69,7 @@ const EMPTY_VIEWS: IssueView[] = [];
 const WORKSPACE_SCOPE = { scope_type: "workspace" } as const;
 const ROW_MENU_CLASS = cn(
   TREE_ROW_BUTTON_CLASS,
-  "text-muted-foreground opacity-0 group-hover/row:opacity-100 data-[popup-open]:opacity-100 [@media(pointer:coarse)]:opacity-100",
+  "text-muted-foreground opacity-0 group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 data-[popup-open]:opacity-100 [@media(pointer:coarse)]:opacity-100",
 );
 const EMPTY_COUNT_REQUEST: IssueTableFacetsRequest = {
   query: { scope: { kind: "workspace" }, filters: {}, sort: { field: "position", direction: "asc" } },
@@ -76,7 +77,7 @@ const EMPTY_COUNT_REQUEST: IssueTableFacetsRequest = {
   include_total: true,
 };
 const ROW_COUNT_CLASS =
-  "transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0 group-has-[[data-popup-open]]/row:opacity-0 [@media(pointer:coarse)]:opacity-0";
+  "transition-opacity group-has-[:focus-visible]/row:opacity-0 group-hover/row:opacity-0 group-has-[[data-popup-open]]/row:opacity-0 [@media(pointer:coarse)]:opacity-0";
 
 interface ViewsSectionProps {
   wsId: string;
@@ -255,7 +256,7 @@ function SortableViewRow({ id, children }: { id: string; children: (drag: DragBi
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        isDragging && "relative z-20 rounded-lg bg-surface-raised shadow-[var(--menu-shadow)] ring-1 ring-surface-border",
+        isDragging && "relative z-20 rounded-lg bg-surface-raised shadow-menu ring-1 ring-surface-border",
       )}
     >
       {children({
@@ -355,24 +356,15 @@ function BuiltinViewRow({
     enabled: builtin === "working",
     select: workingIssueIds,
   });
-  // Snoozed lists, and counts, the issues the viewer snoozed in the Inbox.
-  const snoozed = useQuery({
-    ...snoozedInboxOptions(wsId),
-    enabled: builtin === "snoozed",
-    select: snoozedIssueIds,
-  });
-  const ids = builtin === "working" ? working : builtin === "snoozed" ? snoozed : null;
   const dependency = filterDependencyState(true, [
-    statusCatalogSource(statusCatalog),
-    ...(ids ? [ids] : []),
+    ...(builtin === "working" ? [working] : [statusCatalogSource(statusCatalog)]),
   ]);
   const request = dependency.unresolved
     ? undefined
-    : builtinSidebarRequest(builtin, issueSettings, statusCatalog.statuses, ids?.data);
+    : builtinSidebarRequest(builtin, issueSettings, statusCatalog.statuses, working.data);
   const prefetch = usePrefetch(wsId, source, request);
-  // Working and Snoozed count their own id sets; the rest count what they list.
-  const listedCount = useListedCount(wsId, request, showCount && !ids);
-  const count = !showCount ? 0 : ids ? (ids.data?.length ?? 0) : listedCount;
+  const listedCount = useListedCount(wsId, request, showCount && builtin !== "working");
+  const count = !showCount ? 0 : builtin === "working" ? (working.data?.length ?? 0) : listedCount;
 
   return (
     <>
@@ -415,7 +407,7 @@ function BuiltinViewRow({
           </span>
         }
       />
-      {expanded && (
+      <PanelDisclosure open={expanded}>
         <SidebarIssueList
           id={listId}
           wsId={wsId}
@@ -429,13 +421,9 @@ function BuiltinViewRow({
             linkRef.current?.focus();
           }}
         />
-      )}
+      </PanelDisclosure>
     </>
   );
-}
-
-function snoozedIssueIds(entries: readonly { issue_id: string }[]): string[] {
-  return entries.map((entry) => entry.issue_id).sort();
 }
 
 function workingIssueIds(agents: readonly { issue_ids: readonly string[] }[]): string[] {
@@ -462,12 +450,13 @@ function SavedViewRow({
   drag: DragBindings;
 }) {
   const { t } = useT("layout");
+  const workbenchEnabled = useWorkspaceFeatureEnabled(MULTICA_V1_FLAG);
   const p = useWorkspacePaths();
   const { view } = item;
   const listId = useId();
   const linkRef = useRef<HTMLAnchorElement>(null);
   const rowMenu = useRowMenu();
-  const target = issueViewTarget(wsId, view, p);
+  const target = issueViewTarget(wsId, view, p, workbenchEnabled);
   const active = useActiveIssueViewStore(
     (s) => plainRowsLit && pathname === target.path && s.active[target.containerKey] === view.id,
   );
@@ -552,6 +541,7 @@ function SavedViewRow({
                 <Link2 className="size-3.5" />
                 {t(($) => $.panels.work.view_copy_link)}
               </DropdownMenuItem>
+              <ViewVisibilityMenuItems view={view} actions={actions} />
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => actions.sidebar.unstar(item.id)}>
                 <EyeOff className="size-3.5" />
@@ -570,7 +560,7 @@ function SavedViewRow({
           </span>
         }
       />
-      {expanded && (
+      <PanelDisclosure open={expanded}>
         <SidebarIssueList
           id={listId}
           wsId={wsId}
@@ -584,7 +574,7 @@ function SavedViewRow({
             linkRef.current?.focus();
           }}
         />
-      )}
+      </PanelDisclosure>
     </>
   );
 }

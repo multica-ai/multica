@@ -72,6 +72,13 @@ export function PrivateProjectsSection() {
     return names.join(", ");
   };
 
+  // Hide the entire section when there are no private projects (and while
+  // initially loading, so workspaces without private projects never flash a
+  // ghost card). Keep error state visible so owners can retry a failed read.
+  if (!isError && (!projects || projects.length === 0)) {
+    return null;
+  }
+
   return (
     <SettingsSection
       anchor="private-projects"
@@ -85,14 +92,8 @@ export function PrivateProjectsSection() {
               {t(($) => $.private_projects.retry)}
             </Button>
           </SettingsRow>
-        ) : !projects ? (
-          <div className="min-h-16" aria-busy="true" />
-        ) : projects.length === 0 ? (
-          <p className="px-4 py-5 text-body text-muted-foreground">
-            {t(($) => $.private_projects.empty)}
-          </p>
         ) : (
-          projects.map((project) => (
+          (projects ?? []).map((project) => (
             <SettingsRow
               key={project.id}
               label={
@@ -151,7 +152,7 @@ export function PrivateProjectsSection() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={join.isPending}>{t(($) => $.private_projects.cancel)}</AlertDialogCancel>
             <AlertDialogAction disabled={join.isPending} onClick={() => void confirmJoin()}>
-              {join.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+              {join.isPending ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
               {t(($) => $.private_projects.join_confirm)}
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -14,6 +14,9 @@ import {
   type InboxUnsubscribeScope,
 } from "@multica/core/inbox/mutations";
 import { useT } from "../../i18n";
+import { useNavigation } from "../../navigation";
+import { beginInboxUndoAction, toastInboxUndo } from "./inbox-undo-toast";
+import { completeInboxUndoReturn, runInboxUndoOnce } from "./use-leave-inbox-row";
 
 /**
  * Whether a list row offers "unsubscribe & archive": it is about an issue
@@ -43,6 +46,8 @@ export interface UnsubscribeArchiveTarget {
   id: string;
   /** The issue to leave. */
   issueId: string;
+  /** Route to return to on Undo when the actioned row was open. */
+  returnHref?: string;
 }
 
 /**
@@ -52,7 +57,8 @@ export interface UnsubscribeArchiveTarget {
  *
  * Its row is the issue's, which the surface leaves (`useLeaveInboxRow`); an
  * undo or a failure returns it, so a row the user stayed on can be kept in
- * place again.
+ * place again, and undoing an open row refocuses it once it is back in the
+ * Inbox list.
  *
  * The toasts hang off the mutation itself, not the `mutate` call: every
  * surface moves on to the next notification straight away, which unmounts the
@@ -62,39 +68,54 @@ export function useUnsubscribeArchive() {
   const { t } = useT("inbox");
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const { push } = useNavigation();
+  const pushRef = useRef(push);
+  pushRef.current = push;
   const failed = (fallback: string) => (err: unknown) =>
     toast.error(err instanceof Error && err.message ? err.message : fallback);
-  const returnRow = (issueId: string) => useInboxSelectionStore.getState().returnRow(wsId, issueId);
+  const returnRow = (issueId: string) => {
+    const store = useInboxSelectionStore.getState();
+    store.returnRow(wsId, issueId);
+    store.clearLastCleared(wsId, issueId);
+  };
   const { mutate } = useUnsubscribeArchiveInbox({
-    onSuccess: ({ id, issueId, scope }) =>
-      toast.success(
-        scope === "subtree"
-          ? t(($) => $.toasts.unsubscribed_archived_subtree)
-          : t(($) => $.toasts.unsubscribed_archived),
-        {
-          description: t(($) => $.toasts.unsubscribed_hint),
-          action:
-            scope === "issue"
-              ? {
-                  label: t(($) => $.toasts.undo),
-                  onClick: () => {
-                    returnRow(issueId);
-                    undoUnsubscribeArchiveInbox(qc, wsId, { id, issueId }).catch(
-                      failed(t(($) => $.errors.undo_unsubscribe_failed)),
-                    );
-                  },
-                }
-              : undefined,
+    onSuccess: ({ id, issueId, scope, undoTurn, returnHref }) => {
+      if (scope === "subtree") {
+        toast.success(t(($) => $.toasts.unsubscribed_archived_subtree));
+        return;
+      }
+      const turn = undoTurn ?? beginInboxUndoAction();
+      toastInboxUndo(t(($) => $.toasts.unsubscribed_archived), {
+        label: t(($) => $.toasts.undo),
+        turn,
+        undo: () => {
+          void runInboxUndoOnce(`${wsId}:unsubscribed:${id}`, async () => {
+            try {
+              await undoUnsubscribeArchiveInbox(qc, wsId, { id, issueId });
+            } catch (err: unknown) {
+              failed(t(($) => $.errors.undo_unsubscribe_failed))(err);
+              return;
+            }
+            await completeInboxUndoReturn(qc, wsId, {
+              key: issueId,
+              returnHref,
+              push: pushRef.current,
+              turn,
+            });
+          });
         },
-      ),
+      });
+    },
     onError: (err, { issueId }) => {
       returnRow(issueId);
       failed(t(($) => $.errors.unsubscribe_archive_failed))(err);
     },
   });
   return useCallback(
-    (target: UnsubscribeArchiveTarget, scope: InboxUnsubscribeScope = "issue") =>
-      mutate({ ...target, scope }),
+    (target: UnsubscribeArchiveTarget, scope: InboxUnsubscribeScope = "issue") => {
+      const undoTurn = beginInboxUndoAction();
+      mutate({ ...target, scope, undoTurn });
+    },
     [mutate],
   );
 }

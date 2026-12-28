@@ -31,6 +31,10 @@ const (
 	OutcomeIssueUsage    Outcome = "issue_usage"
 	OutcomeAgentOffline  Outcome = "agent_offline"
 	OutcomeAgentArchived Outcome = "agent_archived"
+	// OutcomeAgentWaiting — the run is queued, but the agent's runtime is
+	// offline, so nothing answers until it returns. AgentOffline is the other
+	// case: no runtime is bound and no run was created.
+	OutcomeAgentWaiting Outcome = "agent_waiting"
 	// OutcomeInvokeDenied — the sender may not run this agent. The web chat
 	// refuses the same person at the same point; this is that verdict on the
 	// channel side.
@@ -49,6 +53,7 @@ const (
 	DropReasonRevokedInstallation DropReason = "revoked_installation"
 	DropReasonInvalidEvent        DropReason = "invalid_event"
 	DropReasonInvokeDenied        DropReason = "invocation_not_allowed"
+	DropReasonAccessNotAllowed    DropReason = "access_not_allowed"
 )
 
 // Result is the typed verdict the Router produces for one inbound message,
@@ -223,6 +228,11 @@ type BindMediaParams struct {
 	IssueCommandText     string
 	Body                 string
 	MediaRefs            []channel.MediaRef
+	// PersistBody is set when the resolver returned a body that differs from
+	// the stored message. A SessionBinder that forwards it stores Body even
+	// when no attachment was bound; one that does not keeps the default, where
+	// the body is only rewritten to replace a bound attachment's marker.
+	PersistBody bool
 }
 
 // BindMediaResult reports a title initialized only after the first media
@@ -480,6 +490,9 @@ type TaskEnqueuer interface {
 	FinalizeChatTaskEnqueue(ctx context.Context, task db.AgentTaskQueue)
 	PromoteChannelChatTasksIfMediaReady(ctx context.Context, sessionID pgtype.UUID) error
 	PromoteDeferredChannelIssueTask(ctx context.Context, taskID pgtype.UUID) error
+	// TaskAwaitsRuntime reports whether a queued run has to wait for its
+	// runtime to come back online.
+	TaskAwaitsRuntime(ctx context.Context, task db.AgentTaskQueue) (bool, error)
 	// MemberMayInvokeAgent applies the invocation policy by agent id: the
 	// Router has the installation's agent id, not the loaded row.
 	//

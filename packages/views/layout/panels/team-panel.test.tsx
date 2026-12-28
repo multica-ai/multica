@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { api } from "@multica/core/api";
 import { createAuthStore, registerAuthStore } from "@multica/core/auth";
+import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
@@ -170,7 +171,7 @@ describe("TeamPanel agent previews", () => {
     await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(5));
     expect(screen.getByRole("link", { name: /^All agents/ })).toBeInTheDocument();
 
-    fireEvent.click(working.getByRole("button", { name: "Show 95 more…" }));
+    fireEvent.click(working.getByRole("button", { name: "Show 95 more..." }));
     expect(working.getAllByRole("link")).toHaveLength(100);
     expect(working.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
 
@@ -178,7 +179,7 @@ describe("TeamPanel agent previews", () => {
     expect(working.getAllByRole("link")).toHaveLength(5);
   });
 
-  it("previews and collapses each status independently, retaining collapse state on remount", () => {
+  it("previews and collapses each status independently, retaining collapse state on remount", async () => {
     seedAgents(7);
     seedAgents(8, "queued");
     const runtimes = [runtime(), runtime({ id: "rt-offline", status: "offline" })];
@@ -188,12 +189,12 @@ describe("TeamPanel agent previews", () => {
 
     expect(working.getAllByRole("link")).toHaveLength(5);
     expect(attention.getAllByRole("link")).toHaveLength(5);
-    fireEvent.click(attention.getByRole("button", { name: "Show 3 more…" }));
+    fireEvent.click(attention.getByRole("button", { name: "Show 3 more..." }));
     expect(attention.getAllByRole("link")).toHaveLength(8);
     expect(working.getAllByRole("link")).toHaveLength(5);
 
     fireEvent.click(working.getByRole("button", { name: "Working now" }));
-    expect(working.queryAllByRole("link")).toHaveLength(0);
+    await waitFor(() => expect(working.queryAllByRole("link")).toHaveLength(0));
     expect(working.getByText("7")).toBeInTheDocument();
     expect(attention.getAllByRole("link")).toHaveLength(8);
     fireEvent.click(attention.getByRole("button", { name: "Needs attention" }));
@@ -214,6 +215,43 @@ describe("TeamPanel agent previews", () => {
     expect(screen.queryByRole("button", { name: /Show/ })).not.toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Working now" })).getAllByRole("link")).toHaveLength(5);
   });
+
+  it("folds multiple running tasks belonging to the same squad into a single squad row alongside standalone agents", () => {
+    seedAgents(3);
+    qc.setQueryData(squadListOptions(WS).queryKey, [
+      {
+        id: "squad-jsquad",
+        workspace_id: WS,
+        name: "JSquad",
+        description: "",
+        instructions: "",
+        avatar_url: null,
+        leader_id: "running-0",
+        creator_id: "user-1",
+        member_count: 2,
+        created_at: new Date(NOW).toISOString(),
+        updated_at: new Date(NOW).toISOString(),
+        archived_at: null,
+        archived_by: null,
+      },
+    ]);
+    qc.setQueryData<AgentTask[]>(agentTaskSnapshotOptions(WS).queryKey, (current = []) =>
+      current.map((task) =>
+        task.agent_id === "running-0" || task.agent_id === "running-1"
+          ? { ...task, squad_id: "squad-jsquad" }
+          : task,
+      ),
+    );
+    renderPanel([runtime()]);
+
+    const working = within(screen.getByRole("region", { name: "Working now" }));
+    // 2 squad tasks collapse into 1 JSquad row + 1 standalone agent row = 2 rows.
+    expect(working.getByText("2")).toBeInTheDocument();
+    expect(working.getAllByRole("link")).toHaveLength(2);
+    expect(working.getByText("JSquad")).toBeInTheDocument();
+    expect(working.getByText("running agent 3")).toBeInTheDocument();
+    expect(working.getByText(/running agent 1.*running agent 2/)).toBeInTheDocument();
+  });
 });
 
 describe("TeamPanel agent menu", () => {
@@ -226,6 +264,83 @@ describe("TeamPanel agent menu", () => {
     expect(
       Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim()),
     ).toEqual(["Open in new tab", "Settings", "Duplicate"]);
+  });
+
+  it("navigates straight to the Chat tab instead of opening an orphan floating window on wide touch viewports", async () => {
+    const authStore = createAuthStore({
+      api,
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    authStore.setState({
+      user: {
+        id: "user-1",
+        name: "Owner",
+        email: "owner@example.com",
+        avatar_url: null,
+        onboarded_at: new Date(NOW).toISOString(),
+        onboarding_questionnaire: {},
+        language: null,
+        profile_description: "",
+        timezone: null,
+        created_at: new Date(NOW).toISOString(),
+        updated_at: new Date(NOW).toISOString(),
+      },
+    });
+    registerAuthStore(authStore);
+
+    const chatStore = createChatStore({
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    chatStore.setState({ floatingChatEnabled: true, isOpen: false });
+    registerChatStore(chatStore);
+
+    vi.mocked(adapter.push).mockClear();
+    seedAgents(1);
+    qc.setQueryData<Agent[]>(agentListOptions(WS).queryKey, (current = []) =>
+      current.map((agent) => ({ ...agent, owner_id: "user-1" })),
+    );
+    qc.setQueryData(memberListOptions(WS).queryKey, [
+      {
+        id: "m-1",
+        workspace_id: WS,
+        user_id: "user-1",
+        role: "owner",
+        name: "Owner",
+        email: "owner@example.com",
+        avatar_url: null,
+        created_at: new Date(NOW).toISOString(),
+      },
+    ]);
+
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 951 });
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList);
+
+    try {
+      renderPanel([runtime()]);
+      fireEvent.contextMenu(screen.getByText("running agent 1"), { clientX: 20, clientY: 40 });
+      const menu = await screen.findByRole("menu");
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Chat with running agent 1" }));
+
+      expect(useChatStore.getState().selectedAgentId).toBe("running-0");
+      expect(useChatStore.getState().isOpen).toBe(false);
+      expect(adapter.push).toHaveBeenCalledWith("/acme/chat");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
   });
 });
 

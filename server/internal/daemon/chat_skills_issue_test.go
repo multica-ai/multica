@@ -52,18 +52,167 @@ func TestBuildRuntimePromptIssueMemberComments(t *testing.T) {
 	if !strings.Contains(prompt, "agent also picked [/two](slash://skill/two)") {
 		t.Errorf("agent coalesced comment must keep its link verbatim: %s", prompt)
 	}
-	if invocation.UserMessage != "earlier ask with /review-code\n\n/review-code-multica-2 please review" {
+	if invocation.UserMessage != "[ask 1] earlier ask with /review-code\n\n[ask 2] /review-code-multica-2 please review" {
 		// The member texts join chronologically (coalesced first, trigger
 		// last), each with its acted-on link replaced by its resolved name.
 		t.Fatalf("UserMessage=%q", invocation.UserMessage)
 	}
-	// Issue runs keep the complete comment prompt as the platform block: the
-	// reply routing and issue context must survive for Claude's split.
-	if invocation.PlatformPrompt != invocation.Prompt || !strings.Contains(invocation.PlatformPrompt, "--parent comment-trigger") {
-		t.Fatalf("PlatformPrompt lost the comment prompt: %q", invocation.PlatformPrompt)
+	for _, want := range []string{"--parent comment-trigger", "> [ask 2]", "comment c1 (A user):\n  > [ask 1]", task.CoalescedComments[1].Content} {
+		if !strings.Contains(invocation.PlatformPrompt, want) {
+			t.Errorf("platform prompt missing %q: %s", want, invocation.PlatformPrompt)
+		}
+	}
+	for _, ask := range []string{"earlier ask", "please review"} {
+		if strings.Contains(invocation.PlatformPrompt, ask) || strings.Count(prompt, ask) != 1 {
+			t.Errorf("member ask %q duplicated or missing: %+v", ask, invocation)
+		}
 	}
 	if strings.Contains(invocation.PlatformPrompt, "User message:\n") {
 		t.Fatalf("issue platform block must not synthesize an empty chat message: %q", invocation.PlatformPrompt)
+	}
+}
+
+func TestBuildRuntimePromptIssueClaudeEditedRequests(t *testing.T) {
+	dirs := issueSkillDirs(t)
+	task := issueSkillTask("[/review](slash://skill/one) review this change and [/unknown](slash://skill/missing)")
+	task.PriorSessionID = "previous"
+	task.TriggerCommentEditedAt = "2026-11-16T09:00:00Z"
+	task.CoalescedComments = []CoalescedCommentData{
+		{ID: "early", ThreadID: "root", AuthorType: "member", Content: "check tests\nincluding retries", EditedAt: "2026-11-16T08:30:00Z", Revision: 2},
+		{ID: "peer", ThreadID: "peer", AuthorType: "agent", Content: "check tests\nincluding retries"},
+	}
+	prompt, inv := buildRuntimePrompt(task, "claude", dirs, WithWorktreeBranch("feature", "main"))
+	if inv == nil || len(inv.Skills) != 1 {
+		t.Fatalf("expected just the installed selection: %+v", inv)
+	}
+	const trigger = "/review-code review this change and [/unknown](slash://skill/missing)"
+	if inv.UserMessage != "[ask 1] check tests\nincluding retries\n\n[ask 2] "+trigger {
+		t.Fatalf("unexpected member asks: %q", inv.UserMessage)
+	}
+	const quoted = "check tests\n  > including retries"
+	if prompt != inv.FallbackPrompt() || !strings.Contains(prompt, trigger) || strings.Count(prompt, quoted) != 2 || !strings.Contains(prompt, "FIRST BODY") {
+		t.Fatalf("incomplete fallback: %s", prompt)
+	}
+	// Matching peer text must survive. Only the two member quotes change, plus
+	// one note saying where their current text went.
+	note := memberAsksInCommandNote + " " + memberAsksInCommandEditedNote + "\n\n"
+	if strings.Count(inv.PlatformPrompt, note) != 1 {
+		t.Fatalf("split block must explain the labels and their edits once: %s", inv.PlatformPrompt)
+	}
+	want := strings.Replace(inv.Prompt, trigger, "[ask 2]", 1)
+	want = strings.Replace(want, quoted, "[ask 1]", 1)
+	if strings.Replace(inv.PlatformPrompt, note, "", 1) != want {
+		t.Fatalf("unexpected platform block: %s", inv.PlatformPrompt)
+	}
+	// Labels number the member asks, reply targets number the threads: the
+	// agent thread in between makes [ask 2] the THIRD target. Each label is
+	// answered in the thread of the comment that shows it.
+	for _, want := range []string{
+		"\n> [ask 2]\n",
+		"- comment early (A user) [thread root] [EDITED at 2026-11-16T08:30:00Z, revision 2 — current version]:\n  > [ask 1]\n",
+		"1. thread root → reply with `--parent early`",
+		"2. thread peer → reply with `--parent peer`",
+		"3. thread comment-trigger → reply with `--parent comment-trigger`",
+	} {
+		if !strings.Contains(inv.PlatformPrompt, want) {
+			t.Errorf("label/thread mapping missing %q: %s", want, inv.PlatformPrompt)
+		}
+	}
+	for _, want := range []string{"[EDITED COMMENT]", "[EDITED at 2026-11-16T08:30:00Z, revision 2", "[thread root]", "--parent early", "--parent comment-trigger", "feature", editedCommentGuidance} {
+		if !strings.Contains(inv.PlatformPrompt, want) {
+			t.Errorf("platform block missing %q", want)
+		}
+	}
+	if again, _ := buildRuntimePrompt(task, "claude", dirs, WithWorktreeBranch("feature", "main")); again != prompt {
+		t.Fatal("building the split prompt mutated the task for retries")
+	}
+}
+
+func TestBuildRuntimePromptIssueClaudeSingleRequest(t *testing.T) {
+	task := issueSkillTask("[/review](slash://skill/one) review the patch")
+	dirs := issueSkillDirs(t)
+	for _, provider := range []string{"claude", "codex"} {
+		prompt, inv := buildRuntimePrompt(task, provider, dirs)
+		if inv == nil || !strings.Contains(prompt, "/review-code review the patch") {
+			t.Fatalf("%s lost the rewritten request: %+v", provider, inv)
+		}
+		if provider == "claude" {
+			if inv.UserMessage != "review the patch" || strings.Contains(inv.PlatformPrompt, "review the patch") || !strings.Contains(inv.PlatformPrompt, "[NEW COMMENT]") {
+				t.Fatalf("unexpected Claude platform block: %s", inv.PlatformPrompt)
+			}
+		} else if inv.PlatformPrompt != inv.Prompt {
+			t.Fatal("other providers must retain the complete platform prompt")
+		}
+	}
+}
+
+// TestBuildRuntimePromptIssueClaudeEditedNote covers one edited request and
+// an edit that only touches a folded-in comment: either way the labelled
+// argument text is named as the current version, and an unedited resume
+// carries only the label note.
+func TestBuildRuntimePromptIssueClaudeEditedNote(t *testing.T) {
+	dirs := issueSkillDirs(t)
+	for _, tc := range []struct {
+		name          string
+		edit          func(*Task)
+		edited, label string
+	}{
+		{"single edited trigger", func(task *Task) { task.TriggerCommentEditedAt = "2026-11-16T09:00:00Z" }, "yes", "> [see command]\n"},
+		{"edited coalesced only", func(task *Task) {
+			task.CoalescedComments = []CoalescedCommentData{{ID: "early", ThreadID: "root", AuthorType: "member", Content: "check docs", EditedAt: "2026-11-16T08:30:00Z", Revision: 2}}
+		}, "yes", "> [ask 2]\n"},
+		{"unedited resume", func(*Task) {}, "", "> [see command]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := issueSkillTask("[/review](slash://skill/one)只审查，不要合入")
+			task.PriorSessionID = "previous"
+			tc.edit(&task)
+			_, inv := buildRuntimePrompt(task, "claude", dirs)
+			if inv == nil || strings.Contains(inv.PlatformPrompt, "只审查") || !strings.Contains(inv.PlatformPrompt, tc.label) {
+				t.Fatalf("request must ride only in the command: %+v", inv)
+			}
+			if !strings.Contains(inv.UserMessage, "只审查，不要合入") || strings.HasPrefix(inv.UserMessage, "/review-code") {
+				t.Fatalf("command arguments = %q", inv.UserMessage)
+			}
+			if strings.Count(inv.PlatformPrompt, memberAsksInCommandNote) != 1 {
+				t.Fatalf("label note missing: %s", inv.PlatformPrompt)
+			}
+			hasEdited := strings.Contains(inv.PlatformPrompt, memberAsksInCommandEditedNote)
+			if hasEdited != (tc.edited != "") || hasEdited != strings.Contains(inv.PlatformPrompt, editedCommentGuidance) {
+				t.Fatalf("edit rule and its label note must travel together: %s", inv.PlatformPrompt)
+			}
+			if strings.Contains(inv.Prompt, memberAsksInCommandNote) {
+				t.Fatal("the fallback quotes the full text and must not mention labels")
+			}
+		})
+	}
+}
+
+func TestBuildRuntimePromptIssueClaudeLeadingSkill(t *testing.T) {
+	dirs := issueSkillDirs(t)
+	const link = "[/review](slash://skill/one)"
+	for _, tc := range []struct{ earlier, trigger, want string }{
+		{"", "  " + link + "\nreview this", "review this"},
+		{"", "/review-code literal " + link, "/review-code literal /review-code"},
+		{"", "/other " + link + " review this", "/other /review-code review this"},
+		{link, "[/other](slash://skill/two) review this", "/review-code-multica-2 review this"},
+		{"/review-code literal", link, "/review-code literal"},
+		{link + " check tests", "check docs", "[ask 1] check tests\n\n[ask 2] check docs"},
+		// No separator is needed after a verified leading selection.
+		{"", link + "核对边界✅", "核对边界✅"},
+		{"", link + "，核对边界", "，核对边界"},
+		{"", link + ": check", ": check"},
+		{"", link + link + " twice", "/review-code twice"},
+		{"", "/review-code" + link + " literal", "/review-code/review-code literal"},
+	} {
+		task := issueSkillTask(tc.trigger)
+		if tc.earlier != "" {
+			task.CoalescedComments = []CoalescedCommentData{{ID: "c1", AuthorType: "member", Content: tc.earlier}}
+		}
+		_, inv := buildRuntimePrompt(task, "claude", dirs)
+		if inv == nil || inv.UserMessage != tc.want {
+			t.Errorf("earlier %q, trigger %q: want %q, got %+v", tc.earlier, tc.trigger, tc.want, inv)
+		}
 	}
 }
 
@@ -125,7 +274,9 @@ func TestBuildRuntimePromptIssueCoalescedAuthorGate(t *testing.T) {
 	if invocation == nil || len(invocation.Skills) != 1 || invocation.Skills[0].Name != "review-code" {
 		t.Fatalf("member coalesced pick ignored: %+v", invocation)
 	}
-	if invocation.UserMessage != "/review-code run review" {
+	// UserMessage is the native command's argument text: the leading pick is
+	// the command itself, so only the member's ask remains.
+	if invocation.UserMessage != "run review" {
 		t.Fatalf("UserMessage must carry only the rewritten member text: %q", invocation.UserMessage)
 	}
 	if !strings.Contains(prompt, "Explicitly selected skills:\n- review-code\n") {
@@ -184,8 +335,8 @@ func TestBuildRuntimePromptIssuePureCapsuleTrigger(t *testing.T) {
 	if invocation.UserMessage != "Please check the Safari login redirect bug" {
 		t.Fatalf("UserMessage must carry the earlier member ask: %q", invocation.UserMessage)
 	}
-	if !strings.Contains(invocation.PlatformPrompt, "Please check the Safari login redirect bug") {
-		t.Fatalf("PlatformPrompt lost the coalesced member ask: %q", invocation.PlatformPrompt)
+	if strings.Contains(invocation.PlatformPrompt, invocation.UserMessage) || !strings.Contains(invocation.PlatformPrompt, "(explicit skill selection only") || !strings.Contains(invocation.PlatformPrompt, "--parent c-earlier") {
+		t.Fatalf("platform repeated the ask or lost the trigger or reply target: %q", invocation.PlatformPrompt)
 	}
 }
 
@@ -226,7 +377,7 @@ func TestBuildRuntimePromptIssueUserMessageJoinsMemberTexts(t *testing.T) {
 	if invocation == nil {
 		t.Fatal("selection missing")
 	}
-	if invocation.UserMessage != "and double-check the tests\n\n/review-code-multica-2 please review" {
+	if invocation.UserMessage != "[ask 1] and double-check the tests\n\n[ask 2] /review-code-multica-2 please review" {
 		t.Fatalf("UserMessage must join member asks without blank segments: %q", invocation.UserMessage)
 	}
 }

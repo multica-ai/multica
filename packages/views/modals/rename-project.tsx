@@ -16,21 +16,16 @@ import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useUpdateProject } from "@multica/core/projects/mutations";
 import { useT } from "../i18n";
 
-/**
- * Rename a project from its menus.
- *
- * The title in the project page's properties panel is editable in place, but
- * nothing marks it as editable and the panel can be collapsed, so the project
- * page's name menu and the projects list row menu open this dialog instead. It
- * writes through the same `useUpdateProject` mutation as every other project
- * field edit, so the list, the detail page and the sidebar all reconcile from
- * one code path.
- */
+// The legacy detail and all-projects menus still use a rename dialog.
 export function RenameProjectModal({
+  open = true,
   onClose,
+  onOpenChangeComplete,
   data,
 }: {
+  open?: boolean;
   onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
   data: Record<string, unknown> | null;
 }) {
   const { t } = useT("modals");
@@ -87,11 +82,12 @@ export function RenameProjectModal({
 
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(v) => {
         // The write is already in flight; closing now would drop its outcome.
         if (!v && !pending) onClose();
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent className="sm:max-w-md" initialFocus={focusNameInput}>
         <DialogHeader>

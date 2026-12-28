@@ -49,9 +49,11 @@ export type TabLabelKey =
   | "doc"
   | "docFolder"
   | "skill"
+  | "app"
   | "machine"
   | "runtime"
   | "attachment"
+  | "create_issue"
   | "create_agent"
   | "my_agents"
   | "unknown";
@@ -89,6 +91,7 @@ export interface TabEntityData {
   skill?: { name: string };
   doc?: {title: string};
   docFolder?: {title: string};
+  app?: { name: string };
   machine?: { name: string };
   runtime?: { name: string };
   /** Resolved chat session title (already includes the "New chat" fallback). */
@@ -200,6 +203,11 @@ export function resolveTabPresentation(
         visual: { kind: "icon", icon: "BookOpenText" },
         title: textOr(data.skill?.name, "skill"),
       };
+    case "app":
+      return {
+        visual: { kind: "icon", icon: "Plug" },
+        title: textOr(data.app?.name, "app"),
+      };
     case "machine":
       return {
         visual: { kind: "icon", icon: "Monitor" },
@@ -242,6 +250,12 @@ export function resolveTabPresentation(
       return { visual: { kind: "icon", icon: "MessageSquare" }, title };
     }
     case "flow":
+      if (subject.flow === "create-issue") {
+        return {
+          visual: { kind: "icon", icon: "SquarePen" },
+          title: { kind: "tab", tabKey: "create_issue" },
+        };
+      }
       return {
         visual: { kind: "icon", icon: "Bot" },
         title: { kind: "tab", tabKey: "create_agent" },

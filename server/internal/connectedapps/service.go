@@ -2,10 +2,14 @@ package connectedapps
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +40,10 @@ const RequestTTL = 24 * time.Hour
 // waits longer than a confirmation.
 const ConnectRequestTTL = 7 * 24 * time.Hour
 
+// TeamAskTTL is how long a member's ask for a team account stays open. No
+// run waits on it, so it lasts until an admin gets to it.
+const TeamAskTTL = 30 * 24 * time.Hour
+
 // DefaultCallsPerMinute caps the calls one account runs per minute.
 const DefaultCallsPerMinute = 30
 
@@ -62,6 +70,10 @@ var (
 	// ErrRateLimited: the account used its per-minute budget. The request
 	// stays pending, so approving again a minute later runs it.
 	ErrRateLimited = errors.New("connectedapps: the account is over its per-minute call budget")
+	// ErrCannotAddApp: approving a request for an app the agent does not
+	// have adds the app, and the approver may not edit the agent or the
+	// catalog no longer allows the app. The request is withdrawn.
+	ErrCannotAddApp = errors.New("connectedapps: the approver cannot add apps to this agent")
 )
 
 // Resumer continues the agent's work after a person decides on a request: a
@@ -72,12 +84,18 @@ type Resumer interface {
 	// workspace, by the same rule that admits a new run. An invalid userID
 	// checks a system principal with no human originator.
 	CanActFor(ctx context.Context, workspaceID, agentID, userID pgtype.UUID) bool
+	// CanManageAgent reports whether userID may edit agentID, and so add
+	// apps to it, by the same rule as the agent settings.
+	CanManageAgent(ctx context.Context, workspaceID, agentID, userID pgtype.UUID) bool
 }
 
 // Config wires a Service.
 type Config struct {
-	Queries  *db.Queries
-	Composio *composiointeg.Service
+	Queries *db.Queries
+	// TxStarter writes an app an approval adds to an agent together with
+	// the agent's legacy allowlist. Without it, such approvals fail.
+	TxStarter TxStarter
+	Composio  *composiointeg.Service
 	// TokenSecret signs gateway tokens. Derive it with DeriveTokenSecret.
 	TokenSecret []byte
 	// PublicBaseURL is the API's public origin, e.g. "https://api.multica.ai".
@@ -87,11 +105,24 @@ type Config struct {
 	// CallsPerMinute caps the calls one account runs per minute;
 	// DefaultCallsPerMinute when zero.
 	CallsPerMinute int
+	// SecretBox seals remote app tokens at rest and DB runs their refresh.
+	// Remote MCP apps are off unless both are set.
+	SecretBox Sealer
+	DB        TxStarter
+	// CallQuota meters the calls sent to Composio against the workspace's
+	// monthly allowance. Nil, as without Multica Cloud, meters nothing.
+	CallQuota CallQuota
+	// RemoteApps overrides BuiltinRemoteApps; RemoteUpstream and LarkUpstream
+	// override the network clients. All are for tests.
+	RemoteApps     []RemoteApp
+	RemoteUpstream RemoteUpstream
+	LarkUpstream   LarkUpstream
 }
 
 // Service is the connected-apps runtime: overlay, gateway, and confirmations.
 type Service struct {
 	q          *db.Queries
+	tx         TxStarter
 	composio   *composiointeg.Service
 	secret     []byte
 	gatewayURL string
@@ -99,6 +130,9 @@ type Service struct {
 	now        func() time.Time
 	resumer    Resumer
 	perMinute  int
+	quota      CallQuota
+	remote     *remoteSupport
+	lark       *larkSupport
 }
 
 // New returns a Service, or an error when a required dependency is missing.
@@ -123,17 +157,35 @@ func New(cfg Config) (*Service, error) {
 	}
 	return &Service{
 		q:          cfg.Queries,
+		tx:         cfg.TxStarter,
 		composio:   cfg.Composio,
 		secret:     cfg.TokenSecret,
 		gatewayURL: base + GatewayPath,
 		bus:        cfg.Bus,
 		now:        now,
 		perMinute:  perMinute,
+		quota:      cfg.CallQuota,
+		remote:     newRemoteSupport(cfg, base),
+		lark:       newLarkSupport(cfg, base),
 	}, nil
 }
 
 // SetResumer installs how agents are resumed after a decision.
 func (s *Service) SetResumer(r Resumer) { s.resumer = r }
+
+// IsDisabledBuiltinApp reports whether slug names a built-in native app (such
+// as Feishu / Lark or Mobbin) that is currently off because this server does
+// not have MULTICA_APPS_SECRET_KEY configured.
+func (s *Service) IsDisabledBuiltinApp(slug string) bool {
+	if IsBuiltinCLIApp(slug) {
+		return !s.IsCLIApp(slug)
+	}
+	if IsBuiltinRemoteApp(slug) {
+		_, ok := s.RemoteApp(slug)
+		return !ok
+	}
+	return false
+}
 
 // Catalog is which apps a workspace lets its members use.
 type Catalog struct {
@@ -212,16 +264,26 @@ type gatewayOverlay struct {
 	MCPServers map[string]gatewayServer `json:"mcpServers"`
 }
 
+// BuildTaskOverlayWithQueries scopes the app, account and policy reads to the
+// caller's transaction without changing the shared service's query handle.
+func (s *Service) BuildTaskOverlayWithQueries(ctx context.Context, q *db.Queries, originatorUserID pgtype.UUID, agent db.Agent) (runtimeapps.MCPOverlayResult, error) {
+	scoped := *s
+	scoped.q = q
+	return scoped.BuildTaskOverlay(ctx, originatorUserID, agent)
+}
+
 // BuildTaskOverlay is the enqueue-time overlay for a run of agent. It carries
 // no credential: only the gateway address and which apps the agent has. The
 // claim handler adds the run's token (AuthorizeOverlay) once the task id is
-// final. A zero result means the agent has no apps.
+// final. A run a person started gets the gateway even when the agent has no
+// apps, so it can ask that person for its first one. A zero result means
+// there is nothing to mount.
 func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.UUID, agent db.Agent) (runtimeapps.MCPOverlayResult, error) {
 	apps, err := s.q.ListAgentApps(ctx, agent.ID)
 	if err != nil {
 		return runtimeapps.MCPOverlayResult{}, fmt.Errorf("connectedapps: list agent apps: %w", err)
 	}
-	if len(apps) == 0 {
+	if len(apps) == 0 && !originatorUserID.Valid {
 		return runtimeapps.MCPOverlayResult{}, nil
 	}
 	catalog := s.Catalog(ctx, agent.WorkspaceID)
@@ -231,51 +293,235 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 	}
 	personal := map[string]db.UserComposioConnection{}
 	if originatorUserID.Valid {
-		if personal, err = s.activePersonalAccounts(ctx, originatorUserID); err != nil {
+		if personal, err = s.activePersonalAccounts(ctx, agent.WorkspaceID, originatorUserID); err != nil {
 			return runtimeapps.MCPOverlayResult{}, err
 		}
 	}
+	servers := map[string]gatewayServer{GatewayServerName: {Type: "http", URL: s.gatewayURL}}
 	meta := make([]runtimeapps.ConnectedApp, 0, len(apps))
+
+	// Batch-load all applicable action rules (team + triggering member's
+	// personal rules) for the allowed toolkits in one query instead of N queries.
+	allowedSlugs := make([]string, 0, len(apps))
+	seenSlugs := make(map[string]struct{}, len(apps))
 	for _, app := range apps {
 		if !catalog.Allows(app.ToolkitSlug) {
 			continue
 		}
-		status := "not_connected"
-		if app.AccountScope == ScopeTeam {
-			if _, ok := team[app.ToolkitSlug]; ok {
-				status = "connected"
-			}
-		} else if _, ok := personal[app.ToolkitSlug]; ok {
-			status = "connected"
+		slug := NormalizeSlug(app.ToolkitSlug)
+		if _, dup := seenSlugs[slug]; !dup {
+			seenSlugs[slug] = struct{}{}
+			allowedSlugs = append(allowedSlugs, slug)
 		}
+	}
+	type ruleBucketKey struct {
+		slug  string
+		owner pgtype.UUID
+	}
+	rulesByKey := make(map[ruleBucketKey][]db.AppActionRule)
+	overridesBySlug := make(map[string]map[string]string)
+	if len(allowedSlugs) > 0 && s.q != nil {
+		if allRules, ruleErr := s.q.ListAppActionRulesForRun(ctx, db.ListAppActionRulesForRunParams{
+			WorkspaceID:  agent.WorkspaceID,
+			ToolkitSlugs: allowedSlugs,
+			OwnerUserID:  originatorUserID,
+		}); ruleErr == nil {
+			for _, r := range allRules {
+				k := ruleBucketKey{slug: NormalizeSlug(r.ToolkitSlug), owner: r.OwnerUserID}
+				rulesByKey[k] = append(rulesByKey[k], r)
+			}
+		}
+		if allOverrides, ovErr := s.q.ListAppToolClassOverridesForRun(ctx, db.ListAppToolClassOverridesForRunParams{
+			WorkspaceID:  agent.WorkspaceID,
+			ToolkitSlugs: allowedSlugs,
+		}); ovErr == nil {
+			for _, ov := range allOverrides {
+				slug := NormalizeSlug(ov.ToolkitSlug)
+				if overridesBySlug[slug] == nil {
+					overridesBySlug[slug] = make(map[string]string)
+				}
+				overridesBySlug[slug][strings.ToUpper(ov.ToolSlug)] = ov.ActionClass
+			}
+		}
+	}
+
+	for _, app := range apps {
+		if !catalog.Allows(app.ToolkitSlug) {
+			continue
+		}
+		slug := NormalizeSlug(app.ToolkitSlug)
+		provider, serverName, name := Provider, GatewayServerName, runtimeapps.DisplayNameForToolkitSlug(slug)
+		status := "not_connected"
 		level := app.Level
 		if level == LevelConfirmWrites {
 			level = LevelWrite
 		}
+		var cliBrand, cliAppID, cliProxyURL, policyDigest string
+		var cliDomains []string
+		if remote, ok := s.RemoteApp(slug); ok {
+			// A remote app is mounted as its own MCP server named after
+			// the app, so its tools keep their names and schemas. The
+			// entry replaces a same-named server from the runtime's local
+			// config for this run.
+			provider, serverName, name = RemoteProvider, remote.Slug, remote.Name
+			servers[remote.Slug] = gatewayServer{Type: "http", URL: s.remoteGatewayURL(remote.Slug)}
+			if acct, row, err := s.resolveRemoteConnection(ctx, agent.WorkspaceID, originatorUserID, slug, app.AccountScope); err == nil {
+				status = "connected"
+				policyDigest = computeActionPolicyDigest(
+					acct.scope, level, util.UUIDToString(acct.connectionID), "",
+					remoteConnectionRevision(row), acct.owner,
+					rulesByKey[ruleBucketKey{slug: slug, owner: acct.owner}],
+					overridesBySlug[slug],
+				)
+			}
+		} else if s.IsCLIApp(slug) {
+			provider, serverName, name = CLIProvider, "lark-cli", LarkAppName
+			cliProxyURL = s.larkProxyURL()
+			if acct, conn, err := s.resolveLarkAccount(ctx, agent.WorkspaceID, originatorUserID, app.AccountScope); err == nil {
+				status = "connected"
+				cliBrand = conn.Brand
+				cliAppID = conn.AppID
+				cliDomains = DomainsFromScopes(conn.GrantedScopes)
+				policyDigest = larkPolicyDigest(acct.scope, level, conn)
+			}
+		} else if app.AccountScope == ScopeTeam {
+			if row, ok := team[app.ToolkitSlug]; ok {
+				status = "connected"
+				policyDigest = computeActionPolicyDigest(
+					ScopeTeam, level, util.UUIDToString(row.ID), row.ConnectedAccountID,
+					composioConnectionRevision(row.AuthConfigID, row.UpdatedAt), pgtype.UUID{},
+					rulesByKey[ruleBucketKey{slug: slug, owner: pgtype.UUID{}}],
+					overridesBySlug[slug],
+				)
+			}
+		} else if row, ok := personal[app.ToolkitSlug]; ok {
+			status = "connected"
+			policyDigest = computeActionPolicyDigest(
+				ScopePersonal, level, util.UUIDToString(row.ID), row.ConnectedAccountID,
+				composioConnectionRevision(row.AuthConfigID, row.UpdatedAt), originatorUserID,
+				rulesByKey[ruleBucketKey{slug: slug, owner: originatorUserID}],
+				overridesBySlug[slug],
+			)
+		}
 		meta = append(meta, runtimeapps.ConnectedApp{
-			Provider:      Provider,
-			ServerName:    GatewayServerName,
+			Provider:      provider,
+			ServerName:    serverName,
 			ToolkitSlug:   app.ToolkitSlug,
-			ToolkitName:   runtimeapps.DisplayNameForToolkitSlug(app.ToolkitSlug),
+			ToolkitName:   name,
 			AccountScope:  app.AccountScope,
 			Level:         level,
 			AccountStatus: status,
+			PolicyDigest:  policyDigest,
+			CLIBrand:      cliBrand,
+			CLIAppID:      cliAppID,
+			CLIProxyURL:   cliProxyURL,
+			CLIDomains:    cliDomains,
 		})
 	}
-	if len(meta) == 0 {
+	if len(meta) == 0 && !originatorUserID.Valid {
 		return runtimeapps.MCPOverlayResult{}, nil
 	}
-	raw, err := json.Marshal(gatewayOverlay{MCPServers: map[string]gatewayServer{
-		GatewayServerName: {Type: "http", URL: s.gatewayURL},
-	}})
+	raw, err := json.Marshal(gatewayOverlay{MCPServers: servers})
 	if err != nil {
 		return runtimeapps.MCPOverlayResult{}, err
 	}
 	return runtimeapps.MCPOverlayResult{MCPOverlay: raw, ConnectedApps: meta}, nil
 }
 
-// AuthorizeOverlay adds a token for taskID to the gateway entry of a stored
-// overlay. Overlays without a gateway entry are returned unchanged.
+func (s *Service) remoteGatewayURL(slug string) string {
+	return s.gatewayURL + "/" + slug
+}
+
+func formatPolicyTimestamp(ts pgtype.Timestamptz) string {
+	if !ts.Valid {
+		return ""
+	}
+	return ts.Time.UTC().Format(time.RFC3339Nano)
+}
+
+// remoteConnectionRevision captures in-place OAuth re-authorization metadata on
+// a remote_app_connection row whose primary key ID stays unchanged across
+// UpsertRemoteAppConnection conflicts. Routine background token refreshes only
+// update access_token/refresh_token/expires_at/updated_at (not connected_at,
+// connected_by, or oauth_client_id), so warm sessions stay hot until an actual
+// re-authorization occurs.
+func remoteConnectionRevision(row db.RemoteAppConnection) string {
+	return util.UUIDToString(row.OauthClientID) + "|" + util.UUIDToString(row.ConnectedBy) + "|" + formatPolicyTimestamp(row.ConnectedAt)
+}
+
+func composioConnectionRevision(authConfigID string, updatedAt pgtype.Timestamptz) string {
+	return strings.TrimSpace(authConfigID) + "|" + formatPolicyTimestamp(updatedAt)
+}
+
+func computeActionPolicyDigest(
+	scope, level, connectionID, externalAccountID, connectionRevision string,
+	owner pgtype.UUID,
+	rules []db.AppActionRule,
+	classOverrides map[string]string,
+) string {
+	h := sha256.New()
+	write := func(v string) {
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	write(scope)
+	write(level)
+	write(connectionID)
+	write(externalAccountID)
+	write(connectionRevision)
+	if owner.Valid {
+		write(util.UUIDToString(owner))
+	} else {
+		write("")
+	}
+	if len(rules) > 0 {
+		pairs := make([]string, 0, len(rules))
+		for _, r := range rules {
+			pairs = append(pairs, r.ActionClass+"="+r.Policy)
+		}
+		sort.Strings(pairs)
+		for _, pair := range pairs {
+			write("rule:" + pair)
+		}
+	}
+	if len(classOverrides) > 0 {
+		pairs := make([]string, 0, len(classOverrides))
+		for toolSlug, actionClass := range classOverrides {
+			pairs = append(pairs, strings.ToUpper(toolSlug)+"="+actionClass)
+		}
+		sort.Strings(pairs)
+		for _, pair := range pairs {
+			write("class:" + pair)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func larkPolicyDigest(scope, level string, conn db.LarkAppConnection) string {
+	h := sha256.New()
+	write := func(v string) {
+		_, _ = h.Write([]byte(v))
+		_, _ = h.Write([]byte{0})
+	}
+	write(scope)
+	write(level)
+	write(util.UUIDToString(conn.ID))
+	write(strconv.FormatInt(conn.AuthVersion, 10))
+	write(formatPolicyTimestamp(conn.ConnectedAt))
+	write(strings.TrimSpace(conn.Brand))
+	write(strings.TrimSpace(conn.AppID))
+	write(strings.TrimSpace(conn.OpenID))
+	scopes := strings.Fields(conn.GrantedScopes)
+	sort.Strings(scopes)
+	for _, sc := range scopes {
+		write(sc)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// AuthorizeOverlay adds a token for taskID to every gateway entry of a stored
+// overlay: the meta gateway and each remote app's server. Overlays without a
+// gateway entry are returned unchanged.
 func (s *Service) AuthorizeOverlay(overlay []byte, taskID pgtype.UUID) ([]byte, error) {
 	var parsed struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
@@ -283,27 +529,37 @@ func (s *Service) AuthorizeOverlay(overlay []byte, taskID pgtype.UUID) ([]byte, 
 	if err := json.Unmarshal(overlay, &parsed); err != nil {
 		return nil, err
 	}
-	entry, ok := parsed.MCPServers[GatewayServerName]
-	if !ok {
+	if _, ok := parsed.MCPServers[GatewayServerName]; !ok {
 		return overlay, nil
-	}
-	var server gatewayServer
-	if err := json.Unmarshal(entry, &server); err != nil {
-		return nil, err
 	}
 	token, err := SignTaskToken(s.secret, util.UUIDToString(taskID), s.now().Add(tokenTTL))
 	if err != nil {
 		return nil, err
 	}
-	server.Type = "http"
-	server.URL = s.gatewayURL
-	server.Headers = map[string]string{"Authorization": "Bearer " + token}
-	raw, err := json.Marshal(server)
-	if err != nil {
-		return nil, err
+	for name, entry := range parsed.MCPServers {
+		url := s.gatewayURL
+		if name != GatewayServerName {
+			var server gatewayServer
+			if err := json.Unmarshal(entry, &server); err != nil || server.URL != s.remoteGatewayURL(name) {
+				continue
+			}
+			url = server.URL
+		}
+		raw, err := json.Marshal(gatewayServer{
+			Type: "http", URL: url, Headers: map[string]string{"Authorization": "Bearer " + token},
+		})
+		if err != nil {
+			return nil, err
+		}
+		parsed.MCPServers[name] = raw
 	}
-	parsed.MCPServers[GatewayServerName] = raw
 	return json.Marshal(map[string]any{"mcpServers": parsed.MCPServers})
+}
+
+// MintTaskToken signs a task-scoped apps gateway token for daemon-managed
+// brokers (such as the local Lark auth sidecar).
+func (s *Service) MintTaskToken(taskID pgtype.UUID) (string, error) {
+	return SignTaskToken(s.secret, util.UUIDToString(taskID), s.now().Add(tokenTTL))
 }
 
 func (s *Service) activeTeamAccounts(ctx context.Context, workspaceID pgtype.UUID) (map[string]db.WorkspaceComposioConnection, error) {
@@ -324,8 +580,8 @@ func (s *Service) activeTeamAccounts(ctx context.Context, workspaceID pgtype.UUI
 	return out, nil
 }
 
-func (s *Service) activePersonalAccounts(ctx context.Context, userID pgtype.UUID) (map[string]db.UserComposioConnection, error) {
-	rows, err := s.q.ListActiveUserComposioConnections(ctx, userID)
+func (s *Service) activePersonalAccounts(ctx context.Context, workspaceID, userID pgtype.UUID) (map[string]db.UserComposioConnection, error) {
+	rows, err := s.q.ListActiveUserComposioConnections(ctx, db.ListActiveUserComposioConnectionsParams{UserID: userID, WorkspaceID: workspaceID})
 	if err != nil {
 		return nil, fmt.Errorf("connectedapps: list personal accounts: %w", err)
 	}
@@ -347,11 +603,23 @@ type account struct {
 	connectionID       pgtype.UUID
 	// owner is the member whose personal account it is; invalid for team.
 	owner pgtype.UUID
+	// remote marks a remote MCP app account; connectionID is then a
+	// remote_app_connection row.
+	remote bool
+	// cli marks a native CLI app account (e.g. lark_app_connection).
+	cli bool
 }
 
 // resolveAccount finds the account an app acts as for a run: the workspace's
 // team account, or the personal account of the member who triggered the run.
 func (s *Service) resolveAccount(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, error) {
+	if _, ok := s.RemoteApp(slug); ok {
+		return s.resolveRemoteAccount(ctx, workspaceID, triggeredBy, NormalizeSlug(slug), scope)
+	}
+	if s.IsCLIApp(slug) {
+		acct, _, err := s.resolveLarkAccount(ctx, workspaceID, triggeredBy, scope)
+		return acct, err
+	}
 	if scope == ScopeTeam {
 		team, err := s.activeTeamAccounts(ctx, workspaceID)
 		if err != nil {
@@ -366,7 +634,7 @@ func (s *Service) resolveAccount(ctx context.Context, workspaceID, triggeredBy p
 	if !triggeredBy.Valid {
 		return account{}, ErrAccountMissing
 	}
-	personal, err := s.activePersonalAccounts(ctx, triggeredBy)
+	personal, err := s.activePersonalAccounts(ctx, workspaceID, triggeredBy)
 	if err != nil {
 		return account{}, err
 	}
@@ -396,6 +664,14 @@ func (s *Service) accountRule(ctx context.Context, workspaceID pgtype.UUID, slug
 }
 
 func (s *Service) touch(ctx context.Context, workspaceID pgtype.UUID, acct account) {
+	if acct.remote {
+		_ = s.q.TouchRemoteAppConnection(ctx, acct.connectionID)
+		return
+	}
+	if acct.cli {
+		_ = s.q.TouchLarkAppConnection(ctx, acct.connectionID)
+		return
+	}
 	if acct.scope == ScopeTeam {
 		_ = s.q.TouchWorkspaceComposioConnection(ctx, db.TouchWorkspaceComposioConnectionParams{ID: acct.connectionID, WorkspaceID: workspaceID})
 		return
@@ -409,6 +685,9 @@ type toolCall struct {
 	toolkit, tool, class, outcome                                     string
 	requestID                                                         pgtype.UUID
 	err                                                               string
+	// meteredPeriod is the start of the period the monthly app call allowance
+	// counted the call in; zero when it was not counted.
+	meteredPeriod time.Time
 }
 
 // Upstream errors can contain tool arguments or private app data. Log only
@@ -442,6 +721,7 @@ func (s *Service) recordCall(ctx context.Context, c toolCall) {
 		Outcome:            c.outcome,
 		RequestID:          c.requestID,
 		Error:              pgtype.Text{String: c.err, Valid: c.err != ""},
+		MeteredPeriodStart: pgtype.Timestamptz{Time: c.meteredPeriod, Valid: !c.meteredPeriod.IsZero()},
 	})
 	if s.bus != nil && c.issueID.Valid {
 		s.bus.Publish(events.Event{

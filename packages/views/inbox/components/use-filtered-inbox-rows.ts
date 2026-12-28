@@ -69,9 +69,10 @@ export function useFilteredInboxRows(wsId: string, openKey: string | null, enabl
   );
   // "Active" is the running-or-queued rule the Inbox page and the row badges use.
   const { data: tasks = EMPTY_TASKS } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: enabled && !!wsId });
+  const { activityByIssueId } = useMemo(() => deriveIssueSurfaceActivity(tasks), [tasks]);
   const activeIssueIds = useMemo(
-    () => new Set(deriveIssueSurfaceActivity(tasks).activityByIssueId.keys()),
-    [tasks],
+    () => new Set(activityByIssueId.keys()),
+    [activityByIssueId],
   );
   // Only an agent filter reads the snapshot, so task churn leaves the list alone while it is off.
   const agentIssueIds = filters.agent ? activeIssueIds : undefined;
@@ -109,6 +110,8 @@ export function useFilteredInboxRows(wsId: string, openKey: string | null, enabl
     filtered: inboxFilterCount(filters) > 0,
     priorityFilterSupport,
     issueFieldsSupport,
+    activityByIssueId,
     activeIssueIds,
+    agentFilter: filters.agent,
   };
 }

@@ -2,19 +2,37 @@
 
 import { cleanup, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { WorkingAgentSummary } from "@multica/core/types";
+import type { AgentTask, WorkingAgentSummary } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 
 const mockState = vi.hoisted(() => ({
   avatarAgentIds: undefined as readonly string[] | undefined,
   buttonVariant: undefined as string | undefined,
+  snapshot: [] as AgentTask[],
 }));
+
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
+}));
+
+vi.mock("@tanstack/react-query", async () => {
+  const actual =
+    await vi.importActual<typeof import("@tanstack/react-query")>(
+      "@tanstack/react-query",
+    );
+  return {
+    ...actual,
+    useQuery: () => ({ data: mockState.snapshot }),
+  };
+});
 
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({
-    getActorName: (_type: string, id: string) => `Agent ${id}`,
+    getActorName: (type: string, id: string) =>
+      type === "squad" ? `Squad ${id}` : `Agent ${id}`,
     getActorInitials: () => "AG",
     getActorAvatarUrl: () => null,
+    hasActor: () => true,
   }),
 }));
 
@@ -108,40 +126,9 @@ describe("WorkspaceAgentWorkingChip", () => {
     expect(screen.getByText(EMPTY_HOVER)).toBeTruthy();
   });
 
-  it("renders an indeterminate label while the projection is unresolved", () => {
-    renderWithI18n(
-      <WorkspaceAgentWorkingChip
-        value={false}
-        onToggle={() => {}}
-        agents={undefined}
-      />,
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Agents working: —" }),
-    ).toBeTruthy();
-    expect(screen.queryByTestId("agent-avatar-stack")).toBeNull();
-  });
-
-  // Regression: the chip passed `agents ?? []` to the hover body, so an
-  // unresolved projection rendered "No agents working right now" — an assertion
-  // of zero on no evidence, from the one surface with room to say otherwise.
-  it("does not let the hover body downgrade an unresolved projection to zero", () => {
-    renderWithI18n(
-      <WorkspaceAgentWorkingChip
-        value={false}
-        onToggle={() => {}}
-        agents={undefined}
-      />,
-    );
-
-    expect(screen.getByTestId("hover-content").textContent).toBe(UNKNOWN_HOVER);
-    expect(screen.queryByText(EMPTY_HOVER)).toBeNull();
-  });
-
   // The neutral tier's muted text is what reads as "idle", so it must not be
   // worn while the answer is still unknown.
-  it("does not dim the chip while the projection is unresolved", () => {
+  it("shows an unknown count on the chip and hover card until the projection resolves", () => {
     renderWithI18n(
       <WorkspaceAgentWorkingChip
         value={false}
@@ -153,6 +140,9 @@ describe("WorkspaceAgentWorkingChip", () => {
     const button = screen.getByRole("button", { name: "Agents working: —" });
     expect(mockState.buttonVariant).toBe("outline");
     expect(button.className).not.toContain("text-muted-foreground");
+    expect(screen.queryByTestId("agent-avatar-stack")).toBeNull();
+    expect(screen.getByTestId("hover-content").textContent).toBe(UNKNOWN_HOVER);
+    expect(screen.queryByText(EMPTY_HOVER)).toBeNull();
   });
 
   it("keeps the active filter visually selected after the final agent stops", () => {

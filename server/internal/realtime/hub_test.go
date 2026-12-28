@@ -70,7 +70,7 @@ func (s staticPATResolver) ResolveToken(_ context.Context, token string) (string
 func TestAuthenticateTokenRejectsTemporarilyDisabledJWTUser(t *testing.T) {
 	token := makeTestTokenForUser(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f", "")
 
-	uid, errMsg := authenticateToken(token, nil, context.Background())
+	uid, errMsg := authenticateToken(token, "", nil, context.Background())
 	if uid != "" {
 		t.Fatalf("expected no user ID, got %q", uid)
 	}
@@ -80,7 +80,7 @@ func TestAuthenticateTokenRejectsTemporarilyDisabledJWTUser(t *testing.T) {
 }
 
 func TestAuthenticateTokenRejectsTemporarilyDisabledPATUser(t *testing.T) {
-	uid, errMsg := authenticateToken("mul_disabled", staticPATResolver{
+	uid, errMsg := authenticateToken("mul_disabled", "", staticPATResolver{
 		"mul_disabled": "1d542296-17c6-484a-9914-dcee589be116",
 	}, context.Background())
 	if uid != "" {
@@ -88,6 +88,38 @@ func TestAuthenticateTokenRejectsTemporarilyDisabledPATUser(t *testing.T) {
 	}
 	if !strings.Contains(errMsg, "account disabled") {
 		t.Fatalf("expected account disabled error, got %q", errMsg)
+	}
+}
+
+type workspaceScopedPATResolver struct {
+	token       string
+	userID      string
+	workspaceID string
+}
+
+func (r workspaceScopedPATResolver) ResolveToken(_ context.Context, _ string) (string, bool) {
+	return "", false
+}
+
+func (r workspaceScopedPATResolver) ResolveTokenForWorkspace(_ context.Context, token, workspaceID string) (string, bool) {
+	if token != r.token || workspaceID != r.workspaceID {
+		return "", false
+	}
+	return r.userID, true
+}
+
+func TestAuthenticateTokenEnforcesWorkspaceScopedPAT(t *testing.T) {
+	resolver := workspaceScopedPATResolver{
+		token:       "mul_ws_locked",
+		userID:      "22222222-2222-2222-2222-222222222222",
+		workspaceID: "ws-allowed",
+	}
+
+	if uid, errMsg := authenticateToken("mul_ws_locked", "ws-other", resolver, context.Background()); uid != "" || errMsg == "" {
+		t.Fatalf("mismatched workspace must fail; got uid=%q err=%q", uid, errMsg)
+	}
+	if uid, errMsg := authenticateToken("mul_ws_locked", "ws-allowed", resolver, context.Background()); uid != resolver.userID || errMsg != "" {
+		t.Fatalf("matching workspace must pass; got uid=%q err=%q", uid, errMsg)
 	}
 }
 
@@ -138,6 +170,41 @@ type failingScopeAuthorizer struct{}
 
 func (failingScopeAuthorizer) AuthorizeScope(context.Context, string, string, string, string) (bool, error) {
 	return false, errors.New("database unavailable")
+}
+
+// deadlineScopeAuthorizer records whether the lookup it was handed can run
+// out, then fails it the way an expired deadline would.
+type deadlineScopeAuthorizer struct{ deadline chan time.Duration }
+
+func (a deadlineScopeAuthorizer) AuthorizeScope(ctx context.Context, _, _, _, _ string) (bool, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		a.deadline <- time.Until(deadline)
+	} else {
+		a.deadline <- -1
+	}
+	return false, context.DeadlineExceeded
+}
+
+func TestClientHandleSubscribeBoundsTheAuthorizationLookup(t *testing.T) {
+	hub := NewHub()
+	auth := deadlineScopeAuthorizer{deadline: make(chan time.Duration, 1)}
+	hub.SetAuthorizer(auth)
+	client := &Client{
+		hub:           hub,
+		send:          make(chan []byte, 1),
+		userID:        testUserID,
+		workspaceID:   testWorkspaceID,
+		subscriptions: make(map[scopeKey]bool),
+	}
+
+	client.handleSubscribe(ScopeTask, "task-id")
+
+	if left := <-auth.deadline; left <= 0 || left > scopeAuthorizeTimeout {
+		t.Fatalf("authorization lookup has %v left, want a deadline within %v", left, scopeAuthorizeTimeout)
+	}
+	if raw := <-client.send; !strings.Contains(string(raw), `"lookup_failed"`) {
+		t.Fatalf("expected lookup_failed, got %s", raw)
+	}
 }
 
 func TestClientHandleSubscribeReportsLookupFailure(t *testing.T) {
@@ -655,5 +722,49 @@ func TestReadPump_AcceptsFrameUnderReadLimit(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "pong") {
 		t.Fatalf("got %s, want a pong frame", raw)
+	}
+}
+
+// A cookie handshake refused by ACCESS_ALLOWED_EMAILS is 403, like a
+// disabled account: the credential is valid, so it must not read as a 401.
+func TestHandleWebSocket_CookieHandshakeOutsideAccessAllowlist(t *testing.T) {
+	a, err := auth.ParseAccessAllowlist("*@allowed.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetAccessAllowlist(a)
+	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+
+	hub := NewHub()
+	for email, want := range map[string]int{
+		"member@other.example": http.StatusForbidden,
+		// No email claim and no lookup to resolve one: denied.
+		"": http.StatusForbidden,
+	} {
+		t.Run(email, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/ws?workspace_id="+testWorkspaceID, nil)
+			req.AddCookie(&http.Cookie{Name: auth.AuthCookieName, Value: makeTestTokenForUser(t, "", email)})
+			w := httptest.NewRecorder()
+			HandleWebSocket(hub, &mockMembershipChecker{}, nil, nil, w, req)
+			if w.Code != want {
+				t.Fatalf("status = %d, want %d: %s", w.Code, want, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), auth.AccessNotAllowedCode) {
+				t.Fatalf("body must carry %q: %s", auth.AccessNotAllowedCode, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandshakeAuthStatus(t *testing.T) {
+	for msg, want := range map[string]int{
+		auth.AccessNotAllowedBody:   http.StatusForbidden,
+		wsAccountDisabledMessage:    http.StatusForbidden,
+		wsAccessCheckFailedMessage:  http.StatusServiceUnavailable,
+		`{"error":"invalid token"}`: http.StatusUnauthorized,
+	} {
+		if got := handshakeAuthStatus(msg); got != want {
+			t.Errorf("handshakeAuthStatus(%s) = %d, want %d", msg, got, want)
+		}
 	}
 }

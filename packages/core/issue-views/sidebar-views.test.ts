@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { reorderVisibleIds } from "../navigation/reorder-visible-ids";
 import type { IssueView } from "../api/schemas";
 import {
   defaultSidebarViewOrder,
   migrateSidebarViewOrder,
-  reorderSidebarViewOrder,
   resolveSidebarViewItems,
-  withLaterBuiltins,
 } from "./sidebar-views";
 
 const view = (id: string, owner_id: string): IssueView => ({
@@ -33,7 +32,6 @@ describe("defaultSidebarViewOrder", () => {
       "builtin:my_work",
       "builtin:working",
       "builtin:subscribed",
-      "builtin:snoozed",
       "view:a",
       "view:c",
     ]);
@@ -84,35 +82,10 @@ describe("migrateSidebarViewOrder", () => {
   });
 });
 
-describe("withLaterBuiltins", () => {
-  it("adds Snoozed after Subscribed to an order saved before it existed", () => {
-    expect(withLaterBuiltins(["builtin:subscribed", "view:a"], [])).toEqual([
-      "builtin:subscribed",
-      "builtin:snoozed",
-      "view:a",
-    ]);
-  });
-
-  it("puts it after the last built-in when Subscribed was removed", () => {
-    expect(withLaterBuiltins(["view:a", "builtin:my_work", "view:b"], [])).toEqual([
-      "view:a",
-      "builtin:my_work",
-      "builtin:snoozed",
-      "view:b",
-    ]);
-  });
-
-  it("leaves an order that holds it, or hid it, alone", () => {
-    const moved = ["builtin:snoozed", "builtin:subscribed"];
-    expect(withLaterBuiltins(moved, [])).toEqual(moved);
-    expect(withLaterBuiltins(["builtin:subscribed"], ["builtin:snoozed"])).toEqual(["builtin:subscribed"]);
-  });
-});
-
-describe("reorderSidebarViewOrder", () => {
+describe("reorderVisibleIds", () => {
   it("moves visible ids and keeps unresolved ones in their slots", () => {
     expect(
-      reorderSidebarViewOrder(
+      reorderVisibleIds(
         ["builtin:my_work", "view:loading", "view:a", "builtin:all_issues"],
         ["builtin:all_issues", "builtin:my_work", "view:a"],
       ),
@@ -120,6 +93,6 @@ describe("reorderSidebarViewOrder", () => {
   });
 
   it("appends visible ids the stored order did not have", () => {
-    expect(reorderSidebarViewOrder(["view:a", "view:a"], ["view:b", "view:a"])).toEqual(["view:b", "view:a"]);
+    expect(reorderVisibleIds(["view:a", "view:a"], ["view:b", "view:a"])).toEqual(["view:b", "view:a"]);
   });
 });

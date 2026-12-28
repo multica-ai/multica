@@ -109,7 +109,7 @@ function AgentPickerRow({
       onClick={() => onToggle(agent)}
       aria-pressed={selected}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
+        "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors",
         hasAll
           ? "opacity-50"
           : selected
@@ -383,7 +383,7 @@ export function AddToAgentDialog({
           >
             {saving ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.actions.adding)}
               </>
             ) : (
@@ -486,7 +486,7 @@ export function DeleteSkillsDialog({
           >
             {deleting ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.detail.delete_dialog.deleting)}
               </>
             ) : (
@@ -616,7 +616,7 @@ export function UpdateSkillsDialog({
           >
             {updating ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.actions.update_updating, {
                   done: progress,
                   total: rows.length,

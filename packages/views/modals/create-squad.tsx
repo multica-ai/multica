@@ -28,6 +28,7 @@ import {
 } from "@multica/ui/components/ui/popover";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
+import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Label } from "@multica/ui/components/ui/label";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { toast } from "sonner";
@@ -53,7 +54,15 @@ type SelectedMember = {
 // How many chips we show inline before collapsing the tail into "+N".
 const CHIP_DISPLAY_LIMIT = 3;
 
-export function CreateSquadModal({ onClose }: { onClose: () => void }) {
+export function CreateSquadModal({
+  open = true,
+  onClose,
+  onOpenChangeComplete,
+}: {
+  open?: boolean;
+  onClose: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+}) {
   const { t } = useT("modals");
   const router = useNavigation();
   const wsPaths = useWorkspacePaths();
@@ -141,7 +150,11 @@ export function CreateSquadModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => { if (!v) onClose(); }}
+      onOpenChangeComplete={onOpenChangeComplete}
+    >
       <DialogContent className="p-0 gap-0 flex flex-col overflow-hidden !top-1/2 !left-1/2 !-translate-x-1/2 !-translate-y-1/2 !w-full !max-w-2xl !h-[85%]">
         <DialogHeader className="border-b px-5 py-3 space-y-0">
           <DialogTitle className="text-title-sm font-semibold">
@@ -184,13 +197,13 @@ export function CreateSquadModal({ onClose }: { onClose: () => void }) {
                   <Label className="text-caption text-muted-foreground">
                     {t(($) => $.create_squad.description_label)}
                   </Label>
-                  <Input
-                    type="text"
+                  <Textarea
+                    rows={3}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder={t(($) => $.create_squad.description_placeholder)}
                     maxLength={AGENT_DESCRIPTION_MAX_LENGTH}
-                    className="mt-1"
+                    className="mt-1 field-sizing-fixed resize-y"
                   />
                   <div className="mt-1">
                     <CharCounter
@@ -287,7 +300,7 @@ function LeaderPicker({
       </p>
 
       {noAgents ? (
-        <div className="flex items-center gap-2 rounded-lg border border-dashed bg-muted/30 px-3 py-2.5 text-body text-muted-foreground">
+        <div className="flex items-center gap-2 rounded-lg border border-dashed bg-muted/30 p-3 text-body text-muted-foreground">
           {t(($) => $.create_squad.no_agents)}
         </div>
       ) : (
@@ -298,7 +311,7 @@ function LeaderPicker({
             if (!v) setFilter("");
           }}
         >
-          <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-body transition-colors hover:bg-muted">
+          <PopoverTrigger className="flex w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background p-3 text-left text-body transition-colors hover:bg-muted">
             {selected ? (
               <ActorAvatar actorType="agent" actorId={selected.id} size="sm" showStatusDot />
             ) : (
@@ -478,7 +491,7 @@ function AdditionalMembersPicker({
               aria-expanded={open}
               aria-controls="squad-member-listbox"
               tabIndex={0}
-              className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left text-body transition-colors hover:bg-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-border bg-background p-3 text-left text-body transition-colors hover:bg-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
             >
               {value.length === 0 ? (
                 <>

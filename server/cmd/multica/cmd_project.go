@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/util"
 )
 
 var projectCmd = &cobra.Command{
@@ -24,9 +25,10 @@ var projectListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List projects in the workspace",
 	Long: "List projects in the workspace.\n\n" +
-		"--status, --priority and --lead take several values, repeated or comma-separated;\n" +
-		"a project matches when it has any of them. --lead takes a member or agent name\n" +
-		"(fuzzy match), me, or none for projects without a lead.\n\n" +
+		"--status, --priority, --lead and --lead-agent take several values, repeated or\n" +
+		"comma-separated; a project matches when it has any of them. --lead filters by\n" +
+		"project lead metadata (member or agent name, me, or none); --lead-agent filters\n" +
+		"by Lead Agent (agent name, ID, or none for projects without a Lead Agent).\n\n" +
 		"Without --limit every matching project is listed. --output json prints the\n" +
 		"projects as an array, as before; when --limit leaves more, a hint with the next\n" +
 		"--offset goes to stderr.",
@@ -38,6 +40,51 @@ var projectGetCmd = &cobra.Command{
 	Short: "Get project details",
 	Args:  exactArgs(1),
 	RunE:  runProjectGet,
+}
+
+var projectProgressCmd = &cobra.Command{
+	Use:   "progress <id>",
+	Short: "Show project progress: completed vs. scope, weekly trend and forecast",
+	Long: `Show project progress.
+
+Scope is every issue in the project except cancelled ones (closed category).
+Completed counts issues in the done category; started issues are tracked but
+do not add to the percentage. Each issue counts as one.
+
+--history prints the weekly trend (scope, started, completed per week).
+--by assignee breaks scope and completion down per assignee; --by label does
+the same per label, where an issue with several labels counts under each.
+JSON output always carries the full response.`,
+	Args: exactArgs(1),
+	RunE: runProjectProgress,
+}
+
+var projectOverviewCmd = &cobra.Command{
+	Use:   "overview <id>",
+	Short: "Show everything on a project's Overview in one read",
+	Long: `Show a project's Overview: the project itself (description included),
+its progress with weekly history, forecast and breakdowns by assignee and
+label, its attached resources, the agents running on its issues now and its
+most recent activity.
+
+The JSON shape is {"project": ..., "progress": ..., "resources": [...],
+"working_agents": [...], "activity": [...]}; new Overview sections are added
+as new top-level keys.`,
+	Args: exactArgs(1),
+	RunE: runProjectOverview,
+}
+
+var projectActivityCmd = &cobra.Command{
+	Use:   "activity <id>",
+	Short: "List recent activity on a project's issues, newest first",
+	Long: `List recent activity on a project's issues, newest first: issues created,
+and changes to status, assignee, priority, dates and title. Description edits
+and run bookkeeping stay on each issue's own timeline.
+
+When more entries exist, the cursor for the next page goes to stderr; pass it
+back with --before. --output json prints {"entries": [...], "next_cursor": ...}.`,
+	Args: exactArgs(1),
+	RunE: runProjectActivity,
 }
 
 var projectCreateCmd = &cobra.Command{
@@ -174,6 +221,9 @@ func validateProjectStatus(status string) error {
 func init() {
 	projectCmd.AddCommand(projectListCmd)
 	projectCmd.AddCommand(projectGetCmd)
+	projectCmd.AddCommand(projectProgressCmd)
+	projectCmd.AddCommand(projectOverviewCmd)
+	projectCmd.AddCommand(projectActivityCmd)
 	projectCmd.AddCommand(projectCreateCmd)
 	projectCmd.AddCommand(projectUpdateCmd)
 	projectCmd.AddCommand(projectDeleteCmd)
@@ -200,18 +250,16 @@ func init() {
 	// project get
 	projectGetCmd.Flags().String("output", "json", "Output format: table or json")
 
+	projectProgressCmd.Flags().String("output", "table", "Output format: table or json")
+	projectOverviewCmd.Flags().String("output", "json", "Output format: table or json")
+	projectProgressCmd.Flags().Bool("history", false, "Print the weekly trend")
+	projectProgressCmd.Flags().String("by", "", "Break progress down by: assignee or label")
+	projectActivityCmd.Flags().String("output", "table", "Output format: table or json")
+	projectActivityCmd.Flags().Int("limit", 30, "Entries per page (max 100)")
+	projectActivityCmd.Flags().String("before", "", "Cursor from a previous page, to read older entries")
+
 	// project create
-	projectCreateCmd.Flags().String("title", "", "Project title (required)")
-	projectCreateCmd.Flags().String("description", "", "Project description")
-	projectCreateCmd.Flags().String("status", "", "Project status")
-	projectCreateCmd.Flags().String("icon", "", "Project icon (emoji)")
-	projectCreateCmd.Flags().String("lead", "", "Lead name (member or agent)")
-	projectCreateCmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
-	projectCreateCmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
-	projectCreateCmd.Flags().StringArray("repo", nil, "Attach a github_repo resource by URL (may be repeated)")
-	projectCreateCmd.Flags().String("visibility", "", "Who can see the project: workspace (default) or private (its members only)")
-	projectCreateCmd.Flags().StringArray("member", nil, "Member of a private project (name, email or user id; may be repeated). You are always added")
-	projectCreateCmd.Flags().String("output", "json", "Output format: table or json")
+	registerProjectCreateFlags(projectCreateCmd)
 
 	// project resource list
 	projectResourceListCmd.Flags().String("output", "table", "Output format: table or json")
@@ -224,6 +272,7 @@ func init() {
 	projectResourceAddCmd.Flags().String("type", "github_repo", "Resource type (e.g. github_repo, local_directory — see docs)")
 	projectResourceAddCmd.Flags().String("url", "", "Shortcut: the repo URL (only used when --type github_repo)")
 	projectResourceAddCmd.Flags().String("default-branch-hint", "", "Shortcut: optional default branch hint (only used when --type github_repo)")
+	projectResourceAddCmd.Flags().StringSlice("sparse-paths", nil, "Shortcut: optional cone-mode sparse-checkout directories, comma-separated or repeated (only used when --type github_repo)")
 	projectResourceAddCmd.Flags().String("local-path", "", "Shortcut: absolute path to the working directory (only used when --type local_directory)")
 	projectResourceAddCmd.Flags().String("daemon-id", "", "Shortcut: id of the daemon that owns the local path (only used when --type local_directory)")
 	projectResourceAddCmd.Flags().String("ref-label", "", "Shortcut: optional label embedded in resource_ref (only used when --type local_directory)")
@@ -236,6 +285,8 @@ func init() {
 	// optional so the caller can edit one thing at a time.
 	projectResourceUpdateCmd.Flags().String("url", "", "Shortcut: new repo URL (github_repo)")
 	projectResourceUpdateCmd.Flags().String("default-branch-hint", "", "Shortcut: new default branch hint (github_repo)")
+	projectResourceUpdateCmd.Flags().StringSlice("sparse-paths", nil, "Shortcut: new cone-mode sparse-checkout directories, comma-separated or repeated (github_repo)")
+	projectResourceUpdateCmd.Flags().Bool("clear-sparse-paths", false, "Shortcut: clear sparse-checkout directories back to full checkout (github_repo)")
 	projectResourceUpdateCmd.Flags().String("local-path", "", "Shortcut: new absolute local path (local_directory)")
 	projectResourceUpdateCmd.Flags().String("daemon-id", "", "Shortcut: new daemon id (local_directory)")
 	projectResourceUpdateCmd.Flags().String("ref-label", "", "Shortcut: new label embedded in resource_ref (local_directory)")
@@ -250,16 +301,7 @@ func init() {
 	projectResourceRemoveCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// project update
-	projectUpdateCmd.Flags().String("title", "", "New title")
-	projectUpdateCmd.Flags().String("description", "", "New description")
-	projectUpdateCmd.Flags().String("status", "", "New status")
-	projectUpdateCmd.Flags().String("icon", "", "New icon (emoji)")
-	projectUpdateCmd.Flags().String("lead", "", "New lead name (member or agent)")
-	projectUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
-	projectUpdateCmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD; pass empty string to clear)")
-	projectUpdateCmd.Flags().String("visibility", "", "Switch visibility: workspace or private (its members only)")
-	projectUpdateCmd.Flags().StringArray("member", nil, "Members to add with --visibility private, whether the project is switching to private or already is (name, email or user id; may be repeated)")
-	projectUpdateCmd.Flags().String("output", "json", "Output format: table or json")
+	registerProjectUpdateFlags(projectUpdateCmd)
 
 	// project delete
 	projectDeleteCmd.Flags().String("output", "json", "Output format: table or json")
@@ -276,12 +318,48 @@ func init() {
 
 const projectListMaxPageSize = 200
 
+func registerProjectCreateFlags(cmd *cobra.Command) {
+	cmd.Flags().String("title", "", "Project title (required)")
+	cmd.Flags().String("description", "", "Project description")
+	cmd.Flags().String("status", "", "Project status")
+	cmd.Flags().String("icon", "", "Project icon (emoji)")
+	cmd.Flags().String("lead", "", "Project lead metadata (member or agent; does not bind a Lead Agent — use --lead-agent)")
+	cmd.Flags().String("lead-agent", "", "Lead Agent (agent name or ID) — binds the Project's main chat session")
+	cmd.Flags().Bool("kickoff", false, "Trigger a one-time opening greeting from the Lead Agent on creation (requires --lead-agent)")
+	cmd.Flags().Bool("checkin", false, "Enable proactive check-in on creation (requires --lead-agent)")
+	cmd.Flags().String("checkin-every", "", "Proactive check-in interval: 30m, 1h, 4h, or 1d (implies --checkin; requires --lead-agent)")
+	cmd.Flags().String("workflow", "", "Initial workflow (ID, ID prefix, exact name, or default)")
+	cmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
+	cmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
+	cmd.Flags().StringArray("repo", nil, "Attach a github_repo resource by URL (may be repeated)")
+	cmd.Flags().String("visibility", "", "Who can see the project: workspace (default) or private (its members only)")
+	cmd.Flags().StringArray("member", nil, "Member of a private project (name, email or user id; may be repeated). You are always added")
+	cmd.Flags().String("output", "json", "Output format: table or json")
+}
+
+func registerProjectUpdateFlags(cmd *cobra.Command) {
+	cmd.Flags().String("title", "", "New title")
+	cmd.Flags().String("description", "", "New description")
+	cmd.Flags().String("status", "", "New status")
+	cmd.Flags().String("icon", "", "New icon (emoji)")
+	cmd.Flags().String("lead", "", "New project lead metadata (member or agent; does not bind a Lead Agent — use --lead-agent)")
+	cmd.Flags().String("lead-agent", "", "Attach or hot-swap the Lead Agent (agent name or ID)")
+	cmd.Flags().Bool("clear-lead-agent", false, "Unbind the Lead Agent, archive its main chat, cancel queued tasks, and disable check-in")
+	cmd.Flags().Bool("kickoff", false, "Trigger a one-time opening greeting when binding a Lead Agent for the first time (requires --lead-agent)")
+	cmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
+	cmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD; pass empty string to clear)")
+	cmd.Flags().String("visibility", "", "Switch visibility: workspace or private (its members only)")
+	cmd.Flags().StringArray("member", nil, "Members to add with --visibility private, whether the project is switching to private or already is (name, email or user id; may be repeated)")
+	cmd.Flags().String("output", "json", "Output format: table or json")
+}
+
 func registerProjectListFlags(cmd *cobra.Command) {
 	cmd.Flags().String("output", "table", "Output format: table or json")
 	cmd.Flags().Bool("full-id", false, "Show full UUIDs in table output")
 	cmd.Flags().StringSlice("status", nil, "Filter by status: planned, in_progress, paused, completed, cancelled (repeatable or comma-separated)")
 	cmd.Flags().StringSlice("priority", nil, "Filter by priority: urgent, high, medium, low, none (repeatable or comma-separated)")
-	cmd.Flags().StringSlice("lead", nil, "Filter by lead: member or agent name, me, or none (repeatable or comma-separated)")
+	cmd.Flags().StringSlice("lead", nil, "Filter by project lead metadata: member or agent name, me, or none (repeatable or comma-separated)")
+	cmd.Flags().StringSlice("lead-agent", nil, "Filter by Lead Agent: agent name, ID, or none (repeatable or comma-separated)")
 	cmd.Flags().Bool("archived", false, "List archived projects instead of active ones")
 	cmd.Flags().String("search", "", "Only projects whose title contains this text (case-insensitive)")
 	cmd.Flags().String("sort", "", "Sort by: name, priority, status, progress, start_date, due_date, created_at (default) or last_activity_at")
@@ -314,6 +392,13 @@ func runProjectList(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		params.Set("lead", strings.Join(refs, ","))
+	}
+	if leadAgents, _ := cmd.Flags().GetStringSlice("lead-agent"); len(leadAgents) > 0 {
+		refs, err := resolveProjectLeadAgentFilters(ctx, client, leadAgents)
+		if err != nil {
+			return err
+		}
+		params.Set("lead_agent", strings.Join(refs, ","))
 	}
 	if v, _ := cmd.Flags().GetString("search"); v != "" {
 		params.Set("q", v)
@@ -377,7 +462,7 @@ func runProjectList(cmd *cobra.Command, _ []string) error {
 
 	fullID, _ := cmd.Flags().GetBool("full-id")
 	actors := loadActorDisplayLookup(ctx, client)
-	headers := []string{"ID", "TITLE", "STATUS", "PRIORITY", "PROGRESS", "LEAD", "DUE", "LAST ACTIVITY", "CREATED"}
+	headers := []string{"ID", "TITLE", "STATUS", "PRIORITY", "PROGRESS", "LEAD", "LEAD AGENT", "DUE", "LAST ACTIVITY", "CREATED"}
 	rows := make([][]string, 0, len(projectsRaw))
 	for _, raw := range projectsRaw {
 		p, ok := raw.(map[string]any)
@@ -389,8 +474,9 @@ func runProjectList(cmd *cobra.Command, _ []string) error {
 			strVal(p, "title"),
 			strVal(p, "status"),
 			strVal(p, "priority"),
-			formatProjectProgress(p),
+			formatProjectProgress(p["progress"]),
 			formatLead(p, actors),
+			formatLeadAgent(p, actors),
 			strVal(p, "due_date"),
 			dayOf(strVal(p, "last_activity_at")),
 			dayOf(strVal(p, "created_at")),
@@ -406,15 +492,6 @@ func dayOf(ts string) string {
 		return ts[:10]
 	}
 	return ts
-}
-
-func formatProjectProgress(p map[string]any) string {
-	total, _ := p["issue_count"].(float64)
-	if total == 0 {
-		return ""
-	}
-	done, _ := p["done_count"].(float64)
-	return fmt.Sprintf("%d/%d", int(done), int(total))
 }
 
 // resolveProjectLeadFilters turns --lead values into the API's lead refs:
@@ -440,6 +517,24 @@ func resolveProjectLeadFilters(ctx context.Context, client *cli.APIClient, leads
 			}
 			refs = append(refs, actorType+":"+id)
 		}
+	}
+	return refs, nil
+}
+
+// resolveProjectLeadAgentFilters turns --lead-agent values into the API's
+// lead_agent refs: <agent-id> or none.
+func resolveProjectLeadAgentFilters(ctx context.Context, client *cli.APIClient, leadAgents []string) ([]string, error) {
+	refs := make([]string, 0, len(leadAgents))
+	for _, leadAgent := range leadAgents {
+		if strings.EqualFold(strings.TrimSpace(leadAgent), "none") {
+			refs = append(refs, "none")
+			continue
+		}
+		_, id, err := resolveAssignee(ctx, client, leadAgent, agentOnlyKinds)
+		if err != nil {
+			return nil, fmt.Errorf("resolve lead-agent: %w", err)
+		}
+		refs = append(refs, id)
 	}
 	return refs, nil
 }
@@ -475,12 +570,15 @@ func runProjectGet(cmd *cobra.Command, args []string) error {
 	if output == "table" {
 		actors := loadActorDisplayLookup(ctx, client)
 		lead := formatLead(project, actors)
-		headers := []string{"ID", "TITLE", "STATUS", "LEAD", "ARCHIVED", "DESCRIPTION"}
+		headers := []string{"ID", "TITLE", "STATUS", "LEAD", "LEAD AGENT", "CHECK-IN", "PROGRESS", "ARCHIVED", "DESCRIPTION"}
 		rows := [][]string{{
 			strVal(project, "id"),
 			strVal(project, "title"),
 			strVal(project, "status"),
 			lead,
+			formatLeadAgent(project, actors),
+			formatProjectCheckin(project),
+			formatProjectProgress(project["progress"]),
 			formatProjectArchived(project),
 			strVal(project, "description"),
 		}}
@@ -497,6 +595,31 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("--title is required")
 	}
 
+	leadAgentChanged := cmd.Flags().Changed("lead-agent")
+	leadAgentRaw, _ := cmd.Flags().GetString("lead-agent")
+	leadAgentTrimmed := strings.TrimSpace(leadAgentRaw)
+	if leadAgentChanged && leadAgentTrimmed == "" {
+		return fmt.Errorf("--lead-agent cannot be empty")
+	}
+	kickoff, _ := cmd.Flags().GetBool("kickoff")
+	checkin, _ := cmd.Flags().GetBool("checkin")
+	checkinEveryChanged := cmd.Flags().Changed("checkin-every")
+	checkinEveryRaw, _ := cmd.Flags().GetString("checkin-every")
+	if kickoff && leadAgentTrimmed == "" {
+		return fmt.Errorf("--kickoff requires --lead-agent")
+	}
+	if (checkin || checkinEveryChanged) && leadAgentTrimmed == "" {
+		return fmt.Errorf("--checkin and --checkin-every require --lead-agent")
+	}
+	var checkinInterval int32
+	if checkinEveryChanged {
+		var parseErr error
+		checkinInterval, parseErr = parseProjectCheckinInterval(checkinEveryRaw)
+		if parseErr != nil {
+			return parseErr
+		}
+	}
+
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -506,6 +629,16 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	body := map[string]any{"title": title}
+	if cmd.Flags().Changed("workflow") {
+		ref, _ := cmd.Flags().GetString("workflow")
+		if !strings.EqualFold(strings.TrimSpace(ref), "default") {
+			workflow, err := resolveWorkflow(ctx, client, ref)
+			if err != nil {
+				return fmt.Errorf("resolve workflow: %w", err)
+			}
+			body["workflow_id"] = strVal(workflow, "id")
+		}
+	}
 	if v, _ := cmd.Flags().GetString("description"); v != "" {
 		body["description"] = v
 	}
@@ -525,6 +658,22 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 		}
 		body["lead_type"] = aType
 		body["lead_id"] = aID
+	}
+	if leadAgentTrimmed != "" {
+		_, aID, resolveErr := resolveAssignee(ctx, client, leadAgentTrimmed, agentOnlyKinds)
+		if resolveErr != nil {
+			return fmt.Errorf("resolve lead-agent: %w", resolveErr)
+		}
+		body["lead_agent_id"] = aID
+		if kickoff {
+			body["trigger_lead_kickoff"] = true
+		}
+		if checkinEveryChanged {
+			body["checkin_enabled"] = true
+			body["checkin_interval_seconds"] = checkinInterval
+		} else if checkin {
+			body["checkin_enabled"] = true
+		}
 	}
 	if v, _ := cmd.Flags().GetString("start-date"); v != "" {
 		body["start_date"] = v
@@ -578,6 +727,21 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 }
 
 func runProjectUpdate(cmd *cobra.Command, args []string) error {
+	leadAgentChanged := cmd.Flags().Changed("lead-agent")
+	leadAgentRaw, _ := cmd.Flags().GetString("lead-agent")
+	leadAgentTrimmed := strings.TrimSpace(leadAgentRaw)
+	clearLeadAgent, _ := cmd.Flags().GetBool("clear-lead-agent")
+	kickoff, _ := cmd.Flags().GetBool("kickoff")
+	if leadAgentChanged && clearLeadAgent {
+		return fmt.Errorf("--lead-agent and --clear-lead-agent cannot be combined")
+	}
+	if leadAgentChanged && leadAgentTrimmed == "" {
+		return fmt.Errorf("--lead-agent cannot be empty; use --clear-lead-agent to unbind the Lead Agent")
+	}
+	if kickoff && !leadAgentChanged {
+		return fmt.Errorf("--kickoff requires --lead-agent")
+	}
+
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -620,6 +784,18 @@ func runProjectUpdate(cmd *cobra.Command, args []string) error {
 		body["lead_type"] = aType
 		body["lead_id"] = aID
 	}
+	if leadAgentChanged {
+		_, aID, resolveErr := resolveAssignee(ctx, client, leadAgentTrimmed, agentOnlyKinds)
+		if resolveErr != nil {
+			return fmt.Errorf("resolve lead-agent: %w", resolveErr)
+		}
+		body["lead_agent_id"] = aID
+		if kickoff {
+			body["trigger_lead_kickoff"] = true
+		}
+	} else if clearLeadAgent {
+		body["lead_agent_id"] = nil
+	}
 	// Changed() (not "") so an explicit --start-date "" reaches the server as a
 	// clear, mirroring the issue update CLI.
 	if cmd.Flags().Changed("start-date") {
@@ -635,7 +811,7 @@ func runProjectUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use flags like --title, --status, --description, --icon, --lead, --start-date, --due-date, --visibility")
+		return fmt.Errorf("no fields to update; use flags like --title, --status, --description, --icon, --lead, --lead-agent, --clear-lead-agent, --start-date, --due-date, --visibility")
 	}
 
 	// Servers before MUL-9325 read member_ids only when the visibility
@@ -1090,12 +1266,18 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 		urlSet := cmd.Flags().Changed("url")
 		hintSet := cmd.Flags().Changed("default-branch-hint")
 		refSet := cmd.Flags().Changed("ref")
-		if !urlSet && !hintSet && !refSet {
+		sparseSet := cmd.Flags().Changed("sparse-paths")
+		clearSparse, _ := cmd.Flags().GetBool("clear-sparse-paths")
+		if !urlSet && !hintSet && !refSet && !sparseSet && !clearSparse {
 			return nil, false, nil
 		}
+		if sparseSet && clearSparse {
+			return nil, false, fmt.Errorf("--sparse-paths cannot be combined with --clear-sparse-paths")
+		}
 		ref := map[string]any{}
-		// Seed from the existing row so a `--default-branch-hint` edit doesn't
-		// clobber the `url` (server overwrites resource_ref wholesale).
+		// Seed from the existing row so a partial edit (e.g. --ref or
+		// --default-branch-hint) doesn't clobber url or sparse_paths (server
+		// overwrites resource_ref wholesale).
 		if existingRef != nil {
 			if u, ok := existingRef["url"].(string); ok && strings.TrimSpace(u) != "" {
 				ref["url"] = strings.TrimSpace(u)
@@ -1105,6 +1287,9 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 			}
 			if checkoutRef, ok := existingRef["ref"].(string); ok && strings.TrimSpace(checkoutRef) != "" {
 				ref["ref"] = strings.TrimSpace(checkoutRef)
+			}
+			if sp := existingStringSlice(existingRef, "sparse_paths"); len(sp) > 0 {
+				ref["sparse_paths"] = sp
 			}
 		}
 		if urlSet {
@@ -1130,6 +1315,20 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 			} else {
 				ref["ref"] = checkoutRef
 			}
+		}
+		if sparseSet {
+			rawSparse, _ := cmd.Flags().GetStringSlice("sparse-paths")
+			sparsePaths, err := util.NormalizeSparsePaths(rawSparse)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(sparsePaths) == 0 {
+				return nil, false, fmt.Errorf("--sparse-paths requires at least one directory (use --clear-sparse-paths to clear)")
+			}
+			ref["sparse_paths"] = sparsePaths
+		}
+		if clearSparse {
+			delete(ref, "sparse_paths")
 		}
 		if _, ok := ref["url"]; !ok {
 			return nil, false, fmt.Errorf("github_repo: --url is required (no existing url to merge with)")
@@ -1200,11 +1399,41 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 	default:
 		// Unknown type or empty (resource not found) — caller must use --ref.
 		if cmd.Flags().Changed("url") || cmd.Flags().Changed("default-branch-hint") ||
+			cmd.Flags().Changed("sparse-paths") || cmd.Flags().Changed("clear-sparse-paths") ||
 			cmd.Flags().Changed("local-path") || cmd.Flags().Changed("daemon-id") ||
 			cmd.Flags().Changed("ref-label") || cmd.Flags().Changed("execution-mode") {
 			return nil, false, fmt.Errorf("no built-in shortcut for resource type %q; pass the full payload via --ref '<json>'", resourceType)
 		}
 		return nil, false, nil
+	}
+}
+
+func existingStringSlice(m map[string]any, key string) []string {
+	raw, ok := m[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, s := range v {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
 	}
 }
 
@@ -1264,6 +1493,330 @@ func summarizeResourceRef(raw any) string {
 
 // Helpers
 
+func runProjectProgress(cmd *cobra.Command, args []string) error {
+	by, _ := cmd.Flags().GetString("by")
+	if by != "" && by != "assignee" && by != "label" {
+		return fmt.Errorf("invalid --by %q; valid values: assignee, label", by)
+	}
+	history, _ := cmd.Flags().GetBool("history")
+	if history && by != "" {
+		return fmt.Errorf("--history and --by cannot be combined")
+	}
+
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	projectRef, err := resolveProjectID(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve project: %w", err)
+	}
+	var resp map[string]any
+	if err := client.GetJSON(ctx, "/api/projects/"+projectRef.ID+"/progress", &resp); err != nil {
+		return fmt.Errorf("get project progress: %w", err)
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output != "table" {
+		return cli.PrintJSON(os.Stdout, resp)
+	}
+	switch {
+	case history:
+		headers, rows := projectProgressHistoryTable(resp)
+		cli.PrintTable(os.Stdout, headers, rows)
+	case by == "assignee":
+		headers, rows := projectProgressAssigneeTable(resp, loadActorDisplayLookup(ctx, client))
+		cli.PrintTable(os.Stdout, headers, rows)
+	case by == "label":
+		headers, rows := projectProgressLabelTable(resp, loadLabelNames(ctx, client))
+		cli.PrintTable(os.Stdout, headers, rows)
+	default:
+		headers, rows := projectProgressSummaryTable(resp)
+		cli.PrintTable(os.Stdout, headers, rows)
+	}
+	return nil
+}
+
+func runProjectOverview(cmd *cobra.Command, args []string) error {
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	projectRef, err := resolveProjectID(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve project: %w", err)
+	}
+	base := "/api/projects/" + projectRef.ID
+	var project, progress, resources, activity map[string]any
+	var workingAgents []any
+	if err := client.GetJSON(ctx, base, &project); err != nil {
+		return fmt.Errorf("get project: %w", err)
+	}
+	if err := client.GetJSON(ctx, base+"/progress", &progress); err != nil {
+		return fmt.Errorf("get project progress: %w", err)
+	}
+	if err := client.GetJSON(ctx, base+"/resources", &resources); err != nil {
+		return fmt.Errorf("list project resources: %w", err)
+	}
+	if err := client.GetJSON(ctx, "/api/working-agents?type=issue&project="+url.QueryEscape(projectRef.ID), &workingAgents); err != nil {
+		return fmt.Errorf("list working agents: %w", err)
+	}
+	if err := client.GetJSON(ctx, base+"/activity?limit=10", &activity); err != nil {
+		return fmt.Errorf("list project activity: %w", err)
+	}
+	overview := map[string]any{
+		"project":        project,
+		"progress":       progress,
+		"resources":      resources["resources"],
+		"working_agents": workingAgents,
+		"activity":       activity["entries"],
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output != "table" {
+		return cli.PrintJSON(os.Stdout, overview)
+	}
+	headers, rows := projectOverviewTable(overview, loadActorDisplayLookup(ctx, client))
+	cli.PrintTable(os.Stdout, headers, rows)
+	return nil
+}
+
+// projectOverviewTable lays the overview out as FIELD / VALUE rows.
+func projectOverviewTable(overview map[string]any, actors actorDisplayLookup) ([]string, [][]string) {
+	project, _ := overview["project"].(map[string]any)
+	progress, _ := overview["progress"].(map[string]any)
+	resources, _ := overview["resources"].([]any)
+	workingAgents, _ := overview["working_agents"].([]any)
+	var working []string
+	for _, raw := range workingAgents {
+		if a, ok := raw.(map[string]any); ok {
+			working = append(working, fmt.Sprintf("%s (%d)", strVal(a, "name"), progressInt(a, "running_task_count")))
+		}
+	}
+	_, summary := projectProgressSummaryTable(progress)
+	forecast := ""
+	if len(summary) == 1 {
+		forecast = summary[0][len(summary[0])-1]
+	}
+	rows := [][]string{
+		{"TITLE", strVal(project, "title")},
+		{"STATUS", strVal(project, "status")},
+		{"LEAD", formatLead(project, actors)},
+		{"LEAD AGENT", formatLeadAgent(project, actors)},
+		{"CHECK-IN", formatProjectCheckin(project)},
+		{"START", strVal(project, "start_date")},
+		{"DUE", strVal(project, "due_date")},
+		{"PROGRESS", formatProjectProgress(progress["progress"])},
+		{"FORECAST", forecast},
+		{"RESOURCES", fmt.Sprint(len(resources))},
+		{"WORKING", strings.Join(working, ", ")},
+		{"DESCRIPTION", strVal(project, "description")},
+	}
+	return []string{"FIELD", "VALUE"}, rows
+}
+
+func progressInt(m map[string]any, key string) int64 {
+	n, _ := m[key].(float64)
+	return int64(n)
+}
+
+// formatProjectProgress renders a progress object as "completed/scope (pct%)".
+func formatProjectProgress(v any) string {
+	p, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d (%d%%)", progressInt(p, "completed"), progressInt(p, "scope"), progressInt(p, "percent"))
+}
+
+func projectProgressSummaryTable(resp map[string]any) ([]string, [][]string) {
+	p, _ := resp["progress"].(map[string]any)
+	forecast := ""
+	if f, ok := resp["forecast"].(map[string]any); ok {
+		forecast = fmt.Sprintf("%s (%.2f/week)", strVal(f, "completion_date"), f["weekly_velocity"])
+	}
+	headers := []string{"PROGRESS", "SCOPE", "COMPLETED", "STARTED", "UNSTARTED", "CANCELLED", "FORECAST"}
+	rows := [][]string{{
+		formatProjectProgress(p),
+		fmt.Sprint(progressInt(p, "scope")),
+		fmt.Sprint(progressInt(p, "completed")),
+		fmt.Sprint(progressInt(p, "started")),
+		fmt.Sprint(progressInt(p, "unstarted")),
+		fmt.Sprint(progressInt(p, "cancelled")),
+		forecast,
+	}}
+	return headers, rows
+}
+
+func projectProgressHistoryTable(resp map[string]any) ([]string, [][]string) {
+	points, _ := resp["history"].([]any)
+	rows := make([][]string, 0, len(points))
+	for _, raw := range points {
+		p, _ := raw.(map[string]any)
+		rows = append(rows, []string{
+			strVal(p, "date"),
+			fmt.Sprint(progressInt(p, "scope")),
+			fmt.Sprint(progressInt(p, "started")),
+			fmt.Sprint(progressInt(p, "completed")),
+		})
+	}
+	return []string{"WEEK", "SCOPE", "STARTED", "COMPLETED"}, rows
+}
+
+func projectProgressAssigneeTable(resp map[string]any, actors actorDisplayLookup) ([]string, [][]string) {
+	entries, _ := resp["by_assignee"].([]any)
+	rows := make([][]string, 0, len(entries))
+	for _, raw := range entries {
+		e, _ := raw.(map[string]any)
+		name := actors.actor(strVal(e, "assignee_type"), strVal(e, "assignee_id"))
+		if name == "" {
+			name = "unassigned"
+		}
+		scope, completed := progressInt(e, "scope"), progressInt(e, "completed")
+		percent := int64(0)
+		if scope > 0 {
+			percent = completed * 100 / scope
+		}
+		rows = append(rows, []string{
+			name,
+			fmt.Sprintf("%d/%d (%d%%)", completed, scope, percent),
+			fmt.Sprint(progressInt(e, "started")),
+		})
+	}
+	return []string{"ASSIGNEE", "COMPLETED", "STARTED"}, rows
+}
+
+func projectProgressLabelTable(resp map[string]any, labels map[string]string) ([]string, [][]string) {
+	entries, _ := resp["by_label"].([]any)
+	rows := make([][]string, 0, len(entries))
+	for _, raw := range entries {
+		e, _ := raw.(map[string]any)
+		name := "no label"
+		if id := strVal(e, "label_id"); id != "" {
+			name = labels[id]
+			if name == "" {
+				name = id
+			}
+		}
+		scope, completed := progressInt(e, "scope"), progressInt(e, "completed")
+		percent := int64(0)
+		if scope > 0 {
+			percent = completed * 100 / scope
+		}
+		rows = append(rows, []string{
+			name,
+			fmt.Sprintf("%d/%d (%d%%)", completed, scope, percent),
+			fmt.Sprint(progressInt(e, "started")),
+		})
+	}
+	return []string{"LABEL", "COMPLETED", "STARTED"}, rows
+}
+
+// loadLabelNames maps issue label ids to names. A failed read leaves the map
+// empty, and rows fall back to the id.
+func loadLabelNames(ctx context.Context, client *cli.APIClient) map[string]string {
+	params := url.Values{"resource_type": {"issue"}}
+	if client.WorkspaceID != "" {
+		params.Set("workspace_id", client.WorkspaceID)
+	}
+	var result map[string]any
+	names := map[string]string{}
+	if err := client.GetJSON(ctx, "/api/labels?"+params.Encode(), &result); err != nil {
+		return names
+	}
+	labels, _ := result["labels"].([]any)
+	for _, raw := range labels {
+		if l, ok := raw.(map[string]any); ok {
+			names[strVal(l, "id")] = strVal(l, "name")
+		}
+	}
+	return names
+}
+
+func runProjectActivity(cmd *cobra.Command, args []string) error {
+	limit, _ := cmd.Flags().GetInt("limit")
+	if limit < 1 {
+		return fmt.Errorf("--limit must be at least 1")
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	projectRef, err := resolveProjectID(ctx, client, args[0])
+	if err != nil {
+		return fmt.Errorf("resolve project: %w", err)
+	}
+	params := url.Values{"limit": {strconv.Itoa(limit)}}
+	if before, _ := cmd.Flags().GetString("before"); before != "" {
+		params.Set("before", before)
+	}
+	var resp map[string]any
+	if err := client.GetJSON(ctx, "/api/projects/"+projectRef.ID+"/activity?"+params.Encode(), &resp); err != nil {
+		return fmt.Errorf("list project activity: %w", err)
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output != "table" {
+		return cli.PrintJSON(os.Stdout, resp)
+	}
+	headers, rows := projectActivityTable(resp, loadActorDisplayLookup(ctx, client))
+	cli.PrintTable(os.Stdout, headers, rows)
+	if next := strVal(resp, "next_cursor"); next != "" {
+		fmt.Fprintf(os.Stderr, "More activity: --before %q\n", next)
+	}
+	return nil
+}
+
+func projectActivityTable(resp map[string]any, actors actorDisplayLookup) ([]string, [][]string) {
+	entries, _ := resp["entries"].([]any)
+	rows := make([][]string, 0, len(entries))
+	for _, raw := range entries {
+		e, _ := raw.(map[string]any)
+		actor := actors.actor(strVal(e, "actor_type"), strVal(e, "actor_id"))
+		if actor == "" {
+			actor = strVal(e, "actor_type")
+		}
+		rows = append(rows, []string{
+			strVal(e, "created_at"),
+			strVal(e, "issue_identifier"),
+			strVal(e, "issue_title"),
+			actor,
+			strVal(e, "action"),
+			projectActivityChange(e, actors),
+		})
+	}
+	return []string{"TIME", "ISSUE", "TITLE", "ACTOR", "ACTION", "CHANGE"}, rows
+}
+
+// projectActivityChange renders an activity's from → to, when it has one.
+func projectActivityChange(entry map[string]any, actors actorDisplayLookup) string {
+	details, _ := entry["details"].(map[string]any)
+	from, to := strVal(details, "from"), strVal(details, "to")
+	if strVal(entry, "action") == "assignee_changed" {
+		from = actors.actor(strVal(details, "from_type"), strVal(details, "from_id"))
+		to = actors.actor(strVal(details, "to_type"), strVal(details, "to_id"))
+	}
+	switch {
+	case from == "" && to == "":
+		return ""
+	case from == "":
+		return "→ " + to
+	case to == "":
+		return from + " →"
+	default:
+		return from + " → " + to
+	}
+}
+
 func formatLead(project map[string]any, actors actorDisplayLookup) string {
 	lType := strVal(project, "lead_type")
 	lID := strVal(project, "lead_id")
@@ -1271,6 +1824,14 @@ func formatLead(project map[string]any, actors actorDisplayLookup) string {
 		return ""
 	}
 	return actors.actor(lType, lID)
+}
+
+func formatLeadAgent(project map[string]any, actors actorDisplayLookup) string {
+	id := strVal(project, "lead_agent_id")
+	if id == "" {
+		return "-"
+	}
+	return actors.agent(id)
 }
 
 // applyProjectVisibilityFlags maps --visibility / --member onto a project

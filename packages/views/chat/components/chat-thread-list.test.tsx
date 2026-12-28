@@ -20,6 +20,11 @@ import enIssues from "../../locales/en/issues.json";
 const setActiveSession = vi.fn();
 const archiveMutate = vi.fn();
 
+const shell = vi.hoisted(() => ({ v1Enabled: false }));
+vi.mock("../../layout/app-shell-context", () => ({
+  useAppShell: () => (shell.v1Enabled ? { v1Enabled: true } : null),
+}));
+
 vi.mock("../../common/actor-avatar", () => ({
   ActorAvatar: ({ actorId }: { actorId: string }) => (
     <span data-testid={`avatar-${actorId}`} />
@@ -30,9 +35,13 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
-vi.mock("@multica/core/agents", () => ({
-  useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
-}));
+vi.mock("@multica/core/agents", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/agents")>();
+  return {
+    ...actual,
+    useWorkspacePresenceMap: () => ({ byAgent: new Map() }),
+  };
+});
 
 vi.mock("@multica/core/api", () => ({
   api: { cancelTaskById: vi.fn() },
@@ -61,6 +70,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 });
 
 import { ChatThreadList } from "./chat-thread-list";
+import { SESSION_LIST_VIRTUALIZE_AFTER } from "./session-history-list";
 
 const TEST_RESOURCES = { en: { chat: enChat, issues: enIssues } };
 
@@ -96,27 +106,50 @@ function renderList(
   {
     onArchive = vi.fn(),
     onSelectSession = vi.fn(),
+    onPrefetchSession = vi.fn(),
     renderedSessions = sessions,
     renderedAgents = [agent],
   } = {},
 ) {
-  render(
+  const makeUi = (list: ChatSession[], activeId: string | null) => (
     <VirtuosoMockContext.Provider value={{ viewportHeight: 560, itemHeight: 56 }}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <ChatThreadList
-          sessions={renderedSessions}
+          sessions={list}
           agents={renderedAgents}
-          activeSessionId={activeSessionId}
+          activeSessionId={activeId}
           onSelectSession={onSelectSession}
           onArchive={onArchive}
+          onPrefetchSession={onPrefetchSession}
         />
       </I18nProvider>
-    </VirtuosoMockContext.Provider>,
+    </VirtuosoMockContext.Provider>
   );
-  return { onArchive, onSelectSession };
+  const view = render(makeUi(renderedSessions, activeSessionId));
+  return {
+    onArchive,
+    onSelectSession,
+    onPrefetchSession,
+    rerenderList: (list: ChatSession[], activeId: string | null = activeSessionId) =>
+      view.rerender(makeUi(list, activeId)),
+  };
 }
 
 const ARCHIVE_LABEL = enChat.list.archive;
+
+describe("ChatThreadList unread count", () => {
+  it.each([
+    [true, "text-brand"],
+    [false, "text-white"],
+  ])("follows the layout's badge style (1.0: %s)", (v1Enabled, className) => {
+    shell.v1Enabled = v1Enabled;
+    renderList(null, {
+      renderedSessions: [makeSession({ id: "s1", has_unread: true, unread_count: 2 })],
+    });
+    shell.v1Enabled = false;
+    expect(screen.getByText("2")).toHaveClass(className);
+  });
+});
 
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {
@@ -196,6 +229,57 @@ describe("ChatThreadList no_response preview (MUL-4351)", () => {
     expect(
       screen.queryByText("The agent finished this turn without a text reply."),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders neutral stopped preview and severity-tiered failure reason previews (MUL-11898)", () => {
+    const stoppedSession = makeSession({
+      id: "stopped-row",
+      title: "Stopped chat",
+      last_message: {
+        content: "",
+        role: "assistant",
+        created_at: "2026-07-08T03:00:00Z",
+        failure_reason: "manual",
+      },
+    });
+    const configFailedSession = makeSession({
+      id: "config-failed-row",
+      title: "Model error chat",
+      last_message: {
+        content: "invalid model",
+        role: "assistant",
+        created_at: "2026-07-08T02:59:00Z",
+        failure_reason: "agent_error.model_not_found_or_unavailable",
+      },
+    });
+    const networkFailedSession = makeSession({
+      id: "network-failed-row",
+      title: "Network error chat",
+      last_message: {
+        content: "stream disconnected",
+        role: "assistant",
+        created_at: "2026-07-08T02:58:00Z",
+        failure_reason: "agent_error.provider_network",
+      },
+    });
+
+    renderList(null, {
+      renderedSessions: [stoppedSession, configFailedSession, networkFailedSession],
+    });
+
+    const stoppedEl = screen.getByText(enChat.list.stopped);
+    expect(stoppedEl.className).toContain("text-muted-foreground");
+    expect(stoppedEl.className).not.toContain("text-destructive");
+
+    const modelEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.model_not_found_or_unavailable}`,
+    );
+    expect(modelEl.className).toContain("text-warning");
+
+    const networkEl = screen.getByText(
+      `Reply failed · ${enChat.message_list.failure_title.provider_network}`,
+    );
+    expect(networkEl.className).toContain("text-destructive");
   });
 });
 
@@ -383,5 +467,118 @@ describe("ChatThreadList right-click menu", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(onArchive).not.toHaveBeenCalled();
     expect(onSelectSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatThreadList double-click rename", () => {
+  beforeEach(() => {
+    setActiveSession.mockClear();
+  });
+
+  it("selects the row, then opens a focused, fully selected rename input", async () => {
+    const user = userEvent.setup();
+    // A real double-click dispatches two clicks before dblclick, so the row is
+    // selected first. Feed the selection back like the page does, so the list
+    // re-renders with the new active session while the rename input mounts.
+    let rerender: (list: ChatSession[], activeId: string | null) => void = () => {};
+    const onSelectSession = vi.fn((session: ChatSession) => rerender(sessions, session.id));
+    ({ rerenderList: rerender } = renderList("s1", { onSelectSession }));
+
+    await user.dblClick(screen.getByText("Chat s2"));
+
+    expect(onSelectSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s2" }));
+    const input = screen.getByLabelText(
+      enChat.session_history.row_rename_aria,
+    ) as HTMLInputElement;
+    expect(input).toHaveValue("Chat s2");
+    expect(input).toHaveFocus();
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe("Chat s2".length);
+  });
+
+  it("does not open rename from a double-click in the archived view", () => {
+    const archived = [makeSession({ id: "a1", status: "archived" })];
+    renderList(null, { renderedSessions: [...sessions, ...archived] });
+    fireEvent.click(screen.getByRole("button", { name: /Archived.*1/ }));
+
+    fireEvent.doubleClick(screen.getByText("Chat a1"));
+
+    expect(
+      screen.queryByLabelText(enChat.session_history.row_rename_aria),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("ChatThreadList prefetch and smooth exit", () => {
+  it("triggers onPrefetchSession when hovering or focusing a row", () => {
+    const { onPrefetchSession } = renderList("s1");
+    const row = screen.getByText("Chat s2").closest("[data-chat-thread-row]")!;
+
+    fireEvent.pointerEnter(row);
+    fireEvent.focus(row);
+
+    expect(onPrefetchSession).toHaveBeenCalledTimes(2);
+    expect(onPrefetchSession).toHaveBeenNthCalledWith(1, "s2");
+    expect(onPrefetchSession).toHaveBeenNthCalledWith(2, "s2");
+  });
+
+  it("marks a removed history row as exiting while animating out in a short list", () => {
+    const { rerenderList } = renderList("s1");
+    expect(screen.getByText("Chat s1")).toBeInTheDocument();
+
+    // Optimistic archive flips s1 to status="archived", dropping it from history.
+    const nextSessions = sessions.map((s) =>
+      s.id === "s1" ? { ...s, status: "archived" as const } : s,
+    );
+    rerenderList(nextSessions, "s2");
+
+    const exiting = document.querySelector("[data-chat-row-exiting]");
+    expect(exiting).toBeInTheDocument();
+    expect(exiting).toHaveAttribute("aria-hidden", "true");
+    expect(exiting?.className).toContain("pointer-events-none");
+    expect(screen.getByText("Chat s2").closest("[aria-current]")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("marks a removed archived row as exiting when unarchived in the archived view", () => {
+    const archived = [
+      makeSession({ id: "a1", status: "archived", updated_at: "2026-07-08T03:00:00Z" }),
+      makeSession({ id: "a2", status: "archived", updated_at: "2026-07-08T02:00:00Z" }),
+    ];
+    const { rerenderList } = renderList(null, {
+      renderedSessions: [...sessions, ...archived],
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Archived.*2/ }));
+    expect(screen.getByText("Chat a1")).toBeInTheDocument();
+
+    rerenderList(
+      [...sessions, { ...archived[0]!, status: "active" }, archived[1]!],
+      null,
+    );
+
+    const exiting = document.querySelector("[data-chat-row-exiting]");
+    expect(exiting).toBeInTheDocument();
+    expect(exiting).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("keeps the same scroll container element when crossing the virtualization threshold", () => {
+    const overThreshold = Array.from(
+      { length: SESSION_LIST_VIRTUALIZE_AFTER + 1 },
+      (_, i) => makeSession({ id: `s-${i}` }),
+    );
+    const { rerenderList } = renderList("s-0", {
+      renderedSessions: overThreshold,
+    });
+
+    const scrollerBefore = document.querySelector("[data-chat-session-scroller]");
+    expect(scrollerBefore).toBeInTheDocument();
+
+    // Archiving one row drops the active count from 61 to 60 (virtualized -> animated list).
+    rerenderList(overThreshold.slice(1), "s-1");
+
+    const scrollerAfter = document.querySelector("[data-chat-session-scroller]");
+    expect(scrollerAfter).toBe(scrollerBefore);
   });
 });

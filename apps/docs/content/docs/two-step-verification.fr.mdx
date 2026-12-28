@@ -1,0 +1,61 @@
+---
+title: Validation en deux étapes
+description: Protégez votre compte avec une clé d'accès ou une application d'authentification, et retrouvez l'accès si vous les perdez.
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+Lorsque la validation en deux étapes est activée, la connexion par code envoyé par e-mail ou avec Google demande aussi une seconde étape : une clé d'accès, un code de votre application d'authentification ou un code de récupération. Elle est désactivée tant que vous ne l'activez pas pour votre compte.
+
+<Callout type="warning">
+L'[application iOS](/mobile-app) ne prend pas encore en charge la seconde étape. Une fois la validation en deux étapes activée, vous ne pouvez plus vous y connecter. Un iPhone déjà connecté le reste.
+</Callout>
+
+## L'activer
+
+1. Ouvrez **Paramètres → Profil** et allez à **Validation en deux étapes**.
+2. Cliquez sur **Ajouter une clé d'accès**, ou sur **Activer** à côté de **Application d'authentification**.
+3. Saisissez le code envoyé à l'adresse e-mail de votre compte.
+4. Suivez les instructions de votre navigateur pour créer la clé d'accès, ou scannez le QR code avec votre application d'authentification et saisissez le code à 6 chiffres qu'elle affiche.
+5. Enregistrez les 10 codes de récupération. Ils ne sont affichés qu'une seule fois.
+
+Ajoutez les clés d'accès depuis un navigateur : l'application de bureau ne peut pas en créer. Un même compte peut avoir plusieurs clés d'accès et une application d'authentification.
+
+## Se connecter
+
+Après le code envoyé par e-mail ou la connexion avec Google, utilisez votre clé d'accès ou saisissez un code de votre application d'authentification. Un code de récupération non utilisé convient aussi.
+
+Si vous avez une clé d'accès, vous pouvez aussi cliquer sur **Se connecter avec une clé d'accès** sur la page de connexion. Aucun code par e-mail ni seconde étape n'est alors demandé. Dans l'application de bureau, ce bouton poursuit la connexion dans votre navigateur.
+
+`multica login` passe par le navigateur et fonctionne donc de la même façon. Les jetons d'accès personnels continuent de fonctionner et ne demandent jamais de seconde étape.
+
+## La modifier ou la désactiver
+
+Ajouter ou supprimer une méthode, régénérer les codes de récupération et désactiver la validation en deux étapes demandent chaque fois une seconde étape. Multica vous envoie un e-mail à chaque modification.
+
+Vous ne pouvez pas supprimer votre seule méthode. Pour ne plus l'utiliser, ouvrez le menu **Plus d'actions** à côté de **Validation en deux étapes** et choisissez **Désactiver la validation en deux étapes**. Vos clés d'accès, la configuration de votre application d'authentification et vos codes de récupération sont alors supprimés de Multica.
+
+## En cas de perte d'accès [#lost-access]
+
+Chaque code de récupération ne fonctionne qu'une fois. Lorsqu'il en reste peu, cliquez sur **Régénérer** pour obtenir une nouvelle série ; les anciens codes ne fonctionnent plus.
+
+Si vous perdez toutes vos méthodes et tous vos codes de récupération, vous ne pouvez pas retrouver l'accès par vous-même. Sur Multica Cloud, écrivez à support@multica.ai. Sur une instance auto-hébergée, adressez-vous à son administrateur.
+
+## Auto-hébergement [#self-hosting]
+
+Chaque méthode n'est proposée que si le serveur peut l'utiliser. Si aucune n'est disponible, **Validation en deux étapes** n'apparaît pas dans les paramètres.
+
+- **Les clés d'accès** exigent que `MULTICA_APP_URL` soit une adresse HTTPS avec un nom de domaine ; `http://localhost` fonctionne aussi. Elles sont liées à cet hôte. Pour les partager entre plusieurs sous-domaines, définissez `MULTICA_PASSKEY_RP_ID` sur le domaine parent avant que quiconque n'ajoute une clé d'accès : le modifier plus tard rend inutilisables toutes les clés d'accès existantes.
+- **Les applications d'authentification** exigent `MULTICA_TWO_FACTOR_SECRET_KEY`, une clé de 32 octets encodée en base64 (`openssl rand -base64 32`). Utilisez la même clé sur tous les réplicas et conservez-la : sans elle, personne ne peut se connecter avec son application d'authentification. Les clés d'accès et les codes de récupération fonctionnent toujours.
+
+Pour désactiver la validation en deux étapes d'une personne qui a perdu l'accès, vérifiez d'abord que la demande vient bien d'elle, puis exécutez :
+
+```bash
+docker compose -f docker-compose.selfhost.yml exec backend ./reset_two_factor --email person@example.com
+```
+
+## Étapes suivantes
+
+- [Connexion et inscription](/auth-setup) — codes par e-mail, connexion avec Google et périmètre d'inscription.
+- [Authentification et jetons](/auth-tokens) — sessions de connexion et types de jetons.
+- [Variables d'environnement](/environment-variables#secret-encryption) — la référence complète des variables.

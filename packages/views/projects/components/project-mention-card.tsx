@@ -63,7 +63,7 @@ export function ProjectMentionCard({
       <AppLink
         href={p.projectDetail(projectId)}
         newTabTitle={fallbackLabel}
-        className="project-mention inline-flex"
+        className="project-mention align-middle"
         onContextMenu={
           project
             ? (event) => {
@@ -81,7 +81,7 @@ export function ProjectMentionCard({
         <ProjectChip
           projectId={projectId}
           fallbackLabel={fallbackLabel}
-          className="cursor-pointer hover:bg-accent transition-colors"
+          className="cursor-pointer hover:bg-surface-selected transition-colors"
         />
       </AppLink>
       {project && rowMenu.menu.point && (

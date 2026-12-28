@@ -129,6 +129,28 @@ function rangeRect(range: Range): DOMRect | undefined {
   return rects.length > 0 ? rects[0]! : range.getBoundingClientRect();
 }
 
+/**
+ * When `range` sits inside a collapsed comment body (`[data-comment-body-collapsed]`)
+ * and lands in the clipped area or bottom fade band, return that comment's id so
+ * the host can expand the body before scrolling to the match.
+ */
+function collapsedBodyIdHidingRange(range: Range | undefined): string | null {
+  if (!range) return null;
+  const node = range.startContainer;
+  const el = node instanceof Element ? node : node.parentElement;
+  const collapsedEl = el?.closest<HTMLElement>("[data-comment-body-collapsed]");
+  if (!collapsedEl) return null;
+  const id = collapsedEl.getAttribute("data-comment-body-collapsed");
+  if (!id) return null;
+  const box = collapsedEl.getBoundingClientRect();
+  const hit = rangeRect(range);
+  // In jsdom / unmeasured layouts, expand conservatively so tests & non-layout
+  // callers always uncover matches inside folded bodies.
+  if (!hit || (box.height === 0 && box.width === 0)) return id;
+  // The bottom ~112px carries the fade gradient + fold button.
+  return hit.bottom > box.bottom - 112 ? id : null;
+}
+
 /** Searchable text that is not necessarily in the DOM. */
 export interface InPageFindUnit {
   /** Matches the unit root's `data-find-unit`; ids only, never quotes. */
@@ -180,8 +202,10 @@ export function useInPageFind<U extends InPageFindUnit = InPageFindUnit>(options
   enabled?: boolean;
   /** Content searched from data instead of the DOM (the virtualized timeline). */
   virtual?: InPageFindVirtualContent<U>;
+  /** Called to expand a folded comment body when the active match sits below its fold. */
+  onRevealCollapsed?: (commentId: string) => void;
 }): UseInPageFindResult {
-  const { container, contentKey, enabled = true, virtual } = options;
+  const { container, contentKey, enabled = true, virtual, onRevealCollapsed } = options;
 
   const [open, setOpen] = useState(false);
   const [query, setQueryState] = useState("");
@@ -196,6 +220,8 @@ export function useInPageFind<U extends InPageFindUnit = InPageFindUnit>(options
   containerRef.current = container;
   const virtualRef = useRef(virtual);
   virtualRef.current = virtual;
+  const onRevealCollapsedRef = useRef(onRevealCollapsed);
+  onRevealCollapsedRef.current = onRevealCollapsed;
   const matchesRef = useRef<FindMatch[]>([]);
   const unitsRef = useRef<readonly U[]>([]);
   // DOM ranges of the units that are mounted, by unit index.
@@ -279,8 +305,24 @@ export function useInPageFind<U extends InPageFindUnit = InPageFindUnit>(options
       }
       if (!scroll || !match) return;
       cancelReveal();
+      const scrollHit = (hitRange: Range | undefined, fallbackEl?: HTMLElement | null) => {
+        const hiddenId = collapsedBodyIdHidingRange(hitRange);
+        if (hiddenId && onRevealCollapsedRef.current) {
+          onRevealCollapsedRef.current(hiddenId);
+          const raf = requestAnimationFrame(() => {
+            if (activeIndexRef.current !== index) return;
+            scrollRectIntoView(
+              containerRef.current,
+              hitRange ? rangeRect(hitRange) : fallbackEl?.getBoundingClientRect(),
+            );
+          });
+          cancelRevealRef.current = () => cancelAnimationFrame(raf);
+          return;
+        }
+        scrollRectIntoView(containerRef.current, hitRange ? rangeRect(hitRange) : fallbackEl?.getBoundingClientRect());
+      };
       if ("range" in match || unitElement) {
-        scrollRectIntoView(containerRef.current, range ? rangeRect(range) : unitElement?.getBoundingClientRect());
+        scrollHit(range, unitElement);
         return;
       }
       const unit = unitsRef.current[match.unit];
@@ -295,7 +337,7 @@ export function useInPageFind<U extends InPageFindUnit = InPageFindUnit>(options
           recomputeRef.current({ resetActive: false });
           const ranges = mountedRef.current.get(match.unit);
           const landed = ranges?.[Math.min(match.occurrence, ranges.length - 1)];
-          if (landed) scrollRectIntoView(containerRef.current, rangeRect(landed));
+          if (landed) scrollHit(landed);
         });
         cancelRevealRef.current = pending.settled ? null : pending.cancel;
       };

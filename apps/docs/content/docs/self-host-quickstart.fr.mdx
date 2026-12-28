@@ -60,7 +60,7 @@ Relancer `make selfhost` réutilise le `.env` et les volumes existants ; les sec
 2. Génère un `JWT_SECRET` aléatoire, un mot de passe PostgreSQL et une `MULTICA_VCS_SECRET_KEY` (la clé de chiffrement des intégrations Git auto-hébergées)
 3. Télécharge les images PostgreSQL, backend Multica et frontend Multica
 4. Crée des volumes persistants et démarre les trois conteneurs
-5. Attend que le backend commence à répondre aux vérifications d'état
+5. Interroge `/health` pendant environ une minute.
 
 </Accordion>
 </Accordions>
@@ -81,10 +81,12 @@ git checkout $(git tag -l 'v*' --sort=-v:refname | head -1)
 
 ## Vérifier que les services sont prêts [#2-vérifier-que-les-services-sont-prêts]
 
+Si la vérification échoue encore et que le conteneur du backend est dans l’état `exited`, `dead` ou `restarting`, `make` affiche la commande de consultation des journaux et échoue. Pour tout autre état ou si l’état est inconnu, la commande peut afficher `Services are still starting` et se terminer avec succès. Vérifiez `/readyz` ci-dessous avant d’envoyer du trafic.
+
 Vérifiez l'état des conteneurs :
 
 ```bash
-docker compose -f docker-compose.selfhost.yml ps
+docker compose -f docker-compose.selfhost.yml ps --all
 ```
 
 `postgres` doit afficher `healthy`, et `backend` et `frontend` doivent être en cours d'exécution. Vérifiez ensuite le backend, la base de données et les migrations :
@@ -109,7 +111,7 @@ Le conteneur backend exécute les migrations de base de données à chaque déma
 <Tabs items={["Accès local", "Accès distant"]}>
 <Tab value="Accès local">
 
-Ouvrez directement [http://localhost:3000](http://localhost:3000). Vous n'aurez pas non plus besoin de fournir d'URL lorsque vous lancerez `multica setup self-host` plus tard.
+Ouvrez [http://localhost:3000](http://localhost:3000). Si aucune adresse n'est enregistrée et qu'aucune URL n'est spécifiée, `multica setup self-host` utilise le service local. Si vous avez déjà utilisé un autre serveur, vérifiez les adresses avant de confirmer.
 
 </Tab>
 <Tab value="Accès distant" id="remote-access">
@@ -133,13 +135,27 @@ Avec cette configuration, tout le trafic du navigateur reste sur le domaine de l
 
 Configurez ensuite le DNS et placez Caddy en proxy devant les ports locaux. Caddy obtient les certificats TLS et relaie les WebSockets.
 
+Dans les deux exemples, le navigateur se connecte sur le domaine de l'application. Pour limiter les tentatives de connexion par IP cliente, ajoutez ce bloc dans `app.example.com` ou `multica.example.com`, avant le `handle` qui traite les autres chemins. Les requêtes `POST /auth/*` vont directement au backend et `GET /auth/callback` reste sur le frontend.
+
+```text
+@auth {
+    method POST
+    path /auth/*
+}
+handle @auth {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Dans `.env`, indiquez aussi dans [`MULTICA_TRUSTED_PROXIES`](/environment-variables) l'adresse du proxy de confiance vue par le backend (`/32` pour une adresse IPv4 ou `/128` pour une IPv6). Sinon, les clients derrière ce proxy partagent la même limite, même sans Redis. Le chemin `/collab` sert à la coédition des documents.
+
 <Tabs items={["Deux domaines", "Origine unique"]}>
 <Tab value="Deux domaines">
 
 ```text
 app.example.com {
     # Transmettre directement les WebSockets du navigateur au backend
-    @ws path /ws /ws/*
+    @ws path /ws /ws/* /collab
     handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
@@ -171,7 +187,8 @@ multica.example.com {
     }
 
     # WebSocket temps réel du navigateur : l'image web ne peut pas relayer les upgrades WS
-    handle /ws {
+    @ws path /ws /ws/* /collab
+    handle @ws {
         reverse_proxy 127.0.0.1:8080 {
             flush_interval -1
         }
@@ -206,7 +223,7 @@ curl -fsS https://api.example.com/readyz
 curl -fsS https://app.example.com/api/config | grep -o '"daemon_server_url":"[^"]*"'
 ```
 
-La dernière commande affiche `daemon_server_url`, l'URL que les daemons utilisent pour joindre l'API. S'il affiche une adresse `localhost`, `.env` contient encore les valeurs locales par défaut : définissez explicitement `FRONTEND_ORIGIN` et `MULTICA_APP_URL` avec les URL publiques au lieu de vous appuyer sur les références `${FRONTEND_PORT}` copiées depuis `.env.example`, puis recréez les conteneurs.
+Ces commandes utilisent deux domaines. Pour une origine unique, donnez à `FRONTEND_ORIGIN`, `MULTICA_APP_URL` et `MULTICA_PUBLIC_URL` la valeur `https://multica.example.com`. Vérifiez `http://localhost:8080/readyz` sur le serveur et `/api/config` sur l’origine publique. Si `daemon_server_url` pointe vers le mauvais hôte, vérifiez d’abord `MULTICA_DAEMON_SERVER_URL`, qui prime sur `MULTICA_PUBLIC_URL`.
 
 <Accordions>
 <Accordion title="Comment daemon_server_url est déterminée" id="how-daemon-server-url-is-resolved">
@@ -300,7 +317,9 @@ multica setup self-host \
 </Tab>
 </Tabs>
 
-Si le service tourne sur une autre machine, passez les deux URL configurées précédemment. La commande vérifie d'abord `<server-url>/health`, puis ouvre un navigateur pour terminer la connexion. Une fois la connexion effectuée, elle enregistre les identifiants en local et démarre le daemon. Une erreur `Server not reachable` à cette étape signifie que la sonde n'a pas obtenu de 200 sur `/health`. Trois causes sont possibles : le proxy transmet tout à une version web qui ne relaie pas ce chemin ; le proxy ne route pas du tout `/health` vers le backend ; ou une défaillance de plus bas niveau (DNS, TLS, pare-feu, délai d'attente dépassé, 5xx renvoyé par le backend). Consultez [Dépannage](/troubleshooting#multica-setup-reports-the-server-is-not-reachable).
+Si le service est distant, indiquez les deux URL configurées plus haut. Le CLI vérifie `<server-url>/health` avant de les enregistrer. En cas d'échec, la configuration existante reste intacte. Consultez la section [Dépannage](/troubleshooting#multica-setup-reports-the-server-is-not-reachable).
+
+Par défaut, un navigateur s'ouvre. En SSH, ajoutez `--remote` à `multica setup self-host`. Ouvrez l'URL affichée sur un appareil qui a accès à l'application web, approuvez la connexion et collez le code dans le terminal d'origine. Le CLI démarre alors le daemon.
 
 Vérifiez la connexion :
 
@@ -427,13 +446,14 @@ Les migrations qui complètent rétroactivement des données historiques (comme 
 ### Vérifier avec `/readyz`, pas `/health`
 
 ```bash
-curl -s localhost:8080/readyz
+curl -sS -w '\nHTTP %{http_code}\n' http://localhost:8080/readyz
 # {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
+# HTTP 200
 ```
 
-Toute réponse autre qu'un HTTP 200 avec les deux vérifications à `ok` signifie que la nouvelle version n'a pas terminé ses migrations ; consultez les journaux du backend avant de lui envoyer du trafic.
+Attendez une réponse HTTP 200 avec les deux vérifications à `ok`. En cas de réponse HTTP 503, la valeur `error` de `checks.db` indique un échec du contrôle de la base de données et `unknown` pour `checks.migrations` indique que les migrations n’ont pas pu être vérifiées. Si `checks.migrations` vaut `out_of_date`, il manque une migration requise. Consultez les journaux du backend et de PostgreSQL.
 
-`/health` est une sonde de **vivacité** (liveness) : elle renvoie `{"status":"ok"}` tant que le processus tourne, y compris lorsque les migrations ont échoué. `/readyz` (`readyHandler`, enregistré dans `server/cmd/server/router.go` ; `/healthz` en est un alias) vérifie la base de données et l'ensemble des migrations appliquées : c'est donc elle qui détecte une mise à niveau ratée.
+`/health` indique que le processus de l’API répond. Il ne vérifie ni la base de données ni les migrations. Avec Docker Compose, si `migrate up` échoue, le conteneur s’arrête avant le démarrage de l’API. `/healthz` est un alias de `/readyz`.
 
 </Step>
 </Steps>
@@ -465,8 +485,8 @@ Helm a son propre chemin de mise à niveau : définissez `images.backend.tag` / 
 | Symptôme | À vérifier en premier |
 |---|---|
 | `/readyz` ne renvoie pas `ok` | Exécutez `docker compose -f docker-compose.selfhost.yml logs backend postgres`. |
-| Aucun code de vérification n'arrive | Demandez un code, puis cherchez `Verification code` dans les journaux du backend. |
-| `setup self-host` signale que le serveur est injoignable | Depuis l'ordinateur, envoyez une requête à `https://api.example.com/health` pour confirmer que le DNS, le TLS et le proxy inverse sont tous joignables. Un 404 signifie que le proxy envoie `/health` à une ancienne version web qui ne le relaie pas : routez-le vers le backend ([Dépannage](/troubleshooting#multica-setup-reports-the-server-is-not-reachable)). |
+| Aucun code de vérification n'arrive | Si SMTP ou Resend est configuré, vérifiez l'acheminement du courriel. Recherchez `Verification code` dans les journaux du backend uniquement si aucun des deux n'est configuré. |
+| `setup self-host` signale que le serveur est injoignable | Depuis l'ordinateur qui exécute le CLI, vérifiez que `<server-url>/health` renvoie HTTP 200 et du JSON contenant `"status":"ok"`. Voir [Dépannage](/troubleshooting#multica-setup-reports-the-server-is-not-reachable). |
 | Le daemon n'affiche rien sous `Agents` | Vérifiez que les outils de codage IA sont dans le `PATH` et connectés, puis exécutez `multica daemon restart`. |
 | Les tâches restent en file d'attente | Exécutez `multica daemon status` pour confirmer que le daemon tourne et qu'il est connecté à l'espace de travail. |
 

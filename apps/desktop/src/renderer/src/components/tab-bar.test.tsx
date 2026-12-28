@@ -8,6 +8,7 @@ import {
   within,
   type RenderResult,
 } from "@testing-library/react";
+import { DEFAULT_APPEARANCE, useAppearanceStore } from "@multica/core/appearance";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { SupportedLocale } from "@multica/core/i18n";
 import { RESOURCES } from "@multica/views/locales";
@@ -42,10 +43,12 @@ const state = vi.hoisted(() => ({
   updateTab: vi.fn<(tabId: string, patch: { title?: string }) => void>(),
   rememberIssueIdentity: vi.fn<(tabId: string, uuid: string, identifier: string) => void>(),
   clearTabAttention: vi.fn<(sequence: number) => void>(),
+  openEntityWindow: vi.fn(),
   openIssueWindow: vi.fn(),
 }));
 
-vi.mock("@/stores/tab-store", () => {
+vi.mock("@/stores/tab-store", async (importOriginal) => {
+  const { isIssueDraftPath } = await importOriginal<typeof import("@/stores/tab-store")>();
   const store = {
     get activeWorkspaceSlug() {
       return state.activeWorkspaceSlug;
@@ -76,7 +79,7 @@ vi.mock("@/stores/tab-store", () => {
     state.activeWorkspaceSlug
       ? (state.byWorkspace[state.activeWorkspaceSlug] ?? null)
       : null;
-  return { useTabStore, useActiveGroup };
+  return { useTabStore, useActiveGroup, isIssueDraftPath };
 });
 
 vi.mock("@multica/views/navigation", () => ({
@@ -88,6 +91,7 @@ vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
   paths: {
     workspace: (slug: string) => ({
+      composeIssue: (id: string) => `/${slug}/compose/${id}`,
       issues: () => `/${slug}/issues`,
     }),
   },
@@ -160,6 +164,7 @@ function reset() {
   state.updateTab.mockReset();
   state.rememberIssueIdentity.mockReset();
   state.clearTabAttention.mockReset();
+  state.openEntityWindow.mockReset();
   state.openIssueWindow.mockReset();
   pres.title = null;
   pres.titleResolved = true;
@@ -188,6 +193,7 @@ beforeEach(() => {
     },
   );
   vi.stubGlobal("desktopAPI", {
+    openEntityWindow: state.openEntityWindow,
     openIssueWindow: state.openIssueWindow,
   });
 });
@@ -200,9 +206,14 @@ describe("TabBar hover action buttons", () => {
       { id: "tA", url: "/acme/issues", title: "Issues", pinned: true },
       { id: "tB", url: "/acme/projects", title: "Projects", pinned: false },
     ];
-    const { getAllByLabelText } = render(<TabBar />);
-    expect(getAllByLabelText("Unpin tab")).toHaveLength(1);
-    expect(getAllByLabelText("Pin tab")).toHaveLength(1);
+    const { getAllByLabelText, container } = render(<TabBar />);
+    const unpinButtons = getAllByLabelText("Unpin tab");
+    const pinButtons = getAllByLabelText("Pin tab");
+    expect(unpinButtons).toHaveLength(1);
+    expect(pinButtons).toHaveLength(1);
+    expect(unpinButtons[0].querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+    expect(pinButtons[0].querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "false");
+    expect(container.querySelector(".icon-pin-off")).toBeNull();
   });
 
   it("clicking the Pin button calls togglePin for the tab", () => {
@@ -237,13 +248,105 @@ describe("TabBar hover action buttons", () => {
     // In full screen on a secondary display, Electron fires an offset
     // pointermove right after pointerdown (electron/electron#55100), which
     // drops :hover before mouseup. :active survives it.
-    const { getAllByLabelText } = render(<TabBar />);
+    const { container, getAllByLabelText } = render(<TabBar />);
+    const actionClusters = container.querySelectorAll("[data-tab-actions]");
+    expect(actionClusters).toHaveLength(2);
+    for (const cluster of actionClusters) {
+      expect(cluster).toHaveClass(
+        "opacity-0",
+        "group-hover:opacity-100",
+        "group-active:opacity-100",
+      );
+    }
     for (const button of [
       ...getAllByLabelText("Pin tab"),
       ...getAllByLabelText("Close tab"),
     ]) {
-      expect(button).toHaveClass("hidden", "group-hover:flex", "group-active:flex");
+      expect(button).toHaveClass(
+        "pointer-events-none",
+        "group-hover:pointer-events-auto",
+        "group-active:pointer-events-auto",
+      );
     }
+  });
+
+  it("stages title clearance around action visibility and resyncs when Close mounts", () => {
+    state.byWorkspace.acme.tabs = [
+      { id: "tA", url: "/acme/issues", title: "Pinned Tab", pinned: true },
+      { id: "tB", url: "/acme/projects", title: "Active Tab", pinned: false },
+      { id: "tC", url: "/acme/agents", title: "Inactive Tab", pinned: false },
+    ];
+    state.byWorkspace.acme.activeTabId = "tB";
+    const { getByLabelText, unmount } = render(<TabBar />);
+
+    const pinnedTab = getByLabelText("Pinned Tab (pinned)");
+    const activeTab = getByLabelText("Active Tab");
+    const inactiveTab = getByLabelText("Inactive Tab");
+
+    expect(pinnedTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
+      "group-hover:pr-3",
+      "group-active:pr-3",
+      "motion-reduce:transition-none",
+    );
+    expect(activeTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
+      "group-hover:pr-7",
+      "group-active:pr-7",
+      "motion-reduce:transition-none",
+    );
+    expect(inactiveTab.querySelector("[data-tab-title-slot]")).toHaveClass(
+      "delay-75",
+      "group-hover:delay-0",
+      "group-active:delay-0",
+      "group-hover:pr-7",
+      "group-active:pr-7",
+      "motion-reduce:transition-none",
+    );
+
+    // Actions wait for title clearance on hover-in, exit before title restores,
+    // and paint no background-color gradient scrim over the title text.
+    for (const tab of [pinnedTab, activeTab, inactiveTab]) {
+      const actionCluster = tab.querySelector("[data-tab-actions]");
+      expect(actionCluster).toBeTruthy();
+      expect(actionCluster).toHaveClass(
+        "delay-0",
+        "group-hover:delay-75",
+        "group-active:delay-75",
+        "motion-reduce:transition-none",
+      );
+      expect(actionCluster).not.toHaveClass("bg-gradient-to-l");
+    }
+    unmount();
+
+    // Sole unpinned tab -> adding a second tab mounts Close and remounts both
+    // the title slot and action cluster together so pr-7/opacity stay in sync
+    // whether the tab is still hovered or mid-hover-out toward the New Tab button.
+    state.byWorkspace.acme.tabs = [
+      { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
+    ];
+    state.byWorkspace.acme.activeTabId = "tSolo";
+    const solo = render(<TabBar />);
+    const soloTabBefore = solo.getByLabelText("Solo Tab");
+    const soloSlotBefore = soloTabBefore.querySelector("[data-tab-title-slot]");
+    const soloActionsBefore = soloTabBefore.querySelector("[data-tab-actions]");
+    expect(soloSlotBefore).toHaveClass("group-hover:pr-3", "group-active:pr-3");
+
+    state.byWorkspace.acme.tabs = [
+      { id: "tSolo", url: "/acme/issues", title: "Solo Tab", pinned: false },
+      { id: "tSecond", url: "/acme/projects", title: "Second Tab", pinned: false },
+    ];
+    solo.rerender(englishTabBar());
+    const soloTabAfter = solo.getByLabelText("Solo Tab");
+    const soloSlotAfter = soloTabAfter.querySelector("[data-tab-title-slot]");
+    const soloActionsAfter = soloTabAfter.querySelector("[data-tab-actions]");
+    expect(soloSlotAfter).toHaveClass("group-hover:pr-7", "group-active:pr-7");
+    expect(soloSlotAfter).not.toBe(soloSlotBefore);
+    expect(soloActionsAfter).not.toBe(soloActionsBefore);
   });
 
   it("keeps the full title visible on a pinned tab (no icon-only collapse)", () => {
@@ -356,28 +459,24 @@ describe("TabBar background open of an open tab", () => {
       timeout: 3000,
     });
   });
-});
 
-describe("TabBar pill chrome", () => {
-  const pillOf = (label: string, getByLabelText: (text: string) => HTMLElement) =>
-    getByLabelText(label).closest("[data-tab-frame]")?.querySelector(".rounded-lg");
+  it("shows a static highlight without fading under reduced motion and clears after a short hold", async () => {
+    useAppearanceStore.getState().set({ reduceMotion: true });
+    try {
+      state.tabAttention = { tabId: "tB", sequence: 4 };
+      const { container } = render(<TabBar />);
 
-  // The active pill is the content card's material, so it reads as that
-  // card's tab while standing apart from it on the title bar.
-  it("paints the active tab with the content card's surface", () => {
-    const { getByLabelText } = render(<TabBar />);
-    expect(pillOf("Issues", getByLabelText)).toHaveClass(
-      "bg-page-canvas",
-      "ring-surface-border",
-      "shadow-[var(--surface-shadow)]",
-    );
-  });
+      const attention = container.querySelector<HTMLElement>("[data-tab-attention]");
+      expect(attention).not.toBeNull();
+      // Static span: no inline animated opacity style.
+      expect(attention?.style.opacity).toBe("");
 
-  it("keeps inactive tabs as lighter pills without the card's edge", () => {
-    const { getByLabelText } = render(<TabBar />);
-    const pill = pillOf("Projects", getByLabelText);
-    expect(pill).toHaveClass("bg-page-canvas/50");
-    expect(pill).not.toHaveClass("ring-surface-border");
+      await waitFor(() => expect(state.clearTabAttention).toHaveBeenCalledWith(4), {
+        timeout: 1500,
+      });
+    } finally {
+      useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
+    }
   });
 });
 
@@ -408,6 +507,10 @@ describe("TabBar overflow", () => {
 
     const newTabButton = getByLabelText("New tab");
     expect(tabScroller).not.toContainElement(newTabButton);
+    state.addTab.mockReturnValueOnce("new");
+    fireEvent.click(newTabButton);
+    expect(state.addTab).toHaveBeenCalledWith(expect.stringMatching(/^\/acme\/compose\/.+/), "");
+    expect(state.setActiveTab).toHaveBeenCalledWith("new");
   });
 
   it("uses a directional mask instead of a visible scrollbar", async () => {
@@ -589,6 +692,45 @@ describe("TabBar overflow", () => {
   });
 });
 
+describe("TabBar reordering", () => {
+  it("lets a tab cross its neighbor and drop in the new position", async () => {
+    const { container, getByLabelText } = render(<TabBar />);
+    const tabStrip = container.querySelector("[data-tab-scroll-container]")!;
+    // jsdom has no layout. Give the strip and each tab's subtree the
+    // geometry of two adjacent tabs so dnd-kit's real collision logic runs.
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === tabStrip) return new DOMRect(0, 0, 300, 40);
+        const tab = this.closest("[data-tab-id]");
+        if (tab) {
+          const left = tab.getAttribute("data-tab-id") === "tA" ? 0 : 146;
+          return new DOMRect(left, 0, 140, 40);
+        }
+        return new DOMRect();
+      });
+
+    try {
+      fireEvent.pointerDown(getByLabelText("Issues"), {
+        button: 0,
+        pointerType: "mouse",
+        isPrimary: true,
+        clientX: 45,
+        clientY: 20,
+      });
+      fireEvent.pointerMove(document, { clientX: 55, clientY: 20 });
+      fireEvent.pointerMove(document, { clientX: 191, clientY: 20 });
+      fireEvent.pointerUp(document, { clientX: 191, clientY: 20 });
+
+      expect(state.moveTab).toHaveBeenCalledWith(0, 1);
+    } finally {
+      rectSpy.mockRestore();
+      // dnd-kit keeps its document-level click blocker for 50ms after a drop.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  });
+});
+
 describe("TabBar click activation", () => {
   // electron/electron#55100: in macOS native full screen on a secondary
   // display, a press near the top of the window is followed by one pointermove
@@ -622,31 +764,127 @@ describe("TabBar context menu", () => {
       },
     ];
 
-    const { findByText, getByLabelText } = render(<TabBar />);
+    const { findByText, getByLabelText, queryByText } = render(<TabBar />);
     fireEvent.contextMenu(getByLabelText("MUL-1: Fix tabs"));
+    expect(queryByText("Open in new tab")).toBeNull();
     fireEvent.click(await findByText("Open as new window"));
 
-    expect(state.openIssueWindow).toHaveBeenCalledWith({
+    expect(state.openEntityWindow).toHaveBeenCalledWith({
       path: "/acme/issues/issue-1?comment=comment-1",
       title: "MUL-1: Fix tabs",
     });
   });
 
-  it("does not offer a dedicated window for non-issue tabs", async () => {
+  it("opens a doc-detail or doc-history tab in a new tab preserving its original URL", async () => {
+    state.addTab.mockReturnValueOnce("tDocCopy").mockReturnValueOnce("tHistCopy");
+    state.byWorkspace.acme.tabs = [
+      {
+        id: "tDoc",
+        url: "/acme/docs/doc-1?thread=t-1",
+        title: "Architecture",
+        pinned: false,
+      },
+      {
+        id: "tHist",
+        url: "/acme/docs/doc-1/history",
+        title: "History",
+        pinned: false,
+      },
+    ];
+
+    const { findByText, getByLabelText } = render(<TabBar />);
+    fireEvent.contextMenu(getByLabelText("Architecture"));
+    fireEvent.click(await findByText("Open in new tab"));
+
+    expect(state.addTab).toHaveBeenCalledWith(
+      "/acme/docs/doc-1?thread=t-1",
+      "Architecture",
+    );
+    expect(state.setActiveTab).toHaveBeenCalledWith("tDocCopy");
+
+    fireEvent.contextMenu(getByLabelText("History"));
+    fireEvent.click(await findByText("Open in new tab"));
+
+    expect(state.addTab).toHaveBeenCalledWith(
+      "/acme/docs/doc-1/history",
+      "History",
+    );
+    expect(state.setActiveTab).toHaveBeenCalledWith("tHistCopy");
+  });
+
+  it("opens a doc-detail or doc-history tab as a dedicated window", async () => {
+    state.byWorkspace.acme.tabs = [
+      {
+        id: "tDoc",
+        url: "/acme/docs/doc-1?thread=t-1",
+        title: "Architecture",
+        pinned: false,
+      },
+      {
+        id: "tHist",
+        url: "/acme/docs/doc-1/history",
+        title: "History",
+        pinned: false,
+      },
+    ];
+
+    const { findByText, getByLabelText } = render(<TabBar />);
+    fireEvent.contextMenu(getByLabelText("Architecture"));
+    fireEvent.click(await findByText("Open as new window"));
+
+    expect(state.openEntityWindow).toHaveBeenCalledWith({
+      path: "/acme/docs/doc-1?thread=t-1",
+      title: "Architecture",
+    });
+
+    state.openEntityWindow.mockClear();
+    fireEvent.contextMenu(getByLabelText("History"));
+    fireEvent.click(await findByText("Open as new window"));
+
+    expect(state.openEntityWindow).toHaveBeenCalledWith({
+      path: "/acme/docs/doc-1/history",
+      title: "History",
+    });
+  });
+
+  it.each([
+    { url: "/acme/issues", title: "Issues" },
+    { url: "/acme/docs", title: "Docs" },
+    { url: "/acme/docs/folders/folder-1", title: "Specs" },
+  ])("does not offer a dedicated window for non-entity tab $url", async ({ url, title }) => {
     state.byWorkspace.acme.tabs = [
       {
         id: "tA",
-        url: "/acme/issues",
-        title: "Issues",
+        url,
+        title,
         pinned: false,
       },
     ];
 
     const { findByText, getByLabelText, queryByText } = render(<TabBar />);
-    fireEvent.contextMenu(getByLabelText("Issues"));
-    await findByText("Pin tab");
+    fireEvent.contextMenu(getByLabelText(title));
+    const pinItem = await findByText("Pin tab");
 
+    expect(pinItem.closest('[role="menuitem"]')?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute(
+      "data-pinned",
+      "false",
+    );
+    expect(queryByText("Open in new tab")).toBeNull();
     expect(queryByText("Open as new window")).toBeNull();
+  });
+
+  it("renders the unified PinToggleIcon state in the pinned tab context menu", async () => {
+    state.byWorkspace.acme.tabs = [
+      { id: "tA", url: "/acme/issues", title: "Issues", pinned: true },
+    ];
+
+    const { findByText, getByLabelText } = render(<TabBar />);
+    fireEvent.contextMenu(getByLabelText(/Issues/));
+    const unpinItem = await findByText("Unpin tab");
+    const menuItem = unpinItem.closest('[role="menuitem"]');
+
+    expect(menuItem?.querySelector('[data-slot="pin-toggle-icon"]')).toHaveAttribute("data-pinned", "true");
+    expect(menuItem?.querySelector(".icon-pin-off")).toBeNull();
   });
 
   it("closes other tabs from the context menu", async () => {
@@ -684,7 +922,6 @@ describe("TabBar context menu", () => {
       "true",
     );
   });
-
 });
 
 describe("TabBar locale", () => {
@@ -751,6 +988,15 @@ describe("TabBar locale", () => {
       openWindow: "Открыть в новом окне",
       newTab: "Новая вкладка",
       pinned: "Issues (закреплено)",
+    },
+    "pt-BR": {
+      pin: "Fixar aba",
+      unpin: "Desafixar aba",
+      close: "Fechar aba",
+      closeOthers: "Fechar outras abas",
+      openWindow: "Abrir em nova janela",
+      newTab: "Nova aba",
+      pinned: "Issues (fixada)",
     },
   } as const satisfies Record<
     Exclude<SupportedLocale, "en">,

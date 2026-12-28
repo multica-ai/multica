@@ -5,6 +5,13 @@ import type { ReactNode } from "react";
 import { setApiInstance } from "@multica/core/api";
 import { ApiError } from "@multica/core/api/client";
 import type { ApiClient } from "@multica/core/api/client";
+import {
+  isSameDesktopHandoffPathname,
+  resetCanonicalPathRewritesForTests,
+} from "@multica/core/desktop-handoff";
+import { inboxKeys } from "@multica/core/inbox/queries";
+import type { InboxItem } from "@multica/core/types";
+import { renderWithI18n } from "../../test/i18n";
 import { NavigationProvider } from "../../navigation";
 import type { NavigationAdapter } from "../../navigation";
 import { IssueDetail, IssueDetailSkeleton } from "./issue-detail";
@@ -50,6 +57,7 @@ describe("useCanonicalIssueUrl", () => {
   beforeEach(() => {
     replace.mockClear();
     push.mockClear();
+    resetCanonicalPathRewritesForTests();
   });
 
   it("rewrites a UUID URL to the identifier once the issue resolves", () => {
@@ -65,6 +73,12 @@ describe("useCanonicalIssueUrl", () => {
     rerender({ identifier: "TRS-134" });
     expect(replace).toHaveBeenCalledWith("/acme/issues/TRS-134");
     expect(push).not.toHaveBeenCalled();
+    expect(
+      isSameDesktopHandoffPathname(
+        "/acme/issues/cb240efb-154c-42a8-ae92-42b02676feca",
+        "/acme/issues/TRS-134",
+      ),
+    ).toBe(true);
   });
 
   it("leaves an already-canonical URL alone", () => {
@@ -194,28 +208,33 @@ describe("IssueDetailRoute with an identifier that names no issue", () => {
     );
 
     await waitFor(() => expect(getIssue).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getIssue).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getIssue).toHaveBeenCalledTimes(1);
 
-    rerender(
-      <QueryClientProvider client={qc}>
-        <NavigationProvider
-          value={{
-            push,
-            replace,
-            back: vi.fn(),
-            pathname: "/acme/issues/ZZZ-134",
-            searchParams: new URLSearchParams(),
-            hash: "",
-            getShareableUrl: (p: string) => `https://app.multica.com${p}`,
-          }}
-        >
-          <IssueDetailRoute routeId="ZZZ-134" />
-        </NavigationProvider>
-      </QueryClientProvider>,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(getIssue).toHaveBeenCalledTimes(1);
+      rerender(
+        <QueryClientProvider client={qc}>
+          <NavigationProvider
+            value={{
+              push,
+              replace,
+              back: vi.fn(),
+              pathname: "/acme/issues/ZZZ-134",
+              searchParams: new URLSearchParams(),
+              hash: "",
+              getShareableUrl: (p: string) => `https://app.multica.com${p}`,
+            }}
+          >
+            <IssueDetailRoute routeId="ZZZ-134" />
+          </NavigationProvider>
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getIssue).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // A failed resolve must never rewrite the URL.
     expect(replace).not.toHaveBeenCalled();
@@ -268,5 +287,63 @@ describe("IssueDetailSkeleton embedded layouts", () => {
     expect(view.container.querySelector(".w-80.border-l")).toBeNull();
     view.unmount();
     localStorage.removeItem(storageKey);
+  });
+
+  it("applies the persisted right-sidebar percentage clamped to panel bounds and renders card-shaped timeline skeleton", () => {
+    const storageKey = "react-resizable-panels:multica_issue_detail_layout";
+    localStorage.setItem(storageKey, JSON.stringify({ content: 65, sidebar: 35 }));
+    const view = render(wrapper({ children: <IssueDetailSkeleton /> }));
+    const sidebar = view.container.querySelector<HTMLElement>(
+      '[data-slot="issue-detail-skeleton-sidebar"]',
+    );
+    expect(sidebar).not.toBeNull();
+    expect(sidebar?.style.width).toBe("35%");
+    expect(sidebar?.style.minWidth).toBe("260px");
+    expect(sidebar?.style.maxWidth).toBe("420px");
+    const timeline = view.container.querySelector('[data-slot="timeline-skeleton"]');
+    expect(timeline).not.toBeNull();
+    expect(timeline?.querySelector('[data-slot="card"]')).not.toBeNull();
+    expect(timeline?.querySelector(".size-6.rounded-full")).not.toBeNull();
+    view.unmount();
+    localStorage.removeItem(storageKey);
+  });
+
+  it("reserves no Inbox bar on the issue page, even for an issue in the Inbox", () => {
+    const getIssue = vi.fn(() => new Promise<never>(() => {}));
+    setApiInstance({ getIssue, getBaseUrl: () => "" } as unknown as ApiClient);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    qc.setQueryData<InboxItem[]>(inboxKeys.list("ws-1"), [
+      {
+        id: "n-42",
+        workspace_id: "ws-1",
+        recipient_type: "member",
+        recipient_id: "member-1",
+        actor_type: "agent",
+        actor_id: "agent-1",
+        type: "new_comment",
+        severity: "info",
+        issue_id: "issue-42",
+        issue_identifier: "MUL-42",
+        title: "Keep Inbox chrome steady",
+        body: null,
+        issue_status: "in_review",
+        issue_priority: "none",
+        read: false,
+        archived: false,
+        created_at: "2026-11-23T00:00:00Z",
+        details: null,
+      },
+    ]);
+
+    const view = renderWithI18n(
+      <QueryClientProvider client={qc}>
+        {wrapper({ children: <IssueDetailRoute routeId="MUL-42" /> })}
+      </QueryClientProvider>,
+    );
+
+    expect(view.container.querySelector("[data-inbox-bar]")).toBeNull();
+
+    view.unmount();
+    qc.clear();
   });
 });

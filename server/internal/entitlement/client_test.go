@@ -85,6 +85,21 @@ func TestGateFetchesMachinePolicyWithoutHumanIdentity(t *testing.T) {
 	}
 }
 
+func TestGateSendsServiceToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer cloud-secret" {
+			t.Errorf("Authorization = %q, want the configured service token", got)
+		}
+		writePolicy(t, w, samplePolicy(7, 3, 60, ActionEnforce))
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, func(c *Config) { c.ServiceToken = "cloud-secret" })
+	if decision := client.Gate(context.Background(), uuid.New(), GateAutopilotRuns); decision.Reason != ReasonRefreshed {
+		t.Fatalf("decision = %+v", decision)
+	}
+}
+
 func TestGateCachesByWorkspaceAndClonesResults(t *testing.T) {
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -402,13 +417,40 @@ func TestAutopilotResetMayFollowPeriodEnd(t *testing.T) {
 }
 
 func TestTimeoutFailsOpenWithinIndependentBound(t *testing.T) {
+	const warmupPath = "/warmup"
+	requestStarted := make(chan struct{})
 	requestCancelled := make(chan struct{})
+	releaseHandler := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-		close(requestCancelled)
+		if r.URL.Path == warmupPath {
+			return
+		}
+		close(requestStarted)
+		select {
+		case <-r.Context().Done():
+			close(requestCancelled)
+		case <-releaseHandler:
+		}
 	}))
 	defer server.Close()
-	client := newTestClient(t, server.URL, nil)
+	// Runs before server.Close, which would otherwise wait on a handler whose
+	// request was never cancelled.
+	defer close(releaseHandler)
+	// Backstop above the 1s assertion so a broken fetch deadline fails the test
+	// instead of blocking Gate (and the warm-up) until the package timeout.
+	client := newTestClient(t, server.URL, func(cfg *Config) {
+		cfg.HTTPClient = &http.Client{Timeout: 3 * time.Second}
+	})
+
+	// Open a keep-alive connection first. A cold loopback dial can take longer
+	// than the 20ms bound on a loaded host; the request then times out before it
+	// is written, the handler never runs, and waiting for it would hang forever.
+	warmup, err := client.httpClient.Get(server.URL + warmupPath)
+	if err != nil {
+		t.Fatalf("warm-up request: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, warmup.Body)
+	_ = warmup.Body.Close()
 	client.timeout = 20 * time.Millisecond
 
 	started := time.Now()
@@ -419,7 +461,18 @@ func TestTimeoutFailsOpenWithinIndependentBound(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("request took %s", elapsed)
 	}
-	<-requestCancelled
+	// The handler must observe the client's cancellation; bound the wait so a
+	// regression fails with a message instead of hanging the package.
+	select {
+	case <-requestCancelled:
+	case <-time.After(5 * time.Second):
+		select {
+		case <-requestStarted:
+			t.Fatal("policy request reached the server but was not cancelled after the client timeout")
+		default:
+			t.Fatal("policy request never reached the server")
+		}
+	}
 }
 
 func TestInternalPolicyClientDoesNotFollowRedirect(t *testing.T) {

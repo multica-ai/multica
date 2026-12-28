@@ -977,3 +977,111 @@ func TestLarkOutcomeReplierSendsToChatWithoutTriggerMessage(t *testing.T) {
 		t.Errorf("no trigger message id means chat-level send; got %+v", stub.textOut[0].ReplyTarget)
 	}
 }
+
+// TestLarkOutcomeReplierNeedsBindingAcknowledgesInGroupWhenPrivateSent pins
+// GitHub #12103: when an unbound member @mentions the bot in a group and the
+// private binding card is delivered, the group must still get a visible reply
+// (threaded onto the trigger) pointing them at their private chat. Before the
+// fix the group stayed completely silent, so the bot looked unresponsive.
+func TestLarkOutcomeReplierNeedsBindingAcknowledgesInGroupWhenPrivateSent(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	stub := &stubAPIClientWithRecorder{configured: true}
+	rep := NewLarkOutcomeReplier(OutcomeReplierConfig{
+		APIClient:   stub,
+		BindingSvc:  fakeBindingMinter{raw: "token"},
+		Credentials: stubCredentialsResolver{secret: "s"},
+		Queries:     stubReplierQueries{},
+		AppURL:      "https://multica.test",
+		Logger:      log,
+	})
+
+	inst := Installation{AppID: "cli_x"}
+	inst.ID = mustUUID("11111111-1111-1111-1111-111111111111")
+	inst.WorkspaceID = mustUUID("33333333-3333-3333-3333-333333333333")
+	rep.Reply(context.Background(), inst, InboundMessage{ChatID: "oc_chat", ChatType: ChatTypeGroup, MessageID: "om_trigger", SenderOpenID: "ou_user"},
+		DispatchResult{Outcome: OutcomeNeedsBinding, SenderOpenID: "ou_user"})
+
+	stub.mu.Lock()
+	defer stub.mu.Unlock()
+	if len(stub.bindingCalls) != 1 {
+		t.Fatalf("expected one binding prompt, got %d", len(stub.bindingCalls))
+	}
+	if len(stub.interactiveOut) != 1 {
+		t.Fatalf("expected one group acknowledgement card, got %d", len(stub.interactiveOut))
+	}
+	card := stub.interactiveOut[0]
+	if card.ChatID != "oc_chat" {
+		t.Fatalf("acknowledgement should go to the group chat; got %q", card.ChatID)
+	}
+	if card.ReplyTarget.MessageID != "om_trigger" {
+		t.Fatalf("acknowledgement should reply to the triggering message; got %+v", card.ReplyTarget)
+	}
+	if !strings.Contains(card.CardJSON, "请查看你与机器人的私聊") {
+		t.Fatalf("acknowledgement should point the user at their private chat: %q", card.CardJSON)
+	}
+	if strings.Contains(card.CardJSON, "绑定") {
+		t.Fatalf("group acknowledgement must not disclose the member's binding status: %q", card.CardJSON)
+	}
+	if strings.Contains(card.CardJSON, "token") {
+		t.Fatalf("group acknowledgement must not leak the binding link: %q", card.CardJSON)
+	}
+}
+
+func TestLarkOutcomeReplierNeedsBindingNoGroupAckOutsideGroupChats(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		chatType ChatType
+	}{
+		{name: "p2p", chatType: ChatTypeP2P},
+		{name: "unspecified", chatType: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			log := slog.New(slog.NewTextHandler(io.Discard, nil))
+			stub := &stubAPIClientWithRecorder{configured: true}
+			rep := NewLarkOutcomeReplier(OutcomeReplierConfig{
+				APIClient:   stub,
+				BindingSvc:  fakeBindingMinter{raw: "token"},
+				Credentials: stubCredentialsResolver{secret: "s"},
+				Queries:     stubReplierQueries{},
+				AppURL:      "https://multica.test",
+				Logger:      log,
+			})
+
+			rep.Reply(context.Background(), Installation{}, InboundMessage{ChatID: "oc_chat", ChatType: tc.chatType, SenderOpenID: "ou_user"},
+				DispatchResult{Outcome: OutcomeNeedsBinding, SenderOpenID: "ou_user"})
+
+			stub.mu.Lock()
+			defer stub.mu.Unlock()
+			if len(stub.bindingCalls) != 1 {
+				t.Fatalf("expected one binding prompt, got %d", len(stub.bindingCalls))
+			}
+			if len(stub.interactiveOut) != 0 {
+				t.Fatalf("the binding card already lands in this chat; expected no extra notice, got %d", len(stub.interactiveOut))
+			}
+		})
+	}
+}
+
+func TestLarkOutcomeReplierNeedsBindingReportsGroupAckFailure(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ackErr := errors.New("group send failed")
+	stub := &stubAPIClientWithRecorder{configured: true, sendErr: ackErr}
+	rep := NewLarkOutcomeReplier(OutcomeReplierConfig{
+		APIClient:   stub,
+		BindingSvc:  fakeBindingMinter{raw: "token"},
+		Credentials: stubCredentialsResolver{secret: "s"},
+		Queries:     stubReplierQueries{},
+		AppURL:      "https://multica.test",
+		Logger:      log,
+	})
+
+	err := rep.(*LarkOutcomeReplier).sendBindingPrompt(context.Background(), Installation{}, InboundMessage{ChatID: "oc_chat", ChatType: ChatTypeGroup, SenderOpenID: "ou_user"},
+		DispatchResult{Outcome: OutcomeNeedsBinding, SenderOpenID: "ou_user"})
+	if !errors.Is(err, ackErr) {
+		t.Fatalf("expected the group acknowledgement failure to be reported; got %v", err)
+	}
+}

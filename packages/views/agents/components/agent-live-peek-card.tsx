@@ -5,7 +5,7 @@ import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/ac
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useWorkspacePaths, issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
 import { agentListOptions } from "@multica/core/workspace/queries";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import {
@@ -15,6 +15,7 @@ import {
 import { issueDetailOptions } from "@multica/core/issues";
 import type { AgentTask } from "@multica/core/types";
 import { AlertTriangle } from "@multica/ui/icons";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { AppLink } from "../../navigation";
 import { useT, useTimeAgo } from "../../i18n";
 import { availabilityConfig, workloadConfig } from "../presence";
@@ -129,7 +130,7 @@ export function AgentLivePeekCard({ agentId }: AgentLivePeekCardProps) {
           issueId={currentIssueId}
           label={t(($) => $.live_peek.current_issue_label)}
           emptyLabel={t(($) => $.live_peek.no_current_issue)}
-          issueHref={(id) => p.issueDetail(id)}
+          issueHref={(ref) => p.issueDetail(ref)}
         />
         <LastActivityRow
           task={lastTerminal}
@@ -174,7 +175,7 @@ function CurrentIssueRow({
   issueId: string | null;
   label: string;
   emptyLabel: string;
-  issueHref: (id: string) => string;
+  issueHref: (ref: IssueRouteRef) => string;
 }) {
   // Lazy issue detail — only enabled while the card is mounted AND we have
   // a running issue id. snapshot already gives us the id; this hook just
@@ -191,7 +192,7 @@ function CurrentIssueRow({
         issue ? (
           <TruncatedTooltip content={`${issue.identifier} ${issue.title}`}>
             <AppLink
-              href={issueHref(issueId)}
+              href={issueHref(issueRouteRef(issue))}
               className="min-w-0 truncate text-brand hover:underline"
             >
               <span className="mr-1 font-mono text-micro">{issue.identifier}</span>
@@ -231,13 +232,10 @@ function LastActivityRow({
             // clean "what's on the plate now" reading (working/queued/idle),
             // matching the project's deliberate split between current and
             // historical state.
-            <span
-              className="inline-flex items-center gap-0.5 rounded-xs bg-warning/10 px-1 py-0.5 text-micro font-medium text-warning"
-              title={failedLabel}
-            >
+            <Badge variant="warning" size="sm" title={failedLabel}>
               <AlertTriangle className="h-2.5 w-2.5" />
               {failedLabel}
-            </span>
+            </Badge>
           )}
         </span>
       ) : (

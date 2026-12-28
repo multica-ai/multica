@@ -16,21 +16,35 @@ function filterFiles(files) {
 }
 
 for (const [name, files, selected] of [
-  ["readme only", ["README.md"], []],
+  ["readme only", ["README.md"], ["docs"]],
+  ["translated readme", ["README.ja.md"], ["docs"]],
   ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
   ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],
   ["release creation", [".goreleaser.yml"], ["scripts"]],
   ["docs only", ["apps/docs/content/docs/guide.mdx"], ["quality", "docs"]],
   ["docs test", ["apps/docs/lib/unrendered-bold.test.ts"], ["quality", "docs"]],
-  ["web changelog", ["apps/web/features/landing/i18n/en.ts"], ["frontend", "quality"]],
+  ["AI traffic classifier", ["packages/core/ai-traffic/index.ts"], ["frontend", "quality", "docs", "e2e"]],
+  ["self-hosting guide for agents", ["SELF_HOSTING_AI.md"], ["docs"]],
+  ["Vercel upload filter", [".vercelignore"], ["docs"]],
+  ["web changelog", ["apps/web/features/landing/i18n/en.ts"], ["frontend", "quality", "docs", "e2e"]],
+  ["landing site copy", ["apps/web/features/landing/i18n/site-ko.ts"], ["frontend", "quality", "docs", "e2e"]],
+  ["cloud page", ["apps/web/features/landing/site/cloud-page.tsx"], ["frontend", "quality", "docs", "e2e"]],
+  ["landing demo copy", ["apps/web/features/landing/i18n/demo-en.ts"], ["frontend", "quality", "e2e"]],
   ["mobile UI", ["apps/mobile/app/index.tsx"], ["quality"]],
-  ["migration only", ["server/migrations/999_example.up.sql"], ["backend", "sqlc"]],
-  ["agent process code", ["server/pkg/agent/cursor_background.go"], ["backend", "runtime"]],
-  ["daemon dependency", ["server/internal/skill/service.go"], ["backend", "runtime"]],
-  ["process-group control", ["server/internal/daemon/processtree/controller_unix.go"], ["backend", "runtime", "processtree"]],
-  ["process-group caller", ["server/internal/daemon/gc.go"], ["backend", "runtime"]],
-  ["native test compilation dependency", ["server/pkg/db/generated/issues.sql.go"], ["backend", "sqlc", "runtime"]],
-  ["Go dependencies", ["server/go.mod", "server/go.sum"], ["backend", "runtime"]],
+  ["collaboration service", ["apps/collab/src/documents.ts"], ["frontend", "quality"]],
+  ["migration only", ["server/migrations/999_example.up.sql"], ["backend", "sqlc", "e2e"]],
+  ["agent process code", ["server/pkg/agent/cursor_background.go"], ["backend", "runtime", "e2e"]],
+  ["runtime env variables", ["server/internal/daemon/agents_probe.go"], ["backend", "runtime", "docs", "e2e"]],
+  ["built-in runtime registry", ["server/pkg/agent/builtin_runtimes.go"], ["backend", "runtime", "docs", "e2e"]],
+  ["daemon config", ["server/internal/daemon/config.go"], ["backend", "runtime", "docs", "e2e"]],
+  ["feature flag keys", ["server/internal/featureflags/keys.go"], ["backend", "runtime", "docs", "e2e"]],
+  ["runtime protocol families", ["server/pkg/agent/agent.go"], ["backend", "runtime", "docs", "e2e"]],
+  ["steering support", ["server/pkg/agent/version.go"], ["backend", "runtime", "docs", "e2e"]],
+  ["daemon dependency", ["server/internal/skill/service.go"], ["backend", "runtime", "e2e"]],
+  ["process-group control", ["server/internal/daemon/processtree/controller_unix.go"], ["backend", "runtime", "processtree", "e2e"]],
+  ["process-group caller", ["server/internal/daemon/gc.go"], ["backend", "runtime", "e2e"]],
+  ["native test compilation dependency", ["server/pkg/db/generated/issues.sql.go"], ["backend", "sqlc", "runtime", "e2e"]],
+  ["Go dependencies", ["server/go.mod", "server/go.sum"], ["backend", "runtime", "e2e"]],
   ["Helm only", ["deploy/helm/multica/templates/deployment.yaml"], ["scripts"]],
   ["container entrypoint", ["docker/entrypoint.sh"], ["scripts"]],
   ["selfhost config", [".env.example"], ["backend", "scripts", "installer"]],
@@ -42,28 +56,38 @@ for (const [name, files, selected] of [
   ["cleanup script", ["scripts/drop-database.sh"], ["scripts"]],
   ["check script regression tests", ["scripts/check.test.sh"], ["scripts"]],
   ["performance harness", ["scripts/perf-compare.test.sh"], ["scripts"]],
-  ["attachment preview source", ["server/internal/handler/attachment_text_preview.json"], ["backend", "runtime", "scripts"]],
-  ["attachment preview output", ["packages/views/editor/utils/text-preview-whitelist.generated.ts"], ["frontend", "quality", "scripts"]],
-  ["reserved slug source", ["server/internal/handler/reserved_slugs.json"], ["backend", "runtime", "scripts"]],
-  ["reserved slug output", ["packages/core/paths/reserved-slugs.ts"], ["frontend", "quality", "scripts"]],
-  ["integration key gates", ["server/cmd/server/router.go"], ["backend", "runtime", "scripts"]],
-  ["brand source", ["packages/ui/lib/multica-brand.ts"], ["frontend", "quality"]],
-  ["CLI brand copy", ["server/cmd/multica/cmd_auth.go"], ["backend", "runtime", "quality"]],
+  ["attachment preview source", ["server/internal/handler/attachment_text_preview.json"], ["backend", "runtime", "scripts", "e2e"]],
+  ["attachment preview output", ["packages/views/editor/utils/text-preview-whitelist.generated.ts"], ["frontend", "quality", "scripts", "e2e"]],
+  ["reserved slug source", ["server/internal/handler/reserved_slugs.json"], ["backend", "runtime", "scripts", "e2e"]],
+  ["reserved slug output", ["packages/core/paths/reserved-slugs.ts"], ["frontend", "quality", "scripts", "e2e"]],
+  ["integration key gates", ["server/cmd/server/router.go"], ["backend", "runtime", "scripts", "e2e"]],
+  ["brand source", ["packages/ui/lib/multica-brand.ts"], ["frontend", "quality", "e2e"]],
+  ["CLI brand copy", ["server/cmd/multica/cmd_auth.go"], ["backend", "runtime", "quality", "e2e"]],
   ["mobile brand copy", ["apps/mobile/components/brand/multica-logo.tsx"], ["quality"]],
   ["README logo", ["docs/assets/logo-dark.svg"], ["quality"]],
   ["brand generator", ["scripts/brand/sync.mjs"], ["quality"]],
+  ["motion checks", ["scripts/motion/checks.test.mjs"], ["quality"]],
   ["PR evidence uploader", ["scripts/pr-shots"], ["quality"]],
-  ["cross-module runtime contract", ["packages/core/runtimes/cli-version.ts"], ["frontend", "backend", "runtime", "quality"]],
-  ["inbox type contract", ["packages/core/types/inbox.ts"], ["frontend", "backend", "quality"]],
-  ["shared quick action body contract", ["server/internal/handler/testdata/quick_action_bodies.json"], ["frontend", "backend", "runtime"]],
-  ["lockfile", ["pnpm-lock.yaml"], ["frontend", "quality", "docs"]],
-  ["workspace catalog", ["pnpm-workspace.yaml"], ["frontend", "quality", "docs"]],
-  ["workspace package patch", ["patches/example.patch"], ["frontend", "quality", "docs"]],
+  ["co-author trailer helper", ["scripts/co-author"], ["quality"]],
+  ["cross-module runtime contract", ["packages/core/runtimes/cli-version.ts"], ["frontend", "backend", "runtime", "quality", "e2e"]],
+  ["inbox type contract", ["packages/core/types/inbox.ts"], ["frontend", "backend", "quality", "e2e"]],
+  ["theming reference generated by views tests", ["docs/theming.md"], ["frontend"]],
+  ["app manifest checked by views tests", ["apps/mobile/package.json"], ["frontend", "quality"]],
+  ["shared quick action body contract", ["server/internal/handler/testdata/quick_action_bodies.json"], ["frontend", "backend", "runtime", "e2e"]],
+  ["lockfile", ["pnpm-lock.yaml"], ["frontend", "quality", "docs", "e2e"]],
+  ["workspace catalog", ["pnpm-workspace.yaml"], ["frontend", "quality", "docs", "e2e"]],
+  ["workspace package patch", ["patches/example.patch"], ["frontend", "quality", "docs", "e2e"]],
   ["mobile package patch", ["apps/mobile/patches/example.patch"], ["quality"]],
   ["radius policy", ["scripts/check-ui-radius-tokens.mjs"], ["quality"]],
   ["shared quality action", [".github/actions/frontend-quality/action.yml"], ["frontend", "quality"]],
-  ["new bitmap", ["apps/web/public/hero.png"], ["frontend", "quality", "images"]],
-  ["mixed docs and migration", ["apps/docs/content/guide.mdx", "server/migrations/999_example.up.sql"], ["quality", "docs", "backend", "sqlc"]],
+  ["new bitmap", ["apps/web/public/hero.png"], ["frontend", "quality", "images", "e2e"]],
+  ["mixed docs and migration", ["apps/docs/content/guide.mdx", "server/migrations/999_example.up.sql"], ["quality", "docs", "backend", "sqlc", "e2e"]],
+  ["E2E spec", ["e2e/guest.spec.ts"], ["e2e"]],
+  ["Playwright config", ["playwright.config.ts"], ["e2e"]],
+  ["dev fixtures", ["scripts/dev-fixtures.mjs"], ["quality", "e2e"]],
+  ["fake Composio", ["scripts/fake-composio.mjs"], ["quality", "scripts"]],
+  ["Composio spec tooling", ["scripts/composio-spec.mjs"], ["quality", "scripts"]],
+  ["Composio OpenAPI snapshot", ["server/pkg/composio/composiotest/openapi-v3.1.json"], ["backend", "runtime", "scripts", "e2e"]],
   ["CI configuration", [".github/ci-paths.json"], Object.keys(filters)],
 ]) {
   test(`PR and main select only affected scopes: ${name}`, () => {
@@ -82,6 +106,51 @@ test("scheduled and manual runs select every scope without a path-filter result"
     const { quality_only, ...scopes } = decideScopes(event, {});
     assert.ok(Object.values(scopes).every((value) => value === "true"));
     assert.equal(quality_only, "false", "the full frontend build owns quality checks");
+  }
+});
+
+test("merge_group selects every product scope while keeping full stress runs daily-only", () => {
+  const { full, quality_only, ...scopes } = decideScopes("merge_group", {});
+  assert.ok(Object.values(scopes).every((value) => value === "true"));
+  assert.equal(full, "false", "daily macOS stress suite and Turbo cache bypass stay on schedule/workflow_dispatch");
+  assert.equal(quality_only, "false", "the frontend build owns quality checks");
+});
+
+test("PR-side E2E skips excluded non-server directories while keeping server, daemonws, mixed PRs, and push/merge_group fail-closed", () => {
+  for (const files of [
+    ["server/internal/daemon/gc.go"],
+    ["server/internal/daemon/processtree/controller_unix.go"],
+    ["server/internal/cli/config.go"],
+    ["server/internal/testutil/ddl_guard_test.go"],
+    ["server/cmd/multica/cmd_auth.go"],
+    ["server/cmd/backfill_codex_usage_cache/main.go"],
+  ]) {
+    const filtered = filterFiles(files);
+    const pr = decideScopes("pull_request", filtered, files);
+    assert.equal(pr.e2e, "false", `PR touching only ${files.join(", ")} should skip E2E`);
+    assert.equal(pr.backend, "true", `PR touching ${files.join(", ")} still runs backend`);
+    // Missing diff list fails closed to filtered.e2e.
+    assert.equal(decideScopes("pull_request", filtered, null).e2e, "true");
+    assert.equal(decideScopes("pull_request", filtered, []).e2e, "true");
+    // Main pushes and merge_group never narrow E2E.
+    assert.equal(decideScopes("push", filtered, files).e2e, "true");
+    assert.equal(decideScopes("merge_group", {}, files).e2e, "true");
+  }
+
+  for (const files of [
+    ["server/internal/daemonws/hub.go"],
+    ["server/internal/handler/issue.go"],
+    ["server/pkg/agent/agent.go"],
+    ["server/internal/daemon/gc.go", "server/internal/handler/issue.go"],
+    ["server/internal/daemon/gc.go", "apps/web/app/page.tsx"],
+    [".github/ci-e2e-exclude.json"],
+  ]) {
+    const filtered = filterFiles(files);
+    assert.equal(
+      decideScopes("pull_request", filtered, files).e2e,
+      "true",
+      `PR touching ${files.join(", ")} must still run E2E`,
+    );
   }
 });
 
@@ -135,7 +204,7 @@ for (const gate of ["frontend", "backend"]) {
       const outputs = decideScopes("pull_request", filtered);
       checkGate(productionNeeds(gate, outputs), mapping);
     }
-    for (const event of ["schedule", "workflow_dispatch"]) {
+    for (const event of ["merge_group", "schedule", "workflow_dispatch"]) {
       checkGate(productionNeeds(gate, decideScopes(event, {})), mapping);
     }
   });
@@ -200,6 +269,22 @@ test("path-filtered workflows never cancel or supersede a main run", () => {
     const block = field(source, /^concurrency:\n((?:  .+\n)+)/m);
     assert.match(block, /^  group: .*\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}$/m, name);
     assert.match(block, /^  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m, name);
+  }
+});
+
+test("merge-queue workflows listen for merge_group and keep migration sweeps off merge_group", () => {
+  for (const name of ["ci.yml", "mobile-verify.yml", "migration-numbers.yml"]) {
+    const source = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+    assert.match(source, /^  merge_group:$/m, `${name} must listen for merge_group`);
+  }
+  const migration = readFileSync(new URL("../.github/workflows/migration-numbers.yml", import.meta.url), "utf8");
+  assert.match(migration, /if: \$\{\{ github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \}\}/);
+  assert.match(migration, /cancel-in-progress: \$\{\{ github\.event_name != 'merge_group' \}\}/);
+});
+
+test("full runs force Turbo execution instead of replaying cached frontend tasks", () => {
+  for (const job of ["frontend-build", "frontend-test", "frontend-views-test"]) {
+    assert.match(jobs[job], /^      TURBO_FORCE: \$\{\{ needs\.changes\.outputs\.full \}\}$/m, job);
   }
 });
 

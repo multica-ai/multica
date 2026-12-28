@@ -7,6 +7,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import { childIssueProgressOptions } from "@multica/core/issues/queries";
 import { issueSurfaceGanttOptions } from "@multica/core/issues/surface/repository";
 import type { IssueSurfaceQueryPlan } from "@multica/core/issues/surface/query-plan";
+import type { WorkspaceIssueActorKind } from "@multica/core/issues/surface/scope";
 import {
   filterDependencyState,
   type FilterDependencySource,
@@ -37,6 +38,7 @@ import type {
   IssueStatusBranches,
   IssueStatusPagination,
 } from "./use-issue-status-branches";
+import type { IssueFlatListBranches } from "./use-issue-flat-list";
 import type { IssueGroupBranches } from "./use-issue-group-branches";
 
 const EMPTY_ISSUES: Issue[] = [];
@@ -83,7 +85,7 @@ export interface IssueSurfaceData {
   statusPagination: IssueStatusPagination;
   activeFilters: Omit<IssueFilters, "statusFilters">;
   childProgressMap: Map<string, ChildProgress>;
-  projectMap: Map<string, Project>;
+  projectMap: Map<string, Project> | undefined;
   resolveTableExportLookups: (needs: {
     projects: boolean;
     childProgress: boolean;
@@ -98,10 +100,8 @@ export interface IssueSurfaceData {
   /** The viewer's subscriptions / agents behind a relation filter this
    *  surface applies itself. */
   relationDependency: FilterDependencyState;
-  /** The window's data is being revalidated while the previous snapshot is
-   *  shown as a placeholder (sort/date change, or any grouped-board filter
-   *  change). Drives the header's deferred refresh indicator — content stays
-   *  put, so this is NOT a loading state. */
+  /** Revalidating current data or showing a previous query as a placeholder.
+   *  Drives the deferred header indicator independently of empty state. */
   isRefreshing: boolean;
   isEmpty: boolean;
 }
@@ -113,8 +113,10 @@ export function useIssueSurfaceData({
   usesGantt,
   usesTable,
   serverStatusBranches,
+  flatListBranches,
   serverGroupBranches,
   ganttShowCompleted,
+  assigneeTypeFilter,
   statusFilters,
   hiddenStatusKeys,
   statusDependency,
@@ -149,10 +151,12 @@ export function useIssueSurfaceData({
   usesGantt: boolean;
   usesTable: boolean;
   serverStatusBranches: IssueStatusBranches;
+  flatListBranches: IssueFlatListBranches;
   serverGroupBranches: IssueGroupBranches;
   /** Gantt's "show completed" display toggle. The canvas hides done/cancelled
    *  rows without it, so the working scope has to honour it too. */
   ganttShowCompleted: boolean;
+  assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   hiddenStatusKeys: IssueStatus[];
   /** The status catalog the columns and a custom status filter route through. */
@@ -217,8 +221,9 @@ export function useIssueSurfaceData({
     [projectData],
   );
   // Only where this surface applies a predicate itself does it wait on that
-  // predicate's data. Table and the server-status branches filter server-side.
-  const usesClientPredicates = !usesTable && (usesGantt || !serverStatusBranches.enabled);
+  // predicate's data. Table, flat list, and server-status branches filter server-side.
+  const usesClientPredicates =
+    !usesTable && (usesGantt || (!serverStatusBranches.enabled && !flatListBranches.enabled));
   const projectCatalogDependency = filterDependencyState(
     usesClientPredicates &&
       (projectStatusFilters.length > 0 || advancedFilterUsesField(advancedFilter, "projectStatus")),
@@ -239,9 +244,11 @@ export function useIssueSurfaceData({
   );
   const bucketedIssues = serverStatusBranches.enabled
     ? serverStatusBranches.issues
-    : serverGroupBranches.enabled
-      ? serverGroupBranches.issues
-      : EMPTY_ISSUES;
+    : flatListBranches.enabled
+      ? flatListBranches.issues
+      : serverGroupBranches.enabled
+        ? serverGroupBranches.issues
+        : EMPTY_ISSUES;
 
   // Status branches already reflect the visible category set chosen by the
   // controller. Cancelled is hidden for a new view, but remains a first-class
@@ -256,6 +263,7 @@ export function useIssueSurfaceData({
 
   const baseFilterState = useMemo<IssueFilterState>(
     () => ({
+      assigneeTypeFilter,
       statusFilters,
       priorityFilters,
       assigneeFilters,
@@ -278,6 +286,7 @@ export function useIssueSurfaceData({
     [
       advancedFilter,
       assigneeFilters,
+      assigneeTypeFilter,
       agentRunningFilter,
       agentIdleFilter,
       unreadFilter,
@@ -299,7 +308,7 @@ export function useIssueSurfaceData({
 
   const issues = useMemo(
     () =>
-      serverStatusBranches.enabled
+      serverStatusBranches.enabled || flatListBranches.enabled
         ? surfaceIssues
         : applyIssueFilters(
             surfaceIssues,
@@ -308,6 +317,7 @@ export function useIssueSurfaceData({
           ),
     [
       baseFilterState,
+      flatListBranches.enabled,
       serverStatusBranches.enabled,
       surfaceIssues,
       workingFilterContext,
@@ -457,6 +467,7 @@ export function useIssueSurfaceData({
 
   const activeFilters = useMemo(
     () => ({
+      assigneeTypeFilter,
       priorityFilters,
       assigneeFilters,
       includeNoAssignee,
@@ -484,6 +495,7 @@ export function useIssueSurfaceData({
     [
       advancedFilter,
       assigneeFilters,
+      assigneeTypeFilter,
       agentRunningFilter,
       creatorFilters,
       agentIdleFilter,
@@ -516,18 +528,22 @@ export function useIssueSurfaceData({
       ? serverGroupBranches.isLoading
       : usesGantt
         ? ganttIssuesQuery.isLoading
-        : serverStatusBranches.enabled
-          ? serverStatusBranches.isLoading
-          : false);
+        : flatListBranches.enabled
+          ? flatListBranches.isLoading
+          : serverStatusBranches.enabled
+            ? serverStatusBranches.isLoading
+            : false);
 
   // Placeholder-backed revalidation of the ACTIVE query only. First loads are
   // isLoading (no previous data to place-hold); gantt has no placeholder
   // phase (its key carries no sort/filter).
   const isRefreshing = serverGroupBranches.enabled
     ? serverGroupBranches.isRefreshing
-    : serverStatusBranches.enabled
-      ? serverStatusBranches.isRefreshing
-      : false;
+    : flatListBranches.enabled
+      ? flatListBranches.isRefreshing
+      : serverStatusBranches.enabled
+        ? serverStatusBranches.isRefreshing
+        : false;
 
   return {
     surfaceIssues,
@@ -542,10 +558,12 @@ export function useIssueSurfaceData({
     statusPagination: serverStatusBranches.pagination,
     activeFilters,
     childProgressMap,
-    projectMap,
+    projectMap: projectsQuery.isLoading ? undefined : projectMap,
     resolveTableExportLookups,
     isLoading,
     isRefreshing,
+    // A background refresh retains the current total. A previous query's
+    // placeholder can keep rows visible but cannot establish emptiness.
     // isEmpty asserts "this window has no issues". The board/list/swimlane
     // data IS the full window, so an empty result proves it. The gantt query
     // is a scheduled-only PROJECTION — an empty subset cannot prove the
@@ -564,9 +582,14 @@ export function useIssueSurfaceData({
       (serverStatusBranches.enabled
         ? serverStatusBranches.isTotalKnown &&
           serverStatusBranches.total === 0
-        : serverGroupBranches.enabled &&
-          !serverGroupBranches.isError &&
-          serverGroupBranches.total === 0),
+        : flatListBranches.enabled
+          ? flatListBranches.isTotalKnown &&
+            flatListBranches.total === 0 &&
+            (visibleStatuses.length > 0 || statusFilters.length > 0 || advancedFilter !== null)
+          : serverGroupBranches.enabled &&
+            !serverGroupBranches.isError &&
+            serverGroupBranches.isTotalKnown &&
+            serverGroupBranches.total === 0),
     projectCatalogDependency,
     relationDependency,
   };

@@ -48,3 +48,135 @@ describe("parseIssueDeepLink", () => {
     expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
   });
 });
+
+const chatLink = (url: string) => `multica://open/chat?url=${encodeURIComponent(url)}`;
+
+describe("parseIssueDeepLink for chats", () => {
+  it("opens the chat session named in the link", () => {
+    expect(parseIssueDeepLink(chatLink("https://tasks.example/acme/chat?session=01a1f1b6-b59b-7a48-beae-5a459ff72200"), "https://tasks.example")).toEqual({
+      kind: "chat",
+      workspaceSlug: "acme",
+      path: "/acme/chat?session=01a1f1b6-b59b-7a48-beae-5a459ff72200",
+    });
+  });
+
+  it("opens the chat page without a session, behind a base path", () => {
+    expect(parseIssueDeepLink(chatLink("http://localhost:3000/multica/acme/chat"), "http://localhost:3000/multica/")).toEqual({
+      kind: "chat", workspaceSlug: "acme", path: "/acme/chat",
+    });
+  });
+
+  it("keeps only the session from the chat address", () => {
+    expect(parseIssueDeepLink(chatLink("https://tasks.example/acme/chat?session=s-1&agent=a-1#x"), "https://tasks.example")).toEqual({
+      kind: "chat", workspaceSlug: "acme", path: "/acme/chat?session=s-1",
+    });
+  });
+
+  it("rejects a chat on a different instance", () => {
+    expect(parseIssueDeepLink(chatLink("https://other.example/acme/chat?session=s-1"), "https://tasks.example")).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    chatLink("https://tasks.example/acme/issues/ACM-42"),
+    link("https://tasks.example/acme/chat?session=s-1"),
+    chatLink("https://tasks.example/acme/chat/extra"),
+    chatLink("https://tasks.example/acme%2Fevil/chat"),
+    chatLink("https://tasks.example/acme/chat?session=../settings"),
+    chatLink("https://tasks.example/acme/chat?session="),
+    "multica://open/settings?url=https%3A%2F%2Ftasks.example%2Facme%2Fchat",
+  ])("ignores a link whose kind and address do not match: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});
+
+const projectLink = (url: string) => `multica://open/project?url=${encodeURIComponent(url)}`;
+
+describe("parseIssueDeepLink for projects", () => {
+  it("opens a project detail preserving query and hash", () => {
+    expect(
+      parseIssueDeepLink(
+        projectLink("https://tasks.example/acme/projects/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?tab=activity#top"),
+        "https://tasks.example",
+      ),
+    ).toEqual({
+      kind: "project",
+      workspaceSlug: "acme",
+      path: "/acme/projects/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?tab=activity#top",
+    });
+  });
+
+  it("handles a configured base path", () => {
+    expect(
+      parseIssueDeepLink(
+        projectLink("http://localhost:3000/multica/acme/projects/proj-1"),
+        "http://localhost:3000/multica/",
+      ),
+    ).toEqual({
+      kind: "project",
+      workspaceSlug: "acme",
+      path: "/acme/projects/proj-1",
+    });
+  });
+
+  it("rejects a project on a different instance", () => {
+    expect(
+      parseIssueDeepLink(projectLink("https://other.example/acme/projects/proj-1"), "https://tasks.example"),
+    ).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    projectLink("https://tasks.example/acme/projects"),
+    projectLink("https://tasks.example/acme/projects/proj-1/extra"),
+    projectLink("https://tasks.example/acme/issues/ACM-42"),
+    link("https://tasks.example/acme/projects/proj-1"),
+    projectLink("https://tasks.example/acme%2Fevil/projects/proj-1"),
+  ])("ignores malformed or mismatched project links: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});
+
+const docLink = (url: string) => `multica://open/doc?url=${encodeURIComponent(url)}`;
+
+describe("parseIssueDeepLink for docs", () => {
+  it("opens a doc detail preserving query and comment hash", () => {
+    expect(
+      parseIssueDeepLink(
+        docLink("https://tasks.example/acme/docs/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?comment=c1#comment-c1"),
+        "https://tasks.example",
+      ),
+    ).toEqual({
+      kind: "doc",
+      workspaceSlug: "acme",
+      path: "/acme/docs/01a1b5e5-e4c5-78d1-ab0e-9c6e708a9939?comment=c1#comment-c1",
+    });
+  });
+
+  it("opens a doc history route behind a base path", () => {
+    expect(
+      parseIssueDeepLink(
+        docLink("http://localhost:3000/multica/acme/docs/doc-1/history"),
+        "http://localhost:3000/multica/",
+      ),
+    ).toEqual({
+      kind: "doc",
+      workspaceSlug: "acme",
+      path: "/acme/docs/doc-1/history",
+    });
+  });
+
+  it("rejects a doc on a different instance", () => {
+    expect(
+      parseIssueDeepLink(docLink("https://other.example/acme/docs/doc-1"), "https://tasks.example"),
+    ).toEqual({ kind: "other-instance" });
+  });
+
+  it.each([
+    docLink("https://tasks.example/acme/docs"),
+    docLink("https://tasks.example/acme/docs/folders/folder-1"),
+    docLink("https://tasks.example/acme/docs/doc-1/extra"),
+    docLink("https://tasks.example/acme/issues/ACM-42"),
+    link("https://tasks.example/acme/docs/doc-1"),
+  ])("ignores malformed, collection, folder, or mismatched doc links: %s", (url) => {
+    expect(parseIssueDeepLink(url, "https://tasks.example")).toBeNull();
+  });
+});

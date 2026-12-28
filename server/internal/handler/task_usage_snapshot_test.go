@@ -91,8 +91,83 @@ func TestReportTaskUsageSnapshotsReplaceRowsAndOnlyMeterTerminal(t *testing.T) {
 	}
 	for _, update := range updates {
 		payload, ok := update.Payload.(protocol.TaskUsageUpdatedPayload)
-		if !ok || update.WorkspaceID != testWorkspaceID || update.TaskID != taskID || payload.TaskID != taskID {
+		if !ok || update.WorkspaceID != testWorkspaceID || update.TaskID != taskID || payload.TaskID != taskID ||
+			payload.IssueID != issueID || payload.ChatSessionID != "" || payload.DocID != "" {
 			t.Errorf("usage refresh has wrong scope: %+v", update)
 		}
+	}
+}
+
+func TestReportTaskUsageEventCarriesChatScope(t *testing.T) {
+	agentID := dbfx.Agent(t, "chat usage agent", testRuntimeID)
+	sessionID := dbfx.ChatSession(t, agentID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"chat_session_id": sessionID, "runtime_id": testRuntimeID, "status": "running"})
+	h := *testHandler
+	h.Bus = events.New()
+	h.TaskService = service.NewTaskService(h.Queries, testPool, h.Hub, h.Bus)
+	var updates []events.Event
+	h.Bus.Subscribe(protocol.EventTaskUsage, func(e events.Event) { updates = append(updates, e) })
+	body := map[string]any{"usage": []TaskUsagePayload{{Provider: "anthropic", Model: "claude-opus-5", InputTokens: 1}}, "snapshot": true}
+	req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/usage", body), "taskId", taskID)
+	testutil.Call(t, h.ReportTaskUsage, req).Want(http.StatusOK)
+
+	if len(updates) != 1 {
+		t.Fatalf("refresh events = %d, want 1", len(updates))
+	}
+	// A chat run's usage must not read as an unscoped event, which clients
+	// treat as a change to every open issue.
+	payload, ok := updates[0].Payload.(protocol.TaskUsageUpdatedPayload)
+	if !ok || payload.ChatSessionID != sessionID || payload.IssueID != "" || updates[0].ChatSessionID != sessionID {
+		t.Fatalf("chat usage refresh has wrong scope: %+v", updates[0])
+	}
+}
+
+func TestQuotaRefusalUsageRefreshAndRollup(t *testing.T) {
+	agentID := dbfx.Agent(t, "quota only", testRuntimeID)
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id": dbfx.Issue(t, "quota refusal"), "runtime_id": testRuntimeID,
+		"status": "failed", "failure_reason": "agent_error.provider_quota_limit",
+		"started_at": testutil.Raw("now() - interval '2 seconds'"), "completed_at": testutil.Raw("now()"),
+	})
+	h := *testHandler
+	h.Bus = events.New()
+	updates := 0
+	h.Bus.Subscribe(protocol.EventTaskUsage, func(e events.Event) {
+		if e.TaskID == taskID {
+			updates++
+		}
+	})
+	entry := TaskUsagePayload{Provider: "codex", Model: "test-model", QuotaRefused: true}
+	report := func(snapshot bool) {
+		t.Helper()
+		req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/tasks/"+taskID+"/usage", map[string]any{
+			"usage": []TaskUsagePayload{entry}, "snapshot": snapshot,
+		})
+		testutil.Call(t, h.ReportTaskUsage, withURLParam(req, "taskId", taskID)).Want(http.StatusOK)
+	}
+	report(true)
+	if updates != 0 {
+		t.Fatal("a snapshot cannot confirm a refusal")
+	}
+	report(false)
+	report(false)
+	if updates != 1 {
+		t.Fatalf("got %d refresh events, want one for the first insert", updates)
+	}
+
+	// A metered run without a rollup row would leave the leaderboard pending.
+	dbfx.Exec(t, `SELECT rollup_task_usage_hourly_window(now() - interval '5 minutes', now() + interval '1 minute')`)
+	var tasks, tokens, cost int64
+	dbfx.QueryRow(t, `SELECT task_count, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens, cost_usd_ticks
+        FROM task_usage_hourly WHERE workspace_id=$1 AND agent_id=$2 AND model=$3`, testWorkspaceID, agentID, entry.Model).Scan(&tasks, &tokens, &cost)
+	if tasks != 1 || tokens != 0 || cost != 0 {
+		t.Fatalf("rollup tasks=%d tokens=%d cost=%d, want 1/0/0", tasks, tokens, cost)
+	}
+
+	entry.InputTokens = 42
+	report(false)
+	rows, err := h.Queries.GetTaskUsage(t.Context(), parseUUID(taskID))
+	if err != nil || len(rows) != 1 || rows[0].InputTokens != 42 {
+		t.Fatalf("real usage must win over a refusal flag, got %+v, err=%v", rows, err)
 	}
 }

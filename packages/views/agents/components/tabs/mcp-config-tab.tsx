@@ -11,6 +11,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import type { Agent, AgentRuntime, WorkspaceMcpServer } from "@multica/core/types";
 import { ApiError } from "@multica/core/api";
+import { providerRuntimeMcpWinsNameClash } from "@multica/core/agents";
 import {
   isRuntimeUsableForUser,
   runtimeCapabilitiesOptions,
@@ -90,6 +91,9 @@ export function McpConfigTab({
       ? runtime.id
       : null;
   const runtimeQuery = useQuery(runtimeCapabilitiesOptions(runtimeId));
+  // Antigravity keeps its own server on a name clash and the run fails, so a
+  // shadowed runtime server is a conflict there, not an override.
+  const runtimeWinsNameClash = providerRuntimeMcpWinsNameClash(runtime?.provider);
   // The workspace MCP servers ASSIGNED to this agent, plus the library to pick
   // from (GH #6062). A library entry does nothing until it is added here, and
   // each assignment carries its own toggle. The API returns names and
@@ -501,17 +505,28 @@ export function McpConfigTab({
         ) : runtimeQuery.data.mcpServers.length === 0 ? (
           <McpNotice text={t(($) => $.tab_body.mcp_config.runtime_empty)} />
         ) : (
-          <McpServerList
-            servers={runtimeQuery.data.mcpServers.map((server) => ({
-              name: server.name,
-              transport: server.transport || "unknown",
-              enabled: server.enabled,
-              source: server.source,
-              overridden: effectiveNames.has(server.name),
-            }))}
-            disabledLabel={t(($) => $.tab_body.mcp_config.runtime_disabled_badge)}
-            overriddenLabel={t(($) => $.tab_body.mcp_config.runtime_overridden_badge)}
-          />
+          <>
+            {runtimeWinsNameClash && (
+              <p className="text-caption text-muted-foreground">
+                {t(($) => $.tab_body.mcp_config.runtime_always_loaded_hint)}
+              </p>
+            )}
+            <McpServerList
+              servers={runtimeQuery.data.mcpServers.map((server) => ({
+                name: server.name,
+                transport: server.transport || "unknown",
+                enabled: server.enabled,
+                source: server.source,
+                overridden: effectiveNames.has(server.name),
+              }))}
+              disabledLabel={t(($) => $.tab_body.mcp_config.runtime_disabled_badge)}
+              overriddenLabel={
+                runtimeWinsNameClash
+                  ? t(($) => $.tab_body.mcp_config.runtime_conflict_badge)
+                  : t(($) => $.tab_body.mcp_config.runtime_overridden_badge)
+              }
+            />
+          </>
         )}
       </section>
 

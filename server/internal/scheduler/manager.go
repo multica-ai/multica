@@ -175,7 +175,24 @@ func (m *Manager) runJob(ctx context.Context, job *JobSpec, now time.Time) error
 			"reentrant", job.AllowStaleReentry)
 	}
 
+	// Read after the stale sweep so retries it just enabled are visible.
+	// A failed batch falls back to the ordinary per-scope reads.
+	var history map[Scope]LatestPlanInfo
+	if job.prefilterIdleScopes && len(scopes) > 1 {
+		history, err = latestPlans(ctx, m.pool, job.Name, scopes)
+		if err != nil {
+			m.logger.Warn("scheduler: batch history lookup", "job", job.Name, "error", err)
+		}
+	}
+
 	for _, scope := range scopes {
+		if history != nil {
+			// Use the snapshot only to skip idle scopes. Another runner may
+			// have advanced the cursor while earlier handlers were running.
+			if plans, err := job.PlansForScope(ctx, scope, now, history[scope]); err == nil && len(plans) == 0 {
+				continue
+			}
+		}
 		plans, err := m.plansForTick(ctx, job, scope, now)
 		if err != nil {
 			m.logger.Warn("scheduler: plan computation",

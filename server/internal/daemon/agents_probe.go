@@ -336,7 +336,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		agents["dim"] = e
 	}
 	// MiniMax Code (`mcode`) exposes an ACP v1 server through `mcode acp`.
-	// Model selection is owned by the MCode runtime, so there is no model env.
+	// The agent's model is applied per session, so there is no model env.
 	if e, ok := probe("MULTICA_MCODE_PATH", "mcode", ""); ok {
 		agents["mcode"] = e
 	}

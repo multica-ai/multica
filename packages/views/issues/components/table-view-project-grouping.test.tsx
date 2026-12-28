@@ -21,6 +21,7 @@ import type {
 import { renderWithI18n } from "../../test/i18n";
 import { IssueSurfaceSelectionProvider } from "../surface/selection-context";
 import type { IssueSurfaceSelection } from "../surface/selection-context";
+import { IssuePeekIdContext } from "../surface/peek-context";
 import { TableView } from "./table-view";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
@@ -187,7 +188,6 @@ describe("Table grouped by project", () => {
       listMembers: async () => [],
       listAgents: async () => [],
       listSquads: async () => [],
-      getAssigneeFrequency: async () => [],
       listIssueStatuses: async () => ({ statuses: [] }),
       listProjects: async () => ({
         projects: [
@@ -247,29 +247,31 @@ describe("Table grouped by project", () => {
     vi.unstubAllGlobals();
   });
 
-  function render() {
+  function render(peekedId: string | null = null) {
     const store = getIssueSurfaceViewStore(surfaceKey);
     store.getState().setTableGrouping("project");
     renderWithI18n(
       <QueryClientProvider client={queryClient}>
         <ViewStoreProvider store={store}>
-          <IssueSurfaceSelectionProvider selection={selection}>
-            <TableView
-              serverQuery={serverQuery}
-              childProgressMap={new Map()}
-              search=""
-              onSearchChange={() => {}}
-              onLoadedIssuesChange={() => {}}
-              onCreateIssue={() => {}}
-              exportIssues={() => Promise.resolve([])}
-              resolveExportLookups={() =>
-                Promise.resolve({
-                  projectMap: new Map(),
-                  childProgressMap: new Map(),
-                })
-              }
-            />
-          </IssueSurfaceSelectionProvider>
+          <IssuePeekIdContext.Provider value={peekedId}>
+            <IssueSurfaceSelectionProvider selection={selection}>
+              <TableView
+                serverQuery={serverQuery}
+                childProgressMap={new Map()}
+                search=""
+                onSearchChange={() => {}}
+                onLoadedIssuesChange={() => {}}
+                onCreateIssue={() => {}}
+                exportIssues={() => Promise.resolve([])}
+                resolveExportLookups={() =>
+                  Promise.resolve({
+                    projectMap: new Map(),
+                    childProgressMap: new Map(),
+                  })
+                }
+              />
+            </IssueSurfaceSelectionProvider>
+          </IssuePeekIdContext.Provider>
         </ViewStoreProvider>
       </QueryClientProvider>,
     );
@@ -318,5 +320,14 @@ describe("Table grouped by project", () => {
     render();
     await screen.findByText("MUL-acme");
     await screen.findByText("MUL-loose");
+  });
+
+  it("highlights a peeked table row with a clean brand tint and no colored left border bar", async () => {
+    render("acme");
+    const cell = await screen.findByText("MUL-acme");
+    const row = cell.closest("tr");
+    expect(row).toHaveAttribute("data-peek-target", "acme");
+    expect(row?.className).toContain("var(--brand)_8%");
+    expect(row?.className).not.toContain("inset_2px_0_0");
   });
 });

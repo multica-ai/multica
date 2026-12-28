@@ -1,6 +1,6 @@
-import type React from "react";
+import { useImperativeHandle, type Ref } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Issue, Squad, SquadMember, SquadMemberStatus } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -10,6 +10,7 @@ import { SquadDetailPage } from "./squad-detail-page";
 type QueryResult = { data?: unknown; isError?: boolean; isPending?: boolean };
 
 const mocks = vi.hoisted(() => ({
+  flushInstructions: vi.fn<() => string | null>(() => null),
   queries: {} as Record<string, QueryResult>,
   userId: "creator",
   openModal: vi.fn(),
@@ -39,7 +40,8 @@ vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: () => ({ queryKey: ["agents"] }),
   memberListOptions: () => ({ queryKey: ["members"] }),
   squadMemberStatusOptions: () => ({ queryKey: ["member-status"] }),
-  workspaceKeys: { squads: () => ["squads"] },
+  squadBriefsOptions: () => ({ queryKey: ["briefs"] }),
+  workspaceKeys: { squads: () => ["squads"], squadBriefs: () => ["briefs"] },
 }));
 vi.mock("@multica/core/api", () => ({ api: mocks.api }));
 vi.mock("@multica/core/auth", () => ({
@@ -47,6 +49,7 @@ vi.mock("@multica/core/auth", () => ({
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", () => ({
+  issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
   useWorkspacePaths: () => ({
     squads: () => "/acme/squads",
@@ -73,13 +76,20 @@ vi.mock("../../editor/readonly-content", () => ({
   ReadonlyContent: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("../../editor/content-editor", () => ({
-  ContentEditor: ({ value, onUpdate }: { value: string; onUpdate: (v: string) => void }) => (
-    <textarea
-      aria-label="Instructions editor"
-      value={value}
-      onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => onUpdate(event.target.value)}
-    />
-  ),
+  ContentEditor: function Instructions({ ref, value, onUpdate }: {
+    ref: Ref<{ flushPendingUpdate: () => string | null }>;
+    value: string;
+    onUpdate: (v: string) => void;
+  }) {
+    useImperativeHandle(ref, () => ({ flushPendingUpdate: mocks.flushInstructions }));
+    return (
+      <textarea
+        aria-label="Instructions editor"
+        value={value}
+        onChange={(event) => onUpdate(event.target.value)}
+      />
+    );
+  },
 }));
 vi.mock("../../editor/title-editor", () => ({
   TitleEditor: ({
@@ -162,6 +172,15 @@ function seed(squad: Squad | undefined = SQUAD, extra: Record<string, QueryResul
     "squads/sq-1/members": { data: MEMBERS },
     "member-status": { data: { members: STATUSES } },
     "squads/sq-1/recent-issues": { data: { issues: [ISSUE], total: 1 } },
+    briefs: {
+      data: {
+        handoff_mode: "leader",
+        briefs: [
+          { member_type: "agent", member_id: "agent-lead", is_leader: true, brief: "## Squad Operating Protocol" },
+          { member_type: "agent", member_id: "agent-2", is_leader: false, brief: "## Squad Member Brief\nYou are Kappa" },
+        ],
+      },
+    },
     agents: {
       data: [
         { id: "agent-lead", name: "Lambda", archived_at: null },
@@ -239,7 +258,14 @@ describe("SquadDetailPage", () => {
     expect(mocks.copyText).toHaveBeenCalledWith("https://multica.test/acme/squads/sq-1");
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Create Agent" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Export squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("export-squad", {
+      squadId: "sq-1",
+      squadName: "Strike Team",
+    });
+
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Create agent" }));
     expect(push).toHaveBeenCalledWith("/acme/agents/new?squad=sq-1");
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
@@ -260,13 +286,13 @@ describe("SquadDetailPage", () => {
     expect(within(members).getByText("Lambda")).toBeInTheDocument();
     expect(within(members).getByText("Leader")).toBeInTheDocument();
     expect(within(members).getByText("Working on")).toBeInTheDocument();
-    expect(within(members).getByRole("link", { name: "ARIE-2" })).toHaveAttribute("href", "/acme/issues/i-1");
+    expect(within(members).getByRole("link", { name: "ARIE-2" })).toHaveAttribute("href", "/acme/issues/ARIE-2");
 
     expect(within(section("Instructions")).getByText("Start with a failing test.")).toBeInTheDocument();
     expect(within(section("Instructions")).getByRole("button", { name: "Edit" })).toBeInTheDocument();
 
     const recent = section("Recent work");
-    expect(within(recent).getByRole("link", { name: /Fix login/ })).toHaveAttribute("href", "/acme/issues/i-1");
+    expect(within(recent).getByRole("link", { name: /Fix login/ })).toHaveAttribute("href", "/acme/issues/ARIE-2");
   });
 
   it("keeps per-member actions in the row menu", async () => {
@@ -287,6 +313,58 @@ describe("SquadDetailPage", () => {
       member_type: "member",
       member_id: "creator",
     });
+  });
+
+  it("switches how members hand off and previews what they receive", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const collaboration = section("Collaboration");
+    expect(within(collaboration).getByRole("radio", { name: /Leader assigns/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(collaboration).queryByText(/up to 3 rounds/)).toBeNull();
+    await user.click(within(collaboration).getByRole("radio", { name: /Members hand off directly/ }));
+    expect(mocks.api.updateSquad).toHaveBeenCalledWith("sq-1", { handoff_mode: "direct" });
+
+    const preview = section("What members receive");
+    expect(within(preview).getByRole("tab", { name: "Kappa" })).toHaveAttribute("aria-selected", "true");
+    expect(within(preview).getByText(/You are Kappa/)).toBeInTheDocument();
+    await user.click(within(preview).getByRole("tab", { name: "Lambda" }));
+    expect(within(preview).getByText("## Squad Operating Protocol")).toBeInTheDocument();
+  });
+
+  it("states the direct mode's fixed guardrails", () => {
+    seed({ ...SQUAD, handoff_mode: "direct" });
+    renderPage();
+
+    const collaboration = section("Collaboration");
+    expect(within(collaboration).getByRole("radio", { name: /Members hand off directly/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(collaboration).getByText("Back-and-forth: up to 3 rounds")).toBeInTheDocument();
+    expect(within(collaboration).getByText("Run failed → back to leader")).toBeInTheDocument();
+  });
+
+  it.each(["Review only", ""])("saves pending instructions (%j) over an earlier edit", async (text) => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(section("Instructions")).getByRole("button", { name: "Edit" }));
+    const editor = screen.getByRole("textbox", { name: "Instructions editor" });
+    await user.clear(editor);
+    if (!text) await user.type(editor, "Earlier");
+    mocks.flushInstructions.mockReturnValueOnce(text);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.api.updateSquad).toHaveBeenCalledWith("sq-1", { instructions: text });
+  });
+
+  it("keeps flushed instructions available for retry", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(within(section("Instructions")).getByRole("button", { name: "Edit" }));
+    await user.clear(screen.getByRole("textbox", { name: "Instructions editor" }));
+    mocks.api.updateSquad.mockRejectedValueOnce(new Error("offline"));
+    mocks.flushInstructions.mockReturnValueOnce("Review only");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("textbox", { name: "Instructions editor" })).toHaveValue("Review only");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mocks.api.updateSquad).toHaveBeenNthCalledWith(2, "sq-1", { instructions: "Review only" });
   });
 
   it("edits instructions in place", async () => {
@@ -351,6 +429,20 @@ describe("SquadDetailPage", () => {
     expect(screen.queryByRole("textbox", { name: "What is this squad responsible for?" })).toBeNull();
   });
 
+  it("saves the description when the page goes away", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: "Ships the risky stuff" }));
+    await user.type(screen.getByRole("textbox", { name: "What is this squad responsible for?" }), " carefully");
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(mocks.api.updateSquad).toHaveBeenCalledExactlyOnceWith("sq-1", {
+      description: "Ships the risky stuff carefully",
+    });
+  });
+
   it("keeps a description draft whose save failed so it can be retried", async () => {
     const user = userEvent.setup();
     mocks.api.updateSquad.mockRejectedValueOnce(new Error("offline"));
@@ -396,9 +488,12 @@ describe("SquadDetailPage", () => {
     expect(screen.queryByRole("button", { name: "Add member" })).toBeNull();
     expect(within(section("Instructions")).queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByTestId("avatar-upload")).toBeNull();
+    expect(within(section("Collaboration")).getByRole("radio", { name: /Members hand off directly/ })).toBeDisabled();
+    expect(screen.queryByRole("heading", { level: 2, name: "What members receive" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "More actions" }));
     expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Export squad" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
   });
 

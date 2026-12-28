@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -344,5 +345,83 @@ func TestLocalStorage_GetReader_MissingKey(t *testing.T) {
 	if rc, err := store.GetReader(context.Background(), "nonexistent.txt"); err == nil {
 		rc.Close()
 		t.Fatal("GetReader should error on missing key")
+	}
+}
+
+func TestLocalStorage_DeleteObject_RejectsTraversalAndRootKeys(t *testing.T) {
+	parent := t.TempDir()
+	uploadDir := filepath.Join(parent, "uploads")
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	store := &LocalStorage{uploadDir: uploadDir}
+
+	victim := filepath.Join(parent, "victim.txt")
+	if err := os.WriteFile(victim, []byte("keep"), 0644); err != nil {
+		t.Fatalf("WriteFile victim: %v", err)
+	}
+	siblingMeta := filepath.Join(parent, "uploads"+metaSuffix)
+	if err := os.WriteFile(siblingMeta, []byte("keep"), 0644); err != nil {
+		t.Fatalf("WriteFile siblingMeta: %v", err)
+	}
+	siblingTmp := filepath.Join(parent, ".uploads"+tempSuffix)
+	if err := os.WriteFile(siblingTmp, []byte("keep"), 0644); err != nil {
+		t.Fatalf("WriteFile siblingTmp: %v", err)
+	}
+
+	ctx := context.Background()
+	for _, key := range []string{"../victim.txt", "nested/../../victim.txt", ".", "/", "a/.."} {
+		if err := store.DeleteObject(ctx, key); err == nil {
+			t.Errorf("DeleteObject(%q) succeeded, want error", key)
+		}
+		if err := store.DeleteObjects(ctx, []string{key}); err == nil {
+			t.Errorf("DeleteObjects([%q]) succeeded, want error", key)
+		}
+		store.Delete(ctx, key)
+		store.DeleteKeys(ctx, []string{key})
+	}
+
+	for _, p := range []string{victim, siblingMeta, siblingTmp, uploadDir} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("expected %s to remain intact, stat error: %v", p, err)
+		}
+	}
+}
+
+func TestLocalStorage_Upload_RejectsTraversalAndRootKeys(t *testing.T) {
+	parent := t.TempDir()
+	uploadDir := filepath.Join(parent, "uploads")
+	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	store := &LocalStorage{uploadDir: uploadDir}
+
+	ctx := context.Background()
+	badKeys := []string{"", "../escaped.txt", "nested/../../escaped.txt", ".", "/", "a/.."}
+	for _, key := range badKeys {
+		if _, err := store.Upload(ctx, key, []byte("payload"), "text/plain", "escaped.txt"); err == nil {
+			t.Errorf("Upload(%q) succeeded, want error", key)
+		}
+		if _, err := store.UploadStream(ctx, key, bytes.NewReader([]byte("payload")), int64(len("payload")), "text/plain", "escaped.txt"); err == nil {
+			t.Errorf("UploadStream(%q) succeeded, want error", key)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(parent, "escaped.txt")); !os.IsNotExist(err) {
+		t.Errorf("escaped.txt should not have been created outside uploadDir")
+	}
+	if _, err := os.Stat(filepath.Join(parent, ".uploads"+tempSuffix)); !os.IsNotExist(err) {
+		t.Errorf("staging file should not have been created outside uploadDir")
+	}
+}
+
+func TestLocalStorage_GetReader_RejectsRootKeys(t *testing.T) {
+	store, _ := newTestLocalStorage(t)
+	ctx := context.Background()
+	for _, key := range []string{".", "/", "a/.."} {
+		if rc, err := store.GetReader(ctx, key); err == nil {
+			rc.Close()
+			t.Errorf("GetReader(%q) succeeded, want error", key)
+		}
 	}
 }

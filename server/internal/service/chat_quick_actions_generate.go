@@ -110,8 +110,8 @@ type ChatQuickActionsLLM interface {
 // rejected upstream without it.
 const chatQuickActionsSystemPrompt = `You generate follow-up suggestions for a chat between a user and an AI agent.
 Your output is rendered as three clickable buttons under the agent's latest
-reply. Clicking one sends that suggestion's "prompt" to the same agent as the
-user's next message.
+reply. Clicking one sends that suggestion's "label" verbatim to the same agent
+as the user's next message.
 
 You write FOR THE USER, not for the agent. Every suggestion must be something
 the user would plausibly want to ask or do next — never a task the agent should
@@ -128,12 +128,12 @@ Quality bar:
   rewordings of the same request.
 
 Field rules:
-- "label": the button text. A short verb phrase — at most 6 words, or at most 12
-  characters in a script that does not put spaces between words. No trailing
-  punctuation, no quotes, no emoji. It is a button, not a sentence.
-- "prompt": the full message sent on the user's behalf. First person, the user's
-  own voice, and SELF-CONTAINED — the agent never sees the label, so the prompt
-  must carry every detail itself. One or two sentences.
+- "label": both the button text AND the exact message sent on the user's behalf.
+  Write a short, natural reply or follow-up question in the user's own voice —
+  at most 8 words, or at most 16 characters in a script that does not put spaces
+  between words. The agent already has the full conversation above, so never
+  restate background, summarize details, or add extra requirements. No trailing
+  punctuation, no quotes, no emoji.
 - "primary": true on exactly one suggestion, the single most likely next step.
   false on all others.
 
@@ -141,7 +141,7 @@ Language: the user message contains a LANGUAGE RULE line near the end. It is
 authoritative; follow it exactly.
 
 Output JSON only, exactly this shape:
-{"actions":[{"label":"...","prompt":"...","primary":true}]}
+{"actions":[{"label":"...","primary":true}]}
 No prose, no markdown, no code fences.`
 
 // chatQuickActionsLanguageRule closes the pass's user message and is the whole
@@ -168,7 +168,7 @@ No prose, no markdown, no code fences.`
 // to infer), it reads an earlier Korean turn over the latest Japanese one, and
 // a kana sentence carrying enough English identifiers classifies as Latin, at
 // which point a "never emit CJK" clause forbids the user's own script.
-const chatQuickActionsLanguageRule = `LANGUAGE RULE: Write every "label" and "prompt" in the same language as the most recent [user] message above. Ignore the agent's reply, older messages, the system instructions, and ALREADY SUGGESTED when choosing the language. If there is no [user] message, use the latest [agent] message.`
+const chatQuickActionsLanguageRule = `LANGUAGE RULE: Write every "label" in the same language as the most recent [user] message above. Ignore the agent's reply, older messages, the system instructions, and ALREADY SUGGESTED when choosing the language. If there is no [user] message, use the latest [agent] message.`
 
 // GenerateChatQuickActionsForTask runs one suggestion pass for a completed chat
 // turn and attaches the result to that turn's assistant row, broadcasting

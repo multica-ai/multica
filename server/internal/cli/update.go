@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -253,7 +254,7 @@ func verifyAssetSHA256(data []byte, expectedHex, assetName string) error {
 }
 
 func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
 	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/tags/"+url.PathEscape(tag), nil)
 	if err != nil {
 		return nil, err
@@ -279,7 +280,7 @@ func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 
 // FetchLatestRelease fetches the latest release tag from the multica GitHub repo.
 func FetchLatestRelease() (*GitHubRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
 	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/latest", nil)
 	if err != nil {
 		return nil, err
@@ -369,7 +370,7 @@ func updateDownloadTimeoutOrDefault(timeout time.Duration) time.Duration {
 // archive (single-digit MB). The checksum verification path requires buffered
 // bytes so streaming would just push the buffer into the caller anyway.
 func fetchURLBytes(url string, timeout time.Duration) ([]byte, error) {
-	client := &http.Client{Timeout: updateDownloadTimeoutOrDefault(timeout)}
+	client := &http.Client{Timeout: updateDownloadTimeoutOrDefault(timeout), Transport: DefaultTransport()}
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, err
@@ -379,6 +380,24 @@ func fetchURLBytes(url string, timeout time.Duration) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
 	return io.ReadAll(resp.Body)
+}
+
+const updatePermissionDocsURL = "https://multica.ai/docs/troubleshooting#cli-update-fails-with-permission-denied"
+
+// checkUpdateDirWritable reports, before anything is downloaded, that this user
+// cannot replace the binary: the swap creates a file next to it, which a system
+// directory such as /usr/local/bin only allows an administrator to do.
+func checkUpdateDirWritable(dir string) error {
+	probe, err := os.CreateTemp(dir, "multica-update-*")
+	if errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("create temp file: %w; the CLI cannot update itself because your user cannot write to %s. To fix this, see %s", err, dir, updatePermissionDocsURL)
+	}
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	probe.Close()
+	os.Remove(probe.Name())
+	return nil
 }
 
 // UpdateViaDownload downloads the latest release binary from GitHub and replaces
@@ -397,6 +416,10 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	exePath, err = filepath.EvalSymlinks(exePath)
 	if err != nil {
 		return "", fmt.Errorf("resolve symlink: %w", err)
+	}
+	dir := filepath.Dir(exePath)
+	if err := checkUpdateDirWritable(dir); err != nil {
+		return "", err
 	}
 
 	tag := normalizeReleaseTag(targetVersion)
@@ -464,7 +487,6 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	}
 
 	// Atomic replace: write to temp file, then rename over the original.
-	dir := filepath.Dir(exePath)
 	tmpFile, err := os.CreateTemp(dir, "multica-update-*")
 	if err != nil {
 		return "", fmt.Errorf("create temp file: %w", err)

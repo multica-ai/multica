@@ -87,6 +87,30 @@ describe("AccessPicker owner-only editing (MUL-3963)", () => {
     ).toBeInTheDocument();
   });
 
+  it("describes a private agent as owner-only to a non-owner", () => {
+    const { onChange } = renderPicker({ canEdit: false });
+
+    expect(screen.getByText("Owner only")).toBeInTheDocument();
+    expect(screen.queryByText("Only me")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("preserves the selected-member count in the read-only summary", () => {
+    renderPicker({
+      canEdit: false,
+      permissionMode: "public_to",
+      invocationTargets: [
+        { target_type: "member", target_id: "u1" },
+        { target_type: "member", target_id: "u2" },
+      ],
+    });
+
+    expect(screen.getByText("2 people")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  });
+
   it("renders mutually exclusive access scopes for the owner", () => {
     renderPicker({ canEdit: true });
     expect(
@@ -224,7 +248,7 @@ describe("AccessPicker on a plan without member access (MUL-9491)", () => {
       invocationTargets: [{ target_type: "member", target_id: "u1" }],
       membersAccess: { canAdd: false, state: "read_only" },
     });
-    expect(screen.getByText("Read-only. Upgrade to edit.")).toBeInTheDocument();
+    expect(screen.getByText("You can still remove, but adding needs an upgrade.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: BADGE })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /^Specific people/i })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Alice/i })).toBeChecked();
@@ -270,5 +294,19 @@ describe("AccessPicker with a locked member pool (bulk edit, MUL-9491)", () => {
     });
     fireEvent.click(screen.getByRole("radio", { name: /^Specific people/i }));
     expect(screen.getByRole("checkbox", { name: /Bob/i })).toBeInTheDocument();
+  });
+
+  it("shows a restrained warning hint without a colored left bar when sharing a private agent with connected apps", () => {
+    renderPicker({
+      canEdit: true,
+      permissionMode: "private",
+      hasComposioAllowlist: true,
+    });
+    fireEvent.click(screen.getByRole("radio", { name: /^Entire workspace/i }));
+    const hintText = screen.getByText(enAgents.access.composio_switch_hint);
+    const hintParagraph = hintText.closest("p");
+    expect(hintParagraph).not.toBeNull();
+    expect(hintParagraph?.className).not.toContain("border-l-");
+    expect(hintParagraph?.className).not.toContain("border-warning");
   });
 });

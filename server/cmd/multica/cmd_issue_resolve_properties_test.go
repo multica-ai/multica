@@ -103,9 +103,8 @@ func newResolveTestServer(t *testing.T, page ...map[string]any) *resolveTestServ
 		case "/api/issues":
 			s.issueQueries = append(s.issueQueries, r.URL.Query())
 			_ = json.NewEncoder(w).Encode(map[string]any{"issues": s.page, "total": len(s.page)})
-		case "/api/issues/MUL-1":
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "issue-1", "identifier": "MUL-1"})
-		case "/api/issues/issue-1":
+		case "/api/issues/MUL-1", "/api/issues/issue-1":
+			// The server takes the key or the UUID and answers the full issue.
 			_ = json.NewEncoder(w).Encode(s.page[0])
 		case "/api/issues/issue-1/properties/" + testReviewerDefID:
 			var body struct {

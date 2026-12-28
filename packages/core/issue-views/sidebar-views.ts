@@ -4,13 +4,14 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { IssueView } from "../api/schemas";
 import { pinListOptions } from "../pins/queries";
+import { reorderVisibleIds } from "../navigation/reorder-visible-ids";
 import type { PinnedItem } from "../types";
 import { issueViewEverywhereOptions } from "./queries";
 import { issueViewPreferenceOptions, useUpdateIssueViewPreference } from "./preferences";
 
 /** The views every workspace has without saving anything. */
-export type BuiltinViewKey = "all_issues" | "my_work" | "working" | "subscribed" | "snoozed";
-export const BUILTIN_VIEW_KEYS: readonly BuiltinViewKey[] = ["all_issues", "my_work", "working", "subscribed", "snoozed"];
+export type BuiltinViewKey = "all_issues" | "my_work" | "working" | "subscribed";
+export const BUILTIN_VIEW_KEYS: readonly BuiltinViewKey[] = ["all_issues", "my_work", "working", "subscribed"];
 
 export const builtinViewItemId = (key: BuiltinViewKey) => `builtin:${key}`;
 export const savedViewItemId = (viewId: string) => `view:${viewId}`;
@@ -38,35 +39,6 @@ export function migrateSidebarViewOrder(order: readonly string[]): string[] {
     next.push(myWork, ...added);
   }
   return [...new Set(next)];
-}
-
-/**
- * Built-ins added after users began arranging the list. A saved order that
- * has never held one gets it after the built-in it follows by default; once
- * removed it is remembered as hidden and stays out.
- */
-const LATER_BUILTINS: readonly { id: string; after: string }[] = [
-  { id: builtinViewItemId("snoozed"), after: builtinViewItemId("subscribed") },
-];
-
-export function withLaterBuiltins(order: readonly string[], hidden: readonly string[]): string[] {
-  const next = [...order];
-  for (const { id, after } of LATER_BUILTINS) {
-    if (next.includes(id) || hidden.includes(id)) continue;
-    const at = next.indexOf(after);
-    if (at >= 0) {
-      next.splice(at + 1, 0, id);
-      continue;
-    }
-    const lastBuiltin = next.findLastIndex((other) => other.startsWith("builtin:"));
-    next.splice(lastBuiltin + 1, 0, id);
-  }
-  return next;
-}
-
-/** The later built-ins an order leaves out, so they are not added back. */
-function hiddenLaterBuiltins(order: readonly string[]): string[] {
-  return LATER_BUILTINS.map(({ id }) => id).filter((id) => !order.includes(id));
 }
 
 export const SIDEBAR_VIEWS_SCOPE = { scope_type: "sidebar" } as const;
@@ -123,17 +95,6 @@ export function resolveSidebarViewItems(
 }
 
 /**
- * Puts the visible ids, in their new order, back into the slots visible ids
- * held, so starred views that do not resolve yet keep their place.
- */
-export function reorderSidebarViewOrder(order: readonly string[], visibleIds: readonly string[]): string[] {
-  const visible = new Set(visibleIds);
-  const queue = [...visibleIds];
-  const next = [...new Set(order)].map((id) => (visible.has(id) ? queue.shift()! : id));
-  return [...next, ...queue];
-}
-
-/**
  * The user's starred views in sidebar order, with the writes that rearrange
  * them. Until the first write the list is derived, so views the user creates
  * elsewhere still show up.
@@ -151,11 +112,7 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
 
   const preference = preferenceQuery.data;
   const storedOrder = preference && preference.updated_at !== "" ? preference.prefs.order : null;
-  const storedHidden = preference && preference.updated_at !== "" ? preference.prefs.hidden : null;
-  const savedOrder = useMemo(
-    () => (storedOrder ? withLaterBuiltins(migrateSidebarViewOrder(storedOrder), storedHidden ?? []) : null),
-    [storedOrder, storedHidden],
-  );
+  const savedOrder = useMemo(() => (storedOrder ? migrateSidebarViewOrder(storedOrder) : null), [storedOrder]);
   const order = useMemo(
     () =>
       savedOrder ??
@@ -174,8 +131,8 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     preferenceQuery.isSuccess &&
     (savedOrder !== null || (viewsQuery.isSuccess && (!userId || pinsQuery.isSuccess)));
   const write = useCallback(
-    (next: string[]) => {
-      if (ready) save({ hidden: hiddenLaterBuiltins(next), order: next });
+    async (next: string[]) => {
+      if (ready) await save({ hidden: [], order: next });
     },
     [ready, save],
   );
@@ -184,12 +141,15 @@ export function useSidebarViews(wsId: string, userId: string | undefined) {
     items,
     /** Saved views are still loading; built-ins render regardless. */
     viewsPending: viewsQuery.isPending,
+    orderLoading: preferenceQuery.isLoading || viewsQuery.isLoading || pinsQuery.isLoading,
     isStarred: useCallback((id: string) => order.includes(id), [order]),
     star: useCallback((id: string) => {
-      if (!order.includes(id)) write([...order, id]);
+      if (!order.includes(id)) void write([...order, id]);
     }, [order, write]),
-    unstar: useCallback((id: string) => write(order.filter((other) => other !== id)), [order, write]),
-    /** Takes the visible items' ids in their new order. */
-    reorder: useCallback((visibleIds: string[]) => write(reorderSidebarViewOrder(order, visibleIds)), [order, write]),
+    unstar: useCallback((id: string) => {
+      void write(order.filter((other) => other !== id));
+    }, [order, write]),
+    /** Takes the visible items' ids in their new order. Resolves once the write has settled. */
+    reorder: useCallback((visibleIds: string[]) => write(reorderVisibleIds(order, visibleIds)), [order, write]),
   };
 }

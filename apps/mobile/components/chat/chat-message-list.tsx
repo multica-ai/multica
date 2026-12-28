@@ -7,7 +7,7 @@
  * inline appear as standalone cards. Long-press actions highlight the target
  * without adding a border that would shift the layout.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
 import { Ionicons } from "@expo/vector-icons";
@@ -29,7 +29,11 @@ import { Markdown } from "@/lib/markdown";
 import { ImageSequenceProvider } from "@/lib/markdown/image-sequence";
 import { failureReasonKey } from "@/lib/failure-reason-label";
 import type { QueuedChatMessage } from "@/lib/chat-queued-messages";
-import { formatElapsedMs } from "@/lib/format-elapsed";
+import { formatElapsedMs, formatMessageTime } from "@/lib/format-elapsed";
+import {
+  isPendingChatTurnVisible,
+  shouldShowChatEmptyState,
+} from "@/lib/project-chat";
 import { cn } from "@/lib/utils";
 import { useChatSelectStore } from "@/data/chat-select-store";
 import { useChatMessageLongPress } from "./message-long-press";
@@ -45,7 +49,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 
 interface Props {
   messages: ChatMessage[];
@@ -74,6 +78,8 @@ interface Props {
   /** Resolved availability — drives the StatusPill's "Offline" /
    *  "Reconnecting" stages. Pass `undefined` while loading. */
   availability?: AgentAvailability;
+  /** Optional custom empty state (e.g. Project Chat origin header & starters). */
+  emptyState?: ReactNode;
 }
 
 export function ChatMessageList({
@@ -88,6 +94,7 @@ export function ChatMessageList({
   liveTaskMessages,
   queuedMessages = [],
   availability,
+  emptyState,
 }: Props) {
   // Top-level selection subscription gates the outer "tap-outside-to-dismiss"
   // Pressable below. When null, the Pressable stays disabled and every tap
@@ -96,7 +103,13 @@ export function ChatMessageList({
   // A wakeup turn's input is the runtime's, not a message the person wrote;
   // its content is withheld, so it would render as an empty bubble.
   const messages = useMemo(
-    () => allMessages.filter((m) => m.message_kind !== "wakeup"),
+    () =>
+      allMessages.filter(
+        (m) =>
+          m.message_kind !== "wakeup" &&
+          m.message_kind !== "project_checkin" &&
+          m.message_kind !== "project_kickoff",
+      ),
     [allMessages],
   );
 
@@ -119,7 +132,22 @@ export function ChatMessageList({
     [messages],
   );
 
-  if (loading && messages.length === 0) {
+  // Show the live trace + status line until the persisted assistant
+  // message lands. Once chat:done writes the assistant row, AssistantRow's
+  // own timeline (read from the same cache entry) owns the render — no
+  // double-rendering. Evaluate BEFORE the empty-state guard so a kickoff turn
+  // (whose hidden prompt yields zero visible messages) or queued follow-ups
+  // still render live status and queued rows instead of hiding behind emptyState.
+  const showLiveSection = isPendingChatTurnVisible(messages, pendingTask);
+  const showLiveTimeline =
+    showLiveSection && (liveTaskMessages?.length ?? 0) > 0;
+  const showEmpty = shouldShowChatEmptyState({
+    visibleMessages: messages,
+    pendingTask,
+    queuedCount: queuedMessages.length,
+  });
+
+  if (loading && showEmpty) {
     return (
       <View className="flex-1 items-center justify-center">
         <ActivityIndicator />
@@ -127,7 +155,10 @@ export function ChatMessageList({
     );
   }
 
-  if (messages.length === 0) {
+  if (showEmpty) {
+    if (emptyState) {
+      return <>{emptyState}</>;
+    }
     // Empty new-chat state. Lives here (rather than the parent screen) so
     // the empty state and the rendered list share spacing/layout rules.
     return (
@@ -138,20 +169,6 @@ export function ChatMessageList({
       />
     );
   }
-
-  // Show the live trace + status line until the persisted assistant
-  // message lands. Once chat:done writes the assistant row, AssistantRow's
-  // own timeline (read from the same cache entry) owns the render — no
-  // double-rendering.
-  const pendingTaskId = pendingTask?.task_id ?? null;
-  const pendingAlreadyPersisted =
-    !!pendingTaskId &&
-    messages.some(
-      (m) => m.role === "assistant" && m.task_id === pendingTaskId,
-    );
-  const showLiveSection = !!pendingTaskId && !pendingAlreadyPersisted;
-  const showLiveTimeline =
-    showLiveSection && (liveTaskMessages?.length ?? 0) > 0;
 
   return (
     // Outer Pressable owns the "tap anywhere outside the selected bubble
@@ -307,12 +324,23 @@ function MessageRow({
   );
   const longPress = useChatMessageLongPress(message);
 
+  if (message.message_kind === "project_notice") {
+    return (
+      <View className="items-center px-6 py-1.5">
+        <Text className="text-xs text-muted-foreground text-center">
+          {message.content}
+        </Text>
+      </View>
+    );
+  }
+
   if (isFailure) {
     return (
       <FailureBubble
         reasonLabel={t(failureReasonKey(message.failure_reason))}
         rawError={message.content}
         elapsedMs={message.elapsed_ms ?? null}
+        createdAt={message.created_at}
         isSelecting={isSelecting}
         longPress={longPress}
       />
@@ -380,7 +408,8 @@ function MessageRow({
  *   - Process-steps fold (from `task-messages` cache; same cache fed by
  *     the live timeline above, so completed runs keep their trace).
  *   - Markdown content (the model's final answer).
- *   - "Replied in Ns" caption when `elapsed_ms` is stamped.
+ *   - "Replied in Ns · 14:32" caption: duration from `elapsed_ms` when
+ *     stamped, plus the wall-clock reply time.
  *
  * Web's equivalent is `AssistantMessage` in packages/views/chat/components/
  * chat-message-list.tsx — same shape, simplified for RN (no inner Tooltip
@@ -439,12 +468,11 @@ function AssistantRow({
         attachments={message.attachments}
         content={message.content}
       />
-      {message.elapsed_ms != null ? (
-        <ElapsedCaption
-          variant={isNoResponse ? "finished" : "replied"}
-          elapsedMs={message.elapsed_ms}
-        />
-      ) : null}
+      <ReplyTimingCaption
+        variant={isNoResponse ? "finished" : "replied"}
+        elapsedMs={message.elapsed_ms ?? null}
+        createdAt={message.created_at}
+      />
     </View>
   );
   const messageBody = isSelecting ? body : (
@@ -484,7 +512,9 @@ function QuickActions({
     if (blocked) return;
     setSubmitting(true);
     try {
-      await onSelect(action);
+      await onSelect(
+        action.prompt === action.label ? action : { ...action, prompt: action.label },
+      );
     } catch {
       // The send path rolls back its optimistic message. Keep the action usable
       // so a transient request failure can be retried.
@@ -532,24 +562,40 @@ function QuickActions({
 }
 
 // Persistent caption rendered under the assistant bubble / failure bubble
-// once the server has written `elapsed_ms`. Server computes once at task
-// completion, so this caption is identical across reloads and clients.
-function ElapsedCaption({
+// once the turn settles: duration from the server-stamped `elapsed_ms` plus
+// the wall-clock reply time, e.g. "Replied in 38s · 14:32". The server
+// computes elapsed once at task completion, so the caption is identical
+// across reloads and clients; legacy rows without `elapsed_ms` still show
+// the time. Mirrors web's MessageFooter caption in packages/views/chat/
+// components/chat-message-list.tsx.
+function ReplyTimingCaption({
   variant,
   elapsedMs,
+  createdAt,
 }: {
   variant: "replied" | "failed" | "finished";
-  elapsedMs: number;
+  elapsedMs: number | null;
+  createdAt: string;
 }) {
   const { t } = useT("chat");
-  const label =
-    variant === "replied"
-      ? t("elapsed.replied", { time: formatElapsedMs(elapsedMs) })
-      : variant === "finished"
-        ? t("elapsed.finished", { time: formatElapsedMs(elapsedMs) })
-        : t("elapsed.failed", { time: formatElapsedMs(elapsedMs) });
+  const locale = useLocale();
+  const timeLabel = formatMessageTime(createdAt, locale);
+  const parts: string[] = [];
+  if (elapsedMs != null) {
+    parts.push(
+      variant === "replied"
+        ? t("elapsed.replied", { time: formatElapsedMs(elapsedMs) })
+        : variant === "finished"
+          ? t("elapsed.finished", { time: formatElapsedMs(elapsedMs) })
+          : t("elapsed.failed", { time: formatElapsedMs(elapsedMs) }),
+    );
+  }
+  if (timeLabel) parts.push(timeLabel);
+  if (parts.length === 0) return null;
   return (
-    <Text className="text-xs text-muted-foreground/80 mt-1">{label}</Text>
+    <Text className="text-xs text-muted-foreground/80 mt-1">
+      {parts.join(" · ")}
+    </Text>
   );
 }
 
@@ -557,12 +603,14 @@ function FailureBubble({
   reasonLabel,
   rawError,
   elapsedMs,
+  createdAt,
   isSelecting,
   longPress,
 }: {
   reasonLabel: string;
   rawError: string;
   elapsedMs: number | null;
+  createdAt: string;
   isSelecting: boolean;
   longPress: ReturnType<typeof useChatMessageLongPress>;
 }) {
@@ -619,9 +667,11 @@ function FailureBubble({
           </Collapsible>
         ) : null}
       </View>
-      {elapsedMs != null ? (
-        <ElapsedCaption variant="failed" elapsedMs={elapsedMs} />
-      ) : null}
+      <ReplyTimingCaption
+        variant="failed"
+        elapsedMs={elapsedMs}
+        createdAt={createdAt}
+      />
     </View>
   );
   if (isSelecting) return body;

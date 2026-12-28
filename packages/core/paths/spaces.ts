@@ -30,6 +30,7 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
   // The full notification list; its sidebar section heads the Work panel.
   inbox: "work",
   "my-issues": "work",
+  compose: "work",
   issues: "work",
   projects: "work",
   views: "work",
@@ -38,6 +39,7 @@ const SPACE_BY_SEGMENT: Record<string, AppSpaceId> = {
   members: "team",
   skills: "team",
   docs: "docs",
+  apps: "team",
   runtimes: "team",
   usage: "team",
   chat: "chat",

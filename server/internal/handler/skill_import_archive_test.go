@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // buildTestZip packs the given path->content map into an in-memory zip and
@@ -286,6 +288,25 @@ func TestParseSkillArchive_SkipsBinaryAssets(t *testing.T) {
 	}
 }
 
+func TestParseSkillArchive_SizeLimits(t *testing.T) {
+	data := strings.Repeat("x", 1100013)
+	imported, err := parseSkillArchive(buildTestZip(t, map[string]string{
+		"SKILL.md": testSkillMd, "data/index.json": data,
+	}), "s.skill")
+	if err != nil {
+		t.Fatalf("parseSkillArchive: %v", err)
+	}
+	if got, ok := fileContent(imported, "data/index.json"); !ok || got != data {
+		t.Errorf("supporting file over 1 MiB was dropped or changed: ok=%v, %d bytes", ok, len(got))
+	}
+
+	if _, err := parseSkillArchive(buildTestZip(t, map[string]string{
+		"SKILL.md": testSkillMd + strings.Repeat("x", 1<<20),
+	}), "s.skill"); err == nil {
+		t.Error("SKILL.md over 1 MiB must be rejected")
+	}
+}
+
 func TestParseSkillArchive_NameFallbackToWrapperDir(t *testing.T) {
 	noName := "# Title only\n\nNo frontmatter name here.\n"
 	data := buildTestZip(t, map[string]string{
@@ -347,7 +368,7 @@ func TestImportSkill_ArchiveUploadCreatesSkill(t *testing.T) {
 		name + "/scripts/run.sh": "echo hi",
 	})
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM skill WHERE workspace_id = $1 AND name = $2`, testWorkspaceID, name)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteSkillsWhere("workspace_id = $1 AND name = $2"), testWorkspaceID, name)
 	})
 
 	w := httptest.NewRecorder()

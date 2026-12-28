@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/inboxread"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -23,8 +24,32 @@ func (h *Handler) inboxReadGuard() *inboxread.Guard {
 	return defaultInboxReadGuard
 }
 
-func runInboxRead[T any](ctx context.Context, h *Handler, operation string, query func(context.Context, *db.Queries) (T, error)) (result T, err error) {
-	err = h.inboxReadGuard().Run(ctx, operation, h.TxStarter, func(ctx context.Context, tx pgx.Tx) error {
+func runInboxRead[T any](ctx context.Context, h *Handler, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
+	return runInboxReadOn(ctx, h, operation, h.TxStarter, query)
+}
+
+// inboxReadConsistency honors `?fresh=1` so callers that just committed a
+// state change (such as answering or dismissing an agent question) can read
+// from the primary instead of racing a lagging read replica.
+func inboxReadConsistency(r *http.Request) dbreader.Consistency {
+	if r.URL.Query().Get("fresh") == "1" {
+		return dbreader.StrongConsistency
+	}
+	return dbreader.EventualConsistency
+}
+
+// runInboxReplicaRead runs an inbox read under the same guard on the read
+// replica when one is configured and consistency is eventual, falling back to
+// primary when the replica is unavailable or strong consistency is requested.
+func runInboxReplicaRead[T any](ctx context.Context, h *Handler, business dbreader.Business, consistency dbreader.Consistency, operation string, query func(context.Context, *db.Queries) (T, error)) (T, error) {
+	return dbreader.ReadTx(ctx, h.ReadSelector, business, consistency, h.TxStarter,
+		func(ctx context.Context, starter dbreader.TxStarter) (T, error) {
+			return runInboxReadOn(ctx, h, operation, starter, query)
+		})
+}
+
+func runInboxReadOn[T any](ctx context.Context, h *Handler, operation string, starter inboxread.TxStarter, query func(context.Context, *db.Queries) (T, error)) (result T, err error) {
+	err = h.inboxReadGuard().Run(ctx, operation, starter, func(ctx context.Context, tx pgx.Tx) error {
 		var queryErr error
 		result, queryErr = query(ctx, h.Queries.WithTx(tx))
 		return queryErr
