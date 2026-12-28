@@ -165,7 +165,7 @@ Repository permissions:
 | Issues | 任意。Read and write を許可すると、**マネージド Bot ID** のエージェントが GitHub issue にコメントしたり、issue をクローズしたりできます。インストールがこの権限を許可している場合にのみ、エージェントのトークンに含まれます。 |
 | Checks | Read-only。CI の状態表示に使用。**マネージド Bot ID** のエージェントのトークンにも渡され、エージェントが check run を読めます |
 | Commit statuses | Read-only。legacy status 形式の CI 集計に使用。**マネージド Bot ID** のエージェントのトークンにも渡されます |
-| Actions | 任意。Read-only または Read and write。同じコミットで同じワークフローの新しい実行に置き換えられた、キャンセル済みの実行を CI 状態から除外するために使用。**マネージド Bot ID** のエージェントがワークフローの実行とログを読めるようにもなります。Read and write を許可すると、エージェントはワークフローの実行を再実行・キャンセルすることもできます |
+| Actions | 任意。Read-only または Read and write。同じコミットで同じワークフローの新しい実行に置き換えられた、キャンセル済みの実行と失敗したジョブを CI 状態から除外するために使用。**マネージド Bot ID** のエージェントがワークフローの実行とログを読めるようにもなります。Read and write を許可すると、エージェントはワークフローの実行を再実行・キャンセルすることもできます |
 | Workflows | 推奨、Read and write。**マネージド Bot ID** のエージェントが `.github/workflows/` の CI ファイルを作成・更新できるようになります。インストールで付与されると自動でエージェントトークンに含まれます |
 
 次のイベントを購読します。
@@ -173,7 +173,9 @@ Repository permissions:
 - **Pull request**
 - **Check suite**、**Check run**、**Status**。CI とマージ可能性を更新するために使用します。
 
-PR スナップショットの取得だけなら Pull requests、Checks、Commit statuses の REST API を使い、Contents 権限は不要です。**マネージド Bot ID** を使う場合は Contents と Pull requests の書き込み権限が必要です（Issues の書き込み権限は任意）。任意の Actions 権限を付与すると、そのコミットのワークフロー実行も読み取ります。付与しない場合、同じワークフローの新しい実行が成功しても、キャンセルされた古い実行は失敗として数えられます。webhook・CI イベント・定期スイープによる更新は、Multica のタスクに紐づいた PR と、チャットのウェイクアップがチェックの終了を待っている PR だけを読み取るため、それ以外の PR が多いインストールでは API レート制限の消費がそれに応じて少なくなります。
+PR スナップショットの取得だけなら Pull requests、Checks、Commit statuses の REST API を使い、Contents 権限は不要です。**マネージド Bot ID** を使う場合は Contents と Pull requests の書き込み権限が必要です（Issues の書き込み権限は任意）。任意の Actions 権限を付与すると、そのコミットのワークフロー実行も読み取ります。付与しない場合、同じワークフローの新しい実行が成功しても、古い実行のキャンセルや失敗は失敗として数えられます。webhook・CI イベント・定期スイープによる更新は、Multica のタスクに紐づいた PR と、チャットのウェイクアップがチェックの終了を待っている PR だけを読み取るため、それ以外の PR が多いインストールでは API レート制限の消費がそれに応じて少なくなります。
+
+Actions 権限がある場合、同じイベントと同じ PR に対する同じワークフローの新しい実行が進行中の間、CI 状態は保留中のままです。同名のジョブが新しい実行で成功すると、以前の失敗は数えられなくなります。新しい実行でそのジョブがスキップされた場合、1 回の実行に同名のジョブが複数ある場合、または別のオープン中の PR が同じ head ブランチを使っている場合は、引き続き失敗として数えられます。
 
 <Callout type="warning">
 必要なのは **Webhook secret** であり、OAuth Client secret ではありません。GitHub と Multica に入力した Webhook secret が異なる場合、GitHub delivery は `401 invalid signature` を返します。
