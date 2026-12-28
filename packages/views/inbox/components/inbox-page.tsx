@@ -155,6 +155,7 @@ import {
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { StorageQuotaNotice } from "./storage-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
@@ -1865,6 +1866,8 @@ export function InboxPage() {
         <AutopilotQuotaNotice item={detailItem} />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
+      ) : detailItem.type === "storage_quota_exceeded" ? (
+        <StorageQuotaNotice item={detailItem} />
       ) : detailItem.type === "quick_create_failed" ? (
         <QuickCreateFailedNotice item={detailItem} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
