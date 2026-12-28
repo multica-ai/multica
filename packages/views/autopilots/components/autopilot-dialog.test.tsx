@@ -719,7 +719,7 @@ describe("AutopilotDialog required-field feedback", () => {
     mockV1Enabled.current = false;
   });
 
-  it("keeps header title, Manage access trigger, and dialog actions single-line and non-shrinking", () => {
+  it("truncates header title and collapses Manage access label on narrow viewports", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithI18n(
       <QueryClientProvider client={qc}>
@@ -743,9 +743,14 @@ describe("AutopilotDialog required-field feedback", () => {
       </QueryClientProvider>,
     );
 
-    const manageAccess = screen.getByRole("button", { name: /Manage access/i });
+    const title = screen.getByTitle("Edit autopilot");
+    expect(title).toHaveTextContent("Edit autopilot");
+    expect(title).toHaveClass("min-w-0", "truncate");
+
+    const manageAccess = screen.getByRole("button", { name: "Manage access" });
     expect(manageAccess).toHaveClass("shrink-0", "whitespace-nowrap");
-    expect(manageAccess.parentElement).toHaveClass("shrink-0");
+    expect(manageAccess).toHaveAttribute("aria-label", "Manage access");
+    expect(within(manageAccess).getByText("Manage access")).toHaveClass("hidden", "sm:inline");
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 });

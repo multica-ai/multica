@@ -167,7 +167,6 @@ export function VCSConnectionRows() {
       {connections.map((c) => (
         <SettingsRow
           key={c.id}
-          size="segmented"
           label={
             <span className="flex min-w-0 items-center gap-3">
               <HostMark>
@@ -219,7 +218,6 @@ export function VCSConnectionRows() {
       {canManage || connections.length === 0 ? (
         <SettingsRow
           anchor="vcs"
-          size="segmented"
           label={
             <span className="flex min-w-0 items-center gap-3">
               <HostMark>

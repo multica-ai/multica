@@ -96,7 +96,6 @@ export function PrivateProjectsSection() {
           (projects ?? []).map((project) => (
             <SettingsRow
               key={project.id}
-              size="segmented"
               label={
                 <span className="flex min-w-0 items-center gap-2">
                   <ProjectIcon project={project} size="md" />

@@ -89,7 +89,7 @@ export function ChannelsTab() {
               {...{ [SETTINGS_ANCHOR_ATTR]: id }}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
             >
-              <div className="flex min-w-0 flex-1 basis-52 items-center gap-3">
+              <div className="flex min-w-0 flex-1 basis-48 items-center gap-3 sm:flex-initial">
                 <IntegrationChannelIcon channel={id} />
                 <div className="min-w-0 flex-1">
                   <span className="block text-body font-medium leading-5">
@@ -102,7 +102,7 @@ export function ChannelsTab() {
                   </span>
                 </div>
               </div>
-              <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right">
+              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right sm:flex-1 sm:basis-40">
                 {query.isError || agentsQuery.isError ? (
                   <span
                     role="alert"
@@ -168,6 +168,7 @@ export function ChannelsTab() {
                 <Button
                   size="xs"
                   variant="outline"
+                  className="ml-auto shrink-0 sm:ml-0"
                   onClick={() => void query.refetch()}
                 >
                   {t(($) => $.lark.install_retry)}
@@ -176,6 +177,7 @@ export function ChannelsTab() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="ml-auto shrink-0 sm:ml-0"
                   disabled={
                     !agents.some(
                       (agent) =>

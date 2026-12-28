@@ -30,6 +30,7 @@ import { useVoiceModels, VoiceModelRows, voiceInputSupported } from "../../voice
 import { settingsHref } from "./settings-navigation";
 import { VoiceHistorySection } from "./voice-history";
 import {
+  SETTINGS_SEGMENTED_GROUP_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -162,13 +163,12 @@ function ActivationRow() {
       anchor="voice-activation"
       label={label}
       description={t(($) => $.voice_input.activation.hints[activation])}
-      size="segmented"
     >
-      <div role="group" aria-label={label} className="w-max">
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<VoiceActivation>
           value={activation}
           onChange={(next) => update({ activation: next })}
-          buttonClassName="px-3 py-1 text-label whitespace-nowrap"
+          buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
           options={[
             ["auto", t(($) => $.voice_input.activation.auto)],
             ["toggle", t(($) => $.voice_input.activation.toggle)],

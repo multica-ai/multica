@@ -98,6 +98,7 @@ import { useThemeInstallDialog } from "../../common/theme-install-dialog";
 import { ThemesButton, useStoreThemeInstall } from "./themes-dialog";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel, type PreviewMode } from "./theme-swatch";
 import {
+  SETTINGS_SEGMENTED_GROUP_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -216,12 +217,12 @@ function ColorSection() {
   return (
     <SettingsSection title={t(($) => $.appearance.color.title)} anchor="color">
       <SettingsCard>
-        <SettingsRow label={modeLabel} anchor="mode" size="segmented">
-          <div role="group" aria-label={modeLabel} className="w-max">
+        <SettingsRow label={modeLabel} anchor="mode">
+          <div role="group" aria-label={modeLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle<ModeChoice>
               value={modeValue}
               onChange={setMode}
-              buttonClassName="flex items-center gap-1.5 px-2.5 py-1 text-label whitespace-nowrap"
+              buttonClassName="flex-auto min-w-0 flex items-center justify-center gap-1.5 px-2.5 py-1 text-label leading-tight"
               options={[
                 ["light", <><Sun aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.light)}</>],
                 ["dark", <><Moon aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.dark)}</>],
@@ -231,7 +232,7 @@ function ColorSection() {
           </div>
         </SettingsRow>
         <SettingsRow label={themeLabel} description={t(($) => $.appearance.theme.description)} anchor="theme">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               items={items}
               value={selected.id}
@@ -243,7 +244,7 @@ function ColorSection() {
                 if (next) set({ theme: next });
               }}
             >
-              <SelectTrigger size="sm" className="w-48" aria-label={themeLabel}>
+              <SelectTrigger size="sm" className="w-48 max-w-full" aria-label={themeLabel}>
                 <SelectValue>
                   <span className="flex min-w-0 items-center gap-2">
                     <ThemeSwatch theme={selected} mode={appliedMode} />
@@ -653,7 +654,7 @@ function ThemeOptionRow({
     case "select": {
       const swatches = option.choices.every((choice) => choice.swatch);
       return (
-        <SettingsRow label={label} description={description} size={swatches ? undefined : "segmented"}>
+        <SettingsRow label={label} description={description}>
           {swatches ? (
             <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
               {option.choices.map((choice) => (
@@ -667,11 +668,11 @@ function ThemeOptionRow({
               ))}
             </div>
           ) : (
-            <div role="group" aria-label={label} className="w-max">
+            <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
               <SegmentedToggle
                 value={String(value)}
                 onChange={onChange}
-                buttonClassName="px-3 py-1 text-label whitespace-nowrap"
+                buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
                 options={option.choices.map((choice) => [choice.value, localizedText(choice.label, locale)] as const)}
               />
             </div>
@@ -1020,12 +1021,12 @@ function ContentTextSection() {
             aria-label={followSizeLabel}
           />
         </SettingsRow>
-        <SettingsRow label={leadingLabel} anchor="content-leading" size="segmented">
-          <div role="group" aria-label={leadingLabel} className="w-max">
+        <SettingsRow label={leadingLabel} anchor="content-leading">
+          <div role="group" aria-label={leadingLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle
               value={contentLeading}
               onChange={(next) => set({ contentLeading: next })}
-              buttonClassName="px-3 py-1 text-label whitespace-nowrap"
+              buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
               options={CONTENT_LEADINGS.map((id) => [id, t(($) => $.appearance.content_leading[id])] as const)}
             />
           </div>
@@ -1207,13 +1208,12 @@ function LayoutSection() {
           label={widthLabel}
           description={t(($) => $.appearance.content_width.description)}
           anchor="content-width"
-          size="segmented"
         >
-          <div role="group" aria-label={widthLabel} className="w-max">
+          <div role="group" aria-label={widthLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle
               value={contentWidth}
               onChange={(next) => set({ contentWidth: next })}
-              buttonClassName="px-3 py-1 text-label whitespace-nowrap"
+              buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
               options={CONTENT_WIDTHS.map((id) => [id, t(($) => $.appearance.content_width[id])] as const)}
             />
           </div>
@@ -1222,13 +1222,12 @@ function LayoutSection() {
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}
           anchor="density"
-          size="segmented"
         >
-          <div role="group" aria-label={densityLabel} className="w-max">
+          <div role="group" aria-label={densityLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle
               value={density}
               onChange={(next) => set({ density: next })}
-              buttonClassName="px-3 py-1 text-label whitespace-nowrap"
+              buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
               options={DENSITIES.map((id) => [id, t(($) => $.appearance.density[id])] as const)}
             />
           </div>

@@ -546,14 +546,16 @@ describe("PreferencesTab — Desktop auto-open (web only)", () => {
     ).toBeNull();
   });
 
-  it("keeps segmented setting options single-line inside wrapping rows", () => {
+  it("keeps segmented setting rows wrapping cleanly without hidden horizontal scroll", () => {
     render(<PreferencesTab />, { wrapper: I18nWrapper });
     const group = screen.getByRole("group", { name: "When replying to a running agent" });
-    expect(group).toHaveClass("w-max");
+    expect(group).toHaveClass("w-fit", "max-w-full");
+    expect(group.parentElement).not.toHaveClass("overflow-x-auto");
     const buttons = Array.from(group.querySelectorAll("button"));
     expect(buttons).toHaveLength(2);
     for (const btn of buttons) {
-      expect(btn).toHaveClass("whitespace-nowrap");
+      expect(btn).toHaveClass("flex-auto", "min-w-0");
+      expect(btn).not.toHaveClass("whitespace-nowrap");
     }
     const row = group.closest('[data-settings-anchor="running-agent-reply"]');
     expect(row).toHaveClass("flex-wrap");

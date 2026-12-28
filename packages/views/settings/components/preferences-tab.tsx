@@ -66,6 +66,7 @@ import { isDesktopShell } from "../../platform/local-directory";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SETTINGS_ANCHOR_ATTR,
+  SETTINGS_SEGMENTED_GROUP_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -246,13 +247,12 @@ function RunningAgentReplyRow() {
       anchor="running-agent-reply"
       label={label}
       description={t(($) => $.preferences.running_agent_reply.hint)}
-      size="segmented"
     >
-      <div role="group" aria-label={label} className="w-max">
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<RunningAgentReply>
           value={value}
           onChange={setValue}
-          buttonClassName="px-2.5 py-1 text-caption whitespace-nowrap"
+          buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-caption leading-tight"
           options={[
             ["steer", t(($) => $.preferences.running_agent_reply.steer)],
             ["after_run", t(($) => $.preferences.running_agent_reply.after_run)],
@@ -269,12 +269,12 @@ function CommentImageLayoutRow() {
   const setValue = useCommentComposerStore((s) => s.setImageLayout);
   const label = t(($) => $.preferences.comment_images.title);
   return (
-    <SettingsRow anchor="comment-images" label={label} size="segmented">
-      <div role="group" aria-label={label} className="w-max">
+    <SettingsRow anchor="comment-images" label={label}>
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<CommentImageLayout>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-caption whitespace-nowrap"
+          buttonClassName="flex-auto min-w-0 px-3 py-1 text-caption leading-tight"
           options={[
             ["thumbnails", t(($) => $.preferences.comment_images.thumbnails)],
             ["full", t(($) => $.preferences.comment_images.full)],
@@ -358,13 +358,12 @@ function IssueOpeningRow() {
       anchor="issue-opening"
       label={label}
       description={t(($) => $.issue.opening.hint)}
-      size="segmented"
     >
-      <div role="group" aria-label={label} className="w-max">
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<IssueOpenMode>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-caption whitespace-nowrap"
+          buttonClassName="flex-auto min-w-0 px-3 py-1 text-caption leading-tight"
           options={[
             ["peek", t(($) => $.issue.opening.peek)],
             ["page", t(($) => $.issue.opening.page)],
@@ -385,13 +384,12 @@ function NewTabRow() {
       anchor="new-tab"
       label={label}
       description={t(($) => $.issue.new_tab.hint)}
-      size="segmented"
     >
-      <div role="group" aria-label={label} className="w-max">
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<NewTabTarget>
           value={target}
           onChange={setTarget}
-          buttonClassName="px-3 py-1 text-caption whitespace-nowrap"
+          buttonClassName="flex-auto min-w-0 px-3 py-1 text-caption leading-tight"
           options={[
             ["create", t(($) => $.issue.new_tab.create)],
             ["issues", t(($) => $.issue.new_tab.issues)],
