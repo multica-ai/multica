@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -151,12 +152,12 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 		if item.Type == "status_changed" && details.To == "in_progress" {
 			return
 		}
+		if !h.browserInboxVisible(ctx, ws, uid, item.IssueID) {
+			return
+		}
 		waiting = details.Waiting == "true" && h.newLayoutEnabled(ctx, a.workspace, a.user)
 		key := a.id
 		if item.IssueID.Valid {
-			if !h.browserIssueVisible(ctx, ws, uid, item.IssueID) {
-				return
-			}
 			key = uuidToString(item.IssueID)
 		}
 		msg.Path = root + "/inbox?issue=" + url.QueryEscape(key)
@@ -196,7 +197,7 @@ func (h *Handler) deliverBrowserAlert(ctx context.Context, a browserAlert) {
 	}
 }
 
-func (h *Handler) browserIssueVisible(ctx context.Context, ws, uid, id pgtype.UUID) bool {
+func (h *Handler) browserInboxVisible(ctx context.Context, ws, uid, issueID pgtype.UUID) bool {
 	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ws, UserID: uid})
 	if err != nil {
 		return false
@@ -205,7 +206,10 @@ func (h *Handler) browserIssueVisible(ctx context.Context, ws, uid, id pgtype.UU
 	if err != nil {
 		return false
 	}
-	issue, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{WorkspaceID: ws, ID: id})
+	if !issueID.Valid {
+		return hidden.CanSeeProject(pgtype.UUID{})
+	}
+	issue, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{WorkspaceID: ws, ID: issueID})
 	return err == nil && hidden.CanSeeProject(issue.ProjectID)
 }
 
@@ -227,6 +231,7 @@ func (h *Handler) sendBrowserPush(ctx context.Context, d db.ListBrowserPushRow, 
 		return
 	}
 	defer res.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
 	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone {
 		if err := h.Queries.DeleteBrowserPush(ctx, db.DeleteBrowserPushParams{UserID: d.UserID, LoginID: d.LoginID, Endpoint: d.Endpoint}); err != nil {
 			slog.Warn("browser subscription removal failed")

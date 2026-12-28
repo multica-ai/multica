@@ -5,13 +5,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -19,6 +22,7 @@ import (
 func TestBrowserPushDestination(t *testing.T) {
 	for _, raw := range []string{
 		"https://web.push.apple.com/device",
+		"https://WEB.PUSH.APPLE.COM:443/device",
 		"https://updates.push.services.mozilla.com/wpush/v2/device",
 		"https://fcm.googleapis.com/fcm/send/device",
 		"https://fcm.googleapis.com/wp/device",
@@ -41,6 +45,9 @@ func TestBrowserPushDestination(t *testing.T) {
 		"https://edge.notify.windows.com@other.example.org/device",
 		"https://notify.windows.com/device",
 		"https://.notify.windows.com/device",
+		"https://..notify.windows.com/device",
+		"https://edge..notify.windows.com/device",
+		"https://a..b.notify.windows.com/device",
 		"https://edge.notify.windows.com:8443/device",
 		"http://edge.notify.windows.com/device",
 		"https://edge.notify.windows.com/",
@@ -77,6 +84,88 @@ func TestBrowserPushChatAudience(t *testing.T) {
 type pushClient func(*http.Request) (*http.Response, error)
 
 func (f pushClient) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestBrowserPushExpiryPlan(t *testing.T) {
+	ctx := t.Context()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// A tiny fixture can favor a sequential scan even with a usable index.
+	if _, err := tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	query := generatedQueries(t, filepath.Join("..", "..", "pkg", "db", "generated", "browser_push.sql.go"))["DeleteExpiredBrowserPush"]
+	var plan string
+	if err := tx.QueryRow(ctx, "EXPLAIN (COSTS OFF, FORMAT JSON) "+query).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plan, "Seq Scan") || !strings.Contains(plan, "idx_browser_push_expires") {
+		t.Fatalf("cleanup must seek expired subscriptions: %s", plan)
+	}
+}
+
+func TestBrowserPushDeliveryAccess(t *testing.T) {
+	ws := testWorkspaceID
+	user := dbfx.User(t, "Push recipient", randomID()+"@example.test")
+	member := dbfx.Member(t, ws, user, "member")
+	agent := dbfx.Agent(t, "Chat agent", "", testutil.Cols{"owner_id": user})
+	session := dbfx.ChatSession(t, agent, testutil.Cols{"creator_id": user})
+	project := dbfx.Project(t, "Private", testutil.Cols{"visibility": "private"})
+	issue := dbfx.Issue(t, "Private issue", testutil.Cols{"project_id": project})
+	inboxAlert := func(issueID any) browserAlert {
+		id := dbfx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id": ws, "recipient_type": "member", "recipient_id": user,
+			"type": "mentioned", "title": "Alert", "issue_id": issueID,
+		})
+		return browserAlert{workspace: ws, user: user, id: id}
+	}
+	chat := browserAlert{workspace: ws, user: user, chat: session, id: randomID()}
+	standalone, private := inboxAlert(nil), inboxAlert(issue)
+
+	priv, pub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "https://web.push.apple.com/" + randomID()
+	dbfx.InsertNoID(t, "browser_push", testutil.Cols{
+		"endpoint": endpoint, "user_id": user, "login_id": randomID(), "application_key": pub,
+		"p256dh": key, "auth_secret": "AAAAAAAAAAAAAAAAAAAAAA", "expires_at": time.Now().Add(time.Hour),
+	}, "endpoint = $1", endpoint)
+	calls := 0
+	h := &Handler{Queries: testHandler.Queries, browserPush: &browserPushConfig{
+		private: priv, public: pub, contact: "admin@example.org",
+		client: pushClient(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: http.StatusCreated, Body: http.NoBody}, nil
+		}),
+	}}
+	check := func(name string, alert browserAlert, want int) {
+		t.Helper()
+		calls = 0
+		h.deliverBrowserAlert(t.Context(), alert)
+		if calls != want {
+			t.Errorf("%s: got %d deliveries, want %d", name, calls, want)
+		}
+	}
+	check("member chat", chat, 1)
+	check("member standalone inbox", standalone, 1)
+	check("nonparticipant private issue", private, 0)
+	// Reuse the same queued alerts and subscription after a role change.
+	dbfx.Exec(t, "UPDATE member SET role = 'guest' WHERE id = $1", member)
+	check("guest chat", chat, 0)
+	check("guest standalone inbox", standalone, 0)
+	check("guest outside project", private, 0)
+	dbfx.InsertNoID(t, "project_member", testutil.Cols{
+		"workspace_id": ws, "project_id": project, "user_id": user,
+	}, "project_id = $1 AND user_id = $2", project, user)
+	check("guest in project", private, 1)
+}
 
 func TestBrowserPushSessionDelivery(t *testing.T) {
 	if testHandler == nil {

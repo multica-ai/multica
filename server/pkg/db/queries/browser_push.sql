@@ -40,6 +40,7 @@ JOIN workspace w ON w.id = m.workspace_id
 LEFT JOIN notification_preference n ON n.workspace_id = w.id AND n.user_id = b.user_id
 WHERE b.user_id = @user_id AND b.application_key = @application_key
 AND m.role IN ('owner','admin','member','guest')
+AND (NOT @chat::boolean OR m.role <> 'guest')
 AND b.expires_at > now() AND b.focused_until < now()
 AND (n.preferences->>'system_notifications') IS DISTINCT FROM 'muted'
 AND (NOT @chat::boolean OR (n.preferences->>'chat_replies') IS DISTINCT FROM 'muted');

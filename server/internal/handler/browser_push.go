@@ -53,12 +53,13 @@ func pushEndpointAllowed(raw string) bool {
 	// can put the channel token in the query. Keep the DNS label boundary.
 	host := strings.TrimSuffix(strings.ToLower(u.Host), ":443")
 	if prefix, ok := strings.CutSuffix(host, ".notify.windows.com"); ok {
-		return prefix != "" && (len(u.Path) > 1 || u.RawQuery != "")
+		return prefix != "" && !strings.HasPrefix(host, ".") && !strings.Contains(host, "..") &&
+			(len(u.Path) > 1 || u.RawQuery != "")
 	}
 	if u.Path == "" || u.Path == "/" {
 		return false
 	}
-	switch u.Host {
+	switch host {
 	case "fcm.googleapis.com":
 		return strings.HasPrefix(u.Path, "/wp/") || strings.HasPrefix(u.Path, "/fcm/send/")
 	case "updates.push.services.mozilla.com":
