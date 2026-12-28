@@ -75,6 +75,41 @@ export function isSteerableTask(task: AgentTask): boolean {
     && task.can_supplement === true;
 }
 
+/**
+ * Task IDs among `taskIds` that have already published a non-deleted,
+ * non-system agent reply comment in `timeline`.
+ *
+ * Once a running turn posts its reply, the issue timeline compacts its live
+ * progress card into the reply header while the agent CLI finishes shutting
+ * down. Composers use this so they stop steering that run by default during
+ * the post-reply tail.
+ */
+export function publishedReplyTaskIds(
+  timeline: readonly TimelineEntry[],
+  taskIds: ReadonlySet<string>,
+): string[] {
+  if (taskIds.size === 0 || timeline.length === 0) return [];
+  const remaining = new Set(taskIds);
+  const replied: string[] = [];
+  for (const entry of timeline) {
+    if (
+      entry.type !== "comment"
+      || entry.actor_type !== "agent"
+      || entry.comment_type === "system"
+      || isDeletedComment(entry)
+      || !entry.source_task_id
+      || !remaining.has(entry.source_task_id)
+    ) {
+      continue;
+    }
+    replied.push(entry.source_task_id);
+    remaining.delete(entry.source_task_id);
+    if (remaining.size === 0) break;
+  }
+  replied.sort();
+  return replied;
+}
+
 export function agentRunState(tasks: readonly AgentTask[], agentId: string): AgentRunState {
   // A running turn wins over a queued follow-up: it is what a message reaches now.
   let queued: AgentTask | undefined;

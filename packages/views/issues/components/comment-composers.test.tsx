@@ -254,9 +254,12 @@ function renderWithProviders(ui: ReactNode) {
       queries: { retry: false },
     },
   });
-  return renderWithI18n(
-    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
-  );
+  return {
+    ...renderWithI18n(
+      <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+    ),
+    queryClient,
+  };
 }
 
 function renderCommentInput(onSubmit = vi.fn().mockResolvedValue(true)) {
@@ -831,6 +834,131 @@ describe("comment composers", () => {
     fireEvent.click(getSubmitButton(container));
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("and keep desktop as is", undefined, undefined,
       ["turn-1"]), { timeout: 5000 });
+  }, 15_000);
+
+  it("defaults to start after this run once the running turn has already published a reply", async () => {
+    const turn = {
+      id: "turn-1", agent_id: "agent-1", issue_id: "issue-1", status: "running", priority: 0,
+      created_at: "2026-09-23T00:00:00Z", dispatched_at: null, started_at: "2026-09-23T00:00:01Z",
+      completed_at: null, result: null, error: null,
+      supplement_capability: "task-supplement-v1", can_supplement: true,
+    };
+    apiListTasksByIssue.mockResolvedValue([turn]);
+    apiPreviewCommentTriggers.mockResolvedValue({
+      agents: [{ id: "agent-1", name: "Lambda", source: "thread_parent", reason: "" }],
+    });
+    const onSubmit = vi.fn().mockResolvedValue("reply-new");
+    const { container, queryClient } = renderWithProviders(
+      <ReplyInput issueId="issue-1" parentId="comment-1" avatarType="member" avatarId="user-1"
+        onSubmit={onSubmit} steerByDefault={(task) => task.id === "turn-1"} />,
+    );
+    queryClient.setQueryData(issueKeys.timeline("issue-1"), [
+      {
+        type: "comment", id: "agent-reply-1", actor_type: "agent", actor_id: "agent-1",
+        comment_type: "comment", content: "All done.", source_task_id: "turn-1",
+        created_at: "2026-09-23T00:00:05Z",
+      },
+    ]);
+
+    activateComposer("reply-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "follow-up question" } });
+    await screen.findByRole("button", { name: "Lambda trigger: Start after this run" }, { timeout: 5000 });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("follow-up question", undefined, undefined, undefined), { timeout: 5000 });
+
+    // An explicit manual choice still steers when the user intentionally asks for it.
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "explicit steer" } });
+    await chooseRecipientAction("Lambda trigger: Start after this run", /Add to current run/);
+    await screen.findByRole("button", { name: "Lambda trigger: Add to current run" }, { timeout: 5000 });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith("explicit steer", undefined, undefined, ["turn-1"]), { timeout: 5000 });
+  }, 15_000);
+
+  it("switches live from steering to start after this run when the agent reply lands mid-typing", async () => {
+    const turn = {
+      id: "turn-1", agent_id: "agent-1", issue_id: "issue-1", status: "running", priority: 0,
+      created_at: "2026-09-23T00:00:00Z", dispatched_at: null, started_at: "2026-09-23T00:00:01Z",
+      completed_at: null, result: null, error: null,
+      supplement_capability: "task-supplement-v1", can_supplement: true,
+    };
+    apiListTasksByIssue.mockResolvedValue([turn]);
+    apiPreviewCommentTriggers.mockResolvedValue({
+      agents: [{ id: "agent-1", name: "Lambda", source: "thread_parent", reason: "" }],
+    });
+    const onSubmit = vi.fn().mockResolvedValue("reply-new");
+    const { container, queryClient } = renderWithProviders(
+      <ReplyInput issueId="issue-1" parentId="comment-1" avatarType="member" avatarId="user-1"
+        onSubmit={onSubmit} steerByDefault={(task) => task.id === "turn-1"} />,
+    );
+    queryClient.setQueryData(issueKeys.timeline("issue-1"), [
+      {
+        type: "comment", id: "earlier-reply", actor_type: "agent", actor_id: "agent-1",
+        comment_type: "comment", content: "Old turn.", source_task_id: "turn-0",
+        created_at: "2026-09-22T23:59:00Z",
+      },
+      {
+        type: "comment", id: "deleted-reply", actor_type: "agent", actor_id: "agent-1",
+        comment_type: "comment", content: "", source_task_id: "turn-1",
+        deleted_at: "2026-09-23T00:00:02Z", created_at: "2026-09-23T00:00:02Z",
+      },
+      {
+        type: "comment", id: "system-note", actor_type: "agent", actor_id: "agent-1",
+        comment_type: "system", content: "System note.", source_task_id: "turn-1",
+        created_at: "2026-09-23T00:00:03Z",
+      },
+    ]);
+
+    activateComposer("reply-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "still typing" } });
+    // Earlier, deleted, and system entries do not suppress default steering.
+    await screen.findByRole("button", { name: "Lambda trigger: Add to current run" }, { timeout: 5000 });
+
+    // Agent posts its reply while the task is still shutting down.
+    act(() => {
+      queryClient.setQueryData(issueKeys.timeline("issue-1"), (prev: unknown[] = []) => [
+        ...prev,
+        {
+          type: "comment", id: "agent-reply-1", actor_type: "agent", actor_id: "agent-1",
+          comment_type: "comment", content: "Finished!", source_task_id: "turn-1",
+          created_at: "2026-09-23T00:00:05Z",
+        },
+      ]);
+    });
+
+    await screen.findByRole("button", { name: "Lambda trigger: Start after this run" }, { timeout: 5000 });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("still typing", undefined, undefined, undefined), { timeout: 5000 });
+  }, 15_000);
+
+  it("stops defaulting to steer on top-level CommentInput once an assignment run has published a reply", async () => {
+    const turn = {
+      id: "turn-assign", agent_id: "agent-1", issue_id: "issue-1", status: "running", priority: 0,
+      trigger_comment_id: null,
+      created_at: "2026-09-23T00:00:00Z", dispatched_at: null, started_at: "2026-09-23T00:00:01Z",
+      completed_at: null, result: null, error: null,
+      supplement_capability: "task-supplement-v1", can_supplement: true,
+    };
+    apiListTasksByIssue.mockResolvedValue([turn]);
+    apiPreviewCommentTriggers.mockResolvedValue({
+      agents: [{ id: "agent-1", name: "Lambda", source: "issue_assignee", reason: "" }],
+    });
+    const onSubmit = vi.fn().mockResolvedValue("comment-new");
+    const { container, queryClient } = renderWithProviders(
+      <CommentInput issueId="issue-1" onSubmit={onSubmit} />,
+    );
+    queryClient.setQueryData(issueKeys.timeline("issue-1"), [
+      {
+        type: "comment", id: "assign-reply-1", actor_type: "agent", actor_id: "agent-1",
+        comment_type: "comment", content: "Report ready.", source_task_id: "turn-assign",
+        created_at: "2026-09-23T00:00:05Z",
+      },
+    ]);
+
+    activateComposer("comment-composer-shell");
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "next task" } });
+    await screen.findByRole("button", { name: "Lambda trigger: Start after this run" }, { timeout: 5000 });
+    fireEvent.click(getSubmitButton(container));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("next task", undefined, undefined, undefined), { timeout: 5000 });
   }, 15_000);
 
   it("steers every running recipient the message addresses", async () => {
