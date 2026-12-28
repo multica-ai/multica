@@ -79,7 +79,8 @@
     "working_scope_all_badge": "すべて",
     "working_workspace_others": "ワークスペースのその他",
     "working_collapse_aria": "セクションを折りたたむ",
-    "working_expand_aria": "セクションを展開"
+    "working_expand_aria": "セクションを展開",
+    "open_questions_other": "未回答の質問 {{count}} 件"
   },
   "detail": {
     "select_prompt": "詳細を表示する通知を選択してください",

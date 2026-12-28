@@ -11012,15 +11012,23 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		agentEnv[agent.IsolateHostGHEnv] = "1"
 		gitHubCLIAuthMode = execenv.GitHubCLIAuthUnavailable
 	}
-	// In the user's repository, keep the runtime brief's rule files and the
-	// steering hooks file out of the agent's own `git add -A`. After custom
-	// env, which may carry its own GIT_CONFIG_* entries.
+	// In the user's repository, keep the runtime brief's rule files, the
+	// steering hooks file and a local worktree's other runtime files out of the
+	// agent's own `git add -A`. After custom env, which may carry its own
+	// GIT_CONFIG_* entries.
 	var agentGitExcludes []string
 	if execenv.RuntimeBriefInRuleFiles(provider) && (env.LocalDirectory || env.LocalWorktree != nil) {
 		agentGitExcludes = append(agentGitExcludes, execenv.AntigravityRuleFilesGitExcludePattern)
 	}
 	if localWorktreeHooksFile != "" {
 		agentGitExcludes = append(agentGitExcludes, "/"+localWorktreeHooksFile)
+	}
+	if env.LocalWorktree != nil {
+		runtimeFiles, err := env.LocalWorktree.RuntimeFileGitExcludes(env.RootDir, provider)
+		if err != nil {
+			return TaskResult{}, fmt.Errorf("list worktree runtime files: %w", err)
+		}
+		agentGitExcludes = append(agentGitExcludes, runtimeFiles...)
 	}
 	if len(agentGitExcludes) > 0 {
 		if err := execenv.ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, agentGitExcludes...); err != nil {
