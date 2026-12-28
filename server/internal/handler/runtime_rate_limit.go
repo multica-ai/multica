@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -233,6 +234,16 @@ func (h *Handler) ReportRuntimeRateLimits(w http.ResponseWriter, r *http.Request
 	h.storeRuntimeRateLimits(w, r, rt, "daemon_id", rt.DaemonID.String)
 }
 
+// Recheck sharing at read time. A runtime may have been shared since the
+// daemon registered it, or gone offline while a wallet sample was current.
+func visibleRuntimeQuota(rt db.AgentRuntime, member db.Member, observedAt, now time.Time) bool {
+	if rt.Provider != "dsh" {
+		return true
+	}
+	return rt.Visibility == "private" && len(rt.SharedWith) == 0 && rt.OwnerID.Valid &&
+		rt.OwnerID == member.UserID && agent.FreshDSHBalance(observedAt, now)
+}
+
 // ListRuntimeRateLimits returns the latest rate-limit snapshots for every
 // runtime in the workspace that the caller is permitted to read. This serves
 // the bottom-bar quota popover and runtime list in a single request without
@@ -261,10 +272,11 @@ func (h *Handler) ListRuntimeRateLimits(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to load rate limits")
 		return
 	}
-	allowed := make(map[string]struct{}, len(runtimes))
-	for _, rt := range runtimes {
-		if h.canUseRuntimeForAgent(r, member, rt) {
-			allowed[uuidToString(rt.ID)] = struct{}{}
+	allowed := make(map[string]*db.AgentRuntime, len(runtimes))
+	for i := range runtimes {
+		rt := &runtimes[i]
+		if h.canUseRuntimeForAgent(r, member, *rt) {
+			allowed[uuidToString(rt.ID)] = rt
 		}
 	}
 	if len(allowed) == 0 {
@@ -281,9 +293,10 @@ func (h *Handler) ListRuntimeRateLimits(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result := make(map[string]json.RawMessage, len(rows))
+	now := time.Now()
 	for _, row := range rows {
 		rid := uuidToString(row.RuntimeID)
-		if _, ok := allowed[rid]; ok {
+		if rt, ok := allowed[rid]; ok && visibleRuntimeQuota(*rt, member, row.ObservedAt.Time, now) {
 			result[rid] = json.RawMessage(row.Snapshot)
 		}
 	}
@@ -295,7 +308,7 @@ func (h *Handler) ListRuntimeRateLimits(w http.ResponseWriter, r *http.Request) 
 // task yet, an older daemon, an API-key account, or a CLI that reports no
 // limits) answers 200 with null so the page can say so without an error.
 func (h *Handler) GetRuntimeRateLimits(w http.ResponseWriter, r *http.Request) {
-	rt, _, ok := h.requireRuntimeReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, chi.URLParam(r, "runtimeId"))
+	rt, member, ok := h.requireRuntimeReadAccess(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, chi.URLParam(r, "runtimeId"))
 	if !ok {
 		return
 	}
@@ -312,5 +325,9 @@ func (h *Handler) GetRuntimeRateLimits(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load rate limits")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rate_limits": json.RawMessage(row.Snapshot)})
+	if !visibleRuntimeQuota(rt, member, row.ObservedAt.Time, time.Now()) {
+		writeJSON(w, http.StatusOK, map[string]any{"rate_limits": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"provider": rt.Provider, "rate_limits": json.RawMessage(row.Snapshot)})
 }

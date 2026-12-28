@@ -310,6 +310,7 @@ multica chat wakeup list
 ```bash
 multica agent list
 multica agent get <agent-id>
+multica agent quota <agent-id> --output json
 multica agent create --help
 multica agent update <agent-id> --help
 
@@ -323,6 +324,8 @@ multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 `multica agent list` の結果には、エージェントの指示とスキルの説明は含まれません。必要な場合は `multica agent get <agent-id>` で確認してください。
+
+`multica agent quota` は、タスクを開始したりプロバイダーに問い合わせたりせず、閲覧権限のある最新のスナップショットを取得します。まず `quota_state` を確認してください。ランタイムがオンラインでも `rate_limits` が `null` なら残量は不明です。
 
 複数のスキルを外すには、`remove` に ID をカンマ区切りで渡します。最初のエラーで停止し、それまでに外したスキルは元に戻りません。再試行の前に `multica agent skills list <agent-id>` で確認してください。
 

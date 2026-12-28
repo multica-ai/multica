@@ -310,6 +310,7 @@ multica chat wakeup list
 ```bash
 multica agent list
 multica agent get <agent-id>
+multica agent quota <agent-id> --output json
 multica agent create --help
 multica agent update <agent-id> --help
 
@@ -323,6 +324,8 @@ multica agent skills remove <agent-id> --skill-ids <skill-id>
 ```
 
 `multica agent list` 的结果不含智能体的指令和 skill 的描述，需要时用 `multica agent get <agent-id>` 查看。
+
+`multica agent quota` 读取你有权查看的最新额度快照，不会启动任务或调用模型服务。先看 `quota_state`。即使运行时在线，`rate_limits` 为 `null` 也表示额度未知。
 
 要解除多个 skill 的绑定，可向 `remove` 传入以逗号分隔的 ID。命令遇到第一个错误就会停止，已解除的绑定不会恢复。重试前先用 `multica agent skills list <agent-id>` 确认当前绑定。
 
