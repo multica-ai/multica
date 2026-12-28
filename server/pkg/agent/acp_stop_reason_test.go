@@ -55,26 +55,21 @@ func TestFailACPRunOnStopReasonKeepsDecidedOutcome(t *testing.T) {
 	}
 }
 
-// A capped turn is not a context overflow, an auth failure or a rate limit;
-// classifying it as one would send the daemon down the wrong recovery. A
-// refusal is the provider's content filter (GH #13909).
-func TestACPStopReasonFailureClassification(t *testing.T) {
+// A capped or refused turn is not a context overflow, an auth failure or a rate
+// limit; classifying it as one would send the daemon down the wrong recovery.
+func TestACPStopReasonFailureClassifiesAsGenericAgentFailure(t *testing.T) {
 	t.Parallel()
 
-	for reason, want := range map[string]taskfailure.Reason{
-		"max_turn_requests": taskfailure.ReasonAgentUnknown,
-		"max_tokens":        taskfailure.ReasonAgentUnknown,
-		"error":             taskfailure.ReasonAgentUnknown,
-		"refusal":           taskfailure.ReasonAgentProviderContentFilter,
-	} {
+	for _, reason := range []string{"max_turn_requests", "max_tokens", "refusal", "error"} {
 		msg := acpStopReasonFailure("grok", reason)
-		if got := taskfailure.Classify(msg); got != want {
-			t.Errorf("Classify(%q) = %q, want %q", msg, got, want)
+		if got := taskfailure.Classify(msg); got != taskfailure.ReasonAgentUnknown {
+			t.Errorf("Classify(%q) = %q, want %q", msg, got, taskfailure.ReasonAgentUnknown)
 		}
 	}
-	// Hermes reports a session it lost as a refusal too. That is not a filter
-	// verdict, and must stay eligible for a fresh session.
-	if got := taskfailure.Classify(hermesResumeLostError); got != taskfailure.ReasonAgentUnknown {
-		t.Errorf("Classify(%q) = %q, want %q", hermesResumeLostError, got, taskfailure.ReasonAgentUnknown)
+	// OpenCode refuses only when the provider's content filter blocked the
+	// response, so its refusal has a known cause (GH #13909).
+	msg := acpStopReasonFailure("opencode", "refusal")
+	if got := taskfailure.Classify(msg); got != taskfailure.ReasonAgentProviderContentFilter {
+		t.Errorf("Classify(%q) = %q, want %q", msg, got, taskfailure.ReasonAgentProviderContentFilter)
 	}
 }
