@@ -3790,6 +3790,13 @@ WHERE p.id = $1
        AND (p.chat_session_id IS NULL OR EXISTS (
                 SELECT 1 FROM chat_session WHERE chat_session.id = p.chat_session_id FOR KEY SHARE
             ))
+       AND (p.context->>'wakeup_id' IS NULL OR EXISTS (
+                SELECT 1 FROM issue_wakeup w
+                WHERE w.id = (p.context->>'wakeup_id')::uuid
+                  AND w.disabled_at IS NULL
+                  AND w.revision = (p.context->>'wakeup_revision')::bigint
+                FOR SHARE OF w
+            ))
       ELSE FALSE
   END
 FOR KEY SHARE OF p
@@ -3843,6 +3850,13 @@ type CreateRetryTaskParams struct {
 // parent after those checks, as every task delete locks the owner rows before
 // the task, and a parent deleted meanwhile (a committed purge page, which does
 // not lock the owner) yields no row.
+//
+// Wakeup retries inherit wakeup_id and wakeup_revision, which ClaimAgentTask
+// fences on (disabled_at IS NULL AND revision = wakeup_revision). Taking
+// FOR SHARE on issue_wakeup inside the same CASE branch preserves the
+// owner-before-wakeup lock order and serializes with concurrent rule disables,
+// edits, and issue closes (FOR UPDATE / FOR NO KEY UPDATE), so a retry cannot
+// slip past cancellation and sit queued forever (#9017).
 func (q *Queries) CreateRetryTask(ctx context.Context, arg CreateRetryTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createRetryTask,
 		arg.ID,
