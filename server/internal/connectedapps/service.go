@@ -60,10 +60,11 @@ const tokenTTL = 26 * time.Hour
 
 // Errors surfaced to the HTTP layer.
 var (
-	ErrRequestNotFound = errors.New("connectedapps: request not found")
-	ErrNotApprover     = errors.New("connectedapps: only the approver can decide")
-	ErrNotPending      = errors.New("connectedapps: request is no longer pending")
-	ErrAccountMissing  = errors.New("connectedapps: account not connected")
+	ErrRequestNotFound  = errors.New("connectedapps: request not found")
+	ErrNotApprover      = errors.New("connectedapps: only the approver can decide")
+	ErrNotPending       = errors.New("connectedapps: request is no longer pending")
+	ErrAccountMissing   = errors.New("connectedapps: account not connected")
+	ErrAppNotConfigured = errors.New("connectedapps: app provider not configured")
 	// ErrNoLongerAllowed: the approver left the workspace or lost access to
 	// the agent while the request waited. The request is withdrawn.
 	ErrNoLongerAllowed = errors.New("connectedapps: the approver can no longer use this agent")
@@ -105,8 +106,8 @@ type Config struct {
 	// CallsPerMinute caps the calls one account runs per minute;
 	// DefaultCallsPerMinute when zero.
 	CallsPerMinute int
-	// SecretBox seals remote app tokens at rest and DB runs their refresh.
-	// Remote MCP apps are off unless both are set.
+	// SecretBox seals native and remote app credentials at rest. DB runs
+	// their refresh. Both are required to enable these apps.
 	SecretBox Sealer
 	DB        TxStarter
 	// CallQuota meters the calls sent to Composio against the workspace's
@@ -137,8 +138,8 @@ type Service struct {
 
 // New returns a Service, or an error when a required dependency is missing.
 func New(cfg Config) (*Service, error) {
-	if cfg.Queries == nil || cfg.Composio == nil {
-		return nil, errors.New("connectedapps: queries and composio are required")
+	if cfg.Queries == nil {
+		return nil, errors.New("connectedapps: queries are required")
 	}
 	if len(cfg.TokenSecret) == 0 {
 		return nil, errors.New("connectedapps: token secret is required")
@@ -146,6 +147,15 @@ func New(cfg Config) (*Service, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/")
 	if base == "" {
 		return nil, errors.New("connectedapps: public base url is required")
+	}
+	lark := newLarkSupport(cfg, base)
+	if cfg.Composio == nil && lark == nil {
+		return nil, errors.New("connectedapps: at least one app provider is required")
+	}
+	// The remote OAuth callback still uses Composio's browser redirects.
+	var remote *remoteSupport
+	if cfg.Composio != nil {
+		remote = newRemoteSupport(cfg, base)
 	}
 	now := cfg.Now
 	if now == nil {
@@ -165,26 +175,24 @@ func New(cfg Config) (*Service, error) {
 		now:        now,
 		perMinute:  perMinute,
 		quota:      cfg.CallQuota,
-		remote:     newRemoteSupport(cfg, base),
-		lark:       newLarkSupport(cfg, base),
+		remote:     remote,
+		lark:       lark,
 	}, nil
 }
 
 // SetResumer installs how agents are resumed after a decision.
 func (s *Service) SetResumer(r Resumer) { s.resumer = r }
 
-// IsDisabledBuiltinApp reports whether slug names a built-in native app (such
-// as Feishu / Lark or Mobbin) that is currently off because this server does
-// not have MULTICA_APPS_SECRET_KEY configured.
-func (s *Service) IsDisabledBuiltinApp(slug string) bool {
+// AppConfigured reports whether the server has a provider for slug. Built-in
+// slugs never fall back to Composio. The workspace catalog is a separate gate.
+func (s *Service) AppConfigured(slug string) bool {
 	if IsBuiltinCLIApp(slug) {
-		return !s.IsCLIApp(slug)
+		return s.IsCLIApp(slug)
 	}
-	if IsBuiltinRemoteApp(slug) {
-		_, ok := s.RemoteApp(slug)
-		return !ok
+	if _, ok := s.RemoteApp(slug); ok {
+		return true
 	}
-	return false
+	return s.composio != nil && !IsBuiltinRemoteApp(slug)
 }
 
 // Catalog is which apps a workspace lets its members use.
@@ -305,7 +313,7 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 	allowedSlugs := make([]string, 0, len(apps))
 	seenSlugs := make(map[string]struct{}, len(apps))
 	for _, app := range apps {
-		if !catalog.Allows(app.ToolkitSlug) {
+		if !s.AppConfigured(app.ToolkitSlug) || !catalog.Allows(app.ToolkitSlug) {
 			continue
 		}
 		slug := NormalizeSlug(app.ToolkitSlug)
@@ -346,7 +354,7 @@ func (s *Service) BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.
 	}
 
 	for _, app := range apps {
-		if !catalog.Allows(app.ToolkitSlug) {
+		if !s.AppConfigured(app.ToolkitSlug) || !catalog.Allows(app.ToolkitSlug) {
 			continue
 		}
 		slug := NormalizeSlug(app.ToolkitSlug)
@@ -563,6 +571,9 @@ func (s *Service) MintTaskToken(taskID pgtype.UUID) (string, error) {
 }
 
 func (s *Service) activeTeamAccounts(ctx context.Context, workspaceID pgtype.UUID) (map[string]db.WorkspaceComposioConnection, error) {
+	if s.composio == nil {
+		return nil, nil
+	}
 	rows, err := s.q.ListWorkspaceComposioConnections(ctx, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("connectedapps: list team accounts: %w", err)
@@ -581,6 +592,9 @@ func (s *Service) activeTeamAccounts(ctx context.Context, workspaceID pgtype.UUI
 }
 
 func (s *Service) activePersonalAccounts(ctx context.Context, workspaceID, userID pgtype.UUID) (map[string]db.UserComposioConnection, error) {
+	if s.composio == nil {
+		return nil, nil
+	}
 	rows, err := s.q.ListActiveUserComposioConnections(ctx, db.ListActiveUserComposioConnectionsParams{UserID: userID, WorkspaceID: workspaceID})
 	if err != nil {
 		return nil, fmt.Errorf("connectedapps: list personal accounts: %w", err)

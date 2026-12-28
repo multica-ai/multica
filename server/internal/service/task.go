@@ -80,13 +80,9 @@ type TaskService struct {
 	// stale dispatched task. It removes the unconditional reclaim UPDATE from
 	// idle claim polls while missing/error states preserve the DB fallback.
 	ReclaimCheck *ReclaimCheckCache
-	// Composio computes the per-task MCP overlay (Stage 3 of the Composio
-	// epic, MUL-3721) — the integration's "current user's connected apps
-	// → MCP session URL" hook called from each Enqueue* path. Optional: a
-	// nil ComposioOverlayBuilder turns the overlay step into a no-op so
-	// every Multica deployment that hasn't enabled Composio behaves
-	// exactly as before. Wired in router.go after composiointeg.NewService
-	// succeeds; the concrete type is *composio.Service.
+	// Composio is the per-task Connected Apps overlay builder. Despite its
+	// original name it also serves native apps without a Composio key.
+	// Nil when no provider is configured.
 	Composio ComposioOverlayBuilder
 	// QuickActions generates chat follow-up suggestions through the
 	// server-internal LLM layer. Optional: nil (or a disabled client) turns the
@@ -131,23 +127,16 @@ type CommentTriggerDispatcher interface {
 	DispatchSynthesizedCommentTriggers(ctx context.Context, issue db.Issue, comment db.Comment)
 }
 
-// ComposioOverlayBuilder is the seam TaskService uses to build the per-task
-// MCP overlay at enqueue time. Implemented by
-// internal/integrations/composio.Service.BuildTaskOverlay; tests provide an
-// inline fake so they don't have to spin a fake Composio SDK.
+// ComposioOverlayBuilder builds the per-task MCP overlay at enqueue time.
+// Implemented by connectedapps.Service for both native and Composio apps.
 //
-// Contract: a zero MCPOverlayResult means "no overlay for this run" — covers
-// all gates the implementation enforces (no owner / empty allowlist / empty
-// intersection with active connections / empty session URL). Any non-empty
-// MCPOverlay is the exact value to store in agent_task_queue.runtime_mcp_overlay;
-// ConnectedApps is non-secret metadata to store alongside it for daemon brief
-// injection. A non-nil error is surfaced to the caller but treated as
-// best-effort — failed overlay computation must not fail the enqueue.
+// A zero MCPOverlayResult means there is nothing to mount for this run.
+// Store the MCPOverlay in agent_task_queue.runtime_mcp_overlay and the
+// non-secret ConnectedApps metadata alongside it for the daemon brief.
+// Failure to compute an overlay must not block the enqueue.
 //
-// agent is passed by value so the builder can inspect OwnerID and
-// ComposioToolkitAllowlist without re-querying the DB; every enqueue path
-// already loaded the agent for runtime/archive checks, so passing it is
-// free and avoids a second GetAgent round-trip in the hot path.
+// The caller passes the agent it already loaded for runtime and archive
+// checks to avoid a second GetAgent round-trip on the hot path.
 type ComposioOverlayBuilder interface {
 	BuildTaskOverlay(ctx context.Context, originatorUserID pgtype.UUID, agent db.Agent) (runtimeapps.MCPOverlayResult, error)
 }

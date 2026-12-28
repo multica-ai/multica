@@ -173,7 +173,7 @@ func (s *Service) loadRun(ctx context.Context, taskID string) (*run, error) {
 		apps:        map[string]db.AgentApp{},
 	}
 	for _, app := range apps {
-		if rn.catalog.Allows(app.ToolkitSlug) {
+		if s.AppConfigured(app.ToolkitSlug) && rn.catalog.Allows(app.ToolkitSlug) {
 			rn.apps[NormalizeSlug(app.ToolkitSlug)] = app
 		}
 	}
@@ -673,7 +673,7 @@ func parseRequestedScopes(raw string) []string {
 
 func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summary, rawScopes string) map[string]any {
 	slug = NormalizeSlug(slug)
-	if s.IsDisabledBuiltinApp(slug) {
+	if slug != "" && !s.AppConfigured(slug) {
 		return textResult(fmt.Sprintf("%s is not configured on this server; do not retry, tell the person who started this run.", appLabel(slug)), true)
 	}
 	app, ok := rn.apps[slug]
@@ -760,7 +760,7 @@ func (s *Service) requestNewApp(ctx context.Context, rn *run, slug, summary stri
 // knownToolkit reports whether slug names a real app: an enabled built-in
 // app, a curated Composio app, or one the provider lists tools for.
 func (s *Service) knownToolkit(ctx context.Context, slug string) (bool, error) {
-	if s.IsDisabledBuiltinApp(slug) {
+	if !s.AppConfigured(slug) {
 		return false, nil
 	}
 	if s.IsCLIApp(slug) {

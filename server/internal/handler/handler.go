@@ -358,12 +358,10 @@ type Handler struct {
 	// UI consults IsConfigured() to decide whether to surface install
 	// entry points.
 	LarkAPIClient lark.APIClient
-	// Composio integration (MUL-3720). Nil when COMPOSIO_API_KEY is unset;
-	// the composio HTTP handlers return 403 in that case. Wired in
-	// cmd/server/router.go after handler.New.
+	// Composio integration (MUL-3720). Nil when COMPOSIO_API_KEY is unset.
 	Composio *composio.Service
 	// ConnectedApps serves agents' app calls through the MCP gateway (MUL-8516).
-	// Wired together with Composio; nil when Composio is.
+	// Native Feishu / Lark can use the gateway without Composio.
 	ConnectedApps *connectedapps.Service
 	// ChannelSupervisor owns the per-installation supervisor goroutines
 	// that hold the §4.4 WS lease and drive each channel.Channel

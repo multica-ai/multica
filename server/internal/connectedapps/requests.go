@@ -189,6 +189,11 @@ func (s *Service) approve(ctx context.Context, workspaceID, actorID, requestID p
 		s.withdraw(ctx, req)
 		return db.AppActionRequest{}, ErrNoLongerAllowed
 	}
+	// Pending requests can outlive a provider. Only Composio executes
+	// legacy action approvals. Leave them pending if it was removed.
+	if !s.AppConfigured(req.ToolkitSlug) || (req.Kind == KindAction && s.composio == nil) {
+		return db.AppActionRequest{}, ErrAppNotConfigured
+	}
 	addsApp := false
 	if req.Kind == KindConnect {
 		if _, has := s.agentApp(ctx, req.AgentID, req.ToolkitSlug); req.TaskID.Valid && !has {

@@ -23,10 +23,8 @@ import (
 // the Auth middleware. ComposioCallback is the exception: it is a public route
 // (outside the Auth group, see router.go / MUL-3843) because the browser often
 // arrives without a session cookie — its identity comes from the signed state,
-// not requireUserID. The whole block returns 403 when h.Composio is nil
-// (COMPOSIO_API_KEY unset), matching the Lark/GitHub "integration not
-// configured" convention. A missing deployment capability is a non-retryable
-// 403, not a transient 503.
+// not requireUserID. The availability check, personal account impact and
+// disconnect are shared with native apps. Other endpoints require Composio.
 
 // ComposioConnectInitRequest is the POST /connect/init body.
 type ComposioConnectInitRequest struct {
@@ -165,14 +163,22 @@ type ComposioImpactAgent struct {
 	Running bool `json:"running"`
 }
 
+// Existing clients use these user-scoped routes for all personal apps.
+func (h *Handler) personalAppsReady(w http.ResponseWriter, r *http.Request) bool {
+	if (h.Composio == nil && h.ConnectedApps == nil) || !h.composioMCPAppsEnabled(r.Context()) {
+		writeFeatureDisabled(w, "composio_not_configured", "composio integration not configured")
+		return false
+	}
+	return true
+}
+
 // GetComposioConnectionImpact (GET
 // /api/integrations/composio/connections/{id}/impact) is what disconnecting
 // one of the caller's personal accounts would stop: the agents in the
 // account's workspace (every workspace, for an account made before accounts
 // belonged to one) that act through it when the caller runs them.
 func (h *Handler) GetComposioConnectionImpact(w http.ResponseWriter, r *http.Request) {
-	if h.Composio == nil || !h.composioMCPAppsEnabled(r.Context()) {
-		writeFeatureDisabled(w, "composio_not_configured", "composio integration not configured")
+	if !h.personalAppsReady(w, r) {
 		return
 	}
 	userID, ok := requireUserID(w, r)
@@ -190,17 +196,20 @@ func (h *Handler) GetComposioConnectionImpact(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	var slug string
 	var workspaceID pgtype.UUID
-	if conn, err := h.Queries.GetUserComposioConnection(ctx, db.GetUserComposioConnectionParams{ID: connUUID, UserID: userUUID}); err == nil {
-		slug, workspaceID = connectedapps.NormalizeSlug(conn.ToolkitSlug), conn.WorkspaceID
-	} else if remote, rerr := h.remotePersonalConnection(ctx, connUUID, userUUID); rerr == nil {
-		// Personal remote app accounts are disconnected through this API too.
-		slug, workspaceID = remote.AppSlug, remote.WorkspaceID
-	} else if larkConn, lerr := h.larkPersonalConnection(ctx, connUUID, userUUID); lerr == nil {
-		// Personal native Lark CLI app accounts share the same disconnect flow.
+	if h.Composio != nil {
+		if conn, err := h.Queries.GetUserComposioConnection(ctx, db.GetUserComposioConnectionParams{ID: connUUID, UserID: userUUID}); err == nil {
+			slug, workspaceID = connectedapps.NormalizeSlug(conn.ToolkitSlug), conn.WorkspaceID
+		} else if remote, rerr := h.remotePersonalConnection(ctx, connUUID, userUUID); rerr == nil {
+			slug, workspaceID = remote.AppSlug, remote.WorkspaceID
+		}
+	}
+	if slug == "" {
+		larkConn, err := h.larkPersonalConnection(ctx, connUUID, userUUID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "composio connection not found")
+			return
+		}
 		slug, workspaceID = larkConn.AppSlug, larkConn.WorkspaceID
-	} else {
-		writeError(w, http.StatusNotFound, "composio connection not found")
-		return
 	}
 	rows, err := h.Queries.ListPersonalAppAgentsForUser(ctx, db.ListPersonalAppAgentsForUserParams{
 		UserID: userUUID, ToolkitSlug: slug,
@@ -294,11 +303,16 @@ func (h *Handler) ListComposioConnections(w http.ResponseWriter, r *http.Request
 // block. A resolver/upstream failure is a 502, letting the UI show its
 // load-failed state rather than a misleading empty catalog.
 func (h *Handler) ListComposioToolkits(w http.ResponseWriter, r *http.Request) {
-	if h.Composio == nil || !h.composioMCPAppsEnabled(r.Context()) {
-		writeFeatureDisabled(w, "composio_not_configured", "composio integration not configured")
+	if !h.personalAppsReady(w, r) {
 		return
 	}
 	if _, ok := requireUserID(w, r); !ok {
+		return
+	}
+	// Web and desktop use this endpoint to decide whether to show Connected
+	// Apps. A native-only server is available but has no Composio toolkits.
+	if h.Composio == nil {
+		writeJSON(w, http.StatusOK, []ComposioToolkitResponse{})
 		return
 	}
 	toolkits, err := h.Composio.ListToolkits(r.Context())
@@ -323,8 +337,7 @@ func (h *Handler) ListComposioToolkits(w http.ResponseWriter, r *http.Request) {
 // disconnects a connection the caller owns. Idempotent at the service layer;
 // a connection that does not belong to the caller is a 404.
 func (h *Handler) DeleteComposioConnection(w http.ResponseWriter, r *http.Request) {
-	if h.Composio == nil || !h.composioMCPAppsEnabled(r.Context()) {
-		writeFeatureDisabled(w, "composio_not_configured", "composio integration not configured")
+	if !h.personalAppsReady(w, r) {
 		return
 	}
 	userID, ok := requireUserID(w, r)
@@ -339,11 +352,12 @@ func (h *Handler) DeleteComposioConnection(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	err := h.Composio.Disconnect(r.Context(), userUUID, connUUID)
-	if errors.Is(err, composio.ErrConnectionNotFound) && h.ConnectedApps != nil {
-		// Personal remote app accounts are listed with these and removed
-		// through the same endpoint.
-		_, err = h.ConnectedApps.DisconnectRemote(r.Context(), connUUID, connectedapps.ScopePersonal, userUUID)
+	err := composio.ErrConnectionNotFound
+	if h.Composio != nil {
+		err = h.Composio.Disconnect(r.Context(), userUUID, connUUID)
+		if errors.Is(err, composio.ErrConnectionNotFound) && h.ConnectedApps != nil {
+			_, err = h.ConnectedApps.DisconnectRemote(r.Context(), connUUID, connectedapps.ScopePersonal, userUUID)
+		}
 	}
 	if errors.Is(err, composio.ErrConnectionNotFound) && h.ConnectedApps != nil {
 		// Personal native Lark CLI app accounts are removed here too.
