@@ -1710,6 +1710,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "스토리지를 확인하려면 로컬 데몬을 시작하세요.",
       "error_reveal_failed": "이 폴더를 열 수 없습니다.",
+      "error_scan_timeout": "스토리지 스캔 시간이 초과되었습니다. 다시 새로고침해 보세요.",
+      "scanning_progress": "로컬 스토리지 확인 중 ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",

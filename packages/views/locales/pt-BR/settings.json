@@ -1890,6 +1890,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Inicie o daemon local para verificar o armazenamento.",
       "error_reveal_failed": "Não foi possível abrir esta pasta.",
+      "error_scan_timeout": "A verificação de armazenamento atingiu o tempo limite. Tente atualizar novamente.",
+      "scanning_progress": "Verificando armazenamento local ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",

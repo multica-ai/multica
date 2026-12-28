@@ -27,6 +27,7 @@ import type {
   StorageCleanRequest,
   StorageCleanResponse,
   StorageCleanResult,
+  StorageFetchOptions,
   StorageFetchResult,
   StorageReport,
   StorageRevealResult,
@@ -72,6 +73,7 @@ import {
 } from "./daemon-auth-probe";
 import { daemonSpawnEnv } from "./daemon-spawn-env";
 import { focusEnvironmentAt, type FocusEnvironmentResult } from "./environment-focus";
+import { classifyCliStorageError, fetchStorageReportAt } from "./storage-client";
 
 const POLL_INTERVAL_MS = 5_000;
 const PREFS_PATH = join(homedir(), ".multica", "desktop_prefs.json");
@@ -380,38 +382,14 @@ async function resolveRunningDaemonPort(): Promise<number | null> {
   return health.port;
 }
 
-async function fetchStorageReport(opts?: {
-  includeGit?: boolean;
-  refresh?: boolean;
-}): Promise<StorageFetchResult> {
-  const includeGit = opts?.includeGit !== false;
-  const refresh = opts?.refresh === true;
-
+async function fetchStorageReport(opts?: StorageFetchOptions): Promise<StorageFetchResult> {
   const port = await resolveRunningDaemonPort();
   if (port !== null) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    try {
-      const qs = new URLSearchParams({
-        include_git: includeGit ? "true" : "false",
-        refresh: refresh ? "true" : "false",
-      });
-      const res = await fetch(`http://127.0.0.1:${port}/disk-usage?${qs.toString()}`, {
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        return { ok: false, error: (await res.text()) || `HTTP ${res.status}` };
-      }
-      const report = (await res.json()) as StorageReport;
-      if (report.workspaces_root) {
-        lastObservedWorkspacesRoot = report.workspaces_root;
-      }
-      return { ok: true, report, source: "daemon" };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    } finally {
-      clearTimeout(timer);
+    const result = await fetchStorageReportAt(port, opts);
+    if (result.ok && result.report.workspaces_root) {
+      lastObservedWorkspacesRoot = result.report.workspaces_root;
     }
+    return result;
   }
 
   // Fallback when the daemon is stopped: run bundled CLI read-only disk-usage scan.
@@ -439,7 +417,7 @@ async function fetchStorageReport(opts?: {
     }
     return { ok: true, report, source: "cli" };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return classifyCliStorageError(err);
   }
 }
 
@@ -1890,7 +1868,7 @@ export function setupDaemonManager(
   );
   ipcMain.handle("daemon:probe-runtimes", () => probeLocalRuntimes());
   ipcMain.handle("daemon:focus-environment", (_e, key: unknown) => focusEnvironment(key));
-  ipcMain.handle("daemon:get-storage", (_e, opts?: { includeGit?: boolean; refresh?: boolean }) =>
+  ipcMain.handle("daemon:get-storage", (_e, opts?: StorageFetchOptions) =>
     fetchStorageReport(opts),
   );
   ipcMain.handle("daemon:clean-storage", (_e, req: StorageCleanRequest) => runStorageClean(req));

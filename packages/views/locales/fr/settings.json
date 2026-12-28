@@ -1890,6 +1890,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Démarrez le daemon local pour vérifier le stockage.",
       "error_reveal_failed": "Impossible d'ouvrir ce dossier.",
+      "error_scan_timeout": "L'analyse du stockage a expiré. Essayez d'actualiser à nouveau.",
+      "scanning_progress": "Vérification du stockage local ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",

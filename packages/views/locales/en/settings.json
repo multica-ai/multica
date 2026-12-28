@@ -1890,6 +1890,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Start the local daemon to check storage.",
       "error_reveal_failed": "Couldn't open this folder.",
+      "error_scan_timeout": "Storage scan timed out. Try refreshing again.",
+      "scanning_progress": "Checking local storage ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",

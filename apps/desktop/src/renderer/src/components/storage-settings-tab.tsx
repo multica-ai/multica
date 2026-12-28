@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -47,6 +47,36 @@ type ListFilter = "all" | "cleanable";
 
 type StorageError = { error: string; code?: StorageErrorCode };
 
+type ScanProgress = { scanned: number; total: number };
+
+const STORAGE_POLL_INTERVAL_MS = 800;
+const STORAGE_MAX_POLL_DURATION_MS = 5 * 60_000;
+
+function isLegacyDaemonReport(report: StorageReport): boolean {
+  return (
+    report.scanning === undefined &&
+    report.has_snapshot === undefined &&
+    report.with_git === undefined
+  );
+}
+
+const SCAN_TIMEOUT_ERROR_RE = /context deadline exceeded|timed out/i;
+
+function storageErrorFromReport(report: StorageReport): StorageError | null {
+  if (!report.scan_error) return null;
+  const code =
+    report.scan_error_code ??
+    (SCAN_TIMEOUT_ERROR_RE.test(report.scan_error) ? "scan_timeout" : undefined);
+  return code ? { code, error: report.scan_error } : { error: report.scan_error };
+}
+
+function updateScanProgressFromReport(report: StorageReport): ScanProgress | null {
+  const total = report.total_tasks ?? 0;
+  if (total <= 0) return null;
+  const scanned = Math.min(total, Math.max(0, report.scanned_tasks ?? 0));
+  return { scanned, total };
+}
+
 function formatAge(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 60) return "<1m";
   const mins = Math.floor(seconds / 60);
@@ -77,6 +107,7 @@ export function StorageSettingsTab() {
   const [source, setSource] = useState<"daemon" | "cli" | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [error, setError] = useState<StorageError | null>(null);
 
   const [filter, setFilter] = useState<ListFilter>("all");
@@ -88,42 +119,188 @@ export function StorageSettingsTab() {
 
   const [deleteTarget, setDeleteTarget] = useState<StorageTaskItem | null>(null);
 
+  const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reportRef = useRef<StorageReport | null>(null);
+  reportRef.current = report;
+
+  const setScanProgressIfChanged = useCallback((next: ScanProgress | null) => {
+    setScanProgress((prev) => {
+      if (prev === null && next === null) return prev;
+      if (prev && next && prev.scanned === next.scanned && prev.total === next.total) return prev;
+      return next;
+    });
+  }, []);
+
+  const clearPollTimer = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+      clearPollTimer();
+    };
+  }, [clearPollTimer]);
+
   const loadStorage = useCallback(async (opts?: { refresh?: boolean; progressive?: boolean }) => {
+    clearPollTimer();
+    const gen = ++loadGenRef.current;
+    const isCurrent = () => mountedRef.current && loadGenRef.current === gen;
+
     const isRefresh = opts?.refresh === true;
-    if (isRefresh) {
+    const hasExistingReport = reportRef.current !== null;
+    if (isRefresh && hasExistingReport) {
       setRefreshing(true);
     } else {
       setLoading(true);
     }
     setError(null);
+    setScanProgress(null);
+
+    const pollAsyncScan = async (startedAt: number) => {
+      if (!isCurrent()) return;
+      if (Date.now() - startedAt >= STORAGE_MAX_POLL_DURATION_MS) {
+        setError({ code: "scan_timeout", error: "Storage scan timed out." });
+        setLoading(false);
+        setRefreshing(false);
+        setScanProgress(null);
+        return;
+      }
+      try {
+        const nextRes = await window.daemonAPI.getStorage({
+          includeGit: true,
+          refresh: false,
+          async: true,
+        });
+        if (!isCurrent()) return;
+        if (!nextRes.ok) {
+          setError(nextRes);
+          setLoading(false);
+          setRefreshing(false);
+          setScanProgress(null);
+          return;
+        }
+        const nextReport = nextRes.report;
+        setSource(nextRes.source);
+        const hasSnapshot = nextReport.has_snapshot !== false;
+        if (hasSnapshot) {
+          setReport(nextReport);
+          setLoading(false);
+        }
+        if (nextReport.scanning === true) {
+          setRefreshing(true);
+          setScanProgressIfChanged(
+            hasSnapshot ? null : updateScanProgressFromReport(nextReport),
+          );
+          pollTimerRef.current = setTimeout(() => {
+            void pollAsyncScan(startedAt);
+          }, STORAGE_POLL_INTERVAL_MS);
+          return;
+        }
+        const reportErr = storageErrorFromReport(nextReport);
+        if (reportErr) {
+          setError(reportErr);
+        }
+        setLoading(false);
+        setRefreshing(false);
+        setScanProgressIfChanged(null);
+      } catch (err) {
+        if (!isCurrent()) return;
+        setError({ error: err instanceof Error ? err.message : String(err) });
+        setLoading(false);
+        setRefreshing(false);
+        setScanProgress(null);
+      }
+    };
 
     try {
-      if (opts?.progressive) {
-        const fastRes = await window.daemonAPI.getStorage({ includeGit: false, refresh: false });
-        if (fastRes.ok) {
-          setReport(fastRes.report);
-          setSource(fastRes.source);
+      const firstRes = await window.daemonAPI.getStorage({
+        includeGit: opts?.progressive ? false : true,
+        refresh: isRefresh,
+        async: true,
+      });
+      if (!isCurrent()) return;
+
+      // Fail fast on the first request instead of chaining a heavier full scan.
+      if (!firstRes.ok) {
+        setError(firstRes);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
+      const firstReport = firstRes.report;
+      setSource(firstRes.source);
+
+      if (firstRes.source === "cli") {
+        setReport(firstReport);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
+      if (firstReport.scanning === true) {
+        const hasSnapshot = firstReport.has_snapshot !== false;
+        if (hasSnapshot) {
+          setReport(firstReport);
           setLoading(false);
-          if (fastRes.source === "cli") {
-            return;
-          }
+        }
+        setRefreshing(true);
+        setScanProgressIfChanged(
+          hasSnapshot ? null : updateScanProgressFromReport(firstReport),
+        );
+        pollTimerRef.current = setTimeout(() => {
+          void pollAsyncScan(Date.now());
+        }, STORAGE_POLL_INTERVAL_MS);
+        return;
+      }
+
+      setReport(firstReport);
+      setLoading(false);
+      setScanProgressIfChanged(null);
+      const firstReportErr = storageErrorFromReport(firstReport);
+      if (firstReportErr) {
+        setError(firstReportErr);
+        setRefreshing(false);
+        return;
+      }
+
+      if (firstReport.with_git === true) {
+        setRefreshing(false);
+        return;
+      }
+
+      // Compatibility path for older daemons that ignore ?async=true.
+      if (opts?.progressive && isLegacyDaemonReport(firstReport)) {
+        const fullRes = await window.daemonAPI.getStorage({
+          includeGit: true,
+          refresh: isRefresh,
+        });
+        if (!isCurrent()) return;
+        if (fullRes.ok) {
+          setReport(fullRes.report);
+          setSource(fullRes.source);
+        } else {
+          setError(fullRes);
         }
       }
 
-      const fullRes = await window.daemonAPI.getStorage({ includeGit: true, refresh: isRefresh });
-      if (fullRes.ok) {
-        setReport(fullRes.report);
-        setSource(fullRes.source);
-      } else {
-        setError(fullRes);
-      }
+      setRefreshing(false);
     } catch (err) {
+      if (!isCurrent()) return;
       setError({ error: err instanceof Error ? err.message : String(err) });
-    } finally {
       setLoading(false);
       setRefreshing(false);
+      setScanProgressIfChanged(null);
     }
-  }, []);
+  }, [clearPollTimer, setScanProgressIfChanged]);
 
   useEffect(() => {
     void loadStorage({ progressive: true });
@@ -163,6 +340,8 @@ export function StorageSettingsTab() {
           return t(($) => $.desktop.storage.offline_notice);
         case "reveal_rejected":
           return t(($) => $.desktop.storage.error_reveal_failed);
+        case "scan_timeout":
+          return t(($) => $.desktop.storage.error_scan_timeout);
         default:
           return err.error;
       }
@@ -300,7 +479,7 @@ export function StorageSettingsTab() {
         </div>
       )}
 
-      {error && !report && (
+      {error && (
         <div className="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3">
           <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0 flex-1">
@@ -311,15 +490,34 @@ export function StorageSettingsTab() {
               {describeError(error)}
             </p>
           </div>
-          <Button size="sm" variant="outline" onClick={() => void loadStorage({ refresh: true })}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void loadStorage(
+                report ? { refresh: true } : { progressive: true, refresh: false },
+              )
+            }
+          >
             {t(($) => $.desktop.storage.retry)}
           </Button>
         </div>
       )}
 
       {loading && !report ? (
-        <SettingsSkeleton label={t(($) => $.desktop.storage.loading)}>
-          <div className="space-y-3.5 px-5 py-4.5">
+        <SettingsSkeleton
+          label={
+            scanProgress
+              ? t(($) => $.desktop.storage.scanning_progress, scanProgress)
+              : t(($) => $.desktop.storage.loading)
+          }
+        >
+          <div className="space-y-3 px-5 py-4">
+            {scanProgress && (
+              <p className="text-caption text-muted-foreground tabular-nums">
+                {t(($) => $.desktop.storage.scanning_progress, scanProgress)}
+              </p>
+            )}
             <div className="flex items-center justify-between gap-4">
               <div className="space-y-2">
                 <Skeleton className="h-6 w-28 rounded-md" />
@@ -338,7 +536,7 @@ export function StorageSettingsTab() {
             />
           ))}
         </SettingsSkeleton>
-      ) : (
+      ) : report ? (
         <>
           {/* Compact overview card */}
           <SettingsCard>
@@ -535,7 +733,7 @@ export function StorageSettingsTab() {
             )}
           </SettingsSection>
         </>
-      )}
+      ) : null}
 
       {/* Simple one-sentence safe cleanup confirmation */}
       <AlertDialog open={cleanupDialogOpen} onOpenChange={setCleanupDialogOpen}>
