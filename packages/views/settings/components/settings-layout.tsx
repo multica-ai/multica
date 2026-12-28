@@ -24,6 +24,7 @@ import {
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
+import { Button } from "@multica/ui/components/ui/button";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
@@ -278,6 +279,48 @@ export function SettingsCard({
         {children}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Full-width load-error card matching a single SettingsCard row, used when an
+ * uncached settings list cannot be loaded.
+ */
+export function SettingsLoadError({
+  message,
+  retryLabel,
+  retrying,
+  onRetry,
+}: {
+  message: ReactNode;
+  retryLabel?: ReactNode;
+  retrying?: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <SettingsCard>
+      <div
+        role="alert"
+        className="flex min-h-14 items-center justify-between gap-3 px-4 py-3"
+      >
+        <div className="flex min-w-0 items-center gap-2 text-label text-foreground">
+          <AlertCircle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <span className="min-w-0 text-pretty">{message}</span>
+        </div>
+        {onRetry && retryLabel ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            disabled={retrying}
+            onClick={onRetry}
+          >
+            {retryLabel}
+          </Button>
+        ) : null}
+      </div>
+    </SettingsCard>
   );
 }
 

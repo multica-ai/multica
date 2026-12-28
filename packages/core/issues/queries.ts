@@ -781,21 +781,34 @@ export function issueTimelineOptions(issueId: string) {
   });
 }
 
+/** An issue cached under its UUID whose identifier is `identifier`. */
+export function cachedIssueByIdentifier(qc: QueryClient, wsId: string, identifier: string): Issue | undefined {
+  for (const [key, data] of qc.getQueriesData<Issue>({ queryKey: [...issueKeys.all(wsId), "detail"] })) {
+    if (data?.identifier === identifier && key[key.length - 1] === data.id) return data;
+  }
+  return undefined;
+}
+
 /**
- * The issue a link names by UUID or identifier, also cached under its UUID,
- * the key the issue page reads it by once an identifier URL has resolved
- * through the identifier-keyed entry (`useCanonicalIssue`).
+ * The issue a link names by UUID or identifier. One named by identifier is
+ * cached under both keys: an identifier URL resolves through the first, then
+ * the issue page reads the UUID entry (`useCanonicalIssue`).
  */
 export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string): Promise<Issue> {
+  // Realtime events patch only the UUID entry, so a loaded one also answers for
+  // the identifier, and refetches under its own key once invalidated.
+  const key = cachedIssueByIdentifier(qc, wsId, ref)?.id ?? ref;
   const issue = await qc.fetchQuery({
-    ...issueDetailOptions(wsId, ref),
-    // Realtime events patch only the UUID entry. An identifier entry that
-    // outlived it may be outdated and must not be copied back under the UUID.
+    ...issueDetailOptions(wsId, key),
+    // An identifier entry that outlived the UUID entry may be outdated and must
+    // not be copied back under the UUID.
     staleTime: ({ state }) =>
       state.data && !qc.getQueryData(issueKeys.detail(wsId, state.data.id)) ? 0 : Infinity,
   });
-  if (issue.id !== ref) {
+  if (key !== issue.id) {
     seedIssueDetail(qc, wsId, issue);
+  } else if (key !== ref) {
+    qc.setQueryData<Issue>(issueKeys.detail(wsId, ref), issue);
   }
   return issue;
 }
@@ -804,11 +817,11 @@ export async function fetchIssueByRef(qc: QueryClient, wsId: string, ref: string
  * Warm what the issue page holds its first paint and a comment landing on: the
  * issue, its timeline, its runs and its sub-issues, so opening it renders from
  * cache instead of waiting on a request chain. All four are fetched in
- * parallel. With an `identifier`, the issue is fetched under the key an
- * identifier URL resolves through and mirrored to its UUID, so a link to that
- * URL warming the same issue shares the request. prefetchQuery honours each
- * query's staleTime: a warm entry costs nothing. `runs: false` leaves out the
- * runs, for a viewer whose issue page shows none (a guest).
+ * parallel. With an `identifier`, the issue is also cached under the key an
+ * identifier URL resolves through, and a link to that URL warming the same
+ * issue shares the request. A warm entry costs nothing: each query's staleTime
+ * is honoured. `runs: false` leaves out the runs, for a viewer whose issue page
+ * shows none (a guest).
  */
 export async function prefetchIssuePage(
   qc: QueryClient,

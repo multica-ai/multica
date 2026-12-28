@@ -28,22 +28,27 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 		return
 	}
 	taskIDs := make([]pgtype.UUID, 0, len(tasks))
+	var runningIDs []pgtype.UUID
 	for i := range tasks {
 		if tasks[i].IssueID.Valid || tasks[i].ChatSessionID.Valid {
 			taskIDs = append(taskIDs, tasks[i].ID)
+			if tasks[i].Status == "running" {
+				runningIDs = append(runningIDs, tasks[i].ID)
+			}
 		}
 	}
 	if len(taskIDs) == 0 {
 		return
 	}
-	// Run-history refetches carry this lookup, so it reads the replica when one
-	// is configured. A lagging replica can omit a just-started run's capability
-	// or its newest steering comments; can_supplement is then false until the
-	// next refetch. Steering writes re-check the run and its capability on
-	// primary, so a stale true cannot add a message to a run that cannot take it.
-	rows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementMetadataRow, error) {
-			return q.ListTaskSupplementMetadata(ctx, db.ListTaskSupplementMetadataParams{
+	// Run-history refetches carry these lookups, so they read the replica when
+	// one is configured. A lagging replica can omit a just-started run's
+	// capability or its newest steering comments; can_supplement is then false
+	// until the next refetch. Steering writes re-check the run and its capability
+	// on primary, so a stale true cannot add a message to a run that cannot take
+	// it.
+	commentRows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementCommentIDsRow, error) {
+			return q.ListTaskSupplementCommentIDs(ctx, db.ListTaskSupplementCommentIDsParams{
 				WorkspaceID: workspaceID,
 				TaskIds:     taskIDs,
 			})
@@ -51,9 +56,31 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	if err != nil {
 		return // metadata is optional and must fail closed
 	}
-	byTask := make(map[string]db.ListTaskSupplementMetadataRow, len(rows))
-	for _, row := range rows {
-		byTask[uuidToString(row.TaskID)] = row
+	commentIDs := make(map[pgtype.UUID][]pgtype.UUID, len(commentRows))
+	for _, row := range commentRows {
+		commentIDs[row.TaskID] = row.CommentIds
+	}
+	for i, task := range tasks {
+		resp[i].SupplementCommentIDs = uuidsToStrings(commentIDs[task.ID])
+	}
+
+	// A finished run cannot take a message, so its capability is not looked up.
+	if len(runningIDs) == 0 {
+		return
+	}
+	capabilityRows, err := dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskSupplementMetadata, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListTaskSupplementCapabilitiesRow, error) {
+			return q.ListTaskSupplementCapabilities(ctx, db.ListTaskSupplementCapabilitiesParams{
+				WorkspaceID:    workspaceID,
+				RunningTaskIds: runningIDs,
+			})
+		})
+	if err != nil {
+		return
+	}
+	capabilities := make(map[pgtype.UUID]string, len(capabilityRows))
+	for _, row := range capabilityRows {
+		capabilities[row.TaskID] = row.Capability
 	}
 
 	userID := requestUserID(r)
@@ -66,13 +93,12 @@ func (h *Handler) hydrateTaskSupplementMetadata(ctx context.Context, r *http.Req
 	}
 	permission := make(map[string]bool)
 	for i, task := range tasks {
-		row, ok := byTask[uuidToString(task.ID)]
+		capability, ok := capabilities[task.ID]
 		if !ok {
 			continue
 		}
-		resp[i].SupplementCapability = row.Capability
-		resp[i].SupplementCommentIDs = uuidsToStrings(row.CommentIds)
-		if task.Status != "running" || row.Capability != protocol.DaemonCapabilityTaskSupplementV1 || userID == "" {
+		resp[i].SupplementCapability = capability
+		if capability != protocol.DaemonCapabilityTaskSupplementV1 || userID == "" {
 			continue
 		}
 		agentID := uuidToString(task.AgentID)

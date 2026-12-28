@@ -174,7 +174,7 @@
 -- 1046_issue_origin_sharecrm_chat /
 -- 1047_issue_origin_sharecrm_chat_validate, still runs those upstream files:
 -- the ledger key is the whole filename, not the numeric prefix.
--- 993-1045 are the upstream files published after the previous ShareCRM
+-- 993-1059 are the upstream files published after the previous ShareCRM
 -- pairs. They are not this pair. 1046/1047 were the previous ShareCRM
 -- filenames for this pair.
 ALTER TABLE issue VALIDATE CONSTRAINT issue_origin_type_check;

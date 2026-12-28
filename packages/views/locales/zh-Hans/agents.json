@@ -73,7 +73,8 @@
     "no_description": "暂无描述",
     "fallback_runtime_cloud": "云端",
     "actions_aria": "行操作",
-    "task_count_other": "{{count}} 次运行"
+    "task_count_other": "{{count}} 次运行",
+    "queued_count_other": "{{count}} 排队"
   },
   "activity_tooltip": {
     "last_7_days": "近 7 天",

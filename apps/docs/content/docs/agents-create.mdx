@@ -122,9 +122,9 @@ On the agent's detail page you can keep adjusting:
 | **Environment variables** | Inject variables when the AI coding tool starts. |
 | **Custom arguments** | Appended item by item to the AI coding tool's CLI arguments. |
 | **MCP** | Configure MCP servers for AI coding tools that support them: add one just for this agent, or pick from the workspace's shared MCP servers. |
-| **Messaging** | Connect this agent to chat platforms such as Feishu, Slack, DingTalk, WeCom, or Telegram. |
+| **Messaging** | Connect this agent to chat platforms such as Feishu, Slack, DingTalk, WeCom (self-hosted only), or Telegram. |
 
-The daemon hosting the runtime also has a global concurrency cap (default 20); the effective concurrency is the smaller of the two.
+The runtime can also set its own concurrency limit across all agents bound to it (no limit by default), and the daemon hosting it has a global concurrency cap (default 20); effective concurrency is bounded by every active limit.
 
 Editing configuration does not change runs already running. Later runs use the agent configuration saved at the time the runtime picks them up.
 

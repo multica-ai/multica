@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 /** Places the tour points at; elements carry the name as `data-tour-anchor`. */
 export type TourAnchor =
+  | "new-issue"
   | "chat"
   | "agents"
   | "inbox"

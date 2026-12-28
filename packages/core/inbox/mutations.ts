@@ -12,9 +12,7 @@ import {
 import { isInboxItemSnoozed } from "./snooze";
 import {
   inboxQueriesExceptSnoozed,
-  onInboxInvalidate,
-  onInboxListsInvalidate,
-  onInboxSummaryInvalidate,
+  scheduleInboxRefresh,
 } from "./ws-updaters";
 import { useWorkspaceId } from "../hooks";
 import { buildIssueStatusCatalog, issueStatusKeys } from "../issue-statuses/queries";
@@ -41,8 +39,8 @@ import type {
 
 /**
  * Refresh workspace inbox lists and the account-level unread summary after a
- * confirmed write. Use realtime's refresh helpers so in-flight reads are cancelled
- * before refetching; a workspace query prefix does not reach the summary.
+ * confirmed write. Shares realtime's debounced refresh, so the write and its own
+ * event refetch once.
  *
  * Mutations may optimistically patch both inbox rows and the unread badge delta
  * from cached active groups, rolling back on error, while `onSettled`
@@ -51,8 +49,8 @@ import type {
  * Do not hold the completed mutation open while the refresh runs.
  */
 function refreshInboxAfterWrite(qc: QueryClient, wsId: string) {
-  void onInboxInvalidate(qc, wsId);
-  void onInboxSummaryInvalidate(qc);
+  cancelOutdatedInboxReads(qc, wsId);
+  scheduleInboxRefresh(qc, wsId, { snoozed: true });
 }
 
 /**
@@ -61,8 +59,19 @@ function refreshInboxAfterWrite(qc: QueryClient, wsId: string) {
  * `inboxQueriesExceptSnoozed`, so its request is never cut off either.
  */
 function refreshInboxAfterRead(qc: QueryClient, wsId: string) {
-  void onInboxListsInvalidate(qc, wsId);
-  void onInboxSummaryInvalidate(qc);
+  cancelOutdatedInboxReads(qc, wsId);
+  scheduleInboxRefresh(qc, wsId);
+}
+
+/**
+ * A list or summary read still out when a write settles may predate it, and
+ * would undo the optimistic patch until the debounced refetch lands. A first
+ * load is left alone: it has no patch to undo, and shows something sooner.
+ */
+function cancelOutdatedInboxReads(qc: QueryClient, wsId: string) {
+  for (const queryKey of [inboxKeys.list(wsId), inboxKeys.unreadSummary()]) {
+    void qc.cancelQueries({ queryKey, exact: true, predicate: (query) => query.state.data !== undefined });
+  }
 }
 
 function countActiveUnreadGroups(items: InboxItem[] | undefined): number {

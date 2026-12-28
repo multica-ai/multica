@@ -14,7 +14,7 @@ Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos 
 
 Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON. Comentários e respostas enviados aparecem imediatamente enquanto são enviados; se o envio falhar, o item permanece no lugar com as ações **Tentar novamente**, **Editar** e **Descartar** para você não perder o texto.
 
-**Se aparecer um alerta de segredo**, escolha **Ocultar** para esconder o trecho detectado ou **Não é um segredo** em caso de falso positivo. Nos espaços de trabalho com detecção de segredos, o padrão é avisar o autor e os administradores e manter o comentário visível na íntegra. Os administradores podem escolher **Ocultar automaticamente** em **Configurações → Segurança** para ocultar os trechos detectados antes de salvar. Uma chave oculta continua válida. Revogue ou substitua as chaves expostas no serviço que as emitiu.
+**Se aparecer um alerta de segredo**, escolha **Ocultar** para esconder o trecho detectado ou **Não é um segredo** em caso de falso positivo. Nos espaços de trabalho com detecção de segredos, o padrão é avisar o autor e os administradores e manter o comentário visível na íntegra. Os administradores podem escolher **Ocultar automaticamente** em **Configurações → Segurança** para ocultar os trechos detectados antes de salvar. Em comentários escritos por um agente, chaves e tokens em formato conhecido são sempre ocultados antes de salvar. Uma chave oculta continua válida. Revogue ou substitua as chaves expostas no serviço que as emitiu.
 
 Blocos de código `html` ou `mermaid` são renderizados diretamente no comentário como gráfico ou diagrama, com um botão para alternar para o código-fonte. Arquivos anexados aparecem como cartões que abrem no visualizador, inclusive arquivos HTML.
 
@@ -40,11 +40,11 @@ Os repasses intermediários entre agentes ficam recolhidos em barras de resumo p
 
 Clique em uma barra para expandir o grupo. Na web e no Desktop, use **Mostrar processo** acima da linha do tempo para ver todos os repasses e **Recolher processo** para recolhê-los. Links diretos, citações de respostas, links de execuções e a busca na página expandem o grupo correspondente. No celular, toque em **Show process** ou **Fold process** no topo da linha do tempo.
 
-Para mudar o padrão, abra **Configurações → Preferências → Comentários e chat → Recolher repasses internos da equipe** na web ou no Desktop. No celular, abra **More**, toque no seu perfil no topo do menu e procure **Fold internal squad handoffs** em **Preferences**. Recolher comentários não altera as [notificações da caixa de entrada](/inbox).
+Para mudar o padrão, abra **Configurações → Preferências → Comentários e discussões → Recolher repasses internos da equipe** na web ou no Desktop. No celular, abra **More**, toque no seu perfil no topo do menu e procure **Fold internal squad handoffs** em **Preferences**. Recolher comentários não altera as [notificações da caixa de entrada](/inbox).
 
 ## Ler comentários longos
 
-Para manter linhas do tempo longas fáceis de percorrer, ative **Recolher comentários longos automaticamente** em **Configurações → Preferências → Comentários e chat** (desativado por padrão). Quando ativado, comentários longos mais antigos são recolhidos com o controle **Mostrar tudo**, enquanto o comentário mais recente, os fixados, o comentário acessado por link e comentários recém-publicados, em edição ou com rascunhos de anotação permanecem expandidos. A busca com `⌘F` expande automaticamente um comentário recolhido quando uma correspondência aparece abaixo da dobra.
+Para manter linhas do tempo longas fáceis de percorrer, ative **Recolher comentários longos automaticamente** em **Configurações → Preferências → Comentários e discussões** (desativado por padrão). Quando ativado, comentários longos mais antigos são recolhidos com o controle **Mostrar tudo**, enquanto o comentário mais recente, os fixados, o comentário acessado por link e comentários recém-publicados, em edição ou com rascunhos de anotação permanecem expandidos. A busca com `⌘F` expande automaticamente um comentário recolhido quando uma correspondência aparece abaixo da dobra.
 
 ## Anotar comentários e descrições
 

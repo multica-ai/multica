@@ -39,7 +39,8 @@ func (c wakeCause) person() bool {
 // mayWake reports whether everyone whose change satisfied the rule may run the
 // agent. It fails closed when nobody is on record.
 //
-// A sub-issue rule is judged by the newest change that can close a stage. When
+// A sub-issue rule is judged by the newest change that can close a stage or,
+// when it waits for delivery, finish a round. When
 // this pass carries none, someone changed the parent instead (moving it out of
 // a parked status, say), and they are the ones who count. A dependency rule is
 // judged by whoever ended the wait and by anyone who changed the issue since.
@@ -53,8 +54,12 @@ func (s *IssueWakeupService) mayWake(ctx context.Context, q *db.Queries, w db.Is
 		if condition.ReleasedBy != nil {
 			causes = append(causes, *condition.ReleasedBy)
 		}
-	} else if hints.closing || len(causes) == 0 {
-		last, err := q.GetLastClosingChildEvent(ctx, w.IssueID)
+	} else if delivery := readsDelivery(w); hints.closing || delivery && len(hints.events) > 0 || len(causes) == 0 {
+		kinds := []string{"closed", "detached", "restaged"}
+		if delivery {
+			kinds = append(kinds, "changed", "ran")
+		}
+		last, err := q.GetLastChildEvent(ctx, db.GetLastChildEventParams{ParentID: w.IssueID, Kinds: kinds})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}

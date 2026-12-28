@@ -339,9 +339,12 @@ describe("useMarkInboxUnread", () => {
     result.current.mutate("inbox-1");
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: inboxKeys.unreadSummary(),
-    });
+    // Debounced, so the write's own event can share the refetch (MUL-12320).
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: inboxKeys.unreadSummary(),
+      }),
+    );
   });
 
   it("rolls both lists back when the request fails", async () => {
@@ -481,9 +484,11 @@ describe("useUnarchiveInbox", () => {
 
     // No cache write may flip `read` — an unread item must come back unread.
     expect(archivedCache(queryClient).every((i) => i.read === false)).toBe(true);
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: inboxKeys.all(WORKSPACE_ID),
-    });
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: inboxKeys.all(WORKSPACE_ID),
+      }),
+    );
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: inboxKeys.unreadSummary(),
     });

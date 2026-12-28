@@ -31,7 +31,7 @@ import {
 } from "./slash-command-suggestion";
 
 describe("SlashCommandList keyboard handling", () => {
-  it("lets Enter and arrow keys fall through when there are no selectable items", () => {
+  it("lets Enter, Tab and arrow keys fall through when there are no selectable items", () => {
     const ref = createRef<SlashCommandListRef>();
 
     render(
@@ -40,26 +40,16 @@ describe("SlashCommandList keyboard handling", () => {
       </I18nWrapper>,
     );
 
-    expect(
-      ref.current?.onKeyDown({
-        event: new KeyboardEvent("keydown", { key: "Enter" }),
-      }),
-    ).toBe(false);
-    expect(
-      ref.current?.onKeyDown({
-        event: new KeyboardEvent("keydown", { key: "Enter", metaKey: true }),
-      }),
-    ).toBe(false);
-    expect(
-      ref.current?.onKeyDown({
-        event: new KeyboardEvent("keydown", { key: "ArrowUp" }),
-      }),
-    ).toBe(false);
-    expect(
-      ref.current?.onKeyDown({
-        event: new KeyboardEvent("keydown", { key: "ArrowDown" }),
-      }),
-    ).toBe(false);
+    for (const init of [
+      { key: "Enter" },
+      { key: "Enter", metaKey: true },
+      { key: "ArrowUp" },
+      { key: "ArrowDown" },
+      { key: "Tab" },
+    ]) {
+      const event = new KeyboardEvent("keydown", init);
+      expect(ref.current?.onKeyDown({ event }), init.key).toBe(false);
+    }
   });
 
   it("handles Enter and arrow keys when selectable items exist", () => {
@@ -184,22 +174,6 @@ describe("SlashCommandList keyboard handling", () => {
     expect(press({ key: "Tab" })).toBe(true);
     expect(command).toHaveBeenCalledWith(selectableItems[0]);
   });
-
-  it("lets Tab fall through when there are no selectable items, like Enter", () => {
-    const ref = createRef<SlashCommandListRef>();
-
-    render(
-      <I18nWrapper>
-        <SlashCommandList ref={ref} items={[]} query="" command={vi.fn()} />
-      </I18nWrapper>,
-    );
-
-    expect(
-      ref.current?.onKeyDown({
-        event: new KeyboardEvent("keydown", { key: "Tab" }),
-      }),
-    ).toBe(false);
-  });
 });
 
 describe("SlashCommandList empty states", () => {
@@ -285,7 +259,6 @@ describe("SlashCommandList built-in command rendering", () => {
     ).toBeInTheDocument();
   });
 });
-
 
 describe("builtin `/` menu — cached quick action content", () => {
   const range = { from: 0, to: 7 };

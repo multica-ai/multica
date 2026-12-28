@@ -10,6 +10,8 @@ As integrações de chat permitem que a equipe faça perguntas a um agente em um
 
 Feishu/Lark, Slack, DingTalk, WeCom, Telegram, ShareCRM e WeChat estão disponíveis. O WeChat aceita mensagens privadas apenas da conta que escaneia o QR code de conexão. Todos compartilham a mesma mecânica de sessão, identidade e execução, mas são instalados de formas diferentes.
 
+O WeCom ainda não está disponível no Multica Cloud. Em instalações auto-hospedadas, o WeCom aparece quando o administrador o ativa.
+
 ## Escolha uma plataforma
 
 | | Feishu / Lark | Slack | DingTalk | WeCom | Telegram | ShareCRM | WeChat |
@@ -112,7 +114,7 @@ MULTICA_WEIXIN_SECRET_KEY=<base64-encoded 32-byte key>
 MULTICA_SHARECRM_SECRET_KEY=<base64-encoded 32-byte key>
 ```
 
-Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las. O Multica Cloud já vem com isso configurado.
+Essas chaves criptografam as credenciais armazenadas do bot. Consulte [Variáveis de ambiente](/environment-variables) para saber como gerá-las, armazená-las e rotacioná-las.
 
 O WeCom só pode enviar respostas pelo WebSocket mantido por um único processo. O que acontece com uma resposta produzida em outra réplica depende do modo de relay em tempo real:
 

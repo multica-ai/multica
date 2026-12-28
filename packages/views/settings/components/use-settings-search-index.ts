@@ -18,11 +18,13 @@ import { wecomInstallationsOptions } from "@multica/core/wecom";
 import { weixinInstallationsOptions } from "@multica/core/weixin";
 import { useT } from "../../i18n";
 import enSettings from "../../locales/en/settings.json";
+import { isDesktopShell } from "../../platform/local-directory";
 import { localVoiceAPI } from "../../platform/local-voice";
 import type { SettingsSearchEntry } from "./settings-search";
 import {
   CHANNEL_INTEGRATIONS,
   canAccessWorkspaceMcp,
+  showWecomInSettings,
   type ChannelIntegration,
 } from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
@@ -167,9 +169,10 @@ export function useSettingsSearchIndex(
     weixin: weixinCached?.configured,
     sharecrm: sharecrmCached?.configured,
   };
-  const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter(
-    (channel) => canManageWorkspace || channelConfigured[channel] !== false,
-  ).join(",");
+  const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter((channel) => {
+    if (channel === "wecom") return showWecomInSettings(wecomCached);
+    return canManageWorkspace || channelConfigured[channel] !== false;
+  }).join(",");
 
   const commentsOn =
     notificationPreferenceValue(notificationPreferences?.preferences ?? {}, "comments") !== "muted";
@@ -207,6 +210,16 @@ export function useSettingsSearchIndex(
         title: tr(($) => $.preferences.timezone.title),
         description: tr(($) => $.preferences.timezone.hint),
       },
+      ...(!isDesktopShell()
+        ? [
+            {
+              tab: "preferences",
+              anchor: "auto-open-in-desktop",
+              title: tr(($) => $.preferences.auto_open_in_desktop.title),
+              description: tr(($) => $.preferences.auto_open_in_desktop.hint),
+            },
+          ]
+        : []),
       { tab: "appearance", anchor: "mode", title: tr(($) => $.appearance.mode.title) },
       {
         tab: "appearance",
@@ -338,6 +351,16 @@ export function useSettingsSearchIndex(
         title: tr(($) => $.issue.opening.title),
         description: `${tr(($) => $.issue.opening.page)} · ${tr(($) => $.issue.opening.peek)}`,
       },
+      ...(isDesktopShell()
+        ? [
+            {
+              tab: "preferences",
+              anchor: "new-tab",
+              title: tr(($) => $.issue.new_tab.label),
+              description: [tr(($) => $.issue.new_tab.create), tr(($) => $.issue.new_tab.issues)].join(" · "),
+            },
+          ]
+        : []),
       {
         tab: "preferences",
         anchor: "issue",
@@ -455,7 +478,7 @@ export function useSettingsSearchIndex(
         : []),
       { tab: "members", anchor: "invitations", title: tr(($) => $.members.pending_label) },
       ...(canManageWorkspace
-        ? [{ tab: "members", anchor: "links", title: tr(($) => $.members.share_links_label) }]
+        ? [{ tab: "members", anchor: "links", title: tr(($) => $.members.share_links_label), keywords: ["Share links"] }]
         : []),
       {
         tab: "taxonomy",

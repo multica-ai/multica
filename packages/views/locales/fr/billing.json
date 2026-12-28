@@ -467,7 +467,7 @@
     "started_one": "Votre essai Business de {{count}} jour a commencé",
     "started_other": "Votre essai Business de {{count}} jours a commencé",
     "unavailable_title": "Cet espace de travail ne peut pas démarrer d’essai",
-    "unavailable_body": "Il a déjà eu un essai, ou il a une offre payante.",
+    "unavailable_body": "Il a déjà eu un essai ou a une offre payante, ou vous avez déjà utilisé votre propre essai.",
     "failed": "L’essai n’a pas pu démarrer. Réessayez.",
     "card_title": "Essayer Business gratuitement",
     "card_description_one": "{{count}} jour de Business sans carte. L’espace de travail revient à Free à la fin de l’essai.",

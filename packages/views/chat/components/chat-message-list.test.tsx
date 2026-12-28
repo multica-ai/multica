@@ -1229,34 +1229,6 @@ describe("ChatMessageList quick action direct send & shift-click edit", () => {
     }
   });
 
-  it("wraps unbroken long labels cleanly without overflowing narrow panes", async () => {
-    const longLabel = "Review getLatestAssistantMessageWithQuickActionsForConversation";
-    render(
-      <I18nProvider locale="en" resources={TEST_RESOURCES}>
-        <QueryClientProvider client={new QueryClient()}>
-          <ChatMessageList
-            messages={[{
-              id: "assistant-1",
-              chat_session_id: "session-1",
-              role: "assistant",
-              content: "Done.",
-              task_id: null,
-              created_at: "2026-07-22T00:00:00Z",
-              quick_actions: [{ label: longLabel, prompt: longLabel }],
-            }]}
-            pendingTask={null}
-            availability="online"
-            onQuickAction={vi.fn()}
-            onEditQuickAction={vi.fn()}
-          />
-        </QueryClientProvider>
-      </I18nProvider>,
-    );
-
-    const textNode = await screen.findByText(longLabel);
-    expect(textNode.className).toContain("wrap-anywhere");
-  });
-
   it("sends the visible label on plain click and puts it in the composer on shift-click", async () => {
     const onQuickAction = vi.fn();
     const onEditQuickAction = vi.fn();

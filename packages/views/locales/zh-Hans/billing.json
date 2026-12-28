@@ -453,7 +453,7 @@
     "start": "开始试用 Business",
     "started_other": "{{count}} 天 Business 试用已开始",
     "unavailable_title": "这个工作区不能开始试用",
-    "unavailable_body": "它已经试用过，或者已经是付费套餐。",
+    "unavailable_body": "它已经试用过或已经是付费套餐，或者你已经用过自己的试用。",
     "failed": "试用没有开始，请重试。",
     "card_title": "免费试用 Business",
     "card_description_other": "{{count}} 天 Business，不需要绑卡。试用结束后工作区回到 Free。"

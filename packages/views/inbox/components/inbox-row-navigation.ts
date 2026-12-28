@@ -24,7 +24,7 @@ export function useIssueRowActivation(issueHref: string | null, onSelect: () => 
         }
         return;
       }
-      window.open(navigation.getShareableUrl(href), "_blank", "noopener,noreferrer");
+      window.open(navigation.getShareableUrl(href), "_blank", "noopener");
     },
     [navigation],
   );

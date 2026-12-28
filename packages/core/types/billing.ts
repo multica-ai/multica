@@ -235,7 +235,10 @@ export interface WorkspaceSubscriptionEntitlements {
  * call, so it stays readable while Stripe is degraded.
  */
 export interface WorkspaceSubscriptionSummary {
-  /** Storage at checkout (including pending seats) or on a paid plan switch. */
+  /**
+   * Storage at checkout (including pending seats) or on a paid plan switch.
+   * `trialBytes` is the trial's own allowance, whatever the member count.
+   */
   storageUpgrade?: {
     seats: number;
     proBytes: number;
@@ -274,7 +277,8 @@ export interface WorkspaceSubscriptionSummary {
     purchaseAutopilotRuns: boolean;
     /**
      * Start the Business trial of a workspace created before automatic trials
-     * launched: once, never after paying. False on a cloud that predates it.
+     * launched: once per workspace, once per person, never after paying. It is
+     * answered for the caller. False on a cloud that predates it.
      */
     startTrial: boolean;
   };

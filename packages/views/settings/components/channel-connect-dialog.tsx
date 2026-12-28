@@ -168,9 +168,10 @@ function ChannelConnectSteps({
               aria-label={t(($) => $.channels.platform_label)}
             >
               <Label>{t(($) => $.channels.platform_label)}</Label>
-              {CHANNEL_INTEGRATIONS.filter(
-                (id) => queries[id].data?.configured || isAdmin,
-              )
+              {CHANNEL_INTEGRATIONS.filter((id) => {
+                if (id === "wecom") return available(id) || (isAdmin && queries.wecom.isError);
+                return queries[id].data?.configured || isAdmin;
+              })
                 .filter((id) => !connected(id))
                 .map((id) => {
                   const permitted = !!agent && canManage(id, agent);

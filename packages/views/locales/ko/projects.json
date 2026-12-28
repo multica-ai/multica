@@ -193,6 +193,7 @@
     "section_activity": "최근 활동",
     "activity": {
       "empty": "이 프로젝트의 이슈에 아직 활동이 없습니다.",
+      "load_failed": "활동을 불러오지 못했습니다.",
       "load_more": "더 불러오기",
       "view_all": "모두 보기",
       "hint": "이 프로젝트 이슈의 상태, 담당자, 우선순위, 날짜 변경 내역입니다."
@@ -440,6 +441,7 @@
     "compact_context_done": "이전 컨텍스트를 정리했습니다. 다음 답장부터 새 세션에서 이어갑니다.",
     "compact_context_already": "컨텍스트가 이미 최신 상태입니다.",
     "compact_context_busy": "현재 답장이 끝난 뒤 컨텍스트를 정리해 주세요.",
-    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요."
+    "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요.",
+    "close_panel": "닫기"
   }
 }

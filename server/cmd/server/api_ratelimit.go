@@ -18,24 +18,44 @@ import (
 // (MUL-11336). Every limit defaults to 0, unlimited, so a deployment limits
 // nothing until it sets one. With Multica Cloud connected, PAT requests in a
 // workspace follow the workspace's api_requests gate instead.
-func apiRateLimitConfigFromEnv(trustedProxies []netip.Prefix) middleware.APIRateLimitConfig {
-	action := entitlement.ActionEnforce
-	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("RATE_LIMIT_API_ACTION"))); raw != "" {
+func parseAPIRateLimitActionEnv(name string, defaultAction entitlement.Action) entitlement.Action {
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv(name))); raw != "" {
 		switch entitlement.Action(raw) {
 		case entitlement.ActionOff, entitlement.ActionObserve, entitlement.ActionEnforce:
-			action = entitlement.Action(raw)
+			return entitlement.Action(raw)
 		default:
-			slog.Warn("invalid env var, using default", "name", "RATE_LIMIT_API_ACTION", "value", raw, "default", action)
+			slog.Warn("invalid env var, using default", "name", name, "value", raw, "default", defaultAction)
 		}
 	}
-	return middleware.APIRateLimitConfig{
-		Action:                 action,
-		PATPerHour:             envNonNegativeInt("RATE_LIMIT_API_PAT_PER_HOUR", 0),
-		SessionPerHour:         envNonNegativeInt("RATE_LIMIT_API_SESSION_PER_HOUR", 0),
-		TaskPerHour:            envNonNegativeInt("RATE_LIMIT_API_TASK_PER_HOUR", 0),
-		UnauthenticatedPerHour: envNonNegativeInt("RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR", 0),
-		TrustedProxies:         trustedProxies,
+	return defaultAction
+}
+
+func apiRateLimitConfigFromEnv(trustedProxies []netip.Prefix) middleware.APIRateLimitConfig {
+	action := parseAPIRateLimitActionEnv("RATE_LIMIT_API_ACTION", entitlement.ActionEnforce)
+	var heavyAction entitlement.Action
+	if strings.TrimSpace(os.Getenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION")) != "" {
+		heavyAction = parseAPIRateLimitActionEnv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_ACTION", action)
 	}
+	return middleware.APIRateLimitConfig{
+		Action:                  action,
+		PATPerHour:              envNonNegativeInt("RATE_LIMIT_API_PAT_PER_HOUR", 0),
+		PATUnitBytes:            envNonNegativeInt("RATE_LIMIT_API_PAT_UNIT_BYTES", middleware.DefaultPATUnitBytes),
+		PATHeavyCommentsPerHour: envNonNegativeInt("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR", 0),
+		PATHeavyCommentsBurst:   envNonNegativeInt("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST", middleware.DefaultPATHeavyCommentsBurst),
+		PATHeavyCommentBytes:    envNonNegativeInt("RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES", middleware.DefaultPATHeavyCommentBytes),
+		PATHeavyCommentsAction:  heavyAction,
+		SessionPerHour:          envNonNegativeInt("RATE_LIMIT_API_SESSION_PER_HOUR", 0),
+		TaskPerHour:             envNonNegativeInt("RATE_LIMIT_API_TASK_PER_HOUR", 0),
+		UnauthenticatedPerHour:  envNonNegativeInt("RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR", 0),
+		TrustedProxies:          trustedProxies,
+	}
+}
+
+func effectiveAPIRateLimitConfig(cfg middleware.APIRateLimitConfig, cloudEnabled bool) middleware.APIRateLimitConfig {
+	if strings.TrimSpace(os.Getenv("RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR")) == "" && (cloudEnabled || cfg.PATPerHour > 0) {
+		cfg.PATHeavyCommentsPerHour = middleware.DefaultPATHeavyCommentsPerHour
+	}
+	return cfg
 }
 
 func newAPIRateLimiter(
@@ -49,6 +69,7 @@ func newAPIRateLimiter(
 	if gates.Enabled() {
 		deps.Gates = gates
 	}
+	cfg = effectiveAPIRateLimitConfig(cfg, deps.Gates != nil)
 	if metrics != nil {
 		deps.Metrics = metrics
 	}

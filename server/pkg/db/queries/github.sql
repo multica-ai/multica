@@ -101,9 +101,9 @@ SELECT * FROM github_pending_installation WHERE installation_id = $1
 --      information that GitHub only re-computes lazily.
 -- INSERT path always writes the incoming value (NULL acceptable for a new row).
 --
--- GitHub may deliver events out of order. An event older than the stored row
--- (pr_updated_at) updates nothing and returns no row, so a late "opened" can't
--- roll a merged PR back to open — the same guard UpsertVCSPullRequest has.
+-- A GitHub App can always take over a locally synced PR (installation_id = 0).
+-- Otherwise, older deliveries return no row so the handler skips link and status changes.
+-- On timestamp ties, reject only regressions from merged so post-merge edits apply.
 -- It also returns no row once the workspace is gone: the insert takes the
 -- workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO github_pull_request (
@@ -141,7 +141,11 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     deletions     = EXCLUDED.deletions,
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
-WHERE EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+WHERE EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
+   OR (
+       EXCLUDED.pr_updated_at = github_pull_request.pr_updated_at
+       AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')
+   )
    OR (github_pull_request.installation_id = 0 AND EXCLUDED.installation_id > 0)
 RETURNING *;
 

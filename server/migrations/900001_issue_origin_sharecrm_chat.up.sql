@@ -429,7 +429,7 @@
 -- 1036_issue_origin_sharecrm_chat /
 -- 1037_issue_origin_sharecrm_chat_validate, or
 -- 1046_issue_origin_sharecrm_chat /
--- 1047_issue_origin_sharecrm_chat_validate, still runs 993-1045 and this
+-- 1047_issue_origin_sharecrm_chat_validate, still runs 993-1059 and this
 -- file: the ledger key is the whole filename. This release ships the
 -- widen as 900001_issue_origin_sharecrm_chat.
 -- When weixin_chat and sharecrm_chat are already allowed, including when a

@@ -112,7 +112,7 @@ function ActionsMenu({ label, children }: { label: string; children: ReactNode }
  * the recovery codes, turn it off.
  *
  * Renders nothing until the server says the feature is available, which
- * covers a server that has it off and one that does not know it at all.
+ * covers a server that can offer no method and one that does not know it at all.
  */
 export function TwoFactorSection() {
   const { t } = useT("settings");

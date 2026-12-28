@@ -61,6 +61,7 @@ describe("authStore", () => {
     expect(store.getState().user).toBeNull();
     expect(store.getState().status).toBe("unauthenticated");
     expect(store.getState().expired).toBe(false);
+    expect(store.getState().loggedOut).toBe(true);
   });
 
   it("ends the session when the server rejects the credential", () => {
@@ -79,6 +80,7 @@ describe("authStore", () => {
     expect(store.getState().isLoading).toBe(false);
     expect(store.getState().status).toBe("unauthenticated");
     expect(store.getState().expired).toBe(true);
+    expect(store.getState().loggedOut).toBe(false);
   });
 
   // Desktop's deep link writes the token, then verifies it. A rejected token
