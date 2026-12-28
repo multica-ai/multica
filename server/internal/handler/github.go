@@ -390,22 +390,9 @@ func signState(workspaceID string) (string, error) {
 	return signGitHubState(workspaceID, false)
 }
 
-func signGitHubStateWithConnectionID(workspaceID, connectionID string) (string, error) {
+func signGitHubState(workspaceID string, desktop bool) (string, error) {
 	secret := githubWebhookSecret()
 	if secret == "" {
-		return "", errors.New("github integration is not configured")
-	}
-	if workspaceID == "" || connectionID == "" || strings.Contains(connectionID, ".") {
-		return "", errors.New("invalid github state inputs")
-	}
-	payload := workspaceID + "." + connectionID
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
-}
-
-func signGitHubState(workspaceID string, desktop bool) (string, error) {
-	if githubWebhookSecret() == "" {
 		return "", errors.New("github integration is not configured")
 	}
 	nonceBytes := make([]byte, 12)
@@ -417,7 +404,10 @@ func signGitHubState(workspaceID string, desktop bool) (string, error) {
 	if desktop {
 		nonce = "desktop-" + nonce
 	}
-	return signGitHubStateWithConnectionID(workspaceID, nonce)
+	payload := workspaceID + "." + nonce
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 func verifyState(token string) (string, bool) {
@@ -466,50 +456,15 @@ func githubSettingsURL(frontend string) string {
 // repos. The state token binds the resulting setup callback to this workspace.
 func (h *Handler) GitHubConnect(w http.ResponseWriter, r *http.Request) {
 	workspaceID := chi.URLParam(r, "id")
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
-	if !ok {
+	if _, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id"); !ok {
 		return
 	}
 	if !isGitHubConfigured() {
 		writeJSON(w, http.StatusOK, GitHubConnectResponse{Configured: false})
 		return
 	}
-	desktop := r.URL.Query().Get("desktop") == "1"
-	mode := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("mode")))
-
-	// First-time connection (0 installations bound to this workspace) starts
-	// through GitHub user OAuth by default so pre-installed Apps (#6280) bind
-	// directly without hitting GitHub's non-redirecting Configure page; if the
-	// user has no unbound installation yet, the callback redirects straight to
-	// installations/new carrying the exact same connection_id. Explicit
-	// mode=install always goes straight to installations/new (even with 0 bound
-	// installations) so an admin who already has a personal installation can
-	// install the App onto an organization first without binding personal first.
-	// Workspaces that already have an installation default to installations/new
-	// unless mode=existing is explicitly requested.
-	useExistingFlow := mode == "existing"
-	if mode == "" && h.Queries != nil {
-		if existing, err := h.Queries.ListGitHubInstallationsByWorkspace(r.Context(), wsUUID); err == nil && len(existing) == 0 {
-			useExistingFlow = true
-		}
-	}
-	if useExistingFlow {
-		state, connID, err := signGitHubBindExistingState(workspaceID, desktop)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to sign state")
-			return
-		}
-		authURL := fmt.Sprintf(
-			"%s/login/oauth/authorize?client_id=%s&state=%s",
-			strings.TrimRight(githubOAuthBase, "/"),
-			url.QueryEscape(githubAppClientID()),
-			url.QueryEscape(state),
-		)
-		writeJSON(w, http.StatusOK, GitHubConnectResponse{URL: authURL, Configured: true, ConnectionID: connID})
-		return
-	}
 	slug := effectiveGitHubAppSlug(r.Context())
-	state, err := signGitHubState(workspaceID, desktop)
+	state, err := signGitHubState(workspaceID, r.URL.Query().Get("desktop") == "1")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to sign state")
 		return
@@ -545,33 +500,19 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 		h.handleGitHubUserIdentityCallback(w, r, frontend, userID, q.Get("code"), desktop)
 		return
 	}
-	if wsID, connID, ok := verifyGitHubBindExistingState(state); ok {
-		h.handleGitHubBindExistingCallback(w, r, frontend, wsID, connID, q.Get("code"))
+	workspaceID, connectionID, ok := verifyGitHubState(state)
+	if !ok {
+		http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
 		return
 	}
-	var workspaceID, connectionID string
-	var installationID int64
-	fromOAuthResume := false
-	if wsID, instID, connID, ok := verifyGitHubInstallOAuthState(state); ok {
-		workspaceID, installationID, connectionID = wsID, instID, connID
-		fromOAuthResume = true
-	} else {
-		var ok bool
-		workspaceID, connectionID, ok = verifyGitHubState(state)
-		if !ok {
-			http.Redirect(w, r, settingsURL+"&github_error=invalid_state", http.StatusFound)
-			return
-		}
-		if installationIDStr == "" {
-			http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
-			return
-		}
-		var err error
-		installationID, err = strconv.ParseInt(installationIDStr, 10, 64)
-		if err != nil || installationID <= 0 {
-			http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
-			return
-		}
+	if installationIDStr == "" {
+		http.Redirect(w, r, settingsURL+"&github_error=missing_params", http.StatusFound)
+		return
+	}
+	installationID, err := strconv.ParseInt(installationIDStr, 10, 64)
+	if err != nil || installationID <= 0 {
+		http.Redirect(w, r, settingsURL+"&github_error=bad_installation_id", http.StatusFound)
+		return
 	}
 	wsUUID, err := parseStrictUUID(workspaceID)
 	if err != nil {
@@ -597,27 +538,10 @@ func (h *Handler) GitHubSetupCallback(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	// Repository-selection updates and existing installations being bound to a
-	// second workspace (#12695) or pre-installed before clicking Connect (#6280)
-	// redirect here without an OAuth `code`. When this workspace does not yet
-	// have the binding, transparently step through GitHub user OAuth once to
-	// prove installation control instead of failing with missing_authorization.
+	// Repository-selection updates may carry no OAuth code. Reuse only a
+	// binding this workspace already has, without recreating or changing it.
 	if !existing {
-		code := strings.TrimSpace(q.Get("code"))
-		if code == "" && !fromOAuthResume && githubAppClientID() != "" && githubAppClientSecret() != "" {
-			oauthState, signErr := signGitHubInstallOAuthState(workspaceID, installationID, connectionID)
-			if signErr == nil {
-				authURL := fmt.Sprintf(
-					"%s/login/oauth/authorize?client_id=%s&state=%s",
-					strings.TrimRight(githubOAuthBase, "/"),
-					url.QueryEscape(githubAppClientID()),
-					url.QueryEscape(oauthState),
-				)
-				http.Redirect(w, r, authURL, http.StatusFound)
-				return
-			}
-		}
-		if err := verifyGitHubInstallationOwnership(r.Context(), code, installationID); err != nil {
+		if err := verifyGitHubInstallationOwnership(r.Context(), q.Get("code"), installationID); err != nil {
 			slog.Warn("github: refused unverified installation bind", "err", err,
 				"workspace_id", workspaceID, "installation_id", installationID)
 			http.Redirect(w, r, settingsURL+"&github_error="+githubOwnershipErrorCode(err), http.StatusFound)

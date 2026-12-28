@@ -180,9 +180,10 @@ func TestRunTaskAntigravityLocalMcpNameClash(t *testing.T) {
 			fakeBin := filepath.Join(dir, "agy")
 			writeTestExecutable(t, fakeBin, []byte(`#!/bin/sh
 case " $* " in
-  *" -p "*) ;;
+  *" --input-format "*) ;;
   *) exit 0 ;;
 esac
+cat > /dev/null
 : > "$AGY_OUT/started"
 prev=""
 for arg in "$@"; do

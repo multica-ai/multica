@@ -1363,10 +1363,12 @@ func compareVersion4(a, b [4]int) int {
 	return 0
 }
 
-// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that
-// DeepSeek Harness Desktop manages. The app never installs `dsh` onto PATH, so
-// a GUI-launched daemon misses it on exec.LookPath and the login-shell fallback
-// cannot rescue it either — a user's rc files have no reason to know that path.
+// dshDesktopAppBundlePaths returns candidate locations for the DSH CLI that a
+// desktop app manages: the community DSH Desktop, or the official DeepSeek
+// Harness. The community app never installs `dsh` onto PATH and the official one
+// only does when the user opts in, so a GUI-launched daemon misses it on
+// exec.LookPath and the login-shell fallback cannot rescue it either — a user's
+// rc files have no reason to know that path.
 //
 // Only DEFAULT locations are covered, and nothing here reads an install receipt
 // or the registry, so an install put somewhere else still needs
@@ -1391,17 +1393,26 @@ var dshDesktopAppBundlePaths = func() []string {
 // shim runs the Desktop app's own Electron binary as node, by absolute path, so
 // it needs nothing on PATH. The macOS app-bundle script below is the same CLI
 // entered through `#!/usr/bin/env node`, so it only works on a machine that
-// happens to have node installed — a last resort, not a first choice.
+// happens to have node installed.
+//
+// The official app's launcher comes after every community candidate, so
+// installing it next to a working community app does not switch the CLI under an
+// existing `multica` profile whose bridge may not support the other DSH version.
+// MULTICA_DSH_PATH selects the official launcher explicitly.
 func dshDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
 	paths := dshDesktopShimCandidates(dshDesktopAppDataDir(goos, env, home), dshDesktopShimNames(goos))
 	if goos == "darwin" {
-		// The CLI entry point inside the app bundle, tried last. System-wide
+		// The CLI entry points inside the app bundles. System-wide
 		// /Applications before the per-user ~/Applications, matching
 		// codexDesktopAppBundlePaths.
-		const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
-		paths = append(paths, filepath.Join("/Applications", bundle))
-		if home != "" {
-			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		for _, bundle := range []string{
+			"DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js",
+			"DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+		} {
+			paths = append(paths, filepath.Join("/Applications", bundle))
+			if home != "" {
+				paths = append(paths, filepath.Join(home, "Applications", bundle))
+			}
 		}
 	}
 	return paths

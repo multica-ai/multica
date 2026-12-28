@@ -790,6 +790,28 @@ func TestClassifyAntigravityTransientFailure(t *testing.T) {
 	}
 }
 
+// TestClassifyCodexRoutingFailure pins the Codex adapter tag in rule 7: only a
+// routing timeout the adapter verified is retryable. The bare Codex sentence,
+// which a turn that already ran a tool reports, is not.
+func TestClassifyCodexRoutingFailure(t *testing.T) {
+	t.Parallel()
+
+	const timeout = "workspace routing discovery timed out"
+	for _, tc := range []struct {
+		raw  string
+		want Reason
+	}{
+		{raw: CodexRoutingFailurePrefix + ": " + timeout, want: ReasonAgentProviderNetwork},
+		{raw: CodexRoutingFailurePrefix + ": Error running remote compact task: " + timeout, want: ReasonAgentProviderNetwork},
+		{raw: timeout, want: ReasonAgentUnknown},
+		{raw: "Error running remote compact task: " + timeout, want: ReasonAgentUnknown},
+	} {
+		if got := Classify(tc.raw); got != tc.want {
+			t.Errorf("Classify(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
 // TestClassifyTokenWindowNeedsExplicitWording pins rule 1 to wording that names
 // a token or context window (GH #12737, #9310). "token" and "limit" appearing
 // anywhere in the text are not enough: a provider identifier that embeds
