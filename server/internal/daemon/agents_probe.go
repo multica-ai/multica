@@ -95,6 +95,10 @@ func cachedShellResolvedAgents() map[string]string {
 //
 // A var so tests can stub discovery without installing real CLIs.
 var probeAgentCLIs = func() map[string]AgentEntry {
+	// Windows only: pick up directories installers added to PATH since the
+	// daemon started, before anything below looks at it.
+	adoptPersistedPath()
+
 	// Probe available agent CLIs. exec.LookPath is the primary path, but on
 	// macOS/Linux a GUI-launched daemon (Electron, Launchpad) does not
 	// inherit the user's interactive shell PATH — fnm/nvm/volta multishells,

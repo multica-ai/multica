@@ -414,6 +414,20 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
 ORDER BY i.id
 FOR UPDATE OF i;
 
+-- name: IssueParentWouldCycle :one
+-- Whether making parent_id the parent of issue_id would put issue_id under
+-- itself. Walks the whole chain; UNION drops ids already visited, so the walk
+-- ends even on a tree that already has a loop. A write checks this under
+-- LockIssueBlockerGraph.
+WITH RECURSIVE ancestors(id) AS (
+    SELECT sqlc.arg('parent_id')::uuid
+    UNION
+    SELECT i.parent_issue_id FROM issue AS i
+    JOIN ancestors AS a ON i.id = a.id
+    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.parent_issue_id IS NOT NULL
+)
+SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = sqlc.arg('issue_id')::uuid)::boolean;
+
 -- A mark only counts while the duplicate is cancelled and its original still
 -- exists. Writes keep that true, but a server predating this feature (after a
 -- rollback that kept the column) can reopen a duplicate or delete an original

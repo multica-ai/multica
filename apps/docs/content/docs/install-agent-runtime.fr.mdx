@@ -117,6 +117,16 @@ Si Droid est absent, installez-le sur la machine du daemon ou faites pointer `MU
 Vérifiez le chemin non interactif avec `codearts run --model provider/model "Reply OK"`, et pas seulement la TUI. Le CLI CodeArts actuel peut laisser un fournisseur personnalisé fonctionner dans la TUI alors que `run`, `models` et `serve` exigent toujours [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html). Multica peut découvrir des modèles personnalisés depuis `~/.codeartsdoer/codearts_cli.json` ou `.jsonc`, mais les exécutions d'agent utilisent `codearts run` et suivent donc ses exigences d'autorisation.
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+Si vous utilisez Codex Desktop au lieu d'installer un CLI `codex` autonome dans le `PATH`, le daemon détecte automatiquement le CLI intégré :
+
+- **macOS** : `/Applications` puis `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex` et l'ancien chemin `Codex.app/Contents/Resources/codex` (dans cet ordre).
+- **Windows** : la copie par utilisateur sous `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` (répertoire le plus récent en premier), puis l'exécutable MSIX sous `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (version de paquet la plus élevée en premier).
+
+Une variable `MULTICA_CODEX_PATH` explicite ou un `codex` présent dans le `PATH` reste prioritaire sur les chemins intégrés des applications de bureau.
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
 Obtenez le CLI DSH depuis npm (installez Node.js 20+ et exécutez `npm install -g @deepseek-ai/dsh`) ou avec l'une des applications de bureau décrites plus bas, qui l'intègrent. Si `dsh` n'est pas dans le `PATH` de votre terminal, remplacez-le dans les commandes ci-dessous par le chemin absolu du lanceur de l'application. Fournissez-lui ensuite le profil de runtime Multica : le bundle qui implémente le protocole `--stdio` piloté par Multica, et la raison pour laquelle un `dsh` nu n'est pas utilisable seul. Définissez `DEEPSEEK_API_KEY` (ou enregistrez-la dans les paramètres propres de dsh) avant de démarrer le daemon.

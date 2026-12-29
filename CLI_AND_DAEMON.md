@@ -82,6 +82,8 @@ multica login
 
 For a new profile, start with [Setup](#setup). Once the server and web app addresses are configured, `multica login` opens your browser for OAuth authentication, creates a 90-day personal access token, and discovers your workspaces.
 
+To override the callback host that the browser redirects back to, pass `--callback-host <host>` (also supported by `multica setup`): `localhost` or `127.0.0.1` by default, or an RFC 1918 LAN IPv4 address when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`. Over SSH on a self-hosted server machine whose app URL is a private LAN IPv4 and where `ALLOW_PRIVATE_CLI_CALLBACK=true` is enabled, `multica login` automatically calls back on the server's LAN IPv4 without needing `--callback-host`, an SSH tunnel, or `--remote`.
+
 ### Remote Login (no browser on this machine)
 
 ```bash
@@ -237,6 +239,10 @@ that daemon's lifecycle through its own app-start daemon preference.
 multica daemon stop
 ```
 
+If a local process holds the profile lock and the health endpoint is unavailable,
+`multica daemon stop` exits with an error. After a shutdown request, the CLI
+checks that the lock has been released before reporting that the daemon stopped.
+
 If the daemon is unresponsive, `multica daemon stop --force` waits for a graceful
 shutdown before forcing it to exit. On macOS and Linux, after a forced exit the
 CLI tries to stop the agent process groups recorded for that daemon. If it cannot
@@ -264,6 +270,8 @@ multica daemon status --output json
 ```
 
 Shows PID, uptime, detected agents (including why any detected agent was skipped), and watched workspaces.
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts.
 
 ### Logs
 
@@ -409,6 +417,12 @@ A declared environment's own servers are not listed a second time as detected on
 
 These commands use the running task's credential, so they work only inside a run. Environments belong to the issue, which means a later run on the same issue can list and stop what an earlier one started. Neither detected nor declared environments are supported on Windows yet.
 
+#### Links other machines can open
+
+Set `MULTICA_ENV_PUBLIC_HOST` in the daemon's environment to a hostname or IP address that members can reach over a LAN or VPN, and restart the daemon. Detected servers and declared URLs on `localhost` then link to that host; a declared URL on any other host, `127.0.0.1` included, stays as written. `start` and `stop` receive the host as `MULTICA_HOST`, and `url` and `ready` can use it as `$MULTICA_HOST`. Without `ready`, readiness is still checked on `localhost`.
+
+These links bypass Multica, which checks neither sign-in nor issue access: anyone who can reach the machine can open the server. Use this only on a trusted network. It does not change what a server listens on, and the link of a server that listens only on localhost opens nowhere.
+
 #### Sidebar controls
 
 - **Declared environments:** use **+** to start an environment reported by the latest run on a machine, using that run's checkout. An environment's menu offers **Stop**, **Restart**, and **View logs**. Restart reads the repository's current declaration, so it needs the checkout and `.multica/environments.toml` to still exist.
@@ -454,6 +468,7 @@ The daemon reads startup flags, environment variables, and [profile settings](#s
 | Daemon ID | `--daemon-id` | `MULTICA_DAEMON_ID` | Persistent UUID stored in `~/.multica/daemon.id` and shared across profiles |
 | Device name | `--device-name` | `MULTICA_DAEMON_DEVICE_NAME` | hostname |
 | Runtime name | `--runtime-name` | `MULTICA_AGENT_RUNTIME_NAME` | `Local Agent` |
+| [Environment link host](#links-other-machines-can-open) | — | `MULTICA_ENV_PUBLIC_HOST` | `localhost` |
 | Workspaces root | `--workspaces-root` | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` (dedicated directory used only by the daemon; once started, `multica` commands under this root are refused) |
 | GC enabled | — | `MULTICA_GC_ENABLED` | `true` (set `false`/`0` to disable) |
 | GC scan interval | — | `MULTICA_GC_INTERVAL` | `2h` |

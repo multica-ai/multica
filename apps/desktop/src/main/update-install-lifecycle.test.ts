@@ -140,6 +140,11 @@ async function ipc(name: string) {
   return ctx.ipc.get(name)!({});
 }
 
+const hostPlatform = process.platform;
+function setPlatform(value: NodeJS.Platform) {
+  Object.defineProperty(process, "platform", { value });
+}
+
 async function setupRealGate() {
   const manager = await import("./daemon-manager");
   const { setupAutoUpdater } = await import("./updater");
@@ -159,6 +164,7 @@ async function setupRealGate() {
 }
 
 beforeEach(() => {
+  setPlatform("win32");
   vi.resetModules();
   vi.useFakeTimers();
   ctx.listeners.clear();
@@ -176,7 +182,7 @@ beforeEach(() => {
   ctx.health = { status: "running", pid: 4242, active_task_count: 0, cli_version: "0.7.0" };
   ctx.quit.mockReset().mockImplementation(emitQuit);
   ctx.install.mockReset();
-  ctx.show.mockReset().mockResolvedValue({ response: 1 });
+  ctx.show.mockReset().mockResolvedValue({ response: 0 });
   ctx.health.has_active_environments = false;
   // Never probe or signal a real process.
   vi.spyOn(process, "kill").mockImplementation(() => {
@@ -185,6 +191,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  setPlatform(hostPlatform);
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -194,7 +201,7 @@ describe("Windows update and daemon lifecycle coordination", () => {
   it("cancels before stopping anything for an automatic install", async () => {
     await setupRealGate();
     downloaded();
-    ctx.show.mockResolvedValue({ response: 0 });
+    ctx.show.mockResolvedValue({ response: 1 });
     emitQuit();
     await vi.advanceTimersByTimeAsync(0);
     expect(ctx.show).toHaveBeenCalledOnce();
@@ -242,7 +249,7 @@ describe("Windows update and daemon lifecycle coordination", () => {
       if (update) downloaded();
       ctx.reads = 0;
       ctx.busyFromRead = read;
-      ctx.show.mockResolvedValueOnce({ response: 1 }).mockResolvedValue({ response: 0 });
+      ctx.show.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 1 });
       emitQuit();
       await vi.advanceTimersByTimeAsync(20_000);
       const sawRun = ctx.reads >= read && ctx.show.mock.calls.length > 1;
@@ -265,12 +272,12 @@ describe("Windows update and daemon lifecycle coordination", () => {
     ctx.stopFails = stage === "command";
     await setupRealGate();
     downloaded();
-    ctx.show.mockResolvedValueOnce({ response: 1 }).mockResolvedValue({ response: 0 });
+    ctx.show.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 1 });
     emitQuit();
     await vi.advanceTimersByTimeAsync(20_000);
     expect(ctx.stops).toBe(1);
     expect(ctx.show).toHaveBeenCalledTimes(2);
-    expect(ctx.show).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Cancel quit", "Ignore and quit"] }));
+    expect(ctx.show).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Ignore and quit", "Cancel quit"] }));
     expect(ctx.quits).toBe(0);
     expect(ctx.install).not.toHaveBeenCalled();
   });

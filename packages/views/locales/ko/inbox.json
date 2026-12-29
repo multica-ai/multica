@@ -46,7 +46,6 @@
   "list": {
     "loading_selection": "알림을 불러오는 중…",
     "empty": "알림이 없습니다",
-    "archive_tooltip": "보관",
     "time": {
       "just_now": "방금 전",
       "minutes": "{{count}}분",
@@ -57,7 +56,6 @@
     "waiting_title": "대기 중",
     "snoozed_title": "미뤄둔 항목",
     "archived_empty": "보관된 알림이 없습니다",
-    "unarchive_tooltip": "보관 해제",
     "actions_aria": "알림 작업",
     "load_more": "더 불러오기",
     "loading_more": "불러오는 중…",

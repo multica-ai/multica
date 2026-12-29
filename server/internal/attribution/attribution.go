@@ -528,7 +528,9 @@ type SubscriptionFacts struct {
 // Use the originator copied through delegation, but require proof that the chain
 // began with SourceDirectHuman. A schedule/webhook's authorization principal is
 // not a request to receive notifications. Unproven roots, degraded attribution,
-// and autopilot-origin issues receive no inferred subscription.
+// and autopilot-origin issues receive no inferred subscription. A one-shot wakeup
+// set during the request continues it; a recurring one is an automation and
+// inherits nobody (MUL-11718).
 //
 // Quick-create keeps the creator tier; agent-created work uses the reduced
 // delegated tier. Lineage lookup is bounded to 32 hops; exceeding it leaves the
@@ -553,7 +555,7 @@ func DelegatedSubscriber(f SubscriptionFacts) (pgtype.UUID, string, bool) {
 
 // RequesterFacts are the already-fetched facts about one run, used to decide
 // whether the human it carries asked for its work (GetDelegatedSubscriptionFacts
-// with through_wakeups).
+// with through_all_wakeups).
 type RequesterFacts struct {
 	Originator pgtype.UUID
 	// RootSource is the originator_source of the chain root behind the run.

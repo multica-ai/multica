@@ -15,6 +15,7 @@ import {
   type TrayActiveTaskSummary,
 } from "../shared/daemon-tray";
 import type { UpdaterDownloadState } from "../shared/updater-types";
+import { confirmationButtons } from "./confirm-dialog";
 import { resolveDialogLocale, type DialogLocale } from "./dialog-locale";
 
 export interface DaemonTrayCopy {
@@ -503,6 +504,7 @@ export function getDaemonTrayCopy(locale: string): DaemonTrayCopy {
 export function stopDaemonConfirmationOptions(
   locale: string,
   activeCount: number,
+  platform?: NodeJS.Platform,
 ): MessageBoxOptions {
   const copy = getDaemonTrayCopy(locale);
   return {
@@ -510,10 +512,7 @@ export function stopDaemonConfirmationOptions(
     title: copy.stopConfirmTitle,
     message: copy.stopConfirmMessage(activeCount),
     detail: copy.stopConfirmDetail,
-    buttons: [copy.cancel, copy.stopConfirmAction],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
+    ...confirmationButtons(copy.stopConfirmAction, copy.cancel, platform),
   };
 }
 

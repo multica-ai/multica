@@ -377,6 +377,8 @@ multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
 
+如果本地进程仍持有 profile 锁，但健康检查端点不可用，`daemon status` 会报告这一状态。JSON 输出会添加 `profile_lock_held: true`，并保留脚本使用的原有 `status` 值。此时，`daemon stop` 会报错退出。
+
 ```bash
 multica daemon autostart enable
 multica runtime usage <runtime-id> --days 30
@@ -667,8 +669,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | 查看认证状态；`logout` 只删除本地保存的令牌，不吊销服务端令牌 | |
 | `user` | `profile get/update` | 查看或更新当前用户资料 | |
-| `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入）；`--remote`（在另一台设备的浏览器中授权，粘贴登录码完成登录） |
-| `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
+| `login` | — | 浏览器登录并自动配置全部工作区 | `--token`（不带值时在终端交互式输入）；`--remote`（在另一台设备的浏览器中授权，粘贴登录码完成登录）；`--callback-host`（指定浏览器回调主机：默认仅 `localhost` 或 `127.0.0.1`，自托管服务端启用 `ALLOW_PRIVATE_CLI_CALLBACK=true` 时允许 RFC 1918 局域网 IPv4；通过 SSH 登录到使用私网 IP 的该自托管服务器本机时会自动使用服务器局域网 IPv4） |
+| `setup` | `cloud`（默认）、`self-host` | 保存服务地址、完成登录并启动守护进程 | `--remote`、`--callback-host`；`self-host`：`--server-url`、`--app-url`、`--port`、`--frontend-port` |
 | `attachment` | `download <attachment-id>`、`upload <path>` | 下载附件或给对话回复附加本地文件 | `download`：`-o` / `--output-dir`；`upload`：`--task` |
 | `config` | `show`、`set <key> <value>` | 查看或修改当前 profile 的本地配置 | 优先级：命令行 flag > 环境变量 > `config.json` > 内置默认；设为空串可清除 |
 | `update` | — | 更新 CLI 到最新版本 | |
