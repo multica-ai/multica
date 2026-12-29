@@ -133,7 +133,7 @@ var workspaceMcpAddCmd = &cobra.Command{
 		"--server-config-stdin: MCP entries routinely carry API tokens, and an " +
 		"inline value ends up in shell history and 'ps'.",
 	Example: "  multica workspace mcp add linear --server-config-file ./linear.json\n" +
-		"  echo '{\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
+		"  echo '{\"type\":\"http\",\"url\":\"https://mcp.example\"}' | multica workspace mcp add example --server-config-stdin",
 	Args: cobra.RangeArgs(1, 2),
 	RunE: runWorkspaceMcpAdd,
 }

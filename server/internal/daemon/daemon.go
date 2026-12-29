@@ -9946,6 +9946,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			if pluginHookHandler != nil {
 				injectedMcpServers = append(injectedMcpServers, pluginHookMCPServerName)
 			}
+			if provider == "claude" {
+				agentMcpConfig = normalizeClaudeMcpTransports(agentMcpConfig)
+			}
 			effectiveMcpConfig = agentMcpConfig
 			if provider == "claude" && task.Agent.AppsOverlayMerged &&
 				inheritsRuntimeMcpConfig(task.Agent.McpConfigWithoutApps) && !hasExtraLocalMCP {
