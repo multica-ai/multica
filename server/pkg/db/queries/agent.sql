@@ -2985,7 +2985,14 @@ WHERE id = @comment_id
 SELECT recovery.*
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
+-- A failed run with no other agent's run behind it is its own source, which
+-- only a direct-handoff squad's leader can recover (source_agent below). Must
+-- match delegatedFailureRecoverySource.
+LEFT JOIN agent_task_queue delegator ON delegator.id = failed.delegated_from_task_id
+JOIN agent_task_queue source ON source.id = CASE
+    WHEN delegator.id IS NULL OR delegator.agent_id = failed.agent_id THEN failed.id
+    ELSE delegator.id
+END
 JOIN issue source_issue ON source_issue.id = source.issue_id
 -- A member turn on a direct-handoff squad's own issue recovers to the squad
 -- leader, not to the member that handed the work over. Must match
@@ -3020,12 +3027,10 @@ WHERE recovery.author_type = 'system'
   AND recovery.issue_id = source_issue.id
   AND recovery.workspace_id = source_issue.workspace_id
   AND failed.status = 'failed'
-  AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
   AND source.autopilot_run_id IS NULL
   AND source.issue_id IS NOT NULL
-  AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
   -- for open, non-parked work, and toggling parks_agent off must never

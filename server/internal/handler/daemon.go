@@ -6389,7 +6389,9 @@ func (h *Handler) resolveDelegatedFailureClaimComment(ctx context.Context, comme
 	if err == nil {
 		var source db.AgentTaskQueue
 		if failed.DelegatedFromTaskID.Valid {
-			if src, srcErr := h.Queries.GetAgentTask(ctx, failed.DelegatedFromTaskID); srcErr == nil {
+			// A run the same agent handed itself (its own wakeup) is not a
+			// coordinator; the recovery went to its squad leader instead.
+			if src, srcErr := h.Queries.GetAgentTask(ctx, failed.DelegatedFromTaskID); srcErr == nil && src.AgentID != failed.AgentID {
 				source = src
 			}
 		}

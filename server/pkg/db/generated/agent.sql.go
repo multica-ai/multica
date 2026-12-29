@@ -7840,7 +7840,11 @@ const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFail
 SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
+LEFT JOIN agent_task_queue delegator ON delegator.id = failed.delegated_from_task_id
+JOIN agent_task_queue source ON source.id = CASE
+    WHEN delegator.id IS NULL OR delegator.agent_id = failed.agent_id THEN failed.id
+    ELSE delegator.id
+END
 JOIN issue source_issue ON source_issue.id = source.issue_id
 LEFT JOIN squad direct_squad
   ON NOT source.is_leader_task
@@ -7872,12 +7876,10 @@ WHERE recovery.author_type = 'system'
   AND recovery.issue_id = source_issue.id
   AND recovery.workspace_id = source_issue.workspace_id
   AND failed.status = 'failed'
-  AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
   AND source.autopilot_run_id IS NULL
   AND source.issue_id IS NOT NULL
-  AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
   -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
   -- for open, non-parked work, and toggling parks_agent off must never
@@ -7948,6 +7950,9 @@ LIMIT $1
 // of idx_comment_delegated_failure_unsettled matches the first four conditions,
 // narrowing the scan to unsettled signals. Reversible eligibility must still
 // be checked before LIMIT so paused signals cannot starve executable ones.
+// A failed run with no other agent's run behind it is its own source, which
+// only a direct-handoff squad's leader can recover (source_agent below). Must
+// match delegatedFailureRecoverySource.
 // A member turn on a direct-handoff squad's own issue recovers to the squad
 // leader, not to the member that handed the work over. Must match
 // squadDirectHandoffLeader, which picks the same target at dispatch.
