@@ -571,7 +571,7 @@ describe("buildDaemonTrayMenuTemplate", () => {
 
 describe("stopDaemonConfirmationOptions", () => {
   it("builds a localized native confirmation dialog with Cancel as default", () => {
-    const en = stopDaemonConfirmationOptions("en", 2);
+    const en = stopDaemonConfirmationOptions("en", 2, "darwin");
     expect(en).toMatchObject({
       type: "warning",
       title: "Stop Local Daemon",
@@ -581,11 +581,20 @@ describe("stopDaemonConfirmationOptions", () => {
       cancelId: 0,
     });
 
-    const zh = stopDaemonConfirmationOptions("zh-Hans", 1);
+    const zh = stopDaemonConfirmationOptions("zh-Hans", 1, "darwin");
     expect(zh).toMatchObject({
       title: "停止本地 Daemon",
       message: "当前有 1 个任务正在此设备上运行。",
       buttons: ["取消", "仍然停止"],
+    });
+  });
+
+  it("puts the confirming button first on Windows and still defaults to Cancel", () => {
+    expect(stopDaemonConfirmationOptions("en", 2, "win32")).toMatchObject({
+      buttons: ["Stop Daemon", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
     });
   });
 });
