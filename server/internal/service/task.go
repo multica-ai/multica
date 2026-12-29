@@ -5804,15 +5804,19 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		// actually about to run.
 		suggest := s.chatQuickActionsEligible(ctx, task, chatAssistantMsg)
 		s.broadcastChatDone(ctx, task, chatAssistantMsg, suggest)
+		// Detached: the reply is already delivered and the user's next turn
+		// must never wait on suggestions.
 		if suggest {
-			// Detached: the reply is already delivered and the user's next turn
-			// must never wait on suggestions.
 			s.GenerateChatQuickActionsAsync(task, ChatQuickActionsAutomatic)
 		}
-		// Detached: incrementally fold older settled turns into the Project
-		// main chat's rolling summary and rotate to a fresh underlying session
-		// in the idle gap once the segment crosses safe thresholds (MUL-11913).
-		s.MaintainProjectChatContextAsync(task, sessionID)
+		// Normal turns keep the underlying provider's warm session and native
+		// compaction untouched; platform fallback summarization runs only when
+		// the warm session is lost/unresumable (e.g. session_rollout_missing,
+		// context_overflow), on Lead swap / check-in enqueue, or on manual
+		// compact (MUL-12506).
+		if sessionRolloutMissing && !IsIsolatedProjectCheckinTask(task) {
+			s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
+		}
 	}
 
 	// Reconcile agent status
@@ -6498,6 +6502,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
 			s.publishProjectChatActivity(ctx, cs, failureMessage.ID)
 		}
+	}
+	if task.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(task) && ResumeUnsafeFailure(failureReason, diagnostic) {
+		// Pre-warm the fallback summary asynchronously right when the warm
+		// provider session dies (e.g. context_overflow / oversized rollout) so
+		// the next cold-start retry can hand off immediately with zero added
+		// wait (MUL-12506).
+		s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
 	}
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 

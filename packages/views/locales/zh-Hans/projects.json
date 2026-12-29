@@ -443,5 +443,32 @@
     "compact_context_busy": "请等当前回复结束后再整理上下文。",
     "compact_context_failed": "整理上下文失败，请重试。",
     "close_panel": "关闭"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "功能更新",
+    "close": "关闭",
+    "sr_description": "介绍新版 Multica Projects 的项目主管对话与团队共享任务功能。",
+    "confirm": "知道了",
+    "explore_cta": "查看项目",
+    "create_cta": "新建项目",
+    "later": "稍后再说",
+    "preview": {
+      "chat_title": "对话",
+      "user_message": "把官网做成中英双语。",
+      "agent_reply": "已拆成 3 个任务。首页已译好，正在添加语言切换。",
+      "issues_title": "任务",
+      "issue_1": "翻译首页文案",
+      "issue_2": "添加语言切换",
+      "issue_3": "检查双语排版"
+    },
+    "highlights": {
+      "start_title": "从一句话开始",
+      "start_body": "选一位 Lead Agent 作为项目主管，告诉它你的目标。",
+      "delegate_title": "让主管拆分任务、跟进进度",
+      "delegate_body": "主管会把任务分给智能体，遇到需要你决定的事再来问你。",
+      "private_title": "对话私密，进度共享",
+      "private_body": "成员各自选主管、单独聊，团队共享任务和项目概览。"
+    }
   }
 }

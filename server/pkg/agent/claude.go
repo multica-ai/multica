@@ -126,6 +126,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		resultCh:      make(chan struct{}),
 		usage:         make(map[string]TokenUsage),
 		seenUsage:     make(map[string]struct{}),
+		servedModels:  make(map[string]struct{}),
 	}
 	// The daemon detects the CLI version, so the turn knows before any event
 	// arrives whether its prompt will report starting.
@@ -342,6 +343,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		lastUsageResult := turn.lastUsageResult
 		lastRawModelUsage := turn.lastRawModelUsage
 		usage := turn.usage
+		servedModels := turn.servedModels
 		eventCount := turn.eventCount
 		invalidEventCount := turn.invalidEventCount
 		assistantEventCount := turn.assistantEventCount
@@ -535,7 +537,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			Error:            finalError,
 			DurationMs:       duration.Milliseconds(),
 			SessionID:        reportedSessionID,
-			Usage:            usage,
+			Usage:            resolveBedrockProfileUsage(usage, servedModels),
 			ResumeRejected:   resumeRejected,
 			Parked:           parked,
 			ContextCompacted: contextCompacted,
@@ -605,6 +607,7 @@ type claudeTurn struct {
 	sawAsyncLaunch           bool
 	usage                    map[string]TokenUsage
 	seenUsage                map[string]struct{}
+	servedModels             map[string]struct{}
 	eventCount               int
 	invalidEventCount        int
 	assistantEventCount      int
@@ -656,6 +659,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	case "assistant":
 		t.assistantEventCount++
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
+		if turn.model != "" {
+			t.servedModels[turn.model] = struct{}{}
+		}
 		t.toolUseCount += turn.toolUses
 		if !turn.understood {
 			t.unreadableAssistantCount++
@@ -734,6 +740,8 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			t.ownLifecycleReported = true
 		}
 		if msg.State == "started" && !t.ownCommandStarted {
+			// Models served before this turn's own command are not its own.
+			clear(t.servedModels)
 			if msg.CommandUUID == t.commandUUID {
 				t.ownCommandStarted = true
 				// Text streamed by an earlier command must not become this
@@ -1008,7 +1016,7 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 	if coalescer != nil && msg.ParentToolUseID == "" {
 		coalescer.flushAll()
 	}
-	turn := assistantTurn{understood: true}
+	turn := assistantTurn{understood: true, model: content.Model}
 	var assistantText strings.Builder
 	var assistantThinking strings.Builder
 	toolUseCount := 0

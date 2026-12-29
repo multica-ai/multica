@@ -392,6 +392,8 @@ multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
 
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts. In this case, `daemon stop` exits with an error.
+
 ```bash
 multica daemon autostart enable
 multica runtime usage <runtime-id> --days 30
@@ -690,8 +692,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Check auth status; `logout` only deletes the locally saved token and does not revoke it on the server | |
 | `user` | `profile get/update` | View or update the current user's profile | |
-| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device) |
-| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device); `--callback-host` (override the browser callback host: `localhost` or `127.0.0.1` by default, or an RFC 1918 IPv4 when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`; over SSH on that self-hosted server with a private-IP app URL, the server's LAN IPv4 is selected automatically) |
+| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`, `--callback-host`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download a file or attach a local file to a chat reply | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
 | `update` | — | Update the CLI to the latest version | |

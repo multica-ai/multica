@@ -443,5 +443,32 @@
     "compact_context_busy": "현재 답장이 끝난 뒤 컨텍스트를 정리해 주세요.",
     "compact_context_failed": "컨텍스트를 정리하지 못했습니다. 다시 시도해 주세요.",
     "close_panel": "닫기"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "기능 업데이트",
+    "close": "닫기",
+    "sr_description": "Lead Agent 대화와 팀 공유 작업이 포함된 새로운 Multica Projects 소개입니다.",
+    "confirm": "확인",
+    "explore_cta": "프로젝트 보기",
+    "create_cta": "프로젝트 만들기",
+    "later": "나중에 하기",
+    "preview": {
+      "chat_title": "대화",
+      "user_message": "웹사이트를 중국어와 영어 이중 언어로 만들어 줘.",
+      "agent_reply": "작업 3개로 나눴습니다. 홈페이지 번역은 끝났고 언어 전환 기능을 추가하는 중입니다.",
+      "issues_title": "작업",
+      "issue_1": "홈페이지 문구 번역",
+      "issue_2": "언어 전환 추가",
+      "issue_3": "이중 언어 레이아웃 점검"
+    },
+    "highlights": {
+      "start_title": "한 문장으로 시작",
+      "start_body": "Lead Agent를 프로젝트 담당자로 선택하고 목표를 알려 주세요.",
+      "delegate_title": "담당자가 작업 분할과 진행 추적",
+      "delegate_body": "담당자가 에이전트에게 작업을 배정하고 결정이 필요할 때 다시 물어봅니다.",
+      "private_title": "대화는 비공개, 진행은 공유",
+      "private_body": "멤버마다 각자 담당자를 골라 개별 대화하고, 작업과 프로젝트 개요는 팀과 공유합니다."
+    }
   }
 }

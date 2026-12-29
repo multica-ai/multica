@@ -780,7 +780,11 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 					settled, settledAborted = false, false
 					settledExit.disarm()
 				}
-				trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
+				// Report the session path once Pi has accepted it so the daemon
+				// can pin the resume pointer mid-run (PinTaskSession). Fresh
+				// omp runs leave sessionPath empty until discovery on exit, and
+				// rejected resumes exit before emitting agent_start.
+				trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionPath})
 
 			case "turn_start":
 				output.Reset()

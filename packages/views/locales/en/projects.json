@@ -452,5 +452,32 @@
     "compact_context_busy": "Wait for the current reply to finish before organizing context.",
     "compact_context_failed": "Couldn’t organize context. Try again.",
     "close_panel": "Close"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "Feature update",
+    "close": "Close",
+    "sr_description": "Overview of the updated Multica Projects experience with a Lead Agent chat and shared issues.",
+    "confirm": "Got it",
+    "explore_cta": "Explore Projects",
+    "create_cta": "Create a project",
+    "later": "Maybe later",
+    "preview": {
+      "chat_title": "Chat",
+      "user_message": "Make the website bilingual in Chinese and English.",
+      "agent_reply": "Split into 3 issues. Homepage is translated, adding the language switcher now.",
+      "issues_title": "Issues",
+      "issue_1": "Translate homepage",
+      "issue_2": "Language switcher",
+      "issue_3": "Check layout"
+    },
+    "highlights": {
+      "start_title": "Start with one sentence",
+      "start_body": "Pick a Lead Agent as your project lead and tell it your goal.",
+      "delegate_title": "Let your lead break down and track work",
+      "delegate_body": "Your lead assigns work to agents and checks back when you need to decide.",
+      "private_title": "Private chat, shared progress",
+      "private_body": "Each member picks their own lead and chats privately, while the team shares issues and overview."
+    }
   }
 }

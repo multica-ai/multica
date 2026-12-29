@@ -886,6 +886,7 @@
       "dismiss_hint": "{{name}} não será iniciado e não será possível responder depois",
       "dismissed": "Dispensada",
       "dismiss_failed": "Não foi possível dispensar a pergunta. Tente novamente.",
+      "dismiss_unsupported": "Este servidor ainda não permite dispensar perguntas. Peça ao seu administrador para atualizá-lo.",
       "dismiss_not_allowed": "Você não pode iniciar {{name}}, então não pode dispensar esta pergunta. Peça a alguém que possa.",
       "already_dismissed": "Alguém já dispensou esta pergunta."
     },

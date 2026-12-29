@@ -3554,7 +3554,7 @@ export class ApiClient {
     return parseWithFallback<StorageCleanupPreview>(
       raw,
       StorageCleanupPreviewSchema,
-      { previewId: "", options: [] },
+      { previewId: "", options: [], unusedCheckFailed: false },
       { endpoint: "POST /api/workspaces/:id/storage-cleanup/preview" },
     );
   }

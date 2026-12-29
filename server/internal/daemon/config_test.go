@@ -623,6 +623,26 @@ func TestLoadConfig_AutoUpdateDefault_SelfHostOff(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_EnvPublicHost(t *testing.T) {
+	stageFakeAgent(t)
+	overrides := Overrides{ServerURL: "http://localhost:8080", WorkspacesRoot: t.TempDir()}
+
+	t.Setenv("MULTICA_ENV_PUBLIC_HOST", "devbox.lan")
+	cfg, err := LoadConfig(overrides)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	s := newEnvironmentService(cfg, nil, nil, slog.Default())
+	if s.manager.PublicHost != "devbox.lan" || s.detector.PublicHost != "devbox.lan" {
+		t.Fatalf("public host = %q declared, %q detected; want devbox.lan", s.manager.PublicHost, s.detector.PublicHost)
+	}
+
+	t.Setenv("MULTICA_ENV_PUBLIC_HOST", "http://devbox.lan:3000")
+	if _, err := LoadConfig(overrides); err == nil || !strings.Contains(err.Error(), "MULTICA_ENV_PUBLIC_HOST") {
+		t.Fatalf("LoadConfig with a URL = %v, want an error naming the variable", err)
+	}
+}
+
 func TestLoadConfig_CodexHandshakeTimeout(t *testing.T) {
 	stageFakeAgent(t)
 	t.Setenv("MULTICA_CODEX_HANDSHAKE_TIMEOUT", "")

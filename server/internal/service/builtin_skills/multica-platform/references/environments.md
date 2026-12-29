@@ -12,7 +12,12 @@ the issue sidebar's **Environments** section. It comes from one of two places:
   Members can only stop it; there is no log and no restart.
 
 Both work on macOS and Linux only. A `localhost` URL opens only on the machine
-running it.
+running it. The person who runs the daemon can set `MULTICA_ENV_PUBLIC_HOST` to
+a hostname or IP address that members reach over a LAN or VPN; `localhost` URLs
+are then reported with that host. Such a link opens only if the server listens
+on the network (`npx vite --host`, for example), and then for anyone who can
+reach the machine, with no Multica sign-in. Do not expose a server that way
+unless the task asks for it. From inside the run, keep using `localhost:<port>`.
 
 ## CLI
 
@@ -64,8 +69,8 @@ ttl = "24h"                         # 1m to 168h, default 24h
 | Field | Contract |
 |---|---|
 | `start` | Run with `/bin/sh -c` from the directory that holds `.multica/`, as the leader of a new process group. The environment lives as long as any process in that group does, and stopping it signals that group. A command that hands its work to something outside the group, such as `docker compose up -d`, a system service, or `setsid`, ends the environment as `exited` at once, and stopping it would not reach that work. |
-| `url` | Where a member opens it. `$MULTICA_PORT` or `${MULTICA_PORT}` is substituted; no other variable or arithmetic is. Set `url = ""` for a worker or a desktop app. |
-| `ready` | Polled once a second until it answers with any status below 500 (a 404 counts). With no `ready` and no `url`, the environment is running as soon as `start` launches. |
+| `url` | Where a member opens it. `$MULTICA_PORT` and `$MULTICA_HOST` (or `${...}`) are substituted; no other variable or arithmetic is. Write `localhost` for the host: the daemon replaces it when a public host is set, and older daemons do not know `$MULTICA_HOST`. Any other host is kept. Set `url = ""` for a worker or a desktop app. |
+| `ready` | Polled once a second until it answers with any status below 500 (a 404 counts). Defaults to `url` on `localhost`, whatever the public host. With no `ready` and no `url`, the environment is running as soon as `start` launches. |
 | `stop` | Run with the same directory and variables, with a one-minute limit. Afterwards the process group gets `SIGTERM`, then `SIGKILL` 10 seconds later. Needed whenever `start` creates something the process group does not own, such as containers. |
 | `ttl` | A Go duration: `30m`, `8h`, `168h`. `7d` is rejected. |
 
@@ -76,6 +81,8 @@ The start and stop commands receive:
   runs on one machine must not collide. Derive extra ports in the shell, for
   example `API_PORT=$((MULTICA_PORT + 1))`.
 - `MULTICA_ENVIRONMENT`: the environment's name.
+- `MULTICA_HOST`: the host in the environment's URL, `localhost` unless the
+  daemon has a public host. Use it for a dev server's allowed-hosts setting.
 - The caller's `PATH`, and the daemon's other variables. No other
   `MULTICA_*` variable is passed, credentials included, so the environment
   cannot act as the run.

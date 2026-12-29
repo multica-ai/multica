@@ -218,7 +218,7 @@ func (h *Handler) resolveBatchPropertyPlan(w http.ResponseWriter, r *http.Reques
 				writeError(w, http.StatusBadRequest, err.Error())
 				return nil, false
 			}
-			if status, msg := h.resolveActorRefs(r, uuidToString(workspaceID), refs); status != 0 {
+			if status, msg := resolveActorRefs(r.Context(), h.Queries, uuidToString(workspaceID), refs); status != 0 {
 				writeError(w, status, msg)
 				return nil, false
 			}
