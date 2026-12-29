@@ -33,7 +33,10 @@ import {
   formatUsd,
   formatUsdWithStatus,
   hasTokenFigure,
+  inspectCacheSavingsStatus,
+  mergeCostCompleteness,
   type CostBreakdown,
+  type CostCompleteness,
   type CostStatus,
 } from "../../runtimes/utils";
 import { AttributionBadge } from "./attribution-badge";
@@ -755,11 +758,33 @@ function ShareBand({
   const percent = usePercent();
   const named = shares.slice(0, SERIES_SWATCHES.length);
   const rest = shares.slice(SERIES_SWATCHES.length);
-  const restStatus: CostStatus = rest.some((s) => s.costStatus === "unavailable")
-    ? "unavailable"
-    : rest.some((s) => s.costStatus === "partial")
-      ? "partial"
-      : "complete";
+  const restCompleteness = mergeCostCompleteness(
+    rest.map(
+      (s): CostCompleteness =>
+        s.costCompleteness ??
+        (s.costStatus === "unavailable"
+          ? {
+              status: "unavailable",
+              hasPendingOrFailed: false,
+              hasMissingRates: true,
+              hasPricedRows: false,
+            }
+          : s.costStatus === "partial"
+            ? {
+                status: "partial",
+                hasPendingOrFailed: false,
+                hasMissingRates: true,
+                hasPricedRows: true,
+              }
+            : {
+                status: "complete",
+                hasPendingOrFailed: false,
+                hasMissingRates: false,
+                hasPricedRows: s.cost > 0,
+              }),
+    ),
+  );
+  const restStatus: CostStatus = restCompleteness.status;
   const entries = [
     ...named.map((s, i) => ({
       key: s.key,
@@ -786,7 +811,7 @@ function ShareBand({
   return (
     <section aria-label={title} className="min-w-0">
       <div className="text-micro font-medium uppercase tracking-wider text-muted-foreground">{title}</div>
-      {entriesTotal > 0 && (
+      {totalCostStatus === "complete" && entriesTotal > 0 && (
         <div aria-hidden className="mt-1.5 mb-1.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
           {entries.map((e) => (
             <span key={e.key} className={e.swatch} style={shareStyle(e.cost, entriesTotal)} />
@@ -1162,7 +1187,10 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
             <dd className="tabular-nums">
               {t(($) => $.runs_timeline.cache_hit_value, {
                 percent: percent(hit),
-                amount: formatUsdWithStatus(usage.cacheSavings, usage.costStatus),
+                amount: formatUsdWithStatus(
+                  usage.cacheSavings,
+                  inspectCacheSavingsStatus(run.task.usage ?? []),
+                ),
               })}
             </dd>
           </>

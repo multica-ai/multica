@@ -12,8 +12,13 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@multica/ui/components/ui/chart";
-import type { WeeklyCostStackData } from "../../utils";
+import type { CostStatus, WeeklyCostStackData } from "../../utils";
 import { useT } from "../../../i18n";
+
+function formatBucketUsd(value: number, status: CostStatus): string {
+  if (status === "unavailable") return "—";
+  return status === "partial" ? `≥$${value.toFixed(2)}` : `$${value.toFixed(2)}`;
+}
 
 // Same four-segment stack as DailyCostChart — keeping series, colours, and
 // ordering identical so the user reads "Weekly" as a coarser cut of the same
@@ -60,12 +65,17 @@ export function WeeklyCostChart({ data }: { data: WeeklyCostStackData[] }) {
                     })
                   : row.rangeLabel;
               }}
-              formatter={(value, name) =>
-                typeof value === "number"
-                  ? `$${value.toFixed(2)} ${name}`
-                  : `${value} ${name}`
-              }
+              formatter={(value, name, item) => {
+                const row = item?.payload as WeeklyCostStackData | undefined;
+                const status = row?.costStatus ?? "complete";
+                if (typeof value === "number") {
+                  return `${formatBucketUsd(value, status)} ${name}`;
+                }
+                return `${value} ${name}`;
+              }}
               footer={(payload) => {
+                const row = payload[0]?.payload as WeeklyCostStackData | undefined;
+                const status = row?.costStatus ?? "complete";
                 const total = payload.reduce(
                   (sum, item) =>
                     sum + (typeof item.value === "number" ? item.value : 0),
@@ -75,7 +85,7 @@ export function WeeklyCostChart({ data }: { data: WeeklyCostStackData[] }) {
                   <div className="flex items-center justify-between gap-2 font-medium">
                     <span>{t(($) => $.charts.tooltip_total)}</span>
                     <span className="font-mono tabular-nums">
-                      ${total.toFixed(2)}
+                      {formatBucketUsd(total, status)}
                     </span>
                   </div>
                 );

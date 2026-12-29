@@ -61,6 +61,7 @@ export interface DailyCostStack {
   cacheRead: number;
   cacheWrite: number;
   total: number;
+  costStatus?: CostStatus;
 }
 
 function formatDateLabel(d: string): string {
@@ -78,7 +79,13 @@ function formatDateLabel(d: string): string {
 export function aggregateDailyCost(usage: DashboardUsageDaily[]): DailyCostStack[] {
   const map = new Map<
     string,
-    { input: number; output: number; cacheRead: number; cacheWrite: number }
+    {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      completeness: CostCompleteness;
+    }
   >();
   for (const u of usage) {
     const b = estimateCostBreakdown(u);
@@ -87,11 +94,16 @@ export function aggregateDailyCost(usage: DashboardUsageDaily[]): DailyCostStack
       output: 0,
       cacheRead: 0,
       cacheWrite: 0,
+      completeness: COMPLETE_COST_COMPLETENESS,
     };
     entry.input += b.input;
     entry.output += b.output;
     entry.cacheRead += b.cacheRead;
     entry.cacheWrite += b.cacheWrite;
+    entry.completeness = mergeCostCompleteness([
+      entry.completeness,
+      inspectRowCostStatus(u),
+    ]);
     map.set(u.date, entry);
   }
   const round = (n: number) => Math.round(n * 100) / 100;
@@ -110,6 +122,7 @@ export function aggregateDailyCost(usage: DashboardUsageDaily[]): DailyCostStack
         cacheRead,
         cacheWrite,
         total: round(input + output + cacheRead + cacheWrite),
+        costStatus: s.completeness.status,
       };
     });
 }

@@ -43,6 +43,10 @@ interface CacheEntry {
 
 const MAX_BATCH = 200;
 const MAX_FIELD_BYTES = 256;
+// Matches the server's 128 KiB request body cap so batches containing escaped
+// characters (e.g. backslashes or quotes) are split before serializing past it.
+const MAX_BODY_BYTES = 128 * 1024;
+const BATCH_WRAPPER_BYTES = '{"models":[]}'.length;
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const RETRY_BACKOFF_MS = 30 * 1000;
 
@@ -106,13 +110,33 @@ async function flushPending(): Promise<void> {
   const items = Array.from(pendingQueue.entries());
   pendingQueue.clear();
 
-  for (let i = 0; i < items.length; i += MAX_BATCH) {
-    const chunk = items.slice(i, i + MAX_BATCH);
-    for (const [key] of chunk) {
+  let chunk: Array<[string, { provider: string; model: string }]> = [];
+  let chunkBytes = BATCH_WRAPPER_BYTES;
+
+  const dispatch = () => {
+    if (chunk.length === 0) return;
+    const toSend = chunk;
+    chunk = [];
+    chunkBytes = BATCH_WRAPPER_BYTES;
+    for (const [key] of toSend) {
       inFlightKeys.add(key);
     }
-    void fetchChunk(chunk, generation);
+    void fetchChunk(toSend, generation);
+  };
+
+  for (const item of items) {
+    const itemBytes = utf8ByteLength(JSON.stringify(item[1]));
+    const sepBytes = chunk.length > 0 ? 1 : 0;
+    if (
+      chunk.length >= MAX_BATCH ||
+      (chunk.length > 0 && chunkBytes + sepBytes + itemBytes > MAX_BODY_BYTES)
+    ) {
+      dispatch();
+    }
+    chunkBytes += (chunk.length > 0 ? 1 : 0) + itemBytes;
+    chunk.push(item);
   }
+  dispatch();
 }
 
 async function fetchChunk(
@@ -196,9 +220,11 @@ function normalizeTestResult(
  * miss, marks the key pending and schedules a batched POST /api/usage/prices
  * request in the current microtask.
  *
- * Blank models and strings exceeding the server's 256-byte limit resolve
- * locally as "unpriced" without hitting the network so an overlong stored
- * model name cannot reject an entire batch.
+ * Blank models resolve locally as "unpriced" without hitting the network.
+ * Strings exceeding the server's 256-byte limit resolve locally as "failed"
+ * (unavailable) without hitting the network, so an overlong stored model name
+ * cannot reject an entire batch, cannot activate unconfirmed local overrides,
+ * and does not prompt the user to configure custom pricing.
  */
 export function lookupServerPrice(
   provider: string | undefined,
@@ -208,15 +234,15 @@ export function lookupServerPrice(
   if (!normModel) return { state: "unpriced" };
   const normProvider = normalizeProvider(provider);
 
-  if (testResolver) {
-    return normalizeTestResult(testResolver(normProvider, normModel));
-  }
-
   if (
     utf8ByteLength(normProvider) > MAX_FIELD_BYTES ||
     utf8ByteLength(normModel) > MAX_FIELD_BYTES
   ) {
-    return { state: "unpriced" };
+    return { state: "failed" };
+  }
+
+  if (testResolver) {
+    return normalizeTestResult(testResolver(normProvider, normModel));
   }
 
   const key = serverPricingKey(normProvider, normModel);

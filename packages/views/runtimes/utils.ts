@@ -242,53 +242,159 @@ function qualify(provider: string, key: string): string {
   return key.startsWith(`${provider}/`) ? key : `${provider}/${key}`;
 }
 
-// Lookup candidates for the user-supplied local custom-pricing store.
-// Tried only after the server confirms a pair is unpriced. Provider-qualified
-// candidates come first so a user-entered rate for `acme/auto` applies only
-// to that provider and never leaks onto another provider's `auto`.
-function customPricingCandidates(model: string, provider?: string): string[] {
+// Lookup keys for the user-supplied local custom-pricing store, tried only
+// after the server confirms a pair is unpriced. Preserves the same alias
+// canonicalization and Cursor Fast-mode isolation the client table used before,
+// so existing saved custom overrides keep matching identically.
+function pricingCandidates(model: string, provider?: string): string[] {
+  const base = canonicalCandidates(model);
+  const p = normalizeProvider(provider);
+  if (!p) return base;
+  if (p === "cursor") return cursorPricingCandidates(model, base);
+  if (p === "antigravity") return antigravityPricingCandidates(model, base, p);
+  return [...base.map((c) => qualify(p, c)), ...base];
+}
+
+// Cursor's catalog ids are a base model plus variant parts, in no fixed
+// order: `claude-opus-4-7-thinking-high-fast`, `claude-4.6-sonnet-medium-thinking`,
+// `cursor-grok-4.6-high`, or the parameterized
+// `claude-opus-4-8[context=1m,effort=high,fast=true]`.
+const CURSOR_VARIANT_SUFFIX = /-(?:fast|thinking|none|minimal|low|medium|high|xhigh|extra-high|max)$/;
+
+function cursorBaseModel(model: string): { base: string; fast: boolean } {
+  let id = model.trim().toLowerCase();
+  let fast = false;
+  const params = id.match(/\[([^\]]*)\]$/);
+  if (params) {
+    fast = /(?:^|,)\s*fast\s*=\s*true\s*(?:,|$)/.test(params[1] ?? "");
+    id = id.slice(0, params.index);
+  }
+  for (let m = id.match(CURSOR_VARIANT_SUFFIX); m; m = id.match(CURSOR_VARIANT_SUFFIX)) {
+    if (m[0] === "-fast") fast = true;
+    id = id.slice(0, m.index);
+  }
+  return { base: id.replace(/^cursor-/, ""), fast };
+}
+
+// Fast mode bills above the standard rate, so a Fast variant resolves only
+// through its exact id or its own `cursor/<base>-fast` row — never through a
+// canonical form (`[fast=true]` stripped as a context tag) or the base
+// model's price. Standard variants try the exact ids, then the Cursor base
+// row, then the bare vendor row for the same SKU.
+function cursorPricingCandidates(model: string, canonical: string[]): string[] {
+  const { base, fast } = cursorBaseModel(model);
+  if (fast) return [qualify("cursor", model), `cursor/${base}-fast`];
+  const qualified = canonical.map((c) => qualify("cursor", c));
+  if (!base) return [...qualified, ...canonical];
+  return [...new Set([...qualified, `cursor/${base}`, base, ...canonical])];
+}
+
+// Antigravity labels Claude models with the reasoning effort or its Thinking
+// mode, as a slug suffix (`claude-opus-5-5-high`, `claude-opus-4-6-thinking`)
+// or a display label (`Claude Opus 5.5 (High)`, `Claude Opus 5.5 (Thinking)`);
+// both select reasoning, not a SKU, so they price at the base tier like
+// canonGemini, scoped to antigravity — a bare `claude-opus-5-5-high`
+// elsewhere stays unmapped. GPT-OSS 120B arrives as `GPT-OSS 120B (Medium)`
+// or an effort-suffixed slug and resolves to `antigravity/gpt-oss-120b`.
+const ANTIGRAVITY_CLAUDE_DISPLAY =
+  /^(?:[a-z][a-z0-9_-]*[/:])*claude (opus|sonnet|haiku|fable) (\d+(?:[.-]\d+)?)(?: \((?:minimal|low|medium|high|thinking)\))?$/i;
+const ANTIGRAVITY_CLAUDE_EFFORT =
+  /^(?:[a-z][a-z0-9_-]*[/:])*(claude-(?:opus|sonnet|haiku|fable)-\d+(?:[.-]\d+)?)-(?:minimal|low|medium|high|thinking)$/i;
+const ANTIGRAVITY_GPT_OSS_120B =
+  /^(?:[a-z][a-z0-9_-]*[/:])*gpt-oss(?:-120b(?:-(?:low|medium|high))?| 120b(?: \((?:low|medium|high)\))?)$/i;
+
+function antigravityBaseModel(model: string): string | undefined {
+  const id = model.trim().replace(/\[[^\]]+\]$/, "");
+  const display = ANTIGRAVITY_CLAUDE_DISPLAY.exec(id);
+  if (display) return `claude-${display[1]}-${display[2]!.replace(/\./g, "-")}`.toLowerCase();
+  const effort = ANTIGRAVITY_CLAUDE_EFFORT.exec(id);
+  if (effort) return effort[1]!.replace(/\./g, "-").toLowerCase();
+  return ANTIGRAVITY_GPT_OSS_120B.test(id) ? "gpt-oss-120b" : undefined;
+}
+
+function antigravityPricingCandidates(model: string, base: string[], provider: string): string[] {
+  const resolved = antigravityBaseModel(model);
+  if (!resolved) return [...base.map((c) => qualify(provider, c)), ...base];
+  return [...base.map((c) => qualify(provider, c)), `${provider}/${resolved}`, ...base, resolved];
+}
+
+const canonicalCandidatesCache = new Map<string, string[]>();
+function canonicalCandidates(model: string): string[] {
+  const cached = canonicalCandidatesCache.get(model);
+  if (cached) return cached;
   const seen = new Set<string>();
-  const base: string[] = [];
+  const out: string[] = [];
   const push = (s: string) => {
     if (!s || seen.has(s)) return;
     seen.add(s);
-    base.push(s);
+    out.push(s);
   };
   const stripDate = (s: string) =>
     s.replace(/-(20\d{2}-\d{2}-\d{2}|20\d{6}|latest)$/, "");
-  const stripContextTag = (s: string) => s.replace(/\[[^\]]+\]$/, "");
   const stripProvider = (s: string) => {
-    let out = s;
+    let cur = s;
     for (;;) {
-      const i = out.indexOf("/");
-      const j = out.indexOf(":");
+      const i = cur.indexOf("/");
+      const j = cur.indexOf(":");
       const sep = i === -1 ? j : j === -1 ? i : Math.min(i, j);
-      if (sep <= 0 || !/^[a-z][a-z0-9_-]*$/i.test(out.slice(0, sep))) break;
-      out = out.slice(sep + 1);
+      if (sep <= 0 || !/^[a-z][a-z0-9_-]*$/i.test(cur.slice(0, sep))) break;
+      cur = cur.slice(sep + 1);
     }
-    return out;
+    return cur;
+  };
+  const canonAnthropic = (s: string) =>
+    s.startsWith("claude-") ? s.replace(/\./g, "-") : s;
+  const canonMinimax = (s: string) =>
+    /^minimax-/i.test(s) ? s.toLowerCase() : s;
+  const stripBedrock = (s: string) => {
+    const prefix = /^(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-)/;
+    if (!prefix.test(s)) return s;
+    return s
+      .replace(prefix, "$1")
+      .replace(/-v\d+:\d+(\[[^\]]+\])?$/, "$1");
+  };
+  const stripContextTag = (s: string) => s.replace(/\[[^\]]+\]$/, "");
+  const canonGemini = (s: string) => {
+    const display =
+      /^gemini (\d+(?:\.\d+)?) (flash(?:-lite)?|pro|argon|carbon|hydrogen|neon)(?: \((?:minimal|low|medium|high|extra)\))?$/i.exec(
+        s,
+      );
+    if (display) return `gemini-${display[1]}-${display[2]}`.toLowerCase();
+    const slug =
+      /^(gemini-\d+(?:\.\d+)?-(?:flash(?:-lite)?|pro|argon|carbon|hydrogen|neon))(?:-(?:minimal|low|medium|high|xhigh))?$/i.exec(
+        s,
+      );
+    return slug ? slug[1]!.toLowerCase() : s;
   };
 
-  const raw = model.trim();
+  const raw = model;
   const noProvider = stripProvider(raw);
-  const noTag = stripContextTag(noProvider);
+  const dashed = canonAnthropic(noProvider);
+  const noTag = stripContextTag(dashed);
+  const bedrock = canonAnthropic(stripContextTag(stripBedrock(noProvider)));
+
   push(raw);
   push(noProvider);
+  push(dashed);
   push(noTag);
+  push(bedrock);
   push(stripDate(raw));
   push(stripDate(noProvider));
+  push(stripDate(dashed));
   push(stripDate(noTag));
-
-  const p = normalizeProvider(provider);
-  if (!p) return base;
-  return [...base.map((c) => qualify(p, c)), ...base];
+  push(stripDate(bedrock));
+  push(canonGemini(noTag));
+  push(canonGemini(stripDate(noTag)));
+  push(canonMinimax(noTag));
+  canonicalCandidatesCache.set(model, out);
+  return out;
 }
 
 function resolveCustomPricing(
   model: string,
   provider?: string,
 ): ModelPricingTier | undefined {
-  for (const candidate of customPricingCandidates(model, provider)) {
+  for (const candidate of pricingCandidates(model, provider)) {
     const hit = getCustomPricing(candidate);
     if (hit) return hit;
   }
@@ -766,6 +872,7 @@ export interface DailyCostStackData {
   cacheRead: number;
   cacheWrite: number;
   total: number;
+  costStatus?: CostStatus;
 }
 
 export interface ModelDistribution {
@@ -804,6 +911,7 @@ export interface WeeklyCostStackData {
   cacheRead: number;
   cacheWrite: number;
   total: number;
+  costStatus?: CostStatus;
 }
 
 export function aggregateByDate(usage: RuntimeUsage[]): {
@@ -816,7 +924,13 @@ export function aggregateByDate(usage: RuntimeUsage[]): {
   const costMap = new Map<string, number>();
   const stackMap = new Map<
     string,
-    { input: number; output: number; cacheRead: number; cacheWrite: number }
+    {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      completeness: CostCompleteness;
+    }
   >();
   const modelMap = new Map<string, { tokens: number; cost: number }>();
 
@@ -843,11 +957,16 @@ export function aggregateByDate(usage: RuntimeUsage[]): {
       output: 0,
       cacheRead: 0,
       cacheWrite: 0,
+      completeness: COMPLETE_COST_COMPLETENESS,
     };
     stack.input += breakdown.input;
     stack.output += breakdown.output;
     stack.cacheRead += breakdown.cacheRead;
     stack.cacheWrite += breakdown.cacheWrite;
+    stack.completeness = mergeCostCompleteness([
+      stack.completeness,
+      inspectRowCostStatus(u),
+    ]);
     stackMap.set(u.date, stack);
 
     const modelName = modelGroupingKey(u.model, u.provider);
@@ -894,6 +1013,7 @@ export function aggregateByDate(usage: RuntimeUsage[]): {
         // of the segments it draws, so totalling the rounded parts is what
         // keeps the footer agreeing with the bars it sits under.
         total: round(input + output + cacheRead + cacheWrite),
+        costStatus: s.completeness.status,
       };
     });
 
@@ -921,15 +1041,7 @@ export function aggregateByDate(usage: RuntimeUsage[]): {
 // pricing. Both `RuntimeUsage` (runtime detail) and `DashboardUsageDaily`
 // (workspace dashboard) match this shape — there's no behavioural difference,
 // just slightly different surrounding fields neither aggregator cares about.
-type WeeklyAggregable = Pick<
-  RuntimeUsage,
-  | "date"
-  | "model"
-  | "input_tokens"
-  | "output_tokens"
-  | "cache_read_tokens"
-  | "cache_write_tokens"
-> & { provider?: string };
+type WeeklyAggregable = Priceable & { date: string };
 
 export function aggregateByWeek(
   usage: readonly WeeklyAggregable[],
@@ -951,7 +1063,13 @@ export function aggregateByWeek(
   const tokenMap = new Map<string, TokenAgg>();
   const stackMap = new Map<
     string,
-    { input: number; output: number; cacheRead: number; cacheWrite: number }
+    {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      completeness: CostCompleteness;
+    }
   >();
 
   // Pre-seed every trailing calendar week in the window so sparse / empty
@@ -965,7 +1083,13 @@ export function aggregateByWeek(
       cacheRead: 0,
       cacheWrite: 0,
     });
-    stackMap.set(wkStart, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    stackMap.set(wkStart, {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      completeness: COMPLETE_COST_COMPLETENESS,
+    });
   }
 
   for (const u of usage) {
@@ -988,6 +1112,10 @@ export function aggregateByWeek(
     stack.output += breakdown.output;
     stack.cacheRead += breakdown.cacheRead;
     stack.cacheWrite += breakdown.cacheWrite;
+    stack.completeness = mergeCostCompleteness([
+      stack.completeness,
+      inspectRowCostStatus(u),
+    ]);
   }
 
   const decorate = (weekStart: string) => {
@@ -1027,6 +1155,7 @@ export function aggregateByWeek(
         cacheRead,
         cacheWrite,
         total: round(input + output + cacheRead + cacheWrite),
+        costStatus: s.completeness.status,
       };
     });
 

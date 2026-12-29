@@ -6,6 +6,8 @@ import type { AgentTask, TaskUsage } from "@multica/core/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing-store";
+import { installDefaultServerPriceResolver } from "../../test/setup";
 import { renderWithI18n } from "../../test/i18n";
 
 vi.mock("../../common/actor-avatar", () => ({
@@ -439,5 +441,67 @@ describe("IssueRunsDialog", () => {
 
     expect(screen.getByRole("heading", { name: "运行记录" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "今天" })).toBeInTheDocument();
+  });
+
+  it("keeps authoritative run cost complete while marking pending cache savings unavailable", () => {
+    setServerPriceResolverForTest(() => ({ state: "pending" }));
+    try {
+      open([
+        makeTask({
+          usage: [
+            {
+              provider: "grok",
+              model: "grok-composer-2.5-fast",
+              input_tokens: 1_000,
+              output_tokens: 0,
+              cache_read_tokens: 1_000,
+              cache_write_tokens: 0,
+              cost_usd_ticks: 10_000_000_000, // $1.00 authoritative
+            },
+          ],
+        }),
+      ]);
+
+      const toggle = screen.getByRole("button", { name: "Run details" });
+      fireEvent.click(toggle);
+      const details = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+      expect(within(details).getAllByText("$1.00").length).toBeGreaterThanOrEqual(1);
+      // Cache savings depends on the server rate table (pending), so it must
+      // show — rather than $0.00.
+      expect(within(details).getByText("50% · saved —")).toBeInTheDocument();
+      expect(within(details).queryByText(/saved \$0\.00/)).not.toBeInTheDocument();
+    } finally {
+      installDefaultServerPriceResolver();
+    }
+  });
+
+  it("merges mixed priced and unpriced overflow items in Others as partial and hides the share bar", () => {
+    const models = [
+      { model: "claude-opus-4-6", output_tokens: 200_000 }, // $5.00
+      { model: "claude-sonnet-4-6", output_tokens: 200_000 }, // $3.00
+      { model: "gpt-5.4", output_tokens: 200_000 }, // $3.00
+      { model: "claude-haiku-4-5", output_tokens: 400_000 }, // $2.00
+      // Overflow into "Others" (index 4 and 5): one priced ($1.50) + one unpriced
+      { model: "claude-sonnet-5", output_tokens: 150_000 }, // $1.50
+      { model: "unknown-model-z", output_tokens: 100_000 }, // unpriced
+    ];
+    open([
+      makeTask({
+        usage: models.map((m) => ({
+          provider: "acme",
+          model: m.model,
+          input_tokens: 0,
+          output_tokens: m.output_tokens,
+          cache_read_tokens: 0,
+          cache_write_tokens: 0,
+        })),
+      }),
+    ]);
+
+    const byModel = screen.getByRole("region", { name: "By model" });
+    expect(within(byModel).getByText("Others")).toBeInTheDocument();
+    expect(within(byModel).getByText("≥$1.50")).toBeInTheDocument();
+    // Proportional share bar must stay hidden while total cost is partial.
+    expect(byModel.querySelector(".h-1\\.5")).toBeNull();
   });
 });

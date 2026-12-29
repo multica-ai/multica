@@ -78,19 +78,65 @@ describe("server-pricing-store", () => {
     expect(spy.mock.calls[1]![0]).toHaveLength(5);
   });
 
-  it("short-circuits blank and >256-byte inputs locally without hitting the server", async () => {
+  it("short-circuits blank as unpriced and >256-byte inputs as failed without hitting the server", async () => {
     const spy = vi.spyOn(client, "getUsagePrices").mockResolvedValue({ prices: [] });
     const tooLong = "x".repeat(257);
 
     expect(lookupServerPrice("anthropic", "   ")).toEqual({ state: "unpriced" });
-    expect(lookupServerPrice(tooLong, "claude-sonnet-4-6")).toEqual({ state: "unpriced" });
-    expect(lookupServerPrice("anthropic", tooLong)).toEqual({ state: "unpriced" });
+    expect(lookupServerPrice(tooLong, "claude-sonnet-4-6")).toEqual({ state: "failed" });
+    expect(lookupServerPrice("anthropic", tooLong)).toEqual({ state: "failed" });
     // Multi-byte UTF-8: 100 3-byte chars = 300 UTF-8 bytes > 256.
-    expect(lookupServerPrice("anthropic", "模".repeat(100))).toEqual({ state: "unpriced" });
+    expect(lookupServerPrice("anthropic", "模".repeat(100))).toEqual({ state: "failed" });
 
     await Promise.resolve();
     await Promise.resolve();
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("splits batches so escaped JSON payloads stay within the 128 KiB body cap", async () => {
+    const spy = vi.spyOn(client, "getUsagePrices").mockImplementation(async (models) => ({
+      prices: models.map((m) => ({ ...m, price: null })),
+    }));
+    const encoder = new TextEncoder();
+    const provider = "p".repeat(255);
+
+    // 200 pairs whose raw fields each fit <= 256 bytes, but JSON-escaping
+    // 250 backslashes doubles the model length (~780 bytes/entry > 128 KiB total).
+    for (let i = 0; i < 200; i++) {
+      const model = `${"\\".repeat(250)}-${String(i).padStart(3, "0")}`;
+      expect(lookupServerPrice(provider, model)).toEqual({ state: "pending" });
+    }
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(spy.mock.calls.length).toBeGreaterThan(1);
+    let totalSent = 0;
+    for (const [models] of spy.mock.calls) {
+      totalSent += models.length;
+      expect(models.length).toBeLessThanOrEqual(200);
+      expect(encoder.encode(JSON.stringify({ models })).length).toBeLessThanOrEqual(128 * 1024);
+    }
+    expect(totalSent).toBe(200);
+  });
+
+  it("treats malformed API responses as failed with backoff instead of unpriced", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ prices: [{ provider: "anthropic", model: "m", price: { input: "bad" } }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    try {
+      expect(lookupServerPrice("anthropic", "m")).toEqual({ state: "pending" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lookupServerPrice("anthropic", "m")).toEqual({ state: "failed" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("retries failed lookups only after the 30s backoff", async () => {

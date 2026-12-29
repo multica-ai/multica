@@ -75,6 +75,7 @@ export interface CostShare {
   key: string;
   cost: number;
   costStatus?: CostStatus;
+  costCompleteness?: CostCompleteness;
 }
 
 export interface RunTimeline {
@@ -150,11 +151,15 @@ function sortedShares(
   map: Map<string, number>,
   completenessMap?: Map<string, CostCompleteness>,
 ): CostShare[] {
-  return Array.from(map, ([key, cost]) => ({
-    key,
-    cost,
-    costStatus: completenessMap?.get(key)?.status ?? "complete",
-  })).toSorted((a, b) => b.cost - a.cost);
+  return Array.from(map, ([key, cost]) => {
+    const completeness = completenessMap?.get(key);
+    return {
+      key,
+      cost,
+      costStatus: completeness?.status ?? "complete",
+      ...(completeness ? { costCompleteness: completeness } : {}),
+    };
+  }).toSorted((a, b) => b.cost - a.cost);
 }
 
 export function toTimelineRun(task: AgentTask, nowMs: number): TimelineRun | null {

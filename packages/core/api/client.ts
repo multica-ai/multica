@@ -4026,7 +4026,16 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify({ models }),
     });
-    return UsagePricesResponseSchema.parse(raw);
+    const parsed = parseWithFallback<UsagePricesResponse | null>(
+      raw,
+      UsagePricesResponseSchema,
+      null,
+      { endpoint: "POST /api/usage/prices" },
+    );
+    if (parsed === null) {
+      throw new Error("Malformed response from POST /api/usage/prices");
+    }
+    return parsed;
   }
 
   // Workspace dashboard — six rollups for `/{slug}/usage`. Each accepts an

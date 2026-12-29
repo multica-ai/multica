@@ -11,8 +11,13 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@multica/ui/components/ui/chart";
-import type { DailyCostStackData } from "../../utils";
+import type { CostStatus, DailyCostStackData } from "../../utils";
 import { useT } from "../../../i18n";
+
+function formatBucketUsd(value: number, status: CostStatus): string {
+  if (status === "unavailable") return "—";
+  return status === "partial" ? `≥$${value.toFixed(2)}` : `$${value.toFixed(2)}`;
+}
 
 // Four-segment stack (input / output / cache read / cache write) — every
 // category `estimateCost` bills for, so the bars add up to the same money the
@@ -57,12 +62,17 @@ export function DailyCostChart({ data }: { data: DailyCostStackData[] }) {
         <ChartTooltip
           content={
             <ChartTooltipContent
-              formatter={(value, name) =>
-                typeof value === "number"
-                  ? `$${value.toFixed(2)} ${name}`
-                  : `${value} ${name}`
-              }
+              formatter={(value, name, item) => {
+                const row = item?.payload as DailyCostStackData | undefined;
+                const status = row?.costStatus ?? "complete";
+                if (typeof value === "number") {
+                  return `${formatBucketUsd(value, status)} ${name}`;
+                }
+                return `${value} ${name}`;
+              }}
               footer={(payload) => {
+                const row = payload[0]?.payload as DailyCostStackData | undefined;
+                const status = row?.costStatus ?? "complete";
                 const total = payload.reduce(
                   (sum, item) =>
                     sum +
@@ -73,7 +83,7 @@ export function DailyCostChart({ data }: { data: DailyCostStackData[] }) {
                   <div className="flex items-center justify-between gap-2 font-medium">
                     <span>{t(($) => $.charts.tooltip_total)}</span>
                     <span className="font-mono tabular-nums">
-                      ${total.toFixed(2)}
+                      {formatBucketUsd(total, status)}
                     </span>
                   </div>
                 );

@@ -151,13 +151,53 @@ describe("buildRunTimeline", () => {
     );
 
     expect(timeline.costByAgent).toEqual([
-      { key: "agent-b", cost: 30, costStatus: "complete" },
-      { key: "agent-a", cost: 5, costStatus: "complete" },
+      {
+        key: "agent-b",
+        cost: 30,
+        costStatus: "complete",
+        costCompleteness: {
+          status: "complete",
+          hasPendingOrFailed: false,
+          hasMissingRates: false,
+          hasPricedRows: true,
+        },
+      },
+      {
+        key: "agent-a",
+        cost: 5,
+        costStatus: "complete",
+        costCompleteness: {
+          status: "complete",
+          hasPendingOrFailed: false,
+          hasMissingRates: false,
+          hasPricedRows: true,
+        },
+      },
     ]);
     // A run that used two models counts toward each at its own rate.
     expect(timeline.costByModel).toEqual([
-      { key: "claude-sonnet-5", cost: 20, costStatus: "complete" },
-      { key: "claude-opus-5", cost: 15, costStatus: "complete" },
+      {
+        key: "claude-sonnet-5",
+        cost: 20,
+        costStatus: "complete",
+        costCompleteness: {
+          status: "complete",
+          hasPendingOrFailed: false,
+          hasMissingRates: false,
+          hasPricedRows: true,
+        },
+      },
+      {
+        key: "claude-opus-5",
+        cost: 15,
+        costStatus: "complete",
+        costCompleteness: {
+          status: "complete",
+          hasPendingOrFailed: false,
+          hasMissingRates: false,
+          hasPricedRows: true,
+        },
+      },
     ]);
     expect(timeline.costStatus).toBe("complete");
   });
@@ -193,8 +233,28 @@ describe("buildRunTimeline", () => {
     expect(timeline.costStatus).toBe("partial");
     expect(timeline.peak).toBeNull();
     expect(timeline.costByAgent).toEqual([
-      { key: "agent-a", cost: 5, costStatus: "complete" },
-      { key: "agent-b", cost: 0, costStatus: "unavailable" },
+      {
+        key: "agent-a",
+        cost: 5,
+        costStatus: "complete",
+        costCompleteness: {
+          status: "complete",
+          hasPendingOrFailed: false,
+          hasMissingRates: false,
+          hasPricedRows: true,
+        },
+      },
+      {
+        key: "agent-b",
+        cost: 0,
+        costStatus: "unavailable",
+        costCompleteness: {
+          status: "unavailable",
+          hasPendingOrFailed: false,
+          hasMissingRates: true,
+          hasPricedRows: false,
+        },
+      },
     ]);
     const days = groupRunsByDay(timeline.runs);
     expect(days[0]?.costStatus).toBe("partial");

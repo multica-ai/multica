@@ -526,6 +526,50 @@ describe("server-backed pricing states and CostStatus", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps >256-byte models unavailable without activating custom overrides or unmapped prompts", () => {
+    const overlong = "x".repeat(257);
+    useCustomPricingStore.getState().setCustomPricing(`acme/${overlong}`, {
+      input: 3,
+      output: 15,
+      cacheRead: 0.3,
+      cacheWrite: 3.75,
+    });
+    const row = { ...zeroUsage, provider: "acme", model: overlong, input_tokens: 1_000_000 };
+    expect(inspectRowCostStatus(row).status).toBe("unavailable");
+    expect(estimateCost(row)).toBe(0);
+    expect(collectUnmappedModels([row])).toEqual([]);
+  });
+
+  it("tracks per-bucket costStatus in aggregateByDate and aggregateByWeek independently", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-05-20T12:00:00Z"));
+      const rows: RuntimeUsage[] = [
+        // Week 1 (2026-05-11): complete day
+        { runtime_id: "r", date: "2026-05-11", provider: "anthropic", model: "claude-sonnet-4-6", input_tokens: 1_000_000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
+        // Week 2 (2026-05-18): partial day (priced + unpriced)
+        { runtime_id: "r", date: "2026-05-18", provider: "anthropic", model: "claude-sonnet-4-6", input_tokens: 1_000_000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
+        { runtime_id: "r", date: "2026-05-18", provider: "acme", model: "unknown-model-x", input_tokens: 1_000_000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
+        // Week 2 (2026-05-19): unavailable day (unpriced only)
+        { runtime_id: "r", date: "2026-05-19", provider: "acme", model: "unknown-model-x", input_tokens: 1_000_000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
+      ];
+      const { dailyCostStack } = aggregateByDate(rows);
+      expect(dailyCostStack.map((d) => [d.date, d.costStatus])).toEqual([
+        ["2026-05-11", "complete"],
+        ["2026-05-18", "partial"],
+        ["2026-05-19", "unavailable"],
+      ]);
+
+      const { weeklyCostStack } = aggregateByWeek(rows, "UTC", 2);
+      expect(weeklyCostStack.map((w) => [w.weekStart, w.costStatus])).toEqual([
+        ["2026-05-11", "complete"],
+        ["2026-05-18", "partial"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("isModelPriced", () => {
@@ -691,6 +735,34 @@ describe("user-supplied custom pricing", () => {
     expect(byModel.map((r) => r.key).toSorted()).toEqual(["acme/auto", "cursor/auto"]);
     expect(byModel.find((r) => r.key === "cursor/auto")?.cost).toBeCloseTo(1.25, 5);
     expect(byModel.find((r) => r.key === "acme/auto")?.cost).toBe(0);
+  });
+
+  it("preserves alias canonicalization and Cursor Fast-mode isolation for local custom overrides", () => {
+    const tier = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+
+    // Cursor Fast mode must never borrow the standard `cursor/<base>` override.
+    useCustomPricingStore.getState().setCustomPricing("cursor/local-x", tier);
+    expect(
+      estimateCost({ ...zeroUsage, provider: "cursor", model: "local-x[fast=true]", input_tokens: 1_000_000 }),
+    ).toBe(0);
+
+    // Cursor Fast variant resolves through `cursor/<base>-fast`.
+    useCustomPricingStore.getState().setCustomPricing("cursor/local-x-fast", tier);
+    expect(
+      estimateCost({ ...zeroUsage, provider: "cursor", model: "local-x-thinking-fast", input_tokens: 1_000_000 }),
+    ).toBeCloseTo(3, 5);
+
+    // Antigravity display label resolves through `antigravity/<canonical>`.
+    useCustomPricingStore.getState().setCustomPricing("antigravity/claude-opus-99-9", tier);
+    expect(
+      estimateCost({ ...zeroUsage, provider: "antigravity", model: "Claude Opus 99.9 (High)", input_tokens: 1_000_000 }),
+    ).toBeCloseTo(3, 5);
+
+    // Anthropic dot-to-dash canonicalization applies to custom overrides.
+    useCustomPricingStore.getState().setCustomPricing("anthropic/claude-opus-99-9", tier);
+    expect(
+      estimateCost({ ...zeroUsage, provider: "anthropic", model: "claude-opus-99.9", input_tokens: 1_000_000 }),
+    ).toBeCloseTo(3, 5);
   });
 
   it("aggregateCostByModel reflects a newly-saved custom price on re-call with the same input", () => {
