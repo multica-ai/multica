@@ -8359,11 +8359,11 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	// The scan stays on primary (MUL-11238). Before the LIMIT applies it probes
-	// several large tables at random for every unsettled signal, so it is cheap
-	// only where those pages are already cached, which in practice is primary.
-	// On a read replica they are mostly cold, and the round becomes a long
-	// storage-bound read.
+	// The scan stays on primary (MUL-11238). Before the LIMIT applies it looks up
+	// the issue of every unsettled signal, and several more large tables for those
+	// whose issue is open, all at random, so it is cheap only where those pages
+	// are already cached, which in practice is primary. On a read replica they are
+	// mostly cold, and the round becomes a long storage-bound read.
 	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
