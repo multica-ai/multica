@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { issueTasksOptions } from "@multica/core/issues/queries";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { ArrowRight, Ban, ChevronRight, XCircle } from "@multica/ui/icons";
 import { UI_EASE_OUT } from "@multica/ui/lib/motion";
 import type { AgentTask } from "@multica/core/types";
@@ -1030,24 +1031,43 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
   );
 }
 
+const RUN_DETAILS_INITIAL = { opacity: 0, height: 0 };
+const RUN_DETAILS_OPEN = { opacity: 1, height: "auto" };
+const RUN_DETAILS_EXIT = { opacity: 0, height: 0 };
+
+function RunDetailsDisclosureInner({
+  reduceMotion,
+  children,
+}: {
+  reduceMotion: boolean;
+  children: React.ReactNode;
+}) {
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
+  return (
+    <motion.div
+      inert={!isPresent || undefined}
+      initial={reduceMotion ? false : RUN_DETAILS_INITIAL}
+      animate={RUN_DETAILS_OPEN}
+      exit={RUN_DETAILS_EXIT}
+      transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
+      onAnimationComplete={(definition) => {
+        if (definition === RUN_DETAILS_OPEN) markSettled();
+      }}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none")}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 function RunDetailsDisclosure({ open, children }: { open: boolean; children: React.ReactNode }) {
   const reduceMotion = useReducedMotion();
   return (
     <AnimatePresence initial={false}>
       {open && (
-        <motion.div
-          key="run-details"
-          initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
-          animate={{
-            opacity: 1,
-            height: "auto",
-            transitionEnd: { overflow: "visible" },
-          }}
-          exit={{ opacity: 0, height: 0, overflow: "hidden" }}
-          transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
-        >
+        <RunDetailsDisclosureInner key="run-details" reduceMotion={reduceMotion}>
           {children}
-        </motion.div>
+        </RunDetailsDisclosureInner>
       )}
     </AnimatePresence>
   );

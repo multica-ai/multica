@@ -122,6 +122,28 @@ describe("ChatWakeupStrip", () => {
     );
     expect(container.querySelector('[data-slot="chat-wakeup-strip"]')).toBeNull();
   });
+
+  it("uses ring-inset across default and urgent wakeup strips so the top border stays inside the slot", () => {
+    const now = Date.now();
+    const { container, rerender } = renderWithI18n(
+      <ChatWakeupStrip sessionId="session-1" wakeups={[wakeup({ id: "default" })]} />,
+    );
+    const defaultInner = container.querySelector('[data-slot="chat-wakeup-strip"] > div');
+    expect(defaultInner).toHaveClass("ring-1", "ring-inset");
+
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatWakeupStrip
+          sessionId="session-1"
+          wakeups={[
+            wakeup({ id: "urgent", expires_at: new Date(now + 10 * 60_000).toISOString() }),
+          ]}
+        />
+      </I18nProvider>,
+    );
+    const urgentInner = container.querySelector('[data-slot="chat-wakeup-strip"] > div');
+    expect(urgentInner).toHaveClass("ring-1", "ring-inset");
+  });
 });
 
 describe("ChatWakeupDivider", () => {

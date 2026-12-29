@@ -69,3 +69,27 @@ test("respects exact-file allowlist without leaking exceptions to other files", 
   assert.deepEqual(motionTokenViolations(source, otpFile), []);
   assert.equal(motionTokenViolations(source, sampleFile).length, 1);
 });
+
+test("flags Motion transitionEnd overflow properties while ignoring comments and non-overflow keys", () => {
+  const source = `
+    // Avoid transitionEnd: { overflow: "visible" } on mixed JS + WAAPI tracks.
+    export function Demo() {
+      const ok = { transitionEnd: { display: "none" } };
+      const bad = {
+        opacity: 1,
+        height: "auto",
+        transitionEnd: { overflow: "visible", overflowX: "visible", overflowY: "visible" },
+      };
+      return <div data-ok={String(Boolean(ok && bad))} />;
+    }
+  `;
+  const violations = motionTokenViolations(source, sampleFile);
+  assert.deepEqual(
+    violations.map((v) => [v.kind, v.token]),
+    [
+      ["transition-end-overflow", "transitionEnd.overflow"],
+      ["transition-end-overflow", "transitionEnd.overflowX"],
+      ["transition-end-overflow", "transitionEnd.overflowY"],
+    ],
+  );
+});

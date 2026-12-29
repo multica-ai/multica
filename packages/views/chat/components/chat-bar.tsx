@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { X } from "@multica/ui/icons";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useChatStore } from "@multica/core/chat";
@@ -84,6 +85,27 @@ function SessionMark({ item }: { item: ChatBarSession }) {
   );
 }
 
+const CHIP_INITIAL = { opacity: 0, width: 0, scale: 0.95 };
+const CHIP_OPEN = {
+  opacity: 1,
+  width: "auto",
+  scale: 1,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const CHIP_OPEN_INSTANT = {
+  opacity: 1,
+  width: "auto",
+  scale: 1,
+  transition: { duration: 0 },
+};
+const CHIP_EXIT = {
+  opacity: 0,
+  width: 0,
+  scale: 0.95,
+  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+};
+const CHIP_EXIT_INSTANT = { opacity: 0, transition: { duration: 0 } };
+
 /**
  * One chat chip. It clips only while it grows or shrinks, so the focus rings
  * of its buttons show once it has settled, and it ignores the pointer while
@@ -105,30 +127,21 @@ function ChatBarChip({
   onClose: () => void;
 }) {
   const reduceMotion = useReducedMotion();
-  const isPresent = useIsPresent();
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
   return (
     <motion.span
       inert={!isPresent}
-      initial={reduceMotion ? false : { opacity: 0, width: 0, scale: 0.95, overflow: "hidden" }}
-      animate={{
-        opacity: 1,
-        width: "auto",
-        scale: 1,
-        transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+      initial={reduceMotion ? false : CHIP_INITIAL}
+      animate={reduceMotion ? CHIP_OPEN_INSTANT : CHIP_OPEN}
+      exit={reduceMotion ? CHIP_EXIT_INSTANT : CHIP_EXIT}
+      onAnimationComplete={(definition) => {
+        if (definition === CHIP_OPEN) markSettled();
       }}
-      exit={
-        reduceMotion
-          ? { opacity: 0, transition: { duration: 0 } }
-          : {
-              opacity: 0,
-              width: 0,
-              scale: 0.95,
-              overflow: "hidden",
-              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-            }
-      }
-      className={cn("group/chip relative flex shrink-0", !isPresent && "pointer-events-none")}
+      className={cn(
+        "group/chip relative flex shrink-0",
+        clipping && "overflow-hidden",
+        !isPresent && "pointer-events-none",
+      )}
     >
       <TooltipHint label={state ? `${title} · ${state}` : title}>
         <button

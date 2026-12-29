@@ -65,4 +65,60 @@ describe("CollapsibleSlot", () => {
     );
     expect(container.querySelector('[data-slot="chat-status-banner"]')).toBeNull();
   });
+
+  it("clips only while animating and leaves inline overflow unset once settled", async () => {
+    const { container, rerender } = render(
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible>
+        <span>Wakeup</span>
+      </CollapsibleSlot>,
+    );
+    const slot = () => container.querySelector<HTMLElement>('[data-slot="chat-wakeup-slot"]')!;
+    expect(slot()).not.toHaveClass("overflow-hidden");
+    expect(slot().style.overflow).toBe("");
+
+    rerender(
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={false}>
+        <span>Wakeup</span>
+      </CollapsibleSlot>,
+    );
+    expect(slot()).toHaveClass("overflow-hidden");
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="chat-wakeup-slot"]')).toBeNull();
+    });
+
+    rerender(
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible>
+        <span>Wakeup</span>
+      </CollapsibleSlot>,
+    );
+    expect(slot()).toHaveClass("overflow-hidden");
+    await waitFor(() => expect(slot()).not.toHaveClass("overflow-hidden"));
+    expect(slot().style.overflow).toBe("");
+  });
+
+  it("drops overflow-hidden once settled when reopened mid-exit", async () => {
+    const { container, rerender } = render(
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible>
+        <span>Wakeup</span>
+      </CollapsibleSlot>,
+    );
+    const slot = () => container.querySelector<HTMLElement>('[data-slot="chat-wakeup-slot"]')!;
+    expect(slot()).not.toHaveClass("overflow-hidden");
+
+    rerender(
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible={false}>
+        <span>Wakeup</span>
+      </CollapsibleSlot>,
+    );
+    expect(slot()).toHaveClass("overflow-hidden");
+
+    rerender(
+      <CollapsibleSlot slotKey="chat-wakeup-slot" visible>
+        <span>Wakeup</span>
+      </CollapsibleSlot>,
+    );
+    expect(slot()).toHaveClass("overflow-hidden");
+    await waitFor(() => expect(slot()).not.toHaveClass("overflow-hidden"));
+    expect(slot().style.overflow).toBe("");
+  });
 });

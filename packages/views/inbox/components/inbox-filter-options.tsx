@@ -1,9 +1,12 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import {
   Activity,
   AtSign,
@@ -184,6 +187,55 @@ export function useInboxFilterChips(wsId: string, filters: InboxFilters): Filter
   });
 }
 
+const INBOX_CHIPS_INITIAL = { opacity: 0, height: 0, marginBottom: 0 };
+const INBOX_CHIPS_OPEN = {
+  opacity: 1,
+  height: "auto",
+  marginBottom: 8,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const INBOX_CHIPS_OPEN_INSTANT = {
+  opacity: 1,
+  height: "auto",
+  marginBottom: 8,
+  transition: { duration: 0 },
+};
+const INBOX_CHIPS_EXIT = {
+  opacity: 0,
+  height: 0,
+  marginBottom: 0,
+  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+};
+const INBOX_CHIPS_EXIT_INSTANT = { opacity: 0, transition: { duration: 0 } };
+
+function InboxFilterChipsSlot({
+  reduceMotion,
+  children,
+}: {
+  reduceMotion: boolean;
+  children: ReactNode;
+}) {
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={reduceMotion ? false : INBOX_CHIPS_INITIAL}
+      animate={reduceMotion ? INBOX_CHIPS_OPEN_INSTANT : INBOX_CHIPS_OPEN}
+      exit={reduceMotion ? INBOX_CHIPS_EXIT_INSTANT : INBOX_CHIPS_EXIT}
+      onAnimationComplete={(definition) => {
+        if (definition === INBOX_CHIPS_OPEN) markSettled();
+      }}
+      className={cn(
+        "flow-root mx-3 shrink-0",
+        clipping && "overflow-hidden",
+        !isPresent && "pointer-events-none",
+      )}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 /**
  * The active filters under the list header, compact enough for the list
  * column: icon and value only, the field name on hover.
@@ -196,29 +248,7 @@ export function InboxFilterChipsBar({ wsId, filters }: { wsId: string; filters: 
   return (
     <AnimatePresence initial={false}>
       {chips.length > 0 && (
-        <motion.div
-          key="inbox-filter-chips"
-          initial={reduceMotion ? false : { opacity: 0, height: 0, marginBottom: 0, overflow: "hidden" }}
-          animate={{
-            opacity: 1,
-            height: "auto",
-            marginBottom: 8,
-            transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-            transitionEnd: { overflow: "visible" },
-          }}
-          exit={
-            reduceMotion
-              ? { opacity: 0, transition: { duration: 0 } }
-              : {
-                  opacity: 0,
-                  height: 0,
-                  marginBottom: 0,
-                  overflow: "hidden",
-                  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-                }
-          }
-          className="mx-3 shrink-0"
-        >
+        <InboxFilterChipsSlot key="inbox-filter-chips" reduceMotion={reduceMotion}>
           <div
             data-testid="inbox-filter-chips"
             className="relative flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-1.5 py-1.5"
@@ -239,7 +269,7 @@ export function InboxFilterChipsBar({ wsId, filters }: { wsId: string; filters: 
               <X className="size-3" />
             </Button>
           </div>
-        </motion.div>
+        </InboxFilterChipsSlot>
       )}
     </AnimatePresence>
   );

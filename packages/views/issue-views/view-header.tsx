@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { useStore } from "zustand";
 import { toast } from "sonner";
@@ -621,27 +622,7 @@ export function IssueViewHeader({
       </IssueHeaderRow>
       <AnimatePresence initial={false}>
         {needsSetup && (
-          <motion.div
-            key="view-setup-bar"
-            initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
-            animate={{
-              opacity: 1,
-              height: "auto",
-              transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-              transitionEnd: { overflow: "visible" },
-            }}
-            exit={
-              reduceMotion
-                ? { opacity: 0, transition: { duration: 0 } }
-                : {
-                    opacity: 0,
-                    height: 0,
-                    overflow: "hidden",
-                    transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-                  }
-            }
-            className="shrink-0"
-          >
+          <ViewSetupSlot key="view-setup-bar" reduceMotion={reduceMotion}>
             <ViewSetupBar
               filterMenu={
                 <IssueFilterMenu
@@ -663,10 +644,56 @@ export function IssueViewHeader({
               onClear={reset}
               onSave={saveActive}
             />
-          </motion.div>
+          </ViewSetupSlot>
         )}
       </AnimatePresence>
     </>
+  );
+}
+
+const VIEW_SETUP_INITIAL = { opacity: 0, height: 0 };
+const VIEW_SETUP_OPEN = {
+  opacity: 1,
+  height: "auto",
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const VIEW_SETUP_OPEN_INSTANT = {
+  opacity: 1,
+  height: "auto",
+  transition: { duration: 0 },
+};
+const VIEW_SETUP_EXIT = {
+  opacity: 0,
+  height: 0,
+  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+};
+const VIEW_SETUP_EXIT_INSTANT = { opacity: 0, transition: { duration: 0 } };
+
+function ViewSetupSlot({
+  reduceMotion,
+  children,
+}: {
+  reduceMotion: boolean;
+  children: ReactNode;
+}) {
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={reduceMotion ? false : VIEW_SETUP_INITIAL}
+      animate={reduceMotion ? VIEW_SETUP_OPEN_INSTANT : VIEW_SETUP_OPEN}
+      exit={reduceMotion ? VIEW_SETUP_EXIT_INSTANT : VIEW_SETUP_EXIT}
+      onAnimationComplete={(definition) => {
+        if (definition === VIEW_SETUP_OPEN) markSettled();
+      }}
+      className={cn(
+        "flow-root shrink-0",
+        clipping && "overflow-hidden",
+        !isPresent && "pointer-events-none",
+      )}
+    >
+      {children}
+    </motion.div>
   );
 }
 

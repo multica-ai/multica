@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "../utils/status-label";
 import { useMemo, type ReactNode, type Ref } from "react";
@@ -811,29 +812,7 @@ export function FilterChipsBar({
   return (
     <AnimatePresence initial={false}>
       {hasAny && (
-        <motion.div
-          key="filter-chips-bar"
-          initial={reduceMotion ? false : { opacity: 0, height: 0, marginBottom: 0, overflow: "hidden" }}
-          animate={{
-            opacity: 1,
-            height: "auto",
-            marginBottom: 8,
-            transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-            transitionEnd: { overflow: "visible" },
-          }}
-          exit={
-            reduceMotion
-              ? { opacity: 0, transition: { duration: 0 } }
-              : {
-                  opacity: 0,
-                  height: 0,
-                  marginBottom: 0,
-                  overflow: "hidden",
-                  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-                }
-          }
-          className="mx-4 shrink-0"
-        >
+        <FilterChipsBarSlot key="filter-chips-bar" reduceMotion={reduceMotion}>
           <div className="relative flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
             <AnimatePresence initial={false} mode="popLayout">
               {chips.map((chip) => (
@@ -861,8 +840,57 @@ export function FilterChipsBar({
               )}
             </span>
           </div>
-        </motion.div>
+        </FilterChipsBarSlot>
       )}
     </AnimatePresence>
+  );
+}
+
+const FILTER_CHIPS_BAR_INITIAL = { opacity: 0, height: 0, marginBottom: 0 };
+const FILTER_CHIPS_BAR_OPEN = {
+  opacity: 1,
+  height: "auto",
+  marginBottom: 8,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const FILTER_CHIPS_BAR_OPEN_INSTANT = {
+  opacity: 1,
+  height: "auto",
+  marginBottom: 8,
+  transition: { duration: 0 },
+};
+const FILTER_CHIPS_BAR_EXIT = {
+  opacity: 0,
+  height: 0,
+  marginBottom: 0,
+  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+};
+const FILTER_CHIPS_BAR_EXIT_INSTANT = { opacity: 0, transition: { duration: 0 } };
+
+function FilterChipsBarSlot({
+  reduceMotion,
+  children,
+}: {
+  reduceMotion: boolean;
+  children: ReactNode;
+}) {
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
+  return (
+    <motion.div
+      inert={!isPresent}
+      initial={reduceMotion ? false : FILTER_CHIPS_BAR_INITIAL}
+      animate={reduceMotion ? FILTER_CHIPS_BAR_OPEN_INSTANT : FILTER_CHIPS_BAR_OPEN}
+      exit={reduceMotion ? FILTER_CHIPS_BAR_EXIT_INSTANT : FILTER_CHIPS_BAR_EXIT}
+      onAnimationComplete={(definition) => {
+        if (definition === FILTER_CHIPS_BAR_OPEN) markSettled();
+      }}
+      className={cn(
+        "flow-root mx-4 shrink-0",
+        clipping && "overflow-hidden",
+        !isPresent && "pointer-events-none",
+      )}
+    >
+      {children}
+    </motion.div>
   );
 }

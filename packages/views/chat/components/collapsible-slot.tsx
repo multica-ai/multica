@@ -1,10 +1,23 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
+
+const SLOT_INITIAL = { opacity: 0, height: 0 };
+const SLOT_OPEN = {
+  opacity: 1,
+  height: "auto",
+  transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
+};
+const SLOT_EXIT = {
+  opacity: 0,
+  height: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
 
 function CollapsibleSlotInner({
   slotKey,
@@ -13,25 +26,22 @@ function CollapsibleSlotInner({
   slotKey: string;
   children: ReactNode;
 }) {
-  const isPresent = useIsPresent();
+  const { isPresent, clipping, markSettled } = usePresenceClip();
   return (
     <motion.div
       data-slot={slotKey}
       inert={!isPresent}
-      initial={{ opacity: 0, height: 0, overflow: "hidden" }}
-      animate={{
-        opacity: 1,
-        height: "auto",
-        transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+      initial={SLOT_INITIAL}
+      animate={SLOT_OPEN}
+      exit={SLOT_EXIT}
+      onAnimationComplete={(definition) => {
+        if (definition === SLOT_OPEN) markSettled();
       }}
-      exit={{
-        opacity: 0,
-        height: 0,
-        overflow: "hidden",
-        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-      }}
-      className={cn("shrink-0", !isPresent && "pointer-events-none")}
+      className={cn(
+        "flow-root shrink-0",
+        clipping && "overflow-hidden",
+        !isPresent && "pointer-events-none",
+      )}
     >
       {children}
     </motion.div>
@@ -51,7 +61,7 @@ export function CollapsibleSlot({
 
   if (reduceMotion) {
     return visible ? (
-      <div data-slot={slotKey} className="shrink-0">
+      <div data-slot={slotKey} className="flow-root shrink-0">
         {children}
       </div>
     ) : null;

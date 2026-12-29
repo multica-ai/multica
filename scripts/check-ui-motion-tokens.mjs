@@ -17,6 +17,9 @@
  *     `ease-in-out` and arbitrary `ease-[...]`.
  *   - Rejects arbitrary `[transition:...]`, `[transition-duration:...]`,
  *     `[transition-timing-function:...]`, and `[animation:...]` escapes.
+ *   - Rejects Motion `transitionEnd: { overflow | overflowX | overflowY }`
+ *     because mixed JS + WAAPI animations can leave `overflow: hidden` stuck
+ *     in the DOM after settling; drive clipping via `usePresenceClip`.
  *   - CSS stylesheets (`*.css`) are audited separately by
  *     `packages/ui/styles/reduced-motion.test.ts` and read `--duration-ui-*` /
  *     `--ease-ui-*` custom properties; JS motion reads `@multica/ui/lib/motion`.
@@ -26,6 +29,7 @@
 
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 import { classGroups, repoPath, sourceFiles } from "./ui-class-groups.mjs";
 import { isProductSource, productRoots } from "./check-ui-visual-tokens.mjs";
@@ -97,6 +101,57 @@ function classify(token, relativePath) {
   return null;
 }
 
+const TRANSITION_END_OVERFLOW_KEYS = new Set(["overflow", "overflowX", "overflowY"]);
+
+function propertyNameText(name) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+    return name.text;
+  }
+  return null;
+}
+
+function unwrapExpression(expr) {
+  let current = expr;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function transitionEndOverflowViolations(sourceText, filePath, file) {
+  if (!sourceText.includes("transitionEnd")) return [];
+  const source = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true);
+  const violations = [];
+
+  const visit = (node) => {
+    if (ts.isPropertyAssignment(node) && propertyNameText(node.name) === "transitionEnd") {
+      const target = unwrapExpression(node.initializer);
+      if (ts.isObjectLiteralExpression(target)) {
+        for (const prop of target.properties) {
+          if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+          const key = propertyNameText(prop.name);
+          if (!key || !TRANSITION_END_OVERFLOW_KEYS.has(key)) continue;
+          const { line, character } = source.getLineAndCharacterOfPosition(prop.getStart(source));
+          violations.push({
+            file,
+            line: line + 1,
+            column: character + 1,
+            token: `transitionEnd.${key}`,
+            kind: "transition-end-overflow",
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return violations;
+}
+
 export function motionTokenViolations(sourceText, filePath) {
   const file = repoPath(filePath);
   const violations = [];
@@ -116,6 +171,7 @@ export function motionTokenViolations(sourceText, filePath) {
       }
     }
   }
+  violations.push(...transitionEndOverflowViolations(sourceText, filePath, file));
   return violations;
 }
 
@@ -133,7 +189,7 @@ function main() {
       );
     }
     console.error(
-      "\nUse Multica's shared motion ladder (`duration-100` / `duration-150` / `duration-200` / `duration-260`) and curves (`ease-ui-out` / `ease-ui-in` / `ease-ui-spring`). See packages/ui/docs/motion.md.",
+      "\nUse Multica's shared motion ladder (`duration-100` / `duration-150` / `duration-200` / `duration-260`), curves (`ease-ui-out` / `ease-ui-in` / `ease-ui-spring`), and `usePresenceClip` instead of `transitionEnd: { overflow }`. See packages/ui/docs/motion.md.",
     );
     process.exit(1);
   }

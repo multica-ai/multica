@@ -89,7 +89,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 
 动画容器不能破坏里面的控件，动的时候不能，停下来之后也不能。
 
-- 只在尺寸变化期间裁切。常驻的 `overflow-hidden` 会裁掉里面各行的焦点环和拖放 ring。`packages/views/layout/panel-nav.tsx` 中的 `PanelDisclosure` 按展开完成与退场状态切换 `overflow-hidden`，确保打开稳定后彻底清除裁切且不会阻断内部 `position: sticky`（避免混合 JS + WAAPI 动画使用 `transitionEnd: { overflow: "visible" }` 残留）；`packages/views/chat/components/chat-bar.tsx` 中的 `ChatBarChip` 在 `initial` 和 `exit` 中设置 `overflow: "hidden"` 并以 `transitionEnd: { overflow: "visible" }` 收尾。`CollapsibleContent` 已经只在高度变化期间裁切。本身就要裁切的容器，比如从边缘滑入的抽屉、带圆角的卡片，要把行放在它们自己的滚动区域里，并给焦点环留出空间。
+- 只在尺寸变化期间裁切。常驻的 `overflow-hidden` 会裁掉里面各行的焦点环、边框和拖放 ring。用 `packages/ui/hooks/use-presence-clip.ts` 中的 `usePresenceClip`（如 `CollapsibleSlot`、`ChatBarChip`）或 `packages/views/layout/panel-nav.tsx` 中的 `PanelDisclosure`，按展开完成与退场状态切换 `overflow-hidden`，并在块级容器上加 `flow-root`，确保打开稳定后彻底清除裁切、保留子元素边距且不阻断内部 `position: sticky`。不要使用 Motion 的 `transitionEnd: { overflow: "visible" }`：当 WAAPI 轨道（`opacity`）晚于 JS 轨道（`height: "auto"` / `width: "auto"`）结束时，`motion-dom` 不会触发重新渲染，导致 `overflow: hidden` 永久残留在 DOM 中（`pnpm check:ui-motion` 会直接拦截 `transitionEnd` 中的 `overflow`）。`CollapsibleContent` 已经只在高度变化期间裁切。本身就要裁切的容器，比如从边缘滑入的抽屉、带圆角的卡片，要把行放在它们自己的滚动区域里，并给焦点环留出空间。
 - 正在退场的内容不接受点击，也不能获得焦点。在 `AnimatePresence` 渲染的组件中读取 `useIsPresent()`，给退场元素加 `inert={!isPresent}`。只加 `pointer-events-none` 时，Tab 仍然能落到它上面。`CollapsibleContent` 在折叠期间是 inert 的。
 - motion 动画的尺寸，全程由 motion 接管。motion 把 `width` 和 `height` 写成内联样式，优先级高于同一属性的 Tailwind class，比如 `max-md:w-full`。尺寸随断点变化时，按断点选择 motion 的目标值（`useIsMobile()`），参考 `packages/views/common/task-transcript/agent-transcript-dialog.tsx` 中的 `StepInspectorDrawer`。
 - 焦点环先要画得出来，才谈得上完整。在 Tailwind v4 中，`outline-none` 同时会把 `--tw-outline-style` 设为 `none`，而 `focus-visible:outline-2` 读取的正是这个变量，两者在同一个元素上什么都画不出来。要加上 `focus-visible:outline-solid`，参考 `packages/views/layout/panel-nav.tsx` 中的 `PANEL_ROW_CLASS`。画在 `::after` 上的焦点环（`focus-visible:after:outline-2`）不受影响，因为这个变量不继承。`pnpm check:ui-outlines` 会报出缺了样式的宽度写法。
@@ -134,7 +134,7 @@ Dialog、AlertDialog、Sheet、Popover、DropdownMenu、ContextMenu、Select、H
 | 平滑容器高度（多步弹窗、异步提示条） | `AnimatedHeight` | `packages/ui/components/ui/animated-height.tsx` |
 | 由 `open` prop 控制的展开折叠（面板区块、树节点、对象页分组） | `PanelDisclosure` | `packages/views/layout/panel-nav.tsx` |
 | Issue 拖拽抬起和放下落位（看板、列表、泳道） | `ISSUE_DRAG_OVERLAY_CLASS`、`createIssueDropAnimation` | `packages/views/issues/components/drag-drop-animation.ts` |
-| 只在尺寸变化期间裁切、退场时不接受输入的 motion 容器 | `PanelDisclosure`、`ChatBarChip` | `packages/views/layout/panel-nav.tsx`、`packages/views/chat/components/chat-bar.tsx` |
+| 只在尺寸变化期间裁切、退场时不接受输入的 motion 容器 | `usePresenceClip`、`PanelDisclosure`、`CollapsibleSlot`、`ChatBarChip` | `packages/ui/hooks/use-presence-clip.ts`、`packages/views/layout/panel-nav.tsx`、`packages/views/chat/components/collapsible-slot.tsx`、`packages/views/chat/components/chat-bar.tsx` |
 | 标签指示器 | `Tabs` | `packages/ui/components/ui/tabs.tsx` |
 | 分段控件指示器 | `SegmentedToggle` | `packages/views/common/segmented-toggle.tsx` |
 | motion/react 的减少动态效果 | `MotionProvider`（挂在 web 和桌面端根部） | `packages/views/common/motion-provider.tsx` |

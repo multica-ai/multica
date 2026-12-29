@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, Trash2, Info } from "@multica/ui/icons";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { CopyCheckIcon } from "@multica/ui/components/common/copy-check-icon";
 import {
   Collapsible,
@@ -184,6 +185,26 @@ function TokenRevealPanel({
   );
 }
 
+const TOKEN_ROW_INITIAL = { opacity: 0, height: 0, y: -4 };
+const TOKEN_ROW_OPEN = {
+  opacity: 1,
+  height: "auto",
+  y: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const TOKEN_ROW_OPEN_INSTANT = {
+  opacity: 1,
+  height: "auto",
+  y: 0,
+  transition: { duration: 0 },
+};
+const TOKEN_ROW_EXIT = {
+  opacity: 0,
+  height: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+};
+const TOKEN_ROW_EXIT_INSTANT = { opacity: 0, transition: { duration: 0 } };
+
 function TokenRow({
   token,
   locale,
@@ -214,7 +235,7 @@ function TokenRow({
   onRequestRevoke: (id: string) => void;
 }) {
   const { t } = useT("settings");
-  const isPresent = useIsPresent();
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
   const isRevealed = revealedValue !== null;
   const lastRevealedRef = useRef<string | null>(null);
   if (revealedValue !== null) {
@@ -227,27 +248,13 @@ function TokenRow({
       data-slot="token-row"
       data-revealed={isRevealed ? "true" : undefined}
       inert={!isPresent}
-      initial={reduceMotion ? false : { opacity: 0, height: 0, y: -4, overflow: "hidden" }}
-      animate={{
-        opacity: 1,
-        height: "auto",
-        y: 0,
-        transition: reduceMotion
-          ? { duration: 0 }
-          : { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-        transitionEnd: { overflow: "visible" },
+      initial={reduceMotion ? false : TOKEN_ROW_INITIAL}
+      animate={reduceMotion ? TOKEN_ROW_OPEN_INSTANT : TOKEN_ROW_OPEN}
+      exit={reduceMotion ? TOKEN_ROW_EXIT_INSTANT : TOKEN_ROW_EXIT}
+      onAnimationComplete={(definition) => {
+        if (definition === TOKEN_ROW_OPEN) markSettled();
       }}
-      exit={
-        reduceMotion
-          ? { opacity: 0, transition: { duration: 0 } }
-          : {
-              opacity: 0,
-              height: 0,
-              overflow: "hidden",
-              transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-            }
-      }
-      className={cn("pb-2", !isPresent && "pointer-events-none")}
+      className={cn("flow-root pb-2", clipping && "overflow-hidden", !isPresent && "pointer-events-none")}
     >
       <Card
         className={cn(

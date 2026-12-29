@@ -532,7 +532,7 @@ export function ChatWakeupStrip({
         <div
           className={cn(
             CHAT_COLUMN,
-            "flex min-w-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-surface-border",
+            "flex min-w-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-caption text-muted-foreground ring-1 ring-inset ring-surface-border",
           )}
         >
           <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-success" />
@@ -560,11 +560,11 @@ export function ChatWakeupStrip({
       <div
         className={cn(
           CHAT_COLUMN,
-          "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1",
+          "flex min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-caption ring-1 ring-inset",
           urgent
             ? "bg-warning/10 text-foreground ring-warning/30"
             : v1
-              ? "bg-brand/10 text-foreground ring-inset ring-brand/30"
+              ? "bg-brand/10 text-foreground ring-brand/30"
               : "bg-surface text-muted-foreground ring-surface-border",
         )}
       >

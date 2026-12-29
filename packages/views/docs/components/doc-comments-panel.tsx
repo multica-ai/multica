@@ -1,9 +1,10 @@
 "use client";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useReducedMotion } from "@multica/core/appearance";
+import { usePresenceClip } from "@multica/ui/hooks/use-presence-clip";
 import { Check, CheckCircle2, MessageSquare, RotateCcw, Trash2, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -48,6 +49,20 @@ export function groupDocThreads(comments: readonly DocComment[]): DocThread[] {
   return [...threads.values()];
 }
 
+const HEIGHT_INITIAL = { opacity: 0, height: 0 };
+const HEIGHT_OPEN = { opacity: 1, height: "auto" };
+const HEIGHT_EXIT_QUOTE = {
+  opacity: 0,
+  height: 0,
+  transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
+};
+const HEIGHT_EXIT_REVEAL = { opacity: 0, height: 0 };
+const HEIGHT_EXIT_THREAD = {
+  opacity: 0,
+  height: 0,
+  transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_IN },
+};
+
 function DraftQuoteBar({
   quote,
   reduceMotion,
@@ -58,28 +73,19 @@ function DraftQuoteBar({
   onClear: () => void;
 }) {
   const { t } = useT("docs");
-  const isPresent = useIsPresent();
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
   return (
     <motion.div
       data-composer-quote
       inert={!isPresent || undefined}
-      initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
-      animate={{
-        opacity: 1,
-        height: "auto",
-        transitionEnd: { overflow: "visible" },
-      }}
-      exit={
-        reduceMotion
-          ? undefined
-          : {
-              opacity: 0,
-              height: 0,
-              overflow: "hidden",
-              transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
-            }
-      }
+      initial={reduceMotion ? false : HEIGHT_INITIAL}
+      animate={HEIGHT_OPEN}
+      exit={reduceMotion ? undefined : HEIGHT_EXIT_QUOTE}
       transition={{ duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+      onAnimationComplete={(definition) => {
+        if (definition === HEIGHT_OPEN) markSettled();
+      }}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none")}
     >
       <div className="mb-1 flex items-center gap-2 border-b border-border/70 pb-1.5 pt-1">
         <span aria-hidden className="my-0.5 w-0.5 shrink-0 self-stretch rounded-full bg-warning" />
@@ -371,6 +377,36 @@ function Quote({
   );
 }
 
+function RevealInner({
+  reduceMotion,
+  onShown,
+  children,
+}: {
+  reduceMotion: boolean;
+  onShown?: () => void;
+  children: ReactNode;
+}) {
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
+  return (
+    <motion.div
+      inert={!isPresent || undefined}
+      initial={reduceMotion ? false : HEIGHT_INITIAL}
+      animate={HEIGHT_OPEN}
+      exit={reduceMotion ? undefined : HEIGHT_EXIT_REVEAL}
+      transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
+      onAnimationComplete={(def) => {
+        if (def === HEIGHT_OPEN) {
+          markSettled();
+          onShown?.();
+        }
+      }}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none")}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 /** Height reveal for the parts of a discussion that only an open card shows. */
 function Reveal({
   show,
@@ -385,17 +421,9 @@ function Reveal({
   return (
     <AnimatePresence initial={false}>
       {show && (
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
-          animate={{ opacity: 1, height: "auto", transitionEnd: { overflow: "visible" } }}
-          exit={reduceMotion ? undefined : { opacity: 0, height: 0, overflow: "hidden" }}
-          transition={{ duration: reduceMotion ? 0 : 0.18, ease: UI_EASE_OUT }}
-          onAnimationComplete={(def) => {
-            if (typeof def === "object" && "height" in def && def.height === "auto") onShown?.();
-          }}
-        >
+        <RevealInner key="reveal" reduceMotion={reduceMotion} onShown={onShown}>
           {children}
-        </motion.div>
+        </RevealInner>
       )}
     </AnimatePresence>
   );
@@ -616,27 +644,18 @@ function ThreadPresenceSlot({
   children: ReactNode;
   reduceMotion: boolean;
 }) {
-  const isPresent = useIsPresent();
+  const { isPresent, clipping, markSettled } = usePresenceClip(reduceMotion);
   return (
     <motion.div
       inert={!isPresent || undefined}
-      initial={reduceMotion ? false : { opacity: 0, height: 0, overflow: "hidden" }}
-      animate={{
-        opacity: 1,
-        height: "auto",
-        transitionEnd: { overflow: "visible" },
-      }}
-      exit={
-        reduceMotion
-          ? undefined
-          : {
-              opacity: 0,
-              height: 0,
-              overflow: "hidden",
-              transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_IN },
-            }
-      }
+      initial={reduceMotion ? false : HEIGHT_INITIAL}
+      animate={HEIGHT_OPEN}
+      exit={reduceMotion ? undefined : HEIGHT_EXIT_THREAD}
       transition={reduceMotion ? { duration: 0 } : UI_SPRING_GENTLE}
+      onAnimationComplete={(definition) => {
+        if (definition === HEIGHT_OPEN) markSettled();
+      }}
+      className={cn("flow-root", clipping && "overflow-hidden", !isPresent && "pointer-events-none")}
     >
       {children}
     </motion.div>
