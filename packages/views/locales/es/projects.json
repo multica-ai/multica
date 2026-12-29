@@ -19,6 +19,7 @@
     "project": "Revisión del proyecto",
     "description": "Revisa el proyecto y te envía un informe cuando hay algo que contar.",
     "settings": "Ajustes de la revisión",
+    "more_settings": "Más ajustes de la revisión",
     "back": "Atrás",
     "off": "Desactivada",
     "archived": "Proyecto archivado. Ya no hay revisiones.",
