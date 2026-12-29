@@ -58,6 +58,7 @@ import { Markdown } from "@/lib/markdown";
 import { CommentAttachmentList } from "@/components/issue/comment-attachment-list";
 import {
   discardFailedComment,
+  sendComment,
   useCreateComment,
   useToggleCommentReaction,
 } from "@/data/mutations/issues";
@@ -69,6 +70,7 @@ import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { continuousCorners } from "@/lib/radius";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
 import { ReactionBar } from "./reaction-bar";
 import { useCommentLongPress } from "./comment-context-menu";
@@ -403,12 +405,16 @@ function MobileHandoffFoldBar({
         </View>
         <Text
           numberOfLines={1}
-          className="flex-1 text-xs text-muted-foreground"
+          className="flex-1 min-w-0 text-xs text-muted-foreground"
         >
           {headline}
         </Text>
         {timeSpan ? (
-          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+          <Text
+            numberOfLines={1}
+            className="text-[11px] text-muted-foreground shrink-0"
+            style={TABULAR_NUMS}
+          >
             {timeSpan}
           </Text>
         ) : null}
@@ -441,12 +447,16 @@ function MobileHandoffCollapseBar({
         <Ionicons name="chevron-collapse-outline" size={14} color={mutedFg} />
         <Text
           numberOfLines={1}
-          className="flex-1 text-xs text-muted-foreground"
+          className="flex-1 min-w-0 text-xs text-muted-foreground"
         >
           {t("handoff_fold.collapse_bar", { summary: headline })}
         </Text>
         {timeSpan ? (
-          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+          <Text
+            numberOfLines={1}
+            className="text-[11px] text-muted-foreground shrink-0"
+            style={TABULAR_NUMS}
+          >
             {timeSpan}
           </Text>
         ) : null}
@@ -490,11 +500,15 @@ export function MobileTopLevelHandoffFoldBar({
             </View>
           ))}
         </View>
-        <Text numberOfLines={1} className="flex-1 text-xs text-muted-foreground">
+        <Text numberOfLines={1} className="flex-1 min-w-0 text-xs text-muted-foreground">
           {headline}
         </Text>
         {timeSpan ? (
-          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+          <Text
+            numberOfLines={1}
+            className="text-[11px] text-muted-foreground shrink-0"
+            style={TABULAR_NUMS}
+          >
             {timeSpan}
           </Text>
         ) : null}
@@ -525,11 +539,15 @@ export function MobileTopLevelHandoffCollapseBar({
         className="flex-row items-center gap-2 rounded-lg bg-surface-2/70 px-3 py-2 active:opacity-75"
       >
         <Ionicons name="chevron-collapse-outline" size={14} color={mutedFg} />
-        <Text numberOfLines={1} className="flex-1 text-xs text-muted-foreground">
+        <Text numberOfLines={1} className="flex-1 min-w-0 text-xs text-muted-foreground">
           {t("handoff_fold.collapse_bar", { summary: headline })}
         </Text>
         {timeSpan ? (
-          <Text numberOfLines={1} className="text-[11px] text-muted-foreground">
+          <Text
+            numberOfLines={1}
+            className="text-[11px] text-muted-foreground shrink-0"
+            style={TABULAR_NUMS}
+          >
             {timeSpan}
           </Text>
         ) : null}
@@ -655,11 +673,11 @@ function ResolvedIndicator({
       accessibilityLabel={t("resolved.collapse_a11y")}
     >
       <Ionicons name="checkmark-circle" size={14} color={mutedFg} />
-      <Text className="text-xs text-muted-foreground flex-1" numberOfLines={1}>
+      <Text className="text-xs text-muted-foreground flex-1 min-w-0" numberOfLines={1}>
         {t("resolved.resolved_by", { name: resolverName })}
         {entry.resolved_at ? ` · ${timeAgo(entry.resolved_at)}` : ""}
       </Text>
-      <Text className="text-xs text-muted-foreground">
+      <Text className="text-xs text-muted-foreground shrink-0" numberOfLines={1}>
         {t("resolved.collapse")}
       </Text>
     </Pressable>
@@ -805,11 +823,12 @@ function CommentBody({
     // mutation's own optimistic insert lands on a clean slate instead of
     // creating a duplicate row. The new attempt mints a fresh optimistic id.
     discardFailedComment(qc, wsId, issueId, entry.id);
-    createComment.mutate({
+    sendComment(createComment, {
       content: failed.content,
       parentId: failed.parentId,
       attachmentIds: failed.attachmentIds,
-    });
+      idempotencyKey: failed.idempotencyKey,
+    }).catch(() => {}); // onError puts the failed row back
   }, [failed, qc, wsId, issueId, entry.id, createComment]);
 
   const handleDiscard = useCallback(() => {
@@ -857,7 +876,7 @@ function CommentBody({
 
   const body = (
     <View className="gap-2">
-      <View className="flex-row items-center gap-2">
+      <View className="flex-row items-center gap-2 min-w-0">
         <ActorAvatar
           type={entry.actor_type as "member" | "agent"}
           id={entry.actor_id}
@@ -866,8 +885,10 @@ function CommentBody({
           size={24}
           showPresence
         />
-        <Text className="text-sm font-medium text-foreground">{name}</Text>
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-sm font-medium text-foreground shrink" numberOfLines={1}>
+          {name}
+        </Text>
+        <Text className="text-xs text-muted-foreground shrink-0" numberOfLines={1}>
           · {timeAgo(entry.created_at)}
           {edited ? " · (edited)" : ""}
         </Text>
@@ -931,7 +952,7 @@ function FailedActions({
     <View className="flex-row items-center gap-2 mt-0.5">
       <Ionicons name="alert-circle" size={14} color={destructive} />
       <Text
-        className="flex-1 text-xs text-destructive"
+        className="flex-1 min-w-0 text-xs text-destructive"
         numberOfLines={1}
       >
         {error || t("failed.send")}
@@ -939,20 +960,25 @@ function FailedActions({
       <Pressable
         onPress={onRetry}
         hitSlop={6}
+        className="shrink-0"
         accessibilityRole="button"
         accessibilityLabel={t("failed.retry_a11y")}
       >
-        <Text className="text-xs text-primary font-medium">
+        <Text className="text-xs text-primary font-medium" numberOfLines={1}>
           {t("failed.retry")}
         </Text>
       </Pressable>
       <Pressable
         onPress={onDiscard}
         hitSlop={6}
+        className="shrink-0"
         accessibilityRole="button"
         accessibilityLabel={t("failed.discard_a11y")}
       >
-        <Text className="text-xs text-muted-foreground font-medium">
+        <Text
+          className="text-xs text-muted-foreground font-medium"
+          numberOfLines={1}
+        >
           {t("failed.discard")}
         </Text>
       </Pressable>

@@ -77,6 +77,34 @@ var checkinInstructionsMatcher = language.NewMatcher([]language.Tag{
 	language.BrazilianPortuguese,
 })
 
+// supportedUILocales mirrors checkinInstructionsMatcher's exact order and
+// `SUPPORTED_LOCALES` in packages/core/i18n/types.ts.
+var supportedUILocales = [...]struct {
+	tag   string
+	label string
+}{
+	{tag: "en", label: "English (en)"},
+	{tag: "zh-Hans", label: "Simplified Chinese (zh-Hans)"},
+	{tag: "zh-Hant", label: "Traditional Chinese (zh-Hant)"},
+	{tag: "ja", label: "Japanese (ja)"},
+	{tag: "ko", label: "Korean (ko)"},
+	{tag: "fr", label: "French (fr)"},
+	{tag: "es", label: "Spanish (es)"},
+	{tag: "ru", label: "Russian (ru)"},
+	{tag: "pt-BR", label: "Brazilian Portuguese (pt-BR)"},
+}
+
+// ResolveSupportedUILocale matches a preference list of BCP-47 tags or
+// Accept-Language headers against Multica's supported UI locales, returning
+// both the canonical locale tag (e.g. "zh-Hans") and a prompt-ready display
+// label (e.g. "Simplified Chinese (zh-Hans)"). Falls back to English when no
+// supported tag matches.
+func ResolveSupportedUILocale(languages ...string) (tag, label string) {
+	_, index := language.MatchStrings(checkinInstructionsMatcher, languages...)
+	entry := supportedUILocales[index]
+	return entry.tag, entry.label
+}
+
 // defaultCheckinInstructions is what a project without its own instructions
 // runs, and what the editor shows. Each argument is a language tag or an
 // Accept-Language header, in order of preference.

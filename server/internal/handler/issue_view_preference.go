@@ -26,7 +26,7 @@ func (h *Handler) resolvePreferenceScope(
 ) (pgtype.UUID, bool) {
 	switch scopeType {
 	case sidebarProjects:
-		if !h.requireProjectWorkbenchEnabled(w, r) {
+		if !h.requireMulticaV1Enabled(w, r) {
 			return pgtype.UUID{}, false
 		}
 		member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(wsUUID))

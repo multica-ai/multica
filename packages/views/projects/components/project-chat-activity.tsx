@@ -4,7 +4,7 @@ import { createContext, use, useEffect, useRef, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ProjectChatActivity } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { isProjectWorkbenchEnabled } from "@multica/core/feature-flags";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { notificationPreferenceOptions } from "@multica/core/notification-preferences/queries";
 import { projectKeys } from "@multica/core/projects/queries";
@@ -26,7 +26,7 @@ export function ProjectActivityProvider({ children }: { children: ReactNode }) {
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
   const user = useAuthStore(s => s.user?.id);
-  const enabled = !!user && !!wsId && !!workspace?.feature_flags?.[MULTICA_V1_FLAG];
+  const enabled = !!user && !!wsId && isProjectWorkbenchEnabled(workspace);
   const qc = useQueryClient();
   const foreground = useAppForeground();
   const { t } = useT("projects");

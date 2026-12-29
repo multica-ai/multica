@@ -473,4 +473,34 @@ describe("useIssueTextSave", () => {
     expect(held).toHaveLength(1);
     expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
   });
+
+  it.each([
+    ["the next person has yet to sign in", undefined],
+    ["the same person is back", "user-1"],
+  ])("sends nothing left over from an ended session when %s", async (_when, userId) => {
+    const held = holdSaves();
+    const { result, unmount } = render();
+    act(() => result.current.save({ text: "One", base: "Saved text" }));
+    act(() => result.current.save({ text: "Two", base: "Saved text" }));
+    await flush();
+    act(() => resetAllRegisteredDrafts());
+    unmount();
+    auth.userId = userId;
+    act(() => held[0]!.land());
+    await flush();
+    expect(held).toHaveLength(1);
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
+  });
+
+  it("neither sends nor keeps what an editor hands over as signing out closes it", async () => {
+    const held = holdSaves();
+    const { result } = render();
+    act(() => resetAllRegisteredDrafts());
+    auth.userId = undefined;
+    act(() => result.current.save({ text: "Edited", base: "Saved text" }));
+    act(() => result.current.keep({ text: "Edited", base: "Saved text" }));
+    await flush();
+    expect(held).toHaveLength(0);
+    expect(getUnsavedIssueText(DESCRIPTION)).toBeUndefined();
+  });
 });

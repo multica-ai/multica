@@ -215,19 +215,37 @@ export function ActivityHeatmap({
   return (
     <div className="space-y-4">
       <div className="flex flex-col items-center gap-2">
-        <div className="overflow-x-auto">
-          <svg width={svgWidth} height={svgHeight} className="block">
-            {monthLabels.map((m) => (
-              <text
-                key={`${m.label}-${m.week}`}
-                x={labelWidth + m.week * (CELL_SIZE + CELL_GAP)}
-                y={10}
-                className="fill-muted-foreground"
-                fontSize={9}
-              >
-                {m.label}
-              </text>
-            ))}
+        {/* `max-w-full` is what makes this scroll: as a centred flex item it
+            would otherwise size to the grid and spill out of a narrow card.
+            The reversed row starts the scroll at the newest week. */}
+        <div className="flex max-w-full flex-row-reverse overflow-x-auto">
+          <svg
+            width={svgWidth}
+            height={svgHeight}
+            className="block shrink-0"
+          >
+            {monthLabels.map((m) => {
+              // A label can be wider than its column (French "sept.", Russian
+              // "февр."). In the last column it would run past the SVG edge,
+              // so it ends at the last cell instead of starting there.
+              const isLastWeek = m.week === HEATMAP_WEEKS - 1;
+              return (
+                <text
+                  key={`${m.label}-${m.week}`}
+                  x={
+                    isLastWeek
+                      ? svgWidth - CELL_GAP
+                      : labelWidth + m.week * (CELL_SIZE + CELL_GAP)
+                  }
+                  y={10}
+                  textAnchor={isLastWeek ? "end" : undefined}
+                  className="fill-muted-foreground"
+                  fontSize={9}
+                >
+                  {m.label}
+                </text>
+              );
+            })}
             {weekdayLabels.map((label, i) =>
               LABELED_WEEKDAY_INDICES.has(i) ? (
                 <text

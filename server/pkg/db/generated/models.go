@@ -464,6 +464,19 @@ type AutopilotTrigger struct {
 	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
 }
 
+type BrowserPush struct {
+	Endpoint       string             `json:"endpoint"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	LoginID        string             `json:"login_id"`
+	P256dh         string             `json:"p256dh"`
+	AuthSecret     string             `json:"auth_secret"`
+	ApplicationKey string             `json:"application_key"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	FocusedTab     string             `json:"focused_tab"`
+	FocusedUntil   pgtype.Timestamptz `json:"focused_until"`
+	Classic        bool               `json:"classic"`
+}
+
 type ChannelBindingToken struct {
 	TokenHash      string             `json:"token_hash"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
@@ -1102,18 +1115,19 @@ type EntitlementFeatureAttempt struct {
 }
 
 type EntitlementLimitOverage struct {
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	Gate            string             `json:"gate"`
-	PeriodStart     pgtype.Timestamptz `json:"period_start"`
-	PeriodEnd       pgtype.Timestamptz `json:"period_end"`
-	LimitValue      int64              `json:"limit_value"`
-	PeakUsage       int64              `json:"peak_usage"`
-	ObservedCount   int64              `json:"observed_count"`
-	EnforcedCount   int64              `json:"enforced_count"`
-	FirstExceededAt pgtype.Timestamptz `json:"first_exceeded_at"`
-	LastExceededAt  pgtype.Timestamptz `json:"last_exceeded_at"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
+	Gate                    string             `json:"gate"`
+	PeriodStart             pgtype.Timestamptz `json:"period_start"`
+	PeriodEnd               pgtype.Timestamptz `json:"period_end"`
+	LimitValue              int64              `json:"limit_value"`
+	PeakUsage               int64              `json:"peak_usage"`
+	ObservedCount           int64              `json:"observed_count"`
+	EnforcedCount           int64              `json:"enforced_count"`
+	FirstExceededAt         pgtype.Timestamptz `json:"first_exceeded_at"`
+	LastExceededAt          pgtype.Timestamptz `json:"last_exceeded_at"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
+	RejectionNotifiedLimits []int64            `json:"rejection_notified_limits"`
 }
 
 type Feedback struct {
@@ -2384,6 +2398,7 @@ type StorageCleanupPreviewAttachment struct {
 	AttachmentID pgtype.UUID `json:"attachment_id"`
 	IssueID      pgtype.UUID `json:"issue_id"`
 	CommentID    pgtype.UUID `json:"comment_id"`
+	Unused       bool        `json:"unused"`
 }
 
 type SysCronExecution struct {
@@ -2565,6 +2580,9 @@ type User struct {
 	GitName               pgtype.Text        `json:"git_name"`
 	GitEmail              pgtype.Text        `json:"git_email"`
 	LayoutTourSeenAt      pgtype.Timestamptz `json:"layout_tour_seen_at"`
+	SuspendedAt           pgtype.Timestamptz `json:"suspended_at"`
+	SuspendedBy           pgtype.Text        `json:"suspended_by"`
+	SuspendedReason       pgtype.Text        `json:"suspended_reason"`
 }
 
 type UserComposioConnection struct {
@@ -2853,7 +2871,7 @@ type WorkspaceObjectPurge struct {
 type WorkspaceShareLink struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Code        string             `json:"code"`
+	Code        pgtype.Text        `json:"code"`
 	CreatedBy   pgtype.UUID        `json:"created_by"`
 	Role        string             `json:"role"`
 	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
@@ -2861,4 +2879,8 @@ type WorkspaceShareLink struct {
 	UseCount    int32              `json:"use_count"`
 	IsActive    bool               `json:"is_active"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	// Hex SHA-256 of the invite code; joins and previews look links up by it.
+	CodeHash pgtype.Text `json:"code_hash"`
+	// AES-256-GCM sealed invite code (agentsecret v1). Authoritative when non-NULL; code then holds NULL.
+	CodeSealed []byte `json:"code_sealed"`
 }

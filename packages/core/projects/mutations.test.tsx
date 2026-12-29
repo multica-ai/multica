@@ -21,7 +21,7 @@ import {
   pruneIssueSurfaceViewStates,
 } from "../issues/stores/surface-view-store";
 import { issueKeys } from "../issues/queries";
-import { ProjectDeletionOfflineError, useDeleteProject, useUpdateProject } from "./mutations";
+import { ProjectDeletionOfflineError, useDeleteProject, useProjectWithPendingUpdates, useUpdateProject } from "./mutations";
 
 vi.mock("../hooks", () => ({
   useWorkspaceId: () => "ws-1",
@@ -383,5 +383,65 @@ describe("useUpdateProject", () => {
     });
 
     expect(qc.getQueryState(tableKey)?.isInvalidated).toBe(false);
+  });
+
+  it("keeps a second change while the read after the first save is still out", async () => {
+    const detailKey = projectKeys.detail("ws-1", "p1");
+    const before = { id: "p1", title: "Before" } as Project;
+    qc.setQueryData(detailKey, before);
+    const reads: ((project: Project) => void)[] = [];
+    const { result } = renderHook(
+      () => ({
+        detail: useQuery({
+          queryKey: detailKey,
+          queryFn: () => new Promise<Project>((resolve) => { reads.push(resolve); }),
+          staleTime: Infinity,
+        }),
+        update: useUpdateProject(),
+      }),
+      { wrapper: createWrapper(qc) },
+    );
+
+    await act(async () => { await result.current.update.mutateAsync({ id: "p1", title: "First" }); });
+    await waitFor(() => expect(reads).toHaveLength(1));
+
+    let finish = () => {};
+    updateProject.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    act(() => result.current.update.mutate({ id: "p1", title: "Second" }));
+    await waitFor(() => expect(result.current.detail.data?.title).toBe("Second"));
+    await act(async () => { reads[0]!({ ...before, title: "First" }); });
+    expect(result.current.detail.data?.title).toBe("Second");
+
+    await act(async () => { finish(); });
+    await waitFor(() => expect(reads).toHaveLength(2));
+  });
+
+  it("saves one project's changes in order, showing each at once and reading back only after the last", async () => {
+    const detailKey = projectKeys.detail("ws-1", "p1");
+    const saved = { id: "p1", title: "Before", checkin_enabled: true } as Project;
+    qc.setQueryData(detailKey, saved);
+    const finish: (() => void)[] = [];
+    updateProject.mockImplementation(() => new Promise<void>((resolve) => { finish.push(resolve); }));
+    const { result } = renderHook(
+      () => ({ update: useUpdateProject("p1"), shown: useProjectWithPendingUpdates(saved) }),
+      { wrapper: createWrapper(qc) },
+    );
+
+    act(() => result.current.update.mutate({ id: "p1", title: "First" }));
+    act(() => result.current.update.mutate({ id: "p1", checkin_enabled: false }));
+    await waitFor(() => expect(result.current.shown).toMatchObject({ title: "First", checkin_enabled: false }));
+    expect(updateProject).toHaveBeenCalledTimes(1);
+
+    await act(async () => { finish[0]!(); });
+    await waitFor(() => expect(updateProject).toHaveBeenCalledTimes(2));
+    expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    expect(result.current.shown.checkin_enabled).toBe(false);
+
+    // A read between the two saves puts the older project back in the cache.
+    act(() => { qc.setQueryData(detailKey, { ...saved, title: "First" }); });
+    await act(async () => { finish[1]!(); });
+    await waitFor(() => expect(qc.getQueryState(detailKey)?.isInvalidated).toBe(true));
+    expect(qc.getQueryData(detailKey)).toMatchObject({ title: "First", checkin_enabled: false });
+    expect(result.current.shown).toBe(saved);
   });
 });

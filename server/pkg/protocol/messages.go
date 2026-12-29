@@ -40,8 +40,9 @@ const (
 	DaemonCapabilityTaskCheckV1 = "task-check-v1"
 	// DaemonCapabilityLocalPRHintV1 is a server capability, sent in the
 	// WebSocket heartbeat ack: the server pushes EventDaemonLocalPRsChanged to
-	// this connection. Only then may the daemon poll a workspace without local
-	// PRs at its long safety-net interval (MUL-12420).
+	// this connection for the workspaces its runtimes belong to. Only then may
+	// the daemon poll a workspace without local PRs at its long safety-net
+	// interval (MUL-12420).
 	DaemonCapabilityLocalPRHintV1 = "local-pr-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
@@ -137,6 +138,7 @@ const (
 	TaskSupplementFailureProviderRejected = "provider_rejected"
 	TaskSupplementFailureTimeout          = "timeout"
 	TaskSupplementFailureTurnEnded        = "turn_ended"
+	TaskSupplementFailureTurnMissed       = "turn_missed"
 
 	// AppCapabilityChatDraftRestoreV1 is advertised (X-Client-Capabilities) by
 	// app clients that understand the durable draft-restore recovery path:
@@ -402,7 +404,7 @@ type TaskMessagePayload struct {
 	TaskID  string         `json:"task_id"`
 	IssueID string         `json:"issue_id,omitempty"`
 	Seq     int            `json:"seq"`
-	Type    string         `json:"type"`              // "text", "tool_use", "tool_result", "error"
+	Type    string         `json:"type"`              // "text", "thinking", "tool_use", "tool_result", "error", "notice"
 	Tool    string         `json:"tool,omitempty"`    // tool name for tool_use/tool_result
 	Content string         `json:"content,omitempty"` // text content
 	Input   map[string]any `json:"input,omitempty"`   // tool input (tool_use only)
@@ -503,11 +505,12 @@ const (
 	// tripped).
 	ChatMessageKindProjectNotice = "project_notice"
 	// ChatContextCompactedNoticeText is the canonical English body written on
-	// a project_notice row when a long chat session rolls over to a fresh
-	// underlying model session (auto idle rollover or manual organize-context).
+	// a project_notice row when the user triggers manual "Organize context" to
+	// rotate to a fresh underlying model session (and retained for historical
+	// notices from earlier auto-rollovers).
 	// Updated clients localize this canonical notice into a subtle hairline
 	// divider, while older web/desktop/mobile clients still render it cleanly
-	// as a centered project_notice without schema breakage (MUL-11913).
+	// as a centered project_notice without schema breakage (MUL-11913, MUL-12506).
 	ChatContextCompactedNoticeText = "Earlier context organized"
 	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
 	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out

@@ -34,9 +34,11 @@ func (s queriesAgentSecretState) HasSealedAgentSecrets(ctx context.Context) (boo
 // database already holds keys or sealed values: starting without them would
 // leave those agents unable to run, so that is a configuration error rather
 // than a degraded mode.
-func loadAgentSecrets(ctx context.Context, queries *db.Queries) (*agentsecret.Codec, error) {
-	state := queriesAgentSecretState{queries}
-	return loadAgentSecretsWith(ctx, datakey.Options{Store: state}, state)
+//
+// keys reads the key table for the codec's whole lifetime. It must not share
+// the request pool (see newDataKeyDBPool).
+func loadAgentSecrets(ctx context.Context, queries *db.Queries, keys datakey.KeyStore) (*agentsecret.Codec, error) {
+	return loadAgentSecretsWith(ctx, datakey.Options{Store: keys}, queriesAgentSecretState{queries})
 }
 
 func loadAgentSecretsWith(ctx context.Context, opts datakey.Options, state agentSecretState) (*agentsecret.Codec, error) {

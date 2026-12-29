@@ -43,6 +43,7 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     autopilot_paused: t(($) => $.types.autopilot_paused),
     autopilot_quota_exceeded: t(($) => $.types.autopilot_quota_exceeded),
     app_tool_calls_quota_exceeded: t(($) => $.types.app_tool_calls_quota_exceeded),
+    storage_quota_exceeded: t(($) => $.types.storage_quota_exceeded),
     children_done: t(($) => $.types.children_done),
     blockers_done: t(($) => $.types.blockers_done),
     project_owner_joined: t(($) => $.types.project_owner_joined),
@@ -165,6 +166,8 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       );
     case "app_tool_calls_quota_exceeded":
       return <span>{t(($) => $.labels.app_tool_calls_quota_blocked)}</span>;
+    case "storage_quota_exceeded":
+      return <span>{t(($) => $.labels.storage_quota_blocked)}</span>;
     case "children_done": {
       // The stage arrives as a JSON number; details are typed as strings.
       const stage = details.stage != null ? String(details.stage) : "";

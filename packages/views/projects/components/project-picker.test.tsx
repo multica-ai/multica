@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { recentProjectIds, recordProjectUse } from "@multica/core/projects";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enProjects from "../../locales/en/projects.json";
@@ -8,7 +9,12 @@ import enIssues from "../../locales/en/issues.json";
 import { ProjectPicker } from "./project-picker";
 import { ClearablePillButton, PillButton } from "../../common/pill-button";
 
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "me" } }),
+}));
+
 vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({}),
   useQuery: () => ({
     data: [
       { id: "project-1", title: "Launch Command Center", icon: null },
@@ -55,7 +61,30 @@ function renderPicker(props: Partial<React.ComponentProps<typeof ProjectPicker>>
 
 const SEARCH_PLACEHOLDER = "Search projects...";
 
+beforeEach(() => localStorage.clear());
+
 describe("ProjectPicker", () => {
+  it("pins clear, then a visit, and promotes the next pick only on reopening", async () => {
+    const user = userEvent.setup();
+    const rows = () => Array.from(document.querySelectorAll("button[data-picker-item]"), (row) => row.textContent);
+    recordProjectUse("me", "workspace-1", "project-3");
+    render(<CreateDialogHarness onUpdate={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: /no project/i }));
+    expect(rows()).toEqual(["No project", "数据透明化", "Launch Command Center", "Mobile Web"]);
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    await expectClosed();
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    expect(rows()).toEqual(["No project", "Mobile Web", "数据透明化", "Launch Command Center"]);
+  });
+
+  it("does not record tentative choices when the host owns submission", async () => {
+    const user = userEvent.setup();
+    renderPicker({ recordPicks: false });
+    await user.click(screen.getByRole("button", { name: /launch command center/i }));
+    await user.click(screen.getByRole("button", { name: /mobile web/i }));
+    expect(recentProjectIds("me", "workspace-1")).toEqual([]);
+  });
+
   it("renders the trigger alone — the pill carries no inline clear control", () => {
     // Regression: the clear × used to be an absolutely-positioned sibling
     // overlaying the trigger, and only the picker's own default trigger
@@ -129,6 +158,8 @@ describe("ProjectPicker", () => {
       clientWidth: { configurable: true, value: 120 },
     });
 
+    // A key press marks the focus that follows as keyboard focus.
+    fireEvent.keyDown(document.body, { key: "Tab" });
     await act(async () => {
       shortRow.focus();
     });

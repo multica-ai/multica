@@ -79,16 +79,17 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	if task.PriorSessionResumeUnavailable {
 		b.WriteString(sessionContinuityNoticeFor(task))
 	}
-	resuming := task.PriorSessionID != "" && !opts.forFreshFallback
+	resuming := task.PriorSessionID != ""
 	var prior *sessionContextSnapshot
 	if resuming && !task.PriorSessionResumeUnavailable && opts.priorContext != nil {
 		prior = opts.priorContext
 	}
 
 	const (
-		clearOnBehalfOfBlock  = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
-		clearGitIdentityBlock = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
-		clearConnectedApps    = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
+		clearOnBehalfOfBlock   = "## On Behalf Of\n\nThis turn has no specific triggering user; apply default workspace and runtime-owner rules.\n\n"
+		clearMemberLocaleBlock = "## Member UI Language\n\nNo saved UI language is set for this member; follow their explicit language instruction or current conversation language.\n\n"
+		clearGitIdentityBlock  = "## Managed Git Identity\n\nManaged Bot Git identity is no longer active for this turn; follow the default checkout Git identity rules.\n\n"
+		clearConnectedApps     = "## Connected Apps\n\nUpdated: no external apps are attached to this run.\n\n"
 	)
 
 	onBehalfOf := execenv.BuildOnBehalfOfBlock(task.InitiatorName, task.InitiatorEmail)
@@ -105,6 +106,23 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 			b.WriteString(onBehalfOf)
 		} else {
 			b.WriteString(clearOnBehalfOfBlock)
+		}
+	}
+
+	if task.IsProjectMainChat {
+		memberLocale := execenv.BuildProjectChatMemberLanguageBlock(task.ProjectChatMemberLocale)
+		memberLocaleHash := hashNonEmptyContext(memberLocale)
+		switch {
+		case prior == nil:
+			if memberLocale != "" {
+				b.WriteString(memberLocale)
+			}
+		case memberLocaleHash != prior.MemberLocaleHash:
+			if memberLocale != "" {
+				b.WriteString(memberLocale)
+			} else {
+				b.WriteString(clearMemberLocaleBlock)
+			}
 		}
 	}
 
@@ -236,7 +254,6 @@ type promptOpts struct {
 	worktreeBase                string
 	worktreeCommitsAllLeftovers bool
 	priorContext                *sessionContextSnapshot
-	forFreshFallback            bool
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
 }
 
@@ -299,14 +316,6 @@ func WithWorktreeCommitsAllLeftovers() PromptOption {
 // (MUL-11662). Ignored automatically on fresh or resume-fallback turns.
 func WithPriorContextSnapshot(snap *sessionContextSnapshot) PromptOption {
 	return func(o *promptOpts) { o.priorContext = snap }
-}
-
-// WithFreshFallbackContext marks a prompt built specifically as
-// ExecOptions.FreshFallbackPrompt for a brand-new thread created after a live
-// resume RPC fails. It emits non-empty Turn-1 baselines without emitting
-// resumed-session "no longer active" clear notices for empty fields.
-func WithFreshFallbackContext() PromptOption {
-	return func(o *promptOpts) { o.forFreshFallback = true }
 }
 
 // WithGitHubCLIAuthMode records the turn's effective GitHub CLI authentication

@@ -4186,3 +4186,18 @@ describe("listRecentDesktopClients schema validation", () => {
     }
   });
 });
+
+it("keeps browser subscription secrets out of the request observer and fails closed on schema drift", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ active: "yes" })));
+  const onStart = vi.fn();
+  setApiRequestObserver({ onStart, onEnd: vi.fn() });
+  try {
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.browserPush({ action: "subscribe", user_id: "member",
+      subscription: { endpoint: "https://example.org/private" } }))
+      .resolves.toEqual({ public_key: "", active: false });
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ body: null }));
+  } finally {
+    setApiRequestObserver(null);
+  }
+});

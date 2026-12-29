@@ -1,4 +1,4 @@
-import { useImperativeHandle, type Ref } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -99,14 +99,17 @@ vi.mock("../../editor/title-editor", () => ({
   }: {
     defaultValue?: string;
     placeholder?: string;
-    onBlur?: (value: string) => void;
-  }) => (
-    <input
-      aria-label={placeholder}
-      defaultValue={defaultValue}
-      onBlur={(event) => onBlur?.(event.target.value)}
-    />
-  ),
+    onBlur?: (value: string, base: string) => void;
+  }) => {
+    const [base] = useState(defaultValue ?? "");
+    return (
+      <input
+        aria-label={placeholder}
+        defaultValue={base}
+        onBlur={(event) => onBlur?.(event.target.value, base)}
+      />
+    );
+  },
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: mocks.copyText }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -207,12 +210,13 @@ function renderPage(search = "") {
     hash: "",
     getShareableUrl: (path) => `https://multica.test${path}`,
   };
-  renderWithI18n(
+  const ui = () => (
     <NavigationProvider value={adapter}>
       <SquadDetailPage />
-    </NavigationProvider>,
+    </NavigationProvider>
   );
-  return adapter;
+  const { rerender } = renderWithI18n(ui());
+  return { ...adapter, rerender: () => rerender(ui()) };
 }
 
 function section(name: string) {
@@ -408,6 +412,21 @@ describe("SquadDetailPage", () => {
     expect(screen.getByRole("textbox", { name: "Squad name" })).toHaveValue("Strike Team");
   });
 
+  it("keeps a name someone else saved when the edit over it is undone", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderPage();
+
+    const name = screen.getByRole("textbox", { name: "Squad name" });
+    await user.type(name, "!");
+    seed({ ...SQUAD, name: "Night Shift" });
+    rerender();
+    await user.type(name, "{Backspace}");
+    expect(name).toHaveValue("Strike Team");
+    await user.tab();
+    expect(mocks.api.updateSquad).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Squad name" })).toHaveValue("Night Shift");
+  });
+
   it("edits the description in place: blur saves, Escape discards", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -518,5 +537,17 @@ describe("SquadDetailPage", () => {
     expect(screen.getByRole("link", { name: "Squads" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Squad not found" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "All squads" })).toBeInTheDocument();
+  });
+
+  it("renders the briefs hint as a paragraph outside the fixed-height heading row and keeps agent tabs single-line", () => {
+    renderPage();
+    const briefsSection = section("What members receive");
+    const heading = within(briefsSection).getByRole("heading", { level: 2, name: "What members receive" });
+    const hint = within(briefsSection).getByText("Added to every run on an issue assigned to this squad");
+    expect(hint.tagName).toBe("P");
+    expect(heading.parentElement?.contains(hint)).toBe(false);
+    for (const tab of within(briefsSection).getAllByRole("tab")) {
+      expect(tab).toHaveClass("whitespace-nowrap");
+    }
   });
 });

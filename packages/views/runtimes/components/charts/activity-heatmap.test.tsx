@@ -91,3 +91,55 @@ describe("ActivityHeatmap localization", () => {
     expect(titles.some((title) => title?.endsWith(": 无活动"))).toBe(true);
   });
 });
+
+// jsdom has no layout engine, so this pins the constraint rather than pixels:
+// a centred flex item is sized by its content, so without a max width the
+// scroll container grows to the full grid and spills out of a narrow card.
+describe("ActivityHeatmap in a narrow card", () => {
+  it("caps the scroll container at the card width", () => {
+    const { container } = renderWithI18n(
+      <ActivityHeatmap usage={USAGE} tz="Asia/Shanghai" />,
+    );
+
+    const scroller = container.querySelector("svg")?.parentElement;
+    expect(scroller?.classList).toContain("overflow-x-auto");
+    expect(scroller?.classList).toContain("max-w-full");
+  });
+
+  it("stays exactly as wide as the grid, so a 522px card needs no scrolling", () => {
+    const { container } = renderWithI18n(
+      <ActivityHeatmap usage={USAGE} tz="Asia/Shanghai" />,
+    );
+
+    // 28px weekday gutter + 26 weeks of 16px cells with 3px gaps.
+    expect(container.querySelector("svg")?.getAttribute("width")).toBe("522");
+  });
+});
+
+describe("ActivityHeatmap when a month starts in the last column", () => {
+  beforeAll(() => {
+    vi.useFakeTimers();
+    // Tuesday; the last column starts on Monday 7 September.
+    vi.setSystemTime(new Date("2026-09-08T12:00:00Z"));
+  });
+
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
+  it("right-aligns only that month label to the last cell", () => {
+    const { container } = renderWithI18n(
+      <ActivityHeatmap usage={USAGE} tz="UTC" />,
+      { locale: "fr" },
+    );
+
+    const months = Array.from(container.querySelectorAll('svg text[y="10"]'));
+    const last = months.at(-1);
+    expect(last?.textContent).toBe("sept.");
+    expect(last?.getAttribute("text-anchor")).toBe("end");
+    expect(last?.getAttribute("x")).toBe("519");
+    expect(
+      months.slice(0, -1).some((m) => m.getAttribute("text-anchor") === "end"),
+    ).toBe(false);
+  });
+});

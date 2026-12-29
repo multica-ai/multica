@@ -41,6 +41,29 @@ func registeredWorktreeCount(t *testing.T, repo string) int {
 	return count
 }
 
+// repositoryLocked reports what a sibling task would find right now: a second
+// open file description is excluded exactly like another process.
+func repositoryLocked(t *testing.T, repo string) bool {
+	t.Helper()
+	lockPath, err := gitRootLockPath(repo)
+	if err != nil {
+		t.Fatalf("gitRootLockPath: %v", err)
+	}
+	f, err := openLockFile(lockPath)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer f.Close()
+	ok, err := lockFileExclusiveNonBlocking(f)
+	if err != nil {
+		t.Fatalf("try the repository lock: %v", err)
+	}
+	if ok {
+		unlockFile(f)
+	}
+	return !ok
+}
+
 // Deleting a worktree takes as long as whatever the agent left in it — an
 // installed node_modules is tens of seconds — and sibling tasks on the same
 // repository queue on the git lock behind it until they time out (#11829).
@@ -52,25 +75,10 @@ func TestFinalizeDeletesTheWorktreeAfterReleasingTheRepositoryLock(t *testing.T)
 	writeFile(t, filepath.Join(wt.Path, "agent.txt"), "agent work\n")
 	writeFile(t, filepath.Join(wt.Path, "node_modules", "dep", "index.js"), "dependency\n")
 
-	lockPath, err := gitRootLockPath(repo)
-	if err != nil {
-		t.Fatalf("gitRootLockPath: %v", err)
-	}
 	var deleted []string
 	swapDetachedWorktreeRemoval(t, func(dir string) error {
-		// A second open file description is excluded exactly like a sibling
-		// task's process, so this is what that sibling would see right now.
-		f, err := openLockFile(lockPath)
-		if err != nil {
-			t.Fatalf("open lock file: %v", err)
-		}
-		ok, lockErr := lockFileExclusiveNonBlocking(f)
-		if ok {
-			unlockFile(f)
-		}
-		f.Close()
-		if lockErr != nil || !ok {
-			t.Errorf("the repository lock is still held while the worktree is deleted (ok=%v, err=%v)", ok, lockErr)
+		if repositoryLocked(t, repo) {
+			t.Error("the repository lock is still held while the worktree is deleted")
 		}
 		if _, statErr := os.Lstat(wt.Path); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("worktree path still occupied when deletion starts: %v", statErr)

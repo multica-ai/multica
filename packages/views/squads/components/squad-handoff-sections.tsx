@@ -155,11 +155,10 @@ export function SquadBriefsSection({
     briefs[0];
 
   return (
-    <ObjectSection
-      title={t(($) => $.handoff.brief_title)}
-      // The section's caption slot, used here for where the brief goes.
-      count={t(($) => $.handoff.brief_hint)}
-    >
+    <ObjectSection title={t(($) => $.handoff.brief_title)}>
+      <p className="text-caption text-muted-foreground">
+        {t(($) => $.handoff.brief_hint)}
+      </p>
       {isPending ? (
         <Skeleton className="h-40 w-full rounded-lg" />
       ) : selected ? (
@@ -175,7 +174,7 @@ export function SquadBriefsSection({
                   aria-selected={active}
                   onClick={() => setSelectedId(b.member_id)}
                   className={cn(
-                    "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-label transition-colors",
+                    "flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-label transition-colors",
                     active
                       ? "bg-background font-medium text-foreground shadow-surface"
                       : "text-muted-foreground hover:text-foreground",

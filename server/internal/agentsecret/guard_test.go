@@ -23,6 +23,8 @@ var guardedRowFields = map[string][]string{
 	"WorkspaceMcpServer":            {"Config", "ConfigSealed"},
 	"ListAgentMcpServersRow":        {"Config", "ConfigSealed"},
 	"ListEnabledAgentMcpServersRow": {"Config", "ConfigSealed"},
+	"WorkspaceShareLink":            {"Code", "CodeSealed"},
+	"ListShareLinksByWorkspaceRow":  {"Code", "CodeSealed"},
 }
 
 // guardedParamFields are the query parameters that write those columns. The
@@ -33,6 +35,7 @@ var guardedParamFields = map[string][]string{
 	"UpdateAgentCustomEnvParams":     {"CustomEnv", "CustomEnvSealed"},
 	"CreateWorkspaceMcpServerParams": {"Config", "ConfigSealed"},
 	"UpdateWorkspaceMcpServerParams": {"Config", "ConfigSealed"},
+	"CreateShareLinkParams":          {"Code", "CodeSealed"},
 }
 
 const codecHelpersFile = "internal/handler/agent_secrets.go"
@@ -43,6 +46,7 @@ var paramWriterFiles = map[string]bool{
 	"internal/handler/agent_env.go":         true,
 	"internal/handler/agent_env_batch.go":   true,
 	"internal/handler/workspace_mcp_api.go": true,
+	"internal/handler/share_link.go":        true,
 }
 
 func allowedAccess(file, typeName string) bool {
