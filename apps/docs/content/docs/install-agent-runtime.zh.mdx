@@ -68,7 +68,7 @@ Multica 当前会检测以下命令：
 
 | 工具 | 最低版本 |
 | --- | --- |
-| Antigravity | 1.1.10 |
+| Antigravity | 1.1.15 |
 | Claude Code | 2.0.0 |
 | Codex | 0.100.0 |
 | Copilot | 1.0.0 |
@@ -117,9 +117,19 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 用 `codearts run --model provider/model "只回复 OK"` 验证非交互模式，只验证 TUI 不够。当前 CodeArts CLI 可能允许自定义 provider 在 TUI 中工作，但 `run`、`models` 和 `serve` 仍要求配置 [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html)。Multica 可以从 `~/.codeartsdoer/codearts_cli.json` 或 `.jsonc` 发现自定义模型，但每次运行都使用 `codearts run`，因此仍遵循该命令的授权要求。
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+如果你只安装了 Codex Desktop 而没有在 `PATH` 上单独安装 `codex` CLI，守护进程会自动发现桌面应用自带的 CLI：
+
+- **macOS**：按顺序检查 `/Applications` 和 `~/Applications` 中的 `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex` 以及旧版 `Codex.app/Contents/Resources/codex`。
+- **Windows**：先检查 `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` 下的用户级副本（按目录修改时间从新到旧），再检查 `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` 下的 MSIX 打包可执行文件（按版本号从高到低）。
+
+显式设置的 `MULTICA_CODEX_PATH` 以及 `PATH` 上的 `codex` 优先于桌面应用自带路径。
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
-先安装 Node.js 20+ 并运行 `npm install -g @deepseek-ai/dsh`，再为它安装 Multica 运行时 profile。这个 bundle 实现了 Multica 驱动的 `--stdio` 协议，单独的 `dsh` 因此无法直接使用。启动守护进程前，设置 `DEEPSEEK_API_KEY`（或保存在 dsh 自身的设置中）。
+DSH CLI 有两种安装方式：安装 Node.js 20+ 后运行 `npm install -g @deepseek-ai/dsh`，或者安装下文介绍的桌面应用，它们自带 CLI。如果终端的 `PATH` 上没有 `dsh`，请把下面命令里的 `dsh` 换成应用内启动脚本的绝对路径。然后为它安装 Multica 运行时 profile。这个 bundle 实现了 Multica 驱动的 `--stdio` 协议，单独的 `dsh` 因此无法直接使用。启动守护进程前，设置 `DEEPSEEK_API_KEY`（或保存在 dsh 自身的设置中）。
 
 **安装 profile。** 把 `MULTICA_DSH_PROFILE_BUNDLE` 设为要安装的 bundle，守护进程会替你安装；也可以自己执行 `dsh plugin --profile multica add <bundle>`。`<bundle>` 可以是 `dsh plugin` 接受的任意形式：npm 包名、目录，或打包好的 tarball。Multica 自己的桥接实现在 [multica-ai/dsh-multica-runtime](https://github.com/multica-ai/dsh-multica-runtime)，目前还没有发布到公共 npm registry（[multica#6936](https://github.com/multica-ai/multica/issues/6936)）。现阶段自托管团队从该仓库自行构建，把变量指向构建产物目录；运行守护进程的机器和构建机器不是同一台时，指向 `npm pack` 产出的 tarball。桥接发布之后，直接填包名最省事。
 
@@ -129,7 +139,15 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 优先使用你们自己发布或构建的产物。这个值会在没有二次确认的情况下装进每一台守护进程宿主的 DSH 家目录，填一个未经审查的第三方包，就是做了一次供应链决策。
 </Callout>
 
-**DSH Desktop。** 装的是 DeepSeek Harness Desktop 而不是 npm 包时，守护进程也会去找这个应用生成的 CLI shim，位置在它自己的用户级数据目录下：macOS 是 `~/Library/Application Support/DSH Desktop`，Windows 是 `%APPDATA%\DSH Desktop`。Windows 上这是漫游应用数据目录，不是安装目录：应用本身装在 Program Files 或 `%LOCALAPPDATA%\Programs`，它驱动的 CLI 则和其他用户级状态放在一起。这些路径里的版本层是生成的 id，守护进程会逐个枚举，优先取最新的一份。PATH 上不需要别的东西，生成的 shim 会用绝对路径调用应用自带的运行时。DSH Desktop 装在非默认位置时，用 `MULTICA_DSH_PATH` 指向那个 shim。
+**官方 DeepSeek Harness 桌面版**。在 macOS 上，守护进程会在 `/Applications` 和 `~/Applications` 下查找应用内置的 `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，所以不必在应用里注册 `dsh` 命令。没有注册时，手动安装、迁移或探测 profile 都要使用这个启动脚本的绝对路径，并加上引号。例如：
+
+```bash
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" --profile multica --probe
+```
+
+`PATH` 上的 `dsh` 和社区版应用都优先于这个启动脚本。如果仍想使用它，或者应用安装在其他位置，请将 `MULTICA_DSH_PATH` 设为它的绝对路径。
+
+**社区版 DSH Desktop**。守护进程也会查找这个应用生成的 CLI shim，位置在它自己的用户级数据目录下：macOS 是 `~/Library/Application Support/DSH Desktop`，Windows 是 `%APPDATA%\DSH Desktop`。Windows 上这是漫游应用数据目录，不是安装目录：应用本身装在 Program Files 或 `%LOCALAPPDATA%\Programs`，它驱动的 CLI 则和其他用户级状态放在一起。这些路径里的版本层是生成的 id，守护进程会逐个枚举，优先取最新的一份。PATH 上不需要别的东西，生成的 shim 会用绝对路径调用应用自带的运行时。DSH Desktop 装在非默认位置时，用 `MULTICA_DSH_PATH` 指向那个 shim。
 
 **升级 DSH 后。** 如果探测提示 profile 中的核心包不兼容，先备份守护进程诊断中指出的配置文件。检查 `@deepseek-ai/dsh-agent`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-llm` 的本地覆盖：尽量使用应用自带的核心包，或让覆盖版本与已安装的 DSH 版本匹配。保留需要的独立插件和钩子，不要删除所有依赖。修复后重新运行 `dsh --profile multica --probe`。Multica 会将这种已确认的兼容性拒绝报告为需要手动修复 profile，不会覆盖现有配置。
 
@@ -259,4 +277,4 @@ multica daemon restart
 - [守护进程与运行时](/daemon-runtimes) — 了解在线状态、并发和自定义运行时。
 - [AI 编程工具对照](/providers) — 比较各工具在 Multica 中的能力。
 
-ZCode Desktop 的 macOS 应用包可被自动发现，需要同时安装 Node.js。Linux 下，守护进程通过 PATH 中的 `zcode` 或 `/opt/ZCode/zcode` 自动发现 ZCode Desktop，在后台运行内置 CLI，不打开桌面窗口，无需额外安装 Node.js 或手动配置环境变量。请在桌面端启用可用的 API 连接。模型与思考强度由 ZCode 原生目录提供。详见[运行时对照](/providers#zcode)。
+ZCode Desktop 的 macOS 应用包可被自动发现，需要同时安装 Node.js。Linux 下，守护进程通过 PATH 中的 `zcode` 或 `/opt/ZCode/zcode` 自动发现 ZCode Desktop，在后台运行内置 CLI，不打开桌面窗口，无需额外安装 Node.js 或手动配置环境变量。Windows 下，守护进程只使用 PATH 中的 `zcode`，不会查找 ZCode Desktop。请在 ZCode 中启用可用的 API key 连接；通过登录 ZCode 账号得到的模型无法在 Multica 中运行。模型与思考强度由 ZCode 原生目录提供。详见[运行时对照](/providers#zcode)。

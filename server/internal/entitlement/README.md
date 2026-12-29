@@ -18,7 +18,7 @@ The client reads:
 
 - `schema_version`: only version 1 is accepted.
 - `policy_revision`: the effective-instruction generation, currently fixed at
-  `10` by Cloud and not deployment configuration. Cloud advances it when the
+  `17` by Cloud and not deployment configuration. Cloud advances it when the
   meaning or set of actionable instructions changes, including additive
   instructions; `schema_version` changes only for incompatible wire parsing.
 - `subscription_version`: the workspace's monotonic subscription revision. A
@@ -102,6 +102,10 @@ gate alone, leaving the `guests` feature in the same policy untouched. See
 malformed gate, including a `limit` below 1 or one carrying a period, is `off`
 with reason `gate_missing` or `gate_invalid` for that gate alone. See
 [API request limit](#api-request-limit).
+
+Revision 17 adds `notifications` to an enforced `gates.storage_bytes`. It is
+safe in either order: a consumer released before it ignores the policy, and
+this consumer refuses uploads without a notice until Cloud sends it.
 
 Responses tolerate unknown JSON fields and gates for additive compatibility.
 Unknown schema/action, malformed fields, a missing `autopilot_runs` gate, HTTP
@@ -260,7 +264,8 @@ admitted and counted as `fail_open`.
 
 `storage_bytes` caps the attachment bytes a workspace holds, on every plan:
 Cloud sends Free's flat limit, the paid plan's per-seat limit, or a trial's
-own limit. It carries a `limit` and no period. `service.StorageQuota`
+own limit. It carries a `limit`, no period, and under `enforce` a
+`first_rejection_per_limit` notification policy. `service.StorageQuota`
 (`server/internal/service/storage_quota.go`) checks it.
 
 Usage is not stored: it is `SUM(size_bytes)` over the workspace's attachment
@@ -283,6 +288,16 @@ checked. It is a soft limit: no lock is taken, so uploads in flight when a
 workspace crosses its limit all pass. Attempts are recorded in
 `entitlement_limit_overage` under gate `storage_bytes`, grouped by UTC
 calendar month.
+
+Owners and admins get one `storage_quota_exceeded` Inbox item per limit and
+UTC calendar month, for refused uploads and refused sub-issue copies alike,
+also when the limit returns to one already notified. The notified limits are
+marked in `rejection_notified_limits` on the month's `entitlement_limit_overage`
+row, claimed under its row lock in the transaction that writes the items, so
+concurrent refusals send one notice. A delivery that fails or finds no
+recipient leaves the limit unmarked for the next refusal and never changes the
+`403`. `observe` and files from a messaging channel refuse nothing and send
+nothing.
 
 Clients read `GET /api/workspaces/{id}/storage-usage` (member-readable), which
 returns `action` and, while a limit applies, `used_bytes` and `limit_bytes`;

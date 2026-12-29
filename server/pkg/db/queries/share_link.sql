@@ -1,6 +1,7 @@
 -- name: CreateShareLink :one
-INSERT INTO workspace_share_link (workspace_id, code, created_by, role, expires_at, max_uses)
-VALUES ($1, $2, $3, $4, $5, $6)
+-- code and code_sealed come from the agentsecret codec: exactly one is set.
+INSERT INTO workspace_share_link (workspace_id, code, code_sealed, code_hash, created_by, role, expires_at, max_uses)
+VALUES (@workspace_id, @code, @code_sealed, @code_hash, @created_by, @role, @expires_at, @max_uses)
 RETURNING *;
 
 -- name: ClaimShareLinkByID :one
@@ -16,13 +17,16 @@ WHERE id = $1
 RETURNING *;
 
 -- name: GetActiveShareLinkByCode :one
+-- A link created by a build that predates code_hash has none until
+-- `agent_secrets encrypt` runs, so it is matched by its code.
 SELECT * FROM workspace_share_link
-WHERE code = $1
+WHERE (code_hash = @code_hash::text OR (code_hash IS NULL AND code = @code::text))
   AND is_active = true
   AND (expires_at IS NULL OR expires_at > now())
   AND (max_uses IS NULL OR use_count < max_uses);
 
 -- name: GetShareLinkInfoByCode :one
+-- Matches the link the way GetActiveShareLinkByCode does.
 SELECT wsl.role,
        w.name  AS workspace_name,
        w.slug  AS workspace_slug,
@@ -30,7 +34,8 @@ SELECT wsl.role,
 FROM workspace_share_link wsl
 JOIN workspace w ON w.id = wsl.workspace_id
 JOIN "user" u ON u.id = wsl.created_by
-WHERE wsl.code = $1 AND wsl.is_active = true
+WHERE (wsl.code_hash = @code_hash::text OR (wsl.code_hash IS NULL AND wsl.code = @code::text))
+  AND wsl.is_active = true
   AND (wsl.expires_at IS NULL OR wsl.expires_at > now())
   AND (wsl.max_uses IS NULL OR wsl.use_count < wsl.max_uses);
 

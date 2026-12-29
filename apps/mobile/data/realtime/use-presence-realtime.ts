@@ -7,6 +7,8 @@
  *   - agentListOptions        ← agent:status / created / archived / restored
  *   - agentTaskSnapshotOptions← task:queued / dispatch / completed / failed /
  *                               cancelled
+ * and agentNameListOptions, the names of agents outside that list, on agent
+ * edits (not on status_only updates, which rename nothing).
  *
  * Deliberately NOT subscribed (avoids cellular churn):
  *   - daemon:heartbeat — every 15s × in-online runtime; web also skips it
@@ -16,7 +18,7 @@
  *   - task:progress / task:message — fire many times per active task. The
  *     presence cache only needs lifecycle transitions, not per-step updates.
  *
- * Reconnect: re-invalidate runtimes + agents + snapshot after missed events.
+ * Reconnect: re-invalidate runtimes + agents + names + snapshot after missed events.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useWSSubscriptions } from "@/lib/use-ws-subscriptions";
@@ -34,6 +36,13 @@ export function usePresenceRealtime() {
         queryClient.invalidateQueries({ queryKey: runtimesKey });
       const invalidateAgents = () =>
         queryClient.invalidateQueries({ queryKey: agentsKey });
+      const invalidateAgentNames = () =>
+        queryClient.invalidateQueries({ queryKey: ["agent-names", wsId] });
+      const onAgentEvent = (payload: unknown) => {
+        invalidateAgents();
+        const { status_only } = (payload ?? {}) as { status_only?: boolean };
+        if (status_only !== true) invalidateAgentNames();
+      };
       const invalidateSnapshot = () =>
         queryClient.invalidateQueries({ queryKey: snapshotKey });
 
@@ -46,10 +55,10 @@ export function usePresenceRealtime() {
 
         // Agent identity churn — visible in pickers / chat header straight
         // away, so invalidate the cached list.
-        ws.on("agent:status", invalidateAgents),
-        ws.on("agent:created", invalidateAgents),
-        ws.on("agent:archived", invalidateAgents),
-        ws.on("agent:restored", invalidateAgents),
+        ws.on("agent:status", onAgentEvent),
+        ws.on("agent:created", onAgentEvent),
+        ws.on("agent:archived", onAgentEvent),
+        ws.on("agent:restored", onAgentEvent),
 
         // Task lifecycle — drives the workload dimension of presence and the
         // reserved-for-P1 peek sheet. progress / message intentionally absent.
@@ -63,6 +72,7 @@ export function usePresenceRealtime() {
         ws.onReconnect(() => {
           invalidateRuntimes();
           invalidateAgents();
+          invalidateAgentNames();
           invalidateSnapshot();
         }),
       ];

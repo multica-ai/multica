@@ -79,9 +79,10 @@ multica env start web
 |---|---|
 | `MULTICA_PORT` | 埠段的第一個埠，例如 `41000` |
 | `MULTICA_ENVIRONMENT` | 環境名稱 |
+| `MULTICA_HOST` | 環境連結裡的主機名稱：`localhost`，或守護程序的 [`MULTICA_ENV_PUBLIC_HOST`](#public-host) |
 | `PATH` | 執行 `multica env start` 的 AI 代理的 `PATH`，這樣倉庫的工具鏈能被找到。從側欄啟動時，沿用 AI 代理上一次在這條任務上啟動這個環境時的 `PATH`。 |
 
-它們還會繼承守護程序的環境變數，但不包括 `MULTICA_*` 變數（憑據也在其中）：環境不能以這次執行的身分操作。`url` 和 `ready` 裡只會替換 `$MULTICA_PORT`（或 `${MULTICA_PORT}`）。需要第二個埠時，在 shell 裡計算，例如 `API_PORT=$((MULTICA_PORT + 1))`。
+它們還會繼承守護程序的環境變數，但不包括 `MULTICA_*` 變數（憑據也在其中）：環境不能以這次執行的身分操作。`url` 和 `ready` 裡只會替換 `$MULTICA_PORT` 和 `$MULTICA_HOST`（或 `${MULTICA_PORT}` 和 `${MULTICA_HOST}`）。需要第二個埠時，在 shell 裡計算，例如 `API_PORT=$((MULTICA_PORT + 1))`。
 
 ### 讓 `start` 留在前景 [#foreground]
 
@@ -90,6 +91,28 @@ multica env start web
 - 讓主服務留在前景。用 `&` 放到背景的輔助程序沒問題，它們仍在這個程序群組裡。
 - 不要把工作交給程序群組以外的東西，例如 `docker compose up -d`、系統服務或 `setsid`。那樣環境會立刻變成**已退出**，停止時也碰不到那些工作。這類工具要在前景執行，並配一個 `stop` 命令。
 - 執行檢出的程式碼裡還沒有安裝相依套件。在 `start` 裡安裝；守護程序等待就緒的十分鐘包含安裝時間。
+
+### 從其他機器開啟環境 [#public-host]
+
+連結預設使用 `localhost`，只能在執行環境的機器上開啟。如果成員能透過區域網或 VPN 連到那台機器，把 `MULTICA_ENV_PUBLIC_HOST` 設為它的主機名稱或 IP 位址，再重啟它的守護程序：
+
+```bash
+MULTICA_ENV_PUBLIC_HOST=devbox.lan multica daemon restart
+```
+
+之後，自動識別的服務和宣告的環境都會連結到這個主機，例如 `http://devbox.lan:41000`。所有使用 `localhost` 的 `url` 都會生效，不需要改檔案。使用其他主機（例如 `127.0.0.1`）的 `url` 保持原樣。已經在執行的宣告環境，重新啟動後才會換成新連結。
+
+守護程序設為[開機自啟](/daemon-runtimes#autostart)時，要把這個變數寫進使用者環境，設定才會保留。
+
+<Callout type="warning">
+這些連結直接指向那台機器，不經過 Multica。Multica 不檢查登入，也不檢查任務的存取權限，所以**能連到那台機器的人都能開啟這個服務**。只在可信的網路裡使用。
+</Callout>
+
+這個設定只改連結，不改服務的執行方式：
+
+- **讓服務監聽網路。** 很多開發服務預設只接受本機連線。這時新連結在哪裡都打不開，在那台機器上也一樣。請使用服務自己的選項，例如 `npx vite --host`。
+- **允許這個主機名稱。** 有些開發服務會拒絕不認識的主機名稱。`start` 能透過 `MULTICA_HOST` 取得它，專案可以把它加進設定，例如 Vite 的 `server.allowedHosts` 或 Next.js 的 `allowedDevOrigins`。
+- **就緒檢查在那台機器上進行。** 沒有設定 `ready` 時，守護程序用 `localhost` 檢查 `url`，所以顯示**執行中**不代表其他機器能開啟。自己宣告的 `ready` 按原樣檢查。
 
 ## 範例 [#examples]
 
@@ -237,7 +260,7 @@ AI 代理會先弄清專案怎麼啟動，用 `MULTICA_PORT` 寫好埠，啟動�
 ## 已知限制 [#limitations]
 
 - **只支援 macOS 和 Linux。** 在 Windows 上不會識別服務，`multica env start` 會提示暫不支援。
-- **localhost 位址只能在執行它的機器上開啟。** 環境執行在另一台機器上（例如建置機或同事的電腦）時，側欄會註明；請在那台機器上開啟，或者自己轉發埠。
+- **localhost 位址只能在執行它的機器上開啟。** 環境執行在另一台機器上（例如建置機或同事的電腦）時，側欄會註明；請在那台機器上開啟、自己轉發埠，或者[讓連結指向其他機器能連到的主機](#public-host)。
 - **systemd 下重新啟動守護程序。** 在 Linux 上開啟了[開機自啟](/daemon-runtimes#autostart)時，從終端機停止或重新啟動守護程序會同時停止它託管的宣告式環境，之後需要重新啟動。CLI 更新和「執行時」裡的[「重新啟動 CLI」](/daemon-runtimes#restarting-cli)不會停止它們。
 - **一個環境只在一台機器上。** 環境執行在啟動它的那次執行所在的機器上，不會隨任務遷移。
 

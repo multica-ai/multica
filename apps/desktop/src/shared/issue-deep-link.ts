@@ -5,9 +5,10 @@ import { parseWorkspaceSlug } from "./workspace-window";
  * `multica://open/issue?url=…`, `multica://open/chat?url=…`,
  * `multica://open/project?url=…`, and `multica://open/doc?url=…`, the links
  * another app uses to open an issue, chat session, project, or doc in the
- * desktop app.
+ * desktop app. `multica://open/settings?url=…` brings a GitHub connection back
+ * to Settings → Code to be confirmed.
  */
-export type IssueDeepLinkKind = "issue" | "chat" | "project" | "doc";
+export type IssueDeepLinkKind = "issue" | "chat" | "project" | "doc" | "settings";
 
 export type IssueDeepLink =
   | { kind: IssueDeepLinkKind; workspaceSlug: string; path: string }
@@ -16,12 +17,14 @@ export type IssueDeepLink =
 const CHAT_SESSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z-]{0,63}$/;
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const MAX_DEEP_LINK_PATH_LENGTH = 2_048;
+const GITHUB_GRANT_PATTERN = /^[A-Za-z0-9_-]{1,8192}\.[0-9a-f]{64}$/;
 
 const PATHNAME_TO_KIND: Readonly<Record<string, IssueDeepLinkKind>> = {
   "/issue": "issue",
   "/chat": "chat",
   "/project": "project",
   "/doc": "doc",
+  "/settings": "settings",
 };
 
 /** Never interpret a workspace entity or chat session against a different server. */
@@ -67,6 +70,8 @@ function parseTargetPath(
       return parseProjectPath(appPath);
     case "doc":
       return parseDocWindowPath(appPath);
+    case "settings":
+      return parseGitHubGrantPath(appPath);
   }
 }
 
@@ -120,4 +125,19 @@ function parseChatPath(value: string): { workspaceSlug: string; path: string } |
   if (session === null) return { workspaceSlug, path: `/${workspaceSlug}/chat` };
   if (!CHAT_SESSION_PATTERN.test(session)) return null;
   return { workspaceSlug, path: `/${workspaceSlug}/chat?session=${session}` };
+}
+
+/**
+ * `/<workspace>/settings?github_grant=<token>`. Only the grant is carried over,
+ * so a link cannot open any other settings page or state.
+ */
+function parseGitHubGrantPath(value: string): { workspaceSlug: string; path: string } | null {
+  const url = new URL(value, "https://desktop.multica.invalid");
+  if (url.origin !== "https://desktop.multica.invalid") return null;
+  const segments = url.pathname.split("/");
+  if (segments.length !== 3 || segments[0] !== "" || segments[2] !== "settings") return null;
+  const workspaceSlug = segments[1] ?? "";
+  const grant = url.searchParams.get("github_grant") ?? "";
+  if (!parseWorkspaceSlug(workspaceSlug) || !GITHUB_GRANT_PATTERN.test(grant)) return null;
+  return { workspaceSlug, path: `/${workspaceSlug}/settings?tab=code&github_grant=${grant}` };
 }

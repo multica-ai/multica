@@ -77,6 +77,7 @@ import type {
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   Agent,
+  AgentName,
   AgentDetail,
   MikaBootstrapResponse,
   CreateAgentRequest,
@@ -268,6 +269,7 @@ import type {
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
   GitHubConnectResponse,
+  GitHubInstallation,
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
@@ -382,6 +384,7 @@ import {
   AgentTaskPageSchema,
   AgentActivityBucketListSchema,
   WorkspaceWorkingAgentListSchema,
+  AgentNameListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -679,6 +682,7 @@ import {
   EMPTY_ISSUE_STATUS_ENTRY,
   EMPTY_RESOURCE_LABELS_RESPONSE,
   GitHubConnectResponseSchema,
+  GitHubInstallationSchema,
   ListGitHubInstallationsResponseSchema,
   ListGitHubRepositoriesResponseSchema,
   EMPTY_GITHUB_CONNECT_RESPONSE,
@@ -3071,6 +3075,24 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Agents `listAgents` leaves out for this caller but that appear in content
+   * they can read. For display only: they cannot be opened, assigned or
+   * mentioned. Null when the server predates the endpoint.
+   */
+  async listAgentNames(): Promise<AgentName[] | null> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/agent-names");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+    return parseWithFallback<AgentName[]>(raw, AgentNameListSchema, [], {
+      endpoint: "GET /api/agent-names",
+    });
+  }
+
   async getAgent(id: string): Promise<AgentDetail> {
     return this.fetch(`/api/agents/${id}`);
   }
@@ -3526,7 +3548,7 @@ export class ApiClient {
     return parseWithFallback<StorageCleanupPreview>(
       raw,
       StorageCleanupPreviewSchema,
-      { previewId: "", options: [] },
+      { previewId: "", options: [], unusedCheckFailed: false },
       { endpoint: "POST /api/workspaces/:id/storage-cleanup/preview" },
     );
   }
@@ -7148,6 +7170,23 @@ export class ApiClient {
       EMPTY_GITHUB_CONNECT_RESPONSE,
       { endpoint: "GET /api/workspaces/:id/github/connect" },
     );
+  }
+
+  /**
+   * Connects the installation an admin confirmed. Returns null when the server
+   * saved it but answered in a shape this client does not know.
+   */
+  async bindGitHubInstallation(
+    workspaceId: string,
+    body: { grant: string; installation_id: number },
+  ): Promise<GitHubInstallation | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/github/installations`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback<GitHubInstallation | null>(raw, GitHubInstallationSchema, null, {
+      endpoint: "POST /api/workspaces/:id/github/installations",
+    });
   }
 
   async listGitHubInstallations(workspaceId: string): Promise<ListGitHubInstallationsResponse> {

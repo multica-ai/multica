@@ -172,16 +172,6 @@ WHERE m.chat_session_id = sqlc.arg('chat_session_id')
     )
   );
 
--- name: GetTaskContextTokenUsage :one
--- Aggregates reported input/cache tokens for a single completed task so the
--- idle rollover check can detect high context pressure on token-reporting
--- providers.
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = sqlc.arg('task_id');
-
 -- name: ListIsolatedCheckinMessagesSinceLastMainTask :many
 -- Finds visible assistant updates posted by isolated scheduled Project
 -- check-ins AFTER the last completed non-isolated task on this session. When
@@ -2373,12 +2363,32 @@ WHERE workspace_id = $1
 ORDER BY id
 FOR UPDATE;
 
--- name: LockChatSessionsBySystemRuntimeAgents :many
+-- name: LockRuntimeTeardownChatSessions :exec
+-- Serialize session writers without blocking task inserts that need KEY SHARE
+-- on the session while holding an agent lock. User sessions can also reference
+-- the runtime directly: its deletion detaches those references. The ARRAY
+-- subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+-- against agent here falls back to scanning both tables.
 SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = $1 AND a.kind = 'system'
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
 ORDER BY cs.id
-FOR UPDATE OF cs;
+FOR NO KEY UPDATE OF cs;
+
+-- name: LockLateRuntimeTeardownChatSessions :exec
+-- A session created before we locked its carrier may have been missed by
+-- the first scan. Fail without waiting if a writer now holds that session.
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY(@runtime_ids::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY(@runtime_ids::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR UPDATE OF cs NOWAIT;
 
 -- name: DeleteChatDraftRestoresBySystemRuntimeAgents :exec
 -- Hard-deleting a runtime's system agents deletes their sessions, and without

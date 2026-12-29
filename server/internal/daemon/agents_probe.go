@@ -142,8 +142,9 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}, true
 		}
 		if defaultCmd == "codex" && cmd == defaultCmd {
-			// Codex Desktop bundles its CLI inside the macOS app instead of
-			// installing it onto PATH.
+			// Codex Desktop bundles its CLI inside the macOS app, or on
+			// Windows inside the MSIX package / per-user runtime directory,
+			// instead of installing it onto PATH (#11467).
 			for _, p := range codexDesktopAppBundlePaths() {
 				if executableCandidate(p) {
 					return AgentEntry{
@@ -155,10 +156,10 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 			}
 		}
 		if defaultCmd == "dsh" && cmd == defaultCmd {
-			// DeepSeek Harness Desktop bundles its CLI inside the macOS app
-			// instead of installing `dsh` onto PATH, and the login-shell
-			// fallback above cannot rescue it: no rc file knows that path.
-			// The candidate is a Node script rather than a native binary, so
+			// The DSH desktop apps bundle their CLI instead of installing
+			// `dsh` onto PATH, and the login-shell fallback above cannot
+			// rescue it: no rc file knows that path.
+			// The candidate is a script rather than a native binary, so
 			// it only counts while it is executable — an entry discovered
 			// without the executable bit would be advertised as a healthy
 			// runtime and then fail on every spawn.
@@ -383,8 +384,8 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 // through exec.LookPath, which is what normally enforces this.
 //
 // "Executable" is not the same fact on both platforms, and the difference is
-// not cosmetic. On Unix it is the executable bit — the macOS candidate is a
-// Node script that runs through its shebang, and one that lost its bit would be
+// not cosmetic. On Unix it is the executable bit — a macOS candidate is a
+// script that runs through its shebang, and one that lost its bit would be
 // advertised as a healthy runtime and then fail on every spawn.
 //
 // Windows has no such bit: Go synthesizes a regular file's mode from the

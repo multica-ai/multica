@@ -34,6 +34,19 @@ describe("task transcript timeline", () => {
     ]);
   });
 
+  it("keeps a runtime notice apart from the agent text around it", () => {
+    const items = buildTimeline([
+      message(1, "notice", "Warning: MCP server docs failed to start."),
+      message(2, "text", "On "),
+      message(3, "text", "it."),
+    ]);
+
+    expect(items.map((item) => [item.type, item.content])).toEqual([
+      ["notice", "Warning: MCP server docs failed to start."],
+      ["text", "On it."],
+    ]);
+  });
+
   it("does not merge across tool or error boundaries", () => {
     const items = coalesceTimelineItems([
       { seq: 1, type: "text", content: "before" },

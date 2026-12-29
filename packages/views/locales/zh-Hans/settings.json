@@ -1426,7 +1426,8 @@
       "incomplete_callback": "GitHub 返回的连接信息不完整。请从设置 → 代码重新连接。",
       "bad_workspace": "找不到此次连接的工作区。请打开目标工作区，从设置 → 代码重试。",
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
-      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
+      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。",
+      "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
@@ -1443,7 +1444,12 @@
       "statuses": "Commit statuses 只读"
     },
     "connect_existing": "绑定已有安装",
-    "install_new": "安装到其他账号或组织"
+    "install_new": "安装到其他账号或组织",
+    "connect_confirm_title": "把 GitHub 账号 {{login}} 连接到 {{workspace}}？",
+    "connect_choose_title": "选择要连接到 {{workspace}} 的 GitHub 账号",
+    "connect_confirm_description": "连接后，此工作区的智能体可以使用该 GitHub App 安装有权访问的仓库。",
+    "connect_confirm_action": "连接",
+    "connect_confirming": "连接中..."
   },
   "vcs": {
     "section_title": "自托管 Git",
@@ -1882,6 +1888,8 @@
       "load_failed": "无法读取存储信息",
       "error_daemon_unavailable": "本地守护进程未运行，启动后可查看存储占用。",
       "error_reveal_failed": "无法打开此文件夹。",
+      "error_scan_timeout": "存储空间扫描超时，请稍后重试。",
+      "scanning_progress": "正在计算存储占用 ({{scanned}}/{{total}})...",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",
@@ -1976,11 +1984,10 @@
     "expiry_24h": "24 小时",
     "expiry_7d": "7 天",
     "expiry_30d": "30 天",
-    "expiry_never": "永久有效",
     "members_label": "成员",
     "pending_label": "待接受邀请",
     "share_links_label": "通用链接",
-    "share_links_description": "拿到链接的人都可以以所选角色加入，直到链接过期或被撤销。",
+    "share_links_description": "拿到链接的人都可以以所选角色加入，直到链接过期、加入满 {{max}} 人或被撤销。",
     "search_placeholder": "搜索姓名或邮箱",
     "no_results": "没有匹配的成员。",
     "no_invitations": "没有待接受的邀请。",

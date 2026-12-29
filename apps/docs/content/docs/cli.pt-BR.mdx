@@ -377,6 +377,8 @@ multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
 
+Se um processo local mantiver o perfil bloqueado e o endpoint de integridade estiver indisponível, `daemon status` informará essa condição. A saída JSON inclui `profile_lock_held: true` e mantém o valor de `status` usado pelos scripts. Nesse caso, `daemon stop` retorna um erro.
+
 ```bash
 multica daemon autostart enable
 multica runtime usage <runtime-id> --days 30
@@ -675,8 +677,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Verificar status de autenticação; `logout` remove apenas o token salvo localmente e não o revoga no servidor | |
 | `user` | `profile get/update` | Ver ou atualizar o perfil do usuário atual | |
-| `login` | — | Fazer login pelo navegador e configurar todos os espaços de trabalho automaticamente | `--token` (solicita interativamente no terminal quando passado sem valor); `--remote` (fazer login colando um código obtido no navegador de outro dispositivo) |
-| `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Fazer login pelo navegador e configurar todos os espaços de trabalho automaticamente | `--token` (solicita interativamente no terminal quando passado sem valor); `--remote` (fazer login colando um código obtido no navegador de outro dispositivo); `--callback-host` (substituir o host de callback do navegador: `localhost` ou `127.0.0.1` por padrão, ou um IPv4 RFC 1918 quando um servidor self-hosted habilita `ALLOW_PRIVATE_CLI_CALLBACK=true`; via SSH nesse servidor com URL do app em IP privado, o IPv4 de LAN do servidor é escolhido automaticamente) |
+| `setup` | `cloud` (padrão), `self-host` | Salvar o endereço do servidor, concluir login e iniciar o daemon | `--remote`, `--callback-host`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Baixar um arquivo ou anexar um arquivo local à resposta no chat | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | Ver ou editar a configuração local do perfil atual | Precedência: flags de linha de comando > variáveis de ambiente > `config.json` > padrões internos; defina string vazia para limpar um valor |
 | `update` | — | Atualizar a CLI para a versão mais recente | |

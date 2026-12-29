@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/redact"
@@ -27,6 +28,9 @@ const (
 	// The worker failed delegatedFailureRecoveryMaxWorkerFailures times in the
 	// same recovery chain.
 	delegatedRecoveryRepeatedFailure delegatedRecoveryStop = "repeated_failure"
+	// The person the work runs for may not invoke the coordinator, typically
+	// because their access was withdrawn after the handoff.
+	delegatedRecoveryNotInvocable delegatedRecoveryStop = "not_invocable"
 )
 
 // providerRefusalReasons are failures another run of the same worker cannot get
@@ -64,7 +68,32 @@ func delegatedRecoveryStopReason(ctx context.Context, q *db.Queries, target *del
 	if recoveryTasks >= delegatedFailureRecoveryMaxTaskAttempts {
 		return delegatedRecoveryUndelivered, nil
 	}
+	invocable, err := delegatedRecoveryMayInvoke(ctx, q, target)
+	if err != nil {
+		return "", fmt.Errorf("check coordinator invoke access: %w", err)
+	}
+	if !invocable {
+		return delegatedRecoveryNotInvocable, nil
+	}
 	return "", nil
+}
+
+// delegatedRecoveryMayInvoke reports whether the failed work's human may invoke
+// the coordinator as access stands now. Without an authorizing human there is no
+// access to withdraw: the coordinator is judged like any other automation, then
+// by whoever answers for the work, as the project check does. With neither on
+// record, recovery goes ahead.
+func delegatedRecoveryMayInvoke(ctx context.Context, q *db.Queries, target *delegatedFailureRecoveryTarget) (bool, error) {
+	originator, accountable := delegatedFailureRecoveryAttribution(target)
+	if !originator.Valid && !accountable.Valid {
+		return true, nil
+	}
+	workspaceID := util.UUIDToString(target.issue.WorkspaceID)
+	allowed, err := agentinvoke.Check(ctx, q, target.agent, "system", "", util.UUIDToString(originator), workspaceID)
+	if err != nil || allowed || originator.Valid {
+		return allowed, err
+	}
+	return agentinvoke.Check(ctx, q, target.agent, "system", "", util.UUIDToString(accountable), workspaceID)
 }
 
 // DelegatedFailureRecoveryPromptContent constructs the full coordinator LLM
@@ -210,6 +239,11 @@ func formatDelegatedFailureStop(stop delegatedRecoveryStop, failedName, issueIde
 		return fmt.Sprintf(
 			"Automatic recovery stopped without notifying %s again: %s failed %d times. Check the failure, then retry manually or choose another agent.",
 			coordinator, subject, delegatedFailureRecoveryMaxWorkerFailures,
+		)
+	case delegatedRecoveryNotInvocable:
+		return fmt.Sprintf(
+			"Automatic recovery stopped without notifying %s: the person this work runs for does not have permission to invoke it. Retry manually or choose another agent.",
+			coordinator,
 		)
 	}
 	return fmt.Sprintf(

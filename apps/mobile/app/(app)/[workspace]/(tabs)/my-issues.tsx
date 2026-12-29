@@ -13,7 +13,7 @@
  * change via the shared `useClearFiltersOnWorkspaceChange` hook.
  */
 import { useMemo } from "react";
-import { Pressable, SectionList, View } from "react-native";
+import { Pressable, ScrollView, SectionList, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { router, useIsFocused } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -25,9 +25,9 @@ import { Text } from "@/components/ui/text";
 import { Button } from "@/components/ui/button";
 import { Header } from "@/components/ui/header";
 import { HeaderActions } from "@/components/ui/app-header-actions";
-import { StatusIcon } from "@/components/ui/status-icon";
 import { IssueRow } from "@/components/issue/issue-row";
 import { IssuesLoading } from "@/components/issue/issues-loading";
+import { StatusSectionHeader } from "@/components/issue/status-section-header";
 import {
   buildMyIssuesFilter,
   myIssueListOptions,
@@ -163,7 +163,7 @@ export default function MyIssues() {
             <View className="h-px bg-border ml-4" />
           )}
           renderSectionHeader={({ section }) => (
-            <SectionHeader
+            <StatusSectionHeader
               status={section.status}
               count={section.data.length}
             />
@@ -204,7 +204,7 @@ function FilterButton({
   const { t } = useT("issues");
   const { colorScheme } = useColorScheme();
   return (
-    <View style={{ position: "relative" }} className="ml-2">
+    <View style={{ position: "relative" }} className="ml-2 shrink-0">
       <Button
         variant="outline"
         size="sm"
@@ -251,7 +251,12 @@ function ScopeToolbar<S extends string>({
 }) {
   return (
     <View className="flex-row items-center justify-between px-4 pt-2 pb-2">
-      <View className="flex-row items-center gap-1 flex-shrink min-w-0">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="flex-1 min-w-0"
+        contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+      >
         {scopes.map((s) => {
           const active = scope === s.value;
           return (
@@ -272,7 +277,7 @@ function ScopeToolbar<S extends string>({
             </Button>
           );
         })}
-      </View>
+      </ScrollView>
       <FilterButton
         onPress={onOpenFilter}
         hasActiveFilters={hasActiveFilters}
@@ -313,36 +318,17 @@ function Chip({ label, onClear }: { label: string; onClear: () => void }) {
   return (
     <Pressable
       onPress={onClear}
-      className="flex-row items-center gap-1 pl-2.5 pr-2 py-1 rounded-full border border-border bg-secondary/40 active:bg-secondary"
+      className="max-w-full flex-row items-center gap-1 pl-2.5 pr-2 py-1 rounded-full border border-border bg-secondary/40 active:bg-secondary"
     >
-      <Text className="text-xs text-foreground">{label}</Text>
+      <Text className="text-xs text-foreground shrink" numberOfLines={1}>
+        {label}
+      </Text>
       <Ionicons
         name="close"
         size={12}
         color={THEME[colorScheme].mutedForeground}
       />
     </Pressable>
-  );
-}
-
-// The section header names its concrete built-in or custom status.
-function SectionHeader({
-  status,
-  count,
-}: {
-  status: IssueStatus;
-  count: number;
-}) {
-  const catalog = useIssueStatuses();
-  return (
-    <View className="flex-row items-center gap-2 px-4 py-2 bg-background">
-      {/* Category keys resolve to their canonical lifecycle glyph. */}
-      <StatusIcon status={status} category={catalog.categoryOf(status)} icon={catalog.iconOf(status)} color={catalog.colorOf(status)} size={14} />
-      <Text className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
-        {catalog.labelOf(status)}
-      </Text>
-      <Text className="text-xs text-muted-foreground/60">{count}</Text>
-    </View>
   );
 }
 

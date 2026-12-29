@@ -609,6 +609,10 @@ func (s *ProjectCheckinService) evaluate(ctx context.Context, projectID, userID 
 	}
 	if enqueuedTask.ID.Valid {
 		s.Tasks.FinalizeAutomatedChatTurnEnqueue(ctx, enqueuedTask)
+		// Pre-warm the fallback summary asynchronously when an isolated
+		// check-in is enqueued so cold-start claims never block on the assist
+		// LLM (MUL-12506).
+		s.Tasks.PrepareProjectChatFallbackSummaryAsync(enqueuedTask.ChatSessionID)
 		slog.Info("project checkin triggered",
 			"project_id", util.UUIDToString(projectID),
 			"task_id", util.UUIDToString(enqueuedTask.ID),

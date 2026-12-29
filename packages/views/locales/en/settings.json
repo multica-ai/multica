@@ -1436,7 +1436,8 @@
       "incomplete_callback": "GitHub returned an incomplete connection response. Start the connection again from Settings → Code.",
       "bad_workspace": "Could not find the workspace for this connection. Open the intended workspace and retry from Settings → Code.",
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
-      "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
+      "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator.",
+      "admin_required": "Only a workspace owner or admin can connect GitHub. Ask one of them to start the connection from Settings → Code."
     },
     "feature_co_author_bot_description": "In Managed Bot mode, applies only to non-managed repositories.",
     "permissions_update_needed": "Permissions update needed",
@@ -1453,7 +1454,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Connect existing installation",
-    "install_new": "Install on another account or organization"
+    "install_new": "Install on another account or organization",
+    "connect_confirm_title": "Connect GitHub account {{login}} to {{workspace}}?",
+    "connect_choose_title": "Choose a GitHub account for {{workspace}}",
+    "connect_confirm_description": "Agents in this workspace can then use the repositories this GitHub App installation can access.",
+    "connect_confirm_action": "Connect",
+    "connect_confirming": "Connecting..."
   },
   "vcs": {
     "section_title": "Self-hosted Git",
@@ -1898,6 +1904,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "Start the local daemon to check storage.",
       "error_reveal_failed": "Couldn't open this folder.",
+      "error_scan_timeout": "Storage scan timed out. Try refreshing again.",
+      "scanning_progress": "Checking local storage ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1992,11 +2000,10 @@
     "expiry_24h": "24 hours",
     "expiry_7d": "7 days",
     "expiry_30d": "30 days",
-    "expiry_never": "Never",
     "members_label": "Members",
     "pending_label": "Pending invitations",
     "share_links_label": "General links",
-    "share_links_description": "Anyone with the link can join with the chosen role until it expires or you revoke it.",
+    "share_links_description": "Anyone with the link can join with the chosen role until it expires, {{max}} people have joined, or you revoke it.",
     "search_placeholder": "Search name or email",
     "no_results": "No members match this search.",
     "no_invitations": "No pending invitations.",

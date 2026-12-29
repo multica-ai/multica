@@ -53,7 +53,7 @@ func TestLocalStorageUploadStreamFailureKeepsPreviousObject(t *testing.T) {
 		t.Fatalf("read dir: %v", err)
 	}
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp-") {
+		if strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), tempSuffix) {
 			t.Fatalf("leftover temp file %q", e.Name())
 		}
 	}
@@ -166,7 +166,7 @@ func TestLocalStorageUploadFailureLeavesNoTempFile(t *testing.T) {
 		t.Fatalf("read dir: %v", err)
 	}
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp-") {
+		if strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), tempSuffix) {
 			t.Fatalf("leftover temp file %q", e.Name())
 		}
 	}

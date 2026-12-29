@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,37 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+type stubHandlerRollingSummaryLLM struct {
+	mu      sync.Mutex
+	enabled bool
+	calls   int
+	prompts []string
+	reply   string
+	onCall  func(call int)
+}
+
+func (s *stubHandlerRollingSummaryLLM) Enabled() bool { return s.enabled }
+
+func (s *stubHandlerRollingSummaryLLM) GenerateText(_ context.Context, _, _, userPrompt string) (string, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.prompts = append(s.prompts, userPrompt)
+	cb := s.onCall
+	reply := s.reply
+	s.mu.Unlock()
+	if cb != nil {
+		cb(call)
+	}
+	return reply, nil
+}
+
+func (s *stubHandlerRollingSummaryLLM) callCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
 
 func TestCompactProjectChat_PermissionsAndHandoff(t *testing.T) {
 	if testHandler == nil {
@@ -176,18 +209,18 @@ func TestProjectChatHandoff_PreservesNewestLongTurnsAndLatestThreeCheckinBriefs(
 		t.Fatalf("handoff turns are out of chronological order")
 	}
 
-	// Without rolling summary (tighter 6,000 char cap on 12 messages), seed
-	// 5 more long exchanges and verify the NEWEST turn (USER_LONG_8 / LEAD_LONG_8)
-	// is always retained instead of being truncated away after older turns.
-	for i := 4; i <= 8; i++ {
+	// Without rolling summary (38,000-char cap on 16 messages), seed enough
+	// long exchanges to exceed the cap and verify the NEWEST turn survives
+	// while the oldest turns are trimmed first.
+	for i := 4; i <= 11; i++ {
 		tid := dbid.NewV7()
 		t1 := base.Add(time.Duration(i*2) * time.Second)
 		t2 := t1.Add(time.Second)
 		dbfx.Exec(t, `
 			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
 			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t1)
-		uBody := fmt.Sprintf("USER_LONG_%d %s", i, strings.Repeat("u", 780))
-		aBody := fmt.Sprintf("LEAD_LONG_%d %s", i, strings.Repeat("a", 780))
+		uBody := fmt.Sprintf("USER_LONG_%d %s", i, strings.Repeat("u", 2600))
+		aBody := fmt.Sprintf("LEAD_LONG_%d %s", i, strings.Repeat("a", 2600))
 		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
 			dbid.NewV7(), sessUUID, uBody, tid, t1)
 		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
@@ -197,11 +230,14 @@ func TestProjectChatHandoff_PreservesNewestLongTurnsAndLatestThreeCheckinBriefs(
 	csNoSummary.RollingSummary.Valid = false
 	csNoSummary.RollingSummary.String = ""
 	fallbackHandoff := h.buildProjectLeadHandoffPrefix(t.Context(), csNoSummary, nil)
-	if !strings.Contains(fallbackHandoff, "USER_LONG_8") || !strings.Contains(fallbackHandoff, "LEAD_LONG_8") {
+	if !strings.Contains(fallbackHandoff, "USER_LONG_11 ") || !strings.Contains(fallbackHandoff, "LEAD_LONG_11 ") {
 		t.Fatalf("fallback handoff dropped newest turns when hitting char cap:\n%s", fallbackHandoff)
 	}
-	if strings.Contains(fallbackHandoff, "USER_LONG_1") {
-		t.Fatalf("expected oldest turns trimmed first under 6,000-char cap")
+	if strings.Contains(fallbackHandoff, "USER_LONG_1 ") || strings.Contains(fallbackHandoff, "USER_LONG_4 ") {
+		t.Fatalf("expected oldest turns trimmed first under 38,000-char cap")
+	}
+	if !strings.Contains(fallbackHandoff, `multica chat search "<keywords>"`) || !strings.Contains(fallbackHandoff, `multica chat history --around <message_id>`) {
+		t.Fatalf("no-summary handoff must still point to chat history search tools:\n%s", fallbackHandoff)
 	}
 
 	// Review #3B: 4 consecutive isolated check-in briefs -> must return the
@@ -369,5 +405,439 @@ func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation
 	handoffB := p.h.buildProjectLeadHandoffPrefix(t.Context(), csB, nil)
 	if strings.Contains(handoffB, "旧版横幅") || strings.Contains(handoffB, "保留旧版") {
 		t.Fatalf("member B handoff leaked member A's summary:\n%s", handoffB)
+	}
+}
+
+func TestProjectChatHandoff_AttachmentsNoNoticeCrowdingAndAsyncPreWarmOnSwap(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	summaryDone := make(chan struct{})
+	llmStub := &stubHandlerRollingSummaryLLM{
+		enabled: true,
+		reply:   "Confirmed User Decisions:\n- Build export modal after option pick; exclude Legacy-Pack-A.",
+		onCall: func(call int) {
+			if call == 1 {
+				close(summaryDone)
+			}
+		},
+	}
+	h.TaskService.RollingSummary = llmStub
+
+	rt := dbfx.Runtime(t, "Fallback runtime", testutil.Cols{"owner_id": testUserID, "status": "online"})
+	lead1 := dbfx.Agent(t, "Fallback Lead 1", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+	lead2 := dbfx.Agent(t, "Fallback Lead 2", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+
+	var project ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Passive Fallback Test", "lead_agent_id": lead1,
+	}), testUserID)).Want(http.StatusCreated).JSON(&project)
+	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+	sessUUID := parseUUID(*project.ChatSessionID)
+	agentUUID := parseUUID(lead1)
+	rtUUID := parseUUID(rt)
+	wsUUID := parseUUID(testWorkspaceID)
+	ownerUUID := parseUUID(testUserID)
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM attachment WHERE chat_message_id IN (SELECT id FROM chat_message WHERE chat_session_id=$1)`, sessUUID)
+	})
+
+	// Seed 8 exchanges (16 real messages -> 4 older than the 12-msg tail) plus
+	// 4 project_notice rows interspersed in the newest turns.
+	base := time.Now().UTC().Add(-20 * time.Minute)
+	var latestAssistantMsgID, attachmentOnlyUserMsgID string
+	for i := 1; i <= 8; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*10) * time.Second)
+		t2 := t1.Add(2 * time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t2)
+		uID := dbid.NewV7()
+		aID := dbid.NewV7()
+		uText := fmt.Sprintf("REAL_USER_%02d", i)
+		if i == 7 {
+			// Attachment-only user message must survive in recent verbatim tail.
+			uText = ""
+			attachmentOnlyUserMsgID = uuidToString(uID)
+		}
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			uID, sessUUID, uText, tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			aID, sessUUID, fmt.Sprintf("REAL_LEAD_%02d", i), tid, t2)
+		if i == 8 {
+			latestAssistantMsgID = uuidToString(aID)
+		}
+		if i >= 5 {
+			dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, 'project_notice', $4)`,
+				dbid.NewV7(), sessUUID, fmt.Sprintf("Switched Lead Agent %d", i), t2.Add(time.Second))
+		}
+	}
+
+	// Bind attachments to message 7 (attachment-only) and message 8 (text + image).
+	dbfx.Exec(t, `
+		INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, filename, content_type, size_bytes, url, chat_session_id, chat_message_id)
+		VALUES ($1, $2, 'member', $3, 'reference-only.png', 'image/png', 512, 'https://private.invalid/a', $4, $5)`,
+		dbid.NewV7(), wsUUID, ownerUUID, sessUUID, parseUUID(attachmentOnlyUserMsgID))
+	dbfx.Exec(t, `
+		INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, filename, content_type, size_bytes, url, chat_session_id, chat_message_id)
+		VALUES ($1, $2, 'member', $3, 'mockup-01.png', 'image/png', 1024, 'https://private.invalid/b', $4, $5)`,
+		dbid.NewV7(), wsUUID, ownerUUID, sessUUID, parseUUID(latestAssistantMsgID))
+
+	// Swapping the Lead Agent must trigger background fallback summary pre-warm
+	// post-commit without blocking the swap HTTP response.
+	swapReq := withURLParam(withMemberEvalCtx(t, newRequest(http.MethodPut, "/api/projects/"+project.ID, map[string]any{
+		"lead_agent_id": lead2,
+	}), testUserID), "id", project.ID)
+	testutil.Call(t, h.UpdateProject, swapReq).Want(http.StatusOK)
+
+	select {
+	case <-summaryDone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected Lead Agent swap to trigger background fallback summary pre-warm")
+	}
+	// Coordinate via EnsureProjectChatFallbackSummary to wait for DB persistence
+	// without sleeping.
+	cs, _, err := h.TaskService.EnsureProjectChatFallbackSummary(t.Context(), sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handoff := h.buildProjectLeadHandoffPrefix(t.Context(), cs, nil)
+	if llmStub.callCount() != 1 {
+		t.Fatalf("expected 1 background pre-warm LLM call and 0 calls during handoff, got %d", llmStub.callCount())
+	}
+	if !strings.Contains(handoff, "Build export modal after option pick; exclude Legacy-Pack-A.") {
+		t.Fatalf("expected pre-warmed fallback summary in handoff:\n%s", handoff)
+	}
+	// All 12 newest real messages (turns 3..8) must survive despite 4 project_notice rows.
+	for i := 3; i <= 8; i++ {
+		if i != 7 && !strings.Contains(handoff, fmt.Sprintf("REAL_USER_%02d", i)) {
+			t.Fatalf("missing recent user turn %02d in handoff:\n%s", i, handoff)
+		}
+		if !strings.Contains(handoff, fmt.Sprintf("REAL_LEAD_%02d", i)) {
+			t.Fatalf("missing recent lead turn %02d in handoff:\n%s", i, handoff)
+		}
+	}
+	if strings.Contains(handoff, "Switched Lead Agent") {
+		t.Fatalf("project_notice rows must not appear or crowd verbatim tail:\n%s", handoff)
+	}
+	if !strings.Contains(handoff, "[Attachments: reference-only.png (image/png)]") ||
+		!strings.Contains(handoff, "[Attachments: mockup-01.png (image/png)]") {
+		t.Fatalf("expected attachment metadata in recent verbatim turns:\n%s", handoff)
+	}
+	if strings.Contains(handoff, "https://private.invalid") {
+		t.Fatalf("handoff must never expose raw attachment URLs:\n%s", handoff)
+	}
+	if strings.Contains(handoff, "unsummarized gap") {
+		t.Fatalf("contiguous summary + 12-msg tail must not emit gap warning:\n%s", handoff)
+	}
+}
+
+func TestClaimTasksByRuntime_SlowFallbackSummaryNeverBlocksProjectChatOrSiblingTask(t *testing.T) {
+	// MUL-12506 review Must-fix #1: a slow assist LLM (>3.75s batch claim
+	// budget) must NEVER block ClaimTasksByRuntime or starve sibling tasks on
+	// the same runtime. Both the cold-start Project main chat task and the
+	// sibling ordinary task must be delivered immediately on the first claim,
+	// while the background pre-warm finishes asynchronously.
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	llmStarted := make(chan struct{})
+	llmRelease := make(chan struct{})
+	llmFinished := make(chan struct{})
+	llmStub := &stubHandlerRollingSummaryLLM{
+		enabled: true,
+		reply:   "Background summary finished after claim.",
+		onCall: func(call int) {
+			if call == 1 {
+				close(llmStarted)
+				<-llmRelease
+				close(llmFinished)
+			}
+		},
+	}
+	h.TaskService.RollingSummary = llmStub
+	t.Cleanup(func() {
+		select {
+		case <-llmRelease:
+		default:
+			close(llmRelease)
+		}
+	})
+
+	ctx := t.Context()
+	runtimeID := createClaimReclaimRuntime(t, ctx, "Slow summary batch claim runtime")
+	leadID := dbfx.Agent(t, "Slow summary Lead", runtimeID, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+	siblingAgentID, siblingIssueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Slow summary sibling agent")
+
+	var project ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Slow Summary Claim Test", "lead_agent_id": leadID,
+	}), testUserID)).Want(http.StatusCreated).JSON(&project)
+	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+	sessUUID := parseUUID(*project.ChatSessionID)
+	leadUUID := parseUUID(leadID)
+	rtUUID := parseUUID(runtimeID)
+
+	// Seed 9 completed exchanges (18 real messages > 16-msg no-summary tail,
+	// NO rolling summary yet) so the cold-start handoff has uncovered older turns.
+	base := time.Now().UTC().Add(-20 * time.Minute)
+	for i := 1; i <= 9; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*2) * time.Second)
+		t2 := t1.Add(time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, leadUUID, rtUUID, sessUUID, t2)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, fmt.Sprintf("HIST_U_%02d", i), tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			dbid.NewV7(), sessUUID, fmt.Sprintf("HIST_A_%02d", i), tid, t2)
+	}
+	// Clear session pointer to force a cold-start handoff on the queued chat turn.
+	dbfx.Exec(t, `UPDATE chat_session SET session_id=NULL WHERE id=$1`, sessUUID)
+
+	chatTaskID := dbid.NewV7()
+	dbfx.Exec(t, `
+		INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, force_fresh_session, created_at)
+		VALUES ($1, $2, $3, 'queued', 1, $4, $1, TRUE, now())`,
+		chatTaskID, leadUUID, rtUUID, sessUUID)
+	dbfx.Exec(t, `
+		INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at)
+		VALUES ($1, $2, 'user', 'Pick option 01', $3, 'message', now())`,
+		dbid.NewV7(), sessUUID, chatTaskID)
+
+	siblingTaskID := seedQueuedIssueTask(t, ctx, siblingAgentID, runtimeID, siblingIssueID)
+
+	// Call the real batch claim endpoint while the assist LLM is completely blocked.
+	start := time.Now()
+	w := httptest.NewRecorder()
+	h.ClaimTasksByRuntime(w, batchClaimRequest(testWorkspaceID, []string{runtimeID}, 2, ""))
+	elapsed := time.Since(start)
+	if w.Code != http.StatusOK {
+		t.Fatalf("ClaimTasksByRuntime status = %d: %s", w.Code, w.Body.String())
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("ClaimTasksByRuntime blocked on slow summary LLM: elapsed=%v", elapsed)
+	}
+
+	var resp struct {
+		Tasks []struct {
+			ID          string `json:"id"`
+			ChatMessage string `json:"chat_message"`
+		} `json:"tasks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode batch claim response: %v", err)
+	}
+	if len(resp.Tasks) != 2 {
+		t.Fatalf("expected both project chat task and sibling task delivered on first batch claim, got %d: %+v", len(resp.Tasks), resp.Tasks)
+	}
+
+	wantChatID := uuidToString(chatTaskID)
+	var sawChat, sawSibling bool
+	var chatPrompt string
+	for _, tk := range resp.Tasks {
+		if tk.ID == wantChatID {
+			sawChat = true
+			chatPrompt = tk.ChatMessage
+		}
+		if tk.ID == siblingTaskID {
+			sawSibling = true
+		}
+	}
+	if !sawChat || !sawSibling {
+		t.Fatalf("expected both chat task (%s) and sibling task (%s), got %+v", wantChatID, siblingTaskID, resp.Tasks)
+	}
+	if !strings.Contains(chatPrompt, "have not been summarized yet") ||
+		!strings.Contains(chatPrompt, `multica chat search "<keywords>"`) ||
+		!strings.Contains(chatPrompt, "Pick option 01") {
+		t.Fatalf("cold-start chat prompt should disclose unsummarized gap and include current message:\n%s", chatPrompt)
+	}
+
+	// Background pre-warm should have kicked off asynchronously; releasing it
+	// persists the summary cleanly for subsequent cold starts.
+	select {
+	case <-llmStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected uncovered cold-start handoff to schedule background fallback summary pre-warm")
+	}
+	close(llmRelease)
+	<-llmFinished
+
+	csAfter, _, err := h.TaskService.EnsureProjectChatFallbackSummary(ctx, sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csAfter.RollingSummary.String != "Background summary finished after claim." {
+		t.Fatalf("expected background pre-warm summary persisted, got %+v", csAfter.RollingSummary)
+	}
+}
+
+func TestProjectChatHandoff_PartialSummaryAndUncoveredGapDisclosedExplicitly(t *testing.T) {
+	// MUL-12506 review Must-fix #2: when a persisted summary cursor lags behind
+	// the oldest verbatim turn (e.g. partial backlog catch-up after batch
+	// timeout), handoff must include the persisted summary AND explicitly warn
+	// of the unsummarized gap instead of claiming contiguous coverage.
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	rt := dbfx.Runtime(t, "Gap runtime", testutil.Cols{"owner_id": testUserID, "status": "online"})
+	lead := dbfx.Agent(t, "Gap Lead", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+
+	var project ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Gap Disclosure Test", "lead_agent_id": lead,
+	}), testUserID)).Want(http.StatusCreated).JSON(&project)
+	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+	sessUUID := parseUUID(*project.ChatSessionID)
+	agentUUID := parseUUID(lead)
+	rtUUID := parseUUID(rt)
+
+	// Seed 10 exchanges = 20 real messages (M1..M20).
+	base := time.Now().UTC().Add(-20 * time.Minute)
+	msgIDs := make([]string, 0, 20)
+	msgTimes := make([]time.Time, 0, 20)
+	for i := 1; i <= 10; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*4) * time.Second)
+		t2 := t1.Add(time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t2)
+		uID := dbid.NewV7()
+		aID := dbid.NewV7()
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			uID, sessUUID, fmt.Sprintf("GAP_U_%02d", i), tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			aID, sessUUID, fmt.Sprintf("GAP_A_%02d", i), tid, t2)
+		msgIDs = append(msgIDs, uuidToString(uID), uuidToString(aID))
+		msgTimes = append(msgTimes, t1, t2)
+	}
+
+	// Case A: Partial summary covers M1..M4 (cursor at M4), verbatim tail has
+	// M9..M20 (12 msgs) -> M5..M8 sit in an unsummarized gap!
+	dbfx.Exec(t, `UPDATE chat_session SET rolling_summary='Partial recap covering M1..M4.', rolling_summary_cursor_at=$2, rolling_summary_cursor_id=$3 WHERE id=$1`,
+		sessUUID, msgTimes[3], parseUUID(msgIDs[3]))
+	csPartial, err := h.Queries.GetChatSession(t.Context(), sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffPartial := h.buildProjectLeadHandoffPrefix(t.Context(), csPartial, nil)
+	if !strings.Contains(handoffPartial, "Partial recap covering M1..M4.") {
+		t.Fatalf("handoff must preserve persisted partial summary:\n%s", handoffPartial)
+	}
+	if !strings.Contains(handoffPartial, "unsummarized gap") || !strings.Contains(handoffPartial, "does NOT cover all earlier messages") {
+		t.Fatalf("handoff must explicitly warn of unsummarized gap between cursor and verbatim tail:\n%s", handoffPartial)
+	}
+	if strings.Contains(handoffPartial, "recap of turns older than the verbatim window below") {
+		t.Fatalf("handoff with gap must not claim contiguous coverage:\n%s", handoffPartial)
+	}
+
+	// Case B: Summary cursor catches up to M8 (verbatim tail M9..M20) -> zero gap!
+	dbfx.Exec(t, `UPDATE chat_session SET rolling_summary='Complete recap covering M1..M8.', rolling_summary_cursor_at=$2, rolling_summary_cursor_id=$3 WHERE id=$1`,
+		sessUUID, msgTimes[7], parseUUID(msgIDs[7]))
+	csComplete, err := h.Queries.GetChatSession(t.Context(), sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffComplete := h.buildProjectLeadHandoffPrefix(t.Context(), csComplete, nil)
+	if strings.Contains(handoffComplete, "unsummarized gap") {
+		t.Fatalf("contiguous summary + verbatim tail must not emit gap warning:\n%s", handoffComplete)
+	}
+	if !strings.Contains(handoffComplete, "recap of turns older than the verbatim window below") {
+		t.Fatalf("contiguous summary handoff missing standard contiguous note:\n%s", handoffComplete)
+	}
+
+	// Case C: No summary at all, 20 msgs > 16-msg no-summary tail -> M1..M4 missing!
+	dbfx.Exec(t, `UPDATE chat_session SET rolling_summary=NULL, rolling_summary_cursor_at=NULL, rolling_summary_cursor_id=NULL WHERE id=$1`, sessUUID)
+	csNone, err := h.Queries.GetChatSession(t.Context(), sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffNone := h.buildProjectLeadHandoffPrefix(t.Context(), csNone, nil)
+	if !strings.Contains(handoffNone, "Earlier messages before the recent turns above are NOT included in this handoff and have not been summarized yet") {
+		t.Fatalf("no-summary handoff with >16 messages must warn that earlier messages are missing:\n%s", handoffNone)
+	}
+}
+
+func TestProjectChatHandoff_TwelveFullLengthTurnsWithAttachmentsLeaveZeroMiddleGap(t *testing.T) {
+	// MUL-12506 review Must-fix #3: 20 messages of 2,600 runes each + long
+	// attachment filenames. Summary covers M1..M8; verbatim tail MUST retain
+	// ALL 12 messages M9..M20 with zero middle drop (M9..M11 cannot vanish).
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	llmStub := &stubHandlerRollingSummaryLLM{enabled: true, reply: "Summary of M1..M8."}
+	h.TaskService.RollingSummary = llmStub
+
+	rt := dbfx.Runtime(t, "Long tail runtime", testutil.Cols{"owner_id": testUserID, "status": "online"})
+	lead := dbfx.Agent(t, "Long tail Lead", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+
+	var project ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Long Tail Budget Test", "lead_agent_id": lead,
+	}), testUserID)).Want(http.StatusCreated).JSON(&project)
+	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+	sessUUID := parseUUID(*project.ChatSessionID)
+	agentUUID := parseUUID(lead)
+	rtUUID := parseUUID(rt)
+	wsUUID := parseUUID(testWorkspaceID)
+	ownerUUID := parseUUID(testUserID)
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM attachment WHERE chat_message_id IN (SELECT id FROM chat_message WHERE chat_session_id=$1)`, sessUUID)
+	})
+
+	base := time.Now().UTC().Add(-20 * time.Minute)
+	longPad := strings.Repeat("x", 2600)
+	longName := strings.Repeat("design-iteration-", 8) + ".png"
+	for i := 1; i <= 10; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*4) * time.Second)
+		t2 := t1.Add(time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t2)
+		uID := dbid.NewV7()
+		aID := dbid.NewV7()
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			uID, sessUUID, fmt.Sprintf("FULL_U_%02d %s", i, longPad), tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			aID, sessUUID, fmt.Sprintf("FULL_A_%02d %s", i, longPad), tid, t2)
+		if i >= 5 {
+			for k := 0; k < 4; k++ {
+				dbfx.Exec(t, `
+					INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, filename, content_type, size_bytes, url, chat_session_id, chat_message_id)
+					VALUES ($1, $2, 'member', $3, $4, 'image/png', 1024, 'https://private.invalid/x', $5, $6)`,
+					dbid.NewV7(), wsUUID, ownerUUID, fmt.Sprintf("%d-%s", k, longName), sessUUID, aID)
+			}
+		}
+	}
+
+	// Fold M1..M8 (turns 1..4) via fallback summary so M9..M20 (turns 5..10)
+	// remain strictly after the cursor.
+	cs, updated, err := h.TaskService.EnsureProjectChatFallbackSummary(t.Context(), sessUUID)
+	if err != nil || !updated {
+		t.Fatalf("EnsureProjectChatFallbackSummary failed: updated=%v err=%v", updated, err)
+	}
+
+	handoff := h.buildProjectLeadHandoffPrefix(t.Context(), cs, nil)
+	for i := 5; i <= 10; i++ {
+		if !strings.Contains(handoff, fmt.Sprintf("FULL_U_%02d ", i)) ||
+			!strings.Contains(handoff, fmt.Sprintf("FULL_A_%02d ", i)) {
+			t.Fatalf("middle gap detected: expected all 12 full-length messages (turns 5..10) retained, missing turn %02d", i)
+		}
+	}
+	if strings.Contains(handoff, "unsummarized gap") {
+		t.Fatalf("12 full-length messages with attachments must fit cleanly without gap warning:\n%s", handoff)
 	}
 }

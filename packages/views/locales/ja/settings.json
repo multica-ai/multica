@@ -1426,7 +1426,8 @@
       "incomplete_callback": "GitHub の接続応答が不完全です。設定 → コードから再接続してください。",
       "bad_workspace": "接続先のワークスペースが見つかりません。対象のワークスペースを開き、設定 → コードから再試行してください。",
       "verification_failed": "GitHub インストールへの管理権限を確認できませんでした。再接続し、繰り返す場合は Multica の運用担当者に GitHub App の設定確認を依頼してください。",
-      "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。"
+      "persist_failed": "GitHub 接続を保存できませんでした。設定 → コードから再試行し、繰り返す場合は Multica の運用担当者に連絡してください。",
+      "admin_required": "GitHub を接続できるのは、ワークスペースの owner または admin だけです。設定 → コードから接続するよう依頼してください。"
     },
     "feature_co_author_bot_description": "マネージド Bot モードでは、この切り替えは非管理リポジトリ（未連携またはセルフホスト Git）にのみ適用されます。連携済み GitHub リポジトリでは、設定 → プロフィールのトリガー者 ID が独立して付与されます。",
     "permissions_update_needed": "権限の更新が必要",
@@ -1443,7 +1444,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "既存のインストールを接続",
-    "install_new": "別のアカウントまたは組織にインストール"
+    "install_new": "別のアカウントまたは組織にインストール",
+    "connect_confirm_title": "GitHub アカウント {{login}} を {{workspace}} に接続しますか？",
+    "connect_choose_title": "{{workspace}} に接続する GitHub アカウントを選択",
+    "connect_confirm_description": "接続すると、このワークスペースのエージェントは、この GitHub App のインストールがアクセスできるリポジトリを使用できます。",
+    "connect_confirm_action": "接続",
+    "connect_confirming": "接続中…"
   },
   "vcs": {
     "section_title": "セルフホスト Git",
@@ -1882,6 +1888,8 @@
       "load_failed": "Unable to check storage",
       "error_daemon_unavailable": "ストレージを確認するには、ローカルデーモンを起動してください。",
       "error_reveal_failed": "このフォルダを開けませんでした。",
+      "error_scan_timeout": "ストレージのスキャンがタイムアウトしました。もう一度更新してみてください。",
+      "scanning_progress": "ローカルストレージを確認中 ({{scanned}}/{{total}})...",
       "retry": "Retry",
       "cleanup_title": "Free up local storage?",
       "cleanup_desc": "This will clear completed caches and idle workspaces to free about {{size}}. Active tasks and uncommitted changes are kept.",
@@ -1976,11 +1984,10 @@
     "expiry_24h": "24時間",
     "expiry_7d": "7日",
     "expiry_30d": "30日",
-    "expiry_never": "無期限",
     "members_label": "メンバー",
     "pending_label": "承認待ちの招待",
     "share_links_label": "共通リンク",
-    "share_links_description": "リンクを知っている人は、期限切れまたは取り消しまで、選択したロールで参加できます。",
+    "share_links_description": "リンクを知っている人は、選択したロールで参加できます。期限切れになるか、{{max}}人が参加するか、取り消すと使えなくなります。",
     "search_placeholder": "名前またはメールで検索",
     "no_results": "一致するメンバーはいません。",
     "no_invitations": "承認待ちの招待はありません。",

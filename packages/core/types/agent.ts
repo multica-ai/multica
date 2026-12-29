@@ -602,6 +602,12 @@ export interface MikaBootstrapResponse extends Agent {
 }
 
 /**
+ * An agent the caller may not open but meets in content they can read
+ * (`GET /api/agent-names`): what it takes to show who it is, and no more.
+ */
+export type AgentName = Pick<Agent, "id" | "name" | "avatar_url">;
+
+/**
  * An agent as the agent list returns it: everything that names, places or
  * picks one. Its prompt and the descriptions of its skills are not part of the
  * list; `AgentDetail` (`GET /api/agents/:id`) carries them.
