@@ -122,8 +122,9 @@ func TestListVCSConnectionRepositories(t *testing.T) {
 	if strings.Contains(got.Text(), "tok") || strings.Contains(got.Text(), vcsTestSecret) {
 		t.Fatal("repository discovery returned a connection secret")
 	}
-	if resp := list(testWorkspaceID, id, "?page=2").Want(http.StatusBadGateway); strings.Contains(resp.Text(), "private provider error") {
-		t.Fatal("provider error body reached the client")
+	resp := list(testWorkspaceID, id, "?page=2").Want(http.StatusBadGateway)
+	if strings.Contains(resp.Text(), "private provider error") || !strings.Contains(resp.Text(), "vcs_repository_access_denied") {
+		t.Fatalf("expected a typed access error without the provider body: %s", resp.Text())
 	}
 }
 

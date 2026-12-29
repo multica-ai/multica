@@ -201,7 +201,8 @@ func (h *Handler) ListVCSConnectionRepositories(w http.ResponseWriter, r *http.R
 			return
 		}
 		if errors.Is(err, vcs.ErrUnauthorized) {
-			writeError(w, http.StatusBadGateway, "the provider denied repository access")
+			writeErrorCode(w, http.StatusBadGateway, "vcs_repository_access_denied",
+				"the provider denied repository access. Check that the token has read:user and read:repository scopes.")
 			return
 		}
 		writeError(w, http.StatusBadGateway, "failed to list repositories from the provider")

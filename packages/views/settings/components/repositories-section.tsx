@@ -5,6 +5,7 @@ import {
   ChevronDown,
   FolderGit2,
   GitBranch,
+  Info,
   LoaderCircle,
   MoreHorizontal,
   Pencil,
@@ -66,6 +67,7 @@ import {
 } from "@multica/core/github";
 import { vcsConnectionsOptions, vcsRepositoriesOptions } from "@multica/core/vcs";
 import { api } from "@multica/core/api";
+import { errorCode } from "@multica/core/api/errors";
 import type {
   VCSRepository,
   Workspace,
@@ -171,14 +173,14 @@ export function RepositoriesSection({
   const [picker, setPicker] = useState<PickerSource | null>(null);
   const githubPickerOpen = picker === "github";
   const [selectedInstallationID, setSelectedInstallationID] = useState("");
-  const [selectedRepositories, setSelectedRepositories] = useState<
+  const [selections, setSelections] = useState<
     Map<number, VCSRepository>
   >(new Map());
   const [repositorySearch, setRepositorySearch] = useState("");
 
   // Repository IDs are unique within one host, not across connections.
   const openPicker = useCallback((source: PickerSource) => {
-    setSelectedRepositories(new Map());
+    setSelections(new Map());
     setRepositorySearch("");
     setPicker(source);
   }, []);
@@ -222,13 +224,19 @@ export function RepositoriesSection({
       !!selectedInstallationID,
   });
   const repositoriesQuery = selectedVCS ? vcsRepositoriesQuery : githubRepositoriesQuery;
-  const loadedRepositories = useMemo(() => {
+  const urlMismatchCount = selectedVCS
+    ? vcsRepositoriesQuery.data?.pages.reduce((sum, page) => sum + page.url_mismatch_count, 0) ?? 0
+    : 0;
+  const accessDeniedMessage = selectedVCS && errorCode(vcsRepositoriesQuery.error) === "vcs_repository_access_denied"
+    ? t(($) => $.repositories.vcs_access_denied)
+    : null;
+  const { loadedRepositories, byId } = useMemo(() => {
     // New repositories can shift a page boundary between requests.
     const byId = new Map<number, VCSRepository>();
     for (const page of repositoriesQuery.data?.pages ?? []) {
       for (const repo of page.repositories) byId.set(repo.id, repo);
     }
-    return [...byId.values()];
+    return { loadedRepositories: [...byId.values()], byId };
   }, [repositoriesQuery.data?.pages]);
   const existingRepositoryIdentities = useMemo(
     () =>
@@ -239,6 +247,19 @@ export function RepositoriesSection({
       ),
     [repositories],
   );
+  const selectedRepositories = useMemo(() => {
+    // GitHub selections can span installations. A VCS picker is scoped
+    // to one connection, so use the latest row for each selected ID.
+    if (githubPickerOpen) return selections;
+    const current = new Map<number, VCSRepository>();
+    for (const id of selections.keys()) {
+      const repo = byId.get(id);
+      if (!repo || repo.archived) continue;
+      const identity = repositoryIdentity(repo.clone_url);
+      if (identity && !existingRepositoryIdentities.has(identity)) current.set(id, repo);
+    }
+    return current;
+  }, [selections, byId, githubPickerOpen, existingRepositoryIdentities]);
   const filteredRepositories = useMemo(() => {
     const search = repositorySearch.trim().toLowerCase();
     if (!search) return loadedRepositories;
@@ -246,6 +267,8 @@ export function RepositoriesSection({
       repository.full_name.toLowerCase().includes(search),
     );
   }, [loadedRepositories, repositorySearch]);
+  const showEmptyState = filteredRepositories.length === 0 &&
+    (loadedRepositories.length > 0 || urlMismatchCount === 0);
 
   useEffect(() => {
     if (
@@ -374,7 +397,7 @@ export function RepositoriesSection({
       return !repository.archived && !!identity && !existingRepositoryIdentities.has(identity);
     });
     if (additions.length) {
-      setSelectedRepositories((current) => new Map([
+      setSelections((current) => new Map([
         ...current,
         ...additions.map((repository) => [repository.id, repository] as const),
       ]));
@@ -449,7 +472,7 @@ export function RepositoriesSection({
     setPicker(null);
     setPreselectInstallationID("");
     preselectedRepositoryIDs.current.clear();
-    setSelectedRepositories(new Map());
+    setSelections(new Map());
     setRepositorySearch("");
   };
 
@@ -457,7 +480,7 @@ export function RepositoriesSection({
     repository: VCSRepository,
     checked: boolean,
   ) => {
-    setSelectedRepositories((current) => {
+    setSelections((current) => {
       const next = new Map(current);
       if (checked) next.set(repository.id, repository);
       else next.delete(repository.id);
@@ -793,6 +816,12 @@ export function RepositoriesSection({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto border-y">
+            {urlMismatchCount > 0 ? (
+              <div role="status" className="flex items-start gap-2 bg-muted/50 px-6 py-4 text-body">
+                <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <p>{t(($) => $.repositories.vcs_url_mismatch, { count: urlMismatchCount })}</p>
+              </div>
+            ) : null}
             {repositoriesQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 px-6 py-12 text-body text-muted-foreground">
                 <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
@@ -801,13 +830,13 @@ export function RepositoriesSection({
             ) : repositoriesQuery.isError && !repositoriesQuery.isFetchNextPageError ? (
               <div className="px-6 py-12 text-center text-body text-muted-foreground">
                 {selectedVCS
-                  ? t(($) => $.repositories.vcs_load_failed)
+                  ? accessDeniedMessage ?? t(($) => $.repositories.vcs_load_failed)
                   : t(($) => $.repositories.github_load_failed)}
                 <Button variant="link" size="sm" onClick={() => void repositoriesQuery.refetch()}>
                   {t(($) => $.repositories.retry)}
                 </Button>
               </div>
-            ) : filteredRepositories.length === 0 ? (
+            ) : showEmptyState ? (
               <div className="px-6 py-12 text-center text-body text-muted-foreground">
                 {repositorySearch
                   ? t(($) => $.repositories.github_no_search_results)
@@ -875,7 +904,12 @@ export function RepositoriesSection({
             )}
 
             {repositoriesQuery.hasNextPage ? (
-              <div className="flex justify-center border-t p-3">
+              <div className="flex flex-col items-center gap-2 border-t p-3">
+                {repositoriesQuery.isFetchNextPageError && accessDeniedMessage ? (
+                  <p role="status" className="text-body text-muted-foreground">
+                    {accessDeniedMessage}
+                  </p>
+                ) : null}
                 <Button
                   variant="ghost"
                   size="sm"

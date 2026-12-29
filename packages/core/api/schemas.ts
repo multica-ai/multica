@@ -467,10 +467,11 @@ export const ListVCSRepositoriesResponseSchema = z.object({
     archived: z.boolean(),
   }).loose()),
   next_page: z.number().int().positive().nullable().catch(null),
+  url_mismatch_count: z.number().int().nonnegative().catch(0),
 }).loose();
 
 export const EMPTY_LIST_VCS_REPOSITORIES_RESPONSE: ListVCSRepositoriesResponse = {
-  repositories: [], next_page: null,
+  repositories: [], next_page: null, url_mismatch_count: 0,
 };
 
 export const GitHubPullRequestSchema = z.object({

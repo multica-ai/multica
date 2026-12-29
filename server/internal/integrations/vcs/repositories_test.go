@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -36,7 +37,7 @@ func TestListForgeRepositories(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if page.NextPage == nil || *page.NextPage != 3 || len(page.Repositories) != 2 {
+			if page.NextPage == nil || *page.NextPage != 3 || len(page.Repositories) != 2 || page.URLMismatchCount != 1 {
 				t.Fatalf("unexpected page: %+v", page)
 			}
 			first := page.Repositories[0]
@@ -45,10 +46,68 @@ func TestListForgeRepositories(t *testing.T) {
 				t.Errorf("unexpected repositories: %+v", page.Repositories)
 			}
 			data, err := json.Marshal(page)
-			if err != nil || strings.Contains(string(data), "omit@example.com") {
+			if err != nil || strings.Contains(string(data), "omit@example.com") || strings.Contains(string(data), "other.example") {
 				t.Errorf("expected only repository metadata: %s, %v", data, err)
 			}
 		})
+	}
+}
+
+func TestListForgeRepositoriesNoMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"empty", `[]`, 0},
+		{"different origin", `[
+			{"id":1,"full_name":"org/site","clone_url":"https://git.example/org/site.git"},
+			{"id":2,"full_name":"org/app","clone_url":"https://git.example/org/app.git"}
+		]`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.want > 0 {
+					w.Header().Set("X-Total-Count", "4")
+				}
+				fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+			provider, _ := For("gitea")
+			page, err := provider.(RepositoryLister).ListRepositories(t.Context(), srv.URL, "example", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.URLMismatchCount != tc.want || len(page.Repositories) != 0 || (page.NextPage != nil) != (tc.want > 0) {
+				t.Fatalf("unexpected page: %+v", page)
+			}
+		})
+	}
+}
+
+func TestSameRepositoryOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		instance string
+		clone    string
+		want     bool
+	}{
+		{"https://git.example", "https://GIT.example:443/org/app.git", true},
+		{"http://git.example:80/forge", "http://git.example/forge/org/app.git", true},
+		{"https://git.example", "https://git.example:8443/org/app.git", false},
+		{"http://git.example:443", "https://git.example/org/app.git", false},
+		{"http://gitea:3000", "https://git.example/org/app.git", false},
+	} {
+		instance, err := url.Parse(tc.instance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clone, err := url.Parse(tc.clone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sameRepositoryOrigin(instance, clone); got != tc.want {
+			t.Errorf("sameRepositoryOrigin(%q, %q) = %v, want %v", tc.instance, tc.clone, got, tc.want)
+		}
 	}
 }
 
@@ -63,8 +122,11 @@ func TestForgeRepositoryPages(t *testing.T) {
 		{"last link", `<https://forge.test/prev>; rel="prev"`, "100", 50, false},
 		{"next by count", "", "101", 50, true},
 		{"last by count", "", "100", 50, false},
-		{"short last page", "", "52", 2, false},
+		{"short last page with link", `<https://forge.test/prev>; rel="prev"`, "52", 2, false},
+		{"ambiguous short page without link", "", "52", 2, true},
 		{"capped without link", "", "9", 4, true},
+		{"capped without link at apparent end", "", "75", 25, true},
+		{"capped without link at actual end", "", "50", 25, false},
 		{"full without headers", "", "", 50, true},
 		{"short without headers", "", "", 13, false},
 		{"empty", "", "", 0, false},

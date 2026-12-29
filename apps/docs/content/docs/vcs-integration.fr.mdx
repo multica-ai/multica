@@ -49,7 +49,7 @@ Définissez `MULTICA_PUBLIC_URL` sur l'URL de base publique du serveur pour que 
 <Step>
 Chez votre fournisseur, créez un jeton d'accès disposant d'un accès en lecture aux dépôts que vous voulez refléter :
 
-- **Forgejo / Gitea** : Settings → Applications.
+- **Forgejo / Gitea** : Settings → Applications. Multica vérifie le compte avec `read:user`. La liste des dépôts nécessite aussi `read:repository`.
 - **GitLab** : un jeton d'accès personnel (ou de groupe/projet) avec la portée `read_api`.
 </Step>
 <Step>
@@ -76,6 +76,8 @@ Multica ne propose pas d'option pour ignorer la vérification du certificat, car
 ## Ajouter des dépôts depuis Gitea ou Forgejo
 
 Les propriétaires et les administrateurs de l’espace de travail peuvent ouvrir **Paramètres → Code → Dépôts → Ajouter un dépôt** et choisir une instance Gitea ou Forgejo connectée. La liste affiche les dépôts que le jeton de connexion permet de lire. La recherche porte sur les pages déjà chargées. Cliquez sur **Charger plus** pour parcourir la suite sans perdre votre sélection.
+
+Si le protocole, l’hôte ou le port de l’URL de clonage diffère de celui de l’instance, Multica ignore le dépôt et indique le nombre de dépôts ignorés. Les ports par défaut peuvent être omis. Vérifiez l’URL de l’instance ou choisissez **Ajouter un dépôt → Saisir une URL** pour ajouter le dépôt manuellement.
 
 Sélectionnez les dépôts et confirmez en une fois. Les dépôts archivés ou déjà ajoutés ne peuvent pas être sélectionnés. Tous les membres de l’espace de travail voient les URL et les descriptions des dépôts ajoutés, y compris les dépôts privés. Les environnements d’exécution ont toujours besoin de leurs propres identifiants Git. Enregistrez les webhooks séparément pour synchroniser les pull requests.
 

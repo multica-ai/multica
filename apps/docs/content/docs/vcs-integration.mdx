@@ -49,7 +49,7 @@ Set `MULTICA_PUBLIC_URL` to the server's public base URL so Multica can show a r
 <Step>
 Create an access token in your provider with read access to the repositories you want mirrored:
 
-- **Forgejo / Gitea**: Settings → Applications.
+- **Forgejo / Gitea**: Settings → Applications. Multica checks the account with `read:user`. Listing repositories also requires `read:repository`.
 - **GitLab**: a personal (or group/project) access token with the `read_api` scope.
 </Step>
 <Step>
@@ -76,6 +76,8 @@ Multica has no option to skip certificate verification, because the connect requ
 ## Add repositories from Gitea or Forgejo
 
 Workspace owners and admins can open **Settings → Code → Repositories → Add repository** and choose a connected Gitea or Forgejo instance. The list shows repositories the connection’s token can read. Search filters the pages already loaded. Use **Load more** to see more repositories and keep your selections.
+
+If a clone URL uses a different protocol, host or port than the instance URL, Multica skips that repository and shows how many it skipped. Default ports match even when omitted. Check the instance URL or choose **Add repository → Enter a URL** to add the repository manually.
 
 Select the repositories and confirm once. Archived repositories and those already in the workspace are unavailable for selection. The workspace can see the added URLs and descriptions, including those of private repositories. Runtimes still need their own Git credentials. Register webhooks separately to mirror pull requests.
 

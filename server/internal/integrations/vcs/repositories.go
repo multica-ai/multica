@@ -28,8 +28,9 @@ type Repository struct {
 }
 
 type RepositoryPage struct {
-	Repositories []Repository `json:"repositories"`
-	NextPage     *int         `json:"next_page"`
+	Repositories     []Repository `json:"repositories"`
+	NextPage         *int         `json:"next_page"`
+	URLMismatchCount int          `json:"url_mismatch_count"`
 }
 
 const forgePageSize = 50
@@ -71,13 +72,32 @@ func (p forgejoProvider) ListRepositories(ctx context.Context, instanceURL, toke
 		// import credentials or point them at another host under this name.
 		u, err := url.Parse(repo.CloneURL)
 		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-			u.Scheme != req.URL.Scheme || !strings.EqualFold(u.Host, req.URL.Host) ||
-			u.Path == "" || repo.ID <= 0 || repo.FullName == "" {
+			u.Hostname() == "" || u.Path == "" || repo.ID <= 0 || repo.FullName == "" {
+			continue
+		}
+		if !sameRepositoryOrigin(req.URL, u) {
+			out.URLMismatchCount++
 			continue
 		}
 		out.Repositories = append(out.Repositories, repo)
 	}
 	return out, nil
+}
+
+func sameRepositoryOrigin(instance, clone *url.URL) bool {
+	if instance.Scheme != clone.Scheme || !strings.EqualFold(instance.Hostname(), clone.Hostname()) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return port(instance) == port(clone)
 }
 
 func forgeHasNextPage(h http.Header, page, count int) bool {
@@ -90,11 +110,8 @@ func forgeHasNextPage(h http.Header, page, count int) bool {
 		return strings.Contains(link, `rel="next"`)
 	}
 	if total, err := strconv.Atoi(h.Get("X-Total-Count")); err == nil {
-		// Without Link, honor a short final page at the requested limit.
-		// Otherwise allow for servers that limit every page to count rows.
-		if (page-1)*forgePageSize+count == total {
-			return false
-		}
+		// A short page may be the provider's cap. Prefer one extra empty
+		// request to dropping results by assuming prior pages held 50 rows.
 		return page*count < total
 	}
 	return count == forgePageSize

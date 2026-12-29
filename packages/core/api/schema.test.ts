@@ -60,13 +60,18 @@ describe("ApiClient schema fallback", () => {
       const repo = { id: 7, full_name: "org/api", clone_url: "https://git.example.test/org/api.git", private: true, archived: false };
       stubFetchJson({ repositories: [repo, { id: "unknown" }], next_page: 3 });
       await expect(client.listVCSConnectionRepositories("ws", "conn", 2)).resolves.toEqual({
-        repositories: [{ ...repo, description: null }], next_page: 3,
+        repositories: [{ ...repo, description: null }], next_page: 3, url_mismatch_count: 0,
       });
       expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws/vcs/connections/conn/repositories?page=2");
 
-      stubFetchJson({ repositories: [{ id: 7 }], next_page: "bad" });
+      stubFetchJson({ repositories: [], next_page: 2, url_mismatch_count: 4 });
       await expect(client.listVCSConnectionRepositories("ws", "conn", 1)).resolves.toEqual({
-        repositories: [], next_page: null,
+        repositories: [], next_page: 2, url_mismatch_count: 4,
+      });
+
+      stubFetchJson({ repositories: [{ id: 7 }], next_page: "bad", url_mismatch_count: -1 });
+      await expect(client.listVCSConnectionRepositories("ws", "conn", 1)).resolves.toEqual({
+        repositories: [], next_page: null, url_mismatch_count: 0,
       });
     });
   });

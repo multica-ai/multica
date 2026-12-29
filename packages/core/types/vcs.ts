@@ -37,6 +37,8 @@ export interface VCSRepository {
 export interface ListVCSRepositoriesResponse {
   repositories: VCSRepository[];
   next_page: number | null;
+  /** Repositories omitted from this page because their clone URL has a different origin. */
+  url_mismatch_count: number;
 }
 
 export interface ListVCSConnectionsResponse {
