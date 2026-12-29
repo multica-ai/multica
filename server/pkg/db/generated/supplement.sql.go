@@ -57,8 +57,8 @@ func (q *Queries) AckTaskSupplementDelivered(ctx context.Context, arg AckTaskSup
 
 const ackTaskSupplementFailed = `-- name: AckTaskSupplementFailed :one
 UPDATE task_supplement
-SET status = 'failed',
-    failure_reason = $1,
+SET status = CASE WHEN $1::text = 'turn_missed' THEN 'delivering' ELSE 'failed' END,
+    failure_reason = $1::text,
     updated_at = now()
 WHERE task_id = $2
   AND comment_id = $3
@@ -72,6 +72,8 @@ type AckTaskSupplementFailedParams struct {
 	CommentID     pgtype.UUID `json:"comment_id"`
 }
 
+// A confirmed miss stays in flight until the run ends, which decides whether
+// the comment is handed to a follow-up or offered for a manual resend.
 func (q *Queries) AckTaskSupplementFailed(ctx context.Context, arg AckTaskSupplementFailedParams) (TaskSupplement, error) {
 	row := q.db.QueryRow(ctx, ackTaskSupplementFailed, arg.FailureReason, arg.TaskID, arg.CommentID)
 	var i TaskSupplement
@@ -459,6 +461,26 @@ func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupple
 	return i, err
 }
 
+const deleteMissedTaskSupplement = `-- name: DeleteMissedTaskSupplement :exec
+DELETE FROM task_supplement s
+USING agent_task_queue t
+WHERE s.comment_id = $1 AND s.workspace_id = $2
+  AND s.status = 'failed' AND s.failure_reason = 'turn_missed'
+  AND t.id = s.task_id AND t.agent_id = $3
+`
+
+type DeleteMissedTaskSupplementParams struct {
+	CommentID   pgtype.UUID `json:"comment_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
+// A run of the same agent took over the comment this one missed.
+func (q *Queries) DeleteMissedTaskSupplement(ctx context.Context, arg DeleteMissedTaskSupplementParams) error {
+	_, err := q.db.Exec(ctx, deleteMissedTaskSupplement, arg.CommentID, arg.WorkspaceID, arg.AgentID)
+	return err
+}
+
 const deleteTaskSupplementByComment = `-- name: DeleteTaskSupplementByComment :exec
 DELETE FROM task_supplement
 WHERE comment_id = $1 AND workspace_id = $2
@@ -716,6 +738,52 @@ func (q *Queries) GetTaskSupplementForRun(ctx context.Context, arg GetTaskSupple
 	return i, err
 }
 
+const handOffMissedSteers = `-- name: HandOffMissedSteers :many
+INSERT INTO comment_delivery_obligation (
+    workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
+    actor_type, actor_id, originator_user_id
+)
+SELECT c.workspace_id, c.issue_id, c.id, t.agent_id, c.revision, c.content, c.updated_at,
+       'member', c.author_id, c.author_id
+FROM task_supplement s
+JOIN agent_task_queue t ON t.id = s.task_id
+JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
+WHERE s.task_id = ANY($1::uuid[])
+  AND s.status = 'failed' AND s.failure_reason = 'turn_missed'
+  AND c.author_type = 'member' AND c.deleted_at IS NULL
+ON CONFLICT (comment_id, agent_id) DO NOTHING
+RETURNING workspace_id, comment_id
+`
+
+type HandOffMissedSteersRow struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+// Accepts the member comments a completed run missed as input for the same
+// agent's next run, in the transaction that completes the run. No client can
+// then see the run ended while its reply is neither delivered nor accepted.
+// Agent comments keep their own replay in reconcileCommentsOnCompletion.
+func (q *Queries) HandOffMissedSteers(ctx context.Context, taskIds []pgtype.UUID) ([]HandOffMissedSteersRow, error) {
+	rows, err := q.db.Query(ctx, handOffMissedSteers, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HandOffMissedSteersRow{}
+	for rows.Next() {
+		var i HandOffMissedSteersRow
+		if err := rows.Scan(&i.WorkspaceID, &i.CommentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskSupplementCapabilities = `-- name: ListTaskSupplementCapabilities :many
 SELECT task_id, capability
 FROM task_supplement_capability
@@ -799,6 +867,12 @@ FROM task_supplement s
 LEFT JOIN agent_task_queue t ON t.id = s.task_id
 WHERE s.workspace_id = $1
   AND s.comment_id = ANY($2::uuid[])
+  AND NOT (s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed'
+           AND EXISTS (
+               SELECT 1 FROM comment_delivery_obligation o
+               WHERE o.workspace_id = s.workspace_id AND o.comment_id = s.comment_id
+                 AND o.agent_id = t.agent_id
+           ))
 ORDER BY s.created_at, s.task_id
 `
 
@@ -824,7 +898,9 @@ type ListTaskSupplementsByCommentIDsRow struct {
 }
 
 // One comment may steer several runs; receipts carry the run's agent so a
-// client can say whose turn received it.
+// client can say whose turn received it. While a missed comment is accepted
+// input for the agent's next run it has no failed receipt to act on; a refused
+// hand-off drops the obligation, and the receipt shows again.
 func (q *Queries) ListTaskSupplementsByCommentIDs(ctx context.Context, arg ListTaskSupplementsByCommentIDsParams) ([]ListTaskSupplementsByCommentIDsRow, error) {
 	rows, err := q.db.Query(ctx, listTaskSupplementsByCommentIDs, arg.WorkspaceID, arg.CommentIds)
 	if err != nil {
@@ -1009,28 +1085,52 @@ func (q *Queries) RetryTaskSupplement(ctx context.Context, arg RetryTaskSuppleme
 	return i, err
 }
 
-const settleTerminalTaskSupplements = `-- name: SettleTerminalTaskSupplements :execrows
+const settleTerminalTaskSupplements = `-- name: SettleTerminalTaskSupplements :many
 UPDATE task_supplement AS supplement
 SET status = 'failed',
-    failure_reason = 'turn_ended',
+    failure_reason = CASE
+        WHEN task.status = 'completed'
+         AND supplement.client_request_id = supplement.comment_id
+         AND ((supplement.status = 'pending' AND supplement.attempt_count = 0)
+              OR (supplement.failure_reason = 'turn_missed' AND supplement.attempt_count = 1))
+        THEN 'turn_missed' ELSE 'turn_ended' END,
     updated_at = now()
 FROM agent_task_queue AS task
 WHERE supplement.task_id = task.id
   AND task.id = ANY($1::uuid[])
   AND task.status IN ('completed', 'failed', 'cancelled')
   AND supplement.status IN ('pending', 'delivering')
+RETURNING supplement.failure_reason
 `
 
 // Application terminal transitions call this in the same transaction as the
 // agent_task_queue update. Re-checking the persisted task status makes an
 // accidental early call a no-op while preserving the task-row -> supplement
 // lock order used by creation and delivery acknowledgement.
-func (q *Queries) SettleTerminalTaskSupplements(ctx context.Context, taskIds []pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, settleTerminalTaskSupplements, taskIds)
+//
+// turn_missed records that a completed run provably never read the comment:
+// the daemon never claimed it, or reported a confirmed miss on the first
+// attempt. Everything else is ambiguous. Ordinary steers bind with the comment
+// id as their request id; a supplement sent to one exact run does not, and
+// must never start another.
+func (q *Queries) SettleTerminalTaskSupplements(ctx context.Context, taskIds []pgtype.UUID) ([]pgtype.Text, error) {
+	rows, err := q.db.Query(ctx, settleTerminalTaskSupplements, taskIds)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []pgtype.Text{}
+	for rows.Next() {
+		var failure_reason pgtype.Text
+		if err := rows.Scan(&failure_reason); err != nil {
+			return nil, err
+		}
+		items = append(items, failure_reason)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const startAgentTaskWithSupplement = `-- name: StartAgentTaskWithSupplement :one

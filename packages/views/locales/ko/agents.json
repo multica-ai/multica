@@ -764,6 +764,7 @@
     "kind_tool": "도구",
     "kind_thinking": "사고",
     "kind_error": "오류",
+    "kind_notice": "안내",
     "kind_steer": "추가 메시지",
     "group_calls_other": "호출 {{count}}회",
     "step_running": "진행 중",

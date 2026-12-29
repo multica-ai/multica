@@ -380,6 +380,7 @@
       "tool_output": "Tool output",
       "output": "Output",
       "error": "Error",
+      "notice": "Notice",
       "unknown_tool": "Unknown tool",
       "truncated": "This output was truncated when saved.",
       "diagnostics": "Technical details",
