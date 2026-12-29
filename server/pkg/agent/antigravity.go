@@ -265,6 +265,16 @@ func (t *antigravityTurn) observeAgentText(index int, delta string) {
 	buf.WriteString(delta)
 }
 
+// isAntigravityReplyBoundary reports whether a step of this kind supersedes the
+// agent_response text before it (#6006).
+func isAntigravityReplyBoundary(kind string) bool {
+	switch kind {
+	case "tool", "subagent", "system_message", "user_input", "error_message":
+		return true
+	}
+	return false
+}
+
 // finalDeliverable selects only the final user-facing agent_response step's
 // text after the latest tool, subagent, system_message, user_input, or
 // error_message boundary (#6006). droppedEarlier reports whether any earlier
@@ -276,11 +286,8 @@ func (t *antigravityTurn) finalDeliverable() (text string, droppedEarlier bool) 
 	droppedEarlier = t.droppedRetryNotice
 	lastBoundary := -1
 	for index, step := range t.steps {
-		switch step.kind {
-		case "tool", "subagent", "system_message", "user_input", "error_message":
-			if index > lastBoundary {
-				lastBoundary = index
-			}
+		if isAntigravityReplyBoundary(step.kind) && index > lastBoundary {
+			lastBoundary = index
 		}
 	}
 	latestAfterBoundary := -1
@@ -315,6 +322,7 @@ func (t *antigravityTurn) observeUserInput(index int, supplements *antigravitySu
 	switch {
 	case t.start == nil:
 		t.start = &index
+		supplements.openTurn(index)
 	case *t.start == index || t.injected[index]:
 	case supplements.awaitingReceipt():
 		if t.injected == nil {
@@ -856,7 +864,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	var supplements *antigravitySupplementSession
 	var supplementErr error
 	if opts.EnableTaskSupplement {
-		supplements, supplementErr = startAntigravitySupplementSession(runCtx, opts.Cwd, opts.SupplementHookCommand, b.cfg.Logger)
+		supplements, supplementErr = startAntigravitySupplementSession(runCtx, opts.Cwd, opts.SupplementHookCommand, b.cfg.Logger, logPath, opts.ExpectTextReply)
 		if supplementErr != nil {
 			b.cfg.Logger.Warn("agy additional messages unavailable for this run", "error", supplementErr)
 			supplements = nil
@@ -992,6 +1000,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 						announceSession(streamSessionID)
 					}
 					turn.confirmInjected(supplements, transcript, streamSessionID)
+					supplements.observeStep(step)
 					for _, message := range antigravityToolMessages(event.StepUpdate, streamTools) {
 						// Tool lifecycle events also drive the daemon's in-flight
 						// counter. Unlike best-effort text, neither half may be

@@ -57,6 +57,8 @@ multica daemon start
 | `multica daemon stop` | 데몬 중지 |
 | `multica daemon start --foreground` | 디버깅을 위해 현재 터미널에서 실행 |
 
+로컬 프로세스가 프로필 잠금을 유지한 상태에서 상태 확인 엔드포인트에 연결할 수 없으면 `daemon stop`이 오류를 반환합니다. 강제로 종료하기 전에 `daemon status`로 상태를 확인하세요.
+
 데몬이 응답하지 않으면 `multica daemon stop --force`로 정상 종료를 기다린 뒤 시간이 초과되면 강제로 종료할 수 있습니다. macOS와 Linux에서는 강제 종료 후 CLI가 해당 데몬이 기록한 에이전트 프로세스 그룹을 중지하려고 시도하며, 정리를 확인할 수 없으면 오류를 반환합니다. 데몬이 비정상 종료된 후 다시 시작할 때도 실행을 복구하기 전에 남은 프로세스 그룹을 확인합니다.
 
 실행용 작업 디렉터리를 다른 디스크에 두려면 `multica config set workspaces_root <path>`로 현재 profile의 루트를 저장하거나 `daemon start` 또는 `daemon restart`에 `--workspaces-root <path>`를 전달합니다. flag는 `MULTICA_WORKSPACES_ROOT`보다 우선하고, 환경 변수는 profile 설정보다 우선합니다. 루트를 변경해도 기존 작업 디렉터리는 이동되지 않습니다. 직접 작업하는 파일이 있는 디렉터리가 아니라 데몬 전용 디렉터리를 사용하세요. 데몬이 시작된 뒤에는 루트 아래 어디에서든 직접 실행한 `multica` 명령이 거부됩니다.

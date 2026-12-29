@@ -69,10 +69,22 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // reason: content_filter" (GH #11978).
 var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
+// agentContentFilterPrefixes are errors our own ACP backends write when the
+// agent identified a provider content filter (GH #13909). A bare refusal counts
+// only for OpenCode, which returns it for nothing else. ACP lets an agent refuse
+// for any reason, and Kimi also does when a local hook blocks the prompt, so
+// Kimi counts only with the filter code from its session log. Installed daemons
+// already send the OpenCode text labelled agent_error.unknown, so changing it
+// would stop NormalizeDaemonReason from correcting them.
+var agentContentFilterPrefixes = []string{
+	"opencode stopped: the provider refused the request",
+	"kimi turn failed: [provider.filtered]",
+}
+
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
-	return providerContentFilterRe.MatchString(lower)
+	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
 }
 
 // Trae wraps both access denials and unrelated provider failures in the same

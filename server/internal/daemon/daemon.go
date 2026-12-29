@@ -383,6 +383,13 @@ func workdirSupplementHookCommand(env *execenv.Environment, installable func(str
 	return []string{executable, helperArg}, true
 }
 
+// expectTaskTextReply reports whether the run is a member's own turn in a
+// web chat, where a person is waiting for a visible reply; every other run
+// may end silent.
+func expectTaskTextReply(task Task) bool {
+	return memberSkillTurn(task) && task.ChatChannelType == ""
+}
+
 // localWorktreeSupplementHooksFile returns the managed hooks file, relative to
 // the worktree root, that a steerable run installs in a local worktree, or ""
 // when the run installs none there. workdirSupplementHookCommand guarantees the
@@ -2429,6 +2436,8 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// "starting" until d.ready is set after preflight, so a slow or *failing*
 	// preflight is never misreported as a started daemon. resolveAuth has
 	// already run, so a missing token still fails fast before we begin serving.
+	d.setStorageBackgroundContext(ctx)
+	defer d.stopStorageScan()
 	go d.serveHealth(ctx, healthLn, time.Now())
 
 	// Before the workspace sync below has the server retry the tasks of an
@@ -11345,6 +11354,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
+		ExpectTextReply:            expectTaskTextReply(task),
 		TraecliHookCommand:         traecliHookCommand(provider),
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,

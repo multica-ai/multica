@@ -27,6 +27,24 @@ SELECT * FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentSummaries :many
+-- Summary projection for GET /api/agents callers whose client reads the prompt
+-- from the agent detail endpoint. `instructions` is never read; the empty
+-- literal only keeps the column order identical to db.Agent so the handler can
+-- cast each row. Every other column is named in table order; a new table column
+-- must be added here too, or the conversion fails to compile.
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility,
+       status, max_concurrent_tasks, owner_id, created_at, updated_at, description,
+       runtime_id, ''::text AS instructions, archived_at, archived_by, custom_env,
+       custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist,
+       permission_mode, kind, system_key, disabled_runtime_skills, service_tier,
+       conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed,
+       tool_details_visibility
+FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+  AND (sqlc.arg('include_archived')::boolean OR archived_at IS NULL)
+ORDER BY created_at ASC;
+
 -- name: ListAgentAccessRows :many
 -- Visibility-only projection for ListAllAgents callers. `instructions`,
 -- `mcp_config` and `custom_env` live in TOAST and are discarded by every
@@ -52,6 +70,10 @@ ORDER BY created_at ASC;
 --
 -- Each source is its own set, never a per-agent EXISTS: under OR the planner
 -- turns those into whole-table scans of comment, one per agent.
+--
+-- Doc runs are looked up one visible doc at a time. As a plain join the planner
+-- can merge the docs with the doc runs of every workspace; OFFSET 0 changes no
+-- result and keeps the lookup from being flattened back into that join.
 WITH visible_issue AS NOT MATERIALIZED (
     SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issue i
     WHERE i.workspace_id = @workspace_id
@@ -100,7 +122,10 @@ WITH visible_issue AS NOT MATERIALIZED (
     WHERE c.workspace_id = @workspace_id
       AND c.author_type = 'agent' AND c.author_id = ANY(@agent_ids::uuid[])
     UNION
-    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    SELECT t.agent_id FROM visible_doc d
+    CROSS JOIN LATERAL (
+        SELECT q.agent_id FROM agent_task_queue q WHERE q.doc_id = d.id OFFSET 0
+    ) t
     WHERE t.agent_id = ANY(@agent_ids::uuid[])
 )
 SELECT a.id, a.name, a.avatar_url

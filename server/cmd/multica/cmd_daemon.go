@@ -1625,13 +1625,25 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if !daemonAlive(health) {
-		// launchd may be between restart attempts of a job that keeps
-		// failing; release it so this stop holds.
-		preventSupervisorRestart(profile)
 		label := "Daemon"
 		if profile != "" {
 			label = fmt.Sprintf("Daemon [%s]", profile)
 		}
+		stopped, err := daemonStopComplete(profile)
+		if err != nil {
+			return fmt.Errorf("check daemon profile lock: %w", err)
+		}
+		if !stopped {
+			hint := "multica daemon stop --force"
+			if profile != "" {
+				hint += " --profile " + shellQuoteArg(profile)
+			}
+			return fmt.Errorf("%s is not responding to health checks and its profile lock is held. Try %s", label, hint)
+		}
+		// launchd may be between restart attempts of a job that keeps
+		// failing; release it so this stop holds. Only once the lock is free:
+		// releasing also signals a daemon that is still cleaning up.
+		preventSupervisorRestart(profile)
 		fmt.Fprintf(os.Stderr, "%s is not running.\n", label)
 		return nil
 	}
@@ -1681,9 +1693,15 @@ func stopRunningDaemon(profile string, healthPort int, health map[string]any) er
 		h := checkDaemonHealthOnPort(ctx2, healthPort)
 		cancel2()
 		if !daemonAlive(h) {
-			os.Remove(daemonPIDPathForProfile(profile))
-			fmt.Fprintln(os.Stderr, "Daemon stopped.")
-			return nil
+			stopped, err := daemonStopComplete(profile)
+			if err != nil {
+				return fmt.Errorf("check daemon profile lock: %w", err)
+			}
+			if stopped {
+				os.Remove(daemonPIDPathForProfile(profile))
+				fmt.Fprintln(os.Stderr, "Daemon stopped.")
+				return nil
+			}
 		}
 	}
 
@@ -1754,17 +1772,30 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 	// named-profile host look like a conflict and break the standing contract
 	// that `daemon status` in a task reports on the daemon hosting it. A dev-env
 	// profile's port is profile-derived like any other, so it keeps the check.
+	// The profile lock follows the same rule: in a task it says nothing about
+	// the host daemon.
+	canInspectProfile := !inDaemonTaskIdentityContext() || devEnvOwnsDaemonProfile(cmd)
 	var conflict *daemonProfileMismatchError
-	if daemonAlive(health) && (!inDaemonTaskIdentityContext() || devEnvOwnsDaemonProfile(cmd)) {
+	if canInspectProfile && daemonAlive(health) {
 		errors.As(daemonIdentityMismatch(health, profile, healthPort), &conflict)
+	}
+	lockHeld := false
+	if canInspectProfile && (!daemonAlive(health) || conflict != nil) {
+		stopped, err := daemonStopComplete(profile)
+		lockHeld = err == nil && !stopped
 	}
 
 	if output == "json" {
 		if conflict != nil {
-			return cli.PrintJSON(os.Stdout, map[string]any{
+			health = map[string]any{
 				"status":        "stopped",
 				"port_conflict": conflict.statusJSON(),
-			})
+			}
+		}
+		if lockHeld {
+			// Keep the existing health verdict for scripts and expose the
+			// independently observed profile lock.
+			health["profile_lock_held"] = true
 		}
 		return cli.PrintJSON(os.Stdout, health)
 	}
@@ -1774,9 +1805,15 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 		label = fmt.Sprintf("Daemon [%s]", profile)
 	}
 
-	if conflict != nil {
-		fmt.Fprintf(os.Stdout, "%s: stopped\n", label)
-		fmt.Fprintln(os.Stdout, conflict.statusNote())
+	if lockHeld || conflict != nil {
+		if lockHeld {
+			fmt.Fprintf(os.Stdout, "%s: health unavailable (profile lock held)\n", label)
+		} else {
+			fmt.Fprintf(os.Stdout, "%s: stopped\n", label)
+		}
+		if conflict != nil {
+			fmt.Fprintln(os.Stdout, conflict.statusNote())
+		}
 		return nil
 	}
 
@@ -2011,7 +2048,7 @@ func checkDaemonHealthOnPort(ctx context.Context, port int) map[string]any {
 	defer resp.Body.Close()
 
 	var result map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result == nil {
 		return map[string]any{"status": "stopped"}
 	}
 	return result
@@ -2246,7 +2283,7 @@ func runDaemonDiskUsage(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("resolve workspaces root: %w", err)
 	}
 
-	report, err := daemon.ScanDiskUsage(workspacesRoot, daemon.ArtifactPatternsFromEnv())
+	report, err := daemon.ScanDiskUsageContext(cmd.Context(), workspacesRoot, daemon.ArtifactPatternsFromEnv())
 	if err != nil {
 		return err
 	}
@@ -2395,7 +2432,7 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 	if err != nil {
 		return err
 	}
-	agg, err := daemon.ScanDiskUsageRoots(roots, daemon.ArtifactPatternsFromEnv())
+	agg, err := daemon.ScanDiskUsageRootsContext(cmd.Context(), roots, daemon.ArtifactPatternsFromEnv())
 	if err != nil {
 		return err
 	}

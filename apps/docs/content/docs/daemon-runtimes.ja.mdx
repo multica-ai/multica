@@ -57,6 +57,8 @@ multica daemon start
 | `multica daemon stop` | デーモンを停止する |
 | `multica daemon start --foreground` | デバッグ用に現在のターミナルで実行する |
 
+ローカルプロセスがプロファイルロックを保持していてヘルスエンドポイントにアクセスできない場合、`daemon stop` はエラーで終了します。強制終了する前に `daemon status` で状態を確認してください。
+
 デーモンが応答しない場合、`multica daemon stop --force` は正常終了を待ち、タイムアウト後に強制終了します。macOS と Linux では、強制終了後にそのデーモンが記録したエージェントのプロセスグループの停止を試み、終了を確認できなければエラーを返します。クラッシュ後の起動時にも、実行を復旧する前に残ったプロセスグループを確認します。
 
 実行用の作業ディレクトリを別のディスクに置くには、`multica config set workspaces_root <path>` で現在のプロファイルにルートを保存するか、`daemon start` または `daemon restart` に `--workspaces-root <path>` を渡します。フラグは `MULTICA_WORKSPACES_ROOT` より優先され、環境変数はプロファイル設定より優先されます。ルートを変更しても既存の実行ディレクトリは移動されません。ルートには、自分のファイルを置いているディレクトリではなく、デーモン専用のディレクトリを指定してください。デーモンの起動後は、ルート配下のどこで `multica` コマンドを実行しても拒否されます。
