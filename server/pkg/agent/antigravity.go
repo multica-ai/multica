@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -503,8 +504,8 @@ var (
 
 // antigravityEnv returns env with agy's default guards applied:
 //   - AGY_CLI_DISABLE_AUTO_UPDATE=true unless env already sets a non-empty value.
-//   - On headless Linux hosts without an unlocked org.freedesktop.secrets
-//     default collection where the unified file token exists,
+//   - On Linux hosts where the unified file token exists and org.freedesktop.secrets
+//     is absent or has neither a "default" alias nor a "login" collection,
 //     AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true unless env already sets a non-empty
 //     value. Without SSH_*, agy 1.6.x otherwise fails keyring lookup/unlock and
 //     falls back to the legacy antigravity-oauth-token path instead of the
@@ -602,15 +603,26 @@ func hasLinuxSessionBus(env []string) bool {
 	return false
 }
 
-// probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets is
-// usable on the user's D-Bus session bus — owned or activatable with an
-// existing, unlocked "default" collection. It returns false only when no
-// session bus is reachable, D-Bus confirms the service is absent, or Secret
-// Service confirms the default collection is missing ("/") or locked. Every
-// inconclusive outcome (a probe timeout, a bus that answers one query but not
-// the next, unexpected reply syntax, neither busctl nor dbus-send installed)
-// fails safe to true: forcing file storage on a desktop host would bypass the
-// keyring and could run agy as whichever account the token file holds.
+// secretServiceLoginCollection is the collection zalando/go-keyring checks in
+// org.freedesktop.Secret.Service.Collections before falling back to the
+// "default" alias (/org/freedesktop/secrets/aliases/default).
+const secretServiceLoginCollection = "/org/freedesktop/secrets/collection/login"
+
+// probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets on
+// the user's D-Bus session bus has a target collection agy can attempt to use:
+// either a non-root "default" alias or a "login" collection. It returns false
+// only when no session bus is reachable, D-Bus confirms the service is absent,
+// or Secret Service confirms both ReadAlias("default") == "/" and Collections
+// does not contain /org/freedesktop/secrets/collection/login.
+//
+// It deliberately does not inspect the Locked property: password-less keyrings
+// in gnome-keyring report Locked=true until unlocked yet work transparently,
+// and a locked desktop keyring can still prompt on the display even when the
+// daemon process has no DISPLAY/WAYLAND_DISPLAY. Every inconclusive outcome (a
+// probe timeout, a bus that answers one query but not the next, unexpected
+// reply syntax, neither busctl nor dbus-send installed) fails safe to true:
+// forcing file storage on a desktop host would bypass the keyring and could
+// run agy as whichever account the token file holds.
 func probeLinuxSecretServiceAvailable(env []string) bool {
 	if !hasLinuxSessionBus(env) {
 		return false
@@ -649,23 +661,20 @@ func probeLinuxSecretServiceWithBusctl(env []string, busctl string) bool {
 		return true
 	}
 	collectionPath, ok := parseBusctlReadAlias(aliasOut)
-	if !ok {
+	if !ok || collectionPath != "/" {
 		return true
 	}
-	if collectionPath == "/" {
-		return false
-	}
-	lockedOut, err := runSecretServiceProbe(env, busctl, "--user", "get-property",
-		"org.freedesktop.secrets", collectionPath,
-		"org.freedesktop.Secret.Collection", "Locked")
+	collectionsOut, err := runSecretServiceProbe(env, busctl, "--user", "get-property",
+		"org.freedesktop.secrets", "/org/freedesktop/secrets",
+		"org.freedesktop.Secret.Service", "Collections")
 	if err != nil {
 		return true
 	}
-	locked, ok := parseBusctlLocked(lockedOut)
+	collections, ok := parseBusctlCollections(collectionsOut)
 	if !ok {
 		return true
 	}
-	return !locked
+	return slices.Contains(collections, secretServiceLoginCollection)
 }
 
 func probeLinuxSecretServiceWithDbusSend(env []string, dbusSend string) bool {
@@ -693,24 +702,21 @@ func probeLinuxSecretServiceWithDbusSend(env []string, dbusSend string) bool {
 		return true
 	}
 	collectionPath, ok := parseDbusSendReadAlias(aliasOut)
-	if !ok {
+	if !ok || collectionPath != "/" {
 		return true
 	}
-	if collectionPath == "/" {
-		return false
-	}
-	lockedOut, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
-		"--dest=org.freedesktop.secrets", collectionPath,
+	collectionsOut, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+		"--dest=org.freedesktop.secrets", "/org/freedesktop/secrets",
 		"org.freedesktop.DBus.Properties.Get",
-		"string:org.freedesktop.Secret.Collection", "string:Locked")
+		"string:org.freedesktop.Secret.Service", "string:Collections")
 	if err != nil {
 		return true
 	}
-	locked, ok := parseDbusSendLocked(lockedOut)
+	collections, ok := parseDbusSendCollections(collectionsOut)
 	if !ok {
 		return true
 	}
-	return !locked
+	return slices.Contains(collections, secretServiceLoginCollection)
 }
 
 // runSecretServiceProbe returns the probe's stdout. A probe killed by the
@@ -739,7 +745,7 @@ func parseBusctlListActivatableNames(out string) bool {
 
 func parseBusctlReadAlias(out string) (string, bool) {
 	fields := strings.Fields(out)
-	if len(fields) < 2 || fields[0] != "o" {
+	if len(fields) != 2 || fields[0] != "o" {
 		return "", false
 	}
 	path, err := strconv.Unquote(fields[1])
@@ -749,19 +755,24 @@ func parseBusctlReadAlias(out string) (string, bool) {
 	return path, true
 }
 
-func parseBusctlLocked(out string) (bool, bool) {
+func parseBusctlCollections(out string) ([]string, bool) {
 	fields := strings.Fields(out)
-	if len(fields) < 2 || fields[0] != "b" {
-		return false, false
+	if len(fields) < 2 || fields[0] != "ao" {
+		return nil, false
 	}
-	switch fields[1] {
-	case "true":
-		return true, true
-	case "false":
-		return false, true
-	default:
-		return false, false
+	count, err := strconv.Atoi(fields[1])
+	if err != nil || count < 0 || len(fields) != 2+count {
+		return nil, false
 	}
+	paths := make([]string, 0, count)
+	for _, token := range fields[2:] {
+		path, err := strconv.Unquote(token)
+		if err != nil || !strings.HasPrefix(path, "/") {
+			return nil, false
+		}
+		paths = append(paths, path)
+	}
+	return paths, true
 }
 
 func parseDbusSendNameHasOwner(out string) bool {
@@ -787,22 +798,44 @@ func parseDbusSendReadAlias(out string) (string, bool) {
 	return "", false
 }
 
-func parseDbusSendLocked(out string) (bool, bool) {
+func parseDbusSendCollections(out string) ([]string, bool) {
+	inArray := false
+	var paths []string
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		for i := 0; i+1 < len(fields); i++ {
-			if fields[i] != "boolean" {
+		trimmed := strings.TrimSpace(line)
+		if !inArray {
+			if trimmed == "" || strings.HasPrefix(trimmed, "method return") {
 				continue
 			}
-			switch fields[i+1] {
-			case "true":
-				return true, true
-			case "false":
-				return false, true
+			fields := strings.Fields(trimmed)
+			if len(fields) == 2 && fields[0] == "variant" && fields[1] == "array[]" {
+				return []string{}, true
 			}
+			if len(fields) == 3 && fields[0] == "variant" && fields[1] == "array" {
+				if fields[2] == "[]" {
+					return []string{}, true
+				}
+				if fields[2] == "[" {
+					inArray = true
+					continue
+				}
+			}
+			return nil, false
 		}
+		if trimmed == "]" {
+			return paths, true
+		}
+		rest, ok := strings.CutPrefix(trimmed, "object path ")
+		if !ok {
+			return nil, false
+		}
+		path, err := strconv.Unquote(strings.TrimSpace(rest))
+		if err != nil || !strings.HasPrefix(path, "/") {
+			return nil, false
+		}
+		paths = append(paths, path)
 	}
-	return false, false
+	return nil, false
 }
 
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {

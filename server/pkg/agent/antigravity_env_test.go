@@ -542,20 +542,32 @@ func TestSecretServiceOutputParsers(t *testing.T) {
 	if path, ok := parseBusctlReadAlias(`o "/org/freedesktop/secrets/collection/login"` + "\n"); !ok || path != "/org/freedesktop/secrets/collection/login" {
 		t.Fatalf("parseBusctlReadAlias(login) = (%q, %v), want (/org/freedesktop/secrets/collection/login, true)", path, ok)
 	}
+	if path, ok := parseBusctlReadAlias(`o "/org/freedesktop/secrets/collection/Work"` + "\n"); !ok || path != "/org/freedesktop/secrets/collection/Work" {
+		t.Fatalf("parseBusctlReadAlias(Work) = (%q, %v), want (/org/freedesktop/secrets/collection/Work, true)", path, ok)
+	}
 	if _, ok := parseBusctlReadAlias(`o "relative"`); ok {
 		t.Fatal("parseBusctlReadAlias should reject non-path")
+	}
+	if _, ok := parseBusctlReadAlias(`o "/" "extra"` + "\n"); ok {
+		t.Fatal("parseBusctlReadAlias should reject trailing fields")
 	}
 	if _, ok := parseBusctlReadAlias("b true\n"); ok {
 		t.Fatal("parseBusctlReadAlias should reject non-object-path signature")
 	}
-	if locked, ok := parseBusctlLocked("b true\n"); !ok || !locked {
-		t.Fatalf("parseBusctlLocked(true) = (%v, %v), want (true, true)", locked, ok)
+	if cols, ok := parseBusctlCollections("ao 0\n"); !ok || len(cols) != 0 {
+		t.Fatalf("parseBusctlCollections(empty) = (%q, %v), want ([], true)", cols, ok)
 	}
-	if locked, ok := parseBusctlLocked("b false\n"); !ok || locked {
-		t.Fatalf("parseBusctlLocked(false) = (%v, %v), want (false, true)", locked, ok)
+	if cols, ok := parseBusctlCollections(`ao 2 "/org/freedesktop/secrets/collection/session" "/org/freedesktop/secrets/collection/login"` + "\n"); !ok || !slices.Equal(cols, []string{"/org/freedesktop/secrets/collection/session", "/org/freedesktop/secrets/collection/login"}) {
+		t.Fatalf("parseBusctlCollections(session+login) = (%q, %v), want ([session, login], true)", cols, ok)
 	}
-	if _, ok := parseBusctlLocked("s \"true\"\n"); ok {
-		t.Fatal("parseBusctlLocked should reject non-boolean signature")
+	if _, ok := parseBusctlCollections(`ao 2 "/org/freedesktop/secrets/collection/session"` + "\n"); ok {
+		t.Fatal("parseBusctlCollections should reject mismatched element count")
+	}
+	if _, ok := parseBusctlCollections(`as 1 "/org/freedesktop/secrets/collection/login"` + "\n"); ok {
+		t.Fatal("parseBusctlCollections should reject non-object-path-array signature")
+	}
+	if _, ok := parseBusctlCollections(`ao 1 "relative"` + "\n"); ok {
+		t.Fatal("parseBusctlCollections should reject non-path element")
 	}
 	if !parseDbusSendNameHasOwner("method return time=1\n   boolean true\n") {
 		t.Fatal("parseDbusSendNameHasOwner should accept boolean true")
@@ -578,21 +590,30 @@ func TestSecretServiceOutputParsers(t *testing.T) {
 	if _, ok := parseDbusSendReadAlias("method return time=1\n   string \"/\"\n"); ok {
 		t.Fatal("parseDbusSendReadAlias should reject non-object-path")
 	}
-	if locked, ok := parseDbusSendLocked("method return time=1\n   variant       boolean true\n"); !ok || !locked {
-		t.Fatalf("parseDbusSendLocked(true) = (%v, %v), want (true, true)", locked, ok)
+	if cols, ok := parseDbusSendCollections("method return time=1\n   variant       array [\n   ]\n"); !ok || len(cols) != 0 {
+		t.Fatalf("parseDbusSendCollections(empty multiline) = (%q, %v), want ([], true)", cols, ok)
 	}
-	if locked, ok := parseDbusSendLocked("method return time=1\n   variant       boolean false\n"); !ok || locked {
-		t.Fatalf("parseDbusSendLocked(false) = (%v, %v), want (false, true)", locked, ok)
+	if cols, ok := parseDbusSendCollections("method return time=1\n   variant       array []\n"); !ok || len(cols) != 0 {
+		t.Fatalf("parseDbusSendCollections(empty inline) = (%q, %v), want ([], true)", cols, ok)
 	}
-	if _, ok := parseDbusSendLocked("method return time=1\n   variant       string \"true\"\n"); ok {
-		t.Fatal("parseDbusSendLocked should reject non-boolean variant")
+	if cols, ok := parseDbusSendCollections("method return time=1\n   variant       array [\n      object path \"/org/freedesktop/secrets/collection/session\"\n      object path \"/org/freedesktop/secrets/collection/login\"\n   ]\n"); !ok || !slices.Equal(cols, []string{"/org/freedesktop/secrets/collection/session", "/org/freedesktop/secrets/collection/login"}) {
+		t.Fatalf("parseDbusSendCollections(session+login) = (%q, %v), want ([session, login], true)", cols, ok)
+	}
+	if _, ok := parseDbusSendCollections("method return time=1\n   variant       array [\n      object path \"/org/freedesktop/secrets/collection/session\"\n"); ok {
+		t.Fatal("parseDbusSendCollections should reject unclosed array")
+	}
+	if _, ok := parseDbusSendCollections("method return time=1\n   variant       array [\n      string \"/org/freedesktop/secrets/collection/login\"\n   ]\n"); ok {
+		t.Fatal("parseDbusSendCollections should reject non-object-path element")
+	}
+	if _, ok := parseDbusSendCollections("method return time=1\n   variant       boolean true\n"); ok {
+		t.Fatal("parseDbusSendCollections should reject non-array variant")
 	}
 }
 
 // TestProbeLinuxSecretServiceAvailable puts a scripted busctl or dbus-send on
-// PATH. Only an unreachable bus, a definite "not there", or a confirmed
-// missing/locked default collection may report false; a slow, malformed, or
-// half-answering bus says nothing about the keyring.
+// PATH. Only an unreachable bus, a definite "not there", or a confirmed absence
+// of both the "default" alias and the "login" collection may report false; a
+// slow, malformed, or half-answering bus says nothing about the keyring.
 func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the probe only runs on Linux and the fakes are shell scripts")
@@ -605,78 +626,99 @@ func TestProbeLinuxSecretServiceAvailable(t *testing.T) {
 		unreachable = "echo 'connection refused' >&2; exit 1"
 		slow        = "exec /bin/sleep 30"
 		malformed   = "echo 'unexpected output'"
+		unexpected  = "echo 'unexpected probe call' >&2; exit 97"
 	)
 	clis := []struct {
-		name, notOwned, owned, listWithout, listWith   string
-		aliasRoot, aliasLogin, lockedTrue, lockedFalse string
+		name, notOwned, owned, listWithout, listWith string
+		aliasRoot, aliasLogin, aliasCustom           string
+		colsEmpty, colsSessionOnly, colsWithLogin    string
 	}{
 		{
-			name:        "busctl",
-			notOwned:    "echo 'b false'",
-			owned:       "echo 'b true'",
-			listWithout: `echo 'as 1 "org.freedesktop.systemd1"'`,
-			listWith:    `echo 'as 1 "org.freedesktop.secrets"'`,
-			aliasRoot:   `echo 'o "/"'`,
-			aliasLogin:  `echo 'o "/org/freedesktop/secrets/collection/login"'`,
-			lockedTrue:  "echo 'b true'",
-			lockedFalse: "echo 'b false'",
+			name:            "busctl",
+			notOwned:        "echo 'b false'",
+			owned:           "echo 'b true'",
+			listWithout:     `echo 'as 1 "org.freedesktop.systemd1"'`,
+			listWith:        `echo 'as 1 "org.freedesktop.secrets"'`,
+			aliasRoot:       `echo 'o "/"'`,
+			aliasLogin:      `echo 'o "/org/freedesktop/secrets/collection/login"'`,
+			aliasCustom:     `echo 'o "/org/freedesktop/secrets/collection/Work"'`,
+			colsEmpty:       "echo 'ao 0'",
+			colsSessionOnly: `echo 'ao 1 "/org/freedesktop/secrets/collection/session"'`,
+			colsWithLogin:   `echo 'ao 2 "/org/freedesktop/secrets/collection/session" "/org/freedesktop/secrets/collection/login"'`,
 		},
 		{
-			name:        "dbus-send",
-			notOwned:    "echo '   boolean false'",
-			owned:       "echo '   boolean true'",
-			listWithout: `echo '      string "org.freedesktop.systemd1"'`,
-			listWith:    `echo '      string "org.freedesktop.secrets"'`,
-			aliasRoot:   `echo '   object path "/"'`,
-			aliasLogin:  `echo '   object path "/org/freedesktop/secrets/collection/login"'`,
-			lockedTrue:  "echo '   variant       boolean true'",
-			lockedFalse: "echo '   variant       boolean false'",
+			name:            "dbus-send",
+			notOwned:        "echo '   boolean false'",
+			owned:           "echo '   boolean true'",
+			listWithout:     `echo '      string "org.freedesktop.systemd1"'`,
+			listWith:        `echo '      string "org.freedesktop.secrets"'`,
+			aliasRoot:       `echo '   object path "/"'`,
+			aliasLogin:      `echo '   object path "/org/freedesktop/secrets/collection/login"'`,
+			aliasCustom:     `echo '   object path "/org/freedesktop/secrets/collection/Work"'`,
+			colsEmpty:       "printf '   variant       array [\\n   ]\\n'",
+			colsSessionOnly: "printf '   variant       array [\\n      object path \"/org/freedesktop/secrets/collection/session\"\\n   ]\\n'",
+			colsWithLogin:   "printf '   variant       array [\\n      object path \"/org/freedesktop/secrets/collection/session\"\\n      object path \"/org/freedesktop/secrets/collection/login\"\\n   ]\\n'",
 		},
 	}
 	for _, cli := range clis {
+		// One script per CLI, answering from the probe's environment: macOS
+		// scans every new executable, which would dominate the test's runtime.
+		bin := t.TempDir()
+		writeTestExecutable(t, filepath.Join(bin, cli.name), []byte(`#!/bin/sh
+case "$*" in
+*NameHasOwner*) eval "$FAKE_NAME_HAS_OWNER" ;;
+*ListActivatableNames*) eval "$FAKE_LIST_NAMES" ;;
+*ReadAlias*) eval "$FAKE_READ_ALIAS" ;;
+*Collections*) eval "$FAKE_COLLECTIONS" ;;
+*) echo "unexpected args: $*" >&2; exit 2 ;;
+esac
+`))
 		tests := []struct {
 			name         string
 			nameHasOwner string
 			listNames    string
 			readAlias    string
-			locked       string
+			collections  string
 			want         bool
 		}{
-			{"owned with unlocked default", cli.owned, unreachable, cli.aliasLogin, cli.lockedFalse, true},
-			{"activatable with unlocked default", cli.notOwned, cli.listWith, cli.aliasLogin, cli.lockedFalse, true},
-			{"owned with missing default", cli.owned, unreachable, cli.aliasRoot, unreachable, false},
-			{"activatable with missing default", cli.notOwned, cli.listWith, cli.aliasRoot, unreachable, false},
-			{"owned with locked default", cli.owned, unreachable, cli.aliasLogin, cli.lockedTrue, false},
-			{"activatable with locked default", cli.notOwned, cli.listWith, cli.aliasLogin, cli.lockedTrue, false},
-			{"confirmed absent", cli.notOwned, cli.listWithout, unreachable, unreachable, false},
-			{"bus unreachable", unreachable, unreachable, unreachable, unreachable, false},
-			{"NameHasOwner times out", slow, cli.listWithout, unreachable, unreachable, true},
-			{"ListActivatableNames fails", cli.notOwned, unreachable, unreachable, unreachable, true},
-			{"ListActivatableNames times out", cli.notOwned, slow, unreachable, unreachable, true},
-			{"ReadAlias fails", cli.owned, unreachable, unreachable, unreachable, true},
-			{"ReadAlias times out", cli.owned, unreachable, slow, unreachable, true},
-			{"ReadAlias malformed", cli.owned, unreachable, malformed, unreachable, true},
-			{"Locked fails", cli.owned, unreachable, cli.aliasLogin, unreachable, true},
-			{"Locked times out", cli.owned, unreachable, cli.aliasLogin, slow, true},
-			{"Locked malformed", cli.owned, unreachable, cli.aliasLogin, malformed, true},
+			{"owned with default login", cli.owned, unexpected, cli.aliasLogin, unexpected, true},
+			{"owned with custom default collection", cli.owned, unexpected, cli.aliasCustom, unexpected, true},
+			{"activatable with default login", cli.notOwned, cli.listWith, cli.aliasLogin, unexpected, true},
+			{"owned with missing default and session-only collections", cli.owned, unexpected, cli.aliasRoot, cli.colsSessionOnly, false},
+			{"owned with missing default and empty collections", cli.owned, unexpected, cli.aliasRoot, cli.colsEmpty, false},
+			{"activatable with missing default and session-only collections", cli.notOwned, cli.listWith, cli.aliasRoot, cli.colsSessionOnly, false},
+			{"owned with missing default but login collection present", cli.owned, unexpected, cli.aliasRoot, cli.colsWithLogin, true},
+			{"activatable with missing default but login collection present", cli.notOwned, cli.listWith, cli.aliasRoot, cli.colsWithLogin, true},
+			{"confirmed absent", cli.notOwned, cli.listWithout, unexpected, unexpected, false},
+			{"bus unreachable", unreachable, unexpected, unexpected, unexpected, false},
+			{"NameHasOwner times out", slow, cli.listWithout, unexpected, unexpected, true},
+			{"ListActivatableNames fails", cli.notOwned, unreachable, unexpected, unexpected, true},
+			{"ListActivatableNames times out", cli.notOwned, slow, unexpected, unexpected, true},
+			{"ReadAlias fails", cli.owned, unexpected, unreachable, unexpected, true},
+			{"ReadAlias times out", cli.owned, unexpected, slow, unexpected, true},
+			{"ReadAlias malformed", cli.owned, unexpected, malformed, unexpected, true},
+			{"Collections fails", cli.owned, unexpected, cli.aliasRoot, unreachable, true},
+			{"Collections times out", cli.owned, unexpected, cli.aliasRoot, slow, true},
+			{"Collections malformed", cli.owned, unexpected, cli.aliasRoot, malformed, true},
 		}
 		for _, tt := range tests {
 			t.Run(cli.name+"/"+tt.name, func(t *testing.T) {
-				bin := t.TempDir()
-				script := fmt.Sprintf(
-					"#!/bin/sh\ncase \"$*\" in\n*NameHasOwner*) %s ;;\n*ListActivatableNames*) %s ;;\n*ReadAlias*) %s ;;\n*/org/freedesktop/secrets/collection/login*Locked*) %s ;;\n*) echo \"unexpected args: $*\" >&2; exit 2 ;;\nesac\n",
-					tt.nameHasOwner, tt.listNames, tt.readAlias, tt.locked,
-				)
-				writeTestExecutable(t, filepath.Join(bin, cli.name), []byte(script))
 				t.Setenv("PATH", bin)
 				// Generous unless the case is about the timeout, so a loaded
 				// machine cannot turn a prompt answer into a timed-out one.
 				antigravitySecretServiceProbeTimeout = 30 * time.Second
-				if tt.nameHasOwner == slow || tt.listNames == slow || tt.readAlias == slow || tt.locked == slow {
+				if tt.nameHasOwner == slow || tt.listNames == slow || tt.readAlias == slow || tt.collections == slow {
 					antigravitySecretServiceProbeTimeout = 200 * time.Millisecond
 				}
 
-				if got := probeLinuxSecretServiceAvailable([]string{"DBUS_SESSION_BUS_ADDRESS=unix:path=/fake"}); got != tt.want {
+				env := []string{
+					"DBUS_SESSION_BUS_ADDRESS=unix:path=/fake",
+					"FAKE_NAME_HAS_OWNER=" + tt.nameHasOwner,
+					"FAKE_LIST_NAMES=" + tt.listNames,
+					"FAKE_READ_ALIAS=" + tt.readAlias,
+					"FAKE_COLLECTIONS=" + tt.collections,
+				}
+				if got := probeLinuxSecretServiceAvailable(env); got != tt.want {
 					t.Fatalf("probeLinuxSecretServiceAvailable = %v, want %v", got, tt.want)
 				}
 			})
