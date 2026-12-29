@@ -180,7 +180,7 @@ function FieldPickerMenu({
   return (
     <DropdownMenu defaultOpen={defaultOpen} onOpenChange={(open) => onOpenChange?.(open)}>
       <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent align="start" className="w-52">
+      <DropdownMenuContent align="start" className="w-auto min-w-52 max-w-[min(24rem,calc(100vw-1rem))]">
         {heading && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>{heading}</DropdownMenuLabel>
@@ -494,7 +494,7 @@ function RowActions({ children }: { children: ReactNode }) {
       >
         <Ellipsis className="size-3.5" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-40">
+      <DropdownMenuContent align="end" className="w-auto min-w-40">
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
