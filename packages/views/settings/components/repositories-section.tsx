@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  ExternalLink,
   FolderGit2,
   LoaderCircle,
   MoreHorizontal,
@@ -70,6 +71,7 @@ import type {
   WorkspaceRepo,
 } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
+import { openExternal } from "../../platform";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 import type { useConnectGitHub } from "./use-connect-github";
@@ -87,6 +89,20 @@ const DEFAULT_PORTS: Record<string, string> = { "ssh:": "22", "git:": "9418" };
  * port stays in the identity: it can name a different server, and treating
  * two instances as one would block adding the second.
  */
+/** GitHub's settings page for a connected App installation, when the caller can see its numeric id. */
+export function githubInstallationSettingsURL(installation: {
+  account_login: string;
+  account_type?: string;
+  installation_id?: number;
+}): string | null {
+  if (!installation.installation_id) return null;
+  const id = encodeURIComponent(String(installation.installation_id));
+  if (installation.account_type === "Organization") {
+    return `https://github.com/organizations/${encodeURIComponent(installation.account_login)}/settings/installations/${id}`;
+  }
+  return `https://github.com/settings/installations/${id}`;
+}
+
 export function repositoryIdentity(rawURL: string): string | null {
   const value = rawURL.trim();
   if (!value) return null;
@@ -211,6 +227,14 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       repository.full_name.toLowerCase().includes(search),
     );
   }, [githubRepositories, repositorySearch]);
+  const selectedInstallation = githubInstallations.find(
+    (installation) => installation.id === selectedInstallationID,
+  );
+  const selectedInstallationSettingsURL = selectedInstallation
+    ? githubInstallationSettingsURL(selectedInstallation)
+    : null;
+  const selectedRepositorySelection =
+    githubRepositoriesQuery.data?.pages[0]?.repository_selection;
 
   useEffect(() => {
     if (
@@ -718,6 +742,26 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
               </p>
             ) : null}
 
+            {selectedRepositorySelection === "selected" ? (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-caption text-muted-foreground">
+                <span>
+                  {t(($) => $.repositories.github_selected_repositories_notice)}
+                </span>
+                {selectedInstallationSettingsURL ? (
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 font-medium"
+                    onClick={() => openExternal(selectedInstallationSettingsURL)}
+                  >
+                    {t(($) => $.repositories.github_update_repository_access)}
+                    <ExternalLink />
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -731,6 +775,22 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 )}
                 className="pl-8"
               />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+              <span>{t(($) => $.repositories.github_connected_scope_hint)}</span>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto p-0 font-medium"
+                disabled={connection.connecting}
+                onClick={() => {
+                  closeGitHubPicker();
+                  void connection.connectExisting();
+                }}
+              >
+                {t(($) => $.github.add_account)}
+              </Button>
             </div>
           </div>
 

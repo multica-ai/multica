@@ -23,7 +23,12 @@ const roleRef = vi.hoisted(() => ({
 }));
 const githubRef = vi.hoisted(() => ({
   current: {
-    installations: [] as { id: string; account_login: string }[],
+    installations: [] as {
+      id: string;
+      account_login: string;
+      account_type?: "User" | "Organization";
+      installation_id?: number;
+    }[],
     configured: true,
     repository_browse_configured: true,
     can_manage: true,
@@ -98,7 +103,11 @@ vi.mock("../../navigation", () => ({
   }),
 }));
 
-import { RepositoriesSection, repositoryIdentity } from "./repositories-section";
+import {
+  githubInstallationSettingsURL,
+  RepositoriesSection,
+  repositoryIdentity,
+} from "./repositories-section";
 
 const connection = {
   connecting: false,
@@ -497,6 +506,89 @@ describe("RepositoriesSection", () => {
       expect(mockNavReplace).toHaveBeenCalledWith("/acme/settings?tab=repositories");
     });
     expect(screen.queryByRole("heading", { name: "Choose GitHub repositories" })).toBeNull();
+  });
+
+  it("explains when an installation only exposes repositories selected on GitHub", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const user = userEvent.setup();
+    githubRef.current.installations = [
+      {
+        id: "org-install",
+        account_login: "acme-org",
+        account_type: "Organization",
+        installation_id: 4242,
+      },
+    ];
+    repositorySelectionRef.current = "selected";
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    expect(
+      await screen.findByText(/only has access to repositories selected on GitHub/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Update repository access/ }));
+    expect(open).toHaveBeenCalledWith(
+      "https://github.com/organizations/acme-org/settings/installations/4242",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+
+  it("does not show the selected-repository notice when all repositories are granted", async () => {
+    const user = userEvent.setup();
+    githubRef.current.installations = [
+      {
+        id: "org-install",
+        account_login: "acme-org",
+        account_type: "Organization",
+        installation_id: 4242,
+      },
+    ];
+    repositorySelectionRef.current = "all";
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    await screen.findByRole("heading", { name: "Choose GitHub repositories" });
+    expect(
+      screen.queryByText(/only has access to repositories selected on GitHub/i),
+    ).toBeNull();
+  });
+
+  it("explains that only connected accounts are listed and connects another installation", async () => {
+    const user = userEvent.setup();
+    githubRef.current.installations = [{ id: "install-1", account_login: "alice" }];
+    render(<RepositoriesSection connection={connection} />, { wrapper: Wrapper });
+
+    await openAddMenu(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Choose from GitHub/ }));
+    expect(
+      await screen.findByText(/Only repositories from GitHub accounts and organizations connected/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add account or organization" }));
+    expect(connection.connectExisting).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("githubInstallationSettingsURL", () => {
+  it("points organizations and personal accounts at their GitHub installation settings", () => {
+    expect(
+      githubInstallationSettingsURL({
+        account_login: "acme/org",
+        account_type: "Organization",
+        installation_id: 42,
+      }),
+    ).toBe("https://github.com/organizations/acme%2Forg/settings/installations/42");
+    expect(
+      githubInstallationSettingsURL({
+        account_login: "alice",
+        account_type: "User",
+        installation_id: 42,
+      }),
+    ).toBe("https://github.com/settings/installations/42");
+    expect(githubInstallationSettingsURL({ account_login: "alice" })).toBeNull();
   });
 });
 
