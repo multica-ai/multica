@@ -84,3 +84,44 @@ describe("NEXT_SKIP_TYPECHECK", () => {
     }
   });
 });
+
+describe("API rewrites with REMOTE_API_URL configured", () => {
+  it("excludes /api/relay/* from backend API rewrites while keeping other API routes proxied", async () => {
+    const prevRemote = process.env.REMOTE_API_URL;
+    try {
+      process.env.REMOTE_API_URL = "https://api.example.test";
+      vi.resetModules();
+      const { default: proxiedConfig } = await import("./next.config");
+      const respond = (url: string) =>
+        getResponseFromNextConfig({ url, nextConfig: proxiedConfig });
+
+      for (const path of [
+        "/api/relay",
+        "/api/relay/",
+        "/api/relay/e",
+        "/api/relay/e/",
+        "/api/relay/static/array.js",
+      ]) {
+        const res = await respond(`https://multica.ai${path}`);
+        expect(res.headers.get("x-middleware-rewrite"), path).toBeNull();
+      }
+
+      for (const [path, want] of [
+        ["/api", "https://api.example.test/api"],
+        ["/api/config", "https://api.example.test/api/config"],
+        ["/api/issues/123", "https://api.example.test/api/issues/123"],
+        ["/api/relay-extra", "https://api.example.test/api/relay-extra"],
+      ] as const) {
+        const res = await respond(`https://multica.ai${path}`);
+        expect(res.headers.get("x-middleware-rewrite"), path).toBe(want);
+      }
+    } finally {
+      if (prevRemote === undefined) {
+        delete process.env.REMOTE_API_URL;
+      } else {
+        process.env.REMOTE_API_URL = prevRemote;
+      }
+      vi.resetModules();
+    }
+  });
+});

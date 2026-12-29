@@ -118,4 +118,24 @@ describe("captureSignupSource", () => {
       landing_path: "/invite/[id]",
     });
   });
+
+  it("truncates multi-byte CJK UTM values by character, strips NULs, and preserves utm_source under byte budget", () => {
+    const longCjk = "a" + "春".repeat(40);
+    const ninetyCjk = "中".repeat(90);
+    window.history.replaceState(
+      {},
+      "",
+      `/pricing?utm_source=google%00&utm_campaign=${encodeURIComponent(longCjk)}&utm_content=${encodeURIComponent(ninetyCjk)}&utm_term=${encodeURIComponent(ninetyCjk)}`,
+    );
+    captureSignupSource();
+
+    const raw = getSignupSourcePayload();
+    expect(raw).toBeDefined();
+    const parsed = JSON.parse(raw!) as Record<string, string>;
+    expect(parsed.utm_source).toBe("google");
+    expect(parsed.utm_campaign).toBe(longCjk);
+    expect(parsed.landing_path).toBe("/pricing");
+    // UTF-8 byte length stays within the shared 2048-byte limit.
+    expect(new TextEncoder().encode(raw!).length).toBeLessThanOrEqual(2048);
+  });
 });

@@ -6,11 +6,31 @@
 
 export const SIGNUP_SOURCE_COOKIE = "multica_signup_source";
 
-// Per-value caps keep long UTM parameters or paths from blowing the cookie
-// budget. Mirrors server/internal/handler/auth_acquisition.go.
-const SIGNUP_SOURCE_VALUE_MAX_LEN = 96;
-const SIGNUP_SOURCE_PATH_MAX_LEN = 128;
-const SIGNUP_SOURCE_MAX_LEN = 768;
+// Per-value caps count Unicode code points (matching Go rune truncation in
+// server/internal/handler/auth_acquisition.go). Overall caps count UTF-8 bytes
+// so multi-byte CJK values cannot pass the frontend check and overflow the
+// backend or browser cookie limit.
+const SIGNUP_SOURCE_VALUE_MAX_CHARS = 96;
+const SIGNUP_SOURCE_PATH_MAX_CHARS = 128;
+const SIGNUP_SOURCE_MAX_UTF8_BYTES = 2048;
+const SIGNUP_SOURCE_MAX_ENCODED_COOKIE_BYTES = 3584;
+
+function stripNul(value: string): string {
+  return value.includes("\0") ? value.replaceAll("\0", "") : value;
+}
+
+function truncateChars(value: string, maxChars: number): string {
+  const cleaned = stripNul(value).trim();
+  const chars = Array.from(cleaned);
+  return chars.length > maxChars ? chars.slice(0, maxChars).join("") : cleaned;
+}
+
+function utf8ByteLength(value: string): number {
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(value).length;
+  }
+  return encodeURIComponent(value).replace(/%[0-9A-F]{2}/gi, "_").length;
+}
 
 const UTM_KEYS = [
   "utm_source",
@@ -42,12 +62,10 @@ export function signupSourceCookieDomain(hostname: string): string {
  */
 export function sanitizeLandingPath(rawPath: string | undefined | null): string {
   if (!rawPath) return "";
-  const stripped = rawPath.split(/[?#]/, 1)[0]?.trim() ?? "";
+  const stripped = stripNul(rawPath).split(/[?#]/, 1)[0]?.trim() ?? "";
   if (!stripped || !stripped.startsWith("/")) return "";
   const redacted = stripped.startsWith("/invite/") ? "/invite/[id]" : stripped;
-  return redacted.length > SIGNUP_SOURCE_PATH_MAX_LEN
-    ? redacted.slice(0, SIGNUP_SOURCE_PATH_MAX_LEN)
-    : redacted;
+  return truncateChars(redacted, SIGNUP_SOURCE_PATH_MAX_CHARS);
 }
 
 /**
@@ -97,18 +115,18 @@ export function captureSignupSource(): void {
   if (readCookie(SIGNUP_SOURCE_COOKIE)) return;
 
   const source: Record<string, string> = {};
-  const cap = (v: string) =>
-    v.length > SIGNUP_SOURCE_VALUE_MAX_LEN
-      ? v.slice(0, SIGNUP_SOURCE_VALUE_MAX_LEN)
-      : v;
+  const cap = (v: string) => truncateChars(v, SIGNUP_SOURCE_VALUE_MAX_CHARS);
 
   try {
     const search = window.location?.search ?? "";
     if (search) {
       const params = new URLSearchParams(search);
       for (const key of UTM_KEYS) {
-        const v = params.get(key)?.trim();
-        if (v) source[key] = cap(v);
+        const v = params.get(key);
+        if (v) {
+          const capped = cap(v);
+          if (capped) source[key] = capped;
+        }
       }
     }
   } catch {
@@ -116,23 +134,48 @@ export function captureSignupSource(): void {
   }
 
   const refOrigin = safeReferrerOrigin(document.referrer);
-  if (refOrigin) source.referrer_origin = cap(refOrigin);
+  if (refOrigin) source.referrer_origin = truncateChars(refOrigin, SIGNUP_SOURCE_PATH_MAX_CHARS);
 
   const landingPath = sanitizeLandingPath(window.location?.pathname);
   if (landingPath) source.landing_path = landingPath;
 
   if (Object.keys(source).length === 0) return;
 
-  const payload = JSON.stringify(source);
+  // If multi-byte UTM values still push the serialized payload past the UTF-8
+  // or cookie-encoding budget, drop lowest-priority optional fields first so
+  // primary channel attribution (`utm_source`, `referrer_origin`, `landing_path`)
+  // survives intact instead of losing the whole record.
+  const dropOrder = ["utm_term", "utm_content", "utm_campaign", "utm_medium"] as const;
+  let payload = JSON.stringify(source);
+  let encoded = encodeURIComponent(payload);
+  for (const key of dropOrder) {
+    if (
+      utf8ByteLength(payload) <= SIGNUP_SOURCE_MAX_UTF8_BYTES &&
+      encoded.length <= SIGNUP_SOURCE_MAX_ENCODED_COOKIE_BYTES
+    ) {
+      break;
+    }
+    if (key in source) {
+      delete source[key];
+      payload = JSON.stringify(source);
+      encoded = encodeURIComponent(payload);
+    }
+  }
+
   // Drop rather than mid-JSON truncate — a half-string would fail to parse
   // on the backend and the attribution would be worse than missing.
-  if (payload.length > SIGNUP_SOURCE_MAX_LEN) return;
+  if (
+    utf8ByteLength(payload) > SIGNUP_SOURCE_MAX_UTF8_BYTES ||
+    encoded.length > SIGNUP_SOURCE_MAX_ENCODED_COOKIE_BYTES
+  ) {
+    return;
+  }
 
   const domain = signupSourceCookieDomain(window.location?.hostname ?? "");
   const domainAttr = domain ? `; domain=${domain}` : "";
   const secureAttr = window.location?.protocol === "https:" ? "; secure" : "";
 
-  document.cookie = `${SIGNUP_SOURCE_COOKIE}=${encodeURIComponent(payload)}; path=/; max-age=${THIRTY_DAYS_SECONDS}; samesite=lax${domainAttr}${secureAttr}`;
+  document.cookie = `${SIGNUP_SOURCE_COOKIE}=${encoded}; path=/; max-age=${THIRTY_DAYS_SECONDS}; samesite=lax${domainAttr}${secureAttr}`;
 }
 
 /**
@@ -142,7 +185,7 @@ export function captureSignupSource(): void {
  */
 export function getSignupSourcePayload(): string | undefined {
   const raw = readCookie(SIGNUP_SOURCE_COOKIE).trim();
-  if (!raw || raw.length > SIGNUP_SOURCE_MAX_LEN) return undefined;
+  if (!raw || utf8ByteLength(raw) > SIGNUP_SOURCE_MAX_UTF8_BYTES) return undefined;
   return raw;
 }
 

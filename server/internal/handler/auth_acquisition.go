@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
@@ -15,14 +16,16 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Server-side length caps matching packages/core/analytics/signup-source.ts so
-// a client cannot stuff arbitrary data into user_acquisition or PostHog.
+// Server-side limits matching packages/core/analytics/signup-source.ts:
+// field caps are measured in Unicode code points (runes) so multi-byte CJK
+// values are never split mid-character; the overall payload cap is measured in
+// UTF-8 bytes so frontend and backend enforce the exact same boundary.
 const (
-	signupSourceMaxLen        = 768
-	signupSourceValueMaxLen   = 96
-	signupSourceHostMaxLen    = 128
-	signupSourcePathMaxLen    = 128
-	signupSourceCookieName    = "multica_signup_source"
+	signupSourceMaxBytes     = 2048
+	signupSourceValueMaxRune = 96
+	signupSourceHostMaxRune  = 128
+	signupSourcePathMaxRune  = 128
+	signupSourceCookieName   = "multica_signup_source"
 )
 
 type signupAcquisition struct {
@@ -54,37 +57,51 @@ type rawSignupSourcePayload struct {
 // split-origin deployments or clients where cross-subdomain cookies were
 // withheld. Never falls back to r.Referer() — the raw referer can carry OAuth
 // code/state tokens.
-func resolveSignupSource(r *http.Request, bodyFallback string) string {
-	if fromCookie := signupSourceFromRequest(r); fromCookie != "" {
-		return fromCookie
+//
+// `invalid` distinguishes a present-but-unusable payload (malformed encoding or
+// exceeding signupSourceMaxBytes) from an absent payload so corrupted or
+// oversize attribution is bucketed as "other" instead of polluting "direct".
+func resolveSignupSource(r *http.Request, bodyFallback string) (raw string, invalid bool) {
+	if c, err := r.Cookie(signupSourceCookieName); err == nil && c != nil && strings.TrimSpace(c.Value) != "" {
+		decoded, err := url.QueryUnescape(c.Value)
+		if err != nil || len(decoded) > signupSourceMaxBytes {
+			return "", true
+		}
+		return decoded, false
 	}
 	trimmed := strings.TrimSpace(bodyFallback)
-	if trimmed == "" || len(trimmed) > signupSourceMaxLen {
-		return ""
+	if trimmed == "" {
+		return "", false
 	}
-	return trimmed
+	if len(trimmed) > signupSourceMaxBytes {
+		return "", true
+	}
+	return trimmed, false
 }
 
-func parseSignupAcquisition(rawSource, clientPlatform string) signupAcquisition {
-	rawSource = strings.TrimSpace(rawSource)
-	if len(rawSource) > signupSourceMaxLen {
-		rawSource = ""
+func parseSignupAcquisition(rawSource, clientPlatform string, invalidSource bool) signupAcquisition {
+	cleanedRaw := sanitizeUTF8NoNul(strings.TrimSpace(rawSource))
+	if invalidSource || len(cleanedRaw) > signupSourceMaxBytes {
+		return signupAcquisition{
+			Channel:       "other",
+			SignupSurface: obsmetrics.NormalizePlatform(clientPlatform),
+		}
 	}
 
 	acq := signupAcquisition{
-		Channel:       obsmetrics.NormalizeSignupSource(rawSource),
+		Channel:       obsmetrics.NormalizeSignupSource(cleanedRaw),
 		SignupSurface: obsmetrics.NormalizePlatform(clientPlatform),
-		RawSource:     rawSource,
+		RawSource:     cleanedRaw,
 	}
 
-	if strings.HasPrefix(rawSource, "{") {
+	if strings.HasPrefix(cleanedRaw, "{") {
 		var parsed rawSignupSourcePayload
-		if err := json.Unmarshal([]byte(rawSource), &parsed); err == nil {
-			acq.UTMSource = capTrimmed(parsed.UTMSource, signupSourceValueMaxLen)
-			acq.UTMMedium = capTrimmed(parsed.UTMMedium, signupSourceValueMaxLen)
-			acq.UTMCampaign = capTrimmed(parsed.UTMCampaign, signupSourceValueMaxLen)
-			acq.UTMContent = capTrimmed(parsed.UTMContent, signupSourceValueMaxLen)
-			acq.UTMTerm = capTrimmed(parsed.UTMTerm, signupSourceValueMaxLen)
+		if err := json.Unmarshal([]byte(cleanedRaw), &parsed); err == nil {
+			acq.UTMSource = capTrimmedRunes(parsed.UTMSource, signupSourceValueMaxRune)
+			acq.UTMMedium = capTrimmedRunes(parsed.UTMMedium, signupSourceValueMaxRune)
+			acq.UTMCampaign = capTrimmedRunes(parsed.UTMCampaign, signupSourceValueMaxRune)
+			acq.UTMContent = capTrimmedRunes(parsed.UTMContent, signupSourceValueMaxRune)
+			acq.UTMTerm = capTrimmedRunes(parsed.UTMTerm, signupSourceValueMaxRune)
 			refRaw := parsed.ReferrerOrigin
 			if strings.TrimSpace(refRaw) == "" {
 				refRaw = parsed.Referrer
@@ -97,16 +114,46 @@ func parseSignupAcquisition(rawSource, clientPlatform string) signupAcquisition 
 	return acq
 }
 
-func capTrimmed(value string, maxLen int) string {
-	value = strings.TrimSpace(value)
-	if len(value) > maxLen {
-		return value[:maxLen]
+// sanitizeUTF8NoNul removes NUL bytes (which PostgreSQL rejects with 22021)
+// and replaces any invalid UTF-8 sequences so DB writes can never fail on
+// malformed client strings.
+func sanitizeUTF8NoNul(value string) string {
+	if value == "" {
+		return ""
+	}
+	if !utf8.ValidString(value) {
+		value = strings.ToValidUTF8(value, "")
+	}
+	if strings.IndexByte(value, 0) >= 0 {
+		value = strings.ReplaceAll(value, "\x00", "")
 	}
 	return value
 }
 
+func truncateAcquisitionRunes(value string, maxRunes int) string {
+	if maxRunes <= 0 || value == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(value) <= maxRunes {
+		return value
+	}
+	count := 0
+	for i := range value {
+		if count == maxRunes {
+			return value[:i]
+		}
+		count++
+	}
+	return value
+}
+
+func capTrimmedRunes(value string, maxRunes int) string {
+	value = strings.TrimSpace(sanitizeUTF8NoNul(value))
+	return truncateAcquisitionRunes(value, maxRunes)
+}
+
 func sanitizeReferrerHost(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(sanitizeUTF8NoNul(raw))
 	if raw == "" {
 		return ""
 	}
@@ -125,14 +172,11 @@ func sanitizeReferrerHost(raw string) string {
 	if host == "multica.ai" || strings.HasSuffix(host, ".multica.ai") {
 		return ""
 	}
-	if len(host) > signupSourceHostMaxLen {
-		return host[:signupSourceHostMaxLen]
-	}
-	return host
+	return truncateAcquisitionRunes(host, signupSourceHostMaxRune)
 }
 
 func sanitizeLandingPath(raw string) string {
-	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(sanitizeUTF8NoNul(raw))
 	if raw == "" {
 		return ""
 	}
@@ -154,10 +198,7 @@ func sanitizeLandingPath(raw string) string {
 	if strings.HasPrefix(raw, "/invite/") {
 		raw = "/invite/[id]"
 	}
-	if len(raw) > signupSourcePathMaxLen {
-		raw = raw[:signupSourcePathMaxLen]
-	}
-	return raw
+	return truncateAcquisitionRunes(raw, signupSourcePathMaxRune)
 }
 
 func nullableText(value string) pgtype.Text {
@@ -171,8 +212,8 @@ func nullableText(value string) pgtype.Text {
 // user_acquisition (best-effort — never blocks signup) and emits the canonical
 // server-side `signup` event to both PostHog and Prometheus.
 func (h *Handler) recordUserSignup(ctx context.Context, r *http.Request, user db.User, authMethod, bodySignupSource string) {
-	rawSource := resolveSignupSource(r, bodySignupSource)
-	acq := parseSignupAcquisition(rawSource, r.Header.Get("X-Client-Platform"))
+	rawSource, invalid := resolveSignupSource(r, bodySignupSource)
+	acq := parseSignupAcquisition(rawSource, r.Header.Get("X-Client-Platform"), invalid)
 
 	if h.Queries != nil && user.ID.Valid {
 		if err := h.Queries.InsertUserAcquisition(ctx, db.InsertUserAcquisitionParams{
@@ -192,7 +233,14 @@ func (h *Handler) recordUserSignup(ctx context.Context, r *http.Request, user db
 		}
 	}
 
-	evt := analytics.Signup(uuidToString(user.ID), user.Email, rawSource)
+	// Pass the sanitized rawSource (or "other" sentinel when an oversize/invalid
+	// payload was rejected) so Prometheus and PostHog agree on channel="other"
+	// rather than collapsing invalid payloads into "direct".
+	eventSource := acq.RawSource
+	if invalid {
+		eventSource = "other"
+	}
+	evt := analytics.Signup(uuidToString(user.ID), user.Email, eventSource)
 	evt.Properties["channel"] = acq.Channel
 	evt.Properties["signup_surface"] = acq.SignupSurface
 	if authMethod != "" {

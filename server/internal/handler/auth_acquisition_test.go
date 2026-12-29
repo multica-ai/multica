@@ -2,12 +2,14 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -47,7 +49,7 @@ func TestParseSignupAcquisition(t *testing.T) {
 
 	t.Run("full_utm_referrer_and_landing", func(t *testing.T) {
 		raw := `{"utm_source":"ProductHunt","utm_medium":"launch","utm_campaign":"spring","utm_content":"hero","utm_term":"agents","referrer_origin":"https://www.producthunt.com","landing_path":"/pricing?foo=bar"}`
-		got := parseSignupAcquisition(raw, "web")
+		got := parseSignupAcquisition(raw, "web", false)
 		if got.Channel != "product_hunt" {
 			t.Fatalf("channel = %q, want product_hunt", got.Channel)
 		}
@@ -67,7 +69,7 @@ func TestParseSignupAcquisition(t *testing.T) {
 
 	t.Run("organic_referrer_without_utm", func(t *testing.T) {
 		raw := `{"referrer_origin":"https://github.com","landing_path":"/docs/quickstart"}`
-		got := parseSignupAcquisition(raw, "cli")
+		got := parseSignupAcquisition(raw, "cli", false)
 		if got.Channel != "github" {
 			t.Fatalf("channel = %q, want github", got.Channel)
 		}
@@ -84,7 +86,7 @@ func TestParseSignupAcquisition(t *testing.T) {
 
 	t.Run("drops_internal_multica_referrer_and_redacts_invite", func(t *testing.T) {
 		raw := `{"referrer_origin":"https://www.multica.ai","landing_path":"/invite/secret-token-123"}`
-		got := parseSignupAcquisition(raw, "web")
+		got := parseSignupAcquisition(raw, "web", false)
 		if got.ReferrerHost != "" {
 			t.Fatalf("internal multica referrer should be dropped, got %q", got.ReferrerHost)
 		}
@@ -98,7 +100,7 @@ func TestParseSignupAcquisition(t *testing.T) {
 
 	t.Run("direct_landing_only", func(t *testing.T) {
 		raw := `{"landing_path":"/pricing"}`
-		got := parseSignupAcquisition(raw, "desktop")
+		got := parseSignupAcquisition(raw, "desktop", false)
 		if got.Channel != "direct" {
 			t.Fatalf("channel = %q, want direct", got.Channel)
 		}
@@ -111,12 +113,58 @@ func TestParseSignupAcquisition(t *testing.T) {
 	})
 
 	t.Run("empty_source_defaults_to_direct_and_unknown_surface", func(t *testing.T) {
-		got := parseSignupAcquisition("", "")
+		got := parseSignupAcquisition("", "", false)
 		if got.Channel != "direct" {
 			t.Fatalf("channel = %q, want direct", got.Channel)
 		}
 		if got.SignupSurface != "unknown" {
 			t.Fatalf("signup_surface = %q, want unknown", got.SignupSurface)
+		}
+	})
+
+	t.Run("multibyte_cjk_truncates_by_rune_and_strips_nul", func(t *testing.T) {
+		overLimit := "a" + strings.Repeat("春", 120)
+		ninetyCJK := strings.Repeat("中", 90)
+		payloadBytes, err := json.Marshal(map[string]string{
+			"utm_source":   "google\x00",
+			"utm_campaign": overLimit,
+			"utm_content":  ninetyCJK,
+			"utm_term":     ninetyCJK,
+			"landing_path": "/pricing\x00",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := parseSignupAcquisition(string(payloadBytes), "web", false)
+		if got.Channel != "google" {
+			t.Fatalf("channel = %q, want google", got.Channel)
+		}
+		if got.UTMSource != "google" {
+			t.Fatalf("utm_source = %q, want google (NUL stripped)", got.UTMSource)
+		}
+		if !utf8.ValidString(got.UTMCampaign) {
+			t.Fatalf("utm_campaign is not valid UTF-8: %q", got.UTMCampaign)
+		}
+		if utf8.RuneCountInString(got.UTMCampaign) != signupSourceValueMaxRune {
+			t.Fatalf("utm_campaign rune count = %d, want %d", utf8.RuneCountInString(got.UTMCampaign), signupSourceValueMaxRune)
+		}
+		if got.UTMContent != ninetyCJK || got.UTMTerm != ninetyCJK {
+			t.Fatalf("90-char CJK fields should be preserved intact")
+		}
+		if got.LandingPath != "/pricing" {
+			t.Fatalf("landing_path = %q, want /pricing", got.LandingPath)
+		}
+		if strings.ContainsRune(got.RawSource, 0) {
+			t.Fatalf("raw_source must not contain NUL bytes")
+		}
+	})
+
+	t.Run("invalid_or_malformed_payload_classifies_as_other_not_direct", func(t *testing.T) {
+		if got := parseSignupAcquisition("", "web", true); got.Channel != "other" {
+			t.Fatalf("invalid source channel = %q, want other", got.Channel)
+		}
+		if got := parseSignupAcquisition("{broken-json", "web", false); got.Channel != "other" {
+			t.Fatalf("malformed json channel = %q, want other", got.Channel)
 		}
 	})
 }
@@ -129,18 +177,24 @@ func TestResolveSignupSourcePrefersCookieAndFallsBackToBody(t *testing.T) {
 
 	reqWithBoth := httptest.NewRequest(http.MethodPost, "/auth/verify-code", nil)
 	reqWithBoth.AddCookie(&http.Cookie{Name: signupSourceCookieName, Value: url.QueryEscape(cookieVal)})
-	if got := resolveSignupSource(reqWithBoth, bodyVal); got != cookieVal {
-		t.Fatalf("cookie should win over body fallback: got %q, want %q", got, cookieVal)
+	if got, invalid := resolveSignupSource(reqWithBoth, bodyVal); invalid || got != cookieVal {
+		t.Fatalf("cookie should win over body fallback: got (%q, %v), want (%q, false)", got, invalid, cookieVal)
 	}
 
 	reqBodyOnly := httptest.NewRequest(http.MethodPost, "/auth/verify-code", nil)
-	if got := resolveSignupSource(reqBodyOnly, bodyVal); got != bodyVal {
-		t.Fatalf("body fallback should be used when cookie is absent: got %q, want %q", got, bodyVal)
+	if got, invalid := resolveSignupSource(reqBodyOnly, bodyVal); invalid || got != bodyVal {
+		t.Fatalf("body fallback should be used when cookie is absent: got (%q, %v), want (%q, false)", got, invalid, bodyVal)
 	}
 
-	oversize := strings.Repeat("a", signupSourceMaxLen+1)
-	if got := resolveSignupSource(reqBodyOnly, oversize); got != "" {
-		t.Fatalf("oversize body fallback should be dropped, got len=%d", len(got))
+	oversize := strings.Repeat("a", signupSourceMaxBytes+1)
+	if got, invalid := resolveSignupSource(reqBodyOnly, oversize); !invalid || got != "" {
+		t.Fatalf("oversize body fallback should be marked invalid: got (%q, %v)", got, invalid)
+	}
+
+	reqBadEscape := httptest.NewRequest(http.MethodPost, "/auth/verify-code", nil)
+	reqBadEscape.AddCookie(&http.Cookie{Name: signupSourceCookieName, Value: "%ZZ"})
+	if got, invalid := resolveSignupSource(reqBadEscape, ""); !invalid || got != "" {
+		t.Fatalf("malformed cookie escape should be marked invalid: got (%q, %v)", got, invalid)
 	}
 }
 
@@ -194,6 +248,33 @@ func TestRecordUserSignupPersistsAndEmitsPostHogEvent(t *testing.T) {
 	}
 	if ev.SetOnce["initial_channel"] != "twitter" || ev.SetOnce["initial_landing_path"] != "/pricing" {
 		t.Fatalf("unexpected signup SetOnce properties: %+v", ev.SetOnce)
+	}
+}
+
+func TestRecordUserSignupOversizeSourceRecordsOtherNotDirect(t *testing.T) {
+	t.Parallel()
+
+	mock := &acquisitionMockDB{}
+	spy := &signupSpyAnalyticsClient{}
+	h := &Handler{
+		Queries:   db.New(mock),
+		Analytics: spy,
+		Metrics:   obsmetrics.NewBusinessMetrics(),
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/verify-code", nil)
+	user := db.User{
+		ID:    pgtype.UUID{Bytes: [16]byte{5, 6, 7, 8}, Valid: true},
+		Email: "overflow@example.com",
+	}
+
+	h.recordUserSignup(context.Background(), req, user, "email", strings.Repeat("x", signupSourceMaxBytes+10))
+
+	if mock.execArgs[1] != "other" {
+		t.Fatalf("channel arg = %v, want other", mock.execArgs[1])
+	}
+	if len(spy.events) != 1 || spy.events[0].Properties["channel"] != "other" || spy.events[0].Properties["signup_source"] != "other" {
+		t.Fatalf("expected PostHog signup event with channel=other, got %+v", spy.events)
 	}
 }
 

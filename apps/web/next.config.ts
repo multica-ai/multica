@@ -106,8 +106,14 @@ const nextConfig: NextConfig = {
               destination: `${remoteApiUrl}/v1/:path*`,
             },
             {
-              source: "/api/:path*",
-              destination: `${remoteApiUrl}/api/:path*`,
+              source: "/api",
+              destination: `${remoteApiUrl}/api`,
+            },
+            {
+              // Exclude `/api/relay` so the first-party PostHog reverse proxy
+              // App Router catch-all runs even when REMOTE_API_URL is set at build time.
+              source: "/api/:path((?!relay(?:/|$)).*)",
+              destination: `${remoteApiUrl}/api/:path`,
             },
             {
               source: "/ws",
