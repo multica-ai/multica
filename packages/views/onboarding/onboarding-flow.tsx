@@ -37,6 +37,7 @@ import {
   pickContentLang,
 } from "./templates";
 import { useT } from "../i18n";
+import { useAbsoluteDocsBaseUrl } from "../common/public-links";
 import { issueRouteRef, type IssueRouteRef } from "@multica/core/paths";
 
 const EMPTY_QUESTIONNAIRE: QuestionnaireAnswers = {
@@ -186,6 +187,7 @@ export function OnboardingFlow({
   runtimesPending,
 }: OnboardingFlowProps) {
   const { t, i18n } = useT("onboarding");
+  const docsBaseUrl = useAbsoluteDocsBaseUrl();
   const user = useAuthStore((s) => s.user);
   if (!user) {
     throw new Error("OnboardingFlow requires an authenticated user");
@@ -348,7 +350,7 @@ export function OnboardingFlow({
         try {
           const issue = await createOrReopenGuide(
             {
-              ...getInstallRuntimeIssue(i18n.language),
+              ...getInstallRuntimeIssue(i18n.language, docsBaseUrl),
               status: "in_progress",
               priority: "high",
               assignee_type: "member",
@@ -373,7 +375,7 @@ export function OnboardingFlow({
       }
       onComplete(workspace, { kind: "issue", issueRef });
     },
-    [answers, bootstrapMika, i18n.language, workspace, onComplete, t, user.id],
+    [answers, bootstrapMika, docsBaseUrl, i18n.language, workspace, onComplete, t, user.id],
   );
 
   const handleBack = useCallback((from: OnboardingStep) => {

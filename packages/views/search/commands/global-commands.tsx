@@ -34,6 +34,7 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { usePalette } from "../palette-context";
 import type { PaletteCommand } from "../types";
+import { useFeedbackDisabled } from "../../common/public-links";
 
 const MEMBER_ONLY_COMMAND_IDS = new Set(["new-issue", "chat-with-agent", "new-project", "new-autopilot"]);
 const noopSubscribe = () => () => {};
@@ -66,6 +67,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
   const workspace = useCurrentWorkspace();
   // A guest (MUL-9420) creates nothing and never chats with agents.
   const guest = useIsGuest(workspace?.id);
+  const feedbackDisabled = useFeedbackDisabled();
 
   const projectContext = contexts.find((c) => c.kind === "project");
   const projectId = projectContext?.kind === "project" ? projectContext.project.id : null;
@@ -250,7 +252,12 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
         run: () => useModalStore.getState().open("feedback"),
       },
     ];
-    return guest ? commands.filter((command) => !MEMBER_ONLY_COMMAND_IDS.has(command.id)) : commands;
+    const available = feedbackDisabled
+      ? commands.filter((command) => command.id !== "feedback")
+      : commands;
+    return guest
+      ? available.filter((command) => !MEMBER_ONLY_COMMAND_IDS.has(command.id))
+      : available;
   }, [
     archiveAllRead,
     canToggleLayout,
@@ -258,6 +265,7 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
     chatPath,
     createIssueShortcut,
     cyclePageWidthShortcut,
+    feedbackDisabled,
     guest,
     inbox,
     markAllRead,

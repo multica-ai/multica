@@ -1,4 +1,4 @@
-export const DOCS_URL = "https://multica.ai/docs";
+export { OFFICIAL_DOCS_URL as DOCS_URL } from "@multica/core/config";
 export const CHANGELOG_URL = "https://multica.ai/changelog";
 export const PRICING_URL = "https://multica.ai/pricing";
 // Absolute, including on self-hosted deployments: the installers we ship are

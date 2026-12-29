@@ -1,14 +1,21 @@
+import { OFFICIAL_DOCS_URL } from "@multica/core/config";
 import {
   docsLocalePrefix,
   isTraditionalChinese,
 } from "../../common/docs-locale";
 
-export function daemonRuntimesDocsHref(language?: string): string {
-  return `https://multica.ai/docs${docsLocalePrefix(language)}/daemon-runtimes`;
+export function daemonRuntimesDocsHref(
+  language?: string,
+  docsBaseUrl: string = OFFICIAL_DOCS_URL,
+): string {
+  return `${docsBaseUrl}${docsLocalePrefix(language)}/daemon-runtimes`;
 }
 
-export function customRuntimeDocsHref(language?: string): string {
-  const base = daemonRuntimesDocsHref(language);
+export function customRuntimeDocsHref(
+  language?: string,
+  docsBaseUrl: string = OFFICIAL_DOCS_URL,
+): string {
+  const base = daemonRuntimesDocsHref(language, docsBaseUrl);
   if (isTraditionalChinese(language)) {
     return `${base}#${encodeURIComponent("自定義執行時配置")}`;
   }

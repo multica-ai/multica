@@ -11,11 +11,24 @@ const TEST_RESOURCES = {
 
 vi.mock("../auth", () => ({ useLogout: () => vi.fn() }));
 
-vi.mock("@multica/core/config", () => ({
-  useConfigStore: (
-    selector: (s: { workspaceCreationDisabled: boolean; daemonAppUrl: string }) => unknown,
-  ) => selector({ workspaceCreationDisabled: false, daemonAppUrl: "" }),
-}));
+vi.mock("@multica/core/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@multica/core/config")>();
+  return {
+    ...actual,
+    useConfigStore: (
+      selector: (s: {
+        workspaceCreationDisabled: boolean;
+        daemonAppUrl: string;
+        publicLinks: typeof actual.DEFAULT_PUBLIC_LINKS;
+      }) => unknown,
+    ) =>
+      selector({
+        workspaceCreationDisabled: false,
+        daemonAppUrl: "",
+        publicLinks: actual.DEFAULT_PUBLIC_LINKS,
+      }),
+  };
+});
 
 vi.mock("@multica/core/api", () => ({
   api: { getBaseUrl: () => "https://multica.ai" },
