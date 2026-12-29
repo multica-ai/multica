@@ -202,6 +202,50 @@ func TestLocalWorktreeRefusesChangedIncarnationBeforeDelivery(t *testing.T) {
 	}
 }
 
+// A detached preview can outlive its branch. Its delayed cleanup must not
+// remove a replacement even if both branches started at the same clean HEAD.
+func TestReleaseRetainedWorktreeKeepsRecreatedBranchAtSameTip(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	wt := prepareTurn(t, repo, "MUL-9826", turnOneTask)
+	wt.ReserveRemoval = reserveRefused
+	finalizeOK(t, wt)
+	state := gitRun(t, repo, "rev-parse", userStateRef(wt.Branch))
+	gitRun(t, repo, "branch", "-D", wt.Branch)
+	gitRun(t, repo, "branch", wt.Branch, wt.BaseCommit)
+
+	if err := ReleaseRetainedWorktree(wt.Path, reserveGranted, nil, worktreeTestLogger()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(wt.Path); !os.IsNotExist(err) {
+		t.Fatalf("retained worktree was not removed: %v", err)
+	}
+	if got := gitRun(t, repo, "rev-parse", wt.Branch); got != wt.BaseCommit {
+		t.Errorf("replacement branch moved to %s", got)
+	}
+	if got := gitRun(t, repo, "rev-parse", userStateRef(wt.Branch)); got != state {
+		t.Errorf("branch record changed to %s", got)
+	}
+}
+
+// A fast-forward also leaves the task branch at HEAD, but the source moved
+// to get there. It must still restart as a merged conversation.
+func TestPrepareLocalWorktreeRestartsAfterFastForwardToExactTip(t *testing.T) {
+	t.Parallel()
+	repo := newTestRepo(t)
+	first := prepareTurn(t, repo, "MUL-9826", turnOneTask)
+	writeFile(t, filepath.Join(first.Path, "agent.txt"), "delivered\n")
+	finalizeOK(t, first)
+	gitRun(t, repo, "merge", "--ff-only", first.Branch)
+	head := gitRun(t, repo, "rev-parse", "HEAD")
+
+	next := prepareTurn(t, repo, "MUL-9826", turnTwoTask)
+	if next.Continued || next.Branch != first.Branch || next.BaseCommit != head {
+		t.Fatalf("branch %q continued=%v base=%s, want %q restarted at %s", next.Branch, next.Continued, next.BaseCommit, first.Branch, head)
+	}
+	finalizeOK(t, next)
+}
+
 func TestPrepareLocalWorktreeBusyBeforeFirstCommit(t *testing.T) {
 	repo := newTestRepo(t)
 	first := prepareTurn(t, repo, "MUL-9826", turnOneTask)

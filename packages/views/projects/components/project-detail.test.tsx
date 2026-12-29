@@ -1180,4 +1180,32 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     }
     expect(Boolean(screen.queryByTestId("project-guest-chat-note"))).toBe(role === "guest");
   });
+
+  it("renders ProjectWorkbench and verifies ?chat= deep link when only new_project is enabled, then falls back cleanly when turned off", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { new_project: true, multica_v1: false } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "mine",
+      chat_session_owner_id: "user-1",
+    });
+    qc.setQueryData(["project-chat-target", "workspace-1", "user-1", PROJECT.id, "mine", "reply"], [
+      { session_id: "mine", project_id: PROJECT.id },
+    ]);
+
+    const view = renderProjectDetail("?chat=mine&alert=reply");
+    expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
+    view.unmount();
+
+    // Turning new_project back off falls back to classic tabs on a normal route.
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { new_project: false, multica_v1: false } },
+    ]);
+    renderProjectDetail();
+    expect(screen.queryByTestId("project-workbench")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Issues\s*3/ })).toBeInTheDocument();
+  });
 });

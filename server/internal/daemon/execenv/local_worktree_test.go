@@ -1498,9 +1498,8 @@ func TestDiscardKeepsTheContinuedBranch(t *testing.T) {
 // still has to run, and it should start from the conversation's latest work
 // rather than from HEAD.
 //
-// It works from the first turn on because every branch this mode creates gets a
-// baseline commit of its own, so there is a checkpoint to record before the
-// first turn has finished — see commitBaseline.
+// Prepare records the branch incarnation and starting checkpoint before the
+// first turn has finished, even if a clean start needed no baseline commit.
 func TestPrepareLocalWorktreeForksWhenTheConversationBranchIsBusy(t *testing.T) {
 	t.Parallel()
 	repo := newTestRepo(t)

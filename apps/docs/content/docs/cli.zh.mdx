@@ -41,6 +41,8 @@ irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps
 multica version
 ```
 
+不使用 Homebrew 时，如果当前用户可以写入 `/usr/local/bin`，新安装的 CLI 会放在那里，否则放在 `~/.local/bin`，这样 CLI 不需要 `sudo` 就能自行更新。如果终端找不到 `multica`，运行脚本输出的 `export PATH` 命令，或打开新终端。要安装到其他目录，请为脚本设置 `MULTICA_BIN_DIR`，例如 `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`。重新运行脚本会在原位置升级 CLI。
+
 ## 第一次连接
 
 按连接的服务选择：
@@ -370,9 +372,12 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
+
+如果本地进程仍持有 profile 锁，但健康检查端点不可用，`daemon status` 会报告这一状态。JSON 输出会添加 `profile_lock_held: true`，并保留脚本使用的原有 `status` 值。此时，`daemon stop` 会报错退出。
 
 ```bash
 multica daemon autostart enable
@@ -604,7 +609,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `history/restore <doc-id>` | 列出版本或查看某个版本；把早先的版本恢复为一个新版本 | `history`：`--version`；`restore`：`--version`、`--base-revision`（均必填） |
 | | `comment list/add <doc-id>` | 读取文档讨论并在其中回复。开始、解决和删除讨论留给人来做。针对整篇文档的首条评论在表格的 `QUOTE` 列显示 `-`，JSON 中的 `anchor_quote` 为空。 | `list`：`--thread`、`--include-resolved`；`add`：`--parent`（必填）、`--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | 管理文档文件夹；`update` 用于重命名 | `list`：`--scope`（`workspace`、`private`、`all`）；`create`：`--title`、`--parent`、`--visibility`（`workspace` 或 `private`）；`update`：`--title`；`move`：`--parent`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
-| `agent` | `list/get/create/update/archive/restore` | 管理智能体 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（仅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（旧写法）、`--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | 管理智能体 | `--name`、`--runtime-id`（`create` 必填）、`--instructions` / `--instructions-file`、`--conversation-starters`、`--model`、`--thinking-level`、`--service-tier`、`--custom-env` / `--custom-env-file` / `--custom-env-stdin`（仅 `create`）、`--custom-args`、`--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`、`--permission-mode`、`--visibility`（旧写法）、`--max-concurrent-tasks` |
 | | `copy <agent-id>` | 复制为新智能体，原智能体不受影响 | `--name`（默认为原名加 ` (copy)`）、`--runtime-id`（复制到其他运行时时必须同时指定 `--model`）、`--no-skills`；`custom_env`、`mcp_config`、`runtime_config` 等机密配置不会复制，需用与 `create` 相同的 flag 重新提供 |
 | | `tasks <id>` | 查看智能体的运行 | |
 | | `avatar <id>` | 上传头像 | |
@@ -652,7 +657,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `disk-usage` | 查看本机磁盘占用 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | 手动清理守护进程工作区与仓库缓存（守护进程托管任务内不可用） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` 或 `json`） |
 | | `autostart enable/disable/status` | 登记或取消当前 profile 的开机自启 | `status`：`--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解绑智能体、保留其数据并取消其运行。现有自定义配置的实例不支持此选项。 |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`rename`：`--machine`（在当前工作区内，普通成员只批量改名同机上自己拥有的运行时，工作区所有者或管理员可改同机全部运行时）；`concurrency <runtime-id> <limit\|none>`：为绑定到该运行时的所有智能体设置（1–50）或清除（`none`）总并发上限；`delete`：`--cascade` 解绑智能体、保留其数据并取消其运行（现有自定义配置的实例不支持此选项）。 |
 | | `profile list/create/update/delete` | 管理自定义运行时 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或旧的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 数组）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本机可执行文件路径（仅本地生效，不上传服务器） | `set-path` 必须用 `--path` 指定绝对路径 |
 | `env` | `start <name>` / `stop <name>` / `list` | 启动、停止或列出这条任务的声明式环境；只能在智能体的运行中使用。见[环境](/environments) | `start`：`--wait`（默认 `true`）；全部：`--output`（`table` 或 `json`） |

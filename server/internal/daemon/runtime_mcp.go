@@ -514,7 +514,7 @@ func listRuntimeLocalMcpServers(provider, cliVersion string) ([]runtimeLocalMcpS
 	case "antigravity":
 		// Inventory only. agy loads this file on every run by itself, and an
 		// entry here wins a same-name clash with a managed server, which the
-		// backend turns into a failed run (see antigravity_mcp.go).
+		// backend warns about or refuses (see antigravity_mcp.go).
 		path, key, source, format = filepath.Join(home, ".gemini", "config", "mcp_config.json"), "mcpServers", "User config", "json"
 	case "codearts":
 		path, key, source, format = codeArtsUserConfigPath(home), "mcp", "User config", "jsonc"

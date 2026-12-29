@@ -129,6 +129,9 @@ vi.mock("@multica/views/star-prompt", () => ({
 }));
 vi.mock("@multica/views/whats-new", () => ({ WhatsNewDeck: () => null }));
 vi.mock("@multica/views/layout-tour", () => ({ LayoutTour: () => null }));
+vi.mock("@multica/views/projects/components/projects-feature-intro-modal", () => ({
+  ProjectsFeatureIntroModal: () => null,
+}));
 vi.mock("./update-notification", () => ({
   UpdatePromptProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
   UpdatePromptCornerCard: () => null,
@@ -238,14 +241,6 @@ describe("DesktopShell workspace gating", () => {
     expect(queryByTestId("global-shortcuts")).toBeNull();
     expect(queryByTestId("modal-registry")).toBeNull();
     expect(queryByTestId("floating-chat")).toBeNull();
-    expect(queryByTestId("tab-content")).not.toBeNull();
-  });
-
-  it("keeps TabContent mounted with no workspace so the tab router can still resolve one", () => {
-    state.wsList = [];
-
-    const { queryByTestId } = renderShell();
-
     expect(queryByTestId("tab-content")).not.toBeNull();
   });
 

@@ -41,7 +41,8 @@ These participants subscribe to an issue automatically:
 - a new assignee;
 - anyone who comments;
 - anyone newly @-mentioned in the issue description or a comment;
-- subscribers preconfigured in an autopilot.
+- subscribers preconfigured in an autopilot;
+- the member whose request an agent is working on when it creates the issue, including after a [wakeup](/issue-wakeups) that triggers once. Issues created from a repeating wakeup or an autopilot run do not subscribe the person who set it up.
 
 Changing the assignee does not remove existing subscriptions. Subscribe or unsubscribe anytime on the issue page; after unsubscribing, ordinary updates stop reaching your inbox, while direct @-mentions still notify you individually.
 
@@ -181,7 +182,9 @@ Below them, **Notify me about** turns each kind of notification on or off. These
 | **Projects you subscribe to** | New issues |
 | **Agents** | Agent activity (failed runs) |
 
-**Status changes** and **Include squad handoffs** start off; every other kind starts on. A kind that's turned off creates no notification, and turning it back on doesn't bring back what you missed; the changes are still recorded on the issue. A few types, such as quick-create results and autopilot pauses, sit outside these groups and are always delivered. System and browser notifications control desktop banners and don't change the inbox itself.
+**Status changes** and **Include squad handoffs** start off; every other kind starts on. A kind that's turned off creates no notification, and turning it back on doesn't bring back what you missed; the changes are still recorded on the issue. A few types, such as quick-create results and autopilot pauses, sit outside these groups and are always delivered. System and browser alerts do not change what appears in your inbox.
+
+In **Settings → Notifications**, enable push for each site and browser separately. On iPhone and iPad (16.4 or later), add Multica to your Home Screen and open it there first. With push on, closing the page does not stop alerts. The lock screen shows the site without the message text. Selecting an alert opens its original inbox item or chat. Turning off push keeps online alerts while connected. Without push support, a suspended or closed page cannot receive alerts. If blocked, allow notifications in the site's browser settings.
 
 Under **Comments**, **Include squad handoffs** controls whether intermediate agent and squad handoff comments (as well as delegated worker failures already handed back to a leader for automatic recovery) arrive live while work is still in flight. It starts off so an issue stays quiet while agents work through handoffs and retries; turn it on to follow every intermediate step live. Comments that @-mention you (or `@all`), agent questions directed to you, agent comments posted outside a task, unrecovered failed runs, and the final report on each request still arrive by default. Status changes follow the **Status changes** switch.
 

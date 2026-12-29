@@ -143,8 +143,11 @@ export function ActorAvatar({
   ) : (
     avatar
   );
+  // An agent can be named without being in the viewer's directory (someone
+  // else's private agent); its profile would only answer "no access".
   const profileAvailable =
-    !profileRequiresDirectoryEntry || hasActor(actorType, actorId) !== false;
+    !(profileRequiresDirectoryEntry || actorType === "agent") ||
+    hasActor(actorType, actorId) !== false;
   const shouldLinkToProfile =
     canOpenProfile &&
     profileAvailable &&

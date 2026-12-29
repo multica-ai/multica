@@ -21,7 +21,7 @@ export function needsNewApproval(approved: QuitActivity, current: QuitActivity):
 interface QuitDependencies {
   loadPrefs: () => Promise<Pick<DaemonPrefs, "autoStop" | "confirmQuitWhenIdle">>;
   activity: () => Promise<QuitActivity>;
-  confirm: (activity: QuitActivity, stopping: boolean) => Promise<{ response: number; checkboxChecked?: boolean }>;
+  confirm: (activity: QuitActivity, stopping: boolean) => Promise<{ confirmed: boolean; checkboxChecked?: boolean }>;
   skipIdleConfirmation: () => Promise<void>;
   update: () => "manual" | "automatic" | undefined;
   pause: () => void;
@@ -73,7 +73,7 @@ export function createDaemonQuitHandler(deps: QuitDependencies) {
           const ask = manual ? stopping && !idle : !idle || prefs.confirmQuitWhenIdle;
           if (ask || reconfirm) {
             const choice = await deps.confirm(activity, stopping);
-            if (choice.response !== 1) return;
+            if (!choice.confirmed) return;
             remember ||= idle && choice.checkboxChecked === true;
           }
           if (!prefs.autoStop && !install) break;

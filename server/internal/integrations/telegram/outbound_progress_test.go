@@ -92,10 +92,15 @@ func (h *progressHarness) sent() []progressRequest {
 	return append([]progressRequest(nil), h.requests...)
 }
 
+// arrivalTimeout is how long a test waits for a request it expects. A deferred
+// push gives up after 10 seconds, so past this none is still on its way; a
+// shorter wait fails when a loaded runner stalls one database call.
+const arrivalTimeout = 30 * time.Second
+
 // last returns the newest request once there are n of them.
 func (h *progressHarness) last(n int) progressRequest {
 	h.t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(arrivalTimeout)
 	for len(h.sent()) < n && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -162,6 +167,12 @@ func clockless(text string) string { return clockLine.ReplaceAllString(text, "")
 // same message, and give way when the agent speaks again.
 func TestOutboundShowsToolStepsUnderTheStreamedText(t *testing.T) {
 	h := newProgressHarness(t, channel.ChatTypeP2P)
+
+	// What the runtime tells the transcript's reader is not part of the reply.
+	h.o.handleTaskMessage(events.Event{
+		TaskID: h.taskID, ChatSessionID: telegramTestEvent().ChatSessionID, Type: protocol.EventTaskMessage,
+		Payload: protocol.TaskMessagePayload{TaskID: h.taskID, Type: "notice", Content: "Warning: MCP server docs failed to start."},
+	})
 
 	h.text("I will check the repositories.")
 	if got := h.last(1); got.method != "sendRichMessage" || got.text != "<p>I will check the repositories.</p>" {
@@ -255,20 +266,17 @@ func TestOutboundKeepsStepArgumentsOutOfGroups(t *testing.T) {
 // Steps that arrive while an edit is already waiting for its slot ride along
 // with it: one edit carries all of them.
 func TestOutboundCarriesABurstOfStepsInOneEdit(t *testing.T) {
-	h := newProgressHarness(t, channel.ChatTypeP2P)
+	clock := newAuditClock()
+	h := newProgressHarness(t, channel.ChatTypeP2P, func(o *Outbound) { o.now = clock.now })
 
 	h.text("Looking.")
 	h.last(1)
 
-	// Leave 150ms of the edit interval and send the burst inside it.
-	st := func() *streamState {
-		h.o.mu.Lock()
-		defer h.o.mu.Unlock()
-		return h.o.streams[h.taskID]
-	}()
-	st.schedule.mu.Lock()
-	st.schedule.lastEdit = time.Now().Add(150*time.Millisecond - privateEditInterval)
-	st.schedule.mu.Unlock()
+	// Leave 150ms of the edit interval and send the burst inside it. The clock
+	// stands still, so the interval stays open however long the burst takes; a
+	// flush timer that fires early finds the slot closed and is armed again.
+	const left = 150 * time.Millisecond
+	clock.advance(privateEditInterval - left)
 	for _, file := range []string{"a.go", "b.go", "c.go"} {
 		h.o.handleTaskMessage(toolFrame(h.taskID, "Read", map[string]any{"file_path": file}))
 	}
@@ -276,6 +284,7 @@ func TestOutboundCarriesABurstOfStepsInOneEdit(t *testing.T) {
 		t.Fatalf("steps inside the edit interval sent %d requests, want them held back", len(got)-1)
 	}
 
+	clock.advance(left)
 	want := "<p>Looking.</p><blockquote>📖 Reading a.go<br>📖 Reading b.go<br>📖 Reading c.go</blockquote>"
 	if got := h.last(2); clockless(got.text) != want {
 		t.Fatalf("burst = %q\nwant %q", got.text, want)

@@ -80,6 +80,8 @@ AI 代理工作期間，任務頂部還有一個實時狀態條，例如 "Engine
 
 ![執行記錄：狀態時間軸、AI 代理總結與逐條工具呼叫](/images/docs/task-transcript.webp)
 
+Antigravity 啟動子代理時，主執行會將這次派工記錄為一筆工具呼叫。
+
 <Callout type="warning">
 修改任務的負責人或狀態不會停止已經開始的執行，要中斷就在執行日誌中停止對應的執行。刪除任務時，關聯的活動執行會一併取消。
 </Callout>
@@ -126,7 +128,7 @@ AI 代理自身返回的錯誤通常不會自動重試。鑑權失效、額度�
 
 | 原因 | 含義 | 處理 |
 | --- | --- | --- |
-| `provider_auth_or_access` | 模型服務認證失敗或無訪問權限（401/403） | 在該 AI 程式設計工具中重新登入，或檢查 API key |
+| `provider_auth_or_access` | 模型服務認證失敗或無存取權限 | 檢查模型帳號的登入狀態、API key 和所需資源的存取權限 |
 | `provider_quota_limit` | 配額或餘額用盡 | 充值或更換帳號 |
 | `provider_capacity_or_rate_limit` | 限流或容量不足 | 稍後重試 |
 | `provider_server_error` | 模型服務端錯誤（5xx） | 稍後重試 |
@@ -203,6 +205,8 @@ multica issue rerun-task <run-id>
 Trae CLI 確認發生 `llm response empty stream` 斷流時，只有 daemon 能確認本輪從未啟動工具呼叫，才會自動重試。如果工具已經啟動，或無法核實執行歷程，請先查看執行記錄，再決定是否手動重試。
 
 Antigravity 回傳 `NOT_FOUND (code 404)` 時，只有本輪已經有工具呼叫執行完成，才按工具網路中斷處理；在此之前出現的 404 通常是模型名稱錯誤或沒有存取權限，不會自動重試。
+
+Codex 回報 `workspace routing discovery timed out` 時，只有本輪從未啟動工具呼叫，才按工具網路中斷處理。如果工具已經啟動，就不會自動重試，請先查看執行記錄，再決定是否手動重試。
 
 自動重試只覆蓋以下臨時故障，且僅適用於掛在任務或對話上的執行（自動化**僅執行**模式除外）：
 

@@ -1027,12 +1027,16 @@ func validImportOnConflict(strategy string) bool {
 
 // Per-import bundle limits. These mirror the local-runtime importer so that
 // URL imports cannot smuggle in payloads that the rest of the stack would
-// reject. fetchRawFile enforces the per-file cap; importedSkill.addFile
+// reject. fetchRawFile enforces the per-file caps; importedSkill.addFile
 // enforces the bundle-wide caps.
 const (
-	maxImportFileSize  = 1 << 20 // 1 MiB per file
-	maxImportTotalSize = 8 << 20 // 8 MiB per import bundle (sum of supporting files)
-	maxImportFileCount = 512     // max number of supporting files
+	// SKILL.md keeps a tighter cap than supporting files: its body is placed in
+	// the prompt when a user invokes the skill, while supporting files are only
+	// written to disk for the agent to read on demand.
+	maxImportSkillMdSize = 1 << 20 // 1 MiB for SKILL.md
+	maxImportFileSize    = 2 << 20 // 2 MiB per supporting file
+	maxImportTotalSize   = 8 << 20 // 8 MiB per import bundle (sum of supporting files)
+	maxImportFileCount   = 512     // max number of supporting files
 )
 
 // importedSkill holds the data extracted from an external source.
@@ -1466,7 +1470,11 @@ func fetchFromClawHub(ctx context.Context, httpClient *http.Client, rawURL strin
 		if latestVersion != "" {
 			fileURL += "&version=" + url.QueryEscape(latestVersion)
 		}
-		body, err := fetchRawFile(ctx, httpClient, fileURL)
+		maxSize := maxImportFileSize
+		if fp == "SKILL.md" {
+			maxSize = maxImportSkillMdSize
+		}
+		body, err := fetchRawFile(ctx, httpClient, fileURL, maxSize)
 		if err != nil {
 			return nil, fmt.Errorf("clawhub import: %s: %w", fp, err)
 		}
@@ -1630,7 +1638,7 @@ func addSupportingFilesViaCrawl(ctx context.Context, httpClient *http.Client, re
 		if entry.DownloadURL == "" {
 			return fmt.Errorf("%w: no download URL for %s", errImportSourceUnavailable, entry.Path)
 		}
-		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL)
+		body, err := fetchRawFile(ctx, httpClient, entry.DownloadURL, maxImportFileSize)
 		if err != nil {
 			return fmt.Errorf("github import: %s: %w", entry.Path, err)
 		}
@@ -1759,7 +1767,7 @@ func acceptConventionalSkillDir(ctx context.Context, httpClient *http.Client, ra
 				continue // a complete tree proves this path is absent
 			}
 		}
-		body, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, candidate))
+		body, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, candidate), maxImportSkillMdSize)
 		if err != nil {
 			// With a complete tree the path was proven present, so a fetch
 			// error is unexpected and worth a breadcrumb; with a truncated tree
@@ -1850,7 +1858,7 @@ func addSupportingFilesFromTree(ctx context.Context, httpClient *http.Client, re
 	for i, f := range eligible {
 		i, f := i, f
 		g.Go(func() error {
-			body, err := fetchRawFile(gctx, httpClient, buildRawGitHubURL(rawPrefix, f.repoPath))
+			body, err := fetchRawFile(gctx, httpClient, buildRawGitHubURL(rawPrefix, f.repoPath), maxImportFileSize)
 			if err != nil {
 				return fmt.Errorf("github import: %s: %w", f.repoPath, err)
 			}
@@ -2051,7 +2059,7 @@ func partitionSkillMdPaths(skillName string, skillPaths []string) (preferred []s
 
 func findMatchingSkillDirByFrontmatter(ctx context.Context, httpClient *http.Client, rawPrefix, skillName string, skillPaths []string) (string, []byte, bool) {
 	for _, skillPath := range skillPaths {
-		body, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillPath))
+		body, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillPath), maxImportSkillMdSize)
 		if err != nil {
 			slog.Warn("github import: fallback SKILL.md fetch failed", "path", skillPath, "error", err)
 			continue
@@ -2334,7 +2342,7 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 	if spec.skillDir != "" {
 		skillMdPath = spec.skillDir + "/SKILL.md"
 	}
-	skillMdBody, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillMdPath))
+	skillMdBody, err := fetchRawFile(ctx, httpClient, buildRawGitHubURL(rawPrefix, skillMdPath), maxImportSkillMdSize)
 	if err != nil {
 		if !isRawFileNotFound(err) {
 			return nil, fmt.Errorf("could not fetch %s from GitHub (%s/%s@%s): %w",
@@ -2397,9 +2405,9 @@ func fetchFromGitHub(ctx context.Context, httpClient *http.Client, rawURL string
 const rawGitHubContentHost = "raw.githubusercontent.com"
 
 // fetchRawFile downloads a URL and returns the body bytes. Returns an error
-// if the response exceeds maxImportFileSize so we never silently truncate a
+// if the response exceeds maxSize so we never silently truncate a
 // half-downloaded skill file into the workspace.
-func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) ([]byte, error) {
+func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string, maxSize int) ([]byte, error) {
 	req, err := newRawFileRequest(ctx, fileURL)
 	if err != nil {
 		return nil, err
@@ -2412,12 +2420,12 @@ func fetchRawFile(ctx context.Context, httpClient *http.Client, fileURL string) 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &rawFileHTTPError{statusCode: resp.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImportFileSize+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxSize)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxImportFileSize {
-		return nil, fmt.Errorf("%w: file exceeds %d byte limit", errImportCapExceeded, maxImportFileSize)
+	if len(body) > maxSize {
+		return nil, fmt.Errorf("%w: file exceeds %d byte limit", errImportCapExceeded, maxSize)
 	}
 	return body, nil
 }

@@ -157,11 +157,12 @@ describe("inbox display helpers", () => {
     expect(isAutopilotQuotaNotice("app_tool_calls_quota_exceeded")).toBe(false);
   });
 
-  // Both limit notices are titled in the reader's locale, not by the stored
+  // Limit notices are titled in the reader's locale, not by the stored
   // English fallback.
-  it("titles both limit notices from their type", () => {
+  it("titles every limit notice from its type", () => {
     expect(isQuotaNotice("autopilot_quota_exceeded")).toBe(true);
     expect(isQuotaNotice("app_tool_calls_quota_exceeded")).toBe(true);
+    expect(isQuotaNotice("storage_quota_exceeded")).toBe(true);
     expect(isQuotaNotice("autopilot_paused")).toBe(false);
   });
 });

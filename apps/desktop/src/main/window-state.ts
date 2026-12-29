@@ -1,9 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Mirrors parseWorkspaceSlug in shared/workspace-window. Kept local because
-// window-state.node-test.mjs loads this file with Node's type stripping,
-// which cannot resolve extensionless relative imports.
+// Mirrors parseWorkspaceSlug in shared/workspace-window.
 const WORKSPACE_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 function parseWorkspaceSlug(value: unknown): string | null {

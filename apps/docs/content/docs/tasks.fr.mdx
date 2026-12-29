@@ -80,6 +80,8 @@ Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécuti
 
 ![Enregistrement d'exécution : chronologie des états, résumé de l'agent et appels d'outils individuels](/images/docs/task-transcript.webp)
 
+Quand Antigravity lance un sous-agent, l’exécution parente enregistre ce lancement comme un appel d’outil.
+
 <Callout type="warning">
 Changer l'assigné ou le statut d'une tâche n'arrête pas une exécution déjà démarrée. Pour en interrompre une, arrêtez-la dans le journal d'exécution. Supprimer une tâche annule ses exécutions actives.
 </Callout>
@@ -126,7 +128,7 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 
 | Motif | Signification | Que faire |
 | --- | --- | --- |
-| `provider_auth_or_access` | Échec d'authentification ou accès refusé par le fournisseur du modèle (401/403) | Reconnectez-vous dans cet outil de codage IA, ou vérifiez la clé API |
+| `provider_auth_or_access` | Échec d'authentification ou accès refusé par le fournisseur du modèle | Vérifiez la connexion du compte, sa clé API et son accès à la ressource demandée |
 | `provider_quota_limit` | Quota ou solde épuisé | Rechargez le compte ou changez de compte |
 | `provider_capacity_or_rate_limit` | Limite de débit atteinte ou capacité insuffisante | Réessayez plus tard |
 | `provider_server_error` | Erreur serveur du fournisseur du modèle (5xx) | Réessayez plus tard |
@@ -203,6 +205,8 @@ Les valeurs ci-dessous sont celles de la configuration par défaut du serveur.
 En cas de coupure confirmée du flux Trae CLI avec l’erreur `llm response empty stream`, le daemon doit aussi vérifier qu’aucun appel d’outil n’a démarré pendant ce tour avant de relancer automatiquement l’exécution. Si un appel a démarré ou si l’historique est indisponible, consultez le journal d’exécution avant de relancer manuellement.
 
 Une erreur Antigravity `NOT_FOUND (code 404)` n’est traitée comme une coupure réseau de l’outil que si un appel d’outil s’est déjà terminé pendant le même tour ; un 404 survenu avant indique généralement un nom de modèle erroné ou un accès manquant, et n’est pas relancé automatiquement.
+
+Une erreur Codex `workspace routing discovery timed out` n’est traitée comme une coupure réseau de l’outil que si aucun appel d’outil n’a démarré pendant le tour. Si un appel a démarré, l’exécution n’est pas relancée automatiquement ; consultez le journal d’exécution avant de relancer manuellement.
 
 La relance automatique ne couvre que les défaillances transitoires ci-dessous, et ne s'applique qu'aux exécutions rattachées à une tâche ou à une discussion (hors mode **Exécution seule** des automatisations) :
 

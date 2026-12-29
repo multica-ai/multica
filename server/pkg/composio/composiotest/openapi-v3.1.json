@@ -4766,6 +4766,32 @@
                               "additionalProperties": {
                                 "type": "object",
                                 "properties": {
+                                  "private": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "only": {
+                                            "type": "array",
+                                            "items": {"type":"string","format":"connectedAccountId"}
+                                          }
+                                        },
+                                        "required": ["only"],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "except": {
+                                            "type": "array",
+                                            "items": {"type":"string","format":"connectedAccountId"}
+                                          }
+                                        },
+                                        "required": ["except"],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  },
                                   "shared": {
                                     "type": "object",
                                     "properties": {
@@ -4778,7 +4804,6 @@
                                     "additionalProperties": false
                                   }
                                 },
-                                "required": ["shared"],
                                 "additionalProperties": false
                               },
                               "x-experimental": true

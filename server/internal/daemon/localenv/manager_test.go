@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -85,6 +86,24 @@ func waitReady(t *testing.T, m *Manager, key string) Environment {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return m.WaitReady(ctx, key)
+}
+
+// The public host may not resolve on, or route back to, the machine itself, so
+// an environment still becomes ready on localhost.
+func TestManagerReportsThePublicHost(t *testing.T) {
+	m, task := newTestManager(t)
+	m.PublicHost = "devbox.invalid"
+	env, err := m.Start(task, task.RootDir, "web", os.Getenv("PATH"))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	env = waitReady(t, m, env.Key)
+	if env.State != StateRunning || env.URL != fmt.Sprintf("http://devbox.invalid:%d", env.Port) {
+		t.Fatalf("environment = %+v, want it running at the public host", env)
+	}
+	if !slices.Contains(childEnv("", env.Port, "web", m.PublicHost), "MULTICA_HOST=devbox.invalid") {
+		t.Fatal("start and stop commands do not see MULTICA_HOST")
+	}
 }
 
 func TestManagerStartsSupervisesAndStops(t *testing.T) {
@@ -438,5 +457,67 @@ start = "%s"
 				t.Fatalf("Owner after both stopped = %q, want none", got)
 			}
 		})
+	}
+}
+
+func TestReserveRemovalWaitsForTheLastEnvironmentInACheckout(t *testing.T) {
+	m, task := newTestManager(t)
+	writeConfig(t, task.RootDir, "[environments.one]\nstart = \"exec sleep 60\"\nurl = \"\"\nttl = \"1h\"\n"+
+		"[environments.two]\nstart = \"exec sleep 60\"\nurl = \"\"\n")
+	for _, name := range []string{"one", "two"} {
+		if _, err := m.Start(task, task.RootDir, name, os.Getenv("PATH")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := m.ReserveRemoval(task.RootDir); ok {
+		t.Fatal("reserved a checkout two environments run from")
+	}
+	if _, err := m.Stop(task, "two"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.ReserveRemoval(task.RootDir); ok {
+		t.Fatal("reserved a checkout an environment still runs from")
+	}
+
+	m.mu.Lock()
+	m.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	m.mu.Unlock()
+	m.Tick() // "one" is past its TTL
+	var release func()
+	for deadline := time.Now().Add(20 * time.Second); release == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the checkout is still in use after its last environment expired")
+		}
+		if r, ok := m.ReserveRemoval(task.RootDir); ok {
+			release = r
+		}
+	}
+	if _, err := m.Start(task, task.RootDir, "one", ""); err != ErrGone {
+		t.Fatalf("Start in a checkout being removed = %v, want ErrGone", err)
+	}
+	release()
+	if _, err := m.Start(task, task.RootDir, "one", ""); err != nil {
+		t.Fatalf("Start after the reservation ended: %v", err)
+	}
+}
+
+func TestRestartKeepsItsCheckoutReserved(t *testing.T) {
+	m, task := newTestManager(t)
+	env, err := m.Start(task, task.RootDir, "web", os.Getenv("PATH"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, m, env.Key)
+	id, _ := IDFromKey(env.Key)
+	// resolve runs once the old environment has stopped and before the new one
+	// starts, when nothing runs from the checkout.
+	restarted, err := m.Restart(id, func(string) (Task, bool) {
+		if _, ok := m.ReserveRemoval(task.RootDir); ok {
+			t.Error("the checkout could be removed in the middle of a restart")
+		}
+		return task, true
+	})
+	if err != nil || restarted.Key == env.Key {
+		t.Fatalf("Restart = %+v, %v", restarted, err)
 	}
 }

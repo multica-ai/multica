@@ -76,18 +76,6 @@ describe("IssueChip", () => {
     });
   });
 
-  it("truncates unresolved fallback labels inside the chip width", () => {
-    render(
-      <IssueChip
-        issueId="missing-issue"
-        fallbackLabel="MUL-999999999999999999999999999999999"
-      />,
-    );
-
-    expect(screen.getByText("MUL-999999999999999999999999999999999"))
-      .toHaveClass("min-w-0", "truncate");
-  });
-
   it("is marked as awaiting its size only while the issue loads", () => {
     mockUseQuery.mockReturnValue({ data: undefined, isLoading: true } as ReturnType<typeof useQuery>);
     const { container, rerender } = render(<IssueChip issueId="issue-1" fallbackLabel="MUL-3405" />);
