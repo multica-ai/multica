@@ -96,9 +96,14 @@ If the default package sources are slow or blocked on your network, set any of t
 | `MULTICA_BUILD_NPM_REGISTRY` | `https://registry.npmjs.org` | pnpm and npm packages (web, collab) |
 | `MULTICA_BUILD_ALPINE_MIRROR` | `https://dl-cdn.alpinelinux.org/alpine` | Alpine packages (all images) |
 
-With plain `docker build`, pass them as `--build-arg` without the `MULTICA_BUILD_` prefix.
+Use only mirrors you trust, and never put credentials in these URLs. The finished images keep the Alpine mirror for later `apk add` calls, and the URLs can also remain in installed package metadata, image history and build provenance.
 
-These do not change where Docker pulls the base images from. Use a registry mirror in the Docker daemon configuration for that.
+With plain `docker build`, pass them as `--build-arg` without the `MULTICA_BUILD_` prefix. Omit an argument to use its default: an empty value is not replaced there and can break the build.
+
+These settings do not cover:
+
+- **Base images.** Use a registry mirror in the Docker daemon configuration.
+- **Web fonts.** The web build downloads fonts from `fonts.googleapis.com` and `fonts.gstatic.com`, and fails if it cannot reach them and has no cached copy.
 
 Both targets poll `/health` for about a minute. If the backend still does not respond, an `exited`, `dead` or `restarting` container makes the command fail with instructions for checking the logs. For other or unknown states, the command can exit successfully with `Services are still starting`.
 
