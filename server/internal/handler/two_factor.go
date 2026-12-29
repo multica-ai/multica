@@ -1496,8 +1496,8 @@ func (h *Handler) CompleteTwoFactorLogin(w http.ResponseWriter, r *http.Request)
 func (h *Handler) writeSession(w http.ResponseWriter, r *http.Request, user db.User) bool {
 	cookieToken, tokenString, err := h.issueLoginSessions(user)
 	if err != nil {
-		if errors.Is(err, auth.ErrTemporarilyDisabledUser) {
-			writeError(w, http.StatusForbidden, auth.TemporarilyDisabledUserError)
+		if errors.Is(err, auth.ErrAccountSuspended) {
+			writeError(w, http.StatusForbidden, auth.AccountSuspendedError)
 			return false
 		}
 		slog.Warn("sign-in failed to issue a token", append(logger.RequestAttrs(r), "error", err)...)
