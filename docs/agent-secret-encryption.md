@@ -66,6 +66,10 @@ Every server process:
 - reloads the table immediately when it reads a value whose key id it does not
   hold (at most once every 10 seconds; concurrent reads share one reload), so a
   value sealed by a replica that already picked up a new key opens everywhere;
+- reads the table over a separate connection, outside the `DATABASE_MAX_CONNS`
+  pool, so a reload never waits for requests that hold that pool. It is one
+  extra connection per process, opened for a load and closed after about a
+  minute idle;
 - seals new values with the newest key it has loaded. If the newest key in the
   table does not unwrap (KMS refused it), the replica keeps sealing with the
   previous key, logs `the newest key is not loaded` and retries every minute;
