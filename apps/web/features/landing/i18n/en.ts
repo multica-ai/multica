@@ -319,7 +319,7 @@ export function createEnDict(): LandingDict {
         title: "Projects with your own Lead Agent, share links that expire, GitHub connections an admin confirms, and a smaller macOS download",
         changes: [],
         features: [
-          "Projects are rebuilt on Multica Cloud: tell a Lead Agent your goal, and it plans Issues and assigns agents. Update older desktop apps to use them.",
+          "Projects are rebuilt: tell a Lead Agent your goal, and it plans Issues and assigns agents. Update older desktop apps to use them.",
           "Each member picks their own Lead Agent; that chat and its files stay private, while Issues and Overview are shared.",
           "Your chat sits beside the project's Overview, Issues, and Activity, so you can follow the work in one place.",
           "Turn on check-ins, and your Lead Agent reviews the project regularly and sends a brief when there's something to report.",
