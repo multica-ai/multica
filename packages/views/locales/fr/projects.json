@@ -19,6 +19,7 @@
     "project": "Bilan du projet",
     "description": "Passe le projet en revue et vous envoie un bilan s’il y a quelque chose à dire.",
     "settings": "Réglages du bilan",
+    "more_settings": "Autres réglages du bilan",
     "back": "Retour",
     "off": "Désactivé",
     "archived": "Projet archivé. Plus de bilans.",

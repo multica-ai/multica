@@ -18,6 +18,7 @@
     "project": "项目巡检",
     "description": "查看项目任务，有值得说的就给你发简报。",
     "settings": "巡检设置",
+    "more_settings": "更多巡检设置",
     "back": "返回",
     "off": "已关闭",
     "archived": "项目已归档，不再巡检",

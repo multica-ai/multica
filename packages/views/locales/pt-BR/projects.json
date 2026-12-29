@@ -19,6 +19,7 @@
     "project": "Verificação do projeto",
     "description": "Analisa o projeto e envia um resumo quando há algo a dizer.",
     "settings": "Configurações da verificação",
+    "more_settings": "Mais configurações da verificação",
     "back": "Voltar",
     "off": "Desativada",
     "archived": "Projeto arquivado. Sem novas verificações.",
