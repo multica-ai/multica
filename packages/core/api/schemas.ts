@@ -5126,6 +5126,8 @@ const StorageCleanupOptionSchema = z
     older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
+    // Missing from servers that clean up closed issues only.
+    unused_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -5134,6 +5136,7 @@ const StorageCleanupOptionSchema = z
       olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
+      unusedCount: value.unused_count,
       totalBytes: value.total_bytes,
     }),
   );

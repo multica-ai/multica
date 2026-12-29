@@ -9,15 +9,15 @@ describe("StorageCleanupPreviewSchema", () => {
       StorageCleanupPreviewSchema.parse({
         preview_id: "0193-preview",
         options: [
-          { older_than_days: 30, attachment_count: 12, issue_count: 4, total_bytes: 4_200_000_000 },
+          { older_than_days: 30, attachment_count: 12, issue_count: 4, unused_count: 2, total_bytes: 4_200_000_000 },
           { older_than_days: 90, attachment_count: 0, issue_count: 0, total_bytes: 0 },
         ],
       }),
     ).toEqual({
       previewId: "0193-preview",
       options: [
-        { olderThanDays: 30, attachmentCount: 12, issueCount: 4, totalBytes: 4_200_000_000 },
-        { olderThanDays: 90, attachmentCount: 0, issueCount: 0, totalBytes: 0 },
+        { olderThanDays: 30, attachmentCount: 12, issueCount: 4, unusedCount: 2, totalBytes: 4_200_000_000 },
+        { olderThanDays: 90, attachmentCount: 0, issueCount: 0, unusedCount: 0, totalBytes: 0 },
       ],
     });
   });
@@ -35,7 +35,7 @@ describe("StorageCleanupPreviewSchema", () => {
       }),
     ).toEqual({
       previewId: "p",
-      options: [{ olderThanDays: 0, attachmentCount: 0, issueCount: 0, totalBytes: 0 }],
+      options: [{ olderThanDays: 0, attachmentCount: 0, issueCount: 0, unusedCount: 0, totalBytes: 0 }],
     });
   });
 });

@@ -50,6 +50,7 @@ describe("StorageCleanupDialog", () => {
         olderThanDays: days,
         attachmentCount: BYTES_BY_DAYS[days] ? 10 : 0,
         issueCount: BYTES_BY_DAYS[days] ? 3 : 0,
+        unusedCount: 0,
         totalBytes: BYTES_BY_DAYS[days] ?? 0,
       })),
     }));
@@ -72,7 +73,7 @@ describe("StorageCleanupDialog", () => {
 
     const ninety = await screen.findByRole("radio", { name: "90 days ago" });
     expect(ninety).toHaveAttribute("aria-checked", "true");
-    expect(await screen.findByText("You're using 9.4 GB of 10 GB. Delete old attachments from issues that are done or closed to free space.")).toBeInTheDocument();
+    expect(await screen.findByText("You're using 9.4 GB of 10 GB. Delete old attachments from done or closed issues, and old files nothing uses, to free space.")).toBeInTheDocument();
     expect(await screen.findByText("1.5 GB")).toBeInTheDocument();
     expect(screen.getByText("10 attachments · from 3 done or closed issues")).toBeInTheDocument();
 
@@ -109,6 +110,22 @@ describe("StorageCleanupDialog", () => {
       ),
     );
     expect(apiMock.runStorageCleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("says how many of the files belong to no issue", async () => {
+    const option = { olderThanDays: 7, attachmentCount: 12, issueCount: 3, unusedCount: 4, totalBytes: 2_000_000_000 };
+    apiMock.previewStorageCleanup.mockResolvedValue({
+      previewId: "preview-1",
+      options: [option, { ...option, olderThanDays: 90, attachmentCount: 1, issueCount: 0, unusedCount: 1 }],
+    });
+    const user = userEvent.setup();
+    renderDialog();
+
+    expect(await screen.findByText("1 attachment · 1 not in use")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "7 days ago" }));
+    expect(
+      await screen.findByText("12 attachments · from 3 done or closed issues · 4 not in use"),
+    ).toBeInTheDocument();
   });
 
   it("cannot run when the chosen age has nothing to free", async () => {
