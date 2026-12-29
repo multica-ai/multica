@@ -40,6 +40,8 @@
   "join": {
     "no_code": "Nenhum código de convite encontrado. Use um link de compartilhamento válido.",
     "invalid": "Este link de convite é inválido ou expirou.",
+    "dead_link_title": "Este link de convite não funciona mais",
+    "dead_link_description": "Peça um novo link a quem enviou o convite.",
     "joined_title": "Você entrou!",
     "redirecting": "Redirecionando para o seu espaço de trabalho...",
     "error_title": "Não foi possível abrir o convite",

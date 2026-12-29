@@ -27,6 +27,7 @@ import ImageView from "react-native-image-viewing";
 import { getApiToken } from "@/data/auth-token";
 import { buildAttachmentImageSource } from "@/lib/attachment-url";
 import { Text } from "@/components/ui/text";
+import { TABULAR_NUMS } from "@/lib/typography";
 
 interface LightboxApi {
   /**
@@ -87,7 +88,11 @@ export function LightboxProvider({ children }: { children: ReactNode }) {
         ? function LightboxCounter() {
             return (
               <View className="items-center pb-10">
-                <Text className="text-sm text-white">
+                <Text
+                  className="text-sm text-white"
+                  numberOfLines={1}
+                  style={TABULAR_NUMS}
+                >
                   {currentIndex + 1} / {total}
                 </Text>
               </View>

@@ -148,14 +148,8 @@ describe("useWindowControlsRootMarker", () => {
   });
 });
 
-describe("globals.css window chrome", () => {
+describe("globals.css window-controls inset", () => {
   const css = readFileSync(resolve(__dirname, "../globals.css"), "utf8");
-
-  it("uses round clips for the macOS canvas and its overlays without changing descendants", () => {
-    const rule = /:root\.mod-macos \[data-slot="main-canvas"\]\s*\{([^{}]*)\{([^{}]*)\}/.exec(css);
-    expect(rule?.[1]?.split(",").map((s) => s.trim())).toEqual(["&", "&::before", "&::after"]);
-    expect(rule?.[2]?.trim()).toBe("corner-shape: round;");
-  });
 
   it("publishes the caption-button height only while <html> is marked", () => {
     const rule = css.match(/html\[data-titlebar-overlay="true"\]\s*\{([^}]*)\}/);

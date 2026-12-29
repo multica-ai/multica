@@ -480,7 +480,7 @@ function CustomIssueViewRow({
       </AppLink>
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
-          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-48">
+          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-auto min-w-48">
             <DropdownMenuItem onClick={onCopyLink}>
               <Link2 />
               {t(($) => $.panels.work.view_copy_link)}
@@ -1755,7 +1755,7 @@ function V1WorkspaceSidebarContent({
 
       {sidebarMenu.menu.point && sidebarMenuTarget ? (
         <DropdownMenu open={sidebarMenu.menu.open} onOpenChange={sidebarMenu.onOpenChange}>
-          <DropdownMenuContent align="start" anchor={sidebarMenu.anchor} className="w-52">
+          <DropdownMenuContent align="start" anchor={sidebarMenu.anchor} className="w-auto min-w-52 max-w-[min(24rem,calc(100vw-1rem))]">
             {sidebarMenuTarget.kind === "top" && sidebarMenuTarget.item !== "inbox" ? (
               <>
                 <DropdownMenuItem
