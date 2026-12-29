@@ -534,12 +534,11 @@ func TestManagerLoadReadOnly(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "reported.json"), []byte(`[]`), 0o600)
 	cases := map[string]string{
 		"live-run":   fmt.Sprintf(`{"id":"live-run","repo_root":%q,"pid":%d,"state":"running"}`, dir, lp),
-		"live-start": fmt.Sprintf(`{"id":"live-start","repo_root":%q,"pid":%d,"state":"starting"}`, dir, lp),
-		"dead":       fmt.Sprintf(`{"id":"dead","repo_root":%q,"pid":%d,"state":"running"}`, dir, dead.Process.Pid),
-		"mismatch":   fmt.Sprintf(`{"id":"other","repo_root":%q,"pid":%d,"state":"running"}`, dir, lp),
-		"ended":      fmt.Sprintf(`{"id":"ended","repo_root":%q,"pid":%d,"state":"running","ended_at":"2026-12-29T00:00:00Z"}`, dir, lp),
-		"stopped":    fmt.Sprintf(`{"id":"stopped","repo_root":%q,"pid":%d,"state":"stopped"}`, dir, lp),
-		"bad":        `{bad`,
+		"live-start": fmt.Sprintf(`{"id":"live-start","repo_root":%q,"pid":%d,"state":"starting","ended_at":"0001-01-01T00:00:00Z"}`, dir, lp),
+		"dead":       fmt.Sprintf(`{"id":"dead","pid":%d,"state":"running"}`, dead.Process.Pid),
+		"ended":      fmt.Sprintf(`{"id":"ended","pid":%d,"state":"running","ended_at":"2026-12-29T00:00:00Z"}`, lp),
+		"stopped":    fmt.Sprintf(`{"id":"stopped","pid":%d,"state":"stopped"}`, lp),
+		"exited":     fmt.Sprintf(`{"id":"exited","pid":%d,"state":"exited"}`, lp),
 	}
 	for id, body := range cases {
 		p := filepath.Join(dir, id, stateFile)
@@ -548,17 +547,52 @@ func TestManagerLoadReadOnly(t *testing.T) {
 		}
 	}
 	m := NewManager(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := m.LoadReadOnly(); err != nil || !m.HasActive() || len(m.Snapshot()) != 2 {
-		t.Fatalf("LoadReadOnly: err=%v active=%v snap=%+v", err, m.HasActive(), m.Snapshot())
+	if err := m.LoadReadOnly(); err != nil || !m.HasActive() {
+		t.Fatalf("LoadReadOnly: err=%v active=%v", err, m.HasActive())
+	}
+	if snap := m.Snapshot(); len(snap) != 2 || snap[0].ExpiresAt == nil || snap[1].ExpiresAt == nil {
+		t.Fatalf("LoadReadOnly snapshot = %+v, want 2 live envs", snap)
 	}
 	for id, want := range cases {
 		if got, err := os.ReadFile(filepath.Join(dir, id, stateFile)); err != nil || string(got) != want {
 			t.Fatalf("%s modified: %v", id, err)
 		}
 	}
+	badCases := []struct{ name, body string }{
+		{"missing state.json", ""},
+		{"malformed json", `{bad`},
+		{"id mismatch", fmt.Sprintf(`{"id":"other","repo_root":%q,"pid":%d,"state":"running"}`, dir, lp)},
+		{"empty id", fmt.Sprintf(`{"repo_root":%q,"pid":%d,"state":"running"}`, dir, lp)},
+		{"unknown state", fmt.Sprintf(`{"id":"bad","repo_root":%q,"pid":%d,"state":"unknown"}`, dir, lp)},
+		{"invalid pid", fmt.Sprintf(`{"id":"bad","repo_root":%q,"pid":0,"state":"running"}`, dir)},
+		{"missing repo_root", fmt.Sprintf(`{"id":"bad","pid":%d,"state":"running"}`, lp)},
+		{"relative repo_root", fmt.Sprintf(`{"id":"bad","repo_root":"workdir","pid":%d,"state":"running"}`, lp)},
+	}
+	goodBody := fmt.Sprintf(`{"id":"good","repo_root":%q,"pid":%d,"state":"running"}`, dir, lp)
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			badRoot := t.TempDir()
+			goodPath, badState := filepath.Join(badRoot, "good", stateFile), filepath.Join(badRoot, "bad", stateFile)
+			target, content := badState, tc.body
+			if tc.body == "" {
+				target, content = filepath.Join(badRoot, "bad", outputFile), "log\n"
+			}
+			if os.MkdirAll(filepath.Dir(goodPath), 0o700) != nil || os.WriteFile(goodPath, []byte(goodBody), 0o600) != nil ||
+				os.MkdirAll(filepath.Dir(target), 0o700) != nil || os.WriteFile(target, []byte(content), 0o600) != nil {
+				t.Fatal("seed bad state test failed")
+			}
+			bm := NewManager(badRoot, m.logger)
+			if err := bm.LoadReadOnly(); err == nil || !strings.Contains(err.Error(), badState) || bm.HasActive() {
+				t.Fatalf("LoadReadOnly(%s): err=%v active=%v (want error containing %s)", tc.name, err, bm.HasActive(), badState)
+			}
+		})
+	}
 	m.dir = filepath.Join(t.TempDir(), "missing")
 	f := filepath.Join(t.TempDir(), "f")
-	if m.LoadReadOnly() != nil || m.HasActive() || os.WriteFile(f, nil, 0o600) != nil || NewManager(f, m.logger).LoadReadOnly() == nil {
-		t.Fatal("missing dir must clear active envs; non-dir state path must error")
+	if m.LoadReadOnly() != nil || m.HasActive() || os.WriteFile(f, nil, 0o600) != nil {
+		t.Fatal("missing dir must clear active envs")
+	}
+	if err := NewManager(f, m.logger).LoadReadOnly(); err == nil || !strings.Contains(err.Error(), f) {
+		t.Fatalf("non-dir state path err = %v, want error containing %s", err, f)
 	}
 }

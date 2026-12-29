@@ -223,24 +223,55 @@ func (m *Manager) Load() error {
 	return nil
 }
 
-// LoadReadOnly loads live persisted environments without modifying state files or starting goroutines.
+// LoadReadOnly loads live persisted environments without disk writes or
+// goroutines, failing closed with the state path on unreadable or incomplete records.
 func (m *Manager) LoadReadOnly() error {
 	dirs, err := os.ReadDir(m.dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		m.mu.Lock()
+		m.envs = make(map[string]*entry)
+		m.mu.Unlock()
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	loaded := make(map[string]*entry)
 	for _, d := range dirs {
-		var rec record
 		if !d.IsDir() {
 			continue
 		}
-		if data, err := os.ReadFile(filepath.Join(m.dir, d.Name(), stateFile)); err != nil || json.Unmarshal(data, &rec) != nil || rec.ID != d.Name() {
+		statePath := filepath.Join(m.dir, d.Name(), stateFile)
+		data, err := os.ReadFile(statePath)
+		if err != nil {
+			return fmt.Errorf("read environment state %s: %w", statePath, err)
+		}
+		var rec record
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return fmt.Errorf("parse environment state %s: %w", statePath, err)
+		}
+		if rec.ID != d.Name() {
+			return fmt.Errorf("environment state %s has id %q, want %q", statePath, rec.ID, d.Name())
+		}
+		if (rec.EndedAt != nil && !rec.EndedAt.IsZero()) || rec.State == StateExited || rec.State == StateStopped {
 			continue
 		}
-		if rec.EndedAt != nil || (rec.State != StateStarting && rec.State != StateRunning) || !groupAlive(rec.PID) {
+		if rec.State != StateStarting && rec.State != StateRunning {
+			return fmt.Errorf("environment state %s has unknown state %q", statePath, rec.State)
+		}
+		if rec.PID <= 0 {
+			return fmt.Errorf("environment state %s has invalid pid %d", statePath, rec.PID)
+		}
+		if !supported {
+			return fmt.Errorf("environment state %s: %w", statePath, ErrUnsupported)
+		}
+		if !groupAlive(rec.PID) {
 			continue
 		}
+		if !filepath.IsAbs(rec.RepoRoot) {
+			return fmt.Errorf("environment state %s has invalid repo_root %q", statePath, rec.RepoRoot)
+		}
+		rec.EndedAt = nil
 		loaded[rec.ID] = &entry{rec: rec}
 	}
 	m.mu.Lock()
