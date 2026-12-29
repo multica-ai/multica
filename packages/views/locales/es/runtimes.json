@@ -151,6 +151,20 @@
     },
     "daemon_title": "Daemon"
   },
+  "run_verification": {
+    "title": "Verificación en dos pasos",
+    "require": "Verificar antes de iniciar ejecuciones",
+    "scope": "Cada persona verifica sus propias ejecuciones, en todos los espacios de trabajo de esta máquina. Otro usuario del sistema, otra cuenta de Multica o un MULTICA_DAEMON_ID personalizado en este equipo cuenta como otra máquina, sin protección.",
+    "window": "Volver a pedir después de",
+    "custom": "Personalizado...",
+    "custom_label": "Minutos ({{min}}-{{max}})",
+    "required": "Obligatoria antes de iniciar ejecuciones",
+    "verified_until": "Tu verificación es válida hasta las {{time}}.",
+    "end_now": "Terminar ahora",
+    "save_failed": "No se pudo guardar la verificación en dos pasos",
+    "end_failed": "No se pudo terminar tu verificación",
+    "agent_note": "En esta máquina, las ejecuciones empiezan tras la verificación en dos pasos."
+  },
   "health": {
     "online": {
       "label": "En línea",

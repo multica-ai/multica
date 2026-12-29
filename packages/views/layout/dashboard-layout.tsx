@@ -7,6 +7,7 @@ import { ProjectActivityProvider } from "../projects/components/project-chat-act
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { WorkspaceTrialNotices } from "../billing/trial-notices";
+import { HeldRunsNotice } from "../run-verification";
 import { AppearanceSync } from "../common/appearance-sync";
 import { ModalRegistry } from "../modals/registry";
 import { SourceBackfillModal } from "../onboarding";
@@ -119,6 +120,7 @@ function DashboardShellBody({
           <AppShellCard v1={v1Enabled}>
             <NavigationProgress />
             <WorkspaceTrialNotices />
+            <HeldRunsNotice />
             {children}
             <ModalRegistry />
             <SourceBackfillModal />

@@ -103,6 +103,8 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   app_action_requested: "ask",
   app_action_reminder: "ask",
   app_connect_requested: "ask",
+  run_verification_required: "ask",
+  run_verification_expired: "ask",
   // Someone called the viewer by name.
   mentioned: "ask",
   doc_mentioned: "ask",

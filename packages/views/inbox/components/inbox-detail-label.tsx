@@ -52,6 +52,8 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     question_follow_up: t(($) => $.types.question_follow_up),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),
+    run_verification_required: t(($) => $.types.run_verification_required),
+    run_verification_expired: t(($) => $.types.run_verification_expired),
     app_action_result: t(($) => $.types.app_action_result),
   };
 }
