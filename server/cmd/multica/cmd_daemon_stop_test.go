@@ -364,10 +364,18 @@ func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
 	mkProfiles(t, profile)
 	child, release := startStopLockHolder(t, profile, false)
 	serveHealthAs(t, profile, map[string]any{"status": "stopped"})
+	var released []string
+	original := preventSupervisorRestart
+	preventSupervisorRestart = func(p string) { released = append(released, p) }
+	t.Cleanup(func() { preventSupervisorRestart = original })
 
 	err := runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil)
 	if err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--force --profile "+profile) {
 		t.Fatalf("stop returned %v, want an unresponsive daemon diagnostic", err)
+	}
+	// On macOS the release signals the daemon, so a refused stop must not do it.
+	if len(released) != 0 {
+		t.Fatalf("refused stop released supervisor for %q", released)
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -377,6 +385,9 @@ func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
 	}
 	if err := runDaemonStop(daemonStatusCmdFor(t, profile, ""), nil); err != nil {
 		t.Fatalf("stop with no health and no lock holder: %v", err)
+	}
+	if len(released) != 1 || released[0] != profile {
+		t.Fatalf("stop with no lock holder released %q, want exactly [%q]", released, profile)
 	}
 }
 

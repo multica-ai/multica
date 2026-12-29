@@ -1625,9 +1625,6 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if !daemonAlive(health) {
-		// launchd may be between restart attempts of a job that keeps
-		// failing; release it so this stop holds.
-		preventSupervisorRestart(profile)
 		label := "Daemon"
 		if profile != "" {
 			label = fmt.Sprintf("Daemon [%s]", profile)
@@ -1643,6 +1640,10 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 			}
 			return fmt.Errorf("%s is not responding to health checks and its profile lock is held. Try %s", label, hint)
 		}
+		// launchd may be between restart attempts of a job that keeps
+		// failing; release it so this stop holds. Only once the lock is free:
+		// releasing also signals a daemon that is still cleaning up.
+		preventSupervisorRestart(profile)
 		fmt.Fprintf(os.Stderr, "%s is not running.\n", label)
 		return nil
 	}
