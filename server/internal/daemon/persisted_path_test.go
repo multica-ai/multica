@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -97,6 +98,54 @@ func TestPersistedPathReresolvesMovedCLI(t *testing.T) {
 	path, ok := reresolveAgentCommand("agy")
 	if !ok || !strings.HasPrefix(filepath.Base(path), "agy") {
 		t.Fatalf("reresolveAgentCommand = %q, %v; want the CLI in the new directory", path, ok)
+	}
+}
+
+// The daemon keeps the entry it discovered at startup, so every later launch
+// starts again from the path that no longer exists.
+func TestPersistedPathLaunchesMovedCLIRepeatedly(t *testing.T) {
+	useDaemonStartPath(t)
+	origLaunch := executablePathForLaunch
+	t.Cleanup(func() { executablePathForLaunch = origLaunch })
+	// Resolve launch targets the way Windows does on every platform: a missing
+	// file is an error, not a fallback to the pinned path.
+	executablePathForLaunch = func(path string) (string, bool, error) {
+		_, err := os.Stat(path)
+		return path, true, err
+	}
+
+	cliDir, interpreterDir := installLateCLI(t, "1.8.0")
+	stubPersistedPath(t, cliDir, interpreterDir)
+	d := newSelfHealTestDaemon()
+	entry := AgentEntry{Path: filepath.Join(t.TempDir(), "removed", "agy"), Command: "agy"}
+	for i := 1; i <= 2; i++ {
+		got, _, err := d.resolveAgentEntryForLaunch(context.Background(), "antigravity", entry)
+		if err != nil {
+			t.Fatalf("launch %d: %v", i, err)
+		}
+		if !samePathDir(filepath.Dir(got.Path), cliDir) {
+			t.Fatalf("launch %d: path = %q, want the CLI in %q", i, got.Path, cliDir)
+		}
+	}
+
+	// A failure that does not say the old file is gone must still block.
+	blocked := errors.New("access denied")
+	executablePathForLaunch = func(path string) (string, bool, error) { return "", true, blocked }
+	if _, _, err := d.resolveAgentEntryForLaunch(context.Background(), "antigravity", entry); !errors.Is(err, blocked) {
+		t.Fatalf("launch error = %v, want %v", err, blocked)
+	}
+}
+
+func TestPersistedPathLeavesUnclosedQuoteAlone(t *testing.T) {
+	useDaemonStartPath(t)
+	start := t.TempDir() + string(os.PathListSeparator) + `"` + t.TempDir()
+	t.Setenv("PATH", start)
+	stubPersistedPath(t, t.TempDir())
+	for round := 1; round <= 2; round++ {
+		adoptPersistedPath()
+		if got := os.Getenv("PATH"); got != start {
+			t.Fatalf("round %d changed PATH to %q, want %q", round, got, start)
+		}
 	}
 }
 

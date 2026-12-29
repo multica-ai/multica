@@ -55,8 +55,12 @@ func adoptPersistedPath() {
 // appendMissingPathDirs appends the absolute directories in persisted that
 // current does not list, in order, and returns them separately as added.
 // Relative entries are dropped: they would resolve against the daemon's working
-// directory.
+// directory. A current value with an unclosed quote is returned as is: Windows
+// would read anything appended to it as part of the quoted directory.
 func appendMissingPathDirs(current, persisted string) (merged string, added []string) {
+	if strings.Count(current, `"`)%2 != 0 {
+		return current, nil
+	}
 	key := func(dir string) string {
 		dir = filepath.Clean(dir)
 		if runtime.GOOS == "windows" {

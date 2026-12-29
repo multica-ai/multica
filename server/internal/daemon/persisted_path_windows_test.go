@@ -5,10 +5,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows/registry"
 
@@ -43,7 +45,22 @@ func TestPersistedPathFromWindowsRegistry(t *testing.T) {
 	if err != nil && !errors.Is(err, registry.ErrNotExist) {
 		t.Fatal(err)
 	}
-	const lateVar = "MULTICA_TEST_LATE_INTERPRETER"
+
+	// The second directory is reached through a variable that is also newer than
+	// this process, as nvm-windows does.
+	lateVar := fmt.Sprintf("MULTICA_TEST_LATE_%d_%d", os.Getpid(), time.Now().UnixNano())
+	if _, _, err := key.GetStringValue(lateVar); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatalf("user variable %s is already in use (error %v)", lateVar, err)
+	}
+	if err := key.SetStringValue(lateVar, interpreterDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := key.DeleteValue(lateVar); err != nil {
+			t.Errorf("delete user variable %s: %v", lateVar, err)
+		}
+	})
+
 	t.Cleanup(func() {
 		var err error
 		switch {
@@ -57,13 +74,7 @@ func TestPersistedPathFromWindowsRegistry(t *testing.T) {
 		if err != nil {
 			t.Errorf("restore the user PATH: %v", err)
 		}
-		_ = key.DeleteValue(lateVar)
 	})
-	// The second directory is reached through a variable that is also newer than
-	// this process, as nvm-windows does.
-	if err := key.SetStringValue(lateVar, interpreterDir); err != nil {
-		t.Fatal(err)
-	}
 	if err := key.SetExpandStringValue("Path", strings.Join([]string{userPath, cliDir, "%" + lateVar + "%"}, ";")); err != nil {
 		t.Fatal(err)
 	}

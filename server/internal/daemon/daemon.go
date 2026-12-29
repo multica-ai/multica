@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/rand"
 	"net"
@@ -1372,6 +1373,12 @@ func (d *Daemon) resolveAgentEntryWithHeal(ctx context.Context, provider string,
 	healed, ok := d.resolvedPaths[provider]
 	d.resolvedPathsMu.RUnlock()
 	if ok && agentExecutablePresent(healed.path) {
+		// The original entry point is gone for good and its verified replacement
+		// is what will launch, so failing to resolve the former is not a reason
+		// to refuse the latter. Any other failure still blocks the launch.
+		if errors.Is(launchOutcome.failure, fs.ErrNotExist) && !agentExecutablePresent(entry.Path) {
+			launchOutcome.failure = nil
+		}
 		entry.Path = healed.path
 		launchOutcome.adopted = healed
 		return entry, healed.version, launchOutcome
