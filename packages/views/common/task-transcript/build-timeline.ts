@@ -118,11 +118,14 @@ function mergeRun(run: readonly TaskMessagePayload[]): TimelineItem {
     tool: first.tool,
     callId: first.call_id,
     content,
-    input: first.input,
-    output: first.output,
-    output_truncated: first.output_truncated,
     created_at: createdAt,
-    ...(first.details_hidden ? { detailsHidden: true } : {}),
+    ...(first.details_hidden
+      ? { detailsHidden: true }
+      : {
+          input: first.input,
+          output: first.output,
+          output_truncated: first.output_truncated,
+        }),
   };
 }
 

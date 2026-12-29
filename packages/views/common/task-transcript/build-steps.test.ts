@@ -63,6 +63,41 @@ describe("buildSteps", () => {
     expect(step.durationMs).toBe(4000);
   });
 
+  it("hides both payloads when either paired side is hidden, including orphan results", () => {
+    const steps = buildSteps([
+      { seq: 1, type: "tool_use", tool: "Bash", input: { command: "sentinel-input" } },
+      {
+        seq: 2,
+        type: "tool_result",
+        tool: "Bash",
+        detailsHidden: true,
+        get output(): string { throw new Error("hidden output was read"); },
+      },
+      {
+        seq: 3,
+        type: "tool_use",
+        tool: "Bash",
+        detailsHidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+      },
+      { seq: 4, type: "tool_result", tool: "Bash", output: "sentinel-output" },
+      {
+        seq: 5,
+        type: "tool_result",
+        tool: "Bash",
+        detailsHidden: true,
+        get output(): string { throw new Error("hidden output was read"); },
+      },
+    ]) as TraceCallStep[];
+
+    expect(steps).toHaveLength(3);
+    expect(steps.every((step) => step.call?.input === undefined && step.result?.output === undefined)).toBe(true);
+    expect(steps.slice(0, 2).every((step) => step.call?.detailsHidden && step.result?.detailsHidden)).toBe(true);
+    expect(steps[2]?.result?.detailsHidden).toBe(true);
+    expect(JSON.stringify(steps)).not.toContain("sentinel-input");
+    expect(JSON.stringify(steps)).not.toContain("sentinel-output");
+  });
+
   it("pairs same-tool calls FIFO when two are in flight", () => {
     const first = call("Bash", 0, { command: "one" });
     const second = call("Bash", 1, { command: "two" });
@@ -241,6 +276,47 @@ describe("groupSteps", () => {
 
     expect(groupSteps(steps).map((r) => r.kind)).toEqual(["call", "call", "text", "call"]);
   });
+
+  it("folds only consecutive calls with the same resolved Skill or MCP identity", () => {
+    const differentMcp = groupSteps(buildSteps([
+      call("call_mcp_tool", 0, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 1, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 2, { ServerName: "docs", ToolName: "fetch" }),
+    ]));
+    const sameMcp = groupSteps(buildSteps([
+      call("call_mcp_tool", 3, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 4, { ServerName: "docs", ToolName: "search" }),
+      call("call_mcp_tool", 5, { ServerName: "docs", ToolName: "search" }),
+    ]));
+    const differentSkills = groupSteps(buildSteps([
+      call("Skill", 6, { skill: "ponytail" }),
+      call("Skill", 7, { skill: "ponytail" }),
+      call("Skill", 8, { skill: "pr" }),
+    ]));
+    const differentServers = groupSteps(buildSteps([
+      call("read_file", 9, { server: "filesystem", arguments: { path: "a" } }),
+      call("read_file", 10, { server: "filesystem", arguments: { path: "b" } }),
+      call("read_file", 11, { server: "git", arguments: { path: "c" } }),
+    ]));
+
+    expect(differentMcp.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+    expect(sameMcp.map((row) => row.kind)).toEqual(["group"]);
+    expect(differentSkills.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+    expect(differentServers.map((row) => row.kind)).toEqual(["call", "call", "call"]);
+  });
+
+  it("does not read hidden input while falling back to raw-tool grouping", () => {
+    const items = [0, 1, 2].flatMap((index) => [
+      {
+        ...call("Bash", index * 2),
+        detailsHidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+      },
+      result("Bash", index * 2 + 1),
+    ]);
+
+    expect(groupSteps(buildSteps(items)).map((row) => row.kind)).toEqual(["group"]);
+  });
 });
 
 describe("buildLanes", () => {
@@ -414,5 +490,18 @@ describe("toolKindTotals", () => {
       read: 1_000,
       other: 0,
     });
+  });
+
+  it("counts hidden calls as other without inspecting their input", () => {
+    const steps = buildSteps([
+      {
+        ...call("Bash", 0),
+        detailsHidden: true,
+        get input(): Record<string, unknown> { throw new Error("hidden input was read"); },
+      },
+      result("Bash", 4),
+    ]);
+
+    expect(toolKindTotals(steps)).toEqual({ command: 0, write: 0, read: 0, other: 4_000 });
   });
 });
