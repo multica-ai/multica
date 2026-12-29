@@ -24,6 +24,7 @@ const h = vi.hoisted(() => {
     setSelectedProjectId: vi.fn((id: string | null) => {
       store.selectedProjectId = id;
     }),
+    requestComposerFocus: vi.fn(),
     appliedDraftRestoreIds: [] as string[],
     markDraftRestoreApplied: vi.fn((id: string) => {
       if (!store.appliedDraftRestoreIds.includes(id)) {
@@ -209,7 +210,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   };
 });
 
-import { useChatController } from "./use-chat-controller";
+import { useChatController, useChatWorkspaceController } from "./use-chat-controller";
 import { api, ApiError } from "@multica/core/api";
 import { chatKeys } from "@multica/core/chat/queries";
 
@@ -517,6 +518,39 @@ describe("useChatController project context", () => {
     expect(h.store.setActiveSession).toHaveBeenCalledWith(projectSession.id);
   });
 
+  it("asks the Chat page to focus its compose box when a history chat is picked", () => {
+    const session = makeSession({ id: "picked", agent_id: "agent-a" });
+    h.store.activeSessionId = null;
+    h.sessions = [session];
+    h.agents = [agentA];
+    h.store.requestComposerFocus.mockClear();
+
+    const { result } = renderHook(() => useChatController());
+    act(() => result.current.handleSelectSession(session));
+
+    expect(h.store.requestComposerFocus).toHaveBeenCalledWith("picked", "page");
+    // The request comes first, so moving the selection lands it, not drops it.
+    expect(h.store.requestComposerFocus.mock.invocationCallOrder[0]).toBeLessThan(
+      h.store.setActiveSession.mock.invocationCallOrder.at(-1) ?? 0,
+    );
+    expect(h.store.setActiveSession).toHaveBeenCalledWith("picked");
+  });
+
+  it("asks the floating window to focus when its history picks a chat", () => {
+    const session = makeSession({ id: "picked", agent_id: "agent-a" });
+    h.store.activeSessionId = null;
+    h.sessions = [session];
+    h.agents = [agentA];
+    h.store.requestComposerFocus.mockClear();
+
+    const { result } = renderHook(() =>
+      useChatWorkspaceController({ isActive: true, focusSurface: "window" }),
+    );
+    act(() => result.current.handleSelectSession(session));
+
+    expect(h.store.requestComposerFocus).toHaveBeenCalledWith("picked", "window");
+  });
+
   it("ignores picking the agent that is already active", () => {
     h.store.activeSessionId = null;
     h.store.selectedAgentId = agentA.id;
@@ -719,6 +753,17 @@ describe("useChatController.advanceSelectionAfterArchive", () => {
     expect(outcome).toEqual({ moved: true, targetSessionId: null, direction: null });
     expect(h.store.setActiveSession).toHaveBeenCalledWith(null);
     expect(h.store.setSelectedAgentId).not.toHaveBeenCalled();
+  });
+
+  it("leaves focus alone when archiving advances to another chat", () => {
+    const result = setup("sA", [sA, sB, sC], [agentA, agentB]);
+    h.store.requestComposerFocus.mockClear();
+    act(() => {
+      result.current.advanceSelectionAfterArchive(sA);
+    });
+
+    expect(h.store.setActiveSession).toHaveBeenCalledWith("sB");
+    expect(h.store.requestComposerFocus).not.toHaveBeenCalled();
   });
 
   it("is a no-op when the archived chat is not the open one", () => {

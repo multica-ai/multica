@@ -124,6 +124,12 @@ function TranscriptEntry({ item: entry, isLive }: { item: RunTranscriptEntry; is
           </Text>
         </EntryCard>
       );
+    case "notice":
+      return (
+        <EntryCard icon="warning-outline" labelKey="notice">
+          <Markdown content={item.content ?? ""} />
+        </EntryCard>
+      );
     case "text":
     default:
       return (
@@ -216,7 +222,7 @@ function EntryCard({
   children,
 }: {
   icon: React.ComponentProps<typeof Ionicons>["name"];
-  labelKey: "subagent" | "session_message" | "plan" | "thinking" | "error" | "output" | "tool_call" | "tool_output";
+  labelKey: "subagent" | "session_message" | "plan" | "thinking" | "error" | "notice" | "output" | "tool_call" | "tool_output";
   detail?: string;
   destructive?: boolean;
   collapsible?: boolean;

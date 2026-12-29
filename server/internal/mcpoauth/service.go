@@ -688,7 +688,7 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 			"grant_id", util.UUIDToString(row.GrantID),
 			"client_id", row.ClientID,
 		)
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		_ = s.revokeGrantFamily(r.Context(), row.GrantID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh_token has been revoked or rotated")
 		return
 	}
@@ -709,7 +709,7 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 		WorkspaceID: row.WorkspaceID,
 	})
 	if err != nil || member.Role == "guest" {
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		_ = s.revokeGrantFamily(r.Context(), row.GrantID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "workspace access is no longer valid")
 		return
 	}
@@ -720,7 +720,7 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 			"grant_id", util.UUIDToString(row.GrantID),
 			"client_id", row.ClientID,
 		)
-		s.revokeGrantFamily(r.Context(), row.GrantID)
+		_ = s.revokeGrantFamily(r.Context(), row.GrantID)
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "refresh_token has already been rotated")
 		return
 	}
@@ -742,7 +742,8 @@ func (s *Service) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Request
 }
 
 // HandleRevoke implements RFC 7009 OAuth 2.0 Token Revocation at
-// POST /oauth/revoke. Always returns 200 OK for unknown tokens per RFC 7009 §2.2.
+// POST /oauth/revoke. Unknown tokens return 200 OK per RFC 7009 §2.2; a storage
+// failure returns 500 so the client knows the token may still be active.
 func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 	if s.queries == nil {
 		w.WriteHeader(http.StatusOK)
@@ -759,29 +760,49 @@ func (s *Service) HandleRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hash := auth.HashToken(token)
-	row, err := s.queries.GetMCPOAuthTokenByHash(r.Context(), hash)
-	if err != nil {
-		// Per RFC 7009 §2.2, unknown/invalid tokens return 200 OK.
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-
+	// Authenticate a named client before the token lookup, so bad credentials get
+	// the same answer whether or not the token exists.
 	clientID, clientSecret := extractClientCredentials(r, params)
-	if clientID != "" && clientID != row.ClientID {
-		writeOAuthError(w, http.StatusUnauthorized, "invalid_client", "client_id mismatch")
-		return
-	}
 	if clientID != "" {
 		if _, ok := s.authenticateClient(w, r.Context(), clientID, clientSecret); !ok {
 			return
 		}
 	}
 
+	hash := auth.HashToken(token)
+	row, err := s.queries.GetMCPOAuthTokenByHash(r.Context(), hash)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		slog.ErrorContext(r.Context(), "mcpoauth: lookup token for revocation failed", "error", err)
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to verify token")
+		return
+	}
+
+	if clientID == "" {
+		// As on the refresh path, an omitted client_id means the token's owner:
+		// public clients need no credentials, confidential ones still do.
+		if _, ok := s.authenticateClient(w, r.Context(), row.ClientID, clientSecret); !ok {
+			return
+		}
+	} else if clientID != row.ClientID {
+		// Answer as for an unknown token, so a client cannot learn that another
+		// client's token exists.
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
 	if row.TokenType == "refresh" {
-		s.revokeGrantFamily(r.Context(), row.GrantID)
-	} else {
-		_, _ = s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash)
+		err = s.revokeGrantFamily(r.Context(), row.GrantID)
+	} else if _, err = s.queries.RevokeMCPOAuthTokenByHash(r.Context(), hash); errors.Is(err, pgx.ErrNoRows) {
+		err = nil // already revoked
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "mcpoauth: revoke token failed", "grant_id", util.UUIDToString(row.GrantID), "error", err)
+		writeOAuthError(w, http.StatusInternalServerError, "server_error", "failed to revoke token")
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -1015,12 +1036,16 @@ func (s *Service) rotateRefreshToken(ctx context.Context, row db.GetMCPOAuthToke
 	return newAccess, newRefresh, false, nil
 }
 
-func (s *Service) revokeGrantFamily(ctx context.Context, grantID pgtype.UUID) {
+// revokeGrantFamily revokes a grant and every token issued under it. Either write
+// alone already stops the tokens, so it attempts both and is safe to retry.
+func (s *Service) revokeGrantFamily(ctx context.Context, grantID pgtype.UUID) error {
 	if s.queries == nil || !grantID.Valid {
-		return
+		return nil
 	}
-	_ = s.queries.RevokeMCPOAuthGrantByID(ctx, grantID)
-	_ = s.queries.RevokeMCPOAuthTokensByGrant(ctx, grantID)
+	return errors.Join(
+		s.queries.RevokeMCPOAuthGrantByID(ctx, grantID),
+		s.queries.RevokeMCPOAuthTokensByGrant(ctx, grantID),
+	)
 }
 
 func (s *Service) authenticateClient(w http.ResponseWriter, ctx context.Context, clientID, clientSecret string) (db.McpOauthClient, bool) {

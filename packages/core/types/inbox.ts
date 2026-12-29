@@ -41,6 +41,8 @@ export type InboxItemType =
   | "autopilot_quota_exceeded"
   // The workspace used its monthly app tool calls; sent to owners and admins.
   | "app_tool_calls_quota_exceeded"
+  // An upload was refused at the storage limit; sent to owners and admins.
+  | "storage_quota_exceeded"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
@@ -140,7 +142,8 @@ export interface InboxItem {
   snoozed_at?: string | null;
   /**
    * When the viewer put an agent to work on the issue after this row arrived,
-   * which settles what it asked of them. Absent on servers that do not record it.
+   * which settles what it asked of them. A question is only set aside, by a
+   * comment: it can still be answered. Absent on servers that do not record it.
    */
   settled_at?: string | null;
   /**

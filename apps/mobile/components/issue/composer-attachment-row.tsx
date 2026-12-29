@@ -25,10 +25,10 @@
  * whether to render this component at all — empty composer keeps the
  * vertical footprint minimal.
  */
-import { useMemo } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { resolveAttachmentUrl } from "@/lib/attachment-url";
+import { openAttachmentUrl } from "@/lib/open-attachment";
 import { useLightbox } from "@/lib/markdown/lightbox-provider";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { THEME } from "@/lib/theme";
@@ -177,6 +177,15 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
   const theme = THEME[colorScheme];
   const { open } = useLightbox();
   const { t } = useT("issues");
+  const [opening, setOpening] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isImage = useMemo(
     () => item.mimeType.startsWith("image/"),
@@ -188,22 +197,24 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
       onRetry(item.localId);
       return;
     }
-    if (item.status !== "completed") return;
+    if (item.status !== "completed" || opening) return;
     if (isImage) {
       // Prefer the local on-device file over the network URL — instant,
       // no signed-URL round-trip, works the same pre/post upload.
       open(item.localUri);
     } else {
-      // Non-image file chip: open the canonical download URL in Safari.
-      // `downloadUrl` comes from `api.uploadFile(...).download_url`, which
-      // on non-CloudFront deployments is a server-relative path like
-      // `/api/attachments/{id}/download` (MUL-2976). RN's `Linking.openURL`
-      // requires an absolute http(s) URL — `Cannot open URL` otherwise — so
-      // resolve against `EXPO_PUBLIC_API_URL` first. Already-absolute
-      // CloudFront/presigned URLs pass through unchanged. `null` (no
-      // downloadUrl yet) falls through to a no-op.
-      const target = resolveAttachmentUrl(item.downloadUrl);
-      if (target) void Linking.openURL(target);
+      // Non-image file chip: already-signed URLs open directly in Safari;
+      // auth-gated `/api/attachments/{id}/download` URLs exchange for a fresh
+      // short-lived revocable capability link first so Safari can open them
+      // without the app's Bearer credential.
+      if (!item.downloadUrl) return;
+      setOpening(true);
+      void openAttachmentUrl(item.downloadUrl, {
+        attachmentId: item.id,
+        onError: () => Alert.alert(t("editor:attachment.download_failed")),
+      }).finally(() => {
+        if (mountedRef.current) setOpening(false);
+      });
     }
   };
 
@@ -216,6 +227,7 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={opening}
       accessibilityRole={item.status === "failed" ? "button" : "image"}
       accessibilityLabel={
         item.status === "failed"
@@ -224,19 +236,25 @@ function AttachmentChipView({ item, onRemove, onRetry }: AttachmentChipProps) {
       }
       className="flex-row items-center gap-1 h-7 px-2 rounded-full bg-secondary active:opacity-80"
     >
-      {item.status === "uploading" ? (
-        <ActivityIndicator size="small" color={theme.mutedForeground} />
-      ) : (
-        <Ionicons
-          name={iconName}
-          size={12}
-          color={
-            item.status === "failed"
-              ? theme.destructive
-              : theme.mutedForeground
-          }
-        />
-      )}
+      <View className="h-4 w-4 items-center justify-center">
+        {item.status === "uploading" || opening ? (
+          <ActivityIndicator
+            size="small"
+            color={theme.mutedForeground}
+            style={{ transform: [{ scale: 0.7 }] }}
+          />
+        ) : (
+          <Ionicons
+            name={iconName}
+            size={12}
+            color={
+              item.status === "failed"
+                ? theme.destructive
+                : theme.mutedForeground
+            }
+          />
+        )}
+      </View>
       <Text
         className="text-xs text-foreground max-w-[120px]"
         numberOfLines={1}

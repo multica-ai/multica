@@ -1,8 +1,9 @@
-import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { SkillIcon } from "../skills/lib/skill-icon";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, TWO_FACTOR_HERO, VOICE_HERO, WAKE_ON_DELIVERY_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +52,99 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.18.0",
+    date: "2026-12-28",
+    highlights: [
+      {
+        id: "two-step-verification",
+        icon: KeyRound,
+        hero: TWO_FACTOR_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=profile&section=two-step-verification` },
+        copy: {
+          en: {
+            title: "Protect your account with a passkey",
+            body: "In Settings → Profile, find Two-step verification and add a passkey from your browser, or turn on an authenticator app. The iOS app doesn't support it yet, so you won't be able to sign in there.",
+          },
+          "zh-Hans": {
+            title: "用通行密钥保护账号",
+            body: "打开「设置 → 个人资料」，在「两步验证」中通过浏览器添加通行密钥，或开启身份验证器应用。iOS 应用暂不支持，开启后将无法在 iOS 上登录。",
+          },
+          "zh-Hant": {
+            title: "用通行密鑰保護帳號",
+            body: "開啟「設定 → 個人資料」，在「兩步驟驗證」中透過瀏覽器新增通行密鑰，或開啟驗證器應用。iOS 應用暫不支援，開啟後將無法在 iOS 上登入。",
+          },
+          ja: {
+            title: "パスキーでアカウントを守る",
+            body: "「設定 → プロフィール」の「2 段階認証」で、ブラウザからパスキーを追加するか、認証アプリをオンにします。iOS アプリはまだ対応していないため、オンにすると iOS ではサインインできません。",
+          },
+          ko: {
+            title: "패스키로 계정 보호하기",
+            body: "'설정 → 프로필'의 '2단계 인증'에서 브라우저로 패스키를 추가하거나 인증 앱을 켜세요. iOS 앱은 아직 지원하지 않아, 켜고 나면 iOS에서는 로그인할 수 없습니다.",
+          },
+          fr: {
+            title: "Protégez votre compte avec une clé d'accès",
+            body: "Dans Paramètres → Profil, sous Validation en deux étapes, ajoutez une clé d'accès depuis votre navigateur ou activez une application d'authentification. L'application iOS ne la prend pas encore en charge : vous ne pourrez plus vous y connecter.",
+          },
+          es: {
+            title: "Protege tu cuenta con una llave de acceso",
+            body: "En Configuración → Perfil, busca Verificación en dos pasos y añade una llave de acceso desde el navegador o activa una aplicación de autenticación. La app de iOS aún no la admite, así que no podrás iniciar sesión en ella.",
+          },
+          ru: {
+            title: "Защитите аккаунт ключом доступа",
+            body: "В «Настройки → Профиль» найдите «Двухэтапная аутентификация» и добавьте ключ доступа в браузере или включите приложение-аутентификатор. Приложение для iOS её пока не поддерживает, и войти в нём не получится.",
+          },
+          "pt-BR": {
+            title: "Proteja sua conta com uma chave de acesso",
+            body: "Em Configurações → Perfil, encontre Verificação em duas etapas e adicione uma chave de acesso pelo navegador ou ative um aplicativo autenticador. O app para iOS ainda não oferece suporte, então não será possível entrar por ele.",
+          },
+        },
+      },
+      {
+        id: "wake-on-delivery",
+        icon: AlarmClock,
+        hero: WAKE_ON_DELIVERY_HERO,
+        copy: {
+          en: {
+            title: "Wake an agent when its sub-issues are delivered",
+            body: "On the parent issue, click the wakeup label next to Sub-issues and set When to wake to After all are delivered. Its agent then starts once every sub-issue is in review, closed, or stopped.",
+          },
+          "zh-Hans": {
+            title: "子任务交付后唤醒智能体",
+            body: "在父任务中点击「子任务」旁的唤醒标签，把「什么时候唤醒」设为「全部交付后」。子任务都进入审核、关闭或停下后，负责父任务的智能体就会启动。",
+          },
+          "zh-Hant": {
+            title: "子任務交付後喚醒 AI 代理",
+            body: "在父任務中點選「子任務」旁的喚醒標籤，把「什麼時候喚醒」設為「全部交付後」。子任務都進入審查、關閉或停下後，負責父任務的 AI 代理就會啟動。",
+          },
+          ja: {
+            title: "サブタスクが提出されたらエージェントを起動",
+            body: "親タスクの「サブタスク」の横にあるウェイクアップのラベルをクリックし、「起動するタイミング」を「すべて提出された後」にします。サブタスクがすべてレビュー中、クローズ、停止のいずれかになると、親タスクのエージェントが起動します。",
+          },
+          ko: {
+            title: "하위 태스크가 제출되면 에이전트 깨우기",
+            body: "상위 태스크에서 '하위 태스크' 옆의 깨우기 라벨을 누르고 '깨우는 시점'을 '모두 제출된 후'로 바꾸세요. 하위 태스크가 모두 리뷰 중이거나 닫히거나 멈추면 상위 태스크의 에이전트가 시작합니다.",
+          },
+          fr: {
+            title: "Réveillez un agent quand ses sous-tâches sont livrées",
+            body: "Dans la tâche parente, cliquez sur l'étiquette de réveil à côté de Sous-tâches et réglez Quand réveiller sur Une fois toutes livrées. Son agent démarre dès que toutes les sous-tâches sont en relecture, fermées ou arrêtées.",
+          },
+          es: {
+            title: "Activa un agente cuando se entregan sus subtareas",
+            body: "En la tarea principal, haz clic en la etiqueta de activación junto a Subtareas y elige Al entregarse todas en Cuándo activar. Su agente empieza cuando todas las subtareas están en revisión, cerradas o detenidas.",
+          },
+          ru: {
+            title: "Будите агента, когда подзадачи сданы",
+            body: "В родительской задаче нажмите на метку пробуждения рядом с «Подзадачи» и в поле «Когда будить» выберите «Когда все сданы». Агент начнёт работу, когда все подзадачи будут на проверке, закрыты или остановлены.",
+          },
+          "pt-BR": {
+            title: "Acione um agente quando as subtarefas forem entregues",
+            body: "Na tarefa pai, clique na etiqueta de acionamento ao lado de Subtarefas e defina Quando acionar como Após todas serem entregues. O agente começa quando todas as subtarefas estiverem em revisão, fechadas ou paradas.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.17.2",
     date: "2026-12-23",
@@ -327,7 +421,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
       },
       {
         id: "skill-trigger",
-        icon: Sparkles,
+        icon: SkillIcon,
         hero: SKILL_TRIGGER_HERO,
         copy: {
           en: {
@@ -1826,7 +1920,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
       },
       {
         id: "agent-made-themes",
-        icon: Sparkles,
+        icon: Palette,
         action: { kind: "route", to: (p) => `${p.settings()}?tab=appearance` },
         copy: {
           en: {

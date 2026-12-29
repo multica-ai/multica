@@ -1097,10 +1097,14 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	commentWhere := "c.workspace_id = " + wsParam
 	if terminalStatusesParam != "" || projectParam != "" {
 		// Prune comments for ineligible issues before LOWER(c.content) and
-		// aggregation. Repeating the workspace predicate lets the planner drive
-		// comment index lookups from eligible issues.
+		// aggregation. ARRAY(...) collects the eligible issue IDs once, so
+		// comment is scanned once. Do not turn it into a correlated EXISTS or a
+		// join: the planner can then loop over the issues and AND a full
+		// idx_comment_workspace scan into every iteration (MUL-12502). Keep the
+		// workspace predicate plain, so a long ID list can still use that index
+		// instead of scanning the whole comment table.
 		commentWhere += fmt.Sprintf(
-			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
+			" AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE %s))",
 			issueWhere,
 		)
 	}
@@ -3931,7 +3935,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		// squad-leader trigger) then lost the top-of-chain human originator,
 		// so A2A @-mentions from those runs failed the canInvokeAgent gate
 		// against private agents. Stamp the acting task as the issue's origin
-		// so resolveOriginatorForIssueTask can inherit its originator — the
+		// so attributionForIssueTask can inherit its originator — the
 		// same trick CreateComment uses with comment.source_task_id (MUL-4015).
 		//
 		// The task id is taken from the SERVER-trusted X-Task-ID: the auth
@@ -4915,6 +4919,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if afterUnclaimedRunsReconciledHook != nil {
 		afterUnclaimedRunsReconciledHook(r.Context())
 	}
+	runActor := h.issueRunActor(r, actorType, actorID)
 	trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 		service.IssueTriggerInput{
 			Issue:              issue,
@@ -4923,7 +4928,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			StatusChanged:      statusChanged,
 			EnteredHandoffStep: handoff != nil,
 		},
-		h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
+		h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
 	)
 	logDeclinedIssueRun(r.Context(), issue, trigger)
 	runDecided := willRun
@@ -5006,7 +5011,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if handoff != nil && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, runActor, workspaceID, handoffNote)
 	if handoff != nil {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
@@ -5133,28 +5138,31 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 // who can view it. Without this check any of those members could dispatch a new
 // task to the private agent simply by commenting (#3300).
 func (h *Handler) shouldEnqueueAssigneeFallback(ctx context.Context, issue db.Issue, actorType, actorID string, opts commentTriggerComputeOptions) bool {
-	_, hasPending, ok := h.assigneeFallbackAgent(ctx, issue, actorType, actorID, opts)
+	_, hasPending, ok, _ := h.assigneeFallbackAgent(ctx, issue, actorType, actorID, opts)
 	return ok && !hasPending
 }
 
-func (h *Handler) assigneeFallbackAgent(ctx context.Context, issue db.Issue, actorType, actorID string, opts commentTriggerComputeOptions) (db.Agent, bool, bool) {
+// assigneeFallbackAgent resolves the issue's assigned agent as a comment's
+// implicit target. refused means the actor's missing invoke permission is what
+// stopped it.
+func (h *Handler) assigneeFallbackAgent(ctx context.Context, issue db.Issue, actorType, actorID string, opts commentTriggerComputeOptions) (agent db.Agent, hasPending, ok, refused bool) {
 	if !issue.AssigneeType.Valid || issue.AssigneeType.String != "agent" || !issue.AssigneeID.Valid {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, false
 	}
 	agent, err := h.Queries.GetAgent(ctx, issue.AssigneeID)
 	if err != nil || !agent.RuntimeID.Valid || agent.ArchivedAt.Valid {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, false
 	}
 	if !h.canInvokeAgent(ctx, agent, actorType, actorID, opts.OriginatorUserID, uuidToString(issue.WorkspaceID)) {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, true
 	}
 	// Coalescing queue: pending is still a valid route target, but callers
 	// that actually enqueue tasks use this flag to avoid piling on duplicates.
-	hasPending, err := h.hasPendingTaskForIssueAndAgent(ctx, issue.ID, issue.AssigneeID, opts)
+	hasPending, err = h.hasPendingTaskForIssueAndAgent(ctx, issue.ID, issue.AssigneeID, opts)
 	if err != nil {
-		return db.Agent{}, false, false
+		return db.Agent{}, false, false, false
 	}
-	return agent, hasPending, true
+	return agent, hasPending, true, false
 }
 
 // isAgentRunningOnIssue reports whether the calling agent's current task
@@ -5932,6 +5940,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if assigneeChanged || statusChanged {
 				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
 			}
+			runActor := h.issueRunActor(r, actorType, actorID)
 			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
 				service.IssueTriggerInput{
 					Issue:              issue,
@@ -5940,7 +5949,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 					StatusChanged:      statusChanged,
 					EnteredHandoffStep: handoff != nil,
 				},
-				h.issueTriggerWriteProbe(r, actorType, actorID, workspaceID, issue),
+				h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
 			)
 			logDeclinedIssueRun(r.Context(), issue, trigger)
 			runDecided := willRun
@@ -5992,7 +6001,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
 			if handoff != nil {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}

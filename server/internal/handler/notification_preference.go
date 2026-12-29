@@ -281,12 +281,27 @@ func (h *Handler) ResolveAutoArchivePrompt(w http.ResponseWriter, r *http.Reques
 // actedAt is the database's time of the action, taken before the agent is
 // dispatched: a notification can arrive while that is under way, and the action
 // says nothing about it. Without it nothing is cleared.
+//
+// Open questions stay as they are: answering one, assigning or rerunning says
+// nothing about the others. See archiveActorInboxOnAgentComment.
 func (h *Handler) archiveActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz) {
+	h.clearActorInboxOnAgentTrigger(ctx, workspaceID, issueID, actorType, actorID, actedAt, false)
+}
+
+// archiveActorInboxOnAgentComment is archiveActorInboxOnAgentTrigger for a
+// comment that put an agent to work. Writing one with a question open sets the
+// question aside (MUL-12436): it is settled too, and never archived, so it can
+// still be answered.
+func (h *Handler) archiveActorInboxOnAgentComment(ctx context.Context, workspaceID, issueID, actorType, actorID string, commentedAt pgtype.Timestamptz) {
+	h.clearActorInboxOnAgentTrigger(ctx, workspaceID, issueID, actorType, actorID, commentedAt, true)
+}
+
+func (h *Handler) clearActorInboxOnAgentTrigger(ctx context.Context, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz, setQuestionsAside bool) {
 	if !actedAt.Valid {
 		return
 	}
 	inbox.ArchiveActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt, inbox.AutoArchiveAgentTriggerPref)
-	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt)
+	inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, workspaceID, issueID, actorType, actorID, actedAt, setQuestionsAside)
 }
 
 // agentTriggerTime is the actedAt of an action that writes no row of its own to

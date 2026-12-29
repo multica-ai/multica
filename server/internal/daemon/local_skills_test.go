@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -1451,6 +1452,29 @@ func TestCollectLocalSkillFiles_ValidUTF8TextPassesThroughUntouched(t *testing.T
 		if f.Path == "notes.txt" && f.Content != body {
 			t.Errorf("notes.txt content = %q, want %q", f.Content, body)
 		}
+	}
+}
+
+func TestLocalSkillSizeLimits(t *testing.T) {
+	root := t.TempDir()
+	data := strings.Repeat("x", 1100013)
+	skillDir := writeTestLocalSkill(t, root, "large-file", map[string]string{
+		"SKILL.md":        "---\nname: large-file\n---\nbody\n",
+		"data/index.json": data,
+	})
+	files, err := collectLocalSkillFiles(skillDir, true)
+	if err != nil {
+		t.Fatalf("collectLocalSkillFiles: %v", err)
+	}
+	if len(files) != 1 || files[0].Path != "data/index.json" || files[0].Content != data {
+		t.Fatalf("supporting file over 1 MiB was dropped or changed: %d files", len(files))
+	}
+
+	skillDir = writeTestLocalSkill(t, root, "large-main", map[string]string{
+		"SKILL.md": strings.Repeat("x", 1<<20+1),
+	})
+	if _, err := readLocalSkillMainFile(skillDir); err == nil {
+		t.Fatal("SKILL.md over 1 MiB must be rejected")
 	}
 }
 

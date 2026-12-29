@@ -1268,11 +1268,19 @@
     },
     "browser": {
       "label": "浏览器通知",
-      "hint": "允许此浏览器为收件箱通知和聊天回复显示横幅。",
       "enable": "启用",
-      "granted": "当前浏览器可以弹出通知横幅。",
       "denied": "已被浏览器拦截。请在浏览器设置中为本站点开启通知权限。",
-      "enabled_badge": "已启用"
+      "insecure": "请通过 HTTPS 打开本站以启用通知。",
+      "install": "在分享菜单中选择\"添加到主屏幕\"，再从主屏幕打开 Multica 开启通知。",
+      "unsupported": "此浏览器不支持通知，请换用其他浏览器。",
+      "permission": "允许在网页保持连接时接收提醒。",
+      "online": "仅在网页保持连接时提醒。此站点或浏览器暂不支持后台推送。",
+      "available": "开启后台推送，关闭网页后也能收到提醒。",
+      "active": "已开启后台推送。关闭网页后也能收到提醒。",
+      "failed": "无法更新推送设置，请检查网络后重试。",
+      "start": "开启推送",
+      "stop": "关闭推送",
+      "retry": "重试"
     }
   },
   "tokens": {
@@ -1418,7 +1426,8 @@
       "incomplete_callback": "GitHub 返回的连接信息不完整。请从设置 → 代码重新连接。",
       "bad_workspace": "找不到此次连接的工作区。请打开目标工作区，从设置 → 代码重试。",
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
-      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
+      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。",
+      "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
@@ -1435,7 +1444,12 @@
       "statuses": "Commit statuses 只读"
     },
     "connect_existing": "绑定已有安装",
-    "install_new": "安装到其他账号或组织"
+    "install_new": "安装到其他账号或组织",
+    "connect_confirm_title": "把 GitHub 账号 {{login}} 连接到 {{workspace}}？",
+    "connect_choose_title": "选择要连接到 {{workspace}} 的 GitHub 账号",
+    "connect_confirm_description": "连接后，此工作区的智能体可以使用该 GitHub App 安装有权访问的仓库。",
+    "connect_confirm_action": "连接",
+    "connect_confirming": "连接中..."
   },
   "vcs": {
     "section_title": "自托管 Git",
@@ -1874,6 +1888,8 @@
       "load_failed": "无法读取存储信息",
       "error_daemon_unavailable": "本地守护进程未运行，启动后可查看存储占用。",
       "error_reveal_failed": "无法打开此文件夹。",
+      "error_scan_timeout": "存储空间扫描超时，请稍后重试。",
+      "scanning_progress": "正在计算存储占用 ({{scanned}}/{{total}})...",
       "retry": "重试",
       "cleanup_title": "清理本地存储空间？",
       "cleanup_desc": "将清理已完成任务的缓存与闲置目录，预计释放约 {{size}}，不影响进行中的任务或未提交代码。",

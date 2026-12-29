@@ -58,6 +58,7 @@ import { Markdown } from "@/lib/markdown";
 import { CommentAttachmentList } from "@/components/issue/comment-attachment-list";
 import {
   discardFailedComment,
+  sendComment,
   useCreateComment,
   useToggleCommentReaction,
 } from "@/data/mutations/issues";
@@ -805,11 +806,12 @@ function CommentBody({
     // mutation's own optimistic insert lands on a clean slate instead of
     // creating a duplicate row. The new attempt mints a fresh optimistic id.
     discardFailedComment(qc, wsId, issueId, entry.id);
-    createComment.mutate({
+    sendComment(createComment, {
       content: failed.content,
       parentId: failed.parentId,
       attachmentIds: failed.attachmentIds,
-    });
+      idempotencyKey: failed.idempotencyKey,
+    }).catch(() => {}); // onError puts the failed row back
   }, [failed, qc, wsId, issueId, entry.id, createComment]);
 
   const handleDiscard = useCallback(() => {

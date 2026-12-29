@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Agent, AgentDetail } from "../types";
 import { workspaceKeys } from "./queries";
-import { patchAgentStatusFromEvent } from "./ws-updaters";
+import { patchAgentStatusFromEvent, showsUnnamedAgent } from "./ws-updaters";
 
 function makeAgent(overrides: Partial<Agent> = {}): Agent {
   return {
@@ -310,5 +310,39 @@ describe("patchAgentStatusFromEvent", () => {
     expect(handled).toBe(true);
     expect(client.getQueryData(workspaceKeys.agents("ws-1"))).toBeUndefined();
     expect(client.getQueryData(workspaceKeys.agent("ws-1", "agent-1"))).toBeUndefined();
+  });
+});
+
+describe("showsUnnamedAgent", () => {
+  const shows = (names: unknown, type: string, payload: unknown) => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [makeAgent()]);
+    if (names !== undefined) qc.setQueryData(workspaceKeys.agentNames("ws-1"), names);
+    const result = showsUnnamedAgent(qc, "ws-1", type, payload);
+    qc.clear();
+    return result;
+  };
+  const comment = (author_id: string, author_type = "agent") => ({ comment: { author_type, author_id } });
+
+  it.each([
+    ["a comment", "comment:created", comment("agent-9")],
+    ["an assignment", "issue:updated", { issue: { assignee_type: "agent", assignee_id: "agent-9" } }],
+    ["an unassigned issue", "issue:created", { issue: { creator_type: "agent", creator_id: "agent-9" } }],
+    ["a run on an issue", "task:queued", { agent_id: "agent-9", issue_id: "i-1" }],
+    ["a run on a doc", "task:dispatch", { agent_id: "agent-9", doc_id: "d-1" }],
+  ])("is true for %s by an agent neither list knows", (_name, type, payload) => {
+    expect(shows([], type, payload)).toBe(true);
+  });
+
+  it.each([
+    ["an agent in the directory", [], "comment:created", comment("agent-1")],
+    ["an agent already named", [{ id: "agent-9", name: "Bot", avatar_url: null }], "comment:created", comment("agent-9")],
+    ["a member's comment", [], "comment:created", comment("user-9", "member")],
+    ["an edit to an issue a deleted agent created", [], "issue:updated", { issue: { creator_type: "agent", creator_id: "agent-9" } }],
+    // Nobody else sees a chat, so its agent stays unnamed on purpose.
+    ["a chat run", [], "task:queued", { agent_id: "agent-9", chat_session_id: "c-1" }],
+    ["a server without the endpoint", null, "comment:created", comment("agent-9")],
+  ])("is false for %s", (_name, names, type, payload) => {
+    expect(shows(names, type, payload)).toBe(false);
   });
 });

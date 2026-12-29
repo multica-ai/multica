@@ -432,6 +432,22 @@ type linkedPR struct {
 	RepoName  string
 	URL       string
 	github    bool
+	// openLocal marks an open or draft PR synced through a member's `gh`,
+	// which the linker's daemons keep fresh.
+	openLocal bool
+}
+
+func linkedGitHubPR(pr db.GithubPullRequest) linkedPR {
+	return linkedPR{
+		ID:        pr.ID,
+		Provider:  "github",
+		Number:    pr.PrNumber,
+		RepoOwner: pr.RepoOwner,
+		RepoName:  pr.RepoName,
+		URL:       pr.HtmlUrl,
+		github:    true,
+		openLocal: pr.InstallationID == 0 && isOpenPRState(pr.State),
+	}
 }
 
 func (pr linkedPR) activityDetails() map[string]any {
@@ -459,7 +475,7 @@ func (h *Handler) findPullRequestForLink(ctx context.Context, workspaceID pgtype
 		return linkedPR{}, false, nil
 	}
 	if pr, err := h.Queries.FindGitHubPullRequestByURL(ctx, db.FindGitHubPullRequestByURLParams{WorkspaceID: workspaceID, HtmlUrl: normalized}); err == nil {
-		return linkedPR{ID: pr.ID, Provider: "github", Number: pr.PrNumber, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, URL: pr.HtmlUrl, github: true}, true, nil
+		return linkedGitHubPR(pr), true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return linkedPR{}, false, err
 	}
@@ -473,7 +489,7 @@ func (h *Handler) findPullRequestForLink(ctx context.Context, workspaceID pgtype
 
 func (h *Handler) findPullRequestByID(ctx context.Context, workspaceID, id pgtype.UUID) (linkedPR, bool, error) {
 	if pr, err := h.Queries.GetGitHubPullRequestInWorkspace(ctx, db.GetGitHubPullRequestInWorkspaceParams{ID: id, WorkspaceID: workspaceID}); err == nil {
-		return linkedPR{ID: pr.ID, Provider: "github", Number: pr.PrNumber, RepoOwner: pr.RepoOwner, RepoName: pr.RepoName, URL: pr.HtmlUrl, github: true}, true, nil
+		return linkedGitHubPR(pr), true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return linkedPR{}, false, err
 	}
@@ -553,6 +569,9 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rows > 0 {
+		if pr.openLocal {
+			h.notifyLocalPRLinkers(r.Context(), issue.WorkspaceID, pr.ID)
+		}
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_linked", pr.activityDetails())
 		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}

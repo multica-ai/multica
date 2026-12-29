@@ -407,7 +407,8 @@ export interface TaskMessagePayload {
   issue_id: string;
   chat_session_id?: string;
   seq: number;
-  type: "text" | "thinking" | "tool_use" | "tool_result" | "error" | "subagent";
+  /** `notice` is the runtime or daemon talking to the reader, not the agent. */
+  type: "text" | "thinking" | "tool_use" | "tool_result" | "error" | "notice" | "subagent";
   tool?: string;
   content?: string;
   input?: Record<string, unknown>;

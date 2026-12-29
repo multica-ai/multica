@@ -186,6 +186,24 @@ Para um único agente, adicione as variáveis de proxy de que a ferramenta preci
 Essas configurações se aplicam apenas ao processo da ferramenta daquele agente, não ao daemon. Se o daemon precisar do proxy para alcançar o servidor do Multica ou para buscar listas atualizadas de modelos (ele busca usando seu próprio ambiente), configure o ambiente de inicialização do daemon separadamente. Para um daemon que inicia no login, veja [Iniciar no login](/daemon-runtimes#autostart).
 
 </Accordion>
+<Accordion title="A atualização da CLI falha com permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+Se `multica update`, **Atualizar** na página Runtimes ou a atualização automática do daemon falhar com `create temp file: open /usr/local/bin/multica-update-…: permission denied`, seu usuário não pode gravar no diretório em que a CLI está. Uma atualização substitui a CLI no próprio diretório dela, com as permissões do usuário que a executa. Versões anteriores do script de instalação usavam `sudo` para colocar a CLI em `/usr/local/bin`.
+
+**Se só você usa esta CLI**, mova-a para o seu diretório pessoal. Espere as tarefas em andamento terminarem e execute:
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Adicione a linha `export` ao `~/.bashrc` ou `~/.zshrc` para que novos terminais encontrem a CLI. A reinicialização também atualiza o caminho usado para [iniciar no login](/daemon-runtimes#autostart). Se você usa perfis nomeados, execute `multica daemon restart --profile <name>` para cada um.
+
+**Se várias contas compartilham esta CLI**, deixe-a onde está e peça a um administrador que execute o [script de instalação](/cli) novamente. O script atualiza a CLI no mesmo lugar com `sudo`. Para interromper as atualizações automáticas que falham, cada conta pode executar `multica config set disable_auto_update true` e depois `multica daemon restart`.
+
+</Accordion>
 <Accordion title="Execuções travam no macOS após atualizar a CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 Depois de atualizar a CLI `multica` instalada via Homebrew — por `brew upgrade`, `multica update`, **Atualizar** na página Runtimes ou pela atualização automática do daemon — uma execução que lê `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive ou outra pasta protegida pode parar de avançar: o processo do agente não consome CPU, e a execução nem termina nem falha.

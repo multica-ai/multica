@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { hasLocalMatch } from "next/dist/shared/lib/match-local-pattern";
+import {
+  getRedirectUrl,
+  unstable_getResponseFromNextConfig as getResponseFromNextConfig,
+} from "next/experimental/testing/server";
 
 vi.mock("dotenv", () => ({ config: vi.fn() }));
 vi.mock("fumadocs-mdx/next", () => ({
@@ -25,6 +29,32 @@ describe("image optimization paths", () => {
       expect(hasLocalMatch(nextConfig.images?.localPatterns, url)).toBe(true);
     },
   );
+});
+
+describe("daemon requests sent to the website", () => {
+  const respond = (url: string) => getResponseFromNextConfig({ url, nextConfig });
+
+  it("are redirected to the API origin on the hosted production site", async () => {
+    const response = await respond("https://multica.ai/api/daemon/runtimes/r1/tasks?limit=5");
+    // 307 keeps the method and body of a POST.
+    expect(response.status).toBe(307);
+    expect(getRedirectUrl(response)).toBe(
+      "https://api.multica.ai/api/daemon/runtimes/r1/tasks?limit=5",
+    );
+  });
+
+  it.each([
+    "https://staging.multica.ai/api/daemon/heartbeat",
+    "https://preview.vercel.app/api/daemon/heartbeat",
+    "https://multica.example.com/api/daemon/heartbeat",
+    "https://multica.ai.example.com/api/daemon/heartbeat",
+    "https://multicaxai/api/daemon/heartbeat",
+    "http://localhost:3000/api/daemon/heartbeat",
+    "https://multica.ai/api/issues",
+    "https://multica.ai/api/daemons",
+  ])("leaves other deployments and other routes alone: %s", async (url) => {
+    expect(getRedirectUrl(await respond(url))).toBeNull();
+  });
 });
 
 describe("NEXT_SKIP_TYPECHECK", () => {

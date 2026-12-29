@@ -108,7 +108,7 @@ export function OnboardingStarterCards({
               </div>
             </div>
           </TooltipTrigger>
-          <TooltipContent side="top" className="max-w-sm whitespace-pre-wrap break-words">
+          <TooltipContent side="top" className="max-w-sm whitespace-pre-wrap">
             {card.prompt}
           </TooltipContent>
         </Tooltip>

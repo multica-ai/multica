@@ -80,6 +80,8 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 | `CORS_ALLOWED_ORIGINS` | `FRONTEND_ORIGIN` にフォールバック | 許可するブラウザ origin。カンマ区切り。HTTP CORS と WebSocket の origin チェックの両方に使われます。設定すると `FRONTEND_ORIGIN` を置き換えるため、フロントエンドの origin も含めてください |
 | `COOKIE_DOMAIN` | 空 | フロントエンドと API の host が異なり、ブラウザが API ドメインへ直接アクセスする場合は必須。単一ドメイン構成では空のまま |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | セルフホストの LAN デプロイで `true` にすると、ループバック（`localhost`、`127.0.0.1`、`[::1]`）に加えて厳密に解析された RFC 1918 IPv4 アドレス（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）をブラウザ CLI ログインのコールバックホストとして許可します。Web アプリは実行時に `/api/config` から読み取るため、バックエンドの再起動のみで反映されます |
+| `WEB_PUSH_PRIVATE_KEY` | 空（無効） | ページを閉じた後も Web Push でブラウザ通知を届けるための任意の raw base64url エンコード P-256 EC 秘密鍵（API 専用）。サーバーが公開鍵を導出します。同一デプロイの全 API レプリカで同じ鍵を使い、独立したデプロイごとに別の鍵を生成してください。詳細は[ブラウザ通知](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications)を参照してください |
+| `WEB_PUSH_CONTACT` | 空（無効） | `WEB_PUSH_PRIVATE_KEY` と対になる監視対象の管理者メールアドレス（`mailto:` なしのアドレスのみ）。両方が有効でない場合、ブラウザプッシュは無効のままオンライン通知のみ動作します |
 
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` は認証なしの `/api/config` エンドポイントから返され、クライアントが読み取れます。公開設定として扱い、認証情報・トークンなどのシークレットを含めないでください。
@@ -316,7 +318,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux と macOS のみ。`run` は実行の終了時にその実行が起動したすべてのプロセスを停止し、`group` は以前のバージョンと同じくランタイムのプロセスグループだけを停止します。[実行が起動したプロセス](/daemon-runtimes#run-processes)を参照 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 専用の静穏しきい値 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle と tool の予算のうち大きい方。デーモンの watchdog が無効なら `10m` | Codex のセマンティック静穏しきい値。Codex のタイマーはツールの実行中かどうかを判別できません。`MULTICA_AGENT_IDLE_WATCHDOG` が `0` でこの変数が未設定の場合、Codex は既定値の `10m` を使います。Codex の `clock.sleep`（最大 `12h`）中は、宣言された終了時刻に最大 `1m` を足した時点まで待ち、sleep 開始から少なくともこのしきい値は待ちます。 |
-| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトを維持。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
+| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトの動作を維持：初回ターンの出力がない間は `60s` ごとに確認し、Codex がモデルカタログを読み込めない、ターンを開始していない、またはオフラインの状態が `60s` 続いている場合は終了する。それ以外は、`Reconnecting... 2/5` のような番号付きの再試行中も含めて待機を続ける。最初の出力を待つ時間は合計で最大 `6m`。正の値は固定の上限になる。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`、`thread/start`・`thread/resume`：`60s` | Codex app-server 起動ハンドシェイクの上限。明示的な値は両方の予算を一括で上書きします |
 | `MULTICA_CODEX_MEMORY` | オフ | `1`、`true`、`yes`、`on` のいずれかにすると、デーモンが管理する Codex の実行で Codex ネイティブのメモリを残します。既定では実行ごとにオフになります。[Codex のネイティブメモリとサブエージェント](/daemon-runtimes#codex-memory)を参照 |
 | `MULTICA_CODEX_MULTI_AGENT` | オフ | 値は同上。Codex ネイティブのサブエージェントを残します。親スレッドが終わった時点で実行は終了扱いになり、サブエージェントがまだ返していない結果は失われます |
@@ -326,6 +328,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 更新チェックの間隔 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 帯域外で置き換えられた `multica` バイナリ（`brew upgrade`、再ダウンロード、ローカルビルド）へ再起動して追従するかどうか。`MULTICA_DAEMON_AUTO_UPDATE` とは独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 実行用作業ディレクトリのルート |
+| `MULTICA_ENV_PUBLIC_HOST` | `localhost` | このコンピューター上のタスク環境へのリンクに使うホスト名または IP アドレス。スキームとポートは付けません。接続できる人は誰でもサインインなしで開けます。[他のマシンから環境を開く](/environments#public-host)を参照 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | Linux/macOS 専用。作業ごとのプライベート一時ディレクトリの親ディレクトリ。既存かつ書き込み可能な絶対パスである必要があり、無効な値の場合は `/tmp` にフォールバックせず作業の開始に失敗します。短いパスを選んでください。子ツールがその配下に AF_UNIX ソケットを作成する場合があり、`sun_path` の上限は Linux で 108 バイト、macOS で 104 バイトです |
 | `MULTICA_CA_BUNDLE` | 空 | CLI とデーモンが API 接続でシステムの証明書ストアに加えて信頼する認証局（CA）の PEM ファイル。TLS を傍受するプロキシの背後で使います。Windows と macOS では `SSL_CERT_FILE` が指す CA ファイルも信頼します。デーモンはこの変数を実行に引き継ぎます。[トラブルシューティング](/troubleshooting#x509-certificate-signed-by-unknown-authority)を参照 |
 

@@ -1684,7 +1684,12 @@ func TestBulkCancellationPathsSettleAutopilotRunsAndQuota(t *testing.T) {
 			t.Fatalf("begin tx: %v", err)
 		}
 		defer tx.Rollback(ctx)
-		res, err := TeardownRuntime(ctx, fixture.queries.WithTx(tx), agent.RuntimeID, RuntimeTeardownOptions{
+		qtx := fixture.queries.WithTx(tx)
+		target, err := LockRuntimeTeardown(ctx, qtx, agent.RuntimeID)
+		if err != nil {
+			t.Fatalf("lock runtime teardown: %v", err)
+		}
+		res, err := TeardownRuntime(ctx, qtx, target, RuntimeTeardownOptions{
 			CancelNonTerminalTasks: true,
 		})
 		if err != nil || len(res.CancelledTasks) != 1 {

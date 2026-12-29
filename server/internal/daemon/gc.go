@@ -239,6 +239,7 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 		}
 
 		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
+			d.invalidateStorageCache()
 			d.logger.Info("gc: cycle complete",
 				"cleaned", stats.cleaned,
 				"orphaned", stats.orphaned,
@@ -2463,7 +2464,14 @@ func (d *Daemon) pruneWorktreeLocked(ctx context.Context, barePath string) {
 		timeout time.Duration
 	}{
 		{args: []string{"reflog", "expire", "--expire=" + pruneHorizon, "--all"}, timeout: gitCmdTimeout},
-		{args: []string{"gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
+		// Bare repositories default to repack.writeBitmaps=true. On partial-clone
+		// caches (--filter=blob:none), once a linked worktree creates any local
+		// commit, repacking non-promisor objects with bitmap generation enabled
+		// fails with "Packfile doesn't have full closure" / "fatal: failed to
+		// write bitmap index" (exit 128). Local bare caches never serve remote
+		// upload-pack clients, so disabling bitmaps avoids the crash without
+		// affecting checkout performance.
+		{args: []string{"-c", "repack.writeBitmaps=false", "gc", "--prune=" + pruneHorizon}, timeout: gitMaintenanceTimeout},
 	}
 	completed := true
 	for _, step := range maintenance {

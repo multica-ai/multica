@@ -29,6 +29,9 @@ export interface CreateIssueRequest {
   suppress_run?: boolean;
   /** Ask the server to derive a concise title from `description` when `title` is empty. */
   auto_title?: boolean;
+  /** Create even when an active issue with the same title exists, instead of
+   *  getting 409 active_duplicate_issue. */
+  allow_duplicate?: boolean;
 }
 
 export interface CreateCommentSubIssueManualRequest {

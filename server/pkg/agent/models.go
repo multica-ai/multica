@@ -599,40 +599,8 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 		}
 		if now.Before(entry.staleUntil) {
 			out, unavailable := entry.models, entry.unavailable
-			shouldRefresh := !modelCacheInflight[key]
-			if shouldRefresh {
-				modelCacheInflight[key] = true
-			}
 			modelCacheMu.Unlock()
-			if shouldRefresh {
-				go func() {
-					defer func() {
-						modelCacheMu.Lock()
-						delete(modelCacheInflight, key)
-						modelCacheMu.Unlock()
-					}()
-					refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelCacheRefreshTimeout)
-					defer cancel()
-					lifecycle, _ := ctx.Value(modelDiscoveryLifecycleKey{}).(context.Context)
-					if lifecycle != nil {
-						stop := context.AfterFunc(lifecycle, cancel)
-						defer stop()
-					}
-					// AfterFunc runs asynchronously. Check the lifecycle itself
-					// before starting discovery and accepting its result.
-					stopped := func() bool {
-						return refreshCtx.Err() != nil || (lifecycle != nil && lifecycle.Err() != nil)
-					}
-					if stopped() {
-						return
-					}
-					catalog, err := fn(refreshCtx)
-					if stopped() || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
-						return
-					}
-					storeModelCacheEntry(key, catalog)
-				}()
-			}
+			refreshExpiredModelCache(ctx, key, fn)
 			return Catalog{Models: out, Unavailable: unavailable}, nil
 		}
 	}
@@ -660,6 +628,57 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 
 	storeModelCacheEntry(key, catalog)
 	return catalog, nil
+}
+
+// refreshExpiredModelCache re-runs fn in the background when key's catalog is
+// past freshUntil, at most once at a time per key. It is a no-op while the
+// catalog is fresh or when nothing was ever discovered. The refresh outlives
+// ctx but stops with the daemon (WithModelDiscoveryLifecycle), and a failed
+// one leaves the previous catalog in place.
+func refreshExpiredModelCache(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) {
+	modelCacheMu.Lock()
+	entry, ok := modelCache[key]
+	if !ok || modelCacheNow().Before(entry.freshUntil) || modelCacheInflight[key] {
+		modelCacheMu.Unlock()
+		return
+	}
+	modelCacheInflight[key] = true
+	modelCacheMu.Unlock()
+	go func() {
+		defer func() {
+			modelCacheMu.Lock()
+			delete(modelCacheInflight, key)
+			modelCacheMu.Unlock()
+		}()
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelCacheRefreshTimeout)
+		defer cancel()
+		lifecycle, _ := ctx.Value(modelDiscoveryLifecycleKey{}).(context.Context)
+		if lifecycle != nil {
+			stop := context.AfterFunc(lifecycle, cancel)
+			defer stop()
+		}
+		// AfterFunc runs asynchronously. Check the lifecycle itself
+		// before starting discovery and accepting its result.
+		stopped := func() bool {
+			return refreshCtx.Err() != nil || (lifecycle != nil && lifecycle.Err() != nil)
+		}
+		if stopped() {
+			return
+		}
+		catalog, err := fn(refreshCtx)
+		if stopped() || err != nil || len(catalog.Models) == 0 || catalog.Fallback {
+			return
+		}
+		storeModelCacheEntry(key, catalog)
+	}()
+}
+
+// lastDiscoveredModels returns the last verified catalog stored under key,
+// however old it is, without starting discovery.
+func lastDiscoveredModels(key string) []Model {
+	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	return modelCache[key].models
 }
 
 func storeModelCacheEntry(key string, catalog Catalog) {
