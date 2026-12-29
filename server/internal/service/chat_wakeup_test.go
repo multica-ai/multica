@@ -73,6 +73,7 @@ func newChatWakeupFixture(t *testing.T) *chatWakeupFixture {
 		Tasks: &TaskService{Queries: q, TxStarter: pool, Bus: bus},
 		now:   func() time.Time { return f.clock },
 	}
+	onOneConnection(t, f.svc.Tasks, pool)
 	return f
 }
 
