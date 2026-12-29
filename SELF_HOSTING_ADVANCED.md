@@ -236,6 +236,8 @@ Leave `COOKIE_DOMAIN` empty when the browser uses the app host for both the UI a
 | `FRONTEND_PORT` | `3000` | Frontend port. Host port in Compose; the container always listens on `3000` internally. |
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
+| `WEB_PUSH_PRIVATE_KEY` | empty (off) | Optional raw base64url P-256 EC private key (API only) for Web Push browser notifications after the page closes; the server derives the public key. Keep the same key across API replicas of one deployment; see [Browser notifications](#browser-notifications). |
+| `WEB_PUSH_CONTACT` | empty (off) | Monitored administrator email address (plain address without `mailto:`) paired with `WEB_PUSH_PRIVATE_KEY`. Both must be valid or browser push stays disabled; see [Browser notifications](#browser-notifications). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 > **Which source wins depends on the entry point**, and only the alias order above
