@@ -613,7 +613,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString(askQuestionCommandLine)
 	}
 	b.WriteString("- `multica repo checkout <url> [--ref <branch-or-sha>] [--fresh]` — repository checkout on a dedicated branch; re-running it keeps a checkout that has uncommitted or unpushed work, or is already on this task's branch, and only fetches; a clean, fully pushed checkout on another branch starts over on a new branch. `--fresh` discards uncommitted and untracked files for a new branch; commits stay on the old branch, so push any you still need first.\n")
-	b.WriteString("- `multica app list` / `multica app feishu <args...>` — inspect attached external apps or run CLI-backed apps (such as Feishu / Lark) through Multica's managed auth proxy (never run raw `lark-cli` from `PATH`; use `multica app feishu skills list` for guides, or read `references/connected-apps.md` in `multica-platform`).\n\n")
+	b.WriteString("- `multica app list` / `multica app feishu <args...>` — inspect attached external apps or run CLI-backed apps (such as Feishu / Lark) through Multica's managed auth proxy. When no Feishu / Lark app is attached, you may run the local `lark-cli` from `PATH` directly (check `multica app list` if unsure); when a Feishu / Lark app is attached, use `multica app feishu` and never run raw `lark-cli` from `PATH`. Use `multica app feishu skills list` for guides, or read `references/connected-apps.md` in `multica-platform`.\n\n")
 	// Squad maintenance is squad-leader surface: an agent that leads no squad
 	// has no squad to change roles in, so this shipped to every run as dead
 	// weight (MUL-5442). IsSquadLeader is a PER-TASK role (the daemon derives
