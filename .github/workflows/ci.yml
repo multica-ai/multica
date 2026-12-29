@@ -1272,6 +1272,14 @@ jobs:
         #
         # Codex MCP login command (MUL-11909): users paste it into their own
         # PowerShell session, so a real host proves CODEX_HOME is restored.
+        #
+        # CLIs installed while the daemon runs (MUL-12550): Windows keeps the
+        # user PATH in the registry and running processes never see it change.
+        # Only a real host proves that the daemon picks up the new directories
+        # and can run what it finds. The test edits the runner's user PATH and
+        # restores it, so it is off unless this variable is set.
+        env:
+          MULTICA_TEST_WRITE_USER_PATH: "1"
         run: |
           $run = @(
             '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
@@ -1279,6 +1287,7 @@ jobs:
             '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
             '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
             '^TestCodexMcpLogin'
+            '^(TestPersistedPath|TestAppendMissingPathDirs)'
           ) -join '|'
           go test ./internal/daemon -v -run $run -count=1 -timeout=10m
 
