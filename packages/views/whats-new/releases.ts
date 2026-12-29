@@ -3,7 +3,7 @@ import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
 import { SkillIcon } from "../skills/lib/skill-icon";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_CHECKIN_HERO, PROJECT_FOLDERS_HERO, PROJECT_LEAD_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, TWO_FACTOR_HERO, VOICE_HERO, WAKE_ON_DELIVERY_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_CHECKIN_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, PROJECT_PAGE_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, TWO_FACTOR_HERO, VOICE_HERO, WAKE_ON_DELIVERY_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -57,46 +57,46 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
     date: "2026-12-29",
     highlights: [
       {
-        id: "project-lead-agent",
+        id: "project-page",
         icon: FolderKanban,
-        hero: PROJECT_LEAD_HERO,
+        hero: PROJECT_PAGE_HERO,
         action: { kind: "route", to: (p) => p.projects() },
         copy: {
           en: {
-            title: "Give your project a goal, not a task list",
-            body: "On Multica Cloud, open a project, choose your Lead Agent, and describe the result you want. It suggests a plan and assigns issues to agents once you confirm; only you can see this chat.",
+            title: "New project page: chat beside your issues",
+            body: "On Multica Cloud, open a project and choose an agent as your Lead Agent. Tell it what you want done; once you confirm its plan, it creates the issues and assigns them to agents.",
           },
           "zh-Hans": {
-            title: "给项目一个目标，剩下的交给 Lead Agent",
-            body: "在 Multica Cloud 打开项目，选择你的 Lead Agent，说清想要的结果。它会先提方案，经你确认后把任务分给智能体；这段对话只有你能看到。",
+            title: "新版项目页面：一边对话，一边看任务",
+            body: "在 Multica Cloud 打开一个项目，选一个智能体做你的 Lead Agent，告诉它要做什么。你确认方案后，它会创建任务并分给智能体。",
           },
           "zh-Hant": {
-            title: "給專案一個目標，剩下的交給 Lead Agent",
-            body: "在 Multica Cloud 開啟專案，選擇你的 Lead Agent，說清想要的結果。它會先提方案，經你確認後把任務分給 AI 代理；這段對話只有你看得到。",
+            title: "新版專案頁面：一邊對話，一邊看任務",
+            body: "在 Multica Cloud 開啟一個專案，選一個 AI 代理當你的 Lead Agent，告訴它要做什麼。你確認方案後，它會建立任務並分給 AI 代理。",
           },
           ja: {
-            title: "目標を伝えて、あとは Lead Agent に",
-            body: "Multica Cloud でプロジェクトを開き、Lead Agent を選んで、実現したいことを伝えます。まず進め方を提案し、あなたの確認後にタスクをエージェントに割り当てます（このチャットはあなただけに表示されます）。",
+            title: "新しいプロジェクト画面：チャットとタスクを並べて表示",
+            body: "Multica Cloud でプロジェクトを開き、エージェントを 1 つ選んで自分の Lead Agent にし、やりたいことを伝えます。進め方を確認すると、タスクを作成してエージェントに割り当てます。",
           },
           ko: {
-            title: "목표를 알려 주고 Lead Agent에게 맡기기",
-            body: "Multica Cloud에서 프로젝트를 열고 Lead Agent를 고른 뒤 원하는 결과를 설명하세요. 먼저 계획을 제안하고 확인을 받으면 태스크를 에이전트에게 배정하며, 이 대화는 본인만 볼 수 있습니다.",
+            title: "새 프로젝트 페이지: 대화와 태스크를 한 화면에",
+            body: "Multica Cloud에서 프로젝트를 열고 에이전트 하나를 내 Lead Agent로 고른 뒤 할 일을 알려 주세요. 계획을 확인하면 태스크를 만들어 에이전트에게 배정합니다.",
           },
           fr: {
-            title: "Donnez un objectif à votre projet, pas une liste de tâches",
-            body: "Sur Multica Cloud, ouvrez un projet, choisissez votre Lead Agent et décrivez le résultat voulu. Il propose un plan, puis confie les tâches aux agents après votre confirmation ; vous seul voyez cette discussion.",
+            title: "Nouvelle page de projet : discussion et tâches côte à côte",
+            body: "Sur Multica Cloud, ouvrez un projet, choisissez un agent comme Lead Agent et dites-lui ce que vous voulez obtenir. Une fois son plan confirmé, il crée les tâches et les confie aux agents.",
           },
           es: {
-            title: "Dale a tu proyecto un objetivo, no una lista de tareas",
-            body: "En Multica Cloud, abre un proyecto, elige tu Lead Agent y describe el resultado que quieres. Propone un plan y asigna las tareas a los agentes cuando lo confirmas; solo tú ves este chat.",
+            title: "Nueva página de proyecto: chat y tareas, lado a lado",
+            body: "En Multica Cloud, abre un proyecto, elige un agente como tu Lead Agent y dile qué quieres conseguir. Cuando confirmas su plan, crea las tareas y las asigna a los agentes.",
           },
           ru: {
-            title: "Поставьте проекту цель, а не список задач",
-            body: "В Multica Cloud откройте проект, выберите своего Lead Agent и опишите нужный результат. Он предложит план и после вашего подтверждения распределит задачи между агентами; этот чат виден только вам.",
+            title: "Новая страница проекта: чат и задачи на одном экране",
+            body: "В Multica Cloud откройте проект, выберите агента своим Lead Agent и скажите, что нужно сделать. Когда вы подтвердите план, он создаст задачи и распределит их между агентами.",
           },
           "pt-BR": {
-            title: "Dê ao projeto um objetivo, não uma lista de tarefas",
-            body: "No Multica Cloud, abra um projeto, escolha o seu Lead Agent e descreva o resultado que você quer. Ele sugere um plano e atribui as tarefas aos agentes depois que você confirma; só você vê esta conversa.",
+            title: "Nova página de projeto: conversa e tarefas lado a lado",
+            body: "No Multica Cloud, abra um projeto, escolha um agente como seu Lead Agent e diga o que você quer. Depois que você confirma o plano, ele cria as tarefas e as atribui aos agentes.",
           },
         },
       },

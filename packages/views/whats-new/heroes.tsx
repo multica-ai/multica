@@ -30,7 +30,6 @@ import {
   KeyRound,
   Laptop,
   Lightbulb,
-  Lock,
   MessageSquare,
   Paperclip,
   Pin,
@@ -56,6 +55,7 @@ import { useLocale, useT } from "../i18n";
 import { formatSnoozeTime } from "../inbox/components/inbox-snooze-time";
 import { useSnoozeChoices } from "../inbox/components/use-snooze-choices";
 import { StatusIcon } from "../issues/components/status-icon";
+import { ProjectIcon } from "../projects/components/project-icon";
 
 /**
  * Hero art for the What's new deck: a small mock of the feature built from
@@ -151,6 +151,7 @@ const SAMPLE = {
   webApp: "Web app",
   desktopApp: "Desktop app",
   agent: "Builder",
+  lead: "Lead Agent",
   mcpUrl: "https://api.multica.ai/w/acme/mcp",
 };
 
@@ -1460,9 +1461,9 @@ function WakeOnDeliveryArt() {
   );
 }
 
-/* ── New projects: the goal you type, and the issues the lead makes of it ── */
+/* ── New project page: your chat with the lead, beside the project's issues ── */
 
-function ProjectLeadArt() {
+function ProjectPageArt() {
   const { t } = useT("projects");
   const issues = [
     { status: "done", title: t(($) => $.feature_intro.preview.issue_1) },
@@ -1470,35 +1471,52 @@ function ProjectLeadArt() {
     { status: "todo", title: t(($) => $.feature_intro.preview.issue_3) },
   ] as const;
   return (
-    <>
-      <Surface className="top-3 left-4 w-[18rem]">
-        <div className="flex h-7 items-center gap-1.5 border-b border-surface-border px-3">
-          <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate text-caption font-medium">
-            {t(($) => $.feature_intro.preview.chat_title)}
-          </span>
-          <Lock className="size-3 shrink-0 text-muted-foreground" />
+    <Surface className="inset-x-2.5 top-2.5 -bottom-3 flex text-micro">
+      <div className="flex w-[10.25rem] shrink-0 flex-col">
+        <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-surface-border px-2.5">
+          <ProjectIcon size="sm" />
+          <span className="truncate text-caption font-medium">{SAMPLE.webApp}</span>
         </div>
-        <div className="flex flex-col px-3 pt-2 pb-32">
-          <p className="max-w-[90%] self-end rounded-lg bg-accent px-2 py-1 text-caption">
-            {t(($) => $.feature_intro.preview.user_message)}
-          </p>
-        </div>
-      </Surface>
-      <Surface className="top-[5.75rem] left-[5.5rem] w-[15.75rem]">
-        <div className="px-3 pt-1 pb-10">
-          {issues.map((issue) => (
-            <div key={issue.status} className="flex h-[1.625rem] items-center gap-2">
-              <StatusIcon status={issue.status} className="size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate text-caption">{issue.title}</span>
+        <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2.5 pt-1.5">
+          <div className="self-end rounded-md bg-accent px-1.5 py-1">
+            <p className="line-clamp-3">{t(($) => $.feature_intro.preview.user_message)}</p>
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5 font-medium">
               <span className="grid size-4 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
                 <Bot className="size-2.5" />
               </span>
+              {SAMPLE.lead}
+            </div>
+            <p className="mt-0.5 truncate">{t(($) => $.feature_intro.preview.agent_reply)}</p>
+          </div>
+          <div className="mt-auto mb-[1.125rem] flex h-6 shrink-0 items-center justify-end rounded-md px-0.5 ring-1 ring-surface-border">
+            <span className="grid size-5 place-items-center rounded-full bg-brand text-white">
+              <ArrowUp className="size-3" />
+            </span>
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0 flex-1 border-l border-surface-border">
+        <div className="flex h-8 items-center border-b border-surface-border px-2">
+          <div className="flex h-6 min-w-0 items-center rounded-md bg-muted p-0.5 whitespace-nowrap text-muted-foreground">
+            <span className="truncate px-1.5">{t(($) => $.workbench.tab_overview)}</span>
+            <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm bg-surface-raised px-1.5 font-medium text-foreground shadow-surface">
+              {t(($) => $.workbench.tab_issues)}
+              <span className="font-normal tabular-nums">{issues.length}</span>
+            </span>
+          </div>
+        </div>
+        <div className="pt-1 pr-1.5 pl-2.5">
+          {issues.map((issue) => (
+            <div key={issue.status} className="flex h-8 items-center gap-1.5">
+              <StatusIcon status={issue.status} className="size-3.5 shrink-0" />
+              <span className="min-w-0 truncate">{issue.title}</span>
             </div>
           ))}
         </div>
-      </Surface>
-    </>
+      </div>
+    </Surface>
   );
 }
 
@@ -1573,5 +1591,5 @@ export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDa
 export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
 export const TWO_FACTOR_HERO: WhatsNewHero = { ground: "brand", Art: TwoFactorArt };
 export const WAKE_ON_DELIVERY_HERO: WhatsNewHero = { ground: "orange", Art: WakeOnDeliveryArt };
-export const PROJECT_LEAD_HERO: WhatsNewHero = { ground: "brand", Art: ProjectLeadArt };
+export const PROJECT_PAGE_HERO: WhatsNewHero = { ground: "brand", Art: ProjectPageArt };
 export const PROJECT_CHECKIN_HERO: WhatsNewHero = { ground: "lime", Art: ProjectCheckinArt };
