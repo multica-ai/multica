@@ -48,7 +48,6 @@
   "list": {
     "loading_selection": "Loading notification...",
     "empty": "No notifications",
-    "archive_tooltip": "Archive",
     "time": {
       "just_now": "just now",
       "minutes": "{{count}}m",
@@ -59,7 +58,6 @@
     "waiting_title": "Waiting",
     "snoozed_title": "Snoozed",
     "archived_empty": "No archived notifications",
-    "unarchive_tooltip": "Unarchive",
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
