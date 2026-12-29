@@ -640,6 +640,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	// Assigned after construction: the Handler that dispatches is itself built
 	// from this TaskService.
 	taskSvc.CommentTriggers = h
+	taskSvc.PublishCommentReceipts = h.publishCommentSupplementUpdate
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the
 	// daemon:register refresh fires even without the production batched wiring.

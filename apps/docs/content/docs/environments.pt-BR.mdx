@@ -79,9 +79,10 @@ Cada ambiente recebe dez portas livres próprias, de `MULTICA_PORT` até `MULTIC
 |---|---|
 | `MULTICA_PORT` | A primeira porta do bloco, por exemplo `41000` |
 | `MULTICA_ENVIRONMENT` | O nome do ambiente |
+| `MULTICA_HOST` | O host no link do ambiente: `localhost` ou o [`MULTICA_ENV_PUBLIC_HOST`](#public-host) do daemon |
 | `PATH` | O `PATH` do agente que executou `multica env start`, para que o toolchain do repositório seja encontrado. Uma inicialização pela barra lateral reutiliza o último usado por um agente para aquele ambiente na tarefa. |
 
-Eles também herdam o ambiente do daemon, exceto suas variáveis `MULTICA_*`, incluindo credenciais: um ambiente não pode agir em nome da execução. Em `url` e `ready`, apenas `$MULTICA_PORT` (ou `${MULTICA_PORT}`) é substituída. Para usar uma segunda porta, calcule-a no shell, por exemplo `API_PORT=$((MULTICA_PORT + 1))`.
+Eles também herdam o ambiente do daemon, exceto suas variáveis `MULTICA_*`, incluindo credenciais: um ambiente não pode agir em nome da execução. Em `url` e `ready`, apenas `$MULTICA_PORT` e `$MULTICA_HOST` (ou `${MULTICA_PORT}` e `${MULTICA_HOST}`) são substituídas. Para usar uma segunda porta, calcule-a no shell, por exemplo `API_PORT=$((MULTICA_PORT + 1))`.
 
 ### Mantenha `start` em primeiro plano [#foreground]
 
@@ -90,6 +91,28 @@ Eles também herdam o ambiente do daemon, exceto suas variáveis `MULTICA_*`, in
 - Mantenha o servidor principal em primeiro plano. Auxiliares em segundo plano iniciados com `&` funcionam bem; eles permanecem no grupo.
 - Não desanexe trabalho para algo fora do grupo, como `docker compose up -d`, um serviço do sistema ou `setsid`. O ambiente terminaria imediatamente como **Encerrado**, e pará-lo não alcançaria esse trabalho. Execute essas ferramentas em primeiro plano e adicione um comando `stop`.
 - O checkout de uma execução começa sem dependências instaladas. Instale-as em `start`; os dez minutos que o daemon aguarda pela prontidão incluem esse tempo.
+
+### Abrir ambientes em outras máquinas [#public-host]
+
+Por padrão, os links usam `localhost` e só abrem na máquina que executa o ambiente. Se os membros conseguem acessar essa máquina por uma rede local ou VPN, reinicie o daemon dela com `MULTICA_ENV_PUBLIC_HOST` definido como o hostname ou endereço IP da máquina:
+
+```bash
+MULTICA_ENV_PUBLIC_HOST=devbox.lan multica daemon restart
+```
+
+Os servidores detectados e os ambientes declarados passam a apontar para esse host, por exemplo `http://devbox.lan:41000`. Isso vale para toda `url` em `localhost`, então o arquivo não precisa mudar. Uma `url` em outro host, como `127.0.0.1`, fica como foi declarada. Um ambiente declarado que já está em execução mantém o link até ser reiniciado.
+
+Para manter a configuração quando o daemon [inicia no login](/daemon-runtimes#autostart), coloque a variável no seu ambiente de usuário.
+
+<Callout type="warning">
+Esses links vão direto para a máquina, sem passar pelo Multica. O Multica não verifica login nem acesso à tarefa, então **qualquer pessoa que consiga acessar a máquina pode abrir o servidor**. Use isso apenas em uma rede confiável.
+</Callout>
+
+A configuração muda os links, não a forma como os servidores rodam:
+
+- **Escute na rede.** Muitos servidores de desenvolvimento aceitam, por padrão, apenas conexões da própria máquina. Nesse caso, o novo link não abre em lugar nenhum, nem nessa máquina. Use a opção do próprio servidor, por exemplo `npx vite --host`.
+- **Permita o hostname.** Alguns servidores de desenvolvimento recusam hostnames que não conhecem. `start` recebe o host em `MULTICA_HOST`, e o projeto pode adicioná-lo, por exemplo, ao `server.allowedHosts` do Vite ou ao `allowedDevOrigins` do Next.js.
+- **A prontidão é verificada na própria máquina.** Sem `ready`, o daemon verifica `url` em `localhost`, então **Em execução** não significa que outras máquinas conseguem abrir. Um `ready` declarado é verificado como está escrito.
 
 ## Exemplos [#examples]
 
@@ -237,7 +260,7 @@ O agente lê como o projeto inicia, escreve o arquivo com portas obtidas de `MUL
 ## Limitações conhecidas [#limitations]
 
 - **Somente macOS e Linux.** No Windows, servidores não são detectados e `multica env start` informa que ambientes ainda não são suportados.
-- **Uma URL localhost abre apenas na máquina em que está rodando.** Quando o ambiente roda em outra máquina, como um servidor de build ou o computador de um colega, a barra lateral avisa; abra naquela máquina ou faça redirecionamento de porta por conta própria.
+- **Uma URL localhost abre apenas na máquina em que está rodando.** Quando o ambiente roda em outra máquina, como um servidor de build ou o computador de um colega, a barra lateral avisa; abra naquela máquina, faça redirecionamento de porta por conta própria ou [use no link um host que outras máquinas consigam acessar](#public-host).
 - **Reinicializações do daemon com systemd.** No Linux com [iniciar no login](/daemon-runtimes#autostart), parar ou reiniciar o daemon pelo terminal também para seus ambientes declarados. Inicie-os novamente depois. Uma atualização da CLI, ou [**Reiniciar CLI**](/daemon-runtimes#restarting-cli) em **Runtimes**, os mantém em execução.
 - **Uma máquina por ambiente.** Um ambiente roda onde a execução que o iniciou rodou; ele não acompanha a tarefa para outra máquina.
 

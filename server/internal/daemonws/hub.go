@@ -3,8 +3,10 @@ package daemonws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -1211,6 +1213,18 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 	}
 	go func() {
 		defer func() { <-c.rpcSem }()
+		// Handler panics become a 500 in callRPCHandler. This catches the rest,
+		// chiefly AfterRPCResponse cleanup, whose request is already answered.
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("daemon websocket rpc cleanup panicked",
+					"daemon_id", c.identity.DaemonID,
+					"method", req.Method,
+					"request_id", req.RequestID,
+					"panic", r,
+					"stack", string(debug.Stack()))
+			}
+		}()
 		// Bound server-side execution by the caller's requested budget (in
 		// addition to the connection ctx), so a slow RPC is cancelled — and its
 		// work rolled back — rather than committing after the daemon has already
@@ -1226,7 +1240,7 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 		completion := &rpcCompletion{}
 		hctx = context.WithValue(hctx, rpcCompletionKey{}, completion)
 		defer completion.run()
-		status, body, err := handler(hctx, c.identity, req.Method, req.Body)
+		status, body, err := c.callRPCHandler(hctx, handler, req)
 		if err != nil {
 			if status < 400 {
 				status = http.StatusInternalServerError
@@ -1236,6 +1250,25 @@ func (c *client) handleRPCFrame(raw json.RawMessage) {
 		}
 		c.sendRPCResponse(req.RequestID, status, body, "")
 	}()
+}
+
+// callRPCHandler runs handler and reports a panic as an ordinary 500 error, so
+// the daemon falls back to HTTP as it does for any failed RPC. RPCs run outside
+// the HTTP middleware chain, where nothing else would stop a panic from taking
+// down the whole server process.
+func (c *client) callRPCHandler(ctx context.Context, handler RPCHandler, req protocol.RPCRequestPayload) (status int, body json.RawMessage, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("daemon websocket rpc handler panicked",
+				"daemon_id", c.identity.DaemonID,
+				"method", req.Method,
+				"request_id", req.RequestID,
+				"panic", r,
+				"stack", string(debug.Stack()))
+			status, body, err = http.StatusInternalServerError, nil, errors.New("internal error")
+		}
+	}()
+	return handler(ctx, c.identity, req.Method, req.Body)
 }
 
 func (c *client) sendRPCResponse(requestID string, status int, body json.RawMessage, errMsg string) {

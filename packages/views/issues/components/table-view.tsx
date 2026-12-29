@@ -99,6 +99,7 @@ import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import { buildActorNameResolver, useActorName } from "@multica/core/workspace/hooks";
 import {
   agentListOptions,
+  agentNameListOptions,
   memberListOptions,
   squadListOptions,
 } from "@multica/core/workspace/queries";
@@ -2421,8 +2422,10 @@ export function TableView({
               queryClient.fetchQuery(memberListOptions(wsId)),
               queryClient.fetchQuery(agentListOptions(wsId)),
               queryClient.fetchQuery(squadListOptions(wsId)),
-            ]).then(([members, agents, squads]) =>
-              buildActorNameResolver({ members, agents, squads }),
+              // Optional names: the export must not fail without them.
+              queryClient.fetchQuery(agentNameListOptions(wsId)).catch(() => null),
+            ]).then(([members, agents, squads, agentNames]) =>
+              buildActorNameResolver({ members, agents: [...agents, ...(agentNames ?? [])], squads }),
             )
           : Promise.resolve(getActorName),
         csvColumns.some((column) => column.key === "pull_requests")

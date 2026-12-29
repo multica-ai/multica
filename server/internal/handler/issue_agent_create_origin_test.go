@@ -16,7 +16,7 @@ import (
 // origin_type='agent_create' + origin_id=<acting task>, resolved from the
 // SERVER-trusted X-Task-ID (resolveActor only grants "agent" once the
 // agent/task pair is validated). That link is what lets
-// resolveOriginatorForIssueTask recover the top-of-chain human for any
+// attributionForIssueTask recover the top-of-chain human for any
 // downstream assignment / squad-leader run and keep A2A mentions authorized.
 func TestCreateIssue_AgentCreate_StampsActingTaskOrigin(t *testing.T) {
 	if testHandler == nil {

@@ -107,6 +107,10 @@ func ReleaseRetainedWorktree(path string, reserve func(string) (func(), bool), t
 	if err != nil {
 		return fmt.Errorf("resolve HEAD: %w", err)
 	}
+	// Edits inside a submodule show in the parent's tree only once committed.
+	if err := w.saveSubmodules(); err != nil {
+		return fmt.Errorf("save the submodule changes made since the run was delivered: %w", err)
+	}
 	ref, err := w.saveChangesSince(kept.Tree, head, lateChangesCommitMessage, logger)
 	if err != nil {
 		return fmt.Errorf("save the changes made since the run was delivered: %w", err)

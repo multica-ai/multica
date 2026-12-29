@@ -8,7 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
+import { ApiError, isMissingRouteError } from "@multica/core/api/errors";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
 import {
@@ -498,6 +498,8 @@ function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): strin
     if (err.status === 403) return t(($) => $.comment.question.dismiss_not_allowed, { name: agentName });
     const closed = closedFirst(err);
     if (closed) return closedMessage(closed, t);
+    // Servers before v0.17.2 cannot dismiss, so retrying never helps.
+    if (isMissingRouteError(err)) return t(($) => $.comment.question.dismiss_unsupported);
   }
   return t(($) => $.comment.question.dismiss_failed);
 }

@@ -60,9 +60,11 @@ var typeGroups = map[string]string{
 	"autopilot_quota_exceeded": "",
 	// The workspace used its monthly app calls (MUL-10047); owners and admins.
 	"app_tool_calls_quota_exceeded": "",
-	"children_done":                 "",
-	"blockers_done":                 "",
-	"project_owner_joined":          "",
+	// An upload was refused at the storage limit (MUL-12471); owners and admins.
+	"storage_quota_exceeded": "",
+	"children_done":          "",
+	"blockers_done":          "",
+	"project_owner_joined":   "",
 	// The agent is stopped until the person answers these.
 	"app_action_requested": "",
 	// An agent asked this person a question on an issue (MUL-7067) and

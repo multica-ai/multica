@@ -74,13 +74,14 @@ func (h *Handler) disconnectManagedCloudConnection(provider string, w http.Respo
 		return
 	}
 	qtx := h.Queries.WithTx(tx)
-	runtimeIDs, refused := h.checkManagedCloudDisconnectPlan(provider, w, r.Context(), tx, qtx, ws, expected)
+	targets, refused := h.checkManagedCloudDisconnectPlan(provider, w, r.Context(), tx, ws, expected)
 	if refused {
 		return
 	}
-	teardowns := make([]service.RuntimeTeardownResult, 0, len(runtimeIDs))
-	for _, runtimeID := range runtimeIDs {
-		teardown, err := service.TeardownRuntime(r.Context(), qtx, runtimeID, service.RuntimeTeardownOptions{
+	teardowns := make([]service.RuntimeTeardownResult, 0, len(targets))
+	for _, target := range targets {
+		runtimeID := target.Runtime.ID
+		teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{
 			CancelNonTerminalTasks:   true,
 			DeferAutopilotSettlement: true,
 		})
@@ -124,11 +125,11 @@ func (h *Handler) disconnectManagedCloudConnection(provider string, w http.Respo
 	}
 
 	userID := user
-	for i, runtimeID := range runtimeIDs {
-		h.NotifyRuntimeGone(uuidToString(runtimeID))
+	for i, target := range targets {
+		h.NotifyRuntimeGone(uuidToString(target.Runtime.ID))
 		h.publishRuntimeTeardown(r.Context(), teardowns[i], wsID, userID)
 	}
-	slog.Info("managed cloud disconnected", "provider", provider, "workspace_id", wsID, "disconnected_by", userID, "runtimes_removed", len(runtimeIDs))
+	slog.Info("managed cloud disconnected", "provider", provider, "workspace_id", wsID, "disconnected_by", userID, "runtimes_removed", len(targets))
 	h.getManagedCloudConnection(provider, w, r)
 }
 
@@ -160,7 +161,7 @@ func (h *Handler) stopManagedCloudForDisconnect(provider string, w http.Response
 		writeError(w, http.StatusConflict, fmt.Sprintf("%s is synchronizing; retry shortly", name))
 		return false
 	}
-	if _, refused := h.checkManagedCloudDisconnectPlan(provider, w, r.Context(), tx, h.Queries.WithTx(tx), ws, expected); refused {
+	if _, refused := h.checkManagedCloudDisconnectPlan(provider, w, r.Context(), tx, ws, expected); refused {
 		return false
 	}
 	var revokedHash string
@@ -186,9 +187,9 @@ func (h *Handler) stopManagedCloudForDisconnect(provider string, w http.Response
 // checkManagedCloudDisconnectPlan locks this provider’s runtimes and refuses
 // while tasks run on them or when their active agents differ from the
 // confirmed set. It returns the runtimes to remove.
-func (h *Handler) checkManagedCloudDisconnectPlan(provider string, w http.ResponseWriter, ctx context.Context, tx pgx.Tx, qtx *db.Queries, ws pgtype.UUID, expected map[string]struct{}) ([]pgtype.UUID, bool) {
+func (h *Handler) checkManagedCloudDisconnectPlan(provider string, w http.ResponseWriter, ctx context.Context, tx pgx.Tx, ws pgtype.UUID, expected map[string]struct{}) ([]service.RuntimeTeardown, bool) {
 	name := managedCloudDisplayName(provider)
-	rows, err := tx.Query(ctx, `SELECT id FROM agent_runtime WHERE workspace_id=$1 AND provider=$2 ORDER BY id FOR UPDATE`, ws, provider)
+	rows, err := tx.Query(ctx, `SELECT id FROM agent_runtime WHERE workspace_id=$1 AND provider=$2 ORDER BY id FOR NO KEY UPDATE`, ws, provider)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("cannot load %s runtime", name))
 		return nil, true
@@ -196,6 +197,14 @@ func (h *Handler) checkManagedCloudDisconnectPlan(provider string, w http.Respon
 	runtimeIDs, err := pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, fmt.Sprintf("cannot load %s runtime", name))
+		return nil, true
+	}
+	qtx := h.Queries.WithTx(tx)
+	targets, err := service.LockRuntimeTeardowns(ctx, qtx, runtimeIDs)
+	if err != nil {
+		if !writeRuntimeTeardownBusy(w, err) {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("cannot lock %s runtime dependencies", name))
+		}
 		return nil, true
 	}
 	var active bool
@@ -209,7 +218,7 @@ func (h *Handler) checkManagedCloudDisconnectPlan(provider string, w http.Respon
 	}
 	var agents []db.Agent
 	for _, runtimeID := range runtimeIDs {
-		bound, err := qtx.ListActiveAgentsByRuntimeForUpdate(ctx, runtimeID)
+		bound, err := qtx.ListActiveAgentsByRuntime(ctx, runtimeID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("cannot check %s agents", name))
 			return nil, true
@@ -223,7 +232,7 @@ func (h *Handler) checkManagedCloudDisconnectPlan(provider string, w http.Respon
 		writeJSON(w, http.StatusConflict, body)
 		return nil, true
 	}
-	return runtimeIDs, false
+	return targets, false
 }
 
 // connectionManagesRuntime reports whether a runtime belongs to a live managed cloud
