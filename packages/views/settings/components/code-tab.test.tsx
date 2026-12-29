@@ -62,6 +62,11 @@ vi.mock("../../navigation", () => ({
       {children}
     </a>
   ),
+  useNavigation: () => ({
+    pathname: "/acme/settings",
+    searchParams: new URLSearchParams("tab=code"),
+    replace: vi.fn(),
+  }),
 }));
 vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({

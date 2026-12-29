@@ -17,6 +17,9 @@ export const workspaceKeys = {
   agents: (wsId: string) => ["workspaces", wsId, "agents"] as const,
   agent: (wsId: string, agentId: string) =>
     ["workspaces", wsId, "agents", "detail", agentId] as const,
+  /** Not under `agents`: every run status change of an agent the viewer cannot
+   *  list refetches that key, and none of them changes a name. */
+  agentNames: (wsId: string) => ["workspaces", wsId, "agent-names"] as const,
   squads: (wsId: string) => ["workspaces", wsId, "squads"] as const,
   /** Under `squads` so membership changes refetch it. */
   involvedSquads: (wsId: string) => ["workspaces", wsId, "squads", "involved"] as const,
@@ -94,6 +97,14 @@ export function agentListOptions(wsId: string) {
       }
       return Math.max(1, remaining);
     },
+  });
+}
+
+/** Names of the agents the viewer meets but cannot list; see `api.listAgentNames`. */
+export function agentNameListOptions(wsId: string) {
+  return queryOptions({
+    queryKey: workspaceKeys.agentNames(wsId),
+    queryFn: () => api.listAgentNames(),
   });
 }
 

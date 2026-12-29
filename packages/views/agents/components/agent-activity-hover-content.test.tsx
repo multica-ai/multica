@@ -164,6 +164,22 @@ describe("AgentActivityHoverContent", () => {
     ).not.toBeInTheDocument();
   });
 
+  // Sibling issues sharing an in-place local directory run one at a time, so
+  // the card has to say what a parked run waits for. MUL-11324.
+  it("names the directory wait instead of calling it queued", () => {
+    renderWithI18n(
+      <AgentActivityHoverContent
+        tasks={[
+          makeTask({ id: "t1", status: "waiting_local_directory" }),
+          makeTask({ id: "t2", agent_id: "agent-2", status: "queued" }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Waiting for local directory")).toBeInTheDocument();
+    expect(screen.getAllByText("Queued")).toHaveLength(1);
+  });
+
   it("renders the Chinese run copy", () => {
     renderWithI18n(<AgentActivityHoverContent tasks={threeTasksTwoAgents} />, {
       locale: "zh-Hans",

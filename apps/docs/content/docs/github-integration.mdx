@@ -30,13 +30,13 @@ In the **GitHub** row, click **Connect GitHub**.
 In GitHub, pick the account or organization and authorize all repositories or a chosen subset.
 </Step>
 <Step>
-Return to Multica after the installation completes.
+Back in Multica, check the account and workspace, then click **Connect**. GitHub is connected only after this step.
 </Step>
 </Steps>
 
-Use **Add account or organization** in the GitHub row or the **Add repository** menu to connect another installation without disconnecting an existing one. If the GitHub App is already installed on your account or organization (or connected to another workspace) and GitHub's install page doesn't redirect back, open the GitHub row's **⋯** menu and choose **Connect existing installation** — Multica verifies installation control via GitHub OAuth, binds immediately when one unbound installation matches, or lets you pick which installation to connect. Each connection lists its account and who connected it; when an older installation is missing recommended permissions (such as **Workflows**), that row displays a **Permissions update needed** notice with a one-click **Update permissions** button while continuing to work with graceful degradation. **Pause GitHub features** applies to all connections in the workspace and also stops local `gh` PR sync and polling.
+Use **Add account or organization** in the GitHub row or the **Add repository** menu to connect another installation without disconnecting an existing one. If the GitHub App is already installed on your account or organization (or connected to another workspace) and GitHub's install page doesn't redirect back, open the GitHub row's **⋯** menu and choose **Connect existing installation** — Multica verifies installation control via GitHub OAuth, then shows the installations you can connect. Each connection lists its account and who connected it; when an older installation is missing recommended permissions (such as **Workflows**), that row displays a **Permissions update needed** notice with a one-click **Update permissions** button while continuing to work with graceful degradation. **Pause GitHub features** applies to all connections in the workspace and also stops local `gh` PR sync and polling.
 
-When GitHub returns to Multica from an already-installed App without an OAuth `code`, Multica automatically redirects through GitHub user authorization to verify installation control and complete binding. If verification still fails, retry connecting or ask your Multica operator to check the App's user authorization settings.
+When GitHub returns to Multica from an already-installed App without an OAuth `code`, Multica automatically redirects through GitHub user authorization to verify installation control before asking you to confirm. A workspace owner or admin must confirm within 10 minutes. If the desktop app doesn't show the confirmation, click **Continue in browser** on the page GitHub returned you to. If verification still fails, retry connecting or ask your Multica operator to check the App's user authorization settings.
 
 The connection status shows on the same page. Regular members can view the status but can't connect, disconnect, or change the switches.
 
