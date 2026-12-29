@@ -30,6 +30,7 @@ import {
   KeyRound,
   Laptop,
   Lightbulb,
+  Lock,
   MessageSquare,
   Paperclip,
   Pin,
@@ -39,6 +40,7 @@ import {
   ScrollText,
   Search,
   Server,
+  Settings2,
   Smartphone,
   Square,
   Trash2,
@@ -1458,6 +1460,92 @@ function WakeOnDeliveryArt() {
   );
 }
 
+/* ── New projects: the goal you type, and the issues the lead makes of it ── */
+
+function ProjectLeadArt() {
+  const { t } = useT("projects");
+  const issues = [
+    { status: "done", title: t(($) => $.feature_intro.preview.issue_1) },
+    { status: "in_progress", title: t(($) => $.feature_intro.preview.issue_2) },
+    { status: "todo", title: t(($) => $.feature_intro.preview.issue_3) },
+  ] as const;
+  return (
+    <>
+      <Surface className="top-3 left-4 w-[18rem]">
+        <div className="flex h-7 items-center gap-1.5 border-b border-surface-border px-3">
+          <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate text-caption font-medium">
+            {t(($) => $.feature_intro.preview.chat_title)}
+          </span>
+          <Lock className="size-3 shrink-0 text-muted-foreground" />
+        </div>
+        <div className="flex flex-col px-3 pt-2 pb-32">
+          <p className="max-w-[90%] self-end rounded-lg bg-accent px-2 py-1 text-caption">
+            {t(($) => $.feature_intro.preview.user_message)}
+          </p>
+        </div>
+      </Surface>
+      <Surface className="top-[5.75rem] left-[5.5rem] w-[15.75rem]">
+        <div className="px-3 pt-1 pb-10">
+          {issues.map((issue) => (
+            <div key={issue.status} className="flex h-[1.625rem] items-center gap-2">
+              <StatusIcon status={issue.status} className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-caption">{issue.title}</span>
+              <span className="grid size-4 shrink-0 place-items-center rounded-full bg-brand/10 text-brand">
+                <Bot className="size-2.5" />
+              </span>
+            </div>
+          ))}
+        </div>
+      </Surface>
+    </>
+  );
+}
+
+/* ── Project check-ins: the switch, then how often ─────────────────── */
+
+const CHECKIN_INTERVALS = ["1800", "3600", "14400", "86400"] as const;
+const CHECKIN_SAMPLE = "14400";
+
+function ProjectCheckinArt() {
+  const { t } = useT("projects");
+  return (
+    <>
+      <Surface className="top-3 left-6 w-[20rem]">
+        <div className="flex items-center gap-2 px-3 pt-3">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-label font-medium">{t(($) => $.wakeup.project)}</div>
+            <div className="truncate text-caption text-muted-foreground">
+              {t(($) => $.wakeup.every, { interval: t(($) => $.wakeup.intervals[CHECKIN_SAMPLE]) })}
+            </div>
+          </div>
+          <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="flex h-4 w-7 shrink-0 items-center justify-end rounded-full bg-brand p-0.5">
+            <span className="size-3 rounded-full bg-white" />
+          </span>
+        </div>
+        <p className="px-3 pt-2 pb-16 text-caption text-muted-foreground">{t(($) => $.wakeup.description)}</p>
+      </Surface>
+      <Menu className="top-[6.375rem] left-9 w-[19rem] p-2">
+        <div className="truncate px-1 pb-1.5 text-caption text-muted-foreground">{t(($) => $.wakeup.frequency)}</div>
+        <div className="flex rounded-md bg-muted p-0.5">
+          {CHECKIN_INTERVALS.map((seconds) => (
+            <span
+              key={seconds}
+              className={cn(
+                "flex h-6 min-w-0 flex-1 items-center justify-center rounded-sm px-0.5 text-caption whitespace-nowrap",
+                seconds === CHECKIN_SAMPLE ? "bg-surface-raised font-medium shadow-surface" : "text-muted-foreground",
+              )}
+            >
+              {t(($) => $.wakeup.intervals[seconds])}
+            </span>
+          ))}
+        </div>
+      </Menu>
+    </>
+  );
+}
+
 export const THEMES_HERO: WhatsNewHero = { ground: "orange", Art: ThemesArt };
 export const ENVIRONMENTS_HERO: WhatsNewHero = { ground: "ice", Art: EnvironmentsArt };
 export const ANNOTATIONS_HERO: WhatsNewHero = { ground: "lime", Art: AnnotationsArt };
@@ -1485,3 +1573,5 @@ export const NATURAL_DATES_HERO: WhatsNewHero = { ground: "lime", Art: NaturalDa
 export const CREATE_ISSUE_HERO: WhatsNewHero = { ground: "ice", Art: CreateIssueArt };
 export const TWO_FACTOR_HERO: WhatsNewHero = { ground: "brand", Art: TwoFactorArt };
 export const WAKE_ON_DELIVERY_HERO: WhatsNewHero = { ground: "orange", Art: WakeOnDeliveryArt };
+export const PROJECT_LEAD_HERO: WhatsNewHero = { ground: "brand", Art: ProjectLeadArt };
+export const PROJECT_CHECKIN_HERO: WhatsNewHero = { ground: "lime", Art: ProjectCheckinArt };

@@ -314,11 +314,16 @@ export function createEnDict(): LandingDict {
     },
     entries: [
       {
-        version: "0.18.1",
+        version: "0.19.0",
         date: "2026-12-29",
-        title: "Share links that expire, GitHub connections an admin confirms, a much smaller macOS download, and steadier Antigravity runs",
+        title: "Projects with your own Lead Agent, share links that expire, GitHub connections an admin confirms, and a smaller macOS download",
         changes: [],
         features: [
+          "Projects are rebuilt on Multica Cloud: tell a Lead Agent your goal, and it plans Issues and assigns agents. Update older desktop apps to use them.",
+          "Each member picks their own Lead Agent; that chat and its files stay private, while Issues and Overview are shared.",
+          "Your chat sits beside the project's Overview, Issues, and Activity, so you can follow the work in one place.",
+          "Turn on check-ins, and your Lead Agent reviews the project regularly and sends a brief when there's something to report.",
+          "Ask your Lead Agent to check back later, and it returns to the project chat with the result.",
           "Workspace share links now last 7 days or 100 joins by default. Links from before November 29 stop working, so create new ones.",
           "Removing someone also turns off the workspace's share link, so they can't use it to come back.",
           "Connect a GitHub account that already has the Multica app to another workspace; an owner or admin confirms each connection.",
@@ -332,13 +337,13 @@ export function createEnDict(): LandingDict {
         ],
         improvements: [
           "The macOS desktop download is down from 271 MB to about 166 MB, and updates are smaller too.",
-          "On desktop, Settings → Storage shows progress while it scans, and no longer stalls with many local workspaces.",
+          "To avoid misclicks, the Inbox labels its Archive button, moves Mark as done to the menu, and drops hover buttons.",
+          "Storage settings on desktop show scan progress without stalling, and freeing up Multica Cloud attachments also removes old, unused files.",
           "Searching within a project or among open Issues is faster, and webhooks start autopilots sooner.",
           "When a teammate's private agent works on an Issue you can read, you see its name, not \"Unknown Agent\".",
           "Short labels stay on one line on narrow screens, and the runtime picker shows long machine names on hover.",
           "Claude runs on Bedrock inference profiles show an estimated cost, Grok's quota appears, and 7-day run counts list cancellations.",
           "Release checksums now cover desktop downloads, and the Windows CLI installer only installs files that match.",
-          "On Multica Cloud, freeing up attachment storage now also removes old files nothing uses anymore.",
         ],
         fixes: [
           "The Inbox now loads after a short wait when many people reconnect at once, instead of failing.",
