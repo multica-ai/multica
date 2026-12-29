@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,10 +13,134 @@ import {
 import type { TimelineEntry } from "@multica/core/types";
 
 type RegisterOpenQuestionCard = (commentId: string, node: HTMLElement | null) => void;
+type OpenQuestionCardListener = (
+  commentId: string,
+  node: HTMLElement | null,
+  prev: HTMLElement | null,
+) => void;
+
+export interface TimelineVisibleRange {
+  startIndex: number;
+  endIndex: number;
+}
+
+export interface TimelineRangeSubscription {
+  getRange: () => TimelineVisibleRange | null;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export interface OpenQuestionCardRegistry {
+  registerCard: RegisterOpenQuestionCard;
+  getNodes: () => ReadonlyMap<string, HTMLElement>;
+  subscribe: (listener: OpenQuestionCardListener) => () => void;
+}
 
 const OpenQuestionVisibilityContext = createContext<RegisterOpenQuestionCard | null>(null);
 
 export const OpenQuestionVisibilityProvider = OpenQuestionVisibilityContext.Provider;
+
+/**
+ * Ref-backed Virtuoso range channel for `IssueDetail`. Keeps the latest
+ * visible row range out of React state on the detail component, resets
+ * synchronously when `resetKey` changes (issue switch or filter switch), and
+ * notifies only active subscribers (e.g. the offscreen open-question pill when
+ * open questions exist).
+ */
+export function useTimelineRangeChannel(resetKey: string): {
+  subscription: TimelineRangeSubscription;
+  reportRange: (range: TimelineVisibleRange) => void;
+} {
+  const resetKeyRef = useRef(resetKey);
+  const rangeRef = useRef<{ key: string; range: TimelineVisibleRange } | null>(null);
+  const listenersRef = useRef<Set<() => void>>(new Set());
+
+  if (resetKeyRef.current !== resetKey) {
+    resetKeyRef.current = resetKey;
+    rangeRef.current = null;
+  }
+
+  useEffect(() => {
+    for (const listener of listenersRef.current) {
+      listener();
+    }
+  }, [resetKey]);
+
+  const reportRange = useCallback(
+    (range: TimelineVisibleRange) => {
+      const prev = rangeRef.current;
+      if (
+        prev &&
+        prev.key === resetKey &&
+        prev.range.startIndex === range.startIndex &&
+        prev.range.endIndex === range.endIndex
+      ) {
+        return;
+      }
+      rangeRef.current = {
+        key: resetKey,
+        range: { startIndex: range.startIndex, endIndex: range.endIndex },
+      };
+      for (const listener of listenersRef.current) {
+        listener();
+      }
+    },
+    [resetKey],
+  );
+
+  const subscription = useMemo<TimelineRangeSubscription>(
+    () => ({
+      getRange: () =>
+        rangeRef.current && rangeRef.current.key === resetKeyRef.current
+          ? rangeRef.current.range
+          : null,
+      subscribe: (listener) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
+
+  return { subscription, reportRange };
+}
+
+/**
+ * Ref-backed registry of mounted open `AgentQuestionCard` DOM nodes. Keeps
+ * `OpenQuestionVisibilityProvider`'s callback referentially constant and lets
+ * an isolated dock pill subscribe to card mounts without lifting visibility
+ * state into `IssueDetail`.
+ */
+export function useOpenQuestionCardRegistry(): OpenQuestionCardRegistry {
+  const nodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const listenersRef = useRef<Set<OpenQuestionCardListener>>(new Set());
+
+  return useMemo<OpenQuestionCardRegistry>(
+    () => ({
+      registerCard: (commentId, node) => {
+        const prev = nodesRef.current.get(commentId) ?? null;
+        if (prev === node) return;
+        if (node) {
+          nodesRef.current.set(commentId, node);
+        } else {
+          nodesRef.current.delete(commentId);
+        }
+        for (const listener of listenersRef.current) {
+          listener(commentId, node, prev);
+        }
+      },
+      getNodes: () => nodesRef.current,
+      subscribe: (listener) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+    }),
+    [],
+  );
+}
 
 /**
  * Registers an open AgentQuestionCard's DOM node with the enclosing issue
@@ -52,6 +177,32 @@ export interface OpenQuestionDockState {
   count: number;
   direction: OpenQuestionDirection;
   animateEnter: boolean;
+}
+
+interface RangeSnapshot {
+  settled: boolean;
+  direction: OpenQuestionDirection | null;
+}
+
+function deriveRangeDirection(
+  targetRowIndex: number,
+  range: TimelineVisibleRange | null,
+): OpenQuestionDirection | null {
+  if (targetRowIndex < 0 || !range) return null;
+  if (targetRowIndex < range.startIndex) return "above";
+  if (targetRowIndex > range.endIndex) return "below";
+  return null;
+}
+
+function readRangeSnapshot(
+  range: TimelineVisibleRange | null,
+  targetRowIndex: number,
+  timelineItemCount: number,
+): RangeSnapshot {
+  return {
+    settled: range !== null || timelineItemCount === 0,
+    direction: deriveRangeDirection(targetRowIndex, range),
+  };
 }
 
 function readBottomInset(container: HTMLElement | null, occludingEl: HTMLElement | null): number {
@@ -109,7 +260,9 @@ export function useOffscreenOpenQuestion({
   scrollContainerEl,
   occludingBottomEl = null,
   targetRowIndex,
-  visibleRange,
+  visibleRange = null,
+  visibleRangeSubscription,
+  cardRegistry,
   timelineItemCount,
   enabled,
 }: {
@@ -121,11 +274,16 @@ export function useOffscreenOpenQuestion({
   /** Index of the oldest open question's thread row in the virtualized list, or -1 if hidden/filtered. */
   targetRowIndex: number;
   /** Current Virtuoso visible row range, or null before the timeline has rendered. */
-  visibleRange: { startIndex: number; endIndex: number } | null;
+  visibleRange?: TimelineVisibleRange | null;
+  /** Ref-backed range channel so range churn only re-renders when settlement or direction changes. */
+  visibleRangeSubscription?: TimelineRangeSubscription;
+  /** Shared DOM node registry when card registration lives outside the hook caller. */
+  cardRegistry?: OpenQuestionCardRegistry;
   /** Total items currently rendered by Virtuoso (0 allows immediate settlement under empty filters). */
   timelineItemCount: number;
   enabled: boolean;
 }): OpenQuestionDockState {
+  const active = enabled && openQuestions.length > 0;
   const target = openQuestions[0] ?? null;
   const targetId = target?.id ?? null;
   const openIdKey = openQuestions.map((q) => q.id).join(",");
@@ -140,6 +298,10 @@ export function useOffscreenOpenQuestion({
   scrollElRef.current = scrollContainerEl;
   const occludingBottomElRef = useRef(occludingBottomEl);
   occludingBottomElRef.current = occludingBottomEl;
+  const targetRowIndexRef = useRef(targetRowIndex);
+  targetRowIndexRef.current = targetRowIndex;
+  const timelineItemCountRef = useRef(timelineItemCount);
+  timelineItemCountRef.current = timelineItemCount;
 
   const mountedNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const nodeToIdRef = useRef<Map<HTMLElement, string>>(new Map());
@@ -150,11 +312,22 @@ export function useOffscreenOpenQuestion({
   const [hasVisibleCard, setHasVisibleCard] = useState(false);
   const [domDirection, setDomDirection] = useState<OpenQuestionDirection | null>(null);
   const [userInteracted, setUserInteracted] = useState(false);
+  const [subscribedRange, setSubscribedRange] = useState<RangeSnapshot & { issueId: string }>({
+    issueId,
+    settled: false,
+    direction: null,
+  });
+  const subscribedRangeRef = useRef(subscribedRange);
+  subscribedRangeRef.current = subscribedRange;
 
   // Track the live height of any sticky bottom overlay (e.g. sticky composer)
   // so both initial synchronous checks and IntersectionObserver treat cards
   // hidden behind it as offscreen.
   useEffect(() => {
+    if (!active) {
+      setBottomInset(0);
+      return;
+    }
     const syncInset = () => {
       const next = readBottomInset(scrollContainerEl, occludingBottomEl);
       setBottomInset((prev) => (prev === next ? prev : next));
@@ -165,7 +338,7 @@ export function useOffscreenOpenQuestion({
     ro.observe(occludingBottomEl);
     ro.observe(scrollContainerEl);
     return () => ro.disconnect();
-  }, [scrollContainerEl, occludingBottomEl]);
+  }, [active, scrollContainerEl, occludingBottomEl]);
 
   const recomputeFromRefs = useCallback(() => {
     const activeOpen = openIdsRef.current;
@@ -194,7 +367,7 @@ export function useOffscreenOpenQuestion({
   // scrolling or later interaction animates subsequent appearances.
   useEffect(() => {
     setUserInteracted(false);
-    if (!scrollContainerEl) return;
+    if (!active || !scrollContainerEl) return;
     const markInteracted = () => {
       setUserInteracted(true);
     };
@@ -210,22 +383,56 @@ export function useOffscreenOpenQuestion({
       }
       doc.removeEventListener("keydown", markInteracted);
     };
-  }, [issueId, scrollContainerEl]);
+  }, [active, issueId, scrollContainerEl]);
 
   // Reset tracked visibility when switching issues.
-  useEffect(() => {
+  useLayoutEffect(() => {
     visibleIdsRef.current.clear();
     setHasVisibleCard(false);
     setDomDirection(null);
   }, [issueId]);
 
+  const syncMountedCard = useCallback<RegisterOpenQuestionCard>(
+    (commentId, node) => {
+      const prev = mountedNodesRef.current.get(commentId);
+      if (prev === node) return;
+      if (prev) {
+        observerRef.current?.unobserve(prev);
+        nodeToIdRef.current.delete(prev);
+        mountedNodesRef.current.delete(commentId);
+        visibleIdsRef.current.delete(commentId);
+      }
+      if (node) {
+        mountedNodesRef.current.set(commentId, node);
+        nodeToIdRef.current.set(node, commentId);
+        if (scrollElRef.current && openIdsRef.current.has(commentId)) {
+          const inset = readBottomInset(scrollElRef.current, occludingBottomElRef.current);
+          const measured = measureNodeInContainer(node, scrollElRef.current, inset);
+          if (measured?.visible) visibleIdsRef.current.add(commentId);
+        }
+        observerRef.current?.observe(node);
+      }
+      recomputeFromRefs();
+    },
+    [recomputeFromRefs],
+  );
+
   // Set up one IntersectionObserver rooted at the scroll container and
   // observe every mounted open question card.
-  useEffect(() => {
-    if (!scrollContainerEl || !enabled || openQuestions.length === 0) {
+  useLayoutEffect(() => {
+    if (!scrollContainerEl || !active) {
       observerRef.current?.disconnect();
       observerRef.current = null;
       return;
+    }
+
+    if (cardRegistry) {
+      mountedNodesRef.current.clear();
+      nodeToIdRef.current.clear();
+      for (const [id, node] of cardRegistry.getNodes().entries()) {
+        mountedNodesRef.current.set(id, node);
+        nodeToIdRef.current.set(node, id);
+      }
     }
 
     // Synchronous baseline measurement prevents a 1-frame flash when an open
@@ -240,7 +447,15 @@ export function useOffscreenOpenQuestion({
     }
     recomputeFromRefs();
 
-    if (typeof IntersectionObserver === "undefined") return;
+    const unsubscribeCards = cardRegistry?.subscribe((commentId, node) => {
+      syncMountedCard(commentId, node);
+    });
+
+    if (typeof IntersectionObserver === "undefined") {
+      return () => {
+        unsubscribeCards?.();
+      };
+    }
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -286,10 +501,47 @@ export function useOffscreenOpenQuestion({
     }
 
     return () => {
+      unsubscribeCards?.();
       observer.disconnect();
       if (observerRef.current === observer) observerRef.current = null;
     };
-  }, [scrollContainerEl, occludingBottomEl, bottomInset, enabled, openQuestions.length, targetId, recomputeFromRefs]);
+  }, [
+    scrollContainerEl,
+    occludingBottomEl,
+    bottomInset,
+    active,
+    targetId,
+    cardRegistry,
+    syncMountedCard,
+    recomputeFromRefs,
+  ]);
+
+  // Subscribe to Virtuoso's visible row range only when open questions exist,
+  // committing state updates solely when initial settlement or coarse row
+  // direction changes.
+  useLayoutEffect(() => {
+    if (!visibleRangeSubscription || !active) return;
+    const sync = () => {
+      const next = readRangeSnapshot(
+        visibleRangeSubscription.getRange(),
+        targetRowIndexRef.current,
+        timelineItemCountRef.current,
+      );
+      const prev = subscribedRangeRef.current;
+      if (
+        prev.issueId === issueId &&
+        prev.settled === next.settled &&
+        prev.direction === next.direction
+      ) {
+        return;
+      }
+      const updated = { issueId, ...next };
+      subscribedRangeRef.current = updated;
+      setSubscribedRange(updated);
+    };
+    sync();
+    return visibleRangeSubscription.subscribe(sync);
+  }, [visibleRangeSubscription, active, issueId, targetRowIndex, timelineItemCount]);
 
   // Prune visibility whenever the set of open questions changes (e.g. a card
   // was answered or dismissed).
@@ -297,45 +549,24 @@ export function useOffscreenOpenQuestion({
     recomputeFromRefs();
   }, [openIds, recomputeFromRefs]);
 
-  const registerCard = useCallback<RegisterOpenQuestionCard>(
-    (commentId, node) => {
-      const prev = mountedNodesRef.current.get(commentId);
-      if (prev === node) return;
-      if (prev) {
-        observerRef.current?.unobserve(prev);
-        nodeToIdRef.current.delete(prev);
-        mountedNodesRef.current.delete(commentId);
-        visibleIdsRef.current.delete(commentId);
-      }
-      if (node) {
-        mountedNodesRef.current.set(commentId, node);
-        nodeToIdRef.current.set(node, commentId);
-        if (scrollElRef.current && openIdsRef.current.has(commentId)) {
-          const inset = readBottomInset(scrollElRef.current, occludingBottomElRef.current);
-          const measured = measureNodeInContainer(node, scrollElRef.current, inset);
-          if (measured?.visible) visibleIdsRef.current.add(commentId);
-        }
-        observerRef.current?.observe(node);
-      }
-      recomputeFromRefs();
-    },
-    [recomputeFromRefs],
-  );
+  const registerCard = cardRegistry ? cardRegistry.registerCard : syncMountedCard;
+
+  const rangeSnapshot = visibleRangeSubscription
+    ? subscribedRange.issueId === issueId
+      ? subscribedRange
+      : { settled: false, direction: null }
+    : readRangeSnapshot(visibleRange, targetRowIndex, timelineItemCount);
 
   // Wait until Virtuoso has reported its first visible range (or has zero rows
   // under the current filter) so on-screen cards mount and register before the
   // pill decides whether to appear.
-  const settled = visibleRange !== null || timelineItemCount === 0;
-  const visible = enabled && settled && openQuestions.length > 0 && !hasVisibleCard;
+  const visible = active && rangeSnapshot.settled && !hasVisibleCard;
 
   const direction: OpenQuestionDirection = useMemo(() => {
     if (domDirection) return domDirection;
-    if (targetRowIndex >= 0 && visibleRange) {
-      if (targetRowIndex < visibleRange.startIndex) return "above";
-      if (targetRowIndex > visibleRange.endIndex) return "below";
-    }
+    if (rangeSnapshot.direction) return rangeSnapshot.direction;
     return scrollContainerEl && scrollContainerEl.scrollTop > 0 ? "above" : "below";
-  }, [domDirection, targetRowIndex, visibleRange, scrollContainerEl]);
+  }, [domDirection, rangeSnapshot.direction, scrollContainerEl]);
 
   return {
     registerCard,

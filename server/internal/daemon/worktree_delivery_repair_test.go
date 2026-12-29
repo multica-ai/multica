@@ -327,7 +327,14 @@ func TestRepairWorktreeDeliveryLeavesTheRefusalWhenTheAgentDoesNotFixIt(t *testi
 	d, _ := newPinRecorder(t)
 	backend := &repairingBackend{worktree: wt, problem: problem, comply: false}
 	env := &execenv.Environment{LocalWorktree: wt}
-	d.repairWorktreeDelivery(context.Background(), backend, agent.ExecOptions{}, agent.Result{Status: "completed"}, 0, problem, env, slog.Default(), "task-norepair", new(atomic.Int32))
+	opts := agent.ExecOptions{
+		ResumeExpected:      true,
+		FreshFallbackPrompt: func() (string, *agent.SkillInvocation) { return "original request", nil },
+	}
+	d.repairWorktreeDelivery(context.Background(), backend, opts, agent.Result{Status: "completed"}, 0, problem, env, slog.Default(), "task-norepair", new(atomic.Int32))
+	if backend.gotOpts.FreshFallbackPrompt != nil {
+		t.Error("repair inherited the original turn's resume fallback")
+	}
 
 	if _, err := wt.Finalize(slog.Default()); err == nil || !strings.Contains(err.Error(), "no longer contains") {
 		t.Fatalf("Finalize = %v, want the original refusal", err)

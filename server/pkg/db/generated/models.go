@@ -464,6 +464,19 @@ type AutopilotTrigger struct {
 	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
 }
 
+type BrowserPush struct {
+	Endpoint       string             `json:"endpoint"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	LoginID        string             `json:"login_id"`
+	P256dh         string             `json:"p256dh"`
+	AuthSecret     string             `json:"auth_secret"`
+	ApplicationKey string             `json:"application_key"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	FocusedTab     string             `json:"focused_tab"`
+	FocusedUntil   pgtype.Timestamptz `json:"focused_until"`
+	Classic        bool               `json:"classic"`
+}
+
 type ChannelBindingToken struct {
 	TokenHash      string             `json:"token_hash"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
@@ -1102,18 +1115,19 @@ type EntitlementFeatureAttempt struct {
 }
 
 type EntitlementLimitOverage struct {
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	Gate            string             `json:"gate"`
-	PeriodStart     pgtype.Timestamptz `json:"period_start"`
-	PeriodEnd       pgtype.Timestamptz `json:"period_end"`
-	LimitValue      int64              `json:"limit_value"`
-	PeakUsage       int64              `json:"peak_usage"`
-	ObservedCount   int64              `json:"observed_count"`
-	EnforcedCount   int64              `json:"enforced_count"`
-	FirstExceededAt pgtype.Timestamptz `json:"first_exceeded_at"`
-	LastExceededAt  pgtype.Timestamptz `json:"last_exceeded_at"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
+	Gate                    string             `json:"gate"`
+	PeriodStart             pgtype.Timestamptz `json:"period_start"`
+	PeriodEnd               pgtype.Timestamptz `json:"period_end"`
+	LimitValue              int64              `json:"limit_value"`
+	PeakUsage               int64              `json:"peak_usage"`
+	ObservedCount           int64              `json:"observed_count"`
+	EnforcedCount           int64              `json:"enforced_count"`
+	FirstExceededAt         pgtype.Timestamptz `json:"first_exceeded_at"`
+	LastExceededAt          pgtype.Timestamptz `json:"last_exceeded_at"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
+	RejectionNotifiedLimits []int64            `json:"rejection_notified_limits"`
 }
 
 type Feedback struct {

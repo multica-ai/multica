@@ -131,6 +131,7 @@ function renderRow(props: {
   isSelected?: boolean;
   kept?: string | null;
   settled?: boolean;
+  openQuestions?: number;
 }) {
   return render(
     <WorkspaceSlugProvider slug="acme">
@@ -142,6 +143,7 @@ function renderRow(props: {
           isSelected={props.isSelected ?? false}
           kept={props.kept}
           settled={props.settled}
+          openQuestions={props.openQuestions}
           onClick={props.onClick ?? vi.fn()}
           onAction={vi.fn()}
         />
@@ -202,6 +204,26 @@ describe("InboxListItem unread affordance", () => {
 
     expect(unreadDot(container)).toBeNull();
     expect(title(container)?.className).not.toContain("font-medium");
+  });
+});
+
+describe("InboxListItem open questions", () => {
+  const mark = (container: HTMLElement) => container.querySelector('[data-slot="inbox-open-questions"]');
+
+  it("spells them out beside the detail text", () => {
+    const { container } = renderRow({ item: item(), view: "inbox", openQuestions: 2 });
+    expect(mark(container)?.textContent).toBe("label");
+    expect(screen.getByTestId("inbox-detail-label")).toBeTruthy();
+  });
+
+  it("keeps the number, with its name for screen readers, in compact rows", () => {
+    const { container } = renderRow({ item: item(), view: "inbox", compact: true, openQuestions: 2 });
+    expect(mark(container)?.textContent).toBe("2");
+    expect(screen.getByRole("img", { name: "label" })).toBe(mark(container));
+  });
+
+  it("shows nothing without one", () => {
+    expect(mark(renderRow({ item: item(), view: "inbox" }).container)).toBeNull();
   });
 });
 

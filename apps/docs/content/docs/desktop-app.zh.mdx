@@ -115,6 +115,8 @@ Desktop 还会提供系统托盘与菜单栏入口：macOS 顶部菜单栏默认
 
 自动更新默认开启。应用在后台检查并下载新版本；下载完成后，Desktop 会在当前活动窗口空闲时针对每个版本在右下角主动弹出一次更新卡片（提供**立即重启**、**稍后**和**查看更新日志**）。选择**稍后**、关闭或在宽窗口下点击空白处后，提示会收起到所有已打开窗口左侧应用栏底部的更新图标中（窄窗口下收进导航抽屉的应用栏，并在顶栏侧边栏按钮上显示绿点提示），点击图标即可在旁侧重新打开确认，或等下次退出时自动安装。在 **设置 → 更新** 中可以关闭自动检查、手动检查新版本，或在下载就绪后直接点击**立即重启**。
 
+在 Windows 上，退出时安装更新会打开安装程序窗口。请等它关闭后再重新打开 Desktop，因为安装程序会关闭正在运行的应用。如果安装程序报错，当前版本会保留，之后会再次提示更新。
+
 手动检查或下载失败时，设置页会显示简短提示和**重试**按钮。重试期间可以继续使用当前版本。
 
 缺少更新配置的 macOS 0.14.1 版本需要手动升级一次：退出 Desktop，然后从[下载页](https://multica.ai/download)安装与当前 macOS 兼容的 0.14.3 或更高版本。**重试**无法恢复已安装应用中缺失的文件。
@@ -224,7 +226,7 @@ C:\Users\<你>\AppData\Local\Programs\@multicadesktop\resources\app.asar.unpacke
 
 这是误报。`!ml` 后缀表示结论来自 Defender 的机器学习启发式判断，不是病毒特征库匹配。Multica 的 Windows 构建目前还没有做 Authenticode 代码签名，一个刚发布、没有签名、又会拉起后台进程并建立网络连接的二进制，很容易被这类启发式判为可疑。所有 Windows 产物都由 GitHub Actions 从本仓库的公开源码构建。
 
-你可以自己校验：每个 GitHub release 都发布了覆盖全部 CLI 压缩包的 `checksums.txt`。
+你可以自己校验：每个 GitHub release 都发布了覆盖全部 CLI 压缩包和桌面安装包的 `checksums.txt`。
 
 ```powershell
 Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256

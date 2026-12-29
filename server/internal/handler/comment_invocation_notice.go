@@ -25,8 +25,9 @@ func (h *Handler) noteCommentInvocationDenied(ctx context.Context, issue db.Issu
 		// gone (archived agent, missing squad). Both leave the mention looking
 		// successful on the saved comment, so both need a receipt. Runtime
 		// refusals are excluded: noteBlockedRuntimeTargets already leaves their
-		// own, more specific notice.
-		if outcome.Status == DispatchBlocked &&
+		// own, more specific notice. So is a refused implicit route (Source set):
+		// the text mentions no one, and every such reply would add a notice.
+		if outcome.Status == DispatchBlocked && outcome.Source == "" &&
 			(outcome.ReasonCode == ReasonInvocationNotAllowed || outcome.ReasonCode == ReasonTargetUnavailable) {
 			denied = append(denied, outcome)
 		}

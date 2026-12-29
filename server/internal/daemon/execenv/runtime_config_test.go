@@ -2643,7 +2643,9 @@ func TestBriefByteIdenticalAcrossRunsForEveryKind(t *testing.T) {
 }
 
 // TestBriefSkillsListIsNamesOnly pins the native-discovery Skills section
-// byte-for-byte. TRAE's file-loading index has separate coverage.
+// byte-for-byte: names, then the install directory for runtimes that load
+// skills from the work directory. TRAE's file-loading index has separate
+// coverage.
 func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 	t.Parallel()
 
@@ -2660,7 +2662,22 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 		},
 	}
 
-	for _, provider := range []string{"claude", "codex", "opencode", "hermes", "grok", "some-unknown-provider"} {
+	for provider, skillsDir := range map[string]string{
+		"claude":                ".claude/skills",
+		"codebuddy":             ".codebuddy/skills",
+		"cursor":                ".cursor/skills",
+		"opencode":              ".opencode/skills",
+		"openclaw":              "skills",
+		"kimi":                  ".kimi/skills",
+		"qwen":                  ".qwen/skills",
+		"grok":                  ".grok/skills",
+		"omp":                   ".omp/skills",
+		"some-unknown-provider": ".agent_context/skills",
+		// These load skills from a private per-task home, not the work directory.
+		"codex":   "",
+		"hermes":  "",
+		"qwenpaw": "",
+	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			out := buildMetaSkillContent(provider, ctx)
@@ -2670,7 +2687,10 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 				t.Fatal("brief has no Skills section")
 			}
 			section, _, _ = strings.Cut(section, "## Mentions\n\n")
-			const want = "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			want := "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			if skillsDir != "" {
+				want += "Skill files, including scripts, are under `" + skillsDir + "/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n"
+			}
 			if section != want {
 				t.Errorf("native-discovery Skills section changed:\ngot  %q\nwant %q", section, want)
 			}

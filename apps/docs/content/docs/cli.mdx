@@ -41,6 +41,8 @@ Confirm the install:
 multica version
 ```
 
+Without Homebrew, a new install goes to `/usr/local/bin` if your user can write to it, and to `~/.local/bin` otherwise, so the CLI can update itself without `sudo`. If the terminal cannot find `multica`, run the `export PATH` command the script printed, or open a new terminal. To choose another directory, set `MULTICA_BIN_DIR` for the script, for example `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Running the script again upgrades the CLI where it already is.
+
 ## First connection
 
 Pick the service you are connecting to:

@@ -2,11 +2,12 @@
 
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { Agent, MemberWithUser, Squad, Workspace } from "../types";
+import type { Agent, AgentName, MemberWithUser, Squad, Workspace } from "../types";
 import { useWorkspaceId } from "../hooks";
 import {
   memberListOptions,
   agentListOptions,
+  agentNameListOptions,
   squadListOptions,
   workspaceListOptions,
 } from "./queries";
@@ -95,10 +96,18 @@ export function useActorName() {
   const wsId = useWorkspaceId();
   const { data: memberData, isLoading: memberLoading } = useQuery(memberListOptions(wsId));
   const { data: agentData, isLoading: agentLoading } = useQuery(agentListOptions(wsId));
+  const { data: agentNameData } = useQuery(agentNameListOptions(wsId));
   const { data: squadData, isLoading: squadLoading } = useQuery(squadListOptions(wsId));
   const members = memberData ?? EMPTY_MEMBERS;
   const agents = agentData ?? EMPTY_AGENTS;
   const squads = squadData ?? EMPTY_SQUADS;
+  // Agents to name, which is more than the ones the viewer may open: a private
+  // agent of someone else is shown where it took part. `hasActor` stays on the
+  // directory, so nothing links to a profile the viewer cannot see.
+  const namedAgents = useMemo<readonly AgentName[]>(
+    () => (agentNameData?.length ? [...agents, ...agentNameData] : agents),
+    [agents, agentNameData],
+  );
   // Only for naming a plugin-authored row. Gated on the flag so a workspace
   // without plugins does not fetch a list it can never render an author from.
   const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
@@ -113,9 +122,9 @@ export function useActorName() {
   }, [members]);
 
   const getAgentName = useCallback((agentId: string) => {
-    const a = agents.find((a) => a.id === agentId);
+    const a = namedAgents.find((a) => a.id === agentId);
     return a?.name ?? "Unknown Agent";
-  }, [agents]);
+  }, [namedAgents]);
 
   const getSquadName = useCallback((squadId: string) => {
     const s = squads.find((s) => s.id === squadId);
@@ -123,8 +132,8 @@ export function useActorName() {
   }, [squads]);
 
   const getActorName = useMemo(
-    () => buildActorNameResolver({ members, agents, squads, plugins: pluginData?.plugins }),
-    [agents, members, squads, pluginData],
+    () => buildActorNameResolver({ members, agents: namedAgents, squads, plugins: pluginData?.plugins }),
+    [namedAgents, members, squads, pluginData],
   );
 
   const getActorInitials = useCallback(
@@ -142,10 +151,10 @@ export function useActorName() {
 
   const getActorAvatarUrl = useCallback((type: string, id: string): string | null => {
     if (type === "member") return resolvePublicFileUrl(members.find((m) => m.user_id === id)?.avatar_url);
-    if (type === "agent") return resolvePublicFileUrl(agents.find((a) => a.id === id)?.avatar_url);
+    if (type === "agent") return resolvePublicFileUrl(namedAgents.find((a) => a.id === id)?.avatar_url);
     if (type === "squad") return resolvePublicFileUrl(squads.find((s) => s.id === id)?.avatar_url);
     return null;
-  }, [agents, members, squads]);
+  }, [namedAgents, members, squads]);
 
   const isActorLoading = useCallback((type: string) => {
     if (type === "member") return memberLoading;

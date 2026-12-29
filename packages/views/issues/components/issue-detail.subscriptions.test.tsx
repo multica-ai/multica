@@ -3,6 +3,7 @@ import {
   mockApiObj,
   mockOpenModal,
   scrollToIndexSpy,
+  scrollIntoViewIndexSpy,
   mockVirtualWindow,
   mockIssue,
   mockTimeline,
@@ -11,6 +12,7 @@ import {
   renderIssueDetailWithStatusCatalog,
   renderIssueDetailWithHighlight,
   COMMENT_HIGHLIGHTED_ATTR,
+  hasHighlightedComment,
   resetIssueDetailTestState,
 } from "../../test/issue-detail-harness";
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
@@ -1472,6 +1474,61 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
     fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(container.querySelectorAll("[data-run-slot-id^='check-']")).toHaveLength(3));
+  });
+
+  // #12017 review: the run's row can leave the list while a header-chip jump is
+  // still landing, because the run finished quietly and folded away or because
+  // the reader switched filters. The jump must end there, not fire when the run
+  // is shown again later.
+  it.each(["folds away", "is filtered out"] as const)("drops a run jump whose run %s before it lands", async (kind) => {
+    mockApiObj.listTimeline.mockResolvedValue([
+      {
+        type: "comment", id: "ask", actor_type: "member", actor_id: "user-1",
+        content: "Keep an eye on QA", parent_id: null,
+        created_at: "2026-01-17T00:00:00Z", updated_at: "2026-01-17T00:00:00Z", comment_type: "comment",
+      },
+    ]);
+    const quiet = (id: string, minute: number): AgentTask => ({
+      id, agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1", status: "completed", priority: 0,
+      dispatched_at: `2026-01-17T01:${minute}:00Z`, started_at: `2026-01-17T01:${minute}:00Z`,
+      completed_at: `2026-01-17T01:${minute}:30Z`, result: null, error: null,
+      created_at: `2026-01-17T01:${minute}:00Z`, delivered_comment_ids: [],
+    });
+    const live: AgentTask = { ...quiet("live", 50), status: "running", completed_at: null };
+    mockApiObj.listTasksByIssue.mockResolvedValue([quiet("check-1", 10), quiet("check-2", 40), live]);
+    const { container, queryClient } = renderIssueDetail();
+    await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+    const goToRun = await screen.findByRole("button", { name: /Go to run/ });
+    // Keep the landing frame queued while React Query delivers the task update.
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      scrollToIndexSpy.mockClear();
+      scrollIntoViewIndexSpy.mockClear();
+      fireEvent.click(goToRun);
+
+      if (kind === "folds away") {
+        const completedTasks = [quiet("check-1", 10), quiet("check-2", 40), quiet("live", 50)];
+        mockApiObj.listTasksByIssue.mockResolvedValue(completedTasks);
+        act(() => queryClient.setQueryData(issueKeys.tasks("issue-1"), completedTasks));
+      } else {
+        fireEvent.click(screen.getByRole("tab", { name: /Activity/i }));
+      }
+      await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).toBeNull());
+      act(() => { vi.advanceTimersToNextFrame(); });
+
+      fireEvent.click(kind === "folds away"
+        ? await screen.findByRole("button", { name: /ran 3 times without commenting/ })
+        : screen.getByRole("tab", { name: /^All$/i }));
+      await waitFor(() => expect(container.querySelector('[data-run-slot-id="live"]')).not.toBeNull());
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(scrollToIndexSpy).not.toHaveBeenCalled();
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+      expect(hasHighlightedComment(container)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("folds only older non-focus long comments when auto-fold preference is enabled (MUL-10733)", async () => {

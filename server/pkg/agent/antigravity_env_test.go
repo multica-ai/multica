@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -70,6 +71,7 @@ func runFakeAntigravity(record string) {
 	case slices.Contains(args, "--version"):
 		fmt.Println("1.6.2")
 	default:
+		_, _ = io.Copy(io.Discard, os.Stdin)
 		fmt.Println("ok")
 	}
 	os.Exit(0)
@@ -220,14 +222,14 @@ func TestAntigravitySubprocessesDisableAutoUpdate(t *testing.T) {
 	}{
 		{
 			name:           "Execute",
-			wantFirstArg:   "-p",
+			wantFirstArg:   "--input-format",
 			wantAutoUpdate: []string{"true"},
 			launch:         launchFakeAntigravityExecute,
 		},
 		{
 			name:           "Execute keeps an explicit false",
 			explicit:       "false",
-			wantFirstArg:   "-p",
+			wantFirstArg:   "--input-format",
 			wantAutoUpdate: []string{"false"},
 			launch:         launchFakeAntigravityExecute,
 		},

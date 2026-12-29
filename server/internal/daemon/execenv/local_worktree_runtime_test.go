@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -341,5 +343,117 @@ func TestWorktreeRuntimeConfigRestoreFailurePreservesWorktree(t *testing.T) {
 	wt.Discard(worktreeTestLogger())
 	if wt.RuntimeConfigSkipWorktree != "" {
 		t.Fatal("discard did not restore tracking after the lock was released")
+	}
+}
+
+// The agent's own `git add -A && git commit` must carry none of the files the
+// daemon put in the worktree, and must still carry what the agent wrote next to
+// them.
+func TestWorktreeRuntimeFilesStayOutOfAgentCommits(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, subdir string
+		tracked, linkedSkills  bool
+	}{
+		{name: "claude with instructions", provider: "claude", tracked: true},
+		{name: "claude without instructions", provider: "claude"},
+		{name: "codex with instructions", provider: "codex", tracked: true},
+		{name: "codex without instructions", provider: "codex"},
+		{name: "subdirectory with glob characters", provider: "claude", subdir: "docs [guide]"},
+		{name: "linked skills directory", provider: "claude", linkedSkills: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newTestRepo(t)
+			localDir := filepath.Join(repo, tc.subdir)
+			writeFile(t, filepath.Join(localDir, "existing.txt"), "existing\n")
+			if tc.tracked {
+				writeFile(t, runtimeConfigPath(localDir, tc.provider), "Repository instructions.\n")
+			}
+			skills := ".claude/skills"
+			if tc.linkedSkills {
+				skills = "shared-skills"
+				writeFile(t, filepath.Join(repo, skills, "team", "SKILL.md"), "# team\n")
+				if err := os.Mkdir(filepath.Join(repo, ".claude"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				symlinkOrSkip(t, filepath.Join("..", skills), filepath.Join(repo, ".claude", "skills"))
+			}
+			gitRun(t, repo, "add", ".")
+			gitRun(t, repo, "commit", "-m", "set up")
+
+			task := TaskContextForEnv{
+				IssueID:     "issue-1",
+				AgentSkills: []SkillContextForEnv{{ID: "skill-1", Name: "probe", Content: "# probe\n", Files: []SkillFileContextForEnv{{Path: "ref/a.md", Content: "a\n"}}}},
+				ProjectID:   "project-1",
+				ProjectResources: []ProjectResourceForEnv{{
+					ID: "res-1", ResourceType: "github_repo", ResourceRef: json.RawMessage(`{"url":"https://example.com/r"}`),
+				}},
+			}
+			env, err := Prepare(PrepareParams{
+				WorkspacesRoot: t.TempDir(),
+				WorkspaceID:    "ws-1",
+				TaskID:         "11112222-3333-4444-5555-666677778888",
+				AgentName:      "J",
+				Provider:       tc.provider,
+				LocalWorktree:  &LocalWorktreeParams{LocalPath: localDir},
+				Task:           task,
+			}, worktreeTestLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(env.ReleaseLock)
+			wt := env.LocalWorktree
+			if _, err := InjectRuntimeConfig(env.WorkDir, tc.provider, task); err != nil {
+				t.Fatal(err)
+			}
+			if err := wt.ProtectRuntimeConfig(tc.provider); err != nil {
+				t.Fatal(err)
+			}
+			patterns, err := wt.RuntimeFileGitExcludes(env.RootDir, tc.provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agentEnv := map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull}
+			if err := ExcludeRuntimeFilesFromGit(agentEnv, env.WorkDir, env.RootDir, patterns...); err != nil {
+				t.Fatal(err)
+			}
+
+			var want []string
+			for _, rel := range []string{"feature.txt", skills + "/agent-made/SKILL.md", ".multica/worktree.toml", "pkg/CLAUDE.md", "pkg/AGENTS.md"} {
+				writeFile(t, filepath.Join(env.WorkDir, rel), "agent work\n")
+				want = append(want, filepath.ToSlash(filepath.Join(tc.subdir, rel)))
+			}
+			slices.Sort(want)
+			for _, args := range [][]string{{"add", "-A"}, {"commit", "-m", "agent commit"}} {
+				cmd := exec.Command("git", args...)
+				cmd.Dir = wt.Path
+				cmd.Env = os.Environ()
+				for k, v := range agentEnv {
+					cmd.Env = append(cmd.Env, k+"="+v)
+				}
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+
+			if err := wt.RestoreRuntimeConfigTracking(); err != nil {
+				t.Fatal(err)
+			}
+			if err := CleanupRuntimeConfig(env.WorkDir, tc.provider); err != nil {
+				t.Fatal(err)
+			}
+			if err := CleanupSidecars(env.RootDir); err != nil {
+				t.Fatal(err)
+			}
+			outcome := finalizeOK(t, wt)
+			got := strings.Split(gitRun(t, repo, "-c", "core.quotePath=false", "diff", "--name-only", wt.BaseCommit, outcome.Branch), "\n")
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("the agent delivered %q, want %q", got, want)
+			}
+			if outcome.LeftoverRef != "" {
+				t.Fatalf("runtime files were left over: %s", gitRun(t, repo, "show", "--stat", outcome.LeftoverRef))
+			}
+		})
 	}
 }
