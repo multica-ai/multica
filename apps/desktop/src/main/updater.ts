@@ -274,16 +274,9 @@ export function setupAutoUpdater(
   // restarting, or logging off: NSIS deletes the old executable before
   // extracting the new one, and Windows kills the installer mid-flight,
   // leaving shortcuts pointing at a missing executable.
-  const sessionEndMonitor = createWindowsSessionEndMonitor({
+  const isSessionEnding = createWindowsSessionEndMonitor({
     platform,
     getWindows: getMainWindows,
-    onStateChange: (ending) => {
-      if (ending) {
-        autoUpdater.autoInstallOnAppQuit = false;
-      } else if (!daemonGate) {
-        autoUpdater.autoInstallOnAppQuit = true;
-      }
-    },
   });
   const preferencesFilePath = updaterPreferencesPath(app.getPath("userData"));
   let automaticUpdatesEnabled =
@@ -486,11 +479,11 @@ export function setupAutoUpdater(
       if (appQuitting) return;
       finishing = false;
       quitRequested = false;
-      if (!sessionEndMonitor.isEnding()) {
+      if (!isSessionEnding()) {
         daemonGate?.resumeAfterAbortedInstall();
       }
     }, INSTALL_QUIT_WATCHDOG_MS);
-    if (install && !sessionEndMonitor.isEnding()) {
+    if (install && !isSessionEnding()) {
       autoUpdater.quitAndInstall(false, true);
     } else {
       app.quit();
@@ -501,16 +494,16 @@ export function setupAutoUpdater(
   // or replaces its PID wait, and no other flow can resume the daemon.
   const installWithDaemonGate = (): Promise<void> => {
     if (installFlow) return installFlow;
-    if (finishing || !daemonGate || sessionEndMonitor.isEnding()) return Promise.resolve();
+    if (finishing || !daemonGate || isSessionEnding()) return Promise.resolve();
     installFlow = (async () => {
       let install = true;
       try {
         const prep = await daemonGate.prepare({ interruptActiveTasks: false });
         if (prep.kind === "busy") {
           install =
-            !sessionEndMonitor.isEnding() &&
+            !isSessionEnding() &&
             (await daemonGate.confirmInstallWhileBusy(prep.activeTasks));
-          if (install && !sessionEndMonitor.isEnding()) {
+          if (install && !isSessionEnding()) {
             await daemonGate.prepare({ interruptActiveTasks: true });
           }
         }
@@ -518,13 +511,13 @@ export function setupAutoUpdater(
         // Preserve the existing installer fallback if preparation fails.
         console.error("[updater] daemon preparation failed; installing anyway:", err);
       }
-      if (sessionEndMonitor.isEnding()) install = false;
+      if (isSessionEnding()) install = false;
       if (install) finish(true);
       else {
-        if (!sessionEndMonitor.isEnding()) {
+        if (!isSessionEnding()) {
           daemonGate.resumeAfterAbortedInstall();
         }
-        if (quitRequested || sessionEndMonitor.isEnding()) finish(false);
+        if (quitRequested || isSessionEnding()) finish(false);
       }
     })().finally(() => { installFlow = null; });
     return installFlow;
@@ -533,7 +526,7 @@ export function setupAutoUpdater(
   if (daemonGate) {
     app.on("will-quit", () => { appQuitting = true; });
     app.on("before-quit", (event) => {
-      if (sessionEndMonitor.isEnding()) return;
+      if (isSessionEnding()) return;
       // Only an already-running install takes precedence. Ordinary quit
       // must go through the desktop confirmation before stopping anything.
       if (finishing || !installFlow) return;
@@ -560,9 +553,6 @@ export function setupAutoUpdater(
 
   autoUpdater.on("update-downloaded", (info: UpdateDownloadedEvent) => {
     updateReadyToInstall = true;
-    for (const win of getMainWindows()) {
-      sessionEndMonitor.attachWindow(win);
-    }
     // Duplicate download events for a version that is already shown in a live
     // window must preserve ownership instead of re-prompting in another window.
     const sameShownInLiveWindow =
@@ -661,7 +651,7 @@ export function setupAutoUpdater(
   });
 
   const installUpdate = async () => {
-    if (sessionEndMonitor.isEnding()) return;
+    if (isSessionEnding()) return;
     if (!daemonGate) {
       restarting = true;
       setTimeout(() => { restarting = false; }, INSTALL_QUIT_WATCHDOG_MS);
@@ -744,16 +734,16 @@ export function setupAutoUpdater(
   scheduleBackgroundChecks();
 
   return {
-    isSessionEnding: () => sessionEndMonitor.isEnding(),
+    isSessionEnding,
     quitUpdate: () => {
-      if (sessionEndMonitor.isEnding()) return undefined;
+      if (isSessionEnding()) return undefined;
       if (restarting) return "manual";
       // While finishing, the user already accepted or declined this install.
       return daemonGate && updateReadyToInstall && !finishing ? "automatic" : undefined;
     },
     quitAfterConfirmation: (install) => {
       // The quit flow already stopped the daemon for an approved install.
-      if (daemonGate && install && !sessionEndMonitor.isEnding()) {
+      if (daemonGate && install && !isSessionEnding()) {
         // build/installer.nsh keeps this install from reopening the app.
         autoUpdater.autoRunAppAfterInstall = false;
         autoUpdater.quitAndInstall(false);

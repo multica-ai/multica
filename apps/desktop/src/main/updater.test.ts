@@ -897,25 +897,6 @@ describe("Windows update installation", () => {
     expect(gate.resumeAfterAbortedInstall).not.toHaveBeenCalled();
     expect(ctx.appQuit).toHaveBeenCalledTimes(1);
   });
-
-  it("disables autoInstallOnAppQuit on Windows session end even without daemonGate and restores on cancel", () => {
-    const main = makeWindow();
-    setupAutoUpdater(() => [main.win], { platform: "win32" });
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
-
-    main.emit("query-session-end");
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
-
-    // Cancelled shutdown restores autoInstallOnAppQuit when no daemonGate owns it.
-    main.sendWindowMessage(0x0016, Buffer.alloc(8));
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
-
-    // Confirmed session-end keeps it disabled permanently.
-    main.emit("session-end");
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
-    main.sendWindowMessage(0x0016, Buffer.alloc(8));
-    expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
-  });
 });
 
 describe("createElectronBusyInstallPrompt", () => {
