@@ -185,6 +185,7 @@ export type {
   PluginInvocation,
   PluginMCPTool,
 } from "./plugin";
+export type * from "./plugin-extensions";
 export type { InboxItem, InboxSeverity, InboxItemType, InboxWorkspaceUnread, InboxUnarchiveResult, ArchivedInboxPage, ArchivedInboxFacets, SnoozedInboxIssue } from "./inbox";
 export type { AutoArchiveKey, NotificationGroupKey, NotificationGroupValue, NotificationPreferences, NotificationPreferenceResponse, OthersIssuesValue } from "./notification-preference";
 export type { AgentQuestion, AgentQuestionAnnotation, AgentQuestionAnswer, AgentQuestionAnswerItem, AgentQuestionFields, AgentQuestionItem, AgentQuestionOption, Comment, CommentReplyAction, CommentReplyActionFields, CommentType, CommentAuthorType, CommentSupplementReceipt, CommentSupplementStatus, CommentTriggerPreview, CommentTriggerPreviewAgent, CommentTriggerSource, CommentTriggerOutcome, CommentTriggerStatus, Reaction } from "./comment";

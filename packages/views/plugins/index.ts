@@ -1,5 +1,13 @@
 export { PluginPanelSection } from "./plugin-panel-section";
 export { PluginSurfaceFrame } from "./plugin-surface-frame";
+export { PluginPageRoute } from "./plugin-page-route";
+export { PluginPageSidebarSection } from "./plugin-page-sidebar-section";
+export {
+  PluginPageSurface,
+  collectPluginPageTargets,
+  pluginPageTargetFor,
+  usePluginPageTargets,
+} from "./plugin-page-surface";
 export { buildSurfaceFrameDocument } from "./surface-document";
 export {
   PluginHookMenuItems,

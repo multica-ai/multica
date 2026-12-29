@@ -33,6 +33,7 @@ func HostCapabilities() Capabilities {
 		// silently never appears, which is precisely what this gate prevents.
 		SurfaceTypes: map[string]bool{
 			SurfaceIssuePanel: true,
+			SurfacePage:       true,
 			SurfaceModal:      true,
 		},
 		// The agent trigger is not a call site the host drives: the hook is

@@ -65,6 +65,39 @@ A comment you post is authored by **the user**, recorded as having been made
 through your plugin. It does not run `@mention` trigger dispatch — a surface
 cannot start agent runs as a side effect of posting text.
 
+## Data and cross-resource helpers
+
+Beyond issues, comments and storage, the SDK exposes the structured data and
+cross-resource routes. Each requires its own scope; the user's own permissions
+still apply.
+
+```js
+// data:read / data:write — one host-managed table per declared entity key.
+const page = await multica.data.list("tickets", {
+  limit: 25,
+  cursor,                 // from the previous page's next_cursor
+  filters: { status: "open" }, // exact matches on indexed fields only
+});
+const row = await multica.data.get("tickets", page.items[0].id);
+const created = await multica.data.create("tickets", { title: "New", status: "open" });
+await multica.data.update("tickets", created.id, { status: "done" });
+await multica.data.delete("tickets", created.id);
+
+// tasks:read / tasks:write — enqueue ordinary agent tasks on an issue.
+const tasks = await multica.tasks.list(issue.id);
+await multica.tasks.create({ issueId: issue.id, agentId: agent.id });
+
+// agents:read / members:read — workspace catalogues.
+const agents = await multica.agents.list();
+const members = await multica.members.list();
+```
+
+`data.list` resolves to `{ items, has_more, next_cursor }`, and every `data.*`
+method accepts an optional record type parameter
+(`multica.data.get<MyTicket>("tickets", id)`).
+`tasks.create` omits `agentId` to use the issue's default agent; `members`
+carries only opaque member ids, names and roles, never emails.
+
 ## Theme
 
 The host sends design tokens over the private port when the surface connects

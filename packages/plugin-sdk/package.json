@@ -15,6 +15,7 @@
   "files": [
     "index.ts",
     "protocol.ts",
+    "extensions.ts",
     "README.md"
   ],
   "devDependencies": {

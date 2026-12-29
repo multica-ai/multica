@@ -62,6 +62,7 @@
     "./workspace/no-access-page": "./workspace/no-access-page.tsx",
     "./workspace/use-workspace-seen": "./workspace/use-workspace-seen.ts",
     "./layout": "./layout/index.ts",
+    "./plugins": "./plugins/index.ts",
     "./extensions": "./extensions/index.ts",
     "./layout/collection-list": "./layout/collection-list/index.ts",
     "./common/pill-button": "./common/pill-button.tsx",

@@ -1,0 +1,71 @@
+{
+  "manifest_version": 1,
+  "key": "ai.multica.qa-suite",
+  "name": "QA Suite",
+  "description": "A workspace page for managing test cases and bugs on host-managed plugin entities, with a QA triage agent and skill.",
+  "version": "1.0.0",
+  "author": { "name": "multica", "url": "https://multica.ai" },
+  "scopes": [
+    "issues:read",
+    "tasks:read",
+    "tasks:write",
+    "agents:read",
+    "members:read",
+    "data:read",
+    "data:write"
+  ],
+  "contributes": {
+    "surfaces": [
+      {
+        "key": "main",
+        "type": "page",
+        "name": "QA Suite",
+        "entry": "ui/main.js",
+        "platforms": ["web", "desktop"]
+      }
+    ],
+    "entities": [
+      {
+        "key": "test_case",
+        "name": "Test Case",
+        "fields": [
+          { "key": "title", "type": "string", "required": true, "index": true },
+          { "key": "status", "type": "string", "required": true, "index": true },
+          { "key": "owner", "type": "reference", "ref_type": "member" },
+          { "key": "issue_id", "type": "reference", "ref_type": "issue" },
+          { "key": "steps", "type": "string" }
+        ]
+      },
+      {
+        "key": "bug",
+        "name": "Bug",
+        "fields": [
+          { "key": "title", "type": "string", "required": true, "index": true },
+          { "key": "severity", "type": "string", "required": true, "index": true },
+          { "key": "status", "type": "string", "required": true, "index": true },
+          { "key": "assignee", "type": "reference", "ref_type": "member" },
+          { "key": "issue_id", "type": "reference", "ref_type": "issue" },
+          { "key": "task_id", "type": "reference", "ref_type": "task" },
+          { "key": "description", "type": "string" }
+        ]
+      }
+    ],
+    "agents": [
+      {
+        "key": "triage",
+        "name": "QA Triage",
+        "instructions": "You are the QA Triage agent for this workspace. Review test cases and bugs, classify severity and status consistently, identify missing reproduction steps or linked issues, and recommend which bugs should get an agent task. Do not invent references: an issue_id, task_id, owner, or assignee must be an existing ID in this workspace. Keep your summaries short and evidence-based.",
+        "model": "",
+        "permission_mode": "public_to",
+        "tools": []
+      }
+    ],
+    "resources": [
+      {
+        "type": "skill",
+        "key": "qa-triage",
+        "entry": "skills/qa-triage/SKILL.md"
+      }
+    ]
+  }
+}

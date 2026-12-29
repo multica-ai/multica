@@ -1,3 +1,5 @@
+import type { PluginAgentContribution, PluginEntityContribution } from "./plugin-extensions";
+
 /**
  * A plugin relates to Multica in exactly three ways: Action (plugin calls
  * Multica), Hook (Multica calls plugin), and Resource (a static contribution
@@ -19,7 +21,7 @@ export interface PluginConfigField {
   multiline?: boolean;
 }
 
-export type PluginSurfaceType = "issue_panel" | "sidebar_panel" | "modal";
+export type PluginSurfaceType = "issue_panel" | "sidebar_panel" | "modal" | "page";
 
 export interface PluginSurface {
   key: string;
@@ -97,6 +99,8 @@ export interface PluginManifestSummary {
       triggers: (PluginHookTrigger | string)[];
       schedule?: PluginHookSchedule;
     }>;
+    agents?: PluginAgentContribution[];
+    entities?: PluginEntityContribution[];
   };
 }
 

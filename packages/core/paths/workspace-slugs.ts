@@ -23,6 +23,7 @@ const workspaceRoutes = new Set([
   "members",
   "compose",
   "attachments",
+  "plugins",
 ]);
 
 function splitWorkspacePath(path: string): { slug: string; route?: string } | null {
