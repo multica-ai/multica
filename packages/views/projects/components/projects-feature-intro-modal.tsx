@@ -370,6 +370,7 @@ export function ProjectsFeatureIntroModal({
       onDismiss={handleDismiss}
       onOpenChangeComplete={handleOpenChangeComplete}
       finalFocus={finalFocus}
+      holdBackdrop={handoffPending}
     />
   );
 }
@@ -388,6 +389,7 @@ export function ProjectsFeatureIntroDialog({
   onDismiss,
   onOpenChangeComplete,
   finalFocus,
+  holdBackdrop = false,
 }: {
   open: boolean;
   primaryAction?: ProjectsFeatureIntroPrimaryAction;
@@ -395,6 +397,11 @@ export function ProjectsFeatureIntroDialog({
   onDismiss: () => void;
   onOpenChangeComplete?: (open: boolean) => void;
   finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"];
+  /**
+   * Keep the backdrop opaque while the card exits. The next dialog mounts with
+   * its backdrop already opaque, so fading this one would flash the page.
+   */
+  holdBackdrop?: boolean;
 }) {
   const { t } = useT("projects");
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -458,6 +465,9 @@ export function ProjectsFeatureIntroDialog({
         finalFocus={finalFocus}
         data-slot={PROJECTS_FEATURE_INTRO_DIALOG_ID}
         showCloseButton={false}
+        overlayClassName={
+          holdBackdrop ? "data-ending-style:opacity-100" : undefined
+        }
         className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[540px]"
       >
         {/* Pinned header: brand icon + title + update tag + close button */}

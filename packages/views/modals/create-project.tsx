@@ -1020,7 +1020,13 @@ export function CreateProjectModal({
     return (
       <Dialog
         open={open}
-        onOpenChange={(v) => {
+        onOpenChange={(v, details) => {
+          // Double-clicking the button that opened this dialog lands the
+          // second click on the backdrop; that is not a request to close.
+          if (details.reason === "outside-press" && details.event.detail > 1) {
+            details.cancel();
+            return;
+          }
           if (!v) {
             setLeadAgentPopoverOpen(false);
             onClose();

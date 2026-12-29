@@ -149,6 +149,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(HTMLElement.prototype, "getAnimations");
   vi.useRealTimers();
   window.localStorage.clear();
 });
@@ -157,6 +158,32 @@ async function flushIntroDelay(ms = PROJECTS_FEATURE_INTRO_DELAY_MS) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+}
+
+const overlay = () =>
+  document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
+
+/**
+ * jsdom has no Web Animations, so Base UI finishes exits immediately. Report
+ * one running animation until the returned callback ends it.
+ */
+function holdExitTransition() {
+  let finish = () => {};
+  const animation = {
+    pending: false,
+    playState: "running",
+    finished: new Promise<void>((resolve) => {
+      finish = () => {
+        animation.playState = "finished";
+        resolve();
+      };
+    }),
+  };
+  HTMLElement.prototype.getAnimations = () =>
+    (animation.playState === "running"
+      ? [animation]
+      : []) as unknown as Animation[];
+  return () => finish();
 }
 
 describe("ProjectsFeatureIntroModal helpers", () => {
@@ -348,18 +375,47 @@ describe("ProjectsFeatureIntroModal", () => {
     expect(useModalStore.getState().modal).toBeNull();
   });
 
+  it("holds the backdrop through the create-project handoff only", async () => {
+    // Keep the exit transition running so the closing dialog stays mounted.
+    const finishExit = holdExitTransition();
+    renderIntro({ locale: "en", pathname: "/acme/projects" });
+    await flushIntroDelay();
+    fireEvent.click(screen.getByRole("button", { name: "Create a project" }));
+    await flushIntroDelay(50);
+    expect(overlay()).toHaveClass("data-ending-style:opacity-100");
+    expect(useModalStore.getState().modal).toBeNull();
+
+    await act(async () => finishExit());
+    expect(overlay()).toBeNull();
+    expect(useModalStore.getState().modal).toBe("create-project");
+
+    // Dismissing still fades the backdrop out with the card.
+    cleanup();
+    useModalStore.setState({ modal: null, data: null });
+    useProjectsFeatureIntroStore.setState({ seenByUserId: {} });
+    holdExitTransition();
+    renderIntro({ locale: "en", pathname: "/acme/projects" });
+    await flushIntroDelay();
+    fireEvent.click(screen.getByRole("button", { name: "Maybe later" }));
+    await flushIntroDelay(50);
+    expect(overlay()).toHaveClass("data-ending-style:opacity-0");
+  });
+
   it("cancels a pending create-project handoff if the workspace switches before exit completes", async () => {
-    const openSpy = vi.spyOn(useModalStore.getState(), "open");
+    const finishExit = holdExitTransition();
     const { rerender, nav } = renderIntro({
       locale: "en",
       pathname: "/acme/projects",
     });
     await flushIntroDelay();
+    fireEvent.click(screen.getByRole("button", { name: "Create a project" }));
+    await flushIntroDelay(50);
+    expect(
+      useSessionPromptStore
+        .getState()
+        .activeDialogs.includes(PROJECTS_FEATURE_INTRO_DIALOG_ID),
+    ).toBe(true);
 
-    // Switch workspace immediately after closing via Create a project.
-    // Even if onOpenChangeComplete fires synchronously in jsdom, verify
-    // workspace-bound guard prevents opening across workspace switches when
-    // pending handoff is still waiting.
     h.workspace = {
       id: "ws-2",
       name: "Beta",
@@ -371,10 +427,10 @@ describe("ProjectsFeatureIntroModal", () => {
         <ProjectsFeatureIntroModal />
       </NavigationProvider>,
     );
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => finishExit());
     await flushIntroDelay(PROJECTS_FEATURE_INTRO_HANDOFF_FALLBACK_MS);
-    expect(openSpy).not.toHaveBeenCalled();
-    openSpy.mockRestore();
+    expect(useModalStore.getState().modal).toBeNull();
+    expect(useSessionPromptStore.getState().activeDialogs).toEqual([]);
   });
 
   it("hides Create a project and keeps the close path when creation is not permitted", () => {
