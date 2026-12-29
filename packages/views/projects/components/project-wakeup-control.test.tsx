@@ -209,10 +209,7 @@ describe("Project wakeups", () => {
     const { trigger } = mount([conditional, timed]);
     expect(trigger).toHaveAccessibleName("Check-in every 4 hr · 2 follow-ups");
     fireEvent.click(await screen.findByRole("switch", { name: "Automatic check-ins" }));
-    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      checkin_enabled: false,
-      checkin_interval_seconds: 14400,
-    }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { checkin_enabled: false }));
     expect(api.cancelChatWakeup).not.toHaveBeenCalled();
     expect(api.rescheduleChatWakeup).not.toHaveBeenCalled();
   });
@@ -229,17 +226,35 @@ describe("Project wakeups", () => {
   it("stays usable while a change is saved, and saves the next one after it", async () => {
     let finish = () => {};
     api.updateProject.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
-    mount([]);
+    const { refresh } = mount([]);
     fireEvent.click(await screen.findByRole("tab", { name: "1 hr" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledTimes(1));
     const next = screen.getByRole("tab", { name: "30 min" });
     expect(next).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(next);
-    await act(async () => {});
+    await waitFor(() => expect(next).toHaveAttribute("aria-selected", "true"));
     expect(api.updateProject).toHaveBeenCalledTimes(1);
+    // A read of the older project lands before either change is saved.
+    refresh([]);
+    expect(next).toHaveAttribute("aria-selected", "true");
     finish();
     await waitFor(() => expect(api.updateProject).toHaveBeenLastCalledWith("project", { checkin_interval_seconds: 1800 }));
     expect(api.updateProject).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the new next time after a save instead of showing the old one", async () => {
+    const at = (hours: number) => ({ next_at: new Date(Date.now() + hours * 3_600_000).toISOString() });
+    api.getProjectCheckin.mockResolvedValue(at(4));
+    mount([]);
+    const old = (await screen.findByText(/^next /)).textContent!;
+    let read = (_: unknown) => {};
+    api.getProjectCheckin.mockImplementation(() => new Promise((resolve) => { read = resolve; }));
+    fireEvent.click(screen.getByRole("tab", { name: "1 hr" }));
+    await waitFor(() => expect(api.getProjectCheckin).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.queryByText(old)).toBeNull();
+    await act(async () => { read(at(1)); });
+    expect((await screen.findByText(/^next /)).textContent).not.toBe(old);
   });
 
   it("prepares the schedule while check-ins are off without turning them on or forgetting the pause", async () => {

@@ -7,6 +7,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/ui/popover";
 import { cn } from "@multica/ui/lib/utils";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
+import { useProjectWithPendingUpdates } from "@multica/core/projects/mutations";
 import type { ChatWakeup, Project } from "@multica/core/types";
 import { openWakeups, type CheckinCard } from "../../chat/components/chat-wakeups";
 import { useLocale, useT } from "../../i18n";
@@ -32,7 +33,8 @@ interface WakeupProps {
  * The project's check-in and the follow-ups still owed in this conversation.
  * The card is one popover: check-in dividers in the chat open it through the same handle.
  */
-export function ProjectWakeupControl({ card, project, wakeups }: WakeupProps & { card: CheckinCard }) {
+export function ProjectWakeupControl({ card, project: saved, wakeups }: WakeupProps & { card: CheckinCard }) {
+  const project = useProjectWithPendingUpdates(saved);
   const { t } = useT("projects");
   const locale = useLocale();
   // Closing the popover to check something in the chat must not lose the text.

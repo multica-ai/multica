@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, errorCode } from "@multica/core/api";
 import { useReducedMotion } from "@multica/core/appearance";
@@ -79,8 +79,8 @@ export function useProjectCheckin(project: Project) {
   const { data: workspaces = [] } = useQuery({ ...workspaceListOptions(), enabled: Boolean(wsSlug) });
   const workspace = wsSlug ? workspaces.find((w) => w.slug === wsSlug) : undefined;
   const workspaceQuiet = parseWorkspaceAutomationSettings(workspace?.settings).quietHours;
-  const update = useUpdateProject();
-  const saved = useRef<Promise<unknown>>(Promise.resolve());
+  const update = useUpdateProject(project.id);
+  const [savedAt, setSavedAt] = useState(0);
   const sessionId = project.chat_session_id ?? "";
   const closed = !!project.archived_at || project.status === "completed" || project.status === "cancelled";
   const status = useQuery(projectCheckinOptions(wsId, project.id, closed ? "" : sessionId));
@@ -89,7 +89,9 @@ export function useProjectCheckin(project: Project) {
   // Never show a cached brief after a permission change or while reopening.
   const run = status.isFetchedAfterMount && !status.isError ? status.data : undefined;
   const running = start.isPending || run?.status === "running";
-  const scheduled = Boolean(project.checkin_enabled) && !update.isPending ? run : undefined;
+  // A save moves the next run, so the one read before it no longer holds.
+  const outdated = update.isPending || status.dataUpdatedAt < savedAt;
+  const scheduled = project.checkin_enabled && !outdated ? run : undefined;
   const { hours } = resolveEffectiveQuietHours(project.checkin_quiet_hours, workspaceQuiet);
   const interval = intervalOf(project);
   const dailyZone = interval === DAILY ? project.checkin_daily_time?.timezone : undefined;
@@ -107,11 +109,10 @@ export function useProjectCheckin(project: Project) {
     /** Sends only what changed: a new frequency must not turn check-ins on or forget why they paused. */
     save(change: UpdateProjectRequest) {
       if (disabled) return;
-      // The controls show the new value at once and stay usable, so a second
-      // change waits its turn: a failed save would otherwise roll it back too.
-      saved.current = saved.current
-        .then(() => update.mutateAsync({ id: project.id, ...change }))
-        .catch(() => toast.error(t(($) => $.wakeup.update_failed)));
+      void update
+        .mutateAsync({ id: project.id, ...change })
+        .catch(() => toast.error(t(($) => $.wakeup.update_failed)))
+        .finally(() => setSavedAt(Date.now()));
     },
   };
 }
@@ -325,7 +326,7 @@ export function CheckinSummary({ project, checkin, onBrief }: {
           disabled={disabled}
           aria-label={t(($) => $.wakeup.automatic)}
           data-testid="project-checkin-popover-switch"
-          onCheckedChange={(checked) => checkin.save({ checkin_enabled: checked, checkin_interval_seconds: interval })}
+          onCheckedChange={(checked) => checkin.save({ checkin_enabled: checked })}
         />
       </div>
       <Collapsible open={enabled && !locked}>
