@@ -38,10 +38,11 @@ func (s *Service) direct() error {
 	defer tx.Rollback()
 	q := s.queries.WithTx(tx)
 	q.GetAgent(1)
-	s.queries.GetAgent(1) // want
-	s.pool.QueryRow("")   // want
-	s.starter.Begin()     // want
-	s.bus.Publish("")     // want
+	s.queries.GetAgent(1)         // want
+	s.pool.QueryRow("")           // want
+	other, _ := s.starter.Begin() // want
+	other.Rollback()
+	s.bus.Publish("") // want
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -222,6 +223,110 @@ func (s *Service) callsCommitWith() {
 	defer tx.Rollback()
 	s.commitWith(tx, s.queries.WithTx(tx))
 	s.queries.GetAgent(1)
+}
+
+// A handle passed to a function that begins the transaction itself cannot be on
+// that transaction.
+
+func beginsItself(starter txStarter, queries *db.Queries) error {
+	queries.GetAgent(1)
+	tx, err := starter.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	queries.WithTx(tx).GetAgent(1)
+	helper(queries.WithTx(tx))
+	queries.GetAgent(1) // want
+	helper(queries)     // want
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	queries.GetAgent(1)
+	return nil
+}
+
+func beginsInClosure(starter txStarter, queries *db.Queries) func() {
+	return func() {
+		tx, _ := starter.Begin()
+		defer tx.Rollback()
+		queries.WithTx(tx).GetAgent(1)
+		queries.GetAgent(1) // want
+	}
+}
+
+func (s *Service) callsBeginsItself() {
+	beginsItself(s.starter, s.queries)
+	beginsInClosure(s.starter, s.queries)()
+}
+
+// Ending a savepoint leaves the transaction around it open.
+
+func (s *Service) savepointCommitted() error {
+	tx, _ := s.starter.Begin()
+	defer tx.Rollback()
+	savepoint, _ := tx.Begin()
+	s.queries.GetAgent(1) // want
+	if err := savepoint.Commit(); err != nil {
+		return err
+	}
+	s.queries.GetAgent(1) // want
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.queries.GetAgent(1)
+	return nil
+}
+
+func (s *Service) savepointRolledBack() {
+	tx, _ := s.starter.Begin()
+	savepoint, _ := tx.Begin()
+	savepoint.Rollback()
+	s.queries.GetAgent(1) // want
+	tx.Rollback()
+	s.queries.GetAgent(1)
+}
+
+func (s *Service) savepointLeftOpen() {
+	tx, _ := s.starter.Begin()
+	tx.Begin()
+	tx.Rollback()
+	s.queries.GetAgent(1)
+}
+
+func (s *Service) savepointInHandedTx(tx pgx.Tx) {
+	savepoint, _ := tx.Begin()
+	savepoint.Rollback()
+	s.queries.GetAgent(1) // want
+	tx.Commit()
+	s.queries.GetAgent(1)
+}
+
+func finish(tx pgx.Tx) { tx.Commit() }
+
+func (s *Service) savepointFinishedElsewhere() {
+	tx, _ := s.starter.Begin()
+	savepoint, _ := tx.Begin()
+	end := func() { savepoint.Rollback() }
+	end()
+	s.queries.GetAgent(1) // want
+	savepoint, _ = tx.Begin()
+	finish(savepoint)
+	s.queries.GetAgent(1) // want
+	finish(tx)
+	s.queries.GetAgent(1)
+}
+
+// The queries of a savepoint and of the transaction around it share its
+// connection.
+
+func (s *Service) savepointOnQueries(q *db.Queries) {
+	savepoint, _ := q.BeginSavepoint()
+	q.WithTx(savepoint).GetAgent(1)
+	q.GetAgent(1)
+	s.queries.GetAgent(1) // want
+	savepoint.Rollback()
+	q.GetAgent(1)
 }
 
 // Directives.

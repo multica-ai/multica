@@ -4,6 +4,7 @@ import (
 	"go/constant"
 	"go/types"
 	"iter"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -122,6 +123,85 @@ func arguments(call ssa.CallInstruction) []ssa.Value {
 func isFinish(call ssa.CallInstruction) bool {
 	c := call.Common()
 	return c.IsInvoke() && isTx(c.Value.Type()) && (c.Method.Name() == "Commit" || c.Method.Name() == "Rollback")
+}
+
+// origins returns the transactions v may be: the calls that began them, or the
+// parameters that brought them in. A closure's captured variable is followed
+// into the function that declares it. known is false when v also comes from
+// somewhere else, such as a struct field.
+func origins(v ssa.Value, chosen choices) (txs map[ssa.Value]bool, known bool) {
+	txs, known = map[ssa.Value]bool{}, true
+	seen := map[ssa.Value]bool{}
+	var follow func(ssa.Value)
+	follow = func(v ssa.Value) {
+		if seen[v] {
+			return
+		}
+		seen[v] = true
+		if value, ok := chosen[v]; ok && value != v {
+			follow(value)
+			return
+		}
+		switch v := v.(type) {
+		case *ssa.Const:
+		case *ssa.Parameter, *ssa.Call:
+			txs[v] = true
+		case *ssa.Extract:
+			follow(v.Tuple)
+		case *ssa.MakeInterface:
+			follow(v.X)
+		case *ssa.ChangeInterface:
+			follow(v.X)
+		case *ssa.UnOp:
+			follow(v.X)
+		case *ssa.Phi:
+			for _, edge := range v.Edges {
+				follow(edge)
+			}
+		case *ssa.Alloc:
+			for _, ref := range *v.Referrers() {
+				if store, ok := ref.(*ssa.Store); ok && store.Addr == v {
+					follow(store.Val)
+				}
+			}
+		case *ssa.FreeVar:
+			for binding := range bindings(v) {
+				follow(binding)
+			}
+		default:
+			known = false
+		}
+	}
+	follow(v)
+	return txs, known
+}
+
+// bindings yields what a closure's captured variable is bound to where the
+// closure is made.
+func bindings(v *ssa.FreeVar) iter.Seq[ssa.Value] {
+	return func(yield func(ssa.Value) bool) {
+		f := v.Parent()
+		if f.Parent() == nil {
+			return
+		}
+		index := slices.Index(f.FreeVars, v)
+		for _, b := range f.Parent().Blocks {
+			for _, instr := range b.Instrs {
+				if closure, ok := instr.(*ssa.MakeClosure); ok && closure.Fn == f && !yield(closure.Bindings[index]) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// isSavepoint reports whether a call that returns a transaction nests it in one
+// it was given, instead of taking a connection for it.
+func isSavepoint(begin *ssa.Call) bool {
+	if callee := begin.Call.StaticCallee(); callee != nil && callee.Signature.Recv() != nil && isQueries(callee.Signature.Recv().Type()) {
+		return true
+	}
+	return slices.ContainsFunc(arguments(begin), func(v ssa.Value) bool { return isTx(v.Type()) })
 }
 
 func returnsTx(call *ssa.Call) bool {
@@ -280,25 +360,18 @@ func (t tracer) captured(v *ssa.FreeVar) source {
 	if parent == nil {
 		return 0
 	}
-	index := -1
-	for i, fv := range t.f.FreeVars {
-		if fv == v {
-			index = i
-		}
-	}
 	var out source
-	for _, b := range parent.Blocks {
-		for _, instr := range b.Instrs {
-			closure, ok := instr.(*ssa.MakeClosure)
-			if !ok || closure.Fn != t.f || index < 0 {
+	for binding := range bindings(v) {
+		from := tracer{f: parent, seen: t.seen}.trace(binding)
+		out |= from & (fromPool | fromCaptured)
+		for i, p := range parent.Params {
+			if from&fromParam(i) == 0 {
 				continue
 			}
-			from := tracer{f: parent, seen: t.seen}.trace(closure.Bindings[index])
-			out |= from & fromPool
-			for i, p := range parent.Params {
-				if from&fromParam(i) != 0 && !isHandle(p.Type()) {
-					out |= fromPool
-				}
+			if isHandle(p.Type()) {
+				out |= fromCaptured
+			} else {
+				out |= fromPool
 			}
 		}
 	}

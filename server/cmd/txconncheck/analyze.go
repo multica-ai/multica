@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,6 +26,8 @@ type source uint64
 const (
 	fromPool  source = 1
 	maxParams        = 62
+	// fromCaptured is a handle parameter of the function around a closure.
+	fromCaptured source = 1 << (maxParams + 1)
 )
 
 func fromParam(i int) source {
@@ -49,13 +52,15 @@ type summary struct {
 }
 
 type analyzer struct {
-	dir        string
-	prog       *ssa.Program
-	graph      *callgraph.Graph
-	funcs      []*ssa.Function
-	summaries  map[*ssa.Function]*summary
-	queries    map[string]*types.Signature // methods of the generated Queries
-	finishes   map[*ssa.Function]bool      // ends a transaction it was handed
+	dir       string
+	prog      *ssa.Program
+	graph     *callgraph.Graph
+	funcs     []*ssa.Function
+	summaries map[*ssa.Function]*summary
+	queries   map[string]*types.Signature // methods of the generated Queries
+	// finishes holds the transactions a function ends that it did not begin,
+	// as origins names them.
+	finishes   map[*ssa.Function]map[ssa.Value]bool
 	directives *directives
 	findings   map[string]finding // by position
 }
@@ -94,7 +99,7 @@ func check(dir string, patterns ...string) (result, error) {
 		graph:      vta.CallGraph(all, cha.CallGraph(prog)),
 		summaries:  map[*ssa.Function]*summary{},
 		queries:    map[string]*types.Signature{},
-		finishes:   map[*ssa.Function]bool{},
+		finishes:   map[*ssa.Function]map[ssa.Value]bool{},
 		directives: collectDirectives(pkgs),
 		findings:   map[string]finding{},
 	}
@@ -147,7 +152,7 @@ func (a *analyzer) summarize() {
 					continue
 				}
 				// A silenced call is silenced for every caller above it.
-				if a.ignored(f, call, uses) {
+				if a.ignored(f, call, uses, false) {
 					continue
 				}
 				updates = append(updates, update{s, uses, via})
@@ -170,7 +175,7 @@ func (a *analyzer) summarize() {
 			continue
 		}
 		for call := range calls(f) {
-			if uses, _ := a.usesOf(f, call, nil); a.reachesPool(f, uses) {
+			if uses, _ := a.usesOf(f, call, nil); a.reachesPool(f, uses, false) {
 				a.directives.useFunc(f)
 				break
 			}
@@ -349,58 +354,76 @@ func (a *analyzer) callees(f *ssa.Function, call ssa.CallInstruction) []*ssa.Fun
 }
 
 // reachesPool decides a use at the top of a transaction. A parameter that is a
-// database handle or a function belongs to whoever passed it and is judged
-// there; one that is a service or handler reads its own handle, which is the pool.
-func (a *analyzer) reachesPool(f *ssa.Function, uses source) bool {
-	if uses&fromPool != 0 {
+// service or handler reads its own handle, which is the pool. One that is a
+// database handle belongs to whoever passed it and is judged there, unless f
+// took a connection for the transaction itself (own): the handle was there
+// before, so it cannot be on it. A function is always judged by its caller.
+func (a *analyzer) reachesPool(f *ssa.Function, uses source, own bool) bool {
+	if uses&fromPool != 0 || own && uses&fromCaptured != 0 {
 		return true
 	}
 	for i, p := range f.Params {
-		if uses&fromParam(i) != 0 && !isHandle(p.Type()) && !isFunc(p.Type()) {
+		if uses&fromParam(i) != 0 && !isFunc(p.Type()) && (own || !isHandle(p.Type())) {
 			return true
 		}
 	}
 	return false
 }
 
-// findFinishers marks the functions that commit or roll back a transaction
-// they did not begin, such as a local commit closure. The transaction is over
+// findFinishers finds the functions that commit or roll back a transaction
+// they did not begin, such as a local commit closure. That transaction is over
 // once they return.
 func (a *analyzer) findFinishers() {
 	for changed := true; changed; {
 		changed = false
 		for _, f := range a.funcs {
-			if a.finishes[f] {
-				continue
-			}
 			for call := range calls(f) {
 				if _, ok := call.(*ssa.Call); !ok {
 					continue
 				}
-				ends := isFinish(call) && isHandedIn(call.Common().Value)
-				for _, callee := range a.callees(f, call) {
-					ends = ends || a.finishes[callee] && slices.ContainsFunc(call.Common().Args, func(v ssa.Value) bool {
-						return isTx(v.Type()) && isHandedIn(v)
-					})
-				}
-				if ends {
-					a.finishes[f], changed = true, true
-					break
+				ended, _ := a.ended(f, call, nil)
+				for tx := range ended {
+					if begunIn(f, tx) || a.finishes[f][tx] {
+						continue
+					}
+					if a.finishes[f] == nil {
+						a.finishes[f] = map[ssa.Value]bool{}
+					}
+					a.finishes[f][tx], changed = true, true
 				}
 			}
 		}
 	}
 }
 
-func isHandedIn(v ssa.Value) bool {
-	if load, ok := v.(*ssa.UnOp); ok {
-		v = load.X
+func begunIn(f *ssa.Function, tx ssa.Value) bool {
+	call, ok := tx.(*ssa.Call)
+	return ok && call.Parent() == f
+}
+
+// ended returns the transactions a call may commit or roll back, itself or in
+// what it calls. known is false when it ends one that cannot be told.
+func (a *analyzer) ended(f *ssa.Function, call ssa.CallInstruction, chosen choices) (txs map[ssa.Value]bool, known bool) {
+	if isFinish(call) {
+		return origins(call.Common().Value, chosen)
 	}
-	switch v.(type) {
-	case *ssa.Parameter, *ssa.FreeVar:
-		return true
+	txs, known = map[ssa.Value]bool{}, true
+	args := arguments(call)
+	for _, callee := range a.callees(f, call) {
+		for tx := range a.finishes[callee] {
+			p, ok := tx.(*ssa.Parameter)
+			if !ok || p.Parent() != callee {
+				txs[tx] = true
+				continue
+			}
+			if i := slices.Index(callee.Params, p); i < len(args) {
+				from, ok := origins(args[i], chosen)
+				maps.Copy(txs, from)
+				known = known && ok
+			}
+		}
 	}
-	return false
+	return txs, known
 }
 
 // reportHeld walks the code that runs while each transaction is open. It
@@ -426,25 +449,29 @@ func (a *analyzer) reportHeld() int {
 	}
 	begun := 0
 	for _, f := range a.funcs {
-		visit := func(call ssa.CallInstruction, chosen choices) {
-			a.report(f, call, chosen)
-			if !call.Common().IsInvoke() {
-				mark(f, call.Common().Value)
+		visitor := func(own bool) func(ssa.CallInstruction, choices) {
+			return func(call ssa.CallInstruction, chosen choices) {
+				a.report(f, call, chosen, own)
+				if !call.Common().IsInvoke() {
+					mark(f, call.Common().Value)
+				}
 			}
 		}
 		for _, b := range f.Blocks {
 			for i, instr := range b.Instrs {
 				if call, ok := instr.(*ssa.Call); ok && returnsTx(call) {
-					begun++
-					a.walkHeld(f, call, b, i+1, visit)
+					if call.Pos().IsValid() { // not a wrapper the compiler added
+						begun++
+					}
+					a.walkHeld(f, call, b, i+1, visitor(!isSavepoint(call)))
 				}
 			}
 		}
 		// A function handed an open transaction runs inside it from the start.
 		handed := slices.ContainsFunc(f.Params, func(p *ssa.Parameter) bool { return isTx(p.Type()) }) ||
-			slices.ContainsFunc(f.FreeVars, func(v *ssa.FreeVar) bool { return isTx(deref(v.Type())) }) && a.finishes[f]
+			slices.ContainsFunc(f.FreeVars, func(v *ssa.FreeVar) bool { return isTx(deref(v.Type())) }) && len(a.finishes[f]) > 0
 		if handed {
-			a.walkHeld(f, nil, f.Blocks[0], 0, visit)
+			a.walkHeld(f, nil, f.Blocks[0], 0, visitor(false))
 		}
 	}
 
@@ -481,20 +508,20 @@ func (a *analyzer) reportHeld() int {
 		if f == nil || !isOurs(f) || len(f.Blocks) == 0 {
 			continue
 		}
-		a.walkHeld(f, nil, f.Blocks[0], 0, func(call ssa.CallInstruction, chosen choices) { a.report(f, call, chosen) })
+		a.walkHeld(f, nil, f.Blocks[0], 0, func(call ssa.CallInstruction, chosen choices) { a.report(f, call, chosen, false) })
 	}
 	return begun
 }
 
-func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choices) {
+func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choices, own bool) {
 	if _, ok := call.(*ssa.Defer); ok {
 		return
 	}
 	uses, via := a.usesOf(f, call, chosen)
-	if !a.reachesPool(f, uses) {
+	if !a.reachesPool(f, uses, own) {
 		return
 	}
-	if a.ignored(f, call, uses) {
+	if a.ignored(f, call, uses, own) {
 		return
 	}
 	pos := a.prog.Fset.Position(call.Pos())
@@ -521,9 +548,9 @@ func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choi
 }
 
 // ignored reports whether a directive covers a call that uses the pool.
-func (a *analyzer) ignored(f *ssa.Function, call ssa.CallInstruction, uses source) bool {
+func (a *analyzer) ignored(f *ssa.Function, call ssa.CallInstruction, uses source, own bool) bool {
 	pos := a.prog.Fset.Position(call.Pos())
-	return a.reachesPool(f, uses) && a.directives.useLine(pos.Filename, pos.Line)
+	return a.reachesPool(f, uses, own) && a.directives.useLine(pos.Filename, pos.Line)
 }
 
 func (a *analyzer) name(f *ssa.Function) string {

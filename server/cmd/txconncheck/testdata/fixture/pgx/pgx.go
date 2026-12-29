@@ -5,6 +5,7 @@ type Row interface{ Scan(dest ...any) error }
 
 type Tx interface {
 	QueryRow(sql string) Row
+	Begin() (Tx, error)
 	Commit() error
 	Rollback() error
 }

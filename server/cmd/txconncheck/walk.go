@@ -25,7 +25,7 @@ type facts map[ssa.Value]bool
 // is known to run after the commit. A nil begin means the transaction is open
 // from the start.
 func (a *analyzer) walkHeld(f *ssa.Function, begin *ssa.Call, block *ssa.BasicBlock, index int, visit func(ssa.CallInstruction, choices)) {
-	w := walker{a: a, f: f, visit: visit, seen: map[string]bool{}, relevant: relevantValues(f)}
+	w := walker{a: a, f: f, held: heldBy(begin), visit: visit, seen: map[string]bool{}, relevant: relevantValues(f)}
 	known := facts{}
 	if begin != nil {
 		w.assumeBegun(begin, known)
@@ -36,9 +36,50 @@ func (a *analyzer) walkHeld(f *ssa.Function, begin *ssa.Call, block *ssa.BasicBl
 type walker struct {
 	a        *analyzer
 	f        *ssa.Function
+	held     map[ssa.Value]bool // nil when the transaction was handed in
 	visit    func(ssa.CallInstruction, choices)
 	seen     map[string]bool
 	relevant map[ssa.Value]bool
+}
+
+// heldBy returns the transactions whose end releases what begin opened: its own,
+// and for a savepoint the ones around it.
+func heldBy(begin *ssa.Call) map[ssa.Value]bool {
+	if begin == nil {
+		return nil
+	}
+	held := map[ssa.Value]bool{}
+	var add func(ssa.Value)
+	add = func(tx ssa.Value) {
+		if held[tx] {
+			return
+		}
+		held[tx] = true
+		if call, ok := tx.(*ssa.Call); ok {
+			for _, arg := range arguments(call) {
+				if isTx(arg.Type()) {
+					outer, _ := origins(arg, nil)
+					for tx := range outer {
+						add(tx)
+					}
+				}
+			}
+		}
+	}
+	add(begin)
+	return held
+}
+
+// releases reports whether a call ends the transaction being walked, rather
+// than a savepoint inside it or one begun separately.
+func (w *walker) releases(call ssa.CallInstruction, chosen choices) bool {
+	ended, known := w.a.ended(w.f, call, chosen)
+	for tx := range ended {
+		if w.held[tx] || w.held == nil && !begunIn(w.f, tx) {
+			return true
+		}
+	}
+	return !known
 }
 
 // assumeBegun: the transaction exists and beginning it did not fail. Otherwise
@@ -81,7 +122,7 @@ func (w *walker) walk(b *ssa.BasicBlock, index int, known facts, chosen choices)
 				// What a callee does before it ends the transaction is
 				// walked in the callee.
 				callees := w.a.callees(w.f, instr)
-				if isFinish(instr) || slices.ContainsFunc(callees, func(g *ssa.Function) bool { return w.a.finishes[g] }) {
+				if w.releases(instr, chosen) {
 					return
 				}
 				w.visit(instr, chosen)

@@ -484,9 +484,24 @@ func (s *TaskService) buildRuntimeMCPOverlayWithQueries(ctx context.Context, qtx
 	if qtx == nil {
 		result, err = s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
 	} else if builder, ok := s.Composio.(transactionalOverlayBuilder); ok {
-		result, err = builder.BuildTaskOverlayWithQueries(ctx, qtx, originatorUserID, agent)
+		// Without a savepoint, a failed read would abort the caller's
+		// transaction and the overlay would no longer be optional.
+		savepoint, beginErr := qtx.BeginSavepoint(ctx)
+		if beginErr != nil {
+			return runtimeMCPOverlayData{}, fmt.Errorf("begin runtime mcp overlay savepoint: %w", beginErr)
+		}
+		result, err = builder.BuildTaskOverlayWithQueries(ctx, qtx.WithTx(savepoint), originatorUserID, agent)
+		// The builder passes over some failed reads. Every read after one fails
+		// too, so what it returned is not the agent's real set of apps.
+		if err == nil && savepoint.Conn().PgConn().TxStatus() == 'E' {
+			err = errors.New("a read failed")
+		}
+		// It only reads, so there is nothing to keep.
+		if rollbackErr := savepoint.Rollback(ctx); rollbackErr != nil {
+			return runtimeMCPOverlayData{}, fmt.Errorf("end runtime mcp overlay savepoint: %w", rollbackErr)
+		}
 	} else {
-		//txconn:ignore the server's builder is transactional; the others keep no state in the database
+		//txconn:ignore the server wires connectedapps, which is transactional
 		result, err = s.Composio.BuildTaskOverlay(ctx, originatorUserID, agent)
 	}
 	if err != nil {
