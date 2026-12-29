@@ -434,6 +434,9 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Steering opens only once the prompt is on the wire and closes as
 		// soon as it answers, so a supplement can never target setup or a
 		// finished turn.
+		// Let the daemon pin the resume pointer while the turn is in flight.
+		// Send it only after setup succeeds, so a failed setup leaves no pinned session.
+		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
