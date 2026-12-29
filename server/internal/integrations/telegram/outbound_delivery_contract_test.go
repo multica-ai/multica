@@ -51,9 +51,9 @@ func (a *auditBot) serve(w http.ResponseWriter, r *http.Request) {
 	a.methods = append(a.methods, method)
 	w.Header().Set("Content-Type", "application/json")
 	switch method {
-	case "sendMessage":
+	case "sendRichMessage":
 		a.sends++
-		a.messages[a.sends] = body["text"].(string)
+		a.messages[a.sends] = sentText(body)
 		if a.serverErrorAfterAccept && a.sends == 1 {
 			// Accepted, then failed on the way back. The message is in the
 			// chat; the caller has no way to know that.
@@ -76,7 +76,7 @@ func (a *auditBot) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: message can't be edited"}`))
 			return
 		}
-		a.messages[int64(body["message_id"].(float64))] = body["text"].(string)
+		a.messages[int64(body["message_id"].(float64))] = sentText(body)
 		if a.failFirstEdit && a.edits == 1 {
 			_, _ = w.Write([]byte(`{"ok":false,"error_code":500,"description":"Internal Server Error"}`))
 			return
@@ -115,7 +115,14 @@ func lapseDeliveryLease(t *testing.T, turnID pgtype.UUID) {
 	}
 }
 
+// auditClock is an Outbound clock that stands still until a test advances it.
 type auditClock struct{ nanos atomic.Int64 }
+
+func newAuditClock() *auditClock {
+	c := &auditClock{}
+	c.nanos.Store(time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC).UnixNano())
+	return c
+}
 
 func (c *auditClock) now() time.Time          { return time.Unix(0, c.nanos.Load()) }
 func (c *auditClock) advance(d time.Duration) { c.nanos.Add(int64(d)) }
@@ -128,8 +135,7 @@ func auditSetup(t *testing.T, bot *auditBot) (*Outbound, *fakeTelegramOutboundQu
 	q := newTelegramOutboundQueries(t)
 	q.channelOrigin = true
 	o := NewOutbound(q, nil, srv.URL, srv.Client(), nil)
-	c := &auditClock{}
-	c.nanos.Store(time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC).UnixNano())
+	c := newAuditClock()
 	o.now = c.now
 	o.wait = func(_ context.Context, d time.Duration) error { c.advance(d); return nil }
 	return o, q, c, srv

@@ -43,11 +43,13 @@ export function useTypeLabels(): Record<InboxItemType, string> {
     autopilot_paused: t(($) => $.types.autopilot_paused),
     autopilot_quota_exceeded: t(($) => $.types.autopilot_quota_exceeded),
     app_tool_calls_quota_exceeded: t(($) => $.types.app_tool_calls_quota_exceeded),
+    storage_quota_exceeded: t(($) => $.types.storage_quota_exceeded),
     children_done: t(($) => $.types.children_done),
     blockers_done: t(($) => $.types.blockers_done),
     project_owner_joined: t(($) => $.types.project_owner_joined),
     app_action_requested: t(($) => $.types.app_action_requested),
     agent_question: t(($) => $.types.agent_question),
+    question_follow_up: t(($) => $.types.question_follow_up),
     app_action_reminder: t(($) => $.types.app_action_reminder),
     app_connect_requested: t(($) => $.types.app_connect_requested),
     app_action_result: t(($) => $.types.app_action_result),
@@ -155,13 +157,31 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       return <span>{typeLabels[item.type]}</span>;
     }
     case "autopilot_quota_exceeded":
-      return <span>{t(($) => $.labels.autopilot_quota_blocked)}</span>;
+      return (
+        <span>
+          {details.autopilot_title
+            ? t(($) => $.labels.autopilot_quota_not_run, { title: details.autopilot_title })
+            : t(($) => $.labels.autopilot_quota_blocked)}
+        </span>
+      );
     case "app_tool_calls_quota_exceeded":
       return <span>{t(($) => $.labels.app_tool_calls_quota_blocked)}</span>;
+    case "storage_quota_exceeded":
+      return <span>{t(($) => $.labels.storage_quota_blocked)}</span>;
     case "children_done": {
       // The stage arrives as a JSON number; details are typed as strings.
       const stage = details.stage != null ? String(details.stage) : "";
       if (stage) return <span>{t(($) => $.labels.children_done_stage, { stage })}</span>;
+      if (details.timing === "delivered") {
+        const undelivered = Number(details.undelivered) || 0;
+        return (
+          <span>
+            {undelivered > 0
+              ? t(($) => $.labels.children_stopped, { undelivered })
+              : t(($) => $.labels.children_delivered)}
+          </span>
+        );
+      }
       return <span>{typeLabels[item.type]}</span>;
     }
     default:

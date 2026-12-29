@@ -24,9 +24,9 @@ func (s *TaskService) EnqueueAcceptedComment(ctx context.Context, issue db.Issue
 		if issue.AssigneeID != accepted.AgentID {
 			return db.AgentTaskQueue{}, fmt.Errorf("accepted comment recipient is no longer assigned")
 		}
-		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", pgtype.UUID{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, &accepted)
+		return s.enqueueIssueTaskWithCommentPlan(ctx, issue, accepted.CommentID, nil, false, "", RunActor{}, pgtype.UUID{}, pgtype.Timestamptz{}, origin, false, false, &accepted)
 	}
-	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", pgtype.UUID{}, pgtype.UUID{}, origin, false, false, &accepted)
+	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, accepted.AgentID, accepted.CommentID, nil, squadID.Valid, squadID, false, "", RunActor{}, pgtype.UUID{}, origin, false, false, &accepted)
 }
 
 func (s *TaskService) attributionForAcceptedComment(ctx context.Context, accepted db.CommentDeliveryObligation, source attribution.Source) (attribution.Result, error) {
@@ -166,6 +166,13 @@ func (s *TaskService) WithAcceptedCommentWrite(ctx context.Context, issue db.Iss
 	}
 	if err := write(q, head); err != nil {
 		return err
+	}
+	// A run carries the comment from here on, so a receipt from a run that
+	// missed it no longer offers a manual resend.
+	if accepted.ActorType == "member" {
+		if err := q.DeleteMissedTaskSupplement(ctx, db.DeleteMissedTaskSupplementParams{CommentID: accepted.CommentID, WorkspaceID: accepted.WorkspaceID, AgentID: accepted.AgentID}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

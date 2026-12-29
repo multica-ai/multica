@@ -5,6 +5,7 @@ import {
   createShortcutSequence,
   formatShortcut,
   isShortcutAllowedForAction,
+  isShortcutSafeInEditable,
   isReservedShortcut,
   parseLegacyShortcut,
   SHORTCUT_ACTIONS,
@@ -12,6 +13,7 @@ import {
   shortcutChordEquals,
   shortcutFromEvent,
   shortcutMatchesEvent,
+  shortcutModifiersMatchEvent,
 } from "./definitions";
 import {
   configureShortcutPlatform,
@@ -138,6 +140,21 @@ describe("keyboard shortcut definitions", () => {
 
   it("keeps the plain inbox archive key out of editable controls", () => {
     expect(SHORTCUT_ACTION_BY_ID.archiveInboxItem.allowInEditable).toBe(false);
+  });
+
+  it("lets only Command/Control chords run inside editable controls", () => {
+    expect(isShortcutSafeInEditable(createShortcutChord("/", { primary: true }))).toBe(true);
+    expect(isShortcutSafeInEditable(createShortcutChord("/", { control: true, alt: true }))).toBe(true);
+    for (const typed of [
+      createShortcutChord("]"),
+      createShortcutChord("B", { shift: true }),
+      createShortcutChord("B", { alt: true }),
+      null,
+    ]) {
+      expect(isShortcutSafeInEditable(typed)).toBe(false);
+    }
+    // Existing plain-key bindings for the sidebar stay valid outside editors.
+    expect(isShortcutAllowedForAction("toggleRightSidebar", createShortcutChord("]"))).toBe(true);
   });
 
   it("strictly distinguishes Command and Control on macOS", () => {
@@ -466,6 +483,16 @@ describe("keyboard shortcut definitions", () => {
     ).toBe(false);
   });
 
+  it("matches the exact modifiers before the action key without firing the shortcut", () => {
+    const shortcut = createShortcutChord("Enter", { primary: true, alt: true });
+    const held = keyEvent("Alt", { metaKey: true, altKey: true });
+    expect(shortcutModifiersMatchEvent(shortcut, held, "macos")).toBe(true);
+    expect(shortcutMatchesEvent(shortcut, held, "macos")).toBe(false);
+    expect(shortcutModifiersMatchEvent(shortcut, held, "linux")).toBe(false);
+    const extra = keyEvent("Shift", { metaKey: true, altKey: true, shiftKey: true });
+    expect(shortcutModifiersMatchEvent(shortcut, extra, "macos")).toBe(false);
+  });
+
   it("treats AltGraph as Option on macOS but as character input elsewhere", () => {
     const altGraph = (fields: Parameters<typeof keyEvent>[1]) => ({
       ...keyEvent("©", { code: "KeyG", altKey: true, ...fields }),
@@ -475,6 +502,8 @@ describe("keyboard shortcut definitions", () => {
       createShortcutChord("G", { primary: true, alt: true }),
     );
     expect(shortcutFromEvent(altGraph({ ctrlKey: true }), "windows")).toBeNull();
+    const shortcut = createShortcutChord("Enter", { primary: true, alt: true });
+    expect(shortcutModifiersMatchEvent(shortcut, altGraph({ ctrlKey: true }), "windows")).toBe(false);
   });
 
   it("allows recording bare Cmd/Ctrl+P for an action on desktop only", () => {

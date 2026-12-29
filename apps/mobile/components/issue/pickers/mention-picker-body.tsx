@@ -125,7 +125,9 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
     const timer = setTimeout(() => {
       void api
         .searchIssues(
-          { q: trimmed, limit: 8, include_closed: false },
+          // An issue is mentioned by its key or title, and rows do not show
+          // comment matches, so missing them needs no notice.
+          { q: trimmed, limit: 8, include_closed: false, allow_partial: true },
           { signal: ac.signal },
         )
         .then((res) => {

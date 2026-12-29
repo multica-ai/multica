@@ -5,7 +5,7 @@
  *   - Live (under the StatusPill while a task is in flight), AND
  *   - Persisted (under the assistant bubble once the message has landed)
  *
- * Process steps (thinking / tool_use / tool_result / error) collapse
+ * Process steps (everything but text) collapse
  * behind a single "N steps" toggle. Final text is NOT rendered here —
  * the parent renders the assistant message's `content` (or the latest
  * streaming text) as its own markdown block.
@@ -88,6 +88,8 @@ function StepRow({ item }: { item: TaskMessagePayload }) {
       return <ToolResultRow item={item} />;
     case "error":
       return <ErrorRow item={item} />;
+    case "notice":
+      return <NoticeRow item={item} />;
     default:
       return null;
   }
@@ -229,6 +231,23 @@ function ErrorRow({ item }: { item: TaskMessagePayload }) {
       />
       <Text className="flex-1 text-xs text-destructive" numberOfLines={3}>
         {item.content || t("timeline.error")}
+      </Text>
+    </View>
+  );
+}
+
+function NoticeRow({ item }: { item: TaskMessagePayload }) {
+  if (!item.content) return null;
+  return (
+    <View className="py-0.5 flex-row items-start gap-1.5">
+      <Ionicons
+        name="warning-outline"
+        size={12}
+        color="#71717a"
+        style={{ marginTop: 2 }}
+      />
+      <Text className="flex-1 text-xs text-muted-foreground">
+        {item.content.trim()}
       </Text>
     </View>
   );

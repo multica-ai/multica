@@ -306,13 +306,14 @@ func splitBriefSections(text string) []string {
 }
 
 // ExcludeRuntimeFilesFromGit keeps files the daemon places in the workdir —
-// the rule files, a steering hooks file — out of the agent's commits when the
-// workdir is the user's repository. patterns are gitignore patterns. It adds a
-// core.excludesFile to agentEnv through GIT_CONFIG_COUNT (git 2.31+), so only
-// git run by the agent sees it. A .gitignore or .git/info/exclude would also
-// hide the files from agy's own file viewer, which honors git ignore files but
-// not configuration passed in the environment; the agent must still be able to
-// open the on-demand and demoted rule files.
+// the rule files, a steering hooks file, a local worktree's sidecars — out of
+// the agent's commits when the workdir is the user's repository. patterns are
+// gitignore patterns. It adds a core.excludesFile to agentEnv through
+// GIT_CONFIG_COUNT (git 2.31+), so only git run by the agent sees it. A
+// .gitignore or .git/info/exclude would also hide the files from agy's own file
+// viewer, which honors git ignore files but not configuration passed in the
+// environment; the agent must still be able to open the on-demand and demoted
+// rule files.
 //
 // The override replaces whatever core.excludesFile the user configured, so the
 // new file, written under envRoot, starts with that file's patterns.
@@ -323,10 +324,9 @@ func ExcludeRuntimeFilesFromGit(agentEnv map[string]string, workDir, envRoot str
 	}
 	var content strings.Builder
 	if base := userGitExcludesFile(workDir, env); base != "" {
-		data, err := os.ReadFile(base)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("read git excludes file %s: %w", base, err)
-		}
+		// A file the daemon cannot read is one the agent's git cannot read
+		// either; git goes on without it, so its absence must not fail the run.
+		data, _ := os.ReadFile(base)
 		content.Write(data)
 		if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
 			content.WriteString("\n")

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { api } from "@multica/core/api";
 import { createAuthStore, registerAuthStore } from "@multica/core/auth";
+import { createChatStore, registerChatStore, useChatStore } from "@multica/core/chat";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
@@ -263,6 +264,83 @@ describe("TeamPanel agent menu", () => {
     expect(
       Array.from(menu.querySelectorAll('[role="menuitem"]'), (el) => el.textContent?.trim()),
     ).toEqual(["Open in new tab", "Settings", "Duplicate"]);
+  });
+
+  it("navigates straight to the Chat tab instead of opening an orphan floating window on wide touch viewports", async () => {
+    const authStore = createAuthStore({
+      api,
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    authStore.setState({
+      user: {
+        id: "user-1",
+        name: "Owner",
+        email: "owner@example.com",
+        avatar_url: null,
+        onboarded_at: new Date(NOW).toISOString(),
+        onboarding_questionnaire: {},
+        language: null,
+        profile_description: "",
+        timezone: null,
+        created_at: new Date(NOW).toISOString(),
+        updated_at: new Date(NOW).toISOString(),
+      },
+    });
+    registerAuthStore(authStore);
+
+    const chatStore = createChatStore({
+      storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    });
+    chatStore.setState({ floatingChatEnabled: true, isOpen: false });
+    registerChatStore(chatStore);
+
+    vi.mocked(adapter.push).mockClear();
+    seedAgents(1);
+    qc.setQueryData<Agent[]>(agentListOptions(WS).queryKey, (current = []) =>
+      current.map((agent) => ({ ...agent, owner_id: "user-1" })),
+    );
+    qc.setQueryData(memberListOptions(WS).queryKey, [
+      {
+        id: "m-1",
+        workspace_id: WS,
+        user_id: "user-1",
+        role: "owner",
+        name: "Owner",
+        email: "owner@example.com",
+        avatar_url: null,
+        created_at: new Date(NOW).toISOString(),
+      },
+    ]);
+
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 951 });
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: query === "(pointer: coarse)",
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList);
+
+    try {
+      renderPanel([runtime()]);
+      fireEvent.contextMenu(screen.getByText("running agent 1"), { clientX: 20, clientY: 40 });
+      const menu = await screen.findByRole("menu");
+      fireEvent.click(within(menu).getByRole("menuitem", { name: "Chat with running agent 1" }));
+
+      expect(useChatStore.getState().selectedAgentId).toBe("running-0");
+      expect(useChatStore.getState().isOpen).toBe(false);
+      expect(adapter.push).toHaveBeenCalledWith("/acme/chat");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+    }
   });
 });
 

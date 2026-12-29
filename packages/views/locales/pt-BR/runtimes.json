@@ -276,7 +276,9 @@
     "running_chip_one": "· {{count}} em execução",
     "running_chip_other": "· {{count}} em execução",
     "queued_chip_one": "· {{count}} na fila",
-    "queued_chip_other": "· {{count}} na fila"
+    "queued_chip_other": "· {{count}} na fila",
+    "registration_error_title": "Falha ao registrar o runtime personalizado",
+    "registration_error_hint": "Verifique se o comando está instalado e no PATH usado pelo daemon desta máquina e reinicie o daemon. Se o comando estiver incorreto, um administrador do espaço de trabalho pode corrigi-lo no runtime personalizado."
   },
   "detail_page": {
     "not_found_title": "Runtime não encontrado",
@@ -706,7 +708,6 @@
     "reset_since": "Reiniciado desde o último relato",
     "verdict_ahead": "{{pct}}% acima do ritmo · esgota em cerca de {{duration}}",
     "verdict_on_pace": "No ritmo para durar até o reinício",
-    "verdict_limited": "Retoma após o reinício",
     "credits": "Créditos",
     "credits_balance": "{{balance}} restantes",
     "credits_unlimited": "Ilimitados",
@@ -719,15 +720,17 @@
     "remaining": "{{pct}}% restante",
     "remaining_short": "{{pct}}% rest.",
     "reset_short": "Reiniciado",
-    "bar_trigger": "Cota",
-    "bar_aria": "Cota restante dos ambientes",
-    "bar_provider_remaining": "{{provider}} {{pct}}% rest.",
-    "bar_provider_limited": "{{provider}} no limite",
     "tab_my_online": "Meus online",
     "tab_others": "Outros",
     "group_my_offline": "Meus ambientes offline",
     "group_shared": "Compartilhados no espaço",
     "empty_my_online": "Nenhum ambiente pessoal online",
-    "manage_runtimes": "Gerenciar ambientes"
+    "manage_runtimes": "Gerenciar ambientes",
+    "rail_trigger": "Cota dos ambientes",
+    "online_count": "{{count}} online",
+    "short_session_hours": "{{hours}} h",
+    "partial_limit": "Limite parcial",
+    "synced_ago": "Sincronizado {{ago}}",
+    "verdict_ahead_short": "Acima do ritmo · acaba em ~{{duration}}"
   }
 }

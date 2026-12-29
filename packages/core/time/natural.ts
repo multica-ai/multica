@@ -480,6 +480,10 @@ function parseCoreRules(
   const defaultHour = mode === "date_only" ? 0 : DEFAULT_NATURAL_MORNING_HOUR;
   const todayStart = startOfLocalDay(now);
 
+  // "this evening" means today's evening, like "today evening". Left to chrono it
+  // came back as a 9:00 AM default (or "past"), and "this morning" rolled to tomorrow.
+  text = text.replace(/^this (morning|afternoon|evening|night)$/, "today $1");
+
   // 1. Half an hour
   if (
     /^(?:in\s+)?(?:half an hour|half hour|半小时后?|半個?小時後?)$/.test(text)

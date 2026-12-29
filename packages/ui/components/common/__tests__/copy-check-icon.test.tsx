@@ -5,7 +5,7 @@ import { CopyCheckIcon } from "../copy-check-icon";
 afterEach(cleanup);
 
 describe("CopyCheckIcon", () => {
-  it("swaps from Copy to Check with text-success and motion-reduce animation guard", () => {
+  it("swaps from Copy to Check in neutral currentColor with motion-reduce animation guard", () => {
     const { container, rerender } = render(<CopyCheckIcon copied={false} />);
     const root = container.querySelector('[data-slot="copy-check-icon"]');
     expect(root).not.toBeNull();
@@ -18,7 +18,7 @@ describe("CopyCheckIcon", () => {
     expect(container.querySelector(".icon-copy")).toBeNull();
     const check = container.querySelector(".icon-check");
     expect(check).not.toBeNull();
-    expect(check!.getAttribute("class")).toContain("text-success");
+    expect(check!.getAttribute("class")).not.toContain("text-success");
     expect(check!.getAttribute("class")).toContain("zoom-in-50");
     expect(check!.getAttribute("class")).toContain("motion-reduce:animate-none!");
 

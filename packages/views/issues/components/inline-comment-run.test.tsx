@@ -124,6 +124,18 @@ describe("InlineCommentRun", () => {
     expect(await screen.findByTestId("step-body")).toHaveTextContent("Checking the PR changes. Reviewing migration safety.");
   });
 
+  it("lists a runtime notice as a step but never as what the agent is doing", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue([
+      { task_id: id, issue_id: "issue", seq: 1, type: "text", content: "Checking navigation." },
+      { task_id: id, issue_id: "issue", seq: 2, type: "notice", content: "Warning: MCP server docs failed to start." },
+    ]);
+    setup(task());
+    expect(await screen.findByText("Checking navigation.")).toBeInTheDocument();
+    expect(screen.queryByText(/MCP server docs/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /View activity/ }));
+    expect((await screen.findByText(/MCP server docs/)).closest("summary")).not.toBeNull();
+  });
+
   it("says a tool call's details are hidden instead of opening empty bodies", async () => {
     vi.mocked(api.listTaskMessages).mockResolvedValue([
       { task_id: id, issue_id: "issue", seq: 1, type: "tool_use", tool: "Bash", details_hidden: true },
@@ -301,6 +313,19 @@ describe("InlineCommentRun", () => {
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: /View activity/ })).toHaveAttribute("aria-expanded", "false");
   });
+  it("loads an ended run's log once however often it is reopened", async () => {
+    vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
+    setup(task({ status: "completed", completed_at: "2026-09-07T00:01:23Z" }));
+    expect(api.listTaskMessages).not.toHaveBeenCalled();
+    const toggle = screen.getByRole("button", { name: /View activity/ });
+    fireEvent.click(toggle);
+    await screen.findByText("Checking navigation.");
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
+    await act(async () => {});
+    expect(api.listTaskMessages).toHaveBeenCalledTimes(1);
+  });
   it.each(["running", "completed", "failed"] as const)("opens the full log from the %s run row without expanding it", async (status) => {
     vi.mocked(api.listTaskMessages).mockResolvedValue(messages);
     setup(task({ status, completed_at: status === "running" ? null : "2026-09-07T00:01:23Z" }));
@@ -473,7 +498,7 @@ describe("InlineCommentRun", () => {
   it("keeps the raw error in view when recovery needs a configuration change", () => {
     setup(task({ status: "failed", failure_reason: "agent_error.provider_auth_or_access",
       error: "Invalid API key · Please run /login", completed_at: "2026-09-07T00:00:06Z" }));
-    expect(screen.getByText("Provider auth failed")).toBeInTheDocument();
+    expect(screen.getByText("Provider authentication or access failed")).toBeInTheDocument();
     expect(screen.getByText("Invalid API key · Please run /login")).toBeInTheDocument();
   });
 

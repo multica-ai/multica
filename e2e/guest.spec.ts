@@ -329,6 +329,14 @@ test.describe("as a guest", () => {
     // The doc search fires DOC_SEARCH_DEBOUNCE_MS (300 ms) after the last keystroke.
     await page.waitForTimeout(500);
     await expectClean(seen);
+
+    // Settings search in ⌘K keeps personal settings and hides workspace settings.
+    await input.fill("Git");
+    const settingHits = page.locator('[cmdk-item][data-value^="setting:"]');
+    await expect
+      .poll(() => settingHits.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-value"))))
+      .toEqual(["setting:profile#git-identity"]);
+    await expectClean(seen);
   });
 
   test("a guest can annotate a read-only description without editing it", async ({ page }) => {

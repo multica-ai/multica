@@ -7,7 +7,7 @@
  * the platform wiring web owns: the site suffix, the unknown-route and
  * navigation behavior of `document.title`.
  */
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { render, waitFor } from "@testing-library/react";
 
 const route = vi.hoisted(() => ({ pathname: "/acme/issues", search: "" }));
@@ -106,7 +106,58 @@ describe("formatDocumentTitle", () => {
   });
 });
 
+/**
+ * Make `document.title` read back the way Chromium does: every code point
+ * <= U+0020 and U+007F folds into one space and the ends are trimmed, which is
+ * more than the HTML spec's (and jsdom's) ASCII-whitespace folding. Writes stop
+ * reaching the DOM after a cap, so a title loop fails the test instead of
+ * hanging it.
+ */
+function emulateChromiumTitleCanonicalization() {
+  const native = Object.getOwnPropertyDescriptor(Document.prototype, "title")!;
+  const stats = { writes: 0 };
+  Object.defineProperty(document, "title", {
+    configurable: true,
+    get() {
+      return (native.get!.call(this) as string)
+        // eslint-disable-next-line no-control-regex -- emulating C0 folding is the point
+        .replace(/[\u0000-\u0020\u007f]+/g, " ")
+        .trim();
+    },
+    set(value: string) {
+      stats.writes += 1;
+      if (stats.writes <= 50) native.set!.call(this, value);
+    },
+  });
+  return stats;
+}
+
 describe("WorkspaceDocumentTitle", () => {
+  afterEach(() => {
+    // Drop the per-instance override, falling back to Document.prototype.
+    delete (document as { title?: string }).title;
+  });
+
+  it("settles when the browser canonicalizes the title on read", async () => {
+    open("/acme/agents/a1");
+    presentation.title = "Example\u0006Agent";
+    const chromium = emulateChromiumTitleCanonicalization();
+
+    render(<WorkspaceDocumentTitle />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(document.title).toBe("Example Agent | Multica");
+    expect(chromium.writes).toBe(1);
+
+    // An external write is still undone, once.
+    document.title = SITE_TITLE;
+    await waitFor(() => {
+      expect(document.title).toBe("Example Agent | Multica");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chromium.writes).toBe(3);
+  });
+
   it("names the tab after the open issue", () => {
     open("/acme/issues/MUL-123");
     presentation.title = "MUL-123: Fix login";

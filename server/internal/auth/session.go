@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -34,12 +35,37 @@ import (
 // used at any point inside the second half of their lifetime get the full
 // TTL from that moment.
 
+// Session issuance channels carried in SessionClientClaim.
+const (
+	// SessionClientLogin is the browser cookie a sign-in (verification code,
+	// Google, or the second factor after either) sets. It is never returned
+	// in a response body, by the sign-in or by a later renewal.
+	SessionClientLogin = "login"
+	// SessionClientLoginToken is the session a sign-in returns in its
+	// response body: the token Desktop keeps and the one the login page can
+	// forward to a CLI callback. It is a separate session from the cookie,
+	// so a body token replayed as a cookie is still told apart.
+	SessionClientLoginToken = "login_token"
+	// SessionClientHandoff is a session minted from an existing browser
+	// session for the CLI callback or a Desktop deep link.
+	SessionClientHandoff = "handoff"
+	// SessionClientCLICode is a session redeemed by `multica login --remote`
+	// with a one-time code.
+	SessionClientCLICode = "cli_code"
+)
+
 const (
 	// sessionIDClaim carries a per-login identifier that is STABLE across
 	// renewals and changes only when the user authenticates again. It is
 	// what the CSRF token is bound to, so re-signing the auth cookie does
 	// not invalidate CSRF tokens other tabs are already holding.
 	sessionIDClaim = "sid"
+
+	// SessionClientClaim records how a session was issued (one of the
+	// SessionClient* values). Audit records and request logs read it to tell
+	// a token handed to the CLI or Desktop from a browser login. Renewal
+	// copies it forward; sessions issued before it existed carry none.
+	SessionClientClaim = "client"
 
 	// sessionRenewCheckDivisor derives the client-side re-check cadence
 	// from the configured TTL: a client that checks every TTL/10 gets
@@ -197,10 +223,22 @@ func SessionIDFromToken(tokenString string) string {
 	return sid
 }
 
+// RenewBearerSessionToken renews a session for a client that gets the new
+// token in a response body. SessionClientLogin marks a session only ever held
+// in a browser cookie, so one presented as a bearer token renews as
+// SessionClientLoginToken instead of keeping that standing.
+func RenewBearerSessionToken(claims jwt.MapClaims) (string, time.Time, error) {
+	if claims[SessionClientClaim] == SessionClientLogin {
+		claims = maps.Clone(claims)
+		claims[SessionClientClaim] = SessionClientLoginToken
+	}
+	return RenewSessionToken(claims)
+}
+
 // RenewSessionToken re-signs the identity carried by claims with a fresh
 // lifetime, returning the new token and its expiry.
 //
-// Only `exp` and `iat` move. `sub`, `email`, `name` and `sid` are copied
+// Only `exp` and `iat` move. `sub`, `email`, `name`, `sid` and `client` are copied
 // forward verbatim, which is what makes renewal free of any database read:
 // the claims were signed by this server, so they are already authoritative
 // for exactly the fields the auth middleware reads back out.
@@ -245,6 +283,9 @@ func RenewSessionToken(claims jwt.MapClaims) (string, time.Time, error) {
 	}
 	if name, ok := claims["name"].(string); ok && name != "" {
 		next["name"] = name
+	}
+	if client, ok := claims[SessionClientClaim].(string); ok && client != "" {
+		next[SessionClientClaim] = client
 	}
 
 	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, next).SignedString(JWTSecret())

@@ -72,6 +72,38 @@ func projectOutbound(eventType string, payload any) any {
 	return projected
 }
 
+// An outboundEvent belongs to one synchronous fanout. Resolve both the
+// audience and any redactions from the exact frame the listener encoded.
+// Most events don't need either lookup, so decode only on first use.
+type outboundEvent struct {
+	events.Event
+	frame  []byte
+	parsed *outboundPayload
+}
+
+type outboundPayload struct {
+	top   map[string]json.RawMessage
+	issue map[string]json.RawMessage
+}
+
+func (e *outboundEvent) payload() (*outboundPayload, error) {
+	if e.parsed == nil {
+		var wire struct {
+			Payload map[string]json.RawMessage `json:"payload"`
+		}
+		// frame is produced by json.Marshal. A non-object payload carries
+		// no named references, just as a null or absent payload does.
+		if err := json.Unmarshal(e.frame, &wire); err != nil {
+			if _, nonObject := err.(*json.UnmarshalTypeError); !nonObject {
+				return nil, err
+			}
+			wire.Payload = nil
+		}
+		e.parsed = &outboundPayload{top: wire.Payload, issue: jsonObject(wire.Payload["issue"])}
+	}
+	return e.parsed, nil
+}
+
 // isChatPrivateEvent reports whether e carries chat session content that only
 // the session's creator may receive. Every chat:* event qualifies, including
 // ones added later. Of the task events only task:message does: it streams the
@@ -86,6 +118,14 @@ func isChatPrivateEvent(e events.Event) bool {
 	return e.Type == protocol.EventTaskMessage && e.ChatSessionID != ""
 }
 
+// internalOnlyEvents are consumed purely by in-process bus.Subscribe listeners
+// (such as channel progress indicators) and have no external WebSocket clients.
+// Skipping them in SubscribeAll avoids pointless JSON marshaling, private-project
+// audience lookups, Redis relay writes, and workspace-wide WebSocket fanout.
+var internalOnlyEvents = map[string]bool{
+	protocol.EventTaskProgress: true,
+}
+
 // memberPrivateEvents never leave their member, so one published without
 // MemberPrivateUserID is dropped instead of reaching the workspace.
 var memberPrivateEvents = map[string]bool{
@@ -93,6 +133,7 @@ var memberPrivateEvents = map[string]bool{
 	protocol.EventPinCreated:                 true,
 	protocol.EventPinDeleted:                 true,
 	protocol.EventPinReordered:               true,
+	protocol.EventProjectAccessRevoked:       true,
 	protocol.EventTaskOwnerCompleted:         true,
 }
 
@@ -118,20 +159,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 	// Personal events should NOT be broadcast to the whole workspace.
 	personalEvents := map[string]bool{
-		protocol.EventInboxNew:           true,
-		protocol.EventInboxRead:          true,
-		protocol.EventInboxUnread:        true,
-		protocol.EventInboxArchived:      true,
-		protocol.EventInboxUnarchived:    true,
-		protocol.EventInboxDeleted:       true,
-		protocol.EventInboxBatchRead:     true,
-		protocol.EventInboxBatchArchived: true,
-		protocol.EventInboxSnoozed:       true,
-		protocol.EventInboxUnsnoozed:     true,
-		protocol.EventInvitationCreated:  true,
-		protocol.EventInvitationRevoked:  true,
-		protocol.EventIssueUnreadChanged: true,
-		protocol.EventAccountDeleted:     true,
+		protocol.EventProjectChatActivity: true,
+		protocol.EventInboxNew:            true,
+		protocol.EventInboxRead:           true,
+		protocol.EventInboxUnread:         true,
+		protocol.EventInboxArchived:       true,
+		protocol.EventInboxUnarchived:     true,
+		protocol.EventInboxDeleted:        true,
+		protocol.EventInboxBatchRead:      true,
+		protocol.EventInboxBatchArchived:  true,
+		protocol.EventInboxSnoozed:        true,
+		protocol.EventInboxUnsnoozed:      true,
+		protocol.EventInvitationCreated:   true,
+		protocol.EventInvitationRevoked:   true,
+		protocol.EventIssueUnreadChanged:  true,
+		protocol.EventAccountDeleted:      true,
 	}
 
 	// account:deleted — closes every realtime connection of the deleted
@@ -304,8 +346,9 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 	// SubscribeAll handles workspace-broadcast for non-personal events.
 	bus.SubscribeAll(func(e events.Event) {
-		// Skip personal events — they are handled by type-specific listeners above.
-		if personalEvents[e.Type] {
+		// Skip personal events (handled by type-specific listeners above) and
+		// internal-only events (consumed only by in-process bus subscribers).
+		if personalEvents[e.Type] || internalOnlyEvents[e.Type] {
 			return
 		}
 
@@ -326,6 +369,9 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			if e.ChatSessionOwnerID == "" || e.WorkspaceID == "" {
 				slog.Warn("realtime: dropping chat event without session owner",
 					"event_type", e.Type, "chat_session_id", e.ChatSessionID, "task_id", e.TaskID)
+				return
+			}
+			if !chatOwnerMayReceive(projectAudience, e) {
 				return
 			}
 			data, err := json.Marshal(map[string]any{"type": e.Type, "payload": projectOutbound(e.Type, e.Payload), "actor_id": e.ActorID, "actor_type": e.ActorType})
@@ -350,6 +396,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			return
 		}
 
+		out := &outboundEvent{Event: e, frame: data}
 		if e.MemberPrivateUserID != "" || memberPrivateEvents[e.Type] {
 			if e.MemberPrivateUserID == "" || e.WorkspaceID == "" {
 				slog.Warn("realtime: dropping member-private event without recipient", "event_type", e.Type)
@@ -360,7 +407,7 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			// receive completion signals for a private issue.
 			if e.Type == protocol.EventTaskOwnerCompleted && projectAudience != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
-				recipients, private, err := projectAudience.Audience(ctx, e)
+				recipients, private, err := projectAudience.Audience(ctx, out)
 				cancel()
 				if err != nil {
 					logAudienceFailure(e, err)
@@ -377,12 +424,12 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 
 		if projectAudience != nil && e.WorkspaceID != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), audienceResolveTimeout)
-			recipients, private, err := projectAudience.Audience(ctx, e)
+			recipients, private, err := projectAudience.Audience(ctx, out)
 			var refReaders map[string]map[string]bool
 			if err == nil {
-				refReaders, err = projectAudience.IssueRefReaders(ctx, e)
+				refReaders, err = projectAudience.IssueRefReaders(ctx, out)
 			}
-			moved := len(refReaders) > 0 && duplicateMarkMoved(e)
+			moved := len(refReaders) > 0 && duplicateMarkMoved(out)
 			perReader := moved && anyRefReader(refReaders)
 			if err == nil && perReader && !private {
 				recipients, err = projectAudience.Members(ctx, e.WorkspaceID)
@@ -394,11 +441,11 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 			}
 			if perReader {
 				realtime.M.RecordEvent(e.Type)
-				sendPerReader(b, e, data, recipients, refReaders)
+				sendPerReader(b, out, recipients, refReaders)
 				return
 			}
 			if len(refReaders) > 0 {
-				if data, err = strippedFrame(e, !moved, func(id string) bool { return refReaders[id] != nil }); err != nil {
+				if data, err = strippedFrame(out, !moved, func(id string) bool { return refReaders[id] != nil }); err != nil {
 					slog.Error("failed to marshal event", "event_type", e.Type, "error", err)
 					return
 				}

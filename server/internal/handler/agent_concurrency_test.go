@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestCreateAgent_MaxConcurrentTasksBoundsAndDefault(t *testing.T) {
@@ -60,7 +62,7 @@ func TestCreateAgent_MaxConcurrentTasksBoundsAndDefault(t *testing.T) {
 				t.Fatalf("decode response: %v", err)
 			}
 			t.Cleanup(func() {
-				testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, response.ID)
+				testPool.Exec(context.Background(), testutil.DeleteAgentByID, response.ID)
 			})
 			if response.MaxConcurrentTasks != tt.want {
 				t.Fatalf("max_concurrent_tasks = %d, want %d", response.MaxConcurrentTasks, tt.want)

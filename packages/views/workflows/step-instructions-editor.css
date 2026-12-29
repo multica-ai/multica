@@ -11,3 +11,12 @@
   pointer-events: none;
   height: 0;
 }
+
+.step-instructions-editor .is-editor-empty:first-child[data-placeholder]:not([data-placeholder=""])::after {
+  content: attr(data-placeholder);
+  display: block;
+  visibility: hidden;
+  pointer-events: none;
+  min-height: 1lh;
+  margin-top: -1lh;
+}

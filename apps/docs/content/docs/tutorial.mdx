@@ -159,7 +159,7 @@ The site starts from shadcn's Next.js template so Engineer builds design and con
 <Steps>
 <Step>
 
-Click **New issue** at the top of the app rail (shortcut `C`). In the default **Create with agent** mode, you do not need to write a title: pick **Engineer** under **Created by** and write your requirements directly into the prompt (you can click **Switch to Manual** at the bottom anytime):
+Click **New issue** at the top of the app rail (shortcut `C`). Pick **Engineer** under **Assign to** at the top, leave the title blank so Multica generates one automatically, and write your requirements directly into the description:
 
 ```text
 Work in the personal-website repository registered in this workspace.
@@ -192,7 +192,7 @@ Open a pull request when it is ready.
 
 Notice the three ingredients of a strong prompt: hard constraints (start from the template), concrete content requirements, and deliberate open space (layout and typography left to Engineer). State intent and boundaries; leave implementation choices to the agent.
 
-![New issue dialog in Create with agent mode with Engineer selected](/images/docs/tutorial-new-issue-agent-mode.webp)
+![New issue dialog with Engineer assigned](/images/docs/tutorial-new-issue-agent-mode.webp)
 
 </Step>
 <Step>
@@ -382,7 +382,7 @@ Review third-party skill files before importing them: Multica delivers skill con
 
 Now give **Website Team** a complete feature: convert the portfolio into a reusable template with placeholder identity (`Alex Rivera`) and email (`hello@example.com`), keeping layout and typography untouched.
 
-Press `C` to open **New issue**, stay in **Create with agent** mode, pick **Website Team** under **Created by**, and describe the request. A squad works anywhere an individual assignee does.
+Press `C` to open **New issue**, pick **Website Team** under **Assign to**, and describe the request. A squad works anywhere an individual assignee does.
 
 Multica creates `SITE-2` assigned to **Website Team**. From that moment, **Lead** drives the entire loop automatically:
 
@@ -428,7 +428,7 @@ Autopilots also support GitHub/GitLab/generic **webhooks** and can target a **Sq
 
 ## Working with other people
 
-So far you have been the only human in the workspace. Click the **Invite member** icon in the **Team** panel header — or open **Settings → Members** — to invite teammates by email. Choose **Member**, **Admin**, or a project-scoped **Guest** (scoped only to shared projects; on Multica Cloud, guests need the Business plan and don't take a seat, see [Plans and billing](/billing)):
+So far you have been the only human in the workspace. Click the **Invite member** icon in the **Team** panel header — or open **Settings → Members** — to invite teammates by email. Choose **Member**, **Admin**, or a project-scoped **Guest** (scoped only to shared projects; on Multica Cloud, guests need the Business or Scale plan and don't take a seat, see [Plans and billing](/billing)):
 
 ![Settings -> Members with the Invite member dialog open showing Member, Admin, and Guest roles](/images/docs/tutorial-invite-member.webp)
 

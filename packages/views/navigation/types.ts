@@ -21,15 +21,20 @@ export interface NavigationAdapter {
    *     modifier-click on links and mentions should use).
    *   - `true` → foreground tab (explicit "Open in new tab" toolbar buttons,
    *     where the user is asking to move into the new context).
+   * `opts.allowDuplicate` bypasses same-workspace resource deduplication so an
+   * explicit "Open in new tab" action on an already-open doc creates and
+   * activates a fresh tab instead of silently staying on the current one.
    * Cross-workspace paths always switch workspace, regardless of `activate`.
    */
   openInNewTab?: (
     path: string,
     title?: string,
-    opts?: { activate?: boolean },
+    opts?: { activate?: boolean; allowDuplicate?: boolean },
   ) => void;
   /** Desktop only: open an issue path in its own window. */
   openIssueInNewWindow?: (path: string, title: string) => void;
+  /** Desktop only: open a doc path in its own window. */
+  openDocInNewWindow?: (path: string, title: string) => void;
   /** Web only: hand an issue path to the installed desktop app. */
   openInDesktop?: (path: string) => void;
   /**
@@ -68,4 +73,15 @@ export interface NavigationAdapter {
    * it via `forward?.()`.
    */
   forward?: () => void;
+  /** Push a same-page URL with a return path tied to the new history entry. */
+  pushWithReturnPath?: (path: string) => void;
+  /** Consume the previous entry only if the current entry was pushed from this path. */
+  backToReturnPath?: (path: string) => boolean;
+  /**
+   * Path and query of the current entry when it was pushed from `from`, else
+   * null. Tells a list from a same-URL draft pushed over it.
+   */
+  returnEntryPath?: (from: string) => string | null;
+  /** Replace the current URL keeping its return path; false when it has none. */
+  replaceReturnEntry?: (path: string) => boolean;
 }

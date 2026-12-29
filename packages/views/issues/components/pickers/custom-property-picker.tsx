@@ -18,6 +18,7 @@ import {
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Input } from "@multica/ui/components/ui/input";
 import { DateOnlyPopoverBody } from "../../../common/date-only-picker";
+import { useIsIosStandalonePwa } from "../../../platform/standalone";
 import { useLocale, useT } from "../../../i18n";
 import { matchesPinyin } from "../../../editor/extensions/pinyin-match";
 import { PropertyPicker, PickerItem, PickerEmpty } from "./property-picker";
@@ -382,6 +383,25 @@ export function CustomPropertyValueInput({
   }
 }
 
+function PropertyLink({ href }: { href: string }) {
+  const { t } = useT("issues");
+  const standalone = useIsIosStandalonePwa();
+  return (
+    <IconButton
+      label={t(($) => $.pickers.custom_property.open_link)}
+      {...(standalone
+        ? {
+            nativeButton: false,
+            role: "link",
+            render: <a href={href} target="_blank" rel="noopener noreferrer" />,
+          }
+        : { type: "button" as const, onClick: () => window.open(href, "_blank", "noopener,noreferrer") })}
+    >
+      <ExternalLink className="size-3.5" />
+    </IconButton>
+  );
+}
+
 /** Popover-with-input editor shared by text / number / url. */
 function TextishPropertyEditor({
   property,
@@ -476,15 +496,7 @@ function TextishPropertyEditor({
             className="h-8"
           />
           {property.type === "url" && typeof value === "string" && (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              label={t(($) => $.pickers.custom_property.open_link)}
-              onClick={() => window.open(value, "_blank", "noopener,noreferrer")}
-            >
-              <ExternalLink className="size-3.5" />
-            </IconButton>
+            <PropertyLink href={value} />
           )}
         </form>
       </PopoverContent>
@@ -582,15 +594,7 @@ function ListPropertyEditor({
               <li key={item} className="flex min-w-0 items-center gap-1 rounded-sm px-1 py-0.5 hover:bg-accent/40">
                 <span className="min-w-0 flex-1 truncate text-body">{item}</span>
                 {property.type === "multi_url" && (
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    label={t(($) => $.pickers.custom_property.open_link)}
-                    onClick={() => window.open(item, "_blank", "noopener,noreferrer")}
-                  >
-                    <ExternalLink className="size-3.5" />
-                  </IconButton>
+                  <PropertyLink href={item} />
                 )}
                 <IconButton
                   type="button"

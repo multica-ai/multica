@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 )
 
@@ -112,6 +113,31 @@ func TestHealthHandlerCLICommitIsCopiedAtDaemonConstruction(t *testing.T) {
 	}
 	if got := read(New(cfg, logger)); got.CLICommit != strings.Repeat("b", 40) || got.CLIVersion != "v10.0.0" {
 		t.Fatalf("new daemon did not use new build identity: %+v", got)
+	}
+}
+
+func TestHealthEnvironmentActivity(t *testing.T) {
+	d := &Daemon{logger: slog.Default()}
+	d.environments = newEnvironmentService(Config{WorkspacesRoot: t.TempDir()}, nil, nil, d.logger)
+	read := func() any {
+		rec := httptest.NewRecorder()
+		d.healthHandler(time.Now()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		return raw["has_active_environments"]
+	}
+	if read() != nil {
+		t.Fatal("reported idle before adoption")
+	}
+	d.environments.initialized.Store(true)
+	if read() != false {
+		t.Fatal("expected explicit idle state")
+	}
+	d.environments.detected = []localenv.Environment{{State: localenv.StateRunning}}
+	if read() != true {
+		t.Fatal("missed environment without active runs")
 	}
 }
 

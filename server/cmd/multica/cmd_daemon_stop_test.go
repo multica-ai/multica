@@ -205,6 +205,35 @@ func TestDaemonStopForceFlagUsesTheCLIStopPath(t *testing.T) {
 	}
 }
 
+// Our daemon closes its health port before it finishes shutting down. The probe
+// then falls back to the shared port, where another user's daemon can answer.
+func TestDaemonStopForceWaitsForOursWhileAnotherUsersDaemonAnswers(t *testing.T) {
+	const profile = "stop-shared-port-test"
+	other := serveAnotherUsersDaemon(t, profile)
+	child, release := startStopLockHolder(t, profile, true)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	port := closed.Listener.Addr().(*net.TCPAddr).Port
+	closed.Close()
+	if err := publishDaemonPort(profile, daemonPortRecord{Port: port, PID: child.Process.Pid}); err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(200 * time.Millisecond); _ = os.WriteFile(release, nil, 0o600) }()
+	cmd := daemonStatusCmdFor(t, profile, "")
+	cmd.Flags().Bool("force", true, "")
+	if err := runDaemonStop(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stopped, err := daemonStopComplete(profile); err != nil || !stopped {
+		t.Fatalf("stop returned before our daemon exited: stopped=%t, %v", stopped, err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatalf("our daemon was killed during its cleanup: %v", err)
+	}
+	if got := other.shutdownCount(); got != 0 {
+		t.Fatalf("another user's daemon received %d shutdown requests", got)
+	}
+}
+
 func TestDaemonStopForceRequiresMatchingCleanupResult(t *testing.T) {
 	for _, outcome := range []string{"confirmed", "unconfirmed", "missing", "malformed", "stale"} {
 		t.Run(outcome, func(t *testing.T) {
@@ -287,6 +316,7 @@ func TestDaemonStopForceReportsFailureIfProfileRemainsLocked(t *testing.T) {
 	}
 	defer lock.Close()
 	pid := startBlockingChild(t)
+	recordDaemonPID(t, profile, pid)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(pid)}
 	_, port := stopTestServer(t, health, func() {})
 	if err := stopDaemonAndWait(profile, port, health, 0, 50*time.Millisecond); err == nil || !strings.Contains(err.Error(), "still locked") {

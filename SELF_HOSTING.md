@@ -198,6 +198,38 @@ multica daemon status
 3. Go to **Team → Agents** and create a new agent
 4. Create an issue and assign it to your agent — it will pick up the task automatically
 
+### Review an agent’s changes before opening a pull request
+
+If only reviewers push to your repository, ask the agent to commit without pushing and report the starting commit, checkout path and test command on the issue. For a managed repository, use the path printed by `multica repo checkout`, not the parent task directory.
+
+Once the run stops, set `base` to that starting commit. In the agent's checkout, check that the commits and files belong to this issue:
+
+```bash
+git status --short
+git log --oneline --stat "$base"..HEAD
+git diff "$base" HEAD
+```
+
+Stop if the checkout is dirty or the range includes unrelated changes or merge commits. The export omits uncommitted files and skips merges. Run the project's checks here first.
+
+Export promptly, before closing the issue. The daemon can remove the task directory, including unpushed commits (see [Workspace garbage collection](CLI_AND_DAEMON.md#workspace-garbage-collection)). Set `patch` to a new absolute file path outside the entire task directory and the review clone. Save the output of `git log --reverse --format=%B "$base"..HEAD` alongside the patch for comparison, then export the reviewed commits:
+
+```bash
+git format-patch --binary --stdout "$base"..HEAD > "$patch"
+```
+
+In a clean clone of the target repository, point `patch` at the exported file. Replace `main` and `review/issue-123` with your target and a new review branch:
+
+```bash
+git fetch origin &&
+  git switch --no-track -c review/issue-123 origin/main &&
+  git am --no-3way --keep-non-patch "$patch"
+```
+
+If a patch conflicts, run `git am --abort` and ask for an update against the current target. After a successful replay, compare `git log --reverse --format=%B origin/main..HEAD` with the saved messages. **Stop if they differ.** `--keep-non-patch` preserves prefixes such as `[MUL-1]`, but a line containing only `---` in a commit body can still truncate the message and remove trailers.
+
+Inspect `git diff origin/main...HEAD` and rerun the same checks. If they pass, push only the review branch and open a pull request. Link it and both sets of test results on the issue. After approval and merge, record the merge commit there and retire the review branch.
+
 ---
 
 ## Kubernetes Deployment (Alternative)
@@ -256,6 +288,8 @@ kubectl -n multica create secret generic multica-secrets \
 ```
 
 Leave optional values empty for now — you can fill them in later (see [Step 5 — Log In](#step-5--log-in)).
+
+To run more than one backend replica (`backend.replicas` above `1`), also add `--from-literal=REDIS_URL="redis://:<password>@<redis-host>:6379/0"`. Every replica must share one Redis so realtime updates reach users on every pod. Without a valid `REDIS_URL`, the backend refuses to start.
 
 ### Step 4 — Install the chart
 
@@ -401,6 +435,13 @@ helm upgrade multica oci://ghcr.io/multica-ai/charts/multica \
   -n multica \
   -f my-values.yaml
 ```
+
+> **Running `backend.replicas` above `1`?** Backend pods now refuse to start unless `multica-secrets` holds a valid `REDIS_URL`. Without one, each replica kept its own in-memory realtime hub, so users connected to one pod missed updates made through the others. The backend Deployment uses `strategy: Recreate`, so upgrading such an install without `REDIS_URL` stops every backend pod. Before you upgrade, add `REDIS_URL` or set `backend.replicas` to `1`:
+>
+> ```bash
+> kubectl -n multica patch secret multica-secrets --type=merge \
+>   -p '{"stringData":{"REDIS_URL":"redis://:<password>@<redis-host>:6379/0"}}'
+> ```
 
 To roll back if an upgrade goes sideways:
 

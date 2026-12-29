@@ -185,7 +185,11 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 		if condition != nil {
 			body["condition"] = condition
 		}
-		if n, _ := cmd.Flags().GetInt32("max-fires"); n != 0 {
+		if cmd.Flags().Changed("max-fires") {
+			n, _ := cmd.Flags().GetInt32("max-fires")
+			if n < 1 || n > 1000 {
+				return fmt.Errorf("--max-fires must be between 1 and 1000")
+			}
 			body["max_fires"] = n
 		}
 		for flag, key := range map[string]string{"after": "after_seconds", "every": "interval_seconds", "expires-in": "expires_in_seconds"} {

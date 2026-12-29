@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -3157,4 +3158,79 @@ func BenchmarkRefreshForCheckoutCachedCommit(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestGitEnvForcesCMessagesOnly(t *testing.T) {
+	tests := []struct {
+		name      string
+		set       map[string]string
+		wantCType string
+		windows   bool // variable names are case-insensitive only on Windows
+	}{
+		{
+			name:      "LC_ALL set",
+			set:       map[string]string{"LC_ALL": "pt_BR.UTF-8", "LANG": "en_US.UTF-8", "LC_CTYPE": "C"},
+			wantCType: "pt_BR.UTF-8",
+		},
+		{
+			name:      "LC_ALL empty",
+			set:       map[string]string{"LC_ALL": "", "LANG": "zh_CN.UTF-8"},
+			wantCType: "zh_CN.UTF-8",
+		},
+		{
+			name:      "LC_CTYPE set",
+			set:       map[string]string{"LANG": "zh_CN.UTF-8", "LC_CTYPE": "en_US.UTF-8"},
+			wantCType: "en_US.UTF-8",
+		},
+		{
+			name:      "mixed-case names",
+			set:       map[string]string{"Lc_All": "zh_CN.UTF-8", "Lc_Ctype": "C", "Lc_Messages": "zh_CN.UTF-8"},
+			wantCType: "zh_CN.UTF-8",
+			windows:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.windows && runtime.GOOS != "windows" {
+				t.Skip("Windows-only")
+			}
+			for _, name := range []string{"LC_ALL", "LANG", "LC_CTYPE", "LC_MESSAGES"} {
+				t.Setenv(name, "") // restores the host value when the test ends
+				os.Unsetenv(name)
+			}
+			t.Setenv("LC_TERMINAL", "keep")
+			for name, value := range tt.set {
+				t.Setenv(name, value)
+			}
+
+			// Environ is what the git process receives, after os/exec has
+			// dropped duplicate names.
+			env := map[string]string{}
+			for _, entry := range newGitCommandContext(context.Background(), "version").Environ() {
+				name, value, _ := strings.Cut(entry, "=")
+				if runtime.GOOS == "windows" {
+					name = strings.ToUpper(name)
+				}
+				env[name] = value
+			}
+			// An empty locale variable counts as unset.
+			resolve := func(category string) string {
+				for _, name := range []string{"LC_ALL", category, "LANG"} {
+					if env[name] != "" {
+						return env[name]
+					}
+				}
+				return ""
+			}
+			if got := resolve("LC_MESSAGES"); got != "C" {
+				t.Errorf("effective LC_MESSAGES = %q, want C", got)
+			}
+			if got := resolve("LC_CTYPE"); got != tt.wantCType {
+				t.Errorf("effective LC_CTYPE = %q, want %q", got, tt.wantCType)
+			}
+			if got := env["LC_TERMINAL"]; got != "keep" {
+				t.Errorf("LC_TERMINAL = %q, want it unchanged", got)
+			}
+		})
+	}
 }

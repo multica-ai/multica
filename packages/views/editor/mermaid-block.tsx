@@ -12,6 +12,7 @@ import { useMemo, useRef, useState } from "react";
 import {
   DYNAMIC_BLOCK_CHROME_PX,
   DYNAMIC_BLOCK_COLLAPSE_AT_PX,
+  DYNAMIC_BLOCK_GENERATING_BODY_PX,
   DynamicBlock,
   useValueWhileVisible,
   type DynamicBlockEditing,
@@ -42,10 +43,13 @@ export function reservedMermaidBlockHeightPx(chart: string): number {
 export function MermaidBlock({
   chart: source,
   title,
+  generating = false,
   editing,
 }: {
   chart: string;
   title?: string | null;
+  /** True while the fence is still streaming; defers Mermaid rendering until closed. */
+  generating?: boolean;
   /** Set by the editor's NodeView. */
   editing?: DynamicBlockEditing;
 }) {
@@ -57,6 +61,9 @@ export function MermaidBlock({
     !editing || editing.view === "preview" || viewerOpen,
   );
   const [error, setError] = useState<string | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [fromGenerating, setFromGenerating] = useState(generating);
+  if (generating && !fromGenerating) setFromGenerating(true);
   const fullscreenButtonRef = useRef<HTMLButtonElement>(null);
 
   const frame = useMemo<MermaidFrameBinding>(
@@ -64,6 +71,7 @@ export function MermaidBlock({
       viewerOpen,
       onViewerOpenChange: setViewerOpen,
       onErrorChange: setError,
+      onReadyChange: setPreviewReady,
       finalFocusRef: fullscreenButtonRef,
     }),
     [viewerOpen],
@@ -74,12 +82,20 @@ export function MermaidBlock({
       kind="mermaid"
       title={title}
       source={source}
-      error={error == null ? null : { message: error }}
+      generating={generating}
+      previewReady={previewReady}
+      error={generating || error == null ? null : { message: error }}
       // A diagram that did not draw has nothing to blow up.
-      onFullscreen={error == null ? () => setViewerOpen(true) : undefined}
+      onFullscreen={!generating && error == null ? () => setViewerOpen(true) : undefined}
       fullscreenButtonRef={fullscreenButtonRef}
       editing={editing}
-      preview={() => <MermaidDiagram chart={chart} frame={frame} />}
+      preview={() => (
+        <MermaidDiagram
+          chart={chart}
+          frame={frame}
+          skeletonHeightPx={fromGenerating ? DYNAMIC_BLOCK_GENERATING_BODY_PX : undefined}
+        />
+      )}
     />
   );
 }
