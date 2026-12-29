@@ -7002,9 +7002,9 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	// fires only after execenv.Prepare/Reuse has put env.WorkDir on disk,
 	// so consumers that read status==running can resolve the workdir path
 	// without racing the daemon's os.MkdirAll.
-	localRelease, abort := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
-	if abort {
-		terminalSummaryPhase = "cancelled"
+	localRelease, abortPhase := d.acquireLocalDirectoryLockIfNeeded(ctx, task, taskLog, slot)
+	if abortPhase != "" {
+		terminalSummaryPhase = abortPhase
 		return
 	}
 	if localRelease != nil {
@@ -7369,14 +7369,13 @@ func withoutWorktreePreserved(err error) error {
 
 // acquireLocalDirectoryLockIfNeeded inspects the task's project resources for
 // a local_directory pinned to this daemon, validates the path, and takes the
-// path mutex. Returns a release callback (nil when no local_directory
-// resource applies) and abort=true when the caller must bail without
-// starting the task (the helper has already reported the failure to the
-// server).
+// path mutex. A non-empty abortPhase tells the caller to stop before
+// starting the runner and record that phase in recent tasks. Otherwise
+// the caller must defer release if a lock was acquired.
 //
-// The helper covers four distinct failure modes:
+// The helper covers four cases:
 //
-//  1. The project_resource JSON is structurally broken — fail the task fast.
+//  1. The resource is invalid or its execution mode is unsupported — fail fast.
 //  2. The path fails validation (missing, not a directory, no R/W, system
 //     blacklist) — fail the task fast with a user-facing reason; a missing
 //     directory gets its own local_directory_missing reason.
@@ -7384,11 +7383,11 @@ func withoutWorktreePreserved(err error) error {
 //     so the row flips to waiting_local_directory while we block on the
 //     lock, returning execution capacity during the wait. Reacquire capacity
 //     before returning the path release callback.
-//  4. The blocking wait is cancelled (daemon shutdown, server-side cancel)
-//     — fail the task with the ctx error.
-func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abort bool) {
+//  4. The wait is interrupted — keep the local cancellation summary even
+//     when shutdown requires a recovery report to the server.
+func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Task, taskLog *slog.Logger, slot *taskSlotLease) (release func(), abortPhase string) {
 	if len(task.ProjectResources) == 0 || d.cfg.DaemonID == "" {
-		return nil, false
+		return nil, ""
 	}
 	assignment, err := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
 	if err != nil {
@@ -7401,10 +7400,10 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory resolve error", "error", failErr)
 		}
-		return nil, true
+		return nil, "failed"
 	}
 	if assignment == nil {
-		return nil, false
+		return nil, ""
 	}
 	taskLog = taskLog.With("local_directory", assignment.AbsPath)
 	// Check the mode before the path: a mode this daemon can't honour is a
@@ -7420,7 +7419,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory mode check", "error", failErr)
 		}
-		return nil, true
+		return nil, "failed"
 	}
 	reportInvalidPath := func(err error) {
 		taskLog.Error("local_directory: path validation failed", "error", err)
@@ -7439,7 +7438,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	}
 	if err := validateLocalPath(assignment.AbsPath); err != nil {
 		reportInvalidPath(err)
-		return nil, true
+		return nil, "failed"
 	}
 
 	// Worktree mode is the whole point of not serialising: each task gets its
@@ -7450,7 +7449,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	// registrations into the user's repo.
 	if assignment.UsesWorktree() {
 		taskLog.Info("local_directory: worktree mode, skipping path mutex")
-		return nil, false
+		return nil, ""
 	}
 
 	// A conversation is not a second writer. Everything above still applied —
@@ -7462,7 +7461,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	// slot.
 	if localDirectoryLockExempt(task) {
 		taskLog.Info("local_directory: chat task, skipping path mutex")
-		return nil, false
+		return nil, ""
 	}
 
 	// While the lock is contended the daemon would otherwise sit blocked on
@@ -7581,14 +7580,16 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			select {
 			case <-cancelledByPoll:
 				taskLog.Info("local_directory: wait aborted by server-side terminal state")
-				return nil, true
+				return nil, "cancelled"
 			default:
 			}
 		}
 		taskLog.Error("local_directory: lock acquire failed", "error", err)
+		abortPhase = "failed"
 		failureReason := "local_directory_error"
 		errorMessage := fmt.Sprintf("local_directory wait cancelled: %s", err.Error())
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			abortPhase = "cancelled"
 			failureReason = "cancelled"
 			if errors.Is(ctx.Err(), context.Canceled) {
 				// Shutdown can stop the wait poller before it observes a user
@@ -7597,7 +7598,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 				defer finalCancel()
 				if status, statusErr := d.client.GetTaskStatus(finalCtx, task.ID); shouldInterruptAgent(status, statusErr) {
 					taskLog.Info("local_directory: wait aborted by server-side terminal state", "status", status, "error", statusErr)
-					return nil, true
+					return nil, "cancelled"
 				}
 				failureReason = taskfailure.ReasonRuntimeRecovery.String()
 				errorMessage = "daemon shut down while task was waiting for its local directory lock"
@@ -7611,7 +7612,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		}); failErr != nil {
 			taskLog.Error("fail task after local_directory lock cancel", "error", failErr)
 		}
-		return nil, true
+		return nil, abortPhase
 	}
 	// The linked directory can move while this task is queued. Check again
 	// before execution setup creates context files at the old path.
@@ -7619,11 +7620,11 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 		if err := validateLocalPath(assignment.AbsPath); err != nil {
 			release()
 			reportInvalidPath(err)
-			return nil, true
+			return nil, "failed"
 		}
 	}
 	taskLog.Info("local_directory: lock acquired")
-	return release, false
+	return release, ""
 }
 
 // reportTaskResult writes the final task disposition back to the server.
