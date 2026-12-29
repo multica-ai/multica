@@ -57,6 +57,8 @@ O daemon é executado em segundo plano por padrão. Comandos comuns:
 | `multica daemon stop` | Para o daemon |
 | `multica daemon start --foreground` | Executa no terminal atual, para depuração |
 
+Se um processo local mantiver o perfil bloqueado e o endpoint de integridade estiver indisponível, `daemon stop` retornará um erro. Consulte `daemon status` antes de forçar o encerramento.
+
 Se o daemon parar de responder, `multica daemon stop --force` aguarda o encerramento normal antes de forçar a saída. No macOS e no Linux, após a saída forçada, a CLI tenta interromper os grupos de processos de agentes registrados por esse daemon e informa um erro se não conseguir confirmar a limpeza. Ao reiniciar depois de uma falha, o daemon também verifica os grupos restantes antes de recuperar as execuções.
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada. Use um diretório exclusivo do daemon, e não um que contenha seus próprios arquivos: depois que o daemon é iniciado, os comandos `multica` que você executa em qualquer lugar sob a raiz são recusados.
