@@ -5132,6 +5132,8 @@ const StorageCleanupOptionSchema = z
     older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
+    // Missing from servers that clean up closed issues only.
+    unused_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -5140,6 +5142,7 @@ const StorageCleanupOptionSchema = z
       olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
+      unusedCount: value.unused_count,
       totalBytes: value.total_bytes,
     }),
   );
@@ -5149,12 +5152,15 @@ export const StorageCleanupPreviewSchema = z
   .object({
     preview_id: z.string().catch("").default(""),
     options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+    // Missing from servers that clean up closed issues only.
+    unused_check_failed: z.boolean().catch(false).default(false),
   })
   .loose()
   .transform(
     (value): StorageCleanupPreview => ({
       previewId: value.preview_id,
       options: value.options,
+      unusedCheckFailed: value.unused_check_failed,
     }),
   );
 

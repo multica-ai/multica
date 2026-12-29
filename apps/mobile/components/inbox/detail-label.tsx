@@ -104,8 +104,11 @@ export function InboxDetailLabel({
   if (item.type === "status_changed" && details.to) {
     const status = details.to;
     return (
-      <View className={cn("flex-row items-center gap-1", className)}>
-        <Text className="text-xs text-muted-foreground">
+      <View className={cn("flex-row items-center gap-1 min-w-0", className)}>
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+        >
           {t("type.set_status")}
         </Text>
         <StatusIcon
@@ -114,7 +117,10 @@ export function InboxDetailLabel({
           icon={iconOf(status)} color={colorOf(status)}
           size={12}
         />
-        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+        <Text
+          className="text-xs text-muted-foreground flex-1 min-w-0"
+          numberOfLines={1}
+        >
           {labelOf(status)}
         </Text>
       </View>
@@ -124,12 +130,18 @@ export function InboxDetailLabel({
   if (item.type === "priority_changed" && details.to) {
     const priority = details.to as IssuePriority;
     return (
-      <View className={cn("flex-row items-center gap-1", className)}>
-        <Text className="text-xs text-muted-foreground">
+      <View className={cn("flex-row items-center gap-1 min-w-0", className)}>
+        <Text
+          className="text-xs text-muted-foreground shrink-0"
+          numberOfLines={1}
+        >
           {t("type.set_priority")}
         </Text>
         <PriorityIcon priority={priority} size={12} />
-        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+        <Text
+          className="text-xs text-muted-foreground flex-1 min-w-0"
+          numberOfLines={1}
+        >
           {t(PRIORITY_LABEL[priority])}
         </Text>
       </View>

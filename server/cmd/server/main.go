@@ -779,7 +779,13 @@ func main() {
 	}
 	auth.SetAccessAllowlist(accessAllowlist)
 
-	agentSecrets, err := loadAgentSecrets(context.Background(), queries)
+	dataKeyPool, err := newDataKeyDBPool(context.Background(), dbURL, startupSettings.ConnectTimeout)
+	if err != nil {
+		slog.Error("unable to configure the data key database pool", "error", err)
+		os.Exit(1)
+	}
+	defer dataKeyPool.Close()
+	agentSecrets, err := loadAgentSecrets(context.Background(), queries, db.New(dataKeyPool))
 	if err != nil {
 		slog.Error("refusing to start: " + err.Error() + "; see docs/agent-secret-encryption.md")
 		os.Exit(1)

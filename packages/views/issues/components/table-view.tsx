@@ -497,7 +497,7 @@ function SortableColumnHeader({
               <ArrowDown className="size-3 shrink-0" />
             ))}
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-40">
+        <DropdownMenuContent align="start" className="w-auto min-w-40">
           {sortField && (
             <>
               <DropdownMenuItem onClick={() => onSort(sortField, "asc")}>
@@ -2541,7 +2541,7 @@ export function TableView({
               </Button>
             }
           />
-          <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuContent align="end" className="w-auto min-w-52">
             <DropdownMenuItem onClick={() => void handleExport("all")}>
               <Download className="size-3.5" />
               {t(($) => $.table.export_all)}

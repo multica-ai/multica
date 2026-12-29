@@ -3077,11 +3077,7 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 // thinking_level validator so a runtime/model swap and a level swap
 // validated in the same request both consult the same provider.
 func (h *Handler) resolveAgentProvider(r *http.Request, workspaceID pgtype.UUID, runtimeID pgtype.UUID) (string, bool) {
-	return resolveAgentProviderWithQueries(r.Context(), h.Queries, workspaceID, runtimeID)
-}
-
-func resolveAgentProviderWithQueries(ctx context.Context, q *db.Queries, workspaceID, runtimeID pgtype.UUID) (string, bool) {
-	rt, err := q.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{
+	rt, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
 		ID:          runtimeID,
 		WorkspaceID: workspaceID,
 	})
