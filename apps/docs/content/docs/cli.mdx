@@ -132,6 +132,8 @@ multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
 
+If you look up a deleted issue by key with `multica issue get MUL-123 --output json`, the response includes `status: "deleted"` and `deleted_at` if the server recorded the deletion. A key that was never issued still returns a not-found error.
+
 `multica issue search` matches titles, descriptions, and comments. In a workspace with many comments, the comments may not all be searched in time. The command then lists the title and description matches and prints a note on stderr; with `--output json`, the result carries `"comments_incomplete": true`. An issue that matches only in a comment may be missing, so narrow the search with `--project <project-id>` or try again later.
 
 Read long descriptions or comments from stdin to avoid dealing with newlines and quoting:
