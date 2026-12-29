@@ -71,17 +71,6 @@ html[lang="zh-TW"] {
                    "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
 }
 
-/* On macOS, Chromium creates canvas-sized clip masks for superellipse
-   corners. At 5K these can exhaust the tile budget while typing or showing
-   the window. Keep the radius and clip, and leave nested surfaces alone. */
-:root.mod-macos [data-slot="main-canvas"] {
-  &,
-  &::before,
-  &::after {
-    corner-shape: round;
-  }
-}
-
 /* Windows titleBarOverlay places native minimize/maximize/close controls in
    the top-right corner of the 40px tab bar. Reserve their exact width from
    the Chromium Window Controls Overlay env() variables (falling back to the
