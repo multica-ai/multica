@@ -266,6 +266,7 @@ import type {
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
   GitHubConnectResponse,
+  GitHubInstallation,
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
@@ -675,6 +676,7 @@ import {
   EMPTY_ISSUE_STATUS_ENTRY,
   EMPTY_RESOURCE_LABELS_RESPONSE,
   GitHubConnectResponseSchema,
+  GitHubInstallationSchema,
   ListGitHubInstallationsResponseSchema,
   ListGitHubRepositoriesResponseSchema,
   EMPTY_GITHUB_CONNECT_RESPONSE,
@@ -7102,6 +7104,23 @@ export class ApiClient {
       EMPTY_GITHUB_CONNECT_RESPONSE,
       { endpoint: "GET /api/workspaces/:id/github/connect" },
     );
+  }
+
+  /**
+   * Connects the installation an admin confirmed. Returns null when the server
+   * saved it but answered in a shape this client does not know.
+   */
+  async bindGitHubInstallation(
+    workspaceId: string,
+    body: { grant: string; installation_id: number },
+  ): Promise<GitHubInstallation | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/github/installations`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback<GitHubInstallation | null>(raw, GitHubInstallationSchema, null, {
+      endpoint: "POST /api/workspaces/:id/github/installations",
+    });
   }
 
   async listGitHubInstallations(workspaceId: string): Promise<ListGitHubInstallationsResponse> {
