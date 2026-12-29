@@ -450,8 +450,8 @@ func (h *Handler) cachedModelCatalog(ctx context.Context, runtimeID string) *Mod
 // Stampede control: skip when a request for this runtime is already queued. A
 // running request that has already been claimed is not visible to HasPending, so
 // two opens in the same second can enqueue two refreshes — bounded, cheap
-// (the daemon memoizes discovery for 60s), and strictly better than the
-// alternative of never refreshing.
+// (the daemon lets requests seconds apart share one probe), and strictly better
+// than the alternative of never refreshing.
 func (h *Handler) revalidateModelCatalog(ctx context.Context, runtimeID string) {
 	if h.ModelListStore == nil {
 		return

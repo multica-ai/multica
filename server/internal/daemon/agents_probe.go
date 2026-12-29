@@ -120,9 +120,10 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	getShellResolved := cachedShellResolvedAgents
 	probe := func(envVar, defaultCmd, modelEnv string) (AgentEntry, bool) {
 		cmd := envOrDefault(envVar, defaultCmd)
-		if path, err := resolveAgentExecutablePath(cmd); err == nil {
+		if path, link, err := resolveAgentExecutable(cmd); err == nil {
 			return AgentEntry{
 				Path:    path,
+				Link:    link,
 				Command: cmd,
 				Model:   strings.TrimSpace(os.Getenv(modelEnv)),
 			}, true

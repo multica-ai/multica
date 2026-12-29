@@ -61,7 +61,7 @@ Se o daemon parar de responder, `multica daemon stop --force` aguarda o encerram
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada. Use um diretório exclusivo do daemon, e não um que contenha seus próprios arquivos: depois que o daemon é iniciado, os comandos `multica` que você executa em qualquer lugar sob a raiz são recusados.
 
-Na inicialização, o daemon detecta ferramentas de código com IA compatíveis no `PATH` e registra runtimes para os espaços de trabalho aos quais você tem permissão de conectar. Enquanto está em execução, o daemon procura novas ferramentas a cada dois minutos. Para verificar imediatamente, reinicie o daemon.
+Na inicialização, o daemon detecta ferramentas de código com IA compatíveis no `PATH` e registra runtimes para os espaços de trabalho aos quais você tem permissão de conectar. Enquanto está em execução, o daemon procura novas ferramentas a cada dois minutos. Para verificar imediatamente, reinicie o daemon. Atualizar uma ferramenta já registrada não exige reinicialização: as novas execuções e a lista de modelos atualizada usam a nova versão.
 
 O daemon precisa detectar pelo menos uma ferramenta de código com IA nativa compatível antes de iniciar. Os métodos de instalação e nomes dos executáveis estão em [Instalar ferramentas de código com IA](/install-agent-runtime).
 
