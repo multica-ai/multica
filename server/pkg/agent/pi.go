@@ -722,6 +722,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
 		var textBuffer strings.Builder
+		ompSessionReported := false
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -758,6 +759,16 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			turnErrors.observeEvent(evt.Type)
 			cleanup.observe(evt.Type)
 
+			// A fresh OMP run chooses its own transcript path and persists the
+			// file lazily. Report it as soon as the private directory holds one
+			// unambiguous transcript, so an interrupted first run can resume.
+			// Stop scanning once the status message has been delivered.
+			if sessionDir != "" && !ompSessionReported && evt.Type != "agent_start" {
+				if path, err := findOmpSessionFile(sessionDir); err == nil {
+					ompSessionReported = trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: path})
+				}
+			}
+
 			switch evt.Type {
 			case "agent_settled":
 				settled, settledAborted = true, evt.Aborted
@@ -782,9 +793,20 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 				// Report the session path once Pi has accepted it so the daemon
 				// can pin the resume pointer mid-run (PinTaskSession). Fresh
-				// omp runs leave sessionPath empty until discovery on exit, and
-				// rejected resumes exit before emitting agent_start.
-				trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionPath})
+				// omp runs report only a transcript that already exists; later
+				// events check again if OMP has not persisted it yet. Rejected
+				// resumes exit before emitting agent_start.
+				startSessionID := sessionPath
+				if sessionDir != "" {
+					startSessionID = ""
+					if !ompSessionReported {
+						startSessionID, _ = findOmpSessionFile(sessionDir)
+					}
+				}
+				sent := trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: startSessionID})
+				if sent && sessionDir != "" && startSessionID != "" {
+					ompSessionReported = true
+				}
 
 			case "turn_start":
 				output.Reset()
