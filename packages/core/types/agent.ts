@@ -630,6 +630,7 @@ export interface Agent {
    *  never the display name, which owners may change. */
   system_key?: string;
   avatar_url: string | null;
+  queued_ttl_seconds?: number | null;
   runtime_mode: AgentRuntimeMode;
   runtime_config: Record<string, unknown>;
   custom_args: string[];
@@ -834,6 +835,7 @@ export interface CreateAgentRequest {
   /** Invocation grants — see `AgentInvocationTargetInput`. */
   invocation_targets?: AgentInvocationTargetInput[];
   max_concurrent_tasks?: number;
+  queued_ttl_seconds?: number;
   model?: string;
   /** Optional runtime-native reasoning/effort token. See `Agent.thinking_level`. */
   thinking_level?: string;
@@ -967,6 +969,7 @@ export interface UpdateAgentRequest {
   invocation_targets?: AgentInvocationTargetInput[];
   status?: AgentStatus;
   max_concurrent_tasks?: number;
+  queued_ttl_seconds?: number | null;
   model?: string;
   /**
    * Runtime-native reasoning/effort token. Tri-state semantics (MUL-2339):

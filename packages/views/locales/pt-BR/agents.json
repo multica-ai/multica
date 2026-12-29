@@ -177,7 +177,9 @@
     "rename_title": "Renomear agente",
     "rename_required": "O nome é obrigatório",
     "description_placeholder": "O que este agente faz?",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "prop_wait_timeout": "Tempo limite de espera",
+    "save": "Salvar"
   },
   "overview": {
     "attention_queued_one": "{{count}} execução está na fila enquanto o runtime está indisponível.",
@@ -243,7 +245,12 @@
     "service_tier_standard_description": "Velocidade padrão e uso padrão",
     "service_tier_tooltip": "Velocidade · {{value}}",
     "service_tier_clear": "Padrão do runtime",
-    "service_tier_clear_title": "Limpar a substituição de velocidade e deixar a configuração local do Codex decidir"
+    "service_tier_clear_title": "Limpar a substituição de velocidade e deixar a configuração local do Codex decidir",
+    "wait_timeout_global": "Global",
+    "wait_timeout_minutes_value": "{{value}} min",
+    "wait_timeout_tooltip": "Tempo limite de espera · {{value}}",
+    "wait_timeout_input_label": "Tempo limite de espera na fila (minutos)",
+    "wait_timeout_helper": "A contagem começa quando a tarefa entra na fila. Se nenhum runtime assumir e iniciar a tarefa antes desse limite, ela falhará automaticamente. Isso afeta apenas a espera na fila, não o tempo limite após o início da execução. Deixe em branco ou defina como 0 para usar o padrão do sistema."
   },
   "model_dropdown": {
     "label": "Modelo",
