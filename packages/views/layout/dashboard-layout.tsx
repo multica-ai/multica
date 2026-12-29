@@ -112,7 +112,7 @@ function DashboardShellBody({
         ) : (
           <>
             <AppRail className="hidden md:flex" />
-            <CompactNavSheet />
+            <CompactNavSheet restoreInboxOnBack />
           </>
         )}
         <div className="flex min-w-0 flex-1 flex-col">

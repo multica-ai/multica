@@ -13,6 +13,12 @@ import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
 import { AppRail } from "./app-rail";
 import { useAppShell } from "./app-shell-context";
+import {
+  CompactInboxReturnContext,
+  forgetCompactInboxReturn,
+  rememberCompactInboxReturn,
+  shouldRestoreCompactInbox,
+} from "./compact-inbox-return";
 import { PanelScrollFadeContext } from "./panel-nav";
 import { SpacePanelContent } from "./space-panel";
 
@@ -20,26 +26,40 @@ import { SpacePanelContent } from "./space-panel";
  * Below `md` the rail and the current space's panel move into one sheet,
  * opened by the page header's nav trigger.
  */
-export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode } = {}) {
+export function CompactNavSheet({
+  railFooterSlot,
+  restoreInboxOnBack = false,
+}: {
+  railFooterSlot?: ReactNode;
+  /** Enable when the router stores its entries in the browser history. */
+  restoreInboxOnBack?: boolean;
+} = {}) {
   const { t } = useT("layout");
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
-  const { pathname } = useNavigation();
+  const { pathname, searchParams } = useNavigation();
   const shell = useAppShell();
 
-  // The sheet covers the page, so leaving through it has to dismiss it or
-  // the destination renders underneath and the tap reads as nothing
-  // happened. Keying on `pathname` covers every route out at once: rail
-  // links, panel rows, pins, and the workspace switcher.
+  const inboxItem = /^\/[^/]+\/inbox$/.test(pathname) ? searchParams.get("issue") : null;
+
+  const inboxView = inboxItem ? searchParams.get("view") : null;
+
+  // Dismiss when a destination renders, including a different notification
+  // on the same Inbox page. A marked source entry reopens its drawer on return.
   useEffect(() => {
-    setOpenMobile(false);
-  }, [pathname, setOpenMobile]);
+    setOpenMobile(isCompact && restoreInboxOnBack && shouldRestoreCompactInbox());
+  }, [inboxItem, inboxView, isCompact, pathname, restoreInboxOnBack, setOpenMobile]);
+
+  const changeOpen = (open: boolean) => {
+    if (!open && restoreInboxOnBack) forgetCompactInboxReturn();
+    setOpenMobile(open);
+  };
 
   if (!isCompact) return null;
   const hasPanel = !!shell?.hasPanel;
   const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
 
   return (
-    <Sheet open={openMobile} onOpenChange={setOpenMobile}>
+    <Sheet open={openMobile} onOpenChange={changeOpen}>
       <SheetContent
         side="left"
         showCloseButton={false}
@@ -56,7 +76,9 @@ export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode
         {hasPanel && (
           <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
             <PanelScrollFadeContext.Provider value={!coarsePointer}>
-              <SpacePanelContent space={shell?.space ?? null} />
+              <CompactInboxReturnContext value={restoreInboxOnBack ? rememberCompactInboxReturn : null}>
+                <SpacePanelContent space={shell?.space ?? null} />
+              </CompactInboxReturnContext>
             </PanelScrollFadeContext.Provider>
           </div>
         )}
