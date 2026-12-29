@@ -28,12 +28,39 @@ func availableCommandsSection(t *testing.T, brief string) string {
 // across them, so a pointer it carries has to resolve in each one, not only in
 // the issue brief.
 var availableCommandsKinds = map[string]TaskContextForEnv{
-	"issue":        {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"},
-	"issue-reply":  {IssueID: "issue-1", TriggerCommentID: "c-1", AgentID: "a-1", AgentName: "Eve"},
-	"chat":         {ChatSessionID: "chat-1", AgentID: "a-1", AgentName: "Eve"},
-	"chat-slack":   {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: "a-1", AgentName: "Eve"},
-	"autopilot":    {AutopilotRunID: "run-1", AutopilotID: "ap-1", AgentID: "a-1", AgentName: "Eve"},
-	"squad-leader": {IssueID: "issue-1", IsSquadLeader: true, AgentID: "a-1", AgentName: "Eve"},
+	"issue":         {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"},
+	"issue-reply":   {IssueID: "issue-1", TriggerCommentID: "c-1", AgentID: "a-1", AgentName: "Eve"},
+	"issue-enabled": {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", DocsEnabled: true, AgentQuestionsEnabled: true, ReplyActionsEnabled: true},
+	"doc-comment":   {DocID: "doc-1", AgentID: "a-1", AgentName: "Eve", DocsEnabled: true},
+	"chat":          {ChatSessionID: "chat-1", AgentID: "a-1", AgentName: "Eve"},
+	"chat-slack":    {ChatSessionID: "chat-1", ChatChannelType: ChannelTypeSlack, AgentID: "a-1", AgentName: "Eve"},
+	"autopilot":     {AutopilotRunID: "run-1", AutopilotID: "ap-1", AgentID: "a-1", AgentName: "Eve"},
+	"squad-leader":  {IssueID: "issue-1", IsSquadLeader: true, AgentID: "a-1", AgentName: "Eve"},
+}
+
+// Bound only the shared reference for a fixed set of capabilities. User
+// instructions and workspace-defined status catalogs have no fixed size.
+func TestAvailableCommandsBudget(t *testing.T) {
+	t.Parallel()
+	ctx := availableCommandsKinds["issue-enabled"]
+	brief := buildMetaSkillContent("codex", ctx)
+	commands := availableCommandsSection(t, brief)
+	t.Logf("Available Commands: %d bytes; runtime brief: %d bytes", len(commands), len(brief))
+	const budget = 4608
+	if len(commands) > budget {
+		t.Errorf("Available Commands: %d bytes, want at most %d; keep optional flag lists in --help", len(commands), budget)
+	}
+	for _, want := range []string{
+		"`multica issue create --help`", "`multica issue update --help`",
+		"`multica doc <command> --help`", "`multica issue question ask --help`",
+		"`--description-base-revision <description_revision from issue get>`",
+		"`--base-revision` from `multica doc get`",
+		"`### Asking for a decision`", "`### Built-in reply actions`",
+	} {
+		if !strings.Contains(commands, want) {
+			t.Errorf("Available Commands missing %q", want)
+		}
+	}
 }
 
 // TestAvailableCommandsKeepsCompressedContracts pins what MUL-8292 kept when it

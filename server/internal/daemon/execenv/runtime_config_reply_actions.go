@@ -7,7 +7,7 @@ import "strings"
 // resolve thread) to an issue comment via `--action` so a person can apply the
 // suggested state change right from the reply without starting another run.
 
-const commentAddCommandLineWithActions = "- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>] [--action <spec>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory. Repeat `--action` (up to 3) to attach one-click built-in buttons (`status=<key>`, `duplicate=<issue-id>`, `assign=<name|id|none>`, `priority=<urgent|high|medium|low|none>`, `resolve`); full flags: `multica issue comment add --help`.\n"
+const commentAddCommandLineWithActions = "- `multica issue comment add <issue-id> [--content \"...\" | --content-file <path> | --content-stdin] [--parent <comment-id>] [--attachment <path>] [--action <spec>]` — post a comment. Agent-authored bodies MUST use `--content-file` with a file inside your working directory. For up to 3 buttons, see `### Built-in reply actions`; full flags: `multica issue comment add --help`.\n"
 
 func replyActionsInBrief(ctx TaskContextForEnv) bool {
 	return ctx.ReplyActionsEnabled && classifyTask(ctx) == kindIssue

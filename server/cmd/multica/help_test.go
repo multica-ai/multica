@@ -30,6 +30,26 @@ func TestHelpRendersLongOnEveryCommand(t *testing.T) {
 	walk(rootCmd)
 }
 
+// The runtime brief directs agents here instead of enumerating optional
+// flags. Check what they can actually read, not just flag registration.
+func TestIssueWriteHelpCoversRuntimeBriefFlags(t *testing.T) {
+	for _, tc := range []struct {
+		cmd   *cobra.Command
+		flags []string
+	}{
+		{issueCreateCmd, []string{"priority", "status", "assignee", "assignee-id", "parent", "stage", "project", "attachment"}},
+		{issueUpdateCmd, []string{"title", "priority", "status", "assignee", "parent", "stage", "project", "description-base-revision"}},
+		{issueQuestionAskCmd, []string{"content-file", "attachment", "parent"}},
+	} {
+		help := renderHelp(t, tc.cmd)
+		for _, flag := range tc.flags {
+			if !strings.Contains(help, "--"+flag+" ") {
+				t.Errorf("%s --help missing --%s", tc.cmd.CommandPath(), flag)
+			}
+		}
+	}
+}
+
 // The root help template lists only grouped commands, so a top-level command
 // without a GroupID is silently missing from `multica --help` (doc and
 // environment once were). Every available top-level command must be listed.

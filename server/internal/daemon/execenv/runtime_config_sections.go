@@ -553,44 +553,31 @@ func sanitizeBriefCodeToken(s string) string {
 	return s
 }
 
-// writeAvailableCommands emits the slim Available Commands section.
-// MUL-8292 cut it from ~4.4k back to ~3.4k bytes: each bullet keeps the
-// signature and the behaviour needed at the call site, and points to
-// `--help` / the multica-platform references for the rest (wakeup condition
-// catalogue, PR snapshot mechanics, actor filters, repeated file rules).
-// TestAvailableCommandsKeepsCompressedContracts pins what stayed. Every
-// test-asserted substring is
-// preserved: each `multica issue …` command name, all three `comment add`
-// input modes, `--description-file <path>`, `--parent ""`, the
-// `Next reply cursor` / `Next thread cursor` stderr labels, the "core
-// agent loop and common issue create/update tasks" intro phrase, and
-// `multica issue comment add --help`.
+// writeAvailableCommands keeps the core loop and write safeguards inline.
+// Leave optional field lists in the CLI's --help rather than repeating them
+// in every issue, chat, autopilot and doc discussion. Quick-create has its
+// own self-contained synopsis because it cannot run a discovery command.
 //
 // MUL-6966 retired the three `issue metadata` discovery lines: the brief
 // no longer teaches the KV bag anywhere, so advertising the commands here
 // would be the last thing still recruiting writes to a surface we are
 // winding down. The CLI itself is untouched and still reachable via
 // `multica issue --help`.
-//
-// The fold-aware `--full` flag from MUL-3555 is documented inline on the
-// comment-list bullet so the slim brief preserves the same agent
-// behaviour as the legacy brief on that path.
 func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv) {
 	b.WriteString("## Available Commands\n\n")
-	b.WriteString("Prefer `--output json` for structured data. The default brief lists only the core agent loop and common issue create/update tasks; for everything else run `multica --help` or `multica <command> --help`.\n\n")
+	b.WriteString("Prefer `--output json` for structured data. Beyond the core agent loop and common issue create/update tasks, see `multica --help` or `multica <command> --help`.\n\n")
 	b.WriteString("### Core\n")
 	b.WriteString("- `multica issue get <id> --compact --output json` — issue detail; add `--fields <list>` (e.g. id,title,status,description) to read only some fields.\n")
-	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — thread-aware comment reads. Read in two bounded steps: scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Careful with `--recent N`: it caps THREADS, not comments, and can return the whole history on a small issue. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
-	b.WriteString("- `multica issue create --title \"...\" [--description-file <path>] [--priority X] [--status X] [--assignee X | --assignee-id <uuid>] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>] [--attachment <path>]` — create an issue. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths.\n")
-	b.WriteString("- `multica issue update <id> [--title X] [--description-file <path> [--description-base-revision N]] [--priority X] [--status X] [--assignee X] [--parent <issue-id>] [--stage N] [--project <project-id>] [--due-date <YYYY-MM-DD>]` — update fields; pass `--parent \"\"` to clear parent; a whole new description should carry `--description-base-revision <description_revision from issue get>`.\n")
-	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes) — change part of a description with this, so the rest, including what people are typing live, is kept.\n")
+	b.WriteString("- `multica issue comment list <issue-id> [--roots-only] [--summary] [--thread <comment-id> [--tail N] | --recent N] [--since <RFC3339>] [--compact] --output json` — scan with `--roots-only --summary`, then expand one thread with `--thread <id> --tail N`. Beware `--recent N`: it caps THREADS, not comments, so it can return the entire history. Resolved-thread folding, paging cursors, and full flag semantics: `--help`.\n")
+	b.WriteString("- `multica issue create --title \"...\"` / `multica issue update <id>` — optional fields: `multica issue create --help` / `multica issue update --help`. Both take `--due-date <YYYY-MM-DD>`. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths. On update, clear a parent with `--parent \"\"`; for a full description replacement, pass `--description-base-revision <description_revision from issue get>`.\n")
+	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` — use for partial edits to preserve concurrent changes. Use `--old-file` / `--new-file` for multiline text, code or quotes.\n")
 	b.WriteString("- `multica issue assign <id> (--to X | --to-id <uuid> | --unassign)` — change ownership; assigning to an agent can start a run.\n")
 	writeIssueStatusCommand(b, ctx)
 	b.WriteString(duplicateOfCommandLine)
 	b.WriteString("- `multica issue wakeup <create|list|get|update|disable|trigger|delete|runs|events>` — persist an event, condition or time wakeup on this issue, then finish the current run. When the platform can check the fact itself, use one `--until-*` condition so no run starts before it holds; check the rule's `last_error` for missing PR links or snapshots, which are retried automatically. A wakeup notifies nobody: when a person has to act first (merge, approve, answer), also ask that person, by mention or question. Conditions, PR rules and actor filters: `multica issue wakeup create --help` and the multica-platform issues reference.\n")
 	b.WriteString("- `multica issue children <id> [--output json]` — list a parent's sub-issues grouped by stage.\n")
 	if ctx.DocsEnabled {
-		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — read and maintain existing workspace docs and folders (the shared knowledge base / SSOT; `doc folder list|update|move`). `doc search <query>` matches titles and content; people may be editing a doc live, so change part of it with `doc edit <id> --old <exact text> --new <text>` (`--old-file` / `--new-file` for multi-line text or anything with code or quotes); `doc update` rewrites the whole doc and needs `--base-revision` from `multica doc get`; `doc comment list <id>` shows the open review threads on a doc and `doc comment add <id> --parent <comment-id>` replies in one; `doc history` / `doc restore` read and roll back versions. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
+		b.WriteString("- `multica doc list|search|get|edit|update|move|history|restore|comment|folder` — see `multica doc <command> --help`. For partial edits use `doc edit` (`--old-file` / `--new-file` for multiline text, code or quotes). A full rewrite via `doc update` needs `--base-revision` from `multica doc get`. Creating a doc or folder (`doc create`, `doc folder create`): follow the Workspace Docs rule under `## Output`.\n")
 	}
 	if replyActionsInBrief(ctx) {
 		b.WriteString(commentAddCommandLineWithActions)

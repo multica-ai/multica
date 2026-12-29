@@ -10,7 +10,7 @@ import "strings"
 // stable across a session's runs, so it keeps the brief byte-identical run to
 // run.
 
-const askQuestionCommandLine = "- `multica issue question ask <issue-id> --file <questions.json> [--content-file <path>] [--attachment <path>] [--parent <comment-id>]` — ask the people on the issue for a decision they answer with a click; `### Asking for a decision` says when to ask. JSON format and an example: `multica issue question ask --help`.\n"
+const askQuestionCommandLine = "- `multica issue question ask <issue-id> --file <questions.json>` — see `### Asking for a decision`. JSON format, example and flags: `multica issue question ask --help`.\n"
 
 // askQuestionStep4Line points step 4 at the card: an agent reading the
 // workflow in order has otherwise settled on a plain comment before it reaches
