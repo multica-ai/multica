@@ -79,9 +79,10 @@ Each environment gets ten free ports of its own, `MULTICA_PORT` through `MULTICA
 |---|---|
 | `MULTICA_PORT` | The first port of the block, for example `41000` |
 | `MULTICA_ENVIRONMENT` | The environment's name |
+| `MULTICA_HOST` | The host in the environment's link: `localhost`, or the daemon's [`MULTICA_ENV_PUBLIC_HOST`](#public-host) |
 | `PATH` | The `PATH` of the agent that ran `multica env start`, so the repository's toolchain resolves. A start from the sidebar reuses the last one an agent used for that environment on the issue. |
 
-They also inherit the daemon's environment, except its `MULTICA_*` variables, credentials included: an environment cannot act as the run. In `url` and `ready`, only `$MULTICA_PORT` (or `${MULTICA_PORT}`) is substituted. To use a second port, compute it in the shell, for example `API_PORT=$((MULTICA_PORT + 1))`.
+They also inherit the daemon's environment, except its `MULTICA_*` variables, credentials included: an environment cannot act as the run. In `url` and `ready`, only `$MULTICA_PORT` and `$MULTICA_HOST` (or `${MULTICA_PORT}` and `${MULTICA_HOST}`) are substituted. To use a second port, compute it in the shell, for example `API_PORT=$((MULTICA_PORT + 1))`.
 
 ### Keep `start` in the foreground [#foreground]
 
@@ -90,6 +91,28 @@ They also inherit the daemon's environment, except its `MULTICA_*` variables, cr
 - Keep the main server in the foreground. Background helpers started with `&` are fine; they stay in the group.
 - Don't detach work to something outside the group, such as `docker compose up -d`, a system service, or `setsid`. The environment would end as **Exited** at once, and stopping it would not reach that work. Run such tools in the foreground and add a `stop` command.
 - A run's checkout starts without dependencies installed. Install them in `start`; the ten minutes the daemon waits for readiness include that time.
+
+### Open environments from other machines [#public-host]
+
+Links use `localhost` by default, so they open only on the machine running the environment. If members can reach that machine over a LAN or VPN, restart its daemon with `MULTICA_ENV_PUBLIC_HOST` set to its hostname or IP address:
+
+```bash
+MULTICA_ENV_PUBLIC_HOST=devbox.lan multica daemon restart
+```
+
+Detected servers and declared environments then link to that host, for example `http://devbox.lan:41000`. This applies to every `url` on `localhost`, so the file does not need to change. A `url` on another host, such as `127.0.0.1`, stays as declared. A declared environment that is already running keeps its link until it is restarted.
+
+To keep the setting when the daemon [starts at login](/daemon-runtimes#autostart), put the variable in your user environment.
+
+<Callout type="warning">
+These links go straight to the machine, not through Multica. Multica checks neither sign-in nor access to the issue, so **anyone who can reach the machine can open the server**. Use this only on a network you trust.
+</Callout>
+
+The setting changes links, not how servers run:
+
+- **Listen on the network.** Many dev servers accept connections only from their own machine by default. The new link then opens nowhere, not even on that machine. Use the server's own option, for example `npx vite --host`.
+- **Allow the hostname.** Some dev servers refuse hostnames they don't know. `start` receives the host as `MULTICA_HOST`, so the project can add it, for example to Vite's `server.allowedHosts` or Next.js's `allowedDevOrigins`.
+- **Readiness is checked on the machine itself.** Without `ready`, the daemon checks `url` on `localhost`, so **Running** does not mean that other machines can open it. A `ready` you declare is checked as written.
 
 ## Examples [#examples]
 
@@ -237,7 +260,7 @@ The agent reads how the project starts, writes the file with ports taken from `M
 ## Known limitations [#limitations]
 
 - **macOS and Linux only.** On Windows, servers are not detected and `multica env start` reports that environments are not supported yet.
-- **A localhost URL opens only on the machine running it.** When the environment runs on another machine, such as a build server or a teammate's computer, the sidebar says so; open it on that machine, or forward the port yourself.
+- **A localhost URL opens only on the machine running it.** When the environment runs on another machine, such as a build server or a teammate's computer, the sidebar says so; open it on that machine, forward the port yourself, or [link to a host other machines can reach](#public-host).
 - **Daemon restarts under systemd.** On Linux with [start at login](/daemon-runtimes#autostart), stopping or restarting the daemon from the terminal also stops its declared environments. Start them again afterwards. A CLI update, or [**Restart CLI**](/daemon-runtimes#restarting-cli) on **Runtimes**, leaves them running.
 - **One machine per environment.** An environment runs where the run that started it ran; it does not move with the issue.
 
