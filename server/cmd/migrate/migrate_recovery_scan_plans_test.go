@@ -112,7 +112,7 @@ func TestAppActionRequestWorkspaceIndexMigrationAndPlan(t *testing.T) {
 	schema := createScratchSchema(t, ctx, adminPool, "migrate_app_request_workspace_")
 	pool := openTestPoolWithSearchPath(t, schema)
 
-	const version, index = "1070_app_action_request_workspace_idx", "idx_app_action_request_workspace"
+	const version, index = "1072_app_action_request_workspace_idx", "idx_app_action_request_workspace"
 	run := func(direction string, versions ...string) {
 		t.Helper()
 		if err := runMigrations(ctx, pool, runOptions{

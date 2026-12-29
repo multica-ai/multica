@@ -45,3 +45,36 @@ func TestQoderAgentWritesValidateEffectiveSettings(t *testing.T) {
 	put(testHandler.SetAgentSkills, qoderAgent, "/skills", map[string]any{"skill_ids": []string{skillID}}).Want(http.StatusBadRequest)
 	put(testHandler.SetAgentSkills, qoderAgent, "/skills", map[string]any{"skill_ids": []string{}}).Want(http.StatusOK)
 }
+
+// When the runtime lookup fails, a save that Qoder would refuse must fail
+// rather than go through unchecked.
+func TestQoderAgentWritesFailWhenRuntimeLookupFails(t *testing.T) {
+	if testPool == nil {
+		t.Skip("database not available")
+	}
+	h := newRuntimeLookupFailureHandler(t)
+	agentID := dbfx.Agent(t, "qoder lookup failure agent", dbfx.Runtime(t, "qoder lookup failure runtime", testutil.Cols{"provider": "qoder_cloud"}))
+	var skillID string
+	dbfx.QueryRow(t, `
+		INSERT INTO skill (workspace_id, name, description, content, config, created_by)
+		VALUES ($1, 'Qoder lookup failure skill', '', '# Skill', '{}'::jsonb, $2)
+		RETURNING id
+	`, testWorkspaceID, testUserID).Scan(&skillID)
+	dbfx.Cleanup(t, testutil.DeleteSkillByID, skillID)
+
+	call := func(handler http.HandlerFunc, method, path string, body map[string]any) {
+		t.Helper()
+		testutil.Call(t, handler, withURLParam(newRequest(method, "/api/agents/"+agentID+path, body), "id", agentID)).
+			Want(http.StatusInternalServerError)
+	}
+	call(h.UpdateAgentEnv, http.MethodPut, "/env", map[string]any{"custom_env": map[string]string{"API_KEY": "x"}})
+	call(h.SetAgentSkills, http.MethodPut, "/skills", map[string]any{"skill_ids": []string{skillID}})
+	call(h.AddAgentSkills, http.MethodPost, "/skills", map[string]any{"skill_ids": []string{skillID}})
+
+	if got := readAgentEnvForTest(t, agentID); len(got) != 0 {
+		t.Fatalf("stored env = %v, want none", got)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_skill WHERE agent_id = $1`, agentID); n != 0 {
+		t.Fatalf("bound skills = %d, want 0", n)
+	}
+}

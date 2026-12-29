@@ -552,7 +552,7 @@ function ItemLabel({ label, value }: { label: string; value?: ReactNode }) {
   if (value === undefined) return <>{label}</>;
   return (
     <>
-      <span className="flex-1">{label}</span>
+      <span className="flex-1 whitespace-nowrap">{label}</span>
       <span className="max-w-28 truncate text-muted-foreground">{value}</span>
     </>
   );
