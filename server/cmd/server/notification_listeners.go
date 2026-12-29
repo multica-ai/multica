@@ -518,8 +518,20 @@ func notifyIssueAndParentSubscribers(
 		return notified
 	}
 
+	// A user who explicitly unsubscribed from the child must not receive the
+	// child's status transition through their parent subscription. The tombstone
+	// is retained by the unsubscribe path precisely so this distinction survives
+	// auto-subscribe attempts.
+	optedOutMemberIDs, err := queries.ListIssueSubscriberOptOutMemberIDs(ctx, parseUUID(issueID))
+	if err != nil {
+		slog.Warn("failed to list child subscriber opt-outs", "issue_id", issueID, "error", err)
+		// Preserve the existing parent-bubble behavior if the auxiliary lookup
+		// fails; an opt-out can only be enforced when its tombstone is readable.
+		optedOutMemberIDs = nil
+	}
+
 	// Merge already-notified IDs into exclude set for parent subscribers.
-	parentExclude := make(map[string]bool, len(exclude)+len(notified)+len(tierSuppressed))
+	parentExclude := make(map[string]bool, len(exclude)+len(notified)+len(tierSuppressed)+len(optedOutMemberIDs))
 	for id := range exclude {
 		parentExclude[id] = true
 	}
@@ -535,6 +547,9 @@ func notifyIssueAndParentSubscribers(
 	// human is watching (MUL-5483).
 	for id := range tierSuppressed {
 		parentExclude[id] = true
+	}
+	for _, memberID := range optedOutMemberIDs {
+		parentExclude[util.UUIDToString(memberID)] = true
 	}
 
 	// Query subscribers from the parent issue, but the inbox item still

@@ -315,6 +315,12 @@ SELECT * FROM issue_subscriber
 WHERE issue_id = $1 AND unsubscribed_at IS NULL
 ORDER BY created_at;
 
+-- name: ListIssueSubscriberOptOutMemberIDs :many
+SELECT user_id FROM issue_subscriber
+WHERE issue_id = $1
+  AND user_type = 'member'
+  AND unsubscribed_at IS NOT NULL;
+
 -- name: ListSubscribedIssueIDs :many
 -- Every issue in the workspace the member actively subscribes to; opt-out
 -- tombstones do not count.

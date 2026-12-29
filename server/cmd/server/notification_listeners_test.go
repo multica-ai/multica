@@ -1151,6 +1151,73 @@ func TestNotification_ParentBubble_StatusChanged(t *testing.T) {
 	}
 }
 
+// TestNotification_ParentBubble_ChildOptOut suppresses the parent bubble for
+// a user who explicitly unsubscribed from the child, while leaving the bubble
+// visible to other parent subscribers.
+func TestNotification_ParentBubble_ChildOptOut(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+
+	optedOutEmail := "notif-parent-child-opted-out@multica.ai"
+	optedOutID := createNotificationMember(t, optedOutEmail)
+	t.Cleanup(func() { cleanupTestUser(t, optedOutEmail) })
+	enableStatusChanges(t, optedOutID)
+
+	normalEmail := "notif-parent-child-opted-in@multica.ai"
+	normalID := createNotificationMember(t, normalEmail)
+	t.Cleanup(func() { cleanupTestUser(t, normalEmail) })
+	enableStatusChanges(t, normalID)
+
+	parentID := createTestIssue(t, testWorkspaceID, testUserID)
+	childID := createTestSubIssue(t, testWorkspaceID, testUserID, parentID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, parentID)
+		cleanupInboxForIssue(t, childID)
+		cleanupTestIssue(t, childID)
+		cleanupTestIssue(t, parentID)
+	})
+
+	addTestSubscriber(t, parentID, "member", optedOutID, "manual")
+	addTestSubscriber(t, parentID, "member", normalID, "manual")
+	// Create the active child subscription first so the normal unsubscribe path
+	// records an opt-out tombstone for this user.
+	addTestSubscriber(t, childID, "member", optedOutID, "manual")
+	if err := queries.RemoveIssueSubscriber(context.Background(), db.RemoveIssueSubscriberParams{
+		IssueID:  parseUUID(childID),
+		UserType: "member",
+		UserID:   parseUUID(optedOutID),
+	}); err != nil {
+		t.Fatalf("remove child subscription: %v", err)
+	}
+
+	bus.Publish(events.Event{
+		Type:        protocol.EventIssueUpdated,
+		WorkspaceID: testWorkspaceID,
+		ActorType:   "member",
+		ActorID:     testUserID,
+		Payload: map[string]any{
+			"issue": handler.IssueResponse{
+				ID:          childID,
+				WorkspaceID: testWorkspaceID,
+				Title:       "child opt-out",
+				Status:      "in_review",
+				Priority:    "medium",
+				CreatorType: "member",
+				CreatorID:   testUserID,
+			},
+			"status_changed": true,
+			"prev_status":    "in_progress",
+		},
+	})
+
+	if items := inboxItemsForRecipient(t, queries, optedOutID); len(items) != 0 {
+		t.Fatalf("expected opted-out parent watcher to receive no child bubble, got %d", len(items))
+	}
+	if items := inboxItemsForRecipient(t, queries, normalID); len(items) != 1 || items[0].Type != "status_changed" {
+		t.Fatalf("expected other parent watcher to receive child status update, got %#v", items)
+	}
+}
+
 // TestNotification_ParentBubble_NewCommentSuppressed verifies that comments
 // on a sub-issue do NOT bubble to subscribers of the parent issue. Comments
 // are the loudest signal and we explicitly want to keep them off the parent

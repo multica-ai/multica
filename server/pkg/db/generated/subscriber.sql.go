@@ -350,6 +350,33 @@ func (q *Queries) IsIssueSubscriber(ctx context.Context, arg IsIssueSubscriberPa
 	return subscribed, err
 }
 
+const listIssueSubscriberOptOutMemberIDs = `-- name: ListIssueSubscriberOptOutMemberIDs :many
+SELECT user_id FROM issue_subscriber
+WHERE issue_id = $1
+  AND user_type = 'member'
+  AND unsubscribed_at IS NOT NULL
+`
+
+func (q *Queries) ListIssueSubscriberOptOutMemberIDs(ctx context.Context, issueID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listIssueSubscriberOptOutMemberIDs, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var user_id pgtype.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueSubscribers = `-- name: ListIssueSubscribers :many
 SELECT issue_id, user_type, user_id, reason, created_at, unsubscribed_at, opt_out_scope FROM issue_subscriber
 WHERE issue_id = $1 AND unsubscribed_at IS NULL
