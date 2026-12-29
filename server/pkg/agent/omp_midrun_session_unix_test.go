@@ -69,6 +69,14 @@ func TestOmpFreshRunReportsPersistedSessionMidRun(t *testing.T) {
 						}
 					} else {
 						pinned = append(pinned, msg.SessionID)
+						contender, locked, err := tryLockPiSessionFile(msg.SessionID)
+						if err != nil {
+							t.Errorf("tryLockPiSessionFile(%q) while running: %v", msg.SessionID, err)
+						}
+						if locked {
+							releasePiSessionFileLock(contender)
+							t.Errorf("transcript %q was not locked when reported mid-run", msg.SessionID)
+						}
 					}
 				case MessageToolUse:
 					if tc.wantPin && len(pinned) == 0 {
@@ -100,6 +108,124 @@ func TestOmpFreshRunReportsPersistedSessionMidRun(t *testing.T) {
 			if result.SessionID != want {
 				t.Fatalf("result session = %q, want %q", result.SessionID, want)
 			}
+			contender, locked, err := tryLockPiSessionFile(result.SessionID)
+			if err != nil {
+				t.Fatalf("tryLockPiSessionFile(%q) after exit: %v", result.SessionID, err)
+			}
+			if !locked {
+				t.Fatalf("transcript %q is still locked after result arrived", result.SessionID)
+			}
+			releasePiSessionFileLock(contender)
 		})
+	}
+}
+
+func TestOmpResumeRejectsAmbiguousDaemonSessionDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	control := t.TempDir()
+
+	// Fresh run writes A.jsonl, waits for the test to observe the mid-run pin,
+	// then writes a second non-empty B.jsonl and exits. A resumed run must be
+	// rejected before launching the child process.
+	script := "#!/bin/sh\n" +
+		"dir=\"\"\n" +
+		"while [ \"$#\" -gt 0 ]; do\n" +
+		"  if [ \"$1\" = \"--session-dir\" ]; then dir=\"$2\"; shift; fi\n" +
+		"  shift\n" +
+		"done\n" +
+		"cat > /dev/null\n" +
+		"if [ -n \"$dir\" ]; then\n" +
+		"  echo '{\"type\":\"session\",\"id\":\"a\"}' > \"$dir/A.jsonl\"\n" +
+		"  echo '{\"type\":\"agent_start\"}'\n" +
+		"  while [ ! -e '" + control + "/write-b' ]; do sleep 0.01; done\n" +
+		"  echo '{\"type\":\"session\",\"id\":\"b\"}' > \"$dir/B.jsonl\"\n" +
+		"  echo '{\"type\":\"agent_end\",\"messages\":[]}'\n" +
+		"  exit 0\n" +
+		"fi\n" +
+		"echo '{\"type\":\"agent_start\"}'\n" +
+		"echo '{\"type\":\"agent_end\",\"messages\":[]}'\n"
+
+	fake := filepath.Join(t.TempDir(), "omp")
+	writeTestExecutable(t, fake, []byte(script))
+	backend, err := ResolveBackend("omp", Config{ExecutablePath: fake, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	session, err := backend.Execute(context.Background(), "hello", ExecOptions{Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var pinnedA string
+	for msg := range session.Messages {
+		if msg.Type == MessageStatus && msg.SessionID != "" {
+			pinnedA = msg.SessionID
+			if err := os.WriteFile(filepath.Join(control, "write-b"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	result := <-session.Result
+	if pinnedA == "" {
+		t.Fatalf("expected A.jsonl to be reported mid-run; result=%+v", result)
+	}
+	if result.SessionID != "" {
+		t.Fatalf("expected empty final SessionID after B.jsonl was written, got %q", result.SessionID)
+	}
+	if result.Status != "failed" {
+		t.Fatalf("expected failed fresh run after B.jsonl was written, got %+v", result)
+	}
+
+	// Resuming A.jsonl must now be rejected with ResumeRejected so the daemon
+	// starts a fresh session instead of continuing an incomplete history.
+	resumeSession, err := backend.Execute(context.Background(), "follow up", ExecOptions{
+		ResumeSessionID: pinnedA,
+		Timeout:         10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Execute(resume): %v", err)
+	}
+	for range resumeSession.Messages {
+	}
+	resumeResult := <-resumeSession.Result
+	if !resumeResult.ResumeRejected {
+		t.Fatalf("expected ResumeRejected=true when B.jsonl exists alongside A.jsonl, got %+v", resumeResult)
+	}
+	if resumeResult.ResumeRejectedTransient {
+		t.Fatalf("expected ResumeRejectedTransient=false, got %+v", resumeResult)
+	}
+	if resumeResult.Status != "failed" {
+		t.Fatalf("expected failed resume result, got %+v", resumeResult)
+	}
+
+	// Lock must have been released after rejecting the resume.
+	contender, locked, err := tryLockPiSessionFile(pinnedA)
+	if err != nil {
+		t.Fatalf("tryLockPiSessionFile(%q) after rejected resume: %v", pinnedA, err)
+	}
+	if !locked {
+		t.Fatalf("transcript %q remained locked after rejected resume", pinnedA)
+	}
+	releasePiSessionFileLock(contender)
+
+	// Removing B.jsonl leaves A.jsonl as the sole non-empty transcript, so
+	// resuming A.jsonl succeeds again.
+	if err := os.Remove(filepath.Join(filepath.Dir(pinnedA), "B.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	okSession, err := backend.Execute(context.Background(), "follow up ok", ExecOptions{
+		ResumeSessionID: pinnedA,
+		Timeout:         10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Execute(resume valid): %v", err)
+	}
+	for range okSession.Messages {
+	}
+	okResult := <-okSession.Result
+	if okResult.ResumeRejected || okResult.Status != "completed" {
+		t.Fatalf("expected valid resume to complete without rejection, got %+v", okResult)
 	}
 }

@@ -505,6 +505,16 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		releasePiSessionFileLock(sessionLock)
 		sessionLock = nil
 	}
+	if label == "omp" && opts.ResumeSessionID != "" {
+		if err := verifyDaemonOmpResumeSession(sessionPath); err != nil {
+			releaseSession()
+			return piResumeFailureSession(Result{
+				Status:         "failed",
+				Error:          fmt.Sprintf("omp session file: %v", err),
+				ResumeRejected: true,
+			}), nil
+		}
+	}
 	if label == "pi" && b.cfg.BuiltinRuntime && opts.ResumeSessionID != "" && opts.RelocatePiSessionCwd {
 		replacementLock, err = relocatePiSessionCwd(sessionPath, opts.Cwd)
 		if err != nil {
@@ -722,7 +732,32 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
 		var textBuffer strings.Builder
+		var ompSessionPath string
 		ompSessionReported := false
+		var lastOmpProbe time.Time
+		const ompDeltaProbeInterval = 200 * time.Millisecond
+		discoverAndLockOmpSession := func(evtType string) string {
+			if ompSessionPath != "" {
+				return ompSessionPath
+			}
+			// Throttle directory scans across consecutive text deltas while
+			// still checking immediately on lifecycle and tool events.
+			if evtType == "message_update" && !lastOmpProbe.IsZero() && time.Since(lastOmpProbe) < ompDeltaProbeInterval {
+				return ""
+			}
+			lastOmpProbe = time.Now()
+			path, err := findOmpSessionFile(sessionDir)
+			if err != nil {
+				return ""
+			}
+			lock, locked, err := tryLockPiSessionFile(path)
+			if err != nil || !locked {
+				return ""
+			}
+			sessionLock = lock
+			ompSessionPath = path
+			return ompSessionPath
+		}
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -760,11 +795,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			cleanup.observe(evt.Type)
 
 			// A fresh OMP run chooses its own transcript path and persists the
-			// file lazily. Report it as soon as the private directory holds one
-			// unambiguous transcript, so an interrupted first run can resume.
-			// Stop scanning once the status message has been delivered.
-			if sessionDir != "" && !ompSessionReported && evt.Type != "agent_start" {
-				if path, err := findOmpSessionFile(sessionDir); err == nil {
+			// file lazily. Lock and report it as soon as the private directory
+			// holds one unambiguous transcript, so an interrupted first run can
+			// resume without a follow-up run racing the still-exiting process.
+			// If the message queue is full, keep the lock and retry on a later
+			// event.
+			if sessionDir != "" && !ompSessionReported {
+				if path := discoverAndLockOmpSession(evt.Type); path != "" && evt.Type != "agent_start" {
 					ompSessionReported = trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: path})
 				}
 			}
@@ -793,18 +830,15 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 				// Report the session path once Pi has accepted it so the daemon
 				// can pin the resume pointer mid-run (PinTaskSession). Fresh
-				// omp runs report only a transcript that already exists; later
-				// events check again if OMP has not persisted it yet. Rejected
-				// resumes exit before emitting agent_start.
+				// omp runs report only a transcript that already exists and has
+				// been locked; later events retry if OMP has not persisted it
+				// yet or the message queue was full. Rejected resumes exit
+				// before emitting agent_start.
 				startSessionID := sessionPath
 				if sessionDir != "" {
-					startSessionID = ""
-					if !ompSessionReported {
-						startSessionID, _ = findOmpSessionFile(sessionDir)
-					}
+					startSessionID = ompSessionPath
 				}
-				sent := trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: startSessionID})
-				if sent && sessionDir != "" && startSessionID != "" {
+				if trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: startSessionID}) && sessionDir != "" && startSessionID != "" {
 					ompSessionReported = true
 				}
 
