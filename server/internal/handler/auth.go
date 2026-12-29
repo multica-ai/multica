@@ -22,10 +22,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
-	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -153,8 +151,9 @@ type SendCodeRequest struct {
 }
 
 type VerifyCodeRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email        string `json:"email"`
+	Code         string `json:"code"`
+	SignupSource string `json:"signup_source,omitempty"`
 }
 
 func generateCode() (string, error) {
@@ -305,32 +304,14 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 }
 
 // signupSourceFromRequest reads the attribution cookie the web frontend
-// sets on the first pageview (UTM + referrer bundle). The frontend writes
-// a JSON string URL-encoded into the cookie value — Go does not
-// auto-decode Cookie.Value, so we have to unescape here before the string
-// lands in PostHog. Missing cookie / decode failures collapse to the
-// empty string; that simply omits signup_source from the event rather
-// than sending percent-encoded garbage. Never fall back to r.Referer() —
-// the frontend has already sanitised attribution and a raw referer can
-// leak OAuth code/state from the callback URL.
-//
-// The cap is the server-side defence against a client that manages to set
-// an oversize cookie; it matches SIGNUP_SOURCE_MAX_LEN on the frontend.
-const signupSourceMaxLen = 512
-
+// sets on the first pageview (UTM + referrer + landing path bundle).
+// Retained for callers/tests inspecting the cookie directly.
 func signupSourceFromRequest(r *http.Request) string {
-	c, err := r.Cookie("multica_signup_source")
-	if err != nil || c == nil {
+	raw, invalid := resolveSignupSource(r, "")
+	if invalid {
 		return ""
 	}
-	decoded, err := url.QueryUnescape(c.Value)
-	if err != nil {
-		return ""
-	}
-	if len(decoded) > signupSourceMaxLen {
-		return ""
-	}
-	return decoded
+	return raw
 }
 
 func (h *Handler) checkSignupAllowed(ctx context.Context, email string, isNewUser bool) error {
@@ -590,7 +571,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isNew {
-		obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r)))
+		h.recordUserSignup(r.Context(), r, user, "email", req.SignupSource)
 	}
 
 	if h.requireSecondFactorForLogin(w, r, user, firstFactorEmail) {
@@ -661,8 +642,9 @@ type UpdateMeRequest struct {
 }
 
 type GoogleLoginRequest struct {
-	Code        string `json:"code"`
-	RedirectURI string `json:"redirect_uri"`
+	Code         string `json:"code"`
+	RedirectURI  string `json:"redirect_uri"`
+	SignupSource string `json:"signup_source,omitempty"`
 }
 
 type googleTokenResponse struct {
@@ -841,9 +823,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isNew {
-		evt := analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r))
-		evt.Properties["auth_method"] = "google"
-		obsmetrics.RecordEvent(h.Analytics, h.Metrics, evt)
+		h.recordUserSignup(r.Context(), r, user, "google", req.SignupSource)
 	}
 
 	// Update name and avatar from Google profile if the user was just created
