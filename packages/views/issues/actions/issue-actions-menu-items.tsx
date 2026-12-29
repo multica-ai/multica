@@ -592,9 +592,6 @@ function AssigneeName({ issue }: { issue: Issue }) {
   return <>{getActorName(issue.assignee_type, issue.assignee_id)}</>;
 }
 
-/** The workspace's quick actions, run against this issue on pick — the same
- *  catalog the issue sidebar and the command palette offer. Renders nothing
- *  when the workspace has none. */
 /** Opens a new chat about the issue, with the agent that answers for it when the user may chat with that agent. */
 function ChatAboutIssueItem({ issue, primitives: P }: { issue: Issue; primitives: MenuPrimitives }) {
   const { t } = useT("issues");
@@ -610,6 +607,9 @@ function ChatAboutIssueItem({ issue, primitives: P }: { issue: Issue; primitives
   );
 }
 
+/** The workspace's quick actions, run against this issue on pick — the same
+ *  catalog the issue sidebar and the command palette offer. Renders nothing
+ *  when the workspace has none. */
 function QuickActionsSub({ issueId, primitives: P }: { issueId: string; primitives: MenuPrimitives }) {
   const { t } = useT("issues");
   const wsId = useWorkspaceId();
