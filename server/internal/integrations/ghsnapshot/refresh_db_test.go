@@ -3,6 +3,7 @@ package ghsnapshot
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,7 +14,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -1231,4 +1235,59 @@ func TestProcessNotifiesOnlyWhenTheCardChanges(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	refresh("head moved on one row", nil, RefreshHeadMismatch, RefreshUnchanged)
+}
+
+// A checks wakeup created while a check is failing (#13153) fires once when a
+// rerun on the same head passes, not while the rerun is under way, and not
+// again when another run merely starts.
+func TestRerunWakesOncePerGreenResult(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := t.Context()
+	pr := seedPRAt(t, pool, q, 1, "r", 5, "sha1")
+	if err := q.SeedIssueStatusEntries(ctx, pr.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	f := testutil.New(pool, util.UUIDToString(pr.WorkspaceID), "")
+	f.UserID = f.User(t, "rerun owner", randHex(t)+"@multica.test")
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	agent := f.Agent(t, "rerun agent", f.Runtime(t, "rerun runtime", testutil.Cols{"owner_id": f.UserID}), testutil.Cols{"owner_id": f.UserID})
+	issue := f.Issue(t, "rerun")
+	f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", issue)
+	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
+	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
+	f.Cleanup(t, "DELETE FROM github_pull_request WHERE id=$1", pr.ID)
+	f.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr.ID)
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", pr.ID)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr.ID)
+
+	steps := rerunSteps()
+	var at atomic.Int32
+	srv := rerunServer(t, steps, &at)
+	defer srv.Close()
+	m := NewManager(newTestClient(t, srv.URL), q, pool, nil)
+	addr := address{InstallationID: 1, Owner: "o", Repo: "r", Number: 5}
+	wakeups := &service.IssueWakeupService{Tasks: &service.TaskService{Queries: q, TxStarter: pool, Bus: events.New(), PRSnapshotsEnabled: true}}
+	for i, step := range steps {
+		at.Store(int32(i))
+		m.process(ctx, addr)
+		if i == 0 {
+			if _, err := wakeups.Create(ctx, util.MustParseUUID(issue), util.MustParseUUID(f.UserID), pgtype.UUID{}, service.WakeupInput{
+				AgentID: agent, Kind: "event", Mode: "continuous", Instruction: "Look at CI",
+				Condition: json.RawMessage(`{"type":"pull_request","event":"checks_finished"}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Each run ends before the next pass, so every firing starts its own.
+		f.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE issue_id=$1", issue)
+		f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE issue_id=$1", issue)
+		if err := wakeups.TickWorkspaces(ctx, pr.WorkspaceID); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue); n != step.wakes {
+			t.Fatalf("%s: wakeup fired %d times, want %d", step.name, n, step.wakes)
+		}
+	}
 }

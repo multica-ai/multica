@@ -6338,74 +6338,6 @@ func (q *Queries) ListActiveAgentsByRuntime(ctx context.Context, runtimeID pgtyp
 	return items, nil
 }
 
-const listActiveAgentsByRuntimeForUpdate = `-- name: ListActiveAgentsByRuntimeForUpdate :many
-SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
-WHERE runtime_id = $1 AND archived_at IS NULL AND kind = 'user'
-ORDER BY name ASC
-FOR UPDATE
-`
-
-// FOR UPDATE variant used inside the cascade-delete transaction. Locks
-// each currently-active agent row so a concurrent archive/move of one
-// of those rows blocks until our transaction commits. Pair with
-// LockAgentRuntime, which holds the runtime row exclusively to also
-// block FK-validated INSERTs / runtime_id updates that would otherwise
-// add a new agent to the runtime mid-cascade. Together they guarantee
-// that the set we compared against expected_active_agent_ids is stable.
-func (q *Queries) ListActiveAgentsByRuntimeForUpdate(ctx context.Context, runtimeID pgtype.UUID) ([]Agent, error) {
-	rows, err := q.db.Query(ctx, listActiveAgentsByRuntimeForUpdate, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Agent{}
-	for rows.Next() {
-		var i Agent
-		if err := rows.Scan(
-			&i.ID,
-			&i.WorkspaceID,
-			&i.Name,
-			&i.AvatarUrl,
-			&i.RuntimeMode,
-			&i.RuntimeConfig,
-			&i.Visibility,
-			&i.Status,
-			&i.MaxConcurrentTasks,
-			&i.OwnerID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Description,
-			&i.RuntimeID,
-			&i.Instructions,
-			&i.ArchivedAt,
-			&i.ArchivedBy,
-			&i.CustomEnv,
-			&i.CustomArgs,
-			&i.McpConfig,
-			&i.Model,
-			&i.ThinkingLevel,
-			&i.ComposioToolkitAllowlist,
-			&i.PermissionMode,
-			&i.Kind,
-			&i.SystemKey,
-			&i.DisabledRuntimeSkills,
-			&i.ServiceTier,
-			&i.ConversationStarters,
-			&i.CustomEnvSealed,
-			&i.CustomArgsSealed,
-			&i.McpConfigSealed,
-			&i.ToolDetailsVisibility,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listActiveTasksByIssue = `-- name: ListActiveTasksByIssue :many
 SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at FROM agent_task_queue
 WHERE issue_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
@@ -7590,6 +7522,174 @@ func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimel
 	return items, nil
 }
 
+const listLockedRuntimeTeardownAgents = `-- name: ListLockedRuntimeTeardownAgents :many
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
+WHERE runtime_id = ANY($1::uuid[])
+ORDER BY id
+FOR UPDATE NOWAIT
+`
+
+// Re-read after upgrading the runtime lock. Binds take the runtime lock first,
+// so this normally returns the rows already locked. Never wait on any other
+// agent while holding the exclusive runtime lock.
+func (q *Queries) ListLockedRuntimeTeardownAgents(ctx context.Context, runtimeIds []pgtype.UUID) ([]Agent, error) {
+	rows, err := q.db.Query(ctx, listLockedRuntimeTeardownAgents, runtimeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Agent{}
+	for rows.Next() {
+		var i Agent
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.AvatarUrl,
+			&i.RuntimeMode,
+			&i.RuntimeConfig,
+			&i.Visibility,
+			&i.Status,
+			&i.MaxConcurrentTasks,
+			&i.OwnerID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Description,
+			&i.RuntimeID,
+			&i.Instructions,
+			&i.ArchivedAt,
+			&i.ArchivedBy,
+			&i.CustomEnv,
+			&i.CustomArgs,
+			&i.McpConfig,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.ComposioToolkitAllowlist,
+			&i.PermissionMode,
+			&i.Kind,
+			&i.SystemKey,
+			&i.DisabledRuntimeSkills,
+			&i.ServiceTier,
+			&i.ConversationStarters,
+			&i.CustomEnvSealed,
+			&i.CustomArgsSealed,
+			&i.McpConfigSealed,
+			&i.ToolDetailsVisibility,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMetAgentNames = `-- name: ListMetAgentNames :many
+WITH visible_issue AS NOT MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issue i
+    WHERE i.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])))
+), visible_project AS NOT MATERIALIZED (
+    SELECT p.lead_type, p.lead_id, p.lead_agent_id FROM project p
+    WHERE p.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT (p.id = ANY($2::uuid[])))
+), visible_doc AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id FROM doc d
+    WHERE d.workspace_id = $1
+      AND (d.visibility = 'workspace' OR d.owner_id = $3::uuid)
+), met AS (
+    SELECT i.assignee_id AS agent_id FROM visible_issue i
+    WHERE i.assignee_type = 'agent' AND i.assignee_id = ANY($4::uuid[])
+    UNION
+    SELECT i.creator_id FROM visible_issue i
+    WHERE i.creator_type = 'agent' AND i.creator_id = ANY($4::uuid[])
+    UNION
+    SELECT c.author_id FROM comment c JOIN visible_issue i ON i.id = c.issue_id
+    WHERE c.workspace_id = $1 AND c.deleted_at IS NULL
+      AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
+    UNION
+    SELECT s.user_id FROM issue_subscriber s JOIN visible_issue i ON i.id = s.issue_id
+    WHERE s.user_type = 'agent' AND s.user_id = ANY($4::uuid[])
+    UNION
+    SELECT t.agent_id FROM (
+        SELECT DISTINCT q.agent_id, q.issue_id FROM agent_task_queue q
+        WHERE q.agent_id = ANY($4::uuid[]) AND q.issue_id IS NOT NULL
+    ) t JOIN visible_issue i ON i.id = t.issue_id
+    UNION
+    SELECT p.lead_id FROM visible_project p
+    WHERE p.lead_type = 'agent' AND p.lead_id = ANY($4::uuid[])
+    UNION
+    SELECT p.lead_agent_id FROM visible_project p
+    WHERE p.lead_agent_id = ANY($4::uuid[])
+    UNION
+    SELECT d.created_by_id FROM visible_doc d
+    WHERE d.created_by_type = 'agent' AND d.created_by_id = ANY($4::uuid[])
+    UNION
+    SELECT v.author_id FROM doc_version v JOIN visible_doc d ON d.id = v.doc_id
+    WHERE v.workspace_id = $1
+      AND v.author_type = 'agent' AND v.author_id = ANY($4::uuid[])
+    UNION
+    SELECT c.author_id FROM doc_comment c JOIN visible_doc d ON d.id = c.doc_id
+    WHERE c.workspace_id = $1
+      AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
+    UNION
+    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    WHERE t.agent_id = ANY($4::uuid[])
+)
+SELECT a.id, a.name, a.avatar_url
+FROM agent a JOIN met ON met.agent_id = a.id
+WHERE a.workspace_id = $1 AND a.kind = 'user'
+ORDER BY a.created_at ASC
+`
+
+type ListMetAgentNamesParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	ViewerID         pgtype.UUID   `json:"viewer_id"`
+	AgentIds         []pgtype.UUID `json:"agent_ids"`
+}
+
+type ListMetAgentNamesRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Name      string      `json:"name"`
+	AvatarUrl pgtype.Text `json:"avatar_url"`
+}
+
+// Of the agents a member may not open (@agent_ids), the name and avatar of the
+// ones they meet in content they can read: an issue it is assigned to, created,
+// commented on, follows or ran for, a project it leads, a doc it wrote,
+// commented on or ran for. An agent met nowhere is not returned, so its
+// existence stays private (MUL-5409); a deleted comment shows no author.
+//
+// Each source is its own set, never a per-agent EXISTS: under OR the planner
+// turns those into whole-table scans of comment, one per agent.
+func (q *Queries) ListMetAgentNames(ctx context.Context, arg ListMetAgentNamesParams) ([]ListMetAgentNamesRow, error) {
+	rows, err := q.db.Query(ctx, listMetAgentNames,
+		arg.WorkspaceID,
+		arg.HiddenProjectIds,
+		arg.ViewerID,
+		arg.AgentIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMetAgentNamesRow{}
+	for rows.Next() {
+		var i ListMetAgentNamesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.AvatarUrl); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNonOwnerAgentsByRuntime = `-- name: ListNonOwnerAgentsByRuntime :many
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE runtime_id = $1
@@ -8449,11 +8549,7 @@ WHERE runtime_id = $1 AND kind = 'user'
 ORDER BY id
 `
 
-// Non-locking companion to ListUserAgentsByRuntimeForUpdate, for callers that
-// must reason about retention GC without taking the teardown's locks.
-//
-// Archived rows are included deliberately, and that is the whole point: an
-// archived agent can still own a non-terminal task, and gcRuntime counts those
+// An archived agent can still own a non-terminal task, and gcRuntime counts those
 // before it will delete a runtime. A read that filtered them would report a
 // runtime as reclaimable when the sweeper is going to skip it.
 func (q *Queries) ListUserAgentIDsByRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]pgtype.UUID, error) {
@@ -8480,14 +8576,12 @@ const listUserAgentsByRuntimeForUpdate = `-- name: ListUserAgentsByRuntimeForUpd
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE runtime_id = $1 AND kind = 'user'
 ORDER BY id
-FOR UPDATE
+FOR UPDATE NOWAIT
 `
 
-// Locks active AND archived user agents before a runtime teardown. Locking only
-// the active snapshot leaves a restore race: an archived row can become active
-// after confirmation and then be silently unbound. Runtime/profile delete
-// locks the parent runtime first (blocking new FK references), then calls this
-// in stable ID order (blocking restore/archive/move on existing rows).
+// Retirement and retention GC call this after their runtime FOR UPDATE and
+// dependency NOWAIT gate. Keep this read non-blocking as well; explicit
+// deletion uses LockRuntimeTeardowns instead.
 func (q *Queries) ListUserAgentsByRuntimeForUpdate(ctx context.Context, runtimeID pgtype.UUID) ([]Agent, error) {
 	rows, err := q.db.Query(ctx, listUserAgentsByRuntimeForUpdate, runtimeID)
 	if err != nil {
@@ -9133,6 +9227,19 @@ func (q *Queries) LockQueuedIssueTaskForReassign(ctx context.Context, arg LockQu
 		&i.FirstDispatchedAt,
 	)
 	return i, err
+}
+
+const lockRuntimeTeardownAgents = `-- name: LockRuntimeTeardownAgents :exec
+SELECT id FROM agent
+WHERE runtime_id = ANY($1::uuid[])
+ORDER BY id
+FOR UPDATE
+`
+
+// Include archived agents and system carriers, which can also own tasks.
+func (q *Queries) LockRuntimeTeardownAgents(ctx context.Context, runtimeIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockRuntimeTeardownAgents, runtimeIds)
+	return err
 }
 
 const lockTaskClaimGeneration = `-- name: LockTaskClaimGeneration :one
@@ -11947,9 +12054,9 @@ WHERE a.runtime_id = $1
 // the system-agent cleanup that follows.
 //
 // Callers MUST lock the runtime's system-agent chat sessions first
-// (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
-// locks the session before the carrier, and taking the carrier first could
-// deadlock with it.
+// (LockRuntimeRetirementSessions or LockRuntimeTeardownChatSessions): a
+// Builder send or runtime switch locks the session before the carrier, and
+// taking the carrier first could deadlock with it.
 func (q *Queries) UnbindAgentBuilderCarriersWithWorkByRuntime(ctx context.Context, runtimeID pgtype.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, unbindAgentBuilderCarriersWithWorkByRuntime, runtimeID)
 	if err != nil {

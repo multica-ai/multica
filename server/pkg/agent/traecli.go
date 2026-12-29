@@ -134,6 +134,11 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		return nil, fmt.Errorf("traecli: invalid mcp_config: %w", err)
 	}
 
+	subagentArgs, err := traecliSubagentArgs(opts.TraecliHookCommand)
+	if err != nil {
+		return nil, err
+	}
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
@@ -146,8 +151,9 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			"--disallowed-tool", "EnterPlanMode",
 			"--disallowed-tool", "ExitPlanMode",
 		},
-		filterCustomArgs(opts.CustomArgs, traecliBlockedArgs, b.cfg.Logger)...,
+		subagentArgs...,
 	)
+	traecliArgs = append(traecliArgs, filterCustomArgs(opts.CustomArgs, traecliBlockedArgs, b.cfg.Logger)...)
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, traecliArgs...)
 	hideAgentWindow(cmd)
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(traecliArgs,

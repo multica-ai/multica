@@ -1436,7 +1436,8 @@
       "incomplete_callback": "GitHub returned an incomplete connection response. Start the connection again from Settings → Code.",
       "bad_workspace": "Could not find the workspace for this connection. Open the intended workspace and retry from Settings → Code.",
       "verification_failed": "Could not verify your GitHub installation access. Retry connecting; if it repeats, ask your Multica operator to check the GitHub App configuration.",
-      "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator."
+      "persist_failed": "Could not save the GitHub connection. Retry from Settings → Code; if it repeats, contact your Multica operator.",
+      "admin_required": "Only a workspace owner or admin can connect GitHub. Ask one of them to start the connection from Settings → Code."
     },
     "feature_co_author_bot_description": "In Managed Bot mode, applies only to non-managed repositories.",
     "permissions_update_needed": "Permissions update needed",
@@ -1453,7 +1454,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Connect existing installation",
-    "install_new": "Install on another account or organization"
+    "install_new": "Install on another account or organization",
+    "connect_confirm_title": "Connect GitHub account {{login}} to {{workspace}}?",
+    "connect_choose_title": "Choose a GitHub account for {{workspace}}",
+    "connect_confirm_description": "Agents in this workspace can then use the repositories this GitHub App installation can access.",
+    "connect_confirm_action": "Connect",
+    "connect_confirming": "Connecting..."
   },
   "vcs": {
     "section_title": "Self-hosted Git",

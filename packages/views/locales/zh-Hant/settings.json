@@ -1426,7 +1426,8 @@
       "incomplete_callback": "GitHub 傳回的連線資訊不完整。請從設定 → 程式碼重新連線。",
       "bad_workspace": "找不到此次連線的工作區。請開啟目標工作區，從設定 → 程式碼重試。",
       "verification_failed": "無法驗證你對 GitHub 安裝的管理權限。請重新連線；若仍失敗，請聯絡 Multica 維運人員檢查 GitHub App 設定。",
-      "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。"
+      "persist_failed": "無法儲存 GitHub 連線。請從設定 → 程式碼重試；若仍失敗，請聯絡 Multica 維運人員。",
+      "admin_required": "只有工作區所有者或管理員可以連線 GitHub。請讓他們從設定 → 程式碼發起連線。"
     },
     "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。",
     "permissions_update_needed": "待更新權限",
@@ -1443,7 +1444,12 @@
       "statuses": "Commit statuses 唯讀"
     },
     "connect_existing": "綁定已有安裝",
-    "install_new": "安裝到其他帳號或組織"
+    "install_new": "安裝到其他帳號或組織",
+    "connect_confirm_title": "把 GitHub 帳號 {{login}} 連線到 {{workspace}}？",
+    "connect_choose_title": "選擇要連線到 {{workspace}} 的 GitHub 帳號",
+    "connect_confirm_description": "連線後，此工作區的 AI 代理可以使用該 GitHub App 安裝有權存取的倉庫。",
+    "connect_confirm_action": "連線",
+    "connect_confirming": "連線中..."
   },
   "vcs": {
     "section_title": "自託管 Git",

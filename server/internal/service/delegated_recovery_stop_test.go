@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
@@ -31,14 +32,24 @@ func (f *delegatedFailureFixture) insertFailure(t *testing.T, reason string) pgt
 func (f *delegatedFailureFixture) failWorker(t *testing.T, svc *TaskService, reason string) pgtype.UUID {
 	t.Helper()
 	id := f.insertFailure(t, reason)
-	failed, err := svc.Queries.GetAgentTask(t.Context(), id)
+	if err := f.recover(t, svc, id); err != nil {
+		t.Fatalf("recovery hook: %v", err)
+	}
+	return id
+}
+
+// recover runs the production recovery hook for an inserted failure.
+func (f *delegatedFailureFixture) recover(t *testing.T, svc *TaskService, failedID pgtype.UUID) error {
+	t.Helper()
+	failed, err := db.New(f.pool).GetAgentTask(t.Context(), failedID)
 	if err != nil {
 		t.Fatalf("load failed task: %v", err)
 	}
-	if handled, err := svc.recoverDelegatedTaskFailure(t.Context(), failed); err != nil || !handled {
-		t.Fatalf("recovery hook = handled %v err %v", handled, err)
+	handled, err := svc.recoverDelegatedTaskFailure(t.Context(), failed)
+	if !handled {
+		t.Fatalf("recovery hook did not handle the failure: %v", err)
 	}
-	return id
+	return err
 }
 
 // requireWoken asserts the failure woke the coordinator once, then finishes

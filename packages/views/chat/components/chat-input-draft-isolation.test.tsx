@@ -594,6 +594,13 @@ describe("ChatInput draft isolation across a composer switch (real debounce)", (
         expect.objectContaining({ status: "uploading", filename: "second.png" }),
       );
       expect(addUpload).not.toHaveBeenCalledWith("session-b", expect.anything());
+      // Upload request metadata must also target the pinned source session A,
+      // never the newly selected session B.
+      expect(mockApiUploadFile).toHaveBeenCalledWith(
+        expect.any(File),
+        expect.objectContaining({ chatSessionId: "session-a" }),
+        expect.any(AbortSignal),
+      );
     });
 
     it("refuses to send while the composer still holds the source draft's document", () => {

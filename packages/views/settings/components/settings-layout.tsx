@@ -405,6 +405,14 @@ const SETTINGS_CONTROL_WIDTHS = {
 
 export type SettingsControlSize = keyof typeof SETTINGS_CONTROL_WIDTHS;
 
+/**
+ * Wrapper class for `SegmentedToggle` inside `SettingsRow`: stays compact on
+ * one row when options fit, and wraps whole pills cleanly when narrow or under
+ * long translations without hidden horizontal scroll or clipping.
+ */
+export const SETTINGS_SEGMENTED_GROUP_CLASS =
+  "w-fit max-w-full [&>[data-mc=segmented-toggle]]:flex [&>[data-mc=segmented-toggle]]:flex-wrap";
+
 export function SettingsRow({
   label,
   description,
@@ -418,7 +426,7 @@ export function SettingsRow({
   description?: ReactNode;
   children: ReactNode;
   className?: string;
-  /** Control column width tier; omit for content-hugging controls (buttons, switches). */
+  /** Control column width tier; omit for content-hugging controls (buttons, switches, segmented toggles). */
   size?: SettingsControlSize;
   align?: "center" | "start";
   /** Target for search results and deep links (`?section=<anchor>`). */
@@ -428,8 +436,10 @@ export function SettingsRow({
     <div
       {...(anchor ? { [SETTINGS_ANCHOR_ATTR]: anchor } : {})}
       className={cn(
-        "flex min-h-14 scroll-mt-6 gap-4 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected sm:justify-between sm:gap-6",
-        size ? "flex-col sm:flex-row" : "flex-row justify-between",
+        "flex min-h-14 scroll-mt-6 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected",
+        size
+          ? "flex-col gap-4 sm:flex-row sm:justify-between sm:gap-6"
+          : "flex-wrap justify-between gap-x-6 gap-y-2",
         align === "center"
           ? size
             ? "sm:items-center"
@@ -440,7 +450,7 @@ export function SettingsRow({
         className,
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className={cn("min-w-0 flex-1", !size && "basis-44")}>
         <div className="text-label font-medium leading-5 text-foreground">{label}</div>
         {description ? (
           <div className="mt-0.5 text-caption leading-4 text-muted-foreground">
@@ -450,9 +460,9 @@ export function SettingsRow({
       </div>
       <div
         className={cn(
-          "shrink-0 sm:w-auto sm:max-w-[56%]",
-          size ? "w-full" : "w-auto max-w-[56%]",
-          size ? SETTINGS_CONTROL_WIDTHS[size] : undefined,
+          size
+            ? cn("w-full shrink-0 sm:w-auto sm:max-w-[56%]", SETTINGS_CONTROL_WIDTHS[size])
+            : "min-w-0 max-w-full shrink-0",
         )}
       >
         {children}

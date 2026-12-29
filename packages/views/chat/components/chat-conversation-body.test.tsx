@@ -186,6 +186,7 @@ describe("ChatConversationBody", () => {
     expect(captured.chatInputProps?.hasOrderedFollowUps).toBe(true);
     expect(captured.chatInputProps?.restoreDeferredMessage).toBe("waiting");
     expect(captured.chatInputProps?.draftKeyOverride).toBe("project-workbench:p1");
+    expect(captured.chatInputProps?.chatSessionId).toBe("sess-1");
     expect(captured.chatInputProps?.annotations).toBeTruthy();
   });
 

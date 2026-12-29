@@ -43,8 +43,8 @@ func TestBuildSearchQuery_SingleTerm(t *testing.T) {
 	if !strings.Contains(query, "NOT (i.status = ANY(") {
 		t.Error("query should exclude the expanded terminal status keys when includeClosed=false")
 	}
-	if !strings.Contains(query, "AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id") {
-		t.Error("comment_matches should prune terminal-issue comments via EXISTS when includeClosed=false")
+	if !strings.Contains(query, "AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE ") {
+		t.Error("comment_matches should prune terminal-issue comments by issue ID when includeClosed=false")
 	}
 	if strings.Contains(query, "issue_effective_status") {
 		t.Error("query should not resolve status categories once per issue row")
@@ -209,8 +209,8 @@ func TestBuildSearchQuery_IncludeClosed(t *testing.T) {
 	if strings.Contains(query, "i.status = ANY(") {
 		t.Error("query should not exclude done/cancelled when includeClosed=true")
 	}
-	if strings.Contains(query, "EXISTS (SELECT 1 FROM issue i") {
-		t.Error("query should not add an issue EXISTS check to comment_matches when includeClosed=true")
+	if strings.Contains(query, "ARRAY(SELECT i.id FROM issue i") {
+		t.Error("query should not filter comment_matches by issue ID when includeClosed=true")
 	}
 }
 
@@ -582,8 +582,8 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 	if strings.Contains(unfilteredQuery, "i.project_id =") {
 		t.Fatalf("unfiltered query should not contain project_id predicate:\n%s", unfilteredQuery)
 	}
-	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
-		t.Fatalf("unfiltered open-only query should retain one terminal-status comment EXISTS predicate, got %d:\n%s", count, unfilteredQuery)
+	if count := strings.Count(unfilteredQuery, "ARRAY(SELECT i.id FROM issue i"); count != 1 {
+		t.Fatalf("unfiltered open-only query should retain one terminal-status comment predicate, got %d:\n%s", count, unfilteredQuery)
 	}
 
 	rawProjectID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
@@ -653,12 +653,12 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 			if !tc.includeClosed && len(tc.terminalKeys) > 0 {
 				wantCommentWhere += fmt.Sprintf(" AND NOT (i.status = ANY($%d::text[]))", tc.wantProjectIdx-1)
 			}
-			wantCommentExists := "AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND " + wantCommentWhere + ")"
-			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentExists) {
-				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentExists, filteredQuery[commentCTEStart:])
+			wantCommentIssues := "AND c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE " + wantCommentWhere + "))"
+			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentIssues) {
+				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentIssues, filteredQuery[commentCTEStart:])
 			}
-			if count := strings.Count(filteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
-				t.Fatalf("project and terminal-status filters should share one comment EXISTS predicate, got %d:\n%s", count, filteredQuery)
+			if count := strings.Count(filteredQuery, "ARRAY(SELECT i.id FROM issue i"); count != 1 {
+				t.Fatalf("project and terminal-status filters should share one comment predicate, got %d:\n%s", count, filteredQuery)
 			}
 
 			wantLimitOffset := fmt.Sprintf("LIMIT $%d OFFSET $%d", tc.wantProjectIdx+1, tc.wantProjectIdx+2)

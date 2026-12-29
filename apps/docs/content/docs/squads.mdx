@@ -76,7 +76,7 @@ With **Members hand off directly**, the issue goes back to the leader when:
 
 These limits are fixed. Each handoff appears on the issue timeline, with its round and, when the issue went back to the leader, the reason. The limits and timeline entries apply only to issues assigned to the squad.
 
-In both modes, a member's first failed run wakes the leader, who can retry it or pick someone else. Automatic recovery stops when the leader hands the work back to the same member and that member fails again after its provider refused an earlier run over quota or access, or fails 3 times for any other reason. A notice on the issue says why. Fix the cause and retry manually, or choose another member.
+In both modes, a member's first failed run wakes the leader, who can retry it or pick someone else. Automatic recovery stops when the leader hands the work back to the same member and that member fails again after its provider refused an earlier run over quota or access, or fails 3 times for any other reason. It also stops, without waking the leader, when the person the work runs for no longer has permission to use the leader. A notice on the issue says why. Fix the cause and retry manually, or choose another member.
 
 ## Leader re-trigger rules
 

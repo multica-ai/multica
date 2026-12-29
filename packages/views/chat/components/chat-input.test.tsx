@@ -2589,3 +2589,89 @@ describe("ChatInput draft insert request", () => {
     expect(onDraftInsertApplied).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ChatInput session-scoped attachment uploads (MUL-12470)", () => {
+  it("forwards chatSessionId on the very first project-chat draft upload", async () => {
+    renderInput({
+      draftKeyOverride: "project-workbench:proj-1",
+      editorKeyOverride: "project-workbench:proj-1",
+      chatSessionId: "proj-session-1",
+    });
+
+    const file = new File(["secret"], "draft.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([file]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockApiUploadFile).toHaveBeenCalledTimes(1);
+    expect(mockApiUploadFile).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ chatSessionId: "proj-session-1" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("picks up chatSessionId after a project lead initializes while draftKeyOverride stays stable", async () => {
+    const { rerender } = renderInput({
+      draftKeyOverride: "project-workbench:proj-2",
+      editorKeyOverride: "project-workbench:proj-2",
+      chatSessionId: null,
+    });
+
+    rerender(
+      element({
+        draftKeyOverride: "project-workbench:proj-2",
+        editorKeyOverride: "project-workbench:proj-2",
+        chatSessionId: "proj-session-2",
+      }),
+    );
+
+    const file = new File(["after-lead"], "draft2.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([file]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockApiUploadFile).toHaveBeenCalledWith(
+      file,
+      expect.objectContaining({ chatSessionId: "proj-session-2" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("omits chatSessionId on a brand-new unsent ordinary chat and includes it on an existing session", async () => {
+    const store = useChatStore.getState() as unknown as { activeSessionId: string | null };
+    store.activeSessionId = null;
+    const { rerender } = renderInput({ chatSessionId: null });
+
+    const newFile = new File(["hello"], "new-chat.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([newFile]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApiUploadFile).toHaveBeenLastCalledWith(
+      newFile,
+      expect.objectContaining({ chatSessionId: undefined }),
+      expect.any(AbortSignal),
+    );
+
+    store.activeSessionId = "ordinary-session-1";
+    rerender(element({ chatSessionId: "ordinary-session-1" }));
+
+    const existingFile = new File(["world"], "existing-chat.txt", { type: "text/plain" });
+    await act(async () => {
+      dropHandlers.onDrop?.([existingFile]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockApiUploadFile).toHaveBeenLastCalledWith(
+      existingFile,
+      expect.objectContaining({ chatSessionId: "ordinary-session-1" }),
+      expect.any(AbortSignal),
+    );
+  });
+});

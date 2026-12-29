@@ -113,8 +113,9 @@ func (n *RelayNotifier) NotifyWorkspacesChanged(userID string) {
 	M.WakeupPublishedTotal.Add(1)
 }
 
-// NotifyLocalPRsChanged is user-scoped like NotifyWorkspacesChanged: the relay
-// scope ID is the user, and the frame names the workspace.
+// NotifyLocalPRsChanged is relayed like NotifyWorkspacesChanged, with the user
+// as the scope ID. The frame names the workspace, and the receiving hub skips
+// the user's connections that are not authorized for it.
 func (n *RelayNotifier) NotifyLocalPRsChanged(userID, workspaceID string) {
 	if userID == "" || workspaceID == "" {
 		return

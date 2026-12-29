@@ -1311,6 +1311,9 @@ jobs:
         # Chocolatey-installed opencode.exe is a real PE binary, not a .cmd
         # shim) with an oversized prompt and pins that the process starts, argv
         # stays free of the prompt, and the full payload arrives on stdin.
+        # Antigravity hit the same ceiling (#9148); its test also covers an agy
+        # that exits, or is cancelled, while the prompt write is blocked on a
+        # full pipe, which Windows unblocks differently from Unix.
         #
         # Process-tree ownership: a Job Object is the only way to prove
         # whole-tree termination on Windows, and only a real Windows runner can
@@ -1335,14 +1338,20 @@ jobs:
         # Pi/omp task on Windows died ~0.5s after launch. Unix flock is advisory
         # and never reproduces it, which is exactly how the regression shipped;
         # the tests are windows-tagged and therefore run nowhere else.
+        #
+        # Pi settled exit (#13997): a Pi that has finished its run but never
+        # exits is stopped through the Job Object, and the run must still report
+        # its own outcome instead of the forced exit.
         run: |
           $run = @(
             '^(TestCursorExecutePromptSurvivesPowerShellShim|TestPiExecutePromptSurvivesPowerShellShim|TestQwenExecutePromptSurvivesPowerShellShim|TestPlatformCursorInvocation|TestPlatformCopilotInvocation|TestPlatformPiInvocation|TestPlatformQwenInvocation)'
             '^TestOpencodeExecuteOversizedPromptStartsOnWindows$'
+            '^TestAntigravityBackendDeliversPromptOnStdin$'
             '^(TestStartOwnedProcessTreeCapturesImmediateDescendants|TestStartOwnedProcessTreeLeavesNoSuspendedChild|TestWaitProcessGroupGoneWithoutOwnershipReportsUnconfirmed|TestCodexInitializeRetrySupportedWithOwnedProcessTree|TestCodexWindowsDescendantsDieWithTheOwnedProcessTree|TestCodeArtsWindowsCancellationTerminatesDescendants|TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout)$'
             '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$'
             '^TestWindowsRunCollect'
             '^TestPiSessionFileLock'
+            '^TestPiExecuteSettledRunDoesNotWaitForProcessExit$'
           ) -join '|'
           go test ./pkg/agent -v -run $run -count=1 -timeout=15m
 

@@ -211,7 +211,7 @@ describe("Windows update and daemon lifecycle coordination", () => {
     expect(ctx.show).toHaveBeenCalledOnce();
     expect(ctx.stops).toBe(0);
     expect(ctx.quits).toBe(1);
-    expect((await import("electron-updater")).autoUpdater.autoInstallOnAppQuit).toBe(false);
+    expect(ctx.install).not.toHaveBeenCalled();
   });
 
   it("blocks repeated quits and legacy autoStop until the original PID exits", async () => {
@@ -223,8 +223,10 @@ describe("Windows update and daemon lifecycle coordination", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(ctx.stops).toBe(1);
     expect(ctx.quits).toBe(0);
+    expect(ctx.install).not.toHaveBeenCalled();
     ctx.processAlive = false;
     await vi.advanceTimersByTimeAsync(250);
+    expect(ctx.install).toHaveBeenCalledExactlyOnceWith(false);
     expect(ctx.quits).toBe(1);
     expect(ctx.stops).toBe(1);
   });
@@ -270,7 +272,7 @@ describe("Windows update and daemon lifecycle coordination", () => {
     expect(ctx.show).toHaveBeenCalledTimes(2);
     expect(ctx.show).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Cancel quit", "Ignore and quit"] }));
     expect(ctx.quits).toBe(0);
-    expect((await import("electron-updater")).autoUpdater.autoInstallOnAppQuit).toBe(true);
+    expect(ctx.install).not.toHaveBeenCalled();
   });
 
   it("shares an ongoing stop across update clicks and quit, and blocks daemon starts", async () => {

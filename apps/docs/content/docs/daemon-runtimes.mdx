@@ -170,6 +170,8 @@ Antigravity, CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configu
 
 The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica" (for Antigravity, "Name conflict"). If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
 
+When Claude Code reports at startup that a server needs authentication or failed to start, the run continues without that server's tools and its transcript shows a notice naming the server. The agent itself is not told.
+
 ### Cursor MCP logins [#cursor-mcp-login]
 
 Cursor stores MCP OAuth logins per project directory, and every run has its own directory. The daemon therefore keeps one login file per Cursor agent on the runtime's computer, `cursor-mcp-auth/<agent-id>/mcp-auth.json` in the Multica config directory, and gives each run a copy of it. The daemon merges the changes Cursor makes to that copy back into the agent's file every few seconds and when the run ends, so a token one run refreshes reaches the agent's later runs. Log in to a server such as Mobbin once and the agent's later runs on that computer use the login. It is separate from the logins of your own Cursor projects, so a run never signs you out there. Every run of the agent on that computer uses it, including runs other members trigger.
