@@ -354,6 +354,9 @@ type daemonProfileMismatchError struct {
 	// that is not a string. It claimed an identity we cannot read, so it must
 	// not be credited as ours — see daemonIdentityMismatch.
 	Unreadable bool
+	// Unrecorded marks a daemon whose PID this account never recorded for the
+	// profile, typically another user's daemon on a shared machine.
+	Unrecorded bool
 }
 
 func (e *daemonProfileMismatchError) Error() string {
@@ -361,6 +364,12 @@ func (e *daemonProfileMismatchError) Error() string {
 		return fmt.Sprintf(
 			"port %d is serving a daemon that reported an unreadable profile identity\n"+
 				"Refusing to act on it as %s: an identity that cannot be read cannot be confirmed to be yours.",
+			e.Port, describeProfile(e.Want))
+	}
+	if e.Unrecorded {
+		return fmt.Sprintf(
+			"port %d is serving a daemon that is not yours, probably another user's on this machine\n"+
+				"Refusing to act on it as %s: its PID is not in your daemon.port or daemon.pid.",
 			e.Port, describeProfile(e.Want))
 	}
 	return fmt.Sprintf(
@@ -376,6 +385,9 @@ func (e *daemonProfileMismatchError) statusNote() string {
 	if e.Unreadable {
 		return fmt.Sprintf("Note: port %d is serving a daemon whose profile identity could not be read.", e.Port)
 	}
+	if e.Unrecorded {
+		return fmt.Sprintf("Note: port %d is serving a daemon that is not yours, probably another user's on this machine.", e.Port)
+	}
 	return fmt.Sprintf("Note: port %d is serving %s, which hashes to the same port.",
 		e.Port, describeProfile(e.Got))
 }
@@ -384,6 +396,9 @@ func (e *daemonProfileMismatchError) statusNote() string {
 func (e *daemonProfileMismatchError) statusJSON() map[string]any {
 	if e.Unreadable {
 		return map[string]any{"port": e.Port, "unreadable_identity": true}
+	}
+	if e.Unrecorded {
+		return map[string]any{"port": e.Port}
 	}
 	return map[string]any{"port": e.Port, "profile": e.Got}
 }
@@ -397,8 +412,8 @@ func describeProfile(profile string) string {
 	return strconv.Quote(profile)
 }
 
-// daemonIdentityMismatch reports whether the daemon behind health belongs to a
-// profile other than the one being acted on.
+// daemonIdentityMismatch reports whether the daemon behind health is anything
+// other than this account's daemon for the profile being acted on.
 //
 // The health port is a hash of the profile name into a 1000-port range, so
 // distinct names collide — any rearrangement of the same characters lands on
@@ -406,30 +421,74 @@ func describeProfile(profile string) string {
 // whatever daemon answered and kills it, which for a collision is profile b's
 // daemon and every runtime it hosts (#6694).
 //
-// A daemon that predates the profile field omits it entirely. That is the only
-// case treated as "cannot prove identity, proceed anyway": refusing there would
-// break lifecycle commands against a daemon that is merely older. Once the
-// field is present it is enforced strictly — including the empty string, which
-// is the default profile identifying itself, not a missing answer.
+// A daemon that predates the profile field omits it entirely, and is judged by
+// its PID alone. Once the field is present it is enforced strictly — including
+// the empty string, which is the default profile identifying itself, not a
+// missing answer.
+//
+// A matching name is not enough: profile names are per account while the port
+// is shared by the whole machine, so another user's daemon for the same profile
+// answers here too. Ours is the one whose PID is on record in our profile
+// directory. The Desktop applies the same rule in daemon-port.ts.
 func daemonIdentityMismatch(health map[string]any, profile string, port int) error {
-	raw, ok := health["profile"]
-	if !ok {
+	if raw, ok := health["profile"]; ok {
+		got, isString := raw.(string)
+		if !isString {
+			// Present but malformed (null, a number) is NOT the same as absent.
+			// Dropping the type check would collapse such a value to "" and, for a
+			// caller targeting the default profile, read as a match — handing the
+			// lifecycle commands a daemon whose identity was never established.
+			// Absence is a daemon too old to answer; this is a daemon answering
+			// wrongly, so it fails closed.
+			return &daemonProfileMismatchError{Want: profile, Port: port, Unreadable: true}
+		}
+		if got != profile {
+			return &daemonProfileMismatchError{Want: profile, Got: got, Port: port}
+		}
+	}
+	// A daemon on another OS (Linux in WSL2 behind the Windows CLI) keeps its
+	// records in a home this process does not see. Callers handle it by OS.
+	if hostOS, _ := health["os"].(string); hostOS != "" && hostOS != runtime.GOOS {
 		return nil
 	}
-	got, isString := raw.(string)
-	if !isString {
-		// Present but malformed (null, a number) is NOT the same as absent.
-		// Dropping the type check would collapse such a value to "" and, for a
-		// caller targeting the default profile, read as a match — handing the
-		// lifecycle commands a daemon whose identity was never established.
-		// Absence is a daemon too old to answer; this is a daemon answering
-		// wrongly, so it fails closed.
-		return &daemonProfileMismatchError{Want: profile, Port: port, Unreadable: true}
-	}
-	if got == profile {
+	if pid, ok := health["pid"].(float64); ok && daemonPIDRecorded(profile, pid) {
 		return nil
 	}
-	return &daemonProfileMismatchError{Want: profile, Got: got, Port: port}
+	return &daemonProfileMismatchError{Want: profile, Port: port, Unrecorded: true}
+}
+
+// daemonPIDRecorded reports whether this account recorded pid as its daemon for
+// profile: in daemon.port, or in daemon.pid for a daemon that predates it.
+func daemonPIDRecorded(profile string, pid float64) bool {
+	if record, ok := readDaemonPortRecord(profile); ok && float64(record.PID) == pid {
+		return true
+	}
+	if daemonDirForProfile(profile) == "" {
+		return false
+	}
+	data, err := os.ReadFile(daemonPIDPathForProfile(profile))
+	if err != nil {
+		return false
+	}
+	recorded, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	return err == nil && recorded > 0 && float64(recorded) == pid
+}
+
+// probeDaemonToStop returns the port and health of the daemon that stop and
+// restart act on. When another user's daemon answers on the shared port, ours
+// has no health endpoint: it is stopped, or still shutting down. It is then
+// reported as not running, with port 0 so that nothing reaches the other one.
+func probeDaemonToStop(profile string) (int, map[string]any) {
+	port := resolveHealthPort(profile)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	health := checkDaemonHealthOnPort(ctx, port)
+	var mismatch *daemonProfileMismatchError
+	if daemonAlive(health) && errors.As(daemonIdentityMismatch(health, profile, port), &mismatch) && mismatch.Unrecorded {
+		fmt.Fprintln(os.Stderr, mismatch.statusNote())
+		return 0, nil
+	}
+	return port, health
 }
 
 // unknownProfileError reports an explicitly named --profile that has no
@@ -619,10 +678,10 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	defer cancel()
 	health := checkDaemonHealthOnPort(ctx, healthPort)
 	if daemonAlive(health) {
-		// A live daemon on our port that belongs to someone else is a
-		// collision. The foreground child can safely use a fallback port.
+		// A live daemon on our port that belongs to another profile or user is
+		// a collision. The foreground child can safely use a fallback port.
 		if err := daemonIdentityMismatch(health, profile, healthPort); err != nil {
-			fmt.Fprintf(os.Stderr, "Preferred health port %d belongs to another profile; trying a fallback port.\n", healthPort)
+			fmt.Fprintf(os.Stderr, "Preferred health port %d belongs to another daemon; trying a fallback port.\n", healthPort)
 		} else {
 			// Even a no-op start keeps the autostart contract: hint when nothing
 			// is registered, silently refresh an entry Multica owns.
@@ -1505,11 +1564,7 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 	if err := requireKnownProfile(profile); err != nil {
 		return err
 	}
-	healthPort := resolveHealthPort(profile)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	health := checkDaemonHealthOnPort(ctx, healthPort)
+	healthPort, health := probeDaemonToStop(profile)
 	if daemonAlive(health) {
 		// Identity before preflight, and well before the stop phase: restart
 		// kills whatever answered on this port, so a collision would take out
@@ -1561,12 +1616,7 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 	if err := requireKnownProfile(profile); err != nil {
 		return err
 	}
-	healthPort := resolveHealthPort(profile)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	health := checkDaemonHealthOnPort(ctx, healthPort)
+	healthPort, health := probeDaemonToStop(profile)
 	if force, _ := cmd.Flags().GetBool("force"); force {
 		if err := stopDaemonAndWait(profile, healthPort, health, daemonShutdownLockWait, 2*time.Second); err != nil {
 			return err
@@ -1692,7 +1742,7 @@ func runDaemonStatus(cmd *cobra.Command, _ []string) error {
 
 	health := checkDaemonHealthOnPort(ctx, healthPort)
 
-	// A daemon belonging to another profile answered on our port. Reporting it
+	// A daemon that is not this profile's answered on our port. Reporting it
 	// as ours would be the same lie in a new place: this profile's daemon is
 	// not running, and the port is simply occupied. Say exactly that, and keep
 	// the top-level verdict "stopped" so scripts reading it stay correct.
