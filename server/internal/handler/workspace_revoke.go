@@ -422,6 +422,13 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 		}
 	}
 
+	// A link anyone in the workspace has seen would let the person straight
+	// back in, with the role it grants. After the member row write, in the
+	// order CreateShareLink takes the two.
+	if err := qtx.DeactivateWorkspaceShareLinks(ctx, workspaceID); err != nil {
+		return empty, err
+	}
+
 	// Settle autopilot runs and quota reservations once at the end of the
 	// transaction across all three cancellation batches (own runtimes, retired
 	// member assets, and shared runtimes) so we never hold the workspace-wide
