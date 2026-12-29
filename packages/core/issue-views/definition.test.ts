@@ -37,6 +37,28 @@ describe("isIssueViewModified", () => {
     expect(isIssueViewModified(view, store.getState())).toEqual({ filters: false, display: true });
   });
 
+  it("round-trips the column workflow as display only and resets to a legacy view", () => {
+    const id = "0194de10-65f0-707d-81fa-2135939522f0";
+    const store = liveStateFor(view);
+    store.setState({ columnWorkflowId: id });
+    const saved = issueViewDefinitionFromState(store.getState());
+    expect(saved.display.columnWorkflowId).toBe(id);
+    expect(saved.query).not.toHaveProperty("columnWorkflowId");
+    expect(issueViewSeedDefinition({ query: { columnWorkflowId: id }, display: {} }).display.columnWorkflowId).toBeNull();
+    expect(isIssueViewModified(view, store.getState())).toEqual({ filters: false, display: true });
+    const reopened = liveStateFor(JSON.parse(JSON.stringify(saved)));
+    expect(reopened.getState().columnWorkflowId).toBe(id);
+    expect(isIssueViewModified(saved, reopened.getState()).display).toBe(false);
+    reopened.setState(issueViewSeedDefinition(view).display);
+    expect(reopened.getState().columnWorkflowId).toBeNull();
+    expect(isIssueViewModified(view, reopened.getState()).display).toBe(false);
+  });
+
+  it.each([null, "", "invalid", 42, {}])("ignores an invalid column workflow %j", (id) => {
+    const state = liveStateFor({ ...view, display: { columnWorkflowId: id, viewMode: "list" } });
+    expect(state.getState()).toMatchObject({ columnWorkflowId: null, viewMode: "list" });
+  });
+
   it("treats 'is not' on an empty dimension as no change", () => {
     const store = liveStateFor(view);
     store.getState().setFilterNegated("label", true);

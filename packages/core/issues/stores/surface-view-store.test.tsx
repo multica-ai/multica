@@ -300,6 +300,31 @@ describe("issue surface view store registry", () => {
     expect(legacyView.getState().assigneeTypeFilter).toBe("all");
   });
 
+  it("backfills a saved column workflow once and isolates local choices by workspace and view", async () => {
+    setCurrentWorkspace("acme", "ws_a");
+    await flush();
+    const key = "view:delivery";
+    const id = "0194de10-65f0-707d-81fa-2135939522f0";
+    seedIssueSurfaceViewState(key, { hiddenStatuses: ["done"] });
+    const snapshot = getIssueSurfaceViewStateRegistrySnapshot()[key]!;
+    delete (snapshot.state as Partial<typeof snapshot.state>).columnWorkflowId;
+    seedIssueSurfaceViewState(key, { columnWorkflowId: id });
+    const store = getIssueSurfaceViewStore(key);
+    expect(store.getState().columnWorkflowId).toBe(id);
+    expect(store.getState().hiddenStatuses).toEqual(["done"]);
+    expect(getIssueSurfaceViewStore("view:other").getState().columnWorkflowId).toBeNull();
+    expect(getIssueSurfaceViewStore("workspace:all").getState().columnWorkflowId).toBeNull();
+    setCurrentWorkspace("beta", "ws_b");
+    await flush();
+    expect(store.getState().columnWorkflowId).toBeNull();
+    setCurrentWorkspace("acme", "ws_a");
+    await flush();
+    expect(store.getState().columnWorkflowId).toBe(id);
+    store.getState().setColumnWorkflowId(null);
+    seedIssueSurfaceViewState(key, { columnWorkflowId: id });
+    expect(store.getState().columnWorkflowId).toBeNull();
+  });
+
   it("clears one surface without touching sibling surfaces", async () => {
     setCurrentWorkspace("acme", "ws_a");
     await flush();

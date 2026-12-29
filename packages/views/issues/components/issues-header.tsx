@@ -1919,6 +1919,52 @@ const LAYOUTS: { mode: ViewMode; Icon: typeof List }[] = [
   { mode: "gantt", Icon: ChartGantt },
 ];
 
+function ColumnWorkflowSelect() {
+  const { t } = useT("issues");
+  const columnWorkflowId = useViewStore((s) => s.columnWorkflowId);
+  const setColumnWorkflowId = useViewStore((s) => s.setColumnWorkflowId);
+  const columnWorkflows = useColumnStatuses()?.workflows ?? [];
+  if (columnWorkflows.length <= 1 && !columnWorkflowId) return null;
+  const selected = columnWorkflowId ?? "auto";
+  const workflowOptions = [
+    { value: "auto", label: t(($) => $.display.column_workflow_auto) },
+    ...columnWorkflows.map((w) => ({
+      value: w.id,
+      label: w.is_default ? t(($) => $.workflows.default_name) : w.name,
+    })),
+  ];
+  return (
+    <div className="mb-3 flex items-center justify-between gap-3">
+      <span className="text-caption font-medium text-muted-foreground">
+        {t(($) => $.display.column_workflow)}
+      </span>
+      <Select
+        items={workflowOptions}
+        value={selected}
+        onValueChange={(value) => {
+          if (value) setColumnWorkflowId(value === "auto" ? null : value);
+        }}
+      >
+        <SelectTrigger size="sm" className="w-36" aria-label={t(($) => $.display.column_workflow)}>
+          <SelectValue className="min-w-0 truncate">
+            {workflowOptions.find((o) => o.value === selected)?.label
+              ?? t(($) => $.display.column_workflow_fallback)}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent align="end" className="w-auto max-w-xs">
+          <SelectGroup>
+            {workflowOptions.map(({ value, label }) => (
+              <SelectItem key={value} value={value}>
+                <span className="truncate">{label}</span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 export function IssueDisplayControls({
   scopedIssues,
   hideViewToggle = false,
@@ -2000,7 +2046,7 @@ export function IssueDisplayControls({
   const hiddenStatuses = useViewStore((s) => s.hiddenStatuses);
   const act = useViewStoreApi().getState();
   const headerWsId = useWorkspaceId();
-  const columnStatuses = useColumnStatuses();
+  const columnStatuses = useColumnStatuses()?.statuses;
   const statusOptions = useStatusOptions(headerWsId);
   const columnOptions = useMemo(() => {
     if (!columnStatuses) return [];
@@ -2460,6 +2506,7 @@ export function IssueDisplayControls({
                 </p>
               {showColumnToggles && (
                 <div>
+                  <ColumnWorkflowSelect />
                   <span className="text-caption font-medium text-muted-foreground">
                     {viewMode === "list" && listGrouping === "none"
                       ? t(($) => $.display.group_status)

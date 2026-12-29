@@ -14,15 +14,12 @@ import {
   type FilterDependencyState,
 } from "@multica/core/issues/surface/filter-dependency";
 import type { IssueStatus, ProjectStatus, PropertyFilterValue } from "@multica/core/types";
-import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
   advancedFilterUsesField,
-  statusColumnFilter,
   type AdvancedFilterGroup,
   type DueDateFilter,
 } from "@multica/core/issues/stores/filter-tree";
-import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
-import { issueBehavesAsAny, statusColumnKeys, visibleStatusKeys } from "@multica/core/issues";
+import { issueBehavesAsAny } from "@multica/core/issues";
 import type {
   IssueRelationFilter,
   NegatableFilterDimension,
@@ -81,7 +78,6 @@ export interface IssueSurfaceData {
   filteredGanttIssues: Issue[];
   ganttIssues: Issue[];
   visibleStatuses: IssueStatus[];
-  columnStatuses: IssueStatus[];
   statusPagination: IssueStatusPagination;
   activeFilters: Omit<IssueFilters, "statusFilters">;
   childProgressMap: Map<string, ChildProgress>;
@@ -118,7 +114,7 @@ export function useIssueSurfaceData({
   ganttShowCompleted,
   assigneeTypeFilter,
   statusFilters,
-  hiddenStatusKeys,
+  visibleStatuses,
   statusDependency,
   priorityFilters,
   assigneeFilters,
@@ -158,7 +154,7 @@ export function useIssueSurfaceData({
   ganttShowCompleted: boolean;
   assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
-  hiddenStatusKeys: IssueStatus[];
+  visibleStatuses: IssueStatus[];
   /** The status catalog the columns and a custom status filter route through. */
   statusDependency: FilterDependencyState;
   priorityFilters: IssueFilterState["priorityFilters"];
@@ -429,42 +425,6 @@ export function useIssueSurfaceData({
     ],
   );
 
-  const catalog = useIssueStatuses(wsId);
-  // Columns follow the project's workflow, or Default outside a project.
-  // (MUL-7420)
-  const statusNegated = negatedFilters.includes("status");
-  const columnStatus = useMemo(
-    () => statusColumnFilter(statusFilters, statusNegated, advancedFilter, hiddenStatusKeys),
-    [advancedFilter, hiddenStatusKeys, statusFilters, statusNegated],
-  );
-  const { workflow: projectWorkflow } = useColumnWorkflow(
-    wsId,
-    projectId,
-    columnStatus.statuses.length > 0 && !columnStatus.negated,
-  );
-  const { workflow: scopeWorkflow } = useColumnWorkflow(wsId, projectId, false);
-
-  const visibleStatuses = useMemo<IssueStatus[]>(() => {
-    // An explicit exact-key filter wins over hidden column preferences.
-    return workflowColumns(
-      visibleStatusKeys(
-        columnStatus.statuses,
-        columnStatus.hiddenStatuses,
-        catalog,
-        columnStatus.negated,
-      ),
-      projectWorkflow,
-    );
-  }, [columnStatus, catalog, projectWorkflow]);
-
-  // The columns Display can show or hide: this surface's workflow steps, or
-  // the whole catalog without a workflow. A status filter does not change
-  // them, since it overrides hidden columns rather than replacing them.
-  const columnStatuses = useMemo<IssueStatus[]>(
-    () => workflowColumns(statusColumnKeys(catalog), scopeWorkflow),
-    [catalog, scopeWorkflow],
-  );
-
   const activeFilters = useMemo(
     () => ({
       assigneeTypeFilter,
@@ -554,7 +514,6 @@ export function useIssueSurfaceData({
     filteredGanttIssues,
     ganttIssues,
     visibleStatuses,
-    columnStatuses,
     statusPagination: serverStatusBranches.pagination,
     activeFilters,
     childProgressMap,

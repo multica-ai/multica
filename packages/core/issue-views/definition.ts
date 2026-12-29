@@ -49,6 +49,7 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
     display: {
       showSubIssues: state.showSubIssues,
       viewMode: state.viewMode,
+      columnWorkflowId: state.columnWorkflowId,
       grouping: state.grouping,
       listGrouping: state.listGrouping,
       sortBy: state.sortBy,
@@ -66,6 +67,11 @@ export function issueViewDefinitionFromState(state: IssueViewState): IssueViewDe
   };
 }
 
+/** Only display can supply a column workflow. The server validates it there. */
+export function issueViewSeedState({ query, display }: IssueViewDefinition) {
+  return { ...query, columnWorkflowId: null, ...display };
+}
+
 /**
  * The definition a view opens with, sanitized exactly like the surface seed,
  * so comparing it with live state never reports a fresh view as modified.
@@ -75,7 +81,7 @@ export function issueViewSeedDefinition(
 ): IssueViewDefinition {
   const defaults = createStore<IssueViewState>()(viewStoreSlice).getState();
   return issueViewDefinitionFromState(
-    mergeViewStatePersisted({ ...view.query, ...view.display }, defaults),
+    mergeViewStatePersisted(issueViewSeedState(view), defaults),
   );
 }
 

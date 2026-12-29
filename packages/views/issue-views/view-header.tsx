@@ -210,7 +210,7 @@ export function IssueViewHeader({
   const modified = activeView ? isIssueViewModified(activeView, state) : null;
   const dirty = activeView
     ? modified!.filters || modified!.display
-    : controller.hasActiveFilters;
+    : controller.hasActiveFilters || !!state.columnWorkflowId;
   const canManage = activeView ? actions.canManage(activeView) : false;
   // A view that saves nothing yet gets a setup bar under the header until it
   // does; its filter menu opens as soon as the view is named.
@@ -265,6 +265,7 @@ export function IssueViewHeader({
       } as Partial<typeof state>);
     } else {
       storeApi.getState().clearFilters();
+      storeApi.getState().setColumnWorkflowId(null);
     }
   };
   const saveAsNew = () =>

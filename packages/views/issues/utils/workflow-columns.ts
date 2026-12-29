@@ -20,20 +20,25 @@ export function workflowColumns(
 }
 
 /**
- * The workflow a surface's columns follow (MUL-7420). A project surface shows
- * its project's columns. Elsewhere, columns follow Default.
- * A status outside the workflow is never a column; a status filter
- * that picks keys explicitly shows exactly those — on a project too, which is
- * how an issue left in a status its workflow no longer lists is found.
+ * A view may pick its column order without changing any issue's workflow.
+ * Keep the preference while the workspace list is loading or stale. Explicit
+ * status filters can still reach a status outside the chosen workflow.
  */
 export function useColumnWorkflow(
   wsId: string,
   projectId: string | null | undefined,
   hasStatusFilter: boolean,
-): { workflow: IssueWorkflow | null } {
+  columnWorkflowId?: string | null,
+) {
   const { workflows } = useIssueWorkflows(wsId);
   const projectWorkflow = useProjectWorkflow(wsId, projectId);
-  if (hasStatusFilter) return { workflow: null };
-  if (projectId) return { workflow: projectWorkflow };
-  return { workflow: defaultWorkflow(workflows) };
+  const available = workflows.filter((w) => w.workspace_id === wsId && w.steps.length > 0);
+  const selected = available.find((w) => w.id === columnWorkflowId);
+  const scopeWorkflow = selected ?? (projectId ? projectWorkflow : defaultWorkflow(available));
+  return {
+    workflow: hasStatusFilter ? null : scopeWorkflow,
+    scopeWorkflow,
+    workflows: available,
+    preserveWorkflowOrder: !!selected && !hasStatusFilter,
+  };
 }

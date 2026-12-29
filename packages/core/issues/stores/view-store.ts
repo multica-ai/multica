@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { z } from "zod";
 import { create } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -36,6 +37,12 @@ export {
   type IssueRelationFilter,
   type NegatableFilterDimension,
 };
+
+const columnWorkflowIdSchema = z.guid().toLowerCase().nullable().catch(null);
+
+export function sanitizeColumnWorkflowId(value: unknown): string | null {
+  return columnWorkflowIdSchema.parse(value);
+}
 
 export type ViewMode = "board" | "list" | "table" | "gantt" | "swimlane";
 export type GanttZoom = "day" | "week" | "month";
@@ -317,6 +324,8 @@ export function normalizeSortForGrouping(
 
 export interface IssueViewState {
   viewMode: ViewMode;
+  /** Only drives status columns. Null follows the surface's own workflow. */
+  columnWorkflowId: string | null;
   grouping: IssueGrouping;
   listGrouping: ListGrouping;
   /** Coarse assignee-type filter ("all" | "members" | "agents") on workspace
@@ -415,6 +424,7 @@ export interface IssueViewState {
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
   setGrouping: (grouping: IssueGrouping) => void;
+  setColumnWorkflowId: (id: string | null) => void;
   setListGrouping: (listGrouping: ListGrouping) => void;
   setAssigneeTypeFilter: (value: WorkspaceIssueActorKind) => void;
   toggleStatusFilter: (status: IssueStatus) => void;
@@ -478,6 +488,7 @@ export interface IssueViewState {
 
 export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): IssueViewState => ({
   viewMode: "board",
+  columnWorkflowId: null,
   grouping: "status",
   listGrouping: "status",
   assigneeTypeFilter: "all",
@@ -533,6 +544,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   setGanttZoom: (zoom) => set({ ganttZoom: zoom }),
   toggleGanttShowCompleted: () =>
     set((state) => ({ ganttShowCompleted: !state.ganttShowCompleted })),
+  setColumnWorkflowId: (id) => set({ columnWorkflowId: id }),
   setGrouping: (grouping) =>
     set((state) => ({
       grouping,
@@ -854,6 +866,7 @@ export const viewStorePersistOptions = (name: string) => ({
   storage: createJSONStorage(() => createWorkspaceAwareStorage(defaultStorage)),
   partialize: (state: IssueViewState) => ({
     viewMode: state.viewMode,
+    columnWorkflowId: state.columnWorkflowId,
     grouping: state.grouping,
     listGrouping: state.listGrouping,
     assigneeTypeFilter: state.assigneeTypeFilter,
@@ -960,6 +973,7 @@ export function mergeViewStatePersisted<T extends IssueViewState>(
   const merged = {
     ...current,
     ...p,
+    columnWorkflowId: sanitizeColumnWorkflowId(p.columnWorkflowId),
     listGrouping:
       p.listGrouping === "none" || p.listGrouping === "status"
         ? p.listGrouping

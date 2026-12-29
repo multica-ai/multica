@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { EMPTY_ISSUE_WORKFLOW } from "@multica/core/api/schemas";
 import { createAuthStore, registerAuthStore } from "@multica/core/auth";
 import {
   BUILT_IN_STATUS_CATEGORY,
@@ -351,6 +352,11 @@ describe("IssueFilterMenu advanced mode", () => {
 // status column, now that boards no longer render a hidden-columns panel
 // (MUL-8160).
 describe("Display columns", () => {
+  const workflows = [
+    { ...EMPTY_ISSUE_WORKFLOW, id: "0194de10-65f0-707d-81fa-2135939522f1", is_default: true },
+    { ...EMPTY_ISSUE_WORKFLOW, id: "0194de10-65f0-707d-81fa-2135939522f0", name: "Delivery" },
+  ];
+
   function renderDisplay(
     columns: IssueStatus[] | null,
     setup: (store: StoreApi<IssueViewState>) => void = () => {},
@@ -368,7 +374,7 @@ describe("Display columns", () => {
       <QueryClientProvider client={qc}>
         <ViewStoreProvider store={store}>
           {columns ? (
-            <ColumnStatusesProvider statuses={columns}>{controls}</ColumnStatusesProvider>
+            <ColumnStatusesProvider statuses={columns} workflows={workflows}>{controls}</ColumnStatusesProvider>
           ) : (
             controls
           )}
@@ -378,6 +384,33 @@ describe("Display columns", () => {
     fireEvent.click(screen.getByRole("button", { name: "Display" }));
     return store;
   }
+
+  it("selects and clears a workflow without losing hidden columns", async () => {
+    const store = renderDisplay(["todo", "done", "cancelled"], (s) => s.getState().hideStatus("done"));
+    const trigger = await screen.findByRole("combobox", { name: "Column workflow" });
+    expect(trigger).toHaveTextContent("Automatic");
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole("option", { name: "Delivery" }));
+    expect(store.getState().columnWorkflowId).toBe(workflows[1]!.id);
+    expect(trigger).toHaveTextContent("Delivery");
+    expect(store.getState().hiddenStatuses).toEqual(["cancelled", "done"]);
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole("option", { name: "Automatic" }));
+    expect(store.getState().columnWorkflowId).toBeNull();
+    expect(trigger).toHaveTextContent("Automatic");
+    expect(store.getState().hiddenStatuses).toEqual(["cancelled", "done"]);
+  });
+
+  it("can clear an unavailable workflow without silently resetting it", async () => {
+    const missing = "0194de10-65f0-707d-81fa-2135939522ff";
+    const store = renderDisplay(["todo"], (s) => s.getState().setColumnWorkflowId(missing));
+    const trigger = await screen.findByRole("combobox", { name: "Column workflow" });
+    expect(trigger).toHaveTextContent("Using automatic");
+    await userEvent.click(trigger);
+    expect(store.getState().columnWorkflowId).toBe(missing);
+    await userEvent.click(await screen.findByRole("option", { name: "Automatic" }));
+    expect(store.getState().columnWorkflowId).toBeNull();
+  });
 
   it("lists the surface's columns in order and reflects hidden ones", async () => {
     renderDisplay(["todo", "in_progress", "done", "cancelled"], (store) =>

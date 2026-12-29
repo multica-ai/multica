@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { issueKeys } from "@multica/core/issues/queries";
+import { issueWorkflowKeys } from "@multica/core/issue-workflows";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { setApiInstance } from "@multica/core/api";
@@ -13,6 +14,7 @@ import { issueUnreadKeys } from "@multica/core/issues/unread";
 import {
   getIssueSurfaceViewStore,
   pruneIssueSurfaceViewStates,
+  seedIssueSurfaceViewState,
 } from "@multica/core/issues/stores/surface-view-store";
 import { ViewStoreProvider } from "@multica/core/issues/stores/view-store-context";
 import type { IssueRelationFilter } from "@multica/core/issues/stores/view-store";
@@ -167,6 +169,7 @@ describe("useIssueSurfaceController", () => {
     typeof vi.fn<() => Promise<WorkspaceWorkingAgent[]>>
   >;
   let listIssueTableRows: ReturnType<typeof vi.fn>;
+  let listIssueWorkflows: ReturnType<typeof vi.fn>;
   let listIssueUnread: ReturnType<typeof vi.fn>;
   let listIssueTableFacets: ReturnType<typeof vi.fn>;
   let listSubscribedIssueIds: ReturnType<typeof vi.fn<() => Promise<string[]>>>;
@@ -195,6 +198,7 @@ describe("useIssueSurfaceController", () => {
       agents: () => workingAgentFixture,
     });
     listIssueTableRows = vi.fn(tableMethods.listIssueTableRows);
+    listIssueWorkflows = vi.fn(() => never());
     listIssueTableFacets = vi.fn(tableMethods.listIssueTableFacets);
     listIssueUnread = vi.fn(() => Promise.resolve([]));
     listSubscribedIssueIds = vi.fn(() => never<string[]>());
@@ -205,6 +209,7 @@ describe("useIssueSurfaceController", () => {
       // read. Empty is the real shape for a workspace with no custom statuses:
       // a built-in key IS its own category. (MUL-6243)
       listIssueStatuses: async () => ({ statuses: [], categories: [], total: 0 }),
+      listIssueWorkflows,
       listIssues,
       ...tableMethods,
       listIssueTableRows,
@@ -1425,6 +1430,61 @@ describe("useIssueSurfaceController", () => {
     workingAgentFixture = agents;
     getWorkspaceWorkingAgents.mockResolvedValue(agents);
   }
+
+  it.each(["board", "list", "swimlane"] as const)(
+    "uses the saved workflow for a cross-project %s without changing filters",
+    async (viewMode) => {
+      const id = "0194de10-65f0-707d-81fa-2135939522f0";
+      const projectFilters = ["p1", "p2"];
+      const steps = (...keys: string[]) => keys.map((status_key) => ({ status_key }));
+      const standard = {
+        id: "default", workspace_id: "ws-1", is_default: true, project_ids: [],
+        steps: steps("todo", "in_progress", "done", "cancelled"),
+      };
+      const shared = {
+        id, workspace_id: "ws-1", is_default: false, project_ids: projectFilters,
+        steps: steps("todo", "in_review", "in_progress", "done", "cancelled"),
+      };
+      const key = "view:delivery";
+      seedIssueSurfaceViewState(key, { viewMode, projectFilters, columnWorkflowId: id });
+      const store = getIssueSurfaceViewStore(key);
+      store.getState().hideStatus("done");
+      mockListByStatus({
+        in_review: projectFilters.map((project_id) =>
+          makeIssue({ id: project_id, project_id, status: "in_review" }),
+        ),
+      });
+      const workflowsKey = issueWorkflowKeys.list("ws-1");
+      listIssueWorkflows.mockResolvedValue({ workflows: [standard, shared] });
+      const { result } = renderHook(
+        () => useIssueSurfaceController({
+          scope: { type: "workspace", actorKind: "all" },
+          modes: [viewMode],
+        }),
+        { wrapper: makeWrapper(qc, key) },
+      );
+      // A cold list must not erase the saved preference.
+      expect(store.getState().columnWorkflowId).toBe(id);
+      await waitFor(() => expect(result.current.visibleStatuses).toEqual(["todo", "in_review", "in_progress"]));
+      expect(result.current.columnStatuses).toEqual(shared.steps.map((s) => s.status_key));
+      expect(result.current.tableQuerySpec.filters.project_ids).toEqual(projectFilters);
+      expect(result.current.preserveWorkflowOrder).toBe(true);
+      act(() => store.getState().toggleStatusFilter("blocked"));
+      expect(result.current.visibleStatuses).toEqual(["blocked"]);
+      expect(result.current.preserveWorkflowOrder).toBe(false);
+      expect(result.current.columnStatuses).toContain("in_review");
+      act(() => store.getState().toggleStatusFilter("blocked"));
+      act(() => {
+        qc.setQueryData(workflowsKey, { workflows: [standard, { ...shared, workspace_id: "ws-2" }] });
+      });
+      await waitFor(() => expect(result.current.visibleStatuses).toEqual(["todo", "in_progress"]));
+      expect(result.current.columnWorkflows).toEqual([standard]);
+      expect(listIssueWorkflows).toHaveBeenCalledTimes(1);
+      expect(result.current.preserveWorkflowOrder).toBe(false);
+      expect(store.getState().columnWorkflowId).toBe(id);
+      expect(store.getState().hiddenStatuses).toContain("done");
+    },
+  );
 
   it("fetches the cancelled bucket but hides it by default", async () => {
     const { result } = renderHook(
