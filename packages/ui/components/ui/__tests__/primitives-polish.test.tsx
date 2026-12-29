@@ -140,6 +140,10 @@ describe("UI primitive micro-interactions", () => {
       expect(cls).toContain("active:bg-surface-selected");
     }
 
+    for (const slot of ["dropdown-menu-content", "context-menu-content"]) {
+      expect(slotClasses(slot)).toContain("max-w-[calc(100vw-1rem)]");
+    }
+
     for (const slot of [
       "dropdown-menu-sub-trigger",
       "context-menu-sub-trigger",
@@ -294,6 +298,7 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     );
 
     expect(slotClasses("dropdown-menu-content")).toContain("p-1");
+    expect(slotClasses("dropdown-menu-content")).toContain("max-w-[calc(100vw-1rem)]");
     expect(slotClasses("popover-content")).toContain("p-3");
     expect(slotClasses("popover-content")).toContain("gap-2");
     expect(slotClasses("tabs-list")).toContain("p-0.5");

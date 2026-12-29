@@ -22,8 +22,10 @@
  * desktop chevrons — same semantics, phone-native interaction.
  */
 import { createContext, use, useMemo, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { View, type ImageURISource } from "react-native";
 import ImageView from "react-native-image-viewing";
+import { getApiToken } from "@/data/auth-token";
+import { buildAttachmentImageSource } from "@/lib/attachment-url";
 import { Text } from "@/components/ui/text";
 import { TABULAR_NUMS } from "@/lib/typography";
 
@@ -48,7 +50,7 @@ export function useLightbox(): LightboxApi {
 }
 
 interface Viewing {
-  images: { uri: string }[];
+  images: ImageURISource[];
   index: number;
 }
 
@@ -58,7 +60,7 @@ export function LightboxProvider({ children }: { children: ReactNode }) {
   // `viewing` itself is the frozen snapshot taken when the viewer opened.
   const [currentIndex, setCurrentIndex] = useState(0);
 
-  const api = useMemo<LightboxApi>(
+  const apiValue = useMemo<LightboxApi>(
     () => ({
       open: (uri, sequence) => {
         const uris = sequence?.length ? [...sequence] : [uri];
@@ -67,8 +69,12 @@ export function LightboxProvider({ children }: { children: ReactNode }) {
         // fallback web takes when `openAt` reports the key is unknown.
         const images = found >= 0 ? uris : [uri];
         const index = found >= 0 ? found : 0;
+        const token = getApiToken();
         setCurrentIndex(index);
-        setViewing({ images: images.map((u) => ({ uri: u })), index });
+        setViewing({
+          images: images.map((u) => buildAttachmentImageSource(u, token).source),
+          index,
+        });
       },
     }),
     [],
@@ -97,7 +103,7 @@ export function LightboxProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <LightboxContext.Provider value={api}>
+    <LightboxContext.Provider value={apiValue}>
       {children}
       <ImageView
         images={viewing?.images ?? []}

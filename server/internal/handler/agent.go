@@ -1324,12 +1324,31 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	userID := requestUserID(r)
 
+	needsFullRows := agentListNeedsFullRows(r)
 	var agents []db.Agent
 	var err error
-	if r.URL.Query().Get("include_archived") == "true" {
-		agents, err = h.Queries.ListAllAgents(r.Context(), parseUUID(workspaceID))
+	if needsFullRows {
+		if r.URL.Query().Get("include_archived") == "true" {
+			agents, err = h.Queries.ListAllAgents(r.Context(), parseUUID(workspaceID))
+		} else {
+			agents, err = h.Queries.ListAgents(r.Context(), parseUUID(workspaceID))
+		}
 	} else {
-		agents, err = h.Queries.ListAgents(r.Context(), parseUUID(workspaceID))
+		// Summary clients read prompts and skill descriptions from the agent
+		// detail endpoint, so leave `instructions` in the database instead of
+		// de-TOASTing every row and trimming it during serialization.
+		rows, listErr := h.Queries.ListAgentSummaries(r.Context(), db.ListAgentSummariesParams{
+			WorkspaceID:     parseUUID(workspaceID),
+			IncludeArchived: r.URL.Query().Get("include_archived") == "true",
+		})
+		if listErr != nil {
+			err = listErr
+		} else {
+			agents = make([]db.Agent, len(rows))
+			for i, row := range rows {
+				agents[i] = db.Agent(row)
+			}
+		}
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list agents")
@@ -1358,8 +1377,21 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Batch-load skills for all agents to avoid N+1.
-	skillRows, err := h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
+	// Batch-load skills for all agents to avoid N+1. Summary clients do not
+	// receive skill descriptions, so skip reading them from the skill rows.
+	var skillRows []db.ListAgentSkillsByWorkspaceRow
+	if needsFullRows {
+		skillRows, err = h.Queries.ListAgentSkillsByWorkspace(r.Context(), parseUUID(workspaceID))
+	} else {
+		var summaryRows []db.ListAgentSkillSummariesByWorkspaceRow
+		summaryRows, err = h.Queries.ListAgentSkillSummariesByWorkspace(r.Context(), parseUUID(workspaceID))
+		if err == nil {
+			skillRows = make([]db.ListAgentSkillsByWorkspaceRow, len(summaryRows))
+			for i, row := range summaryRows {
+				skillRows[i] = db.ListAgentSkillsByWorkspaceRow(row)
+			}
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load agent skills")
 		return
@@ -1445,6 +1477,75 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeAgentList(w, r, visible)
+}
+
+// AgentNameResponse is all a member learns about an agent they may not open.
+type AgentNameResponse struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	AvatarURL *string `json:"avatar_url"`
+}
+
+// ListAgentNames returns the name and avatar of the agents ListAgents leaves
+// out for this member but that appear in issues, projects and docs they can
+// read. ListAgents itself stays the directory: clients build pickers and
+// profile links from it, so an agent the member may not open cannot be added
+// there. Agents, owners and admins are listed every agent and get none here.
+func (h *Handler) ListAgentNames(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	names := []AgentNameResponse{}
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	if actorType != "member" || roleAllowed(member.Role, "owner", "admin") || projectaccess.IsGuestRole(member.Role) {
+		writeJSON(w, http.StatusOK, names)
+		return
+	}
+	access, err := h.Queries.ListAgentAccessRows(r.Context(), member.WorkspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	agents := agentAccessFromUserRows(access)
+	targets, ok := h.loadVisibilityTargets(r.Context(), agents, actorID, member.Role)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	var unlisted []pgtype.UUID
+	for _, a := range agents {
+		if !memberAllowedToViewAgentAccess(a, targets[uuidToString(a.ID)], actorID, member.Role) {
+			unlisted = append(unlisted, a.ID)
+		}
+	}
+	if len(unlisted) == 0 {
+		writeJSON(w, http.StatusOK, names)
+		return
+	}
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	rows, err := h.Queries.ListMetAgentNames(r.Context(), db.ListMetAgentNamesParams{
+		WorkspaceID:      member.WorkspaceID,
+		ViewerID:         h.docViewerID(r),
+		AgentIds:         unlisted,
+		HiddenProjectIds: hidden.Param(),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list agent names")
+		return
+	}
+	for _, row := range rows {
+		names = append(names, AgentNameResponse{
+			ID:        uuidToString(row.ID),
+			Name:      row.Name,
+			AvatarURL: h.resolveAvatarURLPtr(textToPtr(row.AvatarUrl)),
+		})
+	}
+	writeJSON(w, http.StatusOK, names)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
@@ -2962,7 +3063,11 @@ func (h *Handler) attachAgentSkills(r *http.Request, resp *AgentResponse, agentI
 // thinking_level validator so a runtime/model swap and a level swap
 // validated in the same request both consult the same provider.
 func (h *Handler) resolveAgentProvider(r *http.Request, workspaceID pgtype.UUID, runtimeID pgtype.UUID) (string, bool) {
-	rt, err := h.Queries.GetAgentRuntimeForWorkspace(r.Context(), db.GetAgentRuntimeForWorkspaceParams{
+	return resolveAgentProviderWithQueries(r.Context(), h.Queries, workspaceID, runtimeID)
+}
+
+func resolveAgentProviderWithQueries(ctx context.Context, q *db.Queries, workspaceID, runtimeID pgtype.UUID) (string, bool) {
+	rt, err := q.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{
 		ID:          runtimeID,
 		WorkspaceID: workspaceID,
 	})

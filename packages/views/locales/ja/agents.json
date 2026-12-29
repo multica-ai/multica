@@ -764,6 +764,7 @@
     "kind_tool": "ツール",
     "kind_thinking": "思考",
     "kind_error": "エラー",
+    "kind_notice": "お知らせ",
     "kind_steer": "追加メッセージ",
     "group_calls_other": "{{count}} 回の呼び出し",
     "step_running": "実行中",

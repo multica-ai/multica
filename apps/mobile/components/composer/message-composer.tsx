@@ -62,9 +62,9 @@ interface Props {
   mentionPickerPath: Href;
 
   /** Attachment upload context — forwarded to `api.uploadFile`. Comment
-   *  passes `issueId`; chat omits both (uploads are session-scoped via
-   *  the message id assigned by the server post-send). */
-  uploadContext?: { issueId?: string; commentId?: string };
+   *  passes `issueId`; chat passes `chatSessionId` when bound to a session
+   *  so project-chat drafts stay scoped to the owner's private session. */
+  uploadContext?: { issueId?: string; commentId?: string; chatSessionId?: string };
 
   placeholder?: string;
   pillLabel?: string;

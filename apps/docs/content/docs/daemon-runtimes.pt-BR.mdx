@@ -57,6 +57,8 @@ O daemon é executado em segundo plano por padrão. Comandos comuns:
 | `multica daemon stop` | Para o daemon |
 | `multica daemon start --foreground` | Executa no terminal atual, para depuração |
 
+Se um processo local mantiver o perfil bloqueado e o endpoint de integridade estiver indisponível, `daemon stop` retornará um erro. Consulte `daemon status` antes de forçar o encerramento.
+
 Se o daemon parar de responder, `multica daemon stop --force` aguarda o encerramento normal antes de forçar a saída. No macOS e no Linux, após a saída forçada, a CLI tenta interromper os grupos de processos de agentes registrados por esse daemon e informa um erro se não conseguir confirmar a limpeza. Ao reiniciar depois de uma falha, o daemon também verifica os grupos restantes antes de recuperar as execuções.
 
 Para colocar os diretórios de execução em outro disco, salve uma raiz para o perfil atual com `multica config set workspaces_root <path>`, ou passe `--workspaces-root <path>` para `daemon start` ou `daemon restart`. A flag sobrescreve `MULTICA_WORKSPACES_ROOT`, que sobrescreve a configuração do perfil. Diretórios de execuções existentes não são movidos quando a raiz é alterada. Use um diretório exclusivo do daemon, e não um que contenha seus próprios arquivos: depois que o daemon é iniciado, os comandos `multica` que você executa em qualquer lugar sob a raiz são recusados.
@@ -169,6 +171,8 @@ Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multic
 Antigravity, CodeBuddy, Kimi CLI, OpenCode e Pi carregam sua própria configuração em nível de usuário na inicialização e a combinam com o que o Multica envia, portanto o daemon não faz pré-merge para eles; fazer isso iniciaria o mesmo servidor duas vezes. O CodeBuddy mantém a entrada do Multica quando há colisão de nomes. O Antigravity mantém a sua: quando um servidor em `~/.gemini/config/mcp_config.json`, ou em `.agents/mcp_config.json` na raiz do diretório de trabalho da execução, tem o mesmo nome de um que você configurou no Multica, a execução usa a entrada do Antigravity, com o comando e as credenciais dela, e a transcrição da execução informa o servidor e os arquivos em que ele está. Para usar o servidor do Multica, renomeie-o no Multica ou remova a entrada de todos os arquivos informados. Se for um servidor que o próprio Multica adicionou à execução, ela falha antes de o Antigravity iniciar. Outras ferramentas fora da tabela recebem apenas a configuração do agente.
 
 O merge acontece no computador do runtime; comandos, URLs, cabeçalhos e valores de ambiente dos servidores locais nunca são enviados ao servidor. A lista "Herdado do runtime" na aba **MCP** do agente mostra apenas o nome de cada servidor, transporte, origem e se está habilitado; um servidor sombreado por outro de mesmo nome no agente aparece marcado como "Substituído pelo Multica" (no Antigravity, "Conflito de nome"). Se um arquivo de configuração local não puder ser interpretado, o daemon registra um aviso e aquela execução usa apenas a configuração do agente.
+
+Quando o Claude Code informa na inicialização que um servidor precisa de autenticação ou não conseguiu iniciar, a execução continua sem as ferramentas desse servidor e a transcrição mostra um aviso com o nome dele. O próprio agente não é informado.
 
 ### Logins MCP do Cursor [#cursor-mcp-login]
 

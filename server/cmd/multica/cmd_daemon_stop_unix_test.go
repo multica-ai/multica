@@ -79,6 +79,7 @@ func TestDaemonStopForceDoesNotReportOrphanedTaskAsStopped(t *testing.T) {
 		t.Fatalf("task PID: %q, %v", line, err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(-taskPID, syscall.SIGKILL) })
+	recordDaemonPID(t, profile, daemon.Process.Pid)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(daemon.Process.Pid)}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/shutdown" {
@@ -115,6 +116,7 @@ func TestDaemonStopForceReleasesSupervisorBeforeKill(t *testing.T) {
 	}
 	defer lock.Close()
 	pid := startBlockingChild(t)
+	recordDaemonPID(t, profile, pid)
 	health := map[string]any{"status": "running", "profile": profile, "pid": float64(pid)}
 	_, port := stopTestServer(t, health, func() {})
 
@@ -157,6 +159,7 @@ func TestDaemonRestartReleasesSupervisorBeforeKill(t *testing.T) {
 	}
 
 	pid := startBlockingChild(t)
+	recordDaemonPID(t, profile, pid)
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", healthPortForProfile(profile)))
 	if err != nil {
 		t.Skipf("health port for profile %s unavailable: %v", profile, err)

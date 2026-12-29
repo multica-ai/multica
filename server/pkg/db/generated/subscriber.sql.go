@@ -176,6 +176,7 @@ WITH RECURSIVE lineage AS (
            (atq.originator_source = 'trigger_owner'
             AND atq.trigger_evidence_kind = 'issue_wakeup'
             AND atq.context->>'wakeup_system' IS NULL) AS registered_wakeup,
+           atq.context->>'wakeup_mode' AS wakeup_mode,
            0 AS depth
     FROM agent_task_queue atq
     JOIN agent a ON a.id = atq.agent_id
@@ -188,12 +189,14 @@ WITH RECURSIVE lineage AS (
            (parent.originator_source = 'trigger_owner'
             AND parent.trigger_evidence_kind = 'issue_wakeup'
             AND parent.context->>'wakeup_system' IS NULL),
+           parent.context->>'wakeup_mode',
            child.depth + 1
     FROM lineage child
     JOIN agent_task_queue parent ON parent.id = child.delegated_from_task_id
     JOIN agent parent_agent ON parent_agent.id = parent.agent_id
     WHERE (child.originator_source IN ('delegation', 'comment_source')
-           OR ($3::bool AND child.registered_wakeup))
+           OR (child.registered_wakeup
+               AND (child.wakeup_mode = 'once' OR $3::bool)))
       AND parent_agent.workspace_id = $2
       AND child.depth < CASE WHEN $3::bool THEN 1000 ELSE 32 END
 ),
@@ -209,9 +212,9 @@ WHERE origin.depth = 0
 `
 
 type GetDelegatedSubscriptionFactsParams struct {
-	OriginTaskID   pgtype.UUID `json:"origin_task_id"`
-	WorkspaceID    pgtype.UUID `json:"workspace_id"`
-	ThroughWakeups bool        `json:"through_wakeups"`
+	OriginTaskID      pgtype.UUID `json:"origin_task_id"`
+	WorkspaceID       pgtype.UUID `json:"workspace_id"`
+	ThroughAllWakeups bool        `json:"through_all_wakeups"`
 }
 
 type GetDelegatedSubscriptionFactsRow struct {
@@ -259,19 +262,26 @@ type GetDelegatedSubscriptionFactsRow struct {
 // label it stopped on, never a root label, so the caller reads it as "not
 // proven" instead of assuming a human asked.
 //
-// ISSUE WAKEUPS (MUL-11905). A run started by a wakeup somebody registered is
-// labelled trigger_owner like an autopilot's, and its delegated_from_task_id is
-// the run that registered the wakeup, or NULL when a member did it directly.
-// through_wakeups continues the walk past such a run; without it the walk stops
-// there and reports trigger_owner. root_member_wakeup is true when the root is a
-// wakeup a member registered. A platform rule (child_done, blockers_done) also
-// writes issue_wakeup evidence, but its label comes from the issue's own
-// provenance: on an autopilot's issue that is a real trigger_owner, told apart
-// only by context.wakeup_system.
-// An agent that sets its next wakeup every time it wakes adds a hop per wake, so
-// hourly polling outgrows 32 within two days; this walk stops at 1000 instead.
+// ISSUE WAKEUPS (MUL-11905, MUL-11718). A run started by a wakeup somebody
+// registered is labelled trigger_owner like an autopilot's, and its
+// delegated_from_task_id is the run that registered the wakeup, or NULL when a
+// member did it directly. A one-shot wakeup is the registering run waiting once
+// and then continuing, so it is a hop like any other. A recurring one keeps
+// pointing at the same run on every fire, so crossing it would subscribe whoever
+// asked for it to every issue the rule ever files: the walk stops there and
+// reports trigger_owner. context.wakeup_mode is the rule's mode when the run was
+// queued, because the rule can be edited afterwards; a run queued before the
+// mode was recorded counts as recurring.
+// through_all_wakeups crosses recurring wakeups too, for callers that ask who a
+// run is working for rather than who wants its issues. An agent that sets its
+// next wakeup every time it wakes adds a hop per wake, so hourly polling
+// outgrows 32 within two days; that walk stops at 1000 instead.
+// root_member_wakeup is true when the root is a wakeup a member registered. A
+// platform rule (child_done, blockers_done) also writes issue_wakeup evidence,
+// but its label comes from the issue's own provenance: on an autopilot's issue
+// that is a real trigger_owner, told apart only by context.wakeup_system.
 func (q *Queries) GetDelegatedSubscriptionFacts(ctx context.Context, arg GetDelegatedSubscriptionFactsParams) (GetDelegatedSubscriptionFactsRow, error) {
-	row := q.db.QueryRow(ctx, getDelegatedSubscriptionFacts, arg.OriginTaskID, arg.WorkspaceID, arg.ThroughWakeups)
+	row := q.db.QueryRow(ctx, getDelegatedSubscriptionFacts, arg.OriginTaskID, arg.WorkspaceID, arg.ThroughAllWakeups)
 	var i GetDelegatedSubscriptionFactsRow
 	err := row.Scan(&i.OriginatorUserID, &i.RootSource, &i.RootMemberWakeup)
 	return i, err

@@ -86,6 +86,32 @@ describe("ApiClient schema fallback", () => {
       expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("https://api.example.test/api/workspaces/ws-1/github/connect?desktop=1");
     });
 
+    it("sends the confirmed grant and installation, and tolerates a malformed answer", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const installation = {
+        id: "row-1",
+        workspace_id: "ws-1",
+        installation_id: 42,
+        account_login: "acme-org",
+        account_type: "Organization",
+        account_avatar_url: null,
+        created_at: "2026-01-01T00:00:00Z",
+      };
+      stubFetchJson(installation);
+      await expect(
+        client.bindGitHubInstallation("ws-1", { grant: "payload.signature", installation_id: 42 }),
+      ).resolves.toEqual(installation);
+      const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+      expect(url).toBe("https://api.example.test/api/workspaces/ws-1/github/installations");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({ grant: "payload.signature", installation_id: 42 });
+
+      stubFetchJson({ id: 42 });
+      await expect(
+        client.bindGitHubInstallation("ws-1", { grant: "payload.signature", installation_id: 42 }),
+      ).resolves.toBeNull();
+    });
+
     it("uses the unified GitHub connect endpoint", async () => {
       stubFetchJson({
         configured: true,
