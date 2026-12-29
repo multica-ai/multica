@@ -36,7 +36,8 @@
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
     "electron-updater": "^6.8.3",
-    "fix-path": "^5.0.0"
+    "fix-path": "^5.0.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@dnd-kit/core": "catalog:",

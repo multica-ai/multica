@@ -2246,7 +2246,7 @@ func runDaemonDiskUsage(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("resolve workspaces root: %w", err)
 	}
 
-	report, err := daemon.ScanDiskUsage(workspacesRoot, daemon.ArtifactPatternsFromEnv())
+	report, err := daemon.ScanDiskUsageContext(cmd.Context(), workspacesRoot, daemon.ArtifactPatternsFromEnv())
 	if err != nil {
 		return err
 	}
@@ -2395,7 +2395,7 @@ func runDaemonDiskUsageAggregate(cmd *cobra.Command, byWorkspace bool, top int, 
 	if err != nil {
 		return err
 	}
-	agg, err := daemon.ScanDiskUsageRoots(roots, daemon.ArtifactPatternsFromEnv())
+	agg, err := daemon.ScanDiskUsageRootsContext(cmd.Context(), roots, daemon.ArtifactPatternsFromEnv())
 	if err != nil {
 		return err
 	}
