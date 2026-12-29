@@ -16,6 +16,7 @@
  *   in it, so a regression points at the code that caused it.
  */
 import type { Page } from "@playwright/test";
+import { signIn } from "../../helpers";
 
 /** A frame over this long is a visible hitch (Long Animation Frames' own floor). */
 export const STALL_MS = 50;
@@ -58,10 +59,7 @@ declare global {
 
 /** Installs the observers before any app script runs. Call once per context. */
 export async function installFrameMetrics(page: Page, token: string): Promise<void> {
-  await page.addInitScript((authToken) => {
-    localStorage.setItem("multica_token", authToken);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, token);
+  await signIn(page, token);
   await page.addInitScript(observeFrames);
 }
 

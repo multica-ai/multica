@@ -1,7 +1,15 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { loginAsDefault, waitForPageText } from "./helpers";
 
 const REPO = "https://github.com/multica-ai/multica";
+
+/** Resources are a folded section of the project's Overview. */
+async function openResources(page: Page) {
+  await page.getByRole("tab", { name: "Overview", exact: true }).click();
+  const section = page.getByRole("button", { name: "Resources", exact: true });
+  await expect(section).toBeVisible({ timeout: 15000 });
+  if ((await section.getAttribute("aria-expanded")) !== "true") await section.click();
+}
 
 /**
  * The checkout ref of a github_repo project resource, end to end.
@@ -24,15 +32,18 @@ test("pins, edits and clears a repository's checkout ref", async ({ page }) => {
     .click();
 
   // TitleEditor is a contenteditable, not an <input> with a placeholder attr.
-  await page.getByRole("textbox", { name: /project title/i }).fill("Release line");
-  await page.getByRole("button", { name: /more options/i }).click();
-  await page.getByRole("menuitem", { name: /repos/i }).click();
+  // The dialog focuses it on opening; a click before that would lose the popover.
+  const title = page.getByRole("textbox", { name: /project title/i });
+  await expect(title).toBeFocused();
+  await title.fill("Release line");
+  await page.getByRole("button", { name: "Repos", exact: true }).click();
   await page.getByPlaceholder(/github\.com\/owner\/repo/i).fill(REPO);
   await page.getByLabel(/starting branch/i).fill("release/2026-09");
   await page.getByRole("button", { name: /^add$/i }).click();
   await page.getByRole("button", { name: /^create project$/i }).click();
 
   await waitForPageText(page, "Release line");
+  await openResources(page);
   await expect(page.getByText("release/2026-09")).toBeVisible({ timeout: 15000 });
 
   // Editing an attached resource — the affordance the UI never had.
@@ -52,6 +63,7 @@ test("pins, edits and clears a repository's checkout ref", async ({ page }) => {
   // The saved value survives a reload — i.e. it reached the database, and the
   // URL rode along with it rather than being replaced away.
   await page.reload({ waitUntil: "domcontentloaded" });
+  await openResources(page);
   await expect(page.getByText("v1.4.0")).toBeVisible({ timeout: 15000 });
   await expect(page.getByText("multica-ai/multica")).toBeVisible();
 

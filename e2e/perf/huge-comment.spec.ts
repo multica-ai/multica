@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import pg from "pg";
-import { createTestApi } from "../helpers";
+import { createTestApi, signIn } from "../helpers";
 
 /** How long a sample may wait for the huge body before it counts as frozen. */
 const READY_TIMEOUT_MS = Number(process.env.PERF_READY_TIMEOUT_MS ?? 60_000);
@@ -155,15 +155,14 @@ test("measure an issue with one huge comment against the local API", async ({ br
           const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
           let frozen = false;
           try {
-            await context.addInitScript((token) => {
-              localStorage.setItem("multica_token", token!);
-              localStorage.setItem("multica:chat:isOpen", "false");
+            await signIn(context, api.getToken());
+            await context.addInitScript(() => {
               const state = { longTasks: [] as number[] };
               (window as unknown as { __hugePerf: typeof state }).__hugePerf = state;
               new PerformanceObserver((entries) => {
                 for (const item of entries.getEntries()) state.longTasks.push(item.duration);
               }).observe({ type: "longtask", buffered: false });
-            }, api.getToken());
+            });
             const page = await context.newPage();
             const errors: string[] = [];
             page.on("pageerror", (error) => errors.push(error.message));

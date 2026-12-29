@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
 
 const DEFAULT_E2E_NAME = "E2E User";
@@ -28,6 +28,27 @@ export async function reloadAppPage(page: Page) {
 }
 
 /**
+ * Sign the browser in before its first page loads: the auth token, the chat
+ * panel closed, and the one-time Projects introduction already seen. Members
+ * get that dialog on their first visit, and it would cover the page under test.
+ */
+export async function signIn(target: Page | BrowserContext, token: string | null) {
+  if (!token) throw new Error("E2E login did not return an auth token");
+  const { sub } = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as { sub: string };
+  await target.addInitScript(
+    ({ token, userId }) => {
+      localStorage.setItem("multica_token", token);
+      localStorage.setItem("multica:chat:isOpen", "false");
+      localStorage.setItem(
+        "multica_projects_feature_intro_seen",
+        JSON.stringify({ state: { seenByUserId: { [userId]: true } }, version: 0 }),
+      );
+    },
+    { token, userId: sub },
+  );
+}
+
+/**
  * Log in as the default E2E user and ensure the workspace exists first.
  * Authenticates via API (send-code → DB read → verify-code), then injects
  * the token into localStorage so the browser session is authenticated.
@@ -43,15 +64,7 @@ export async function loginAsDefault(page: Page): Promise<string> {
   );
   await api.markUserOnboarded();
 
-  const token = api.getToken();
-  if (!token) {
-    throw new Error("E2E login did not return an auth token");
-  }
-
-  await page.addInitScript((t) => {
-    localStorage.setItem("multica_token", t);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, token);
+  await signIn(page, api.getToken());
   await page.goto(`/${workspace.slug}/issues`, { waitUntil: "domcontentloaded" });
   await waitForIssuesPage(page);
   return workspace.slug;

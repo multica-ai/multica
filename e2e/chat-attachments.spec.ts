@@ -11,7 +11,7 @@
 import "./env";
 import { test, expect } from "@playwright/test";
 import pg from "pg";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 import type { TestApiClient } from "./fixtures";
 
 const API_BASE =
@@ -147,7 +147,7 @@ test.describe("Chat attachments", () => {
       [sessionId, `${mention}\n\n![Queue chart](${baseURL}/queue-preview.svg)\n\n!file[queue.md](${report.markdown_url})`],
     );
     await pgc.query("UPDATE attachment SET chat_message_id = $1 WHERE id = $2", [message.rows[0].id, report.id]);
-    await page.addInitScript((token) => localStorage.setItem("multica_token", token), api.getToken()!);
+    await signIn(page, api.getToken());
     await page.setViewportSize({ width: 1480, height: 900 });
     await page.goto(`/${ws.slug}/chat?session=${sessionId}`);
     const chart = page.getByRole("img", { name: "Queue chart" });
@@ -252,7 +252,7 @@ test.describe("Chat attachments", () => {
     ]);
     const requests: string[] = [];
     page.on("request", (request) => requests.push(new URL(request.url()).pathname));
-    await page.addInitScript((token) => localStorage.setItem("multica_token", token), api.getToken()!);
+    await signIn(page, api.getToken());
     await page.goto(`/${ws.slug}/chat?session=${sessionId}`);
     const small = page.locator('[data-slot="user-message-media"] img');
     await expect(small).toBeVisible();

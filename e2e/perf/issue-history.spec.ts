@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import pg from "pg";
-import { createTestApi } from "../helpers";
+import { createTestApi, signIn } from "../helpers";
 
 test("measure issue history entry against the local API", async ({ browser }) => {
   test.skip(process.env.PERF_SCENARIO !== "issue-history", "Requires an isolated local API and production build");
@@ -66,15 +66,14 @@ test("measure issue history entry against the local API", async ({ browser }) =>
         for (let round = -1; round < repeats; round++) {
           const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
           try {
-            await context.addInitScript((token) => {
-              localStorage.setItem("multica_token", token!);
-              localStorage.setItem("multica:chat:isOpen", "false");
+            await signIn(context, api.getToken());
+            await context.addInitScript(() => {
               const state = { longTasks: [] as number[] };
               (window as unknown as { __historyPerf: typeof state }).__historyPerf = state;
               new PerformanceObserver((entries) => {
                 for (const item of entries.getEntries()) state.longTasks.push(item.duration);
               }).observe({ type: "longtask", buffered: false });
-            }, api.getToken());
+            });
             const page = await context.newPage();
             const errors: string[] = [];
             page.on("pageerror", (error) => errors.push(error.message));

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 /**
  * Body images were capped by width only, so a portrait phone screenshot grew
@@ -32,9 +33,7 @@ test.beforeEach(async ({ page }) => {
   const workspace = await api.ensureWorkspace("Image sizing", `image-sizing-${suffix}`);
   slug = workspace.slug;
   await api.markUserOnboarded();
-  await page.addInitScript((token) => {
-    localStorage.setItem("multica_token", token!);
-  }, api.getToken());
+  await signIn(page, api.getToken());
   await page.setViewportSize({ width: 1280, height: 900 });
 });
 
