@@ -2,12 +2,21 @@ import { expect, test, type Page } from "@playwright/test";
 import type { TestApiClient } from "./fixtures";
 import { createTestApi, loginAsDefault } from "./helpers";
 
-async function imageMarkdown(page: Page, alt: string, width: number, height: number) {
+async function imageMarkdown(
+  page: Page,
+  alt: string,
+  width: number,
+  height: number,
+  options?: { displayWidth?: number },
+) {
   const url = `https://fixture-images.invalid/${width}x${height}.svg`;
   await page.route(url, (route) => route.fulfill({
     contentType: "image/svg+xml",
     body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="royalblue"/></svg>`,
   }));
+  if (options?.displayWidth) {
+    return `<img src="${url}" alt="${alt}" width="${options.displayWidth}" />`;
+  }
   return `![${alt}](${url})`;
 }
 
@@ -54,7 +63,10 @@ test.describe("image attachment toolbar", () => {
   });
 
   test("keeps the table width when a small image toolbar is hidden", async ({ page }) => {
-    const image = await imageMarkdown(page, "Small table image", 24, 18);
+    // External read-only images without a recorded or explicit display width
+    // reserve a fixed placeholder box (#13807), so pass width="24" to render a
+    // true small thumbnail inside the 90px column.
+    const image = await imageMarkdown(page, "Small table image", 24, 18, { displayWidth: 24 });
     const issue = await api.createIssue("Table image toolbar");
     const comment = await api.createComment(issue.id, `| Text | Image |\n| --- | --- |\n| Content | ${image} |`);
     await page.goto(`/${workspaceSlug}/issues/${issue.identifier}`);
