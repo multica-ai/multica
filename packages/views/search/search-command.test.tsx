@@ -21,6 +21,7 @@ import { takeInboxBarAction } from "@multica/core/inbox/auto-archive";
 import { inboxUnreadSummaryOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useActiveIssueViewStore } from "@multica/core/issue-views/active-view-store";
 import { issueViewEverywhereOptions } from "@multica/core/issue-views/queries";
+import { recentProjectIds, recordProjectUse } from "@multica/core/projects";
 import { projectListOptions } from "@multica/core/projects/queries";
 import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -1232,6 +1233,14 @@ describe("SearchCommand", () => {
       await user.click(await rowText("Link to project..."));
       return { user, changeProject };
     }
+
+    it("shares recent choices with other project pickers", async () => {
+      recordProjectUse(ME, "ws-test", "north");
+      const { user } = await openPicker();
+      expect(renderedValues()).toEqual(["chat-project:none", "chat-project:north", "chat-project:orchard"]);
+      await user.click(await rowText("Orchard"));
+      expect(recentProjectIds(ME, "ws-test")[0]).toBe("orchard");
+    });
 
     it("selects the matching project even when No project appears first", async () => {
       const { user, changeProject } = await openPicker();
