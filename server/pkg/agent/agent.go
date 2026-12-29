@@ -209,6 +209,11 @@ type ExecOptions struct {
 	// with EnableTaskSupplement, to accept additional messages; other
 	// providers ignore it.
 	SupplementHookCommand []string
+	// ExpectTextReply marks a run whose reader is a person waiting for a
+	// visible reply, such as a direct chat turn; other runs may end silent.
+	// With EnableTaskSupplement the antigravity backend uses it to ask agy for
+	// one more reply when a turn ends on whitespace-only output.
+	ExpectTextReply bool
 	// TraecliHookCommand is the argv of the hook that keeps TRAE subagents in
 	// the foreground (the daemon's own binary followed by
 	// TraecliHookHelperArg). Empty disables them; other providers ignore it.
