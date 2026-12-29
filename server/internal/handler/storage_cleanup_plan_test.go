@@ -76,7 +76,7 @@ func TestStorageCleanupScanReadsOnlyItsWorkspace(t *testing.T) {
 		`INSERT INTO app_action_request (workspace_id, approver_user_id, account_scope, toolkit_slug, expires_at)
 		 SELECT md5('ws-' || i % 101)::uuid, gen_random_uuid(), 'team', 'mail', now() FROM generate_series(0, 10000) i`,
 		// Named, because a bare ANALYZE would cover the shared tables too.
-		`ANALYZE `+strings.Join(tables, ", "),
+		`ANALYZE "`+strings.Join(tables, `", "`)+`"`,
 	)
 	for _, statement := range statements {
 		if _, err := conn.Exec(ctx, statement); err != nil {
