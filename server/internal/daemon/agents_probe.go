@@ -272,6 +272,20 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	// (e.g. "Claude Opus 4.6 (Thinking)"), not a provider/model slug.
 	if e, ok := probe("MULTICA_ANTIGRAVITY_PATH", "agy", "MULTICA_ANTIGRAVITY_MODEL"); ok {
 		agents["antigravity"] = e
+	} else if strings.TrimSpace(os.Getenv("MULTICA_ANTIGRAVITY_PATH")) == "" {
+		// The Antigravity installer updates PATH only for future processes, so a
+		// daemon that is already running, or was launched from the GUI, misses
+		// `agy`. An explicit but invalid override remains a hard miss.
+		home, _ := os.UserHomeDir()
+		if candidate := antigravityDefaultInstallPath(runtime.GOOS, os.Getenv, home); candidate != "" {
+			if path, err := resolveAgentExecutablePath(candidate); err == nil {
+				agents["antigravity"] = AgentEntry{
+					Path:    path,
+					Command: "agy",
+					Model:   strings.TrimSpace(os.Getenv("MULTICA_ANTIGRAVITY_MODEL")),
+				}
+			}
+		}
 	}
 	// Meta Muse Code (`muse`) exposes its session protocol (MSP) through
 	// `muse serve`. The launcher script installs and updates the real binary

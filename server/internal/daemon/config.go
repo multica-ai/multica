@@ -1118,6 +1118,28 @@ var defaultAgentCommandNames = append([]string{
 	"pi", "cursor-agent", "copilot", "kimi", "reasonix", "dsh", "kiro-cli", "codebuddy", "agy", "qodercli", "qoderclicn", "traecli", "grok", "qwen", "qwenpaw", "droid", "amp", "mcode", "muse", "devin", "dim", "zeroclaw", "zcode",
 }, agent.BuiltinRuntimeCommands()...)
 
+// antigravityDefaultInstallPath returns where the official Antigravity CLI
+// installers (antigravity.google/cli/install.ps1 and install.sh) put `agy` when
+// no --dir is given, or "" when the base directory is unknown.
+//
+// goos/env/home are arguments so the Windows layout is assertable on any host.
+func antigravityDefaultInstallPath(goos string, env func(string) string, home string) string {
+	if goos == "windows" {
+		localAppData := env("LOCALAPPDATA")
+		if localAppData == "" && home != "" {
+			localAppData = filepath.Join(home, "AppData", "Local")
+		}
+		if localAppData == "" {
+			return ""
+		}
+		return filepath.Join(localAppData, "agy", "bin", "agy.exe")
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".local", "bin", "agy")
+}
+
 // zcodeDesktopAppBundlePaths discovers the CLI in default Desktop installs.
 var zcodeDesktopAppBundlePaths = func() []string {
 	if runtime.GOOS == "linux" {
