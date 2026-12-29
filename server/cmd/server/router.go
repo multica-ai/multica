@@ -2272,6 +2272,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
 					r.Get("/github/connect", h.GitHubConnect)
+					r.Post("/github/installations", h.BindGitHubInstallation)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
 					// VCS connect / disconnect / webhook regeneration (admin-only).

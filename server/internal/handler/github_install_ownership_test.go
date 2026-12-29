@@ -18,45 +18,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-func TestGitHubSetupRejectsUnverifiedInstallation(t *testing.T) {
-	if testHandler == nil {
-		t.Fatal("handler fixture requires an isolated database")
-	}
-	t.Setenv("GITHUB_WEBHOOK_SECRET", "ownership-test-secret")
-	t.Setenv("GITHUB_APP_CLIENT_ID", "test-client")
-	t.Setenv("GITHUB_APP_CLIENT_SECRET", "test-client-secret")
-	t.Setenv("GITHUB_APP_ID", "")
-	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"account":{"login":"unrelated-org","type":"Organization"}}`)
-	}))
-	t.Cleanup(srv.Close)
-	oldBase := githubAPIBase
-	githubAPIBase = srv.URL
-	t.Cleanup(func() { githubAPIBase = oldBase })
-	installationID := time.Now().UnixNano()
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
-	})
-	state, err := signState(testWorkspaceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/github/setup?installation_id=%d&state=%s", installationID, url.QueryEscape(state)), nil)
-	rec := httptest.NewRecorder()
-	testHandler.GitHubSetupCallback(rec, req)
-	rows, err := testHandler.Queries.ListGitHubInstallationsByInstallationID(req.Context(), installationID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 0 {
-		t.Fatalf("unverified installation was persisted: %d bindings", len(rows))
-	}
-	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "github_error=missing_authorization") {
-		t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
-	}
-}
-
 // Links signed by an earlier server version stay valid for up to 15 minutes, so
 // the callback must refuse the retired state formats without binding anything.
 func TestGitHubSetupRefusesRetiredStateFormats(t *testing.T) {
@@ -100,30 +61,55 @@ func TestGitHubSetupRefusesRetiredStateFormats(t *testing.T) {
 	}
 }
 
-// Installed clients still send mode=existing; every mode gets the install page.
-func TestGitHubConnectAlwaysReturnsInstallURL(t *testing.T) {
+func TestGitHubConnectModes(t *testing.T) {
 	t.Setenv("GITHUB_APP_SLUG", "multica-test")
 	t.Setenv("GITHUB_APP_ID", "11111")
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", "configured-key")
 	t.Setenv("GITHUB_APP_CLIENT_ID", "test-client")
 	t.Setenv("GITHUB_APP_CLIENT_SECRET", "test-client-secret")
 	t.Setenv("GITHUB_WEBHOOK_SECRET", "test-secret-123")
-	workspaceID := dbfx.Workspace(t, "Connect", fmt.Sprintf("connect-%d", time.Now().UnixNano()))
-	for _, query := range []string{"", "?mode=install", "?mode=existing", "?mode=existing&desktop=1"} {
-		req := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+workspaceID+"/github/connect"+query, nil), "id", workspaceID)
+	suffix := time.Now().UnixNano()
+	unconnected := dbfx.Workspace(t, "Connect", fmt.Sprintf("connect-%d", suffix))
+	connected := dbfx.Workspace(t, "Connected", fmt.Sprintf("connected-%d", suffix))
+	dbfx.Insert(t, "github_installation", testutil.Cols{
+		"workspace_id": connected, "installation_id": suffix,
+		"account_login": "connected-org", "account_type": "Organization",
+	})
+	for _, tc := range []struct {
+		workspaceID, query string
+		wantAuthorize      bool
+	}{
+		{unconnected, "", true},
+		{unconnected, "?desktop=1", true},
+		{unconnected, "?mode=install", false},
+		{connected, "", false},
+		{connected, "?mode=existing", true},
+		{connected, "?mode=existing&desktop=1", true},
+	} {
+		req := withURLParam(newRequest(http.MethodGet, "/api/workspaces/"+tc.workspaceID+"/github/connect"+tc.query, nil), "id", tc.workspaceID)
 		rec := testutil.Call(t, testHandler.GitHubConnect, req).Want(http.StatusOK)
 		var body GitHubConnectResponse
 		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		installURL, state, _ := strings.Cut(body.URL, "?state=")
-		if !body.Configured || installURL != "https://github.com/apps/multica-test/installations/new" {
-			t.Errorf("connect %q = %+v, want the install page", query, body)
-			continue
+		target, err := url.Parse(body.URL)
+		if err != nil {
+			t.Fatal(err)
 		}
+		state := target.Query().Get("state")
+		wantPath := "/apps/multica-test/installations/new"
 		gotWorkspace, connectionID, ok := verifyGitHubState(state)
-		if !ok || gotWorkspace != workspaceID || connectionID != body.ConnectionID || strings.HasPrefix(connectionID, "desktop-") != strings.Contains(query, "desktop=1") {
-			t.Errorf("connect %q state = %q, %q, %v", query, gotWorkspace, connectionID, ok)
+		if tc.wantAuthorize {
+			wantPath = "/login/oauth/authorize"
+			var installationID int64
+			gotWorkspace, installationID, connectionID, ok = verifyGitHubConnectState(state)
+			ok = ok && installationID == 0
+		}
+		if !body.Configured || target.Host != "github.com" || target.Path != wantPath {
+			t.Errorf("connect %q = %+v, want %s", tc.query, body, wantPath)
+		}
+		if !ok || gotWorkspace != tc.workspaceID || connectionID != body.ConnectionID || strings.HasPrefix(connectionID, "desktop-") != strings.Contains(tc.query, "desktop=1") {
+			t.Errorf("connect %q state = %q, %q, %v", tc.query, gotWorkspace, connectionID, ok)
 		}
 	}
 }
@@ -336,7 +322,7 @@ func TestGitHubOwnershipPaginationAndRevocation(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	if err := verifyGitHubInstallationOwnership(context.Background(), "valid-code", 999); err != nil {
+	if _, err := githubControlledInstallations(context.Background(), "valid-code", 999, nil); err != nil {
 		t.Fatal(err)
 	}
 	if pages.Load() != 2 || revoked.Load() != 1 {
@@ -446,17 +432,14 @@ func TestGitHubSetupRequiresAdministrationOfAllInstallationRepositories(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			allowed := mode == "all_admin" || mode == "admin_on_later_page"
-			wantRows := 0
 			wantQuery := "github_error=installation_not_authorized"
-			if allowed {
-				wantRows = 1
-				wantQuery = "github_connected=1"
+			if mode == "all_admin" || mode == "admin_on_later_page" {
+				wantQuery = "github_grant="
 			}
 			if mode == "app_unavailable" || mode == "missing_app_credentials" {
 				wantQuery = "github_error=verification_failed"
 			}
-			if len(rows) != wantRows || !strings.Contains(rec.Header().Get("Location"), wantQuery) {
+			if len(rows) != 0 || !strings.Contains(rec.Header().Get("Location"), wantQuery) {
 				t.Fatalf("bindings=%d callback=%d %s", len(rows), rec.Code, rec.Header().Get("Location"))
 			}
 			if userRevoked.Load() != 1 {
@@ -498,7 +481,7 @@ func TestGitHubPersonalInstallationRequiresAccountOwner(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			})
-			err := verifyGitHubInstallationOwnership(context.Background(), "valid-code", 999)
+			_, err := githubControlledInstallations(context.Background(), "valid-code", 999, nil)
 			if (err == nil) != (mode == "owner") {
 				t.Fatalf("owner verification: %v", err)
 			}
