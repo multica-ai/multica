@@ -44,8 +44,10 @@ const (
 	rollingSummaryMaxRunes = 3500
 	// Per-message excerpt budget fed into the summarizer.
 	rollingSummaryMsgMaxRunes = 1500
-	// Bounded timeout for one summary LLM call.
-	rollingSummaryTimeout = 15 * time.Second
+	// Bounded timeout for one summary LLM call. Passive fallback folds up to
+	// 80 accumulated messages per batch (rather than 4-message micro-batches)
+	// and runs strictly off the claim path, so allow 45s per batch (MUL-12506).
+	rollingSummaryTimeout = 45 * time.Second
 	// Process-wide concurrency ceiling for detached post-overflow summary
 	// pre-warm passes.
 	rollingSummaryMaxConcurrent = 8
