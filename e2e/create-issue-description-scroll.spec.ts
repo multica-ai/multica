@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { loginAsDefault } from "./helpers";
+import { createTestApi, loginAsDefault, waitForPageText } from "./helpers";
 
 // MUL-12538: the scroll fade puts `contain: layout` on the description's
 // scroller. A fixed formatting toolbar rendered inside it would then count
@@ -64,5 +64,31 @@ test.describe("New issue description scroller", () => {
         [box.left + 12, box.right - 12].every((x) => el.contains(document.elementFromPoint(x, y))));
     });
     expect(inside).toBe(true);
+  });
+
+  test("moves focus from a selection to the toolbar before the captured source", async ({ page }) => {
+    const api = await createTestApi();
+    try {
+      const issue = await api.createIssue("E2E toolbar focus " + Date.now());
+      await api.createComment(issue.id, "Source comment for the toolbar");
+      const slug = await loginAsDefault(page);
+      await page.goto(`/${slug}/issues/${issue.id}`, { waitUntil: "domcontentloaded" });
+      await waitForPageText(page, "Source comment for the toolbar");
+      await page.getByText("Source comment for the toolbar").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Create sub-issue from here" }).click();
+
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator('[data-slot="source-context-preview"] button').first()).toBeEnabled();
+      const editor = dialog.locator('[data-section="description"] .ProseMirror');
+      await editor.click();
+      await page.keyboard.type("Selected text");
+      await page.keyboard.press("ControlOrMeta+a");
+      await expect(toolbar(page)).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(toolbar(page).getByRole("button", { name: "Bold" })).toBeFocused();
+      await expect(toolbar(page)).toBeVisible();
+    } finally {
+      await api.cleanup();
+    }
   });
 });

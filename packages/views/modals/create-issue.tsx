@@ -1190,6 +1190,9 @@ export function CreateIssuePanel({
         />
         {descDragOver && <FileDropOverlay />}
       </div>
+      {/* Directly after the scroller, so Tab goes from the text to the toolbar
+          before the notices and the source preview below. */}
+      <div ref={setToolbarContainer} className="contents" />
 
       {storageRefusal && (
         <StorageLimitNotice
@@ -1225,7 +1228,6 @@ export function CreateIssuePanel({
           onExpandedChange={onSourceContextExpandedChange}
         />
       )}
-      <div ref={setToolbarContainer} className="contents" />
     </>
   );
 
