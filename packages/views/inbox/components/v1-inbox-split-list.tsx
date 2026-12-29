@@ -577,7 +577,6 @@ export function V1InboxSplitList({
   openQuestions,
   onSelect,
   onSelectIssue,
-  onAction,
   emptyLabel,
   emptyAction,
   workingOnlyFilter = false,
@@ -598,7 +597,6 @@ export function V1InboxSplitList({
   openQuestions?: ReadonlyMap<string, number>;
   onSelect: (item: InboxItem) => void;
   onSelectIssue: (issueId: string) => void;
-  onAction: (id: string) => void;
   emptyLabel?: string;
   emptyAction?: ReactNode;
   /** True when the user explicitly filtered the Inbox to agent=running. */
@@ -970,7 +968,6 @@ export function V1InboxSplitList({
             keptRow={keptRow}
             openQuestions={openQuestions}
             onSelect={onSelect}
-            onAction={onAction}
             emptyLabel={emptyLabel}
             emptyAction={emptyAction}
             emptyContent={caughtUpEmptyContent}

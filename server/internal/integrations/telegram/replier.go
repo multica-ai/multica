@@ -116,6 +116,11 @@ func (r *OutboundReplier) Reply(ctx context.Context, inst engine.ResolvedInstall
 			r.logger.WarnContext(ctx, "telegram replier: waiting notice failed",
 				"installation_id", util.UUIDToString(inst.ID), "error", err)
 		}
+	case engine.OutcomeNeedsVerification:
+		if err := r.post(ctx, inst, msg, engine.VerificationNoticeEnglish(res)); err != nil {
+			r.logger.WarnContext(ctx, "telegram replier: verification notice failed",
+				"installation_id", util.UUIDToString(inst.ID), "error", err)
+		}
 	case engine.OutcomeAgentArchived:
 		if err := r.post(ctx, inst, msg, msgAgentArchived); err != nil {
 			r.logger.WarnContext(ctx, "telegram replier: archived notice failed",

@@ -4,6 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
+import { recentProjectIds, recordProjectUse } from "@multica/core/projects";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
 import userEvent from "@testing-library/user-event";
@@ -417,6 +418,18 @@ afterEach(() => {
   onlineManager.setOnline(true);
   qc.clear();
   useModalStore.getState().close();
+});
+
+it("records a project visit, but not background edits to the open project", async () => {
+  recordProjectUse("user-1", "workspace-1", "another");
+  renderProjectDetail();
+  expect(recentProjectIds("user-1", "workspace-1")[0]).toBe(PROJECT.id);
+  recordProjectUse("user-1", "workspace-1", "another");
+  qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), { ...PROJECT, title: "Renamed" });
+  await waitFor(() => expect(mocks.recordVisit).toHaveBeenCalledWith(
+    "workspace-1", expect.objectContaining({ label: "Renamed" }),
+  ));
+  expect(recentProjectIds("user-1", "workspace-1")[0]).toBe("another");
 });
 
 describe("ProjectDetail tabs", () => {

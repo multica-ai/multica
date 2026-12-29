@@ -18,6 +18,7 @@
     "project": "プロジェクトの巡回",
     "description": "プロジェクトのタスクを確認し、伝えることがあれば報告します。",
     "settings": "巡回の設定",
+    "more_settings": "巡回の詳細設定",
     "back": "戻る",
     "off": "オフ",
     "archived": "プロジェクトはアーカイブ済みのため、巡回しません。",
@@ -450,6 +451,9 @@
     "close": "閉じる",
     "sr_description": "Lead Agent とのチャットとチーム共有タスクを備えた新しい Multica Projects の紹介。",
     "confirm": "わかりました",
+    "explore_cta": "プロジェクトを見る",
+    "create_cta": "プロジェクトを作成",
+    "later": "あとで",
     "preview": {
       "chat_title": "チャット",
       "user_message": "公式サイトを中国語と英語のバイリンガルにして。",

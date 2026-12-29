@@ -848,8 +848,9 @@ describe("KeptRowsRelease Inbox Zero undo", () => {
       finish = () => resolve({ archived: false, count: 1 });
     }));
     renderPanel(`/acme/inbox?view=archived&issue=${ISSUE.id}`);
-    const [restore] = await screen.findAllByRole("button", { name: "Move back to Inbox" });
-    fireEvent.click(restore!);
+    const archivedLink = await screen.findByRole("link", { name: new RegExp(`^${ISSUE.title}`) });
+    fireEvent.contextMenu(archivedLink.parentElement!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Unarchive" }));
     await waitFor(() => expect(apiMock.unarchiveInbox).toHaveBeenCalledWith(`inbox-${ISSUE.id}`));
     fireEvent.click(screen.getByRole("button", { name: "Toggle sheet" }));
     const url = screen.getByTestId("current-url");

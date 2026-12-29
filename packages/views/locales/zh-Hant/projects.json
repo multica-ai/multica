@@ -18,6 +18,7 @@
     "project": "專案巡檢",
     "description": "查看專案任務，有值得說的就給你發簡報。",
     "settings": "巡檢設定",
+    "more_settings": "更多巡檢設定",
     "back": "返回",
     "off": "已關閉",
     "archived": "專案已封存，不再巡檢",
@@ -450,6 +451,9 @@
     "close": "關閉",
     "sr_description": "介紹新版 Multica Projects 的專案主管對話與團隊共享任務功能。",
     "confirm": "知道了",
+    "explore_cta": "查看專案",
+    "create_cta": "新建專案",
+    "later": "稍後再說",
     "preview": {
       "chat_title": "對話",
       "user_message": "把官網做成中英雙語。",

@@ -48,7 +48,6 @@
   "list": {
     "loading_selection": "Loading notification...",
     "empty": "No notifications",
-    "archive_tooltip": "Archive",
     "time": {
       "just_now": "just now",
       "minutes": "{{count}}m",
@@ -59,7 +58,6 @@
     "waiting_title": "Waiting",
     "snoozed_title": "Snoozed",
     "archived_empty": "No archived notifications",
-    "unarchive_tooltip": "Unarchive",
     "actions_aria": "Notification actions",
     "load_more": "Load more",
     "loading_more": "Loading...",
@@ -139,6 +137,8 @@
     "question_follow_up": "Follow up",
     "app_action_reminder": "Confirmation expiring soon",
     "app_connect_requested": "Connect an app",
+    "run_verification_required": "Two-step verification needed",
+    "run_verification_expired": "Run cancelled: not verified in time",
     "app_action_result": "App action result",
     "doc_comment": "New comment on a doc",
     "doc_mentioned": "Mentioned in a doc",

@@ -46,7 +46,6 @@
   "list": {
     "loading_selection": "알림을 불러오는 중…",
     "empty": "알림이 없습니다",
-    "archive_tooltip": "보관",
     "time": {
       "just_now": "방금 전",
       "minutes": "{{count}}분",
@@ -57,7 +56,6 @@
     "waiting_title": "대기 중",
     "snoozed_title": "미뤄둔 항목",
     "archived_empty": "보관된 알림이 없습니다",
-    "unarchive_tooltip": "보관 해제",
     "actions_aria": "알림 작업",
     "load_more": "더 불러오기",
     "loading_more": "불러오는 중…",
@@ -136,6 +134,8 @@
     "question_follow_up": "후속 조치 필요",
     "app_action_reminder": "확인 곧 만료",
     "app_connect_requested": "앱 연결 요청",
+    "run_verification_required": "2단계 인증이 필요합니다",
+    "run_verification_expired": "실행 취소됨: 제때 인증되지 않음",
     "app_action_result": "앱 작업 결과",
     "doc_comment": "문서에 새 댓글",
     "doc_mentioned": "문서에서 멘션됨",
