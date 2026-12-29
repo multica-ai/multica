@@ -2054,6 +2054,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes", h.ListStoreThemes)
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
+		r.Post("/api/usage/prices", h.GetUsagePrices)
 		r.Get("/api/me", h.GetMe)
 		r.With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
 		// A task token authenticates as its runtime owner whoever triggered

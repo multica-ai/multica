@@ -16,9 +16,8 @@ import (
 // standard rate. Where the sheet lists no cache-write rate, CacheWritePerM
 // is 0.
 //
-// Columns are input, output, cache read, cache write — the same order as the
-// `cursor/` rows in packages/views/runtimes/utils.ts, which this table mirrors;
-// keep the two in sync.
+// Columns are input, output, cache read, cache write. The server pricing table
+// is the single source of truth; web and desktop query POST /api/usage/prices.
 var cursorModelPrices = buildCursorPrices([]struct {
 	model                                string
 	input, output, cacheRead, cacheWrite float64
@@ -131,6 +130,7 @@ var (
 // don't change per-token rates; Fast does.
 func cursorBaseModel(model string) (base string, fast bool) {
 	id := strings.ToLower(strings.TrimSpace(model))
+	id = strings.TrimPrefix(id, "cursor/")
 	if m := cursorParamsRe.FindStringSubmatchIndex(id); m != nil {
 		fast = cursorFastParamRe.MatchString(id[m[2]:m[3]])
 		id = id[:m[0]]
@@ -147,6 +147,13 @@ func cursorBaseModel(model string) (base string, fast bool) {
 	}
 	return strings.TrimPrefix(id, "cursor-"), fast
 }
+
+// genericKimiShortRe matches bare or non-Kimi-prefixed `k3` / `k3.1-pro`
+// shorthand ids. Those ids are generic enough to collide across providers, so
+// PriceForRuntimeModel restricts them to rows reported by the `kimi` provider
+// or carrying an explicit `kimi/` / `kimi-code/` prefix.
+var genericKimiShortRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*k3(?:\.1-pro)?$`)
+var explicitKimiPrefixRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*(?:kimi|kimi-code)[/:]k3(?:\.1-pro)?$`)
 
 // priceForCursorModel prices usage reported by the Cursor runtime. A Fast
 // variant resolves only through its own `<base>-fast` row, never the base
@@ -167,13 +174,23 @@ func priceForCursorModel(model string) (ModelPrice, bool) {
 // PriceForRuntimeModel prices usage by the runtime provider that reported it.
 // Cursor rows resolve through cursorModelPrices (its own rates); Antigravity
 // rows go through priceForAntigravityModel (effort-suffixed ids); every other
-// provider uses the vendor table.
+// provider uses the vendor table. Provider-qualified model ids (`cursor/auto`,
+// `antigravity/gpt-oss-120b`, `kimi/k3`) route to their owning provider even
+// when `provider` is empty.
 func PriceForRuntimeModel(provider, model string) (ModelPrice, bool) {
-	if strings.EqualFold(strings.TrimSpace(provider), "cursor") {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	m := strings.ToLower(strings.TrimSpace(model))
+	if p == "cursor" || (p == "" && strings.HasPrefix(m, "cursor/")) {
 		return priceForCursorModel(model)
 	}
-	if strings.EqualFold(strings.TrimSpace(provider), "antigravity") {
+	if p == "antigravity" || (p == "" && strings.HasPrefix(m, "antigravity/")) {
 		return priceForAntigravityModel(model)
+	}
+	if p != "kimi" {
+		stripped := contextTagRe.ReplaceAllString(m, "")
+		if genericKimiShortRe.MatchString(stripped) && !explicitKimiPrefixRe.MatchString(stripped) {
+			return ModelPrice{}, false
+		}
 	}
 	return PriceForModelAlias(model)
 }

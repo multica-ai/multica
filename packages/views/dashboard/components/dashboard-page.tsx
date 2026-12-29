@@ -39,7 +39,7 @@ import {
   useDashboardHistoryLimit,
 } from "@multica/core/dashboard";
 import { toast } from "sonner";
-import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { CollectionPageState } from "../../layout/collection-page";
 import { PageHeader } from "../../layout/page-header";
@@ -50,6 +50,7 @@ import {
   addDaysIso,
   aggregateByWeek,
   formatTokens,
+  formatUsd,
   todayIso,
 } from "../../runtimes/utils";
 import { useT } from "../../i18n";
@@ -254,9 +255,9 @@ export function DashboardPage() {
     navigation.replace(query ? `${navigation.pathname}?${query}` : navigation.pathname);
   };
 
-  // The user can save model prices from the runtimes page; re-render when
-  // they do so the dashboard reflects the new rates.
-  useCustomPricingStore((s) => s.pricings);
+  // Recompute cost aggregates whenever server-resolved rates arrive or the
+  // user saves a custom rate override from the runtimes page.
+  const pricing = usePricingSnapshot();
 
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
   const agentsQuery = useQuery(agentListOptions(wsId));
@@ -467,14 +468,14 @@ export function DashboardPage() {
     runTimeDailyRows.length === 0;
 
   // Cost / token math — re-derived when usage, days, or pricings change.
-  const totals = useMemo(
-    () => computeDailyTotals(dailyUsageInWindow),
-    [dailyUsageInWindow],
-  );
-  const dailyCost = useMemo(
-    () => aggregateDailyCost(dailyUsageInWindow),
-    [dailyUsageInWindow],
-  );
+  const totals = useMemo(() => {
+    void pricing;
+    return computeDailyTotals(dailyUsageInWindow);
+  }, [dailyUsageInWindow, pricing]);
+  const dailyCost = useMemo(() => {
+    void pricing;
+    return aggregateDailyCost(dailyUsageInWindow);
+  }, [dailyUsageInWindow, pricing]);
   const dailyTokens = useMemo(
     () => aggregateDailyTokens(dailyUsageInWindow),
     [dailyUsageInWindow],
@@ -552,10 +553,10 @@ export function DashboardPage() {
     () => earliestReadableDay(todayIso(viewTZ), history.maxDays, addDaysIso),
     [viewTZ, history.maxDays],
   );
-  const weekly = useMemo(
-    () => aggregateByWeek(dailyUsage, viewTZ, weekCount, earliestDay),
-    [dailyUsage, viewTZ, weekCount, earliestDay],
-  );
+  const weekly = useMemo(() => {
+    void pricing;
+    return aggregateByWeek(dailyUsage, viewTZ, weekCount, earliestDay);
+  }, [dailyUsage, viewTZ, weekCount, earliestDay, pricing]);
   const weeklyCost = weekly.weeklyCostStack;
   const weeklyTokens = weekly.weeklyTokens;
   const weeklyTime = useMemo(
@@ -570,10 +571,10 @@ export function DashboardPage() {
     () => aggregateWeeklyErrors(failureDailyRows, viewTZ, weekCount, earliestDay),
     [failureDailyRows, viewTZ, weekCount, earliestDay],
   );
-  const agentTokenRows = useMemo(
-    () => aggregateAgentTokens(byAgentUsage),
-    [byAgentUsage],
-  );
+  const agentTokenRows = useMemo(() => {
+    void pricing;
+    return aggregateAgentTokens(byAgentUsage);
+  }, [byAgentUsage, pricing]);
 
   // Run-time totals — taskCount + failedCount summed for the KPI row.
   const runTimeTotals = useMemo(() => {
@@ -605,25 +606,27 @@ export function DashboardPage() {
     () => bucketUnknownAgentRows(agentRows, knownAgentIds),
     [agentRows, knownAgentIds],
   );
-  const squadDashboardRows = useMemo(
-    () =>
-      aggregateSquadDashboardRows(
-        bySquadUsage,
-        squadRunTimeRows,
-        knownAgentIds,
-        knownSquadIds,
-      ),
-    [bySquadUsage, squadRunTimeRows, knownAgentIds, knownSquadIds],
-  );
+  const squadDashboardRows = useMemo(() => {
+    void pricing;
+    return aggregateSquadDashboardRows(
+      bySquadUsage,
+      squadRunTimeRows,
+      knownAgentIds,
+      knownSquadIds,
+    );
+  }, [bySquadUsage, squadRunTimeRows, knownAgentIds, knownSquadIds, pricing]);
+  const costStatus = totals.costStatus ?? "complete";
   const squadCostSummary = useMemo(() => {
-    if (squadFilterParam !== null || totals.cost <= 0) return null;
-    const squadCost = squadDashboardRows
-      .filter((r) => !isSyntheticSquadRow(r.squadId))
-      .reduce((sum, r) => sum + r.cost, 0);
+    if (squadFilterParam !== null || costStatus !== "complete" || totals.cost <= 0) return null;
+    const namedSquads = squadDashboardRows.filter(
+      (r) => !isSyntheticSquadRow(r.squadId),
+    );
+    if (namedSquads.some((r) => r.costStatus && r.costStatus !== "complete")) return null;
+    const squadCost = namedSquads.reduce((sum, r) => sum + r.cost, 0);
     if (squadCost <= 0) return null;
     const pct = Math.min(100, Math.round((squadCost / totals.cost) * 100));
     return { cost: `$${squadCost.toFixed(2)}`, pct };
-  }, [squadFilterParam, squadDashboardRows, totals.cost]);
+  }, [squadFilterParam, costStatus, squadDashboardRows, totals.cost]);
   // Distinct hard-deleted agents folded into the bucket — drives the caption's
   // "· N deleted" suffix (the bucket itself is a single row). The server's
   // restricted bucket is not in `knownAgentIds` either but is not a deletion,
@@ -742,7 +745,22 @@ export function DashboardPage() {
                 <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
                   <KpiCard
                     label={t(($) => $.kpi.cost_label, { days })}
-                    value={<CurrencyNumberFlow value={totals.cost} locales={locales} />}
+                    value={
+                      costStatus === "unavailable" ? (
+                        <span>—</span>
+                      ) : costStatus === "partial" ? (
+                        <span className="inline-flex items-baseline">
+                          <span aria-hidden="true">≥</span>
+                          <CurrencyNumberFlow
+                            value={totals.cost}
+                            locales={locales}
+                            aria-label={`≥${formatUsd(totals.cost)}`}
+                          />
+                        </span>
+                      ) : (
+                        <CurrencyNumberFlow value={totals.cost} locales={locales} />
+                      )
+                    }
                     hint={
                       selectedSquad
                         ? t(($) => $.kpi.cost_squad_hint, { name: selectedSquad.name })
@@ -817,6 +835,7 @@ export function DashboardPage() {
                   weeklyTokens={weeklyTokens}
                   weeklyTime={weeklyTime}
                   weeklyTasks={weeklyTasks}
+                  costStatus={costStatus}
                   lessThanMinuteLabel={lessThanMinuteLabel}
                 />
 

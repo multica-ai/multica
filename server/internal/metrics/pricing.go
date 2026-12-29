@@ -52,6 +52,15 @@ var modelPrices = map[string]ModelPrice{
 	"openai:gpt-5.4-mini":  {Provider: "openai", Model: "gpt-5.4-mini", InputPerM: 0.75, CacheReadPerM: 0.075, CacheWritePerM: 0.75, OutputPerM: 4.50},
 	"openai:gpt-5.3-codex": {Provider: "openai", Model: "gpt-5.3-codex", InputPerM: 1.75, CacheReadPerM: 0.175, CacheWritePerM: 1.75, OutputPerM: 14.00},
 	"openai:gpt-5.2-codex": {Provider: "openai", Model: "gpt-5.2-codex", InputPerM: 1.75, CacheReadPerM: 0.175, CacheWritePerM: 1.75, OutputPerM: 14.00},
+	"openai:gpt-5-codex":   {Provider: "openai", Model: "gpt-5-codex", InputPerM: 1.25, CacheReadPerM: 0.125, CacheWritePerM: 1.25, OutputPerM: 10.00},
+	"openai:gpt-5-mini":    {Provider: "openai", Model: "gpt-5-mini", InputPerM: 0.25, CacheReadPerM: 0.025, CacheWritePerM: 0.25, OutputPerM: 2.00},
+	"openai:gpt-5-nano":    {Provider: "openai", Model: "gpt-5-nano", InputPerM: 0.05, CacheReadPerM: 0.005, CacheWritePerM: 0.05, OutputPerM: 0.40},
+	"openai:gpt-5":         {Provider: "openai", Model: "gpt-5", InputPerM: 1.25, CacheReadPerM: 0.125, CacheWritePerM: 1.25, OutputPerM: 10.00},
+	"openai:o3-mini":       {Provider: "openai", Model: "o3-mini", InputPerM: 1.10, CacheReadPerM: 0.55, CacheWritePerM: 1.10, OutputPerM: 4.40},
+	"openai:o3":            {Provider: "openai", Model: "o3", InputPerM: 2.00, CacheReadPerM: 0.50, CacheWritePerM: 2.00, OutputPerM: 8.00},
+	"openai:o4-mini":       {Provider: "openai", Model: "o4-mini", InputPerM: 1.10, CacheReadPerM: 0.275, CacheWritePerM: 1.10, OutputPerM: 4.40},
+	"openai:gpt-4o-mini":   {Provider: "openai", Model: "gpt-4o-mini", InputPerM: 0.15, CacheReadPerM: 0.075, CacheWritePerM: 0.15, OutputPerM: 0.60},
+	"openai:gpt-4o":        {Provider: "openai", Model: "gpt-4o", InputPerM: 2.50, CacheReadPerM: 1.25, CacheWritePerM: 2.50, OutputPerM: 10.00},
 	// Anthropic's Sonnet 5 launch price is $2 / $10 through 2026-08-31. This
 	// static table cannot schedule the published post-intro $3 / $15 change yet,
 	// so keep the intro rate here and update the row when catalog support exists.
@@ -73,9 +82,13 @@ var modelPrices = map[string]ModelPrice{
 	"anthropic:claude-opus-4.7":   {Provider: "anthropic", Model: "claude-opus-4.7", InputPerM: 5.00, CacheReadPerM: 0.50, CacheWritePerM: 6.25, OutputPerM: 25.00},
 	"anthropic:claude-opus-4.6":   {Provider: "anthropic", Model: "claude-opus-4.6", InputPerM: 5.00, CacheReadPerM: 0.50, CacheWritePerM: 6.25, OutputPerM: 25.00},
 	"anthropic:claude-opus-4.5":   {Provider: "anthropic", Model: "claude-opus-4.5", InputPerM: 5.00, CacheReadPerM: 0.50, CacheWritePerM: 6.25, OutputPerM: 25.00},
+	"anthropic:claude-opus-4.1":   {Provider: "anthropic", Model: "claude-opus-4.1", InputPerM: 15.00, CacheReadPerM: 1.50, CacheWritePerM: 18.75, OutputPerM: 75.00},
+	"anthropic:claude-opus-4":     {Provider: "anthropic", Model: "claude-opus-4", InputPerM: 15.00, CacheReadPerM: 1.50, CacheWritePerM: 18.75, OutputPerM: 75.00},
 	"anthropic:claude-sonnet-4.6": {Provider: "anthropic", Model: "claude-sonnet-4.6", InputPerM: 3.00, CacheReadPerM: 0.30, CacheWritePerM: 3.75, OutputPerM: 15.00},
 	"anthropic:claude-sonnet-4.5": {Provider: "anthropic", Model: "claude-sonnet-4.5", InputPerM: 3.00, CacheReadPerM: 0.30, CacheWritePerM: 3.75, OutputPerM: 15.00},
+	"anthropic:claude-sonnet-4":   {Provider: "anthropic", Model: "claude-sonnet-4", InputPerM: 3.00, CacheReadPerM: 0.30, CacheWritePerM: 3.75, OutputPerM: 15.00},
 	"anthropic:claude-haiku-4.5":  {Provider: "anthropic", Model: "claude-haiku-4.5", InputPerM: 1.00, CacheReadPerM: 0.10, CacheWritePerM: 1.25, OutputPerM: 5.00},
+	"anthropic:claude-haiku-3.5":  {Provider: "anthropic", Model: "claude-haiku-3.5", InputPerM: 0.80, CacheReadPerM: 0.08, CacheWritePerM: 1.00, OutputPerM: 4.00},
 	"deepseek:v4-pro":             {Provider: "deepseek", Model: "v4-pro", InputPerM: 1.74, CacheReadPerM: 0.0145, CacheWritePerM: 1.74, OutputPerM: 3.48},
 	// DeepSeek Flash: api-docs.deepseek.com/quick_start/pricing/ (2026-10-27).
 	// The English sheet supplies USD; the Chinese sheet lists CNY. Use peak
@@ -170,17 +183,30 @@ var modelPrices = map[string]ModelPrice{
 	"alibaba:qwen3.6-flash":       {Provider: "alibaba", Model: "qwen3.6-flash", InputPerM: 0.25, CacheReadPerM: 0.025, CacheWritePerM: 0.3125, OutputPerM: 1.50},
 	"alibaba:qwen3.8-max":         {Provider: "alibaba", Model: "qwen3.8-max", InputPerM: 2.00, CacheReadPerM: 0.17, CacheWritePerM: 2.50, OutputPerM: 6.00},
 	"alibaba:qwen3.8-max-preview": {Provider: "alibaba", Model: "qwen3.8-max-preview", InputPerM: 0, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 0},
-	// Moonshot Kimi K3 (platform.kimi.ai/docs/pricing/chat-k3 via models.dev
-	// providers/moonshotai/models/kimi-k3.toml). Moonshot bills no separate
-	// cache write, so CacheWritePerM mirrors Input.
-	"moonshotai:kimi-k3": {Provider: "moonshotai", Model: "kimi-k3", InputPerM: 3.0, CacheReadPerM: 0.30, CacheWritePerM: 3.0, OutputPerM: 15.0},
+	// Moonshot Kimi (kimi.com/resources/kimi-k2-6-pricing; platform.kimi.ai/docs/pricing).
+	// Moonshot bills no separate cache write, so CacheWritePerM mirrors Input.
+	"moonshotai:kimi-k2.6": {Provider: "moonshotai", Model: "kimi-k2.6", InputPerM: 0.95, CacheReadPerM: 0.16, CacheWritePerM: 0.95, OutputPerM: 4.00},
+	"moonshotai:kimi-k3":   {Provider: "moonshotai", Model: "kimi-k3", InputPerM: 3.0, CacheReadPerM: 0.30, CacheWritePerM: 3.0, OutputPerM: 15.0},
 	// Kimi K3.1 Pro (platform.kimi.ai/docs/pricing/chat via models.dev
 	// providers/moonshotai/models/kimi-k3.1-pro.toml, 2026-11-11); default 5m
 	// cache write is 1x Input, like kimi-k3.
 	"moonshotai:kimi-k3.1-pro": {Provider: "moonshotai", Model: "kimi-k3.1-pro", InputPerM: 2.0, CacheReadPerM: 0.20, CacheWritePerM: 2.0, OutputPerM: 10.0},
-	// GLM-5.3 / GLM-5.3-Flash (docs.z.ai/guides/overview/pricing, 2026-11-11); the 5.3 Flash tier is paid.
-	"zai:glm-5.3":       {Provider: "zai", Model: "glm-5.3", InputPerM: 1.4, CacheReadPerM: 0.26, CacheWritePerM: 1.4, OutputPerM: 4.4},
-	"zai:glm-5.3-flash": {Provider: "zai", Model: "glm-5.3-flash", InputPerM: 0.15, CacheReadPerM: 0.03, CacheWritePerM: 0.15, OutputPerM: 0.5},
+	// Zhipu GLM (docs.z.ai/guides/overview/pricing). GLM-5.3-Flash is paid;
+	// 4.5-flash and 4.7-flash are official $0 free tiers.
+	"zai:glm-5.3":        {Provider: "zai", Model: "glm-5.3", InputPerM: 1.4, CacheReadPerM: 0.26, CacheWritePerM: 1.4, OutputPerM: 4.4},
+	"zai:glm-5.3-flash":  {Provider: "zai", Model: "glm-5.3-flash", InputPerM: 0.15, CacheReadPerM: 0.03, CacheWritePerM: 0.15, OutputPerM: 0.5},
+	"zai:glm-5.1":        {Provider: "zai", Model: "glm-5.1", InputPerM: 1.4, CacheReadPerM: 0.26, CacheWritePerM: 1.4, OutputPerM: 4.4},
+	"zai:glm-5":          {Provider: "zai", Model: "glm-5", InputPerM: 1.0, CacheReadPerM: 0.2, CacheWritePerM: 1.0, OutputPerM: 3.2},
+	"zai:glm-5-turbo":    {Provider: "zai", Model: "glm-5-turbo", InputPerM: 1.2, CacheReadPerM: 0.24, CacheWritePerM: 1.2, OutputPerM: 4.0},
+	"zai:glm-4.7":        {Provider: "zai", Model: "glm-4.7", InputPerM: 0.6, CacheReadPerM: 0.11, CacheWritePerM: 0.6, OutputPerM: 2.2},
+	"zai:glm-4.7-flashx": {Provider: "zai", Model: "glm-4.7-flashx", InputPerM: 0.07, CacheReadPerM: 0.01, CacheWritePerM: 0.07, OutputPerM: 0.4},
+	"zai:glm-4.7-flash":  {Provider: "zai", Model: "glm-4.7-flash", InputPerM: 0, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 0},
+	"zai:glm-4.6":        {Provider: "zai", Model: "glm-4.6", InputPerM: 0.6, CacheReadPerM: 0.11, CacheWritePerM: 0.6, OutputPerM: 2.2},
+	"zai:glm-4.5":        {Provider: "zai", Model: "glm-4.5", InputPerM: 0.6, CacheReadPerM: 0.11, CacheWritePerM: 0.6, OutputPerM: 2.2},
+	"zai:glm-4.5-x":      {Provider: "zai", Model: "glm-4.5-x", InputPerM: 2.2, CacheReadPerM: 0.45, CacheWritePerM: 2.2, OutputPerM: 8.9},
+	"zai:glm-4.5-air":    {Provider: "zai", Model: "glm-4.5-air", InputPerM: 0.2, CacheReadPerM: 0.03, CacheWritePerM: 0.2, OutputPerM: 1.1},
+	"zai:glm-4.5-airx":   {Provider: "zai", Model: "glm-4.5-airx", InputPerM: 1.1, CacheReadPerM: 0.22, CacheWritePerM: 1.1, OutputPerM: 4.5},
+	"zai:glm-4.5-flash":  {Provider: "zai", Model: "glm-4.5-flash", InputPerM: 0, CacheReadPerM: 0, CacheWritePerM: 0, OutputPerM: 0},
 	// Volcengine Ark (ark.cn-beijing.volces.com). `ark-code-latest` is a
 	// rolling alias whose target can be switched in the Volcengine console
 	// (across model families), so it is not a stable model identity; the
@@ -215,6 +241,10 @@ var modelPrices = map[string]ModelPrice{
 // table states.
 const claudeVersionEnd = `(?:-20\d{6}|-20\d{2}-\d{2}-\d{2}|-latest|\[[^\]]+\])?$`
 
+// dateOrLatestEnd admits an optional trailing date snapshot or `-latest` tag on
+// anchored rules without matching arbitrary version or preview suffixes.
+const dateOrLatestEnd = `(?:-20\d{2}-\d{2}-\d{2}|-20\d{6}|-latest)?$`
+
 var modelAliasRules = []struct {
 	re       *regexp.Regexp
 	priceKey string
@@ -242,6 +272,15 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]4-mini($|[^a-z0-9])`), "openai:gpt-5.4-mini"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]3-codex$`), "openai:gpt-5.3-codex"},
 	{regexp.MustCompile(`(^|/|:)gpt-5[.-]2-codex$`), "openai:gpt-5.2-codex"},
+	{regexp.MustCompile(`(^|/|:)gpt-5-codex` + dateOrLatestEnd), "openai:gpt-5-codex"},
+	{regexp.MustCompile(`(^|/|:)gpt-5-mini` + dateOrLatestEnd), "openai:gpt-5-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-5-nano` + dateOrLatestEnd), "openai:gpt-5-nano"},
+	{regexp.MustCompile(`(^|/|:)gpt-5` + dateOrLatestEnd), "openai:gpt-5"},
+	{regexp.MustCompile(`(^|/|:)o3-mini` + dateOrLatestEnd), "openai:o3-mini"},
+	{regexp.MustCompile(`(^|/|:)o3` + dateOrLatestEnd), "openai:o3"},
+	{regexp.MustCompile(`(^|/|:)o4-mini` + dateOrLatestEnd), "openai:o4-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-4o-mini` + dateOrLatestEnd), "openai:gpt-4o-mini"},
+	{regexp.MustCompile(`(^|/|:)gpt-4o` + dateOrLatestEnd), "openai:gpt-4o"},
 	// Sonnet 5.5 and 5.6 halve Sonnet 5's cache-read rate. End every rule at
 	// its own version so later SKUs cannot inherit a tier.
 	{regexp.MustCompile(`claude-sonnet-5[-.]6` + claudeVersionEnd), "anthropic:claude-sonnet-5-6"},
@@ -266,9 +305,13 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`claude-opus-4[-.]7`), "anthropic:claude-opus-4.7"},
 	{regexp.MustCompile(`claude-opus-4[-.]6`), "anthropic:claude-opus-4.6"},
 	{regexp.MustCompile(`claude-opus-4[-.]5`), "anthropic:claude-opus-4.5"},
+	{regexp.MustCompile(`claude-opus-4[-.]1` + claudeVersionEnd), "anthropic:claude-opus-4.1"},
+	{regexp.MustCompile(`claude-opus-4` + claudeVersionEnd), "anthropic:claude-opus-4"},
 	{regexp.MustCompile(`claude-sonnet-4[-.]6|claude-4[-.]6-sonnet`), "anthropic:claude-sonnet-4.6"},
 	{regexp.MustCompile(`claude-sonnet-4[-.]5|claude-4[-.]5-sonnet`), "anthropic:claude-sonnet-4.5"},
+	{regexp.MustCompile(`(?:claude-sonnet-4|claude-4-sonnet)` + claudeVersionEnd), "anthropic:claude-sonnet-4"},
 	{regexp.MustCompile(`claude-haiku-4[-.]5`), "anthropic:claude-haiku-4.5"},
+	{regexp.MustCompile(`(?:claude-haiku-3[-.]5|claude-3[-.]5-haiku)` + claudeVersionEnd), "anthropic:claude-haiku-3.5"},
 	// The official Flash name and retired v4 aliases serve V4.1-Flash-1017.
 	// Preserve chat/reasoner's existing Flash routing. Only known spellings
 	// and the 1017 snapshot resolve, matching the frontend's exact keys.
@@ -332,17 +375,29 @@ var modelAliasRules = []struct {
 	{regexp.MustCompile(`(^|/|:)qwen3[.-]6-flash(\[[^\]]+\])?$`), "alibaba:qwen3.6-flash"},
 	{regexp.MustCompile(`(^|/|:)qwen3[.-]8-max(\[[^\]]+\])?$`), "alibaba:qwen3.8-max"},
 	{regexp.MustCompile(`(^|/|:)qwen3[.-]8-max-preview(\[[^\]]+\])?$`), "alibaba:qwen3.8-max-preview"},
-	// Kimi K3. Anchored so the distinct CodeBuddy SKU `kimi-k3-1` stays
-	// unmapped; `kimi-code/k3` (Kimi Code CLI) resolves via the `/k3$` form.
+	// Kimi K2.6 / K3 / K3.1 Pro. Anchored so the distinct CodeBuddy SKU
+	// `kimi-k3-1` stays unmapped; `kimi-code/k3` and `kimi-code/k3.1-pro`
+	// resolve via the `/k3` forms (scoped to Kimi in PriceForRuntimeModel).
+	{regexp.MustCompile(`(^|/|:)kimi-k2\.6` + dateOrLatestEnd), "moonshotai:kimi-k2.6"},
 	{regexp.MustCompile(`(^|/|:)kimi-k3$`), "moonshotai:kimi-k3"},
 	{regexp.MustCompile(`(^|/|:)k3$`), "moonshotai:kimi-k3"},
-	// Kimi K3.1 Pro. Anchored so CodeBuddy's `kimi-k3-1` and the highspeed
-	// SKU stay unmapped; `kimi-code/k3.1-pro` resolves via the `/k3.1-pro$` form.
 	{regexp.MustCompile(`(^|/|:)kimi-k3\.1-pro$`), "moonshotai:kimi-k3.1-pro"},
 	{regexp.MustCompile(`(^|/|:)k3\.1-pro$`), "moonshotai:kimi-k3.1-pro"},
-	// Zhipu GLM-5.3. Anchored so unknown suffixed variants stay unmapped.
+	// Zhipu GLM. Anchored so unknown suffixed variants stay unmapped.
 	{regexp.MustCompile(`(^|/|:)glm-5\.3$`), "zai:glm-5.3"},
 	{regexp.MustCompile(`(^|/|:)glm-5\.3-flash$`), "zai:glm-5.3-flash"},
+	{regexp.MustCompile(`(^|/|:)glm-5\.1` + dateOrLatestEnd), "zai:glm-5.1"},
+	{regexp.MustCompile(`(^|/|:)glm-5-turbo` + dateOrLatestEnd), "zai:glm-5-turbo"},
+	{regexp.MustCompile(`(^|/|:)glm-5` + dateOrLatestEnd), "zai:glm-5"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.7-flashx` + dateOrLatestEnd), "zai:glm-4.7-flashx"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.7-flash` + dateOrLatestEnd), "zai:glm-4.7-flash"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.7` + dateOrLatestEnd), "zai:glm-4.7"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.6` + dateOrLatestEnd), "zai:glm-4.6"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-x` + dateOrLatestEnd), "zai:glm-4.5-x"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-airx` + dateOrLatestEnd), "zai:glm-4.5-airx"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-air` + dateOrLatestEnd), "zai:glm-4.5-air"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5-flash` + dateOrLatestEnd), "zai:glm-4.5-flash"},
+	{regexp.MustCompile(`(^|/|:)glm-4\.5` + dateOrLatestEnd), "zai:glm-4.5"},
 	// Volcengine Ark `ark-code-latest` is deliberately absent: it is a
 	// console-switchable rolling alias across model families, not a stable
 	// model identity, so it stays unmapped.
@@ -388,6 +443,10 @@ var antigravityGPTOSS120BRe = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*[/:])*gpt-
 var antigravityGPTOSS120BPrice = ModelPrice{Provider: "google", Model: "gpt-oss-120b", InputPerM: 0.09, CacheReadPerM: 0.09, CacheWritePerM: 0.09, OutputPerM: 0.36}
 
 func matchModelAlias(model string) (ModelPrice, bool) {
+	if model == "cursor" {
+		price, ok := cursorModelPrices["cursor"]
+		return price, ok
+	}
 	model = geminiDisplayNameRe.ReplaceAllString(model, "${1}gemini-${2}-${3}")
 	model = geminiEffortSuffixRe.ReplaceAllString(model, "${1}")
 	for _, rule := range modelAliasRules {

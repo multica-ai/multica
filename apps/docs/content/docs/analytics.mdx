@@ -77,9 +77,9 @@ For what each code means and how to handle it, see [Runs · Failure reason refer
 
 Every cost in Analytics is an estimate in USD, not a bill from the AI coding tool or the model provider:
 
-- Multica ships a table of published model rates, priced per million tokens separately for input, output, cache reads, and cache writes, and multiplies the reported tokens by it.
+- The server maintains the table of published model rates (priced per million tokens separately for input, output, cache reads, and cache writes) and serves them to web and desktop clients via `POST /api/usage/prices`, so both stay in sync without client rebuilds.
 - When the AI coding tool reports its own cost (Grok Build does, for example), that figure is used as is instead of an estimate.
-- Tokens from models missing from the table are still counted, but their cost counts as $0. You can [set custom prices](#custom-prices) for those models from a runtime's usage.
+- Tokens from models missing from the table are still counted, while missing or loading rates show `—` instead of `$0.00` (and totals that combine priced and unpriced models carry a `≥` prefix so incomplete totals are never presented as complete). You can [set custom prices](#custom-prices) for unpriced models from a runtime's usage.
 - Some models charge a higher rate once a prompt passes a certain length. The rolled-up data cannot tell how long each request was, so everything is priced at the standard rate, and such runs may be underestimated.
 
 Tokens are reported by the AI coding tool. When a tool reports none, the run still counts toward run time and runs, but adds no tokens or cost. The current GitHub Copilot CLI, for example, does not include token counts in its output, so agents using it show `≥` and the unreported count on the leaderboard.
@@ -102,7 +102,7 @@ The runtime page offers `7d`, `30d`, `90d`, and `180d`.
 When the selected range includes models missing from the price table, the runtime's usage shows a notice above the figures saying how many models have no maintained price and that their tokens are excluded from cost. Click **Set custom prices**, enter each model's input, output, cache-read, and cache-write rates in USD per million tokens, and save. Once every model has a price, an **Edit custom prices** button stays there so you can change them later. To remove a model's price, clear all its fields and save, or click the delete button next to it.
 
 <Callout type="info">
-Custom prices are stored only in the browser or desktop app on this device. They are not synced to your account or shared with other workspace members, and they apply to every workspace on this device. Other members still see $0 for those models.
+Custom prices are stored only in the browser or desktop app on this device. They are not synced to your account or shared with other workspace members, and they apply to every workspace on this device. Other members still see `—` (or `≥` on mixed totals) for those models.
 </Callout>
 
 Custom prices apply only to models missing from the price table; they cannot override a built-in rate, and they never replace a cost the AI coding tool reported itself. After you save, Analytics, runtime usage, and issue Runs dialogs on this device recalculate with the new rates.

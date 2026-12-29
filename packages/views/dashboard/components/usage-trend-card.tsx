@@ -12,7 +12,7 @@ import {
   WeeklyTimeChart,
   WeeklyTasksChart,
 } from "../../runtimes/components/charts";
-import { aggregateByWeek } from "../../runtimes/utils";
+import { aggregateByWeek, type CostStatus } from "../../runtimes/utils";
 import { useT } from "../../i18n";
 import {
   aggregateDailyCost,
@@ -47,6 +47,7 @@ export function UsageTrendCard({
   weeklyTokens,
   weeklyTime,
   weeklyTasks,
+  costStatus = "complete",
   lessThanMinuteLabel,
 }: {
   allowedDims: readonly Dim[];
@@ -58,6 +59,7 @@ export function UsageTrendCard({
   weeklyTokens: ReturnType<typeof aggregateByWeek>["weeklyTokens"];
   weeklyTime: ReturnType<typeof aggregateWeeklyTime>;
   weeklyTasks: ReturnType<typeof aggregateWeeklyTasks>;
+  costStatus?: CostStatus;
   lessThanMinuteLabel: string;
 }) {
   const { t } = useT("usage");
@@ -85,6 +87,8 @@ export function UsageTrendCard({
   );
   const totalSeconds = timeData.reduce((sum, d) => sum + d.totalSeconds, 0);
   const totalTasks = tasksData.reduce((sum, d) => sum + d.completed + d.failed, 0);
+  const costUnavailable =
+    metric === "cost" && costStatus === "unavailable" && totalTokens > 0;
   const isEmpty =
     metric === "cost"
       ? totalCost === 0
@@ -130,7 +134,12 @@ export function UsageTrendCard({
         </div>
       </div>
       <div className="min-h-[240px]">
-        {isEmpty ? (
+        {costUnavailable ? (
+          <div className="flex aspect-[3/1] flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 p-6 text-center">
+            <BarChart3 className="h-5 w-5 text-faint-foreground" />
+            <p className="text-caption text-muted-foreground">—</p>
+          </div>
+        ) : isEmpty ? (
           <div className="flex aspect-[3/1] flex-col items-center justify-center gap-2 rounded-md border border-dashed bg-muted/20 p-6 text-center">
             <BarChart3 className="h-5 w-5 text-faint-foreground" />
             <p className="text-caption text-muted-foreground">

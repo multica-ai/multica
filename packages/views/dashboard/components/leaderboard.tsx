@@ -188,12 +188,16 @@ export function Leaderboard({
     const usageUnavailable = !row.hasUsageTotals;
     const usageIncomplete = row.unreportedTaskCount > 0;
     const usageTotalsPending = row.hasReportedUsage && !row.hasUsageTotals;
+    const costStatus = row.costStatus ?? "complete";
+    const costUnavailable = usageUnavailable || costStatus === "unavailable";
+    const costIncomplete =
+      !costUnavailable && (usageIncomplete || costStatus === "partial");
     const tokenText = usageUnavailable
       ? "—"
       : `${usageIncomplete ? "≥" : ""}${formatTokens(row.tokens)}`;
-    const costText = usageUnavailable
+    const costText = costUnavailable
       ? "—"
-      : `${usageIncomplete ? "≥" : ""}$${row.cost.toFixed(2)}`;
+      : `${costIncomplete ? "≥" : ""}$${row.cost.toFixed(2)}`;
     const coverageText = getCoverageText(
       row.unreportedTaskCount,
       usageTotalsPending,
@@ -421,12 +425,18 @@ export function Leaderboard({
                     const usageIncomplete = row.unreportedTaskCount > 0;
                     const usageTotalsPending =
                       row.hasReportedUsage && !row.hasUsageTotals;
+                    const costStatus = row.costStatus ?? "complete";
+                    const costUnavailable =
+                      usageUnavailable || costStatus === "unavailable";
+                    const costIncomplete =
+                      !costUnavailable &&
+                      (usageIncomplete || costStatus === "partial");
                     const tokenText = usageUnavailable
                       ? "—"
                       : `${usageIncomplete ? "≥" : ""}${formatTokens(row.tokens)}`;
-                    const costText = usageUnavailable
+                    const costText = costUnavailable
                       ? "—"
-                      : `${usageIncomplete ? "≥" : ""}$${row.cost.toFixed(2)}`;
+                      : `${costIncomplete ? "≥" : ""}$${row.cost.toFixed(2)}`;
                     const coverageText = getCoverageText(
                       row.unreportedTaskCount,
                       usageTotalsPending,

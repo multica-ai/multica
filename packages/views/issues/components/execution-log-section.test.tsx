@@ -47,6 +47,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { setServerPriceResolverForTest } from "@multica/core/runtimes/server-pricing-store";
+import { installDefaultServerPriceResolver } from "../../test/setup";
 import { ApiClient, setApiInstance } from "@multica/core/api";
 
 function makeTask(overrides: Partial<AgentTask> = {}): AgentTask {
@@ -857,8 +859,8 @@ describe("ExecutionLogSection pricing", () => {
       </QueryClientProvider>,
     );
 
-    // No rate on file for this model yet.
-    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$0.00");
+    // No rate on file for this model yet — show "—" rather than "$0.00".
+    expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("—");
 
     act(() => {
       useCustomPricingStore.getState().setCustomPricing("acme/totally-made-up-model", {
@@ -871,5 +873,44 @@ describe("ExecutionLogSection pricing", () => {
 
     // 1M input tokens at $7/M, without any refetch.
     expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$7.00");
+  });
+
+  it("shows — while server prices are pending and updates when they resolve", () => {
+    setServerPriceResolverForTest(() => ({ state: "pending" }));
+    try {
+      const slice: TaskUsage = {
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+      };
+      const task = makeTask({
+        status: "completed",
+        completed_at: "2026-06-08T08:04:00Z",
+        usage: [slice],
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      queryClient.setQueryData(issueKeys.tasks("issue-1"), [task]);
+
+      renderWithI18n(
+        <QueryClientProvider client={queryClient}>
+          <ExecutionLogSection issueId="issue-1" identifier="MUL-1" />
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("—");
+
+      act(() => {
+        installDefaultServerPriceResolver();
+      });
+
+      expect(screen.getByTestId("execution-log-spend")).toHaveTextContent("$3.00");
+    } finally {
+      installDefaultServerPriceResolver();
+    }
   });
 });

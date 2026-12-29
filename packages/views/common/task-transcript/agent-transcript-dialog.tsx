@@ -93,7 +93,7 @@ import type { TimelineEntry } from "@multica/core/types";
 import type { AgentTask, Agent, AgentRuntime } from "@multica/core/types/agent";
 import { resolveWorkdirCopyTarget } from "@multica/core/issues";
 import { runtimeDisplayName, providerDisplayName } from "@multica/core/runtimes";
-import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
 import { redactSecrets } from "./redact";
 import {
   createLiveEndFollow,
@@ -1110,7 +1110,7 @@ export function AgentTranscriptDialog({
   const completedLabel = task.completed_at ? formatRunTime(task.completed_at, locale) : null;
   const hasTriggeredBy = !!task.attribution?.initiator;
 
-  useCustomPricingStore((s) => s.pricings);
+  usePricingSnapshot();
   const { data: fetchedUsage } = useQuery({
     ...taskUsageOptions(wsId, task.id),
     enabled: open && !!wsId && !!task.id && task.usage === undefined,

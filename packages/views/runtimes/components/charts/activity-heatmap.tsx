@@ -1,7 +1,19 @@
 import { useMemo } from "react";
 import type { RuntimeUsage } from "@multica/core/types";
-import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
-import { addDaysIso, estimateCost, formatUsd, todayIso, weekStartIso } from "../../utils";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
+import {
+  COMPLETE_COST_COMPLETENESS,
+  addDaysIso,
+  estimateCost,
+  formatUsd,
+  formatUsdWithStatus,
+  inspectRowCostStatus,
+  mergeCostCompleteness,
+  todayIso,
+  weekStartIso,
+  type CostCompleteness,
+  type CostStatus,
+} from "../../utils";
 import { useLocale, useT } from "../../../i18n";
 
 // 26 weeks (~6 months) gives the heatmap real presence in the wider chart
@@ -58,6 +70,7 @@ interface Insights {
   quietDayIndex: number | null;
   quietDayAvg: number;
   totalCost: number;
+  costStatus: CostStatus;
   windowDays: number;
 }
 
@@ -72,15 +85,23 @@ export function ActivityHeatmap({
   const locale = useLocale();
   const weekdayLabels = useMemo(() => fmtWeekdays(locale), [locale]);
   // Memo dep — estimateCost (called inside the body below) consults the
-  // user-override store, so saving a custom rate must invalidate the cells.
-  const pricings = useCustomPricingStore((s) => s.pricings);
+  // server pricing cache and custom override store, so resolved rates must
+  // invalidate the cells.
+  const pricing = usePricingSnapshot();
   const { cells, monthLabels, insights } = useMemo(() => {
+    void pricing;
     // Sum priced cost per day. Cost (not tokens) gives the colour scale a
     // financial meaning that lines up with the rest of the page — a "hot"
     // square here means the same thing as a tall bar in Daily cost.
     const dateCost = new Map<string, number>();
+    const dateCompleteness = new Map<string, CostCompleteness>();
     for (const u of usage) {
       dateCost.set(u.date, (dateCost.get(u.date) ?? 0) + estimateCost(u));
+      const prev = dateCompleteness.get(u.date) ?? COMPLETE_COST_COMPLETENESS;
+      dateCompleteness.set(
+        u.date,
+        mergeCostCompleteness([prev, inspectRowCostStatus(u)]),
+      );
     }
 
     // Anchor the grid on the Monday of the week containing "today" in the
@@ -105,16 +126,26 @@ export function ActivityHeatmap({
       dayOfWeek: number; // 0 = Mon ... 6 = Sun
       week: number;
       cost: number;
+      costStatus: CostStatus;
     }[] = [];
+    let windowCompleteness: CostCompleteness = COMPLETE_COST_COMPLETENESS;
     for (let i = 0; i <= todayIndex; i++) {
       const dateStr = addDaysIso(startDate, i);
       const dayOfWeek = i % 7;
       const week = Math.floor(i / 7);
+      const dayComp = dateCompleteness.get(dateStr) ?? COMPLETE_COST_COMPLETENESS;
+      if (dateCompleteness.has(dateStr)) {
+        windowCompleteness = mergeCostCompleteness([
+          windowCompleteness,
+          dayComp,
+        ]);
+      }
       allCells.push({
         date: dateStr,
         dayOfWeek,
         week,
         cost: dateCost.get(dateStr) ?? 0,
+        costStatus: dayComp.status,
       });
     }
 
@@ -183,9 +214,10 @@ export function ActivityHeatmap({
       }
     });
     if (quietDayAvg === Number.POSITIVE_INFINITY) quietDayAvg = 0;
-    // When the window has no spend at all, the busy / quiet weekday picks
-    // are noise (every weekday averaged to 0). Suppress them.
-    if (totalCost === 0) {
+    // When the window has no spend at all, or when any rate is missing/loading,
+    // busiest-day and weekday averages would misrank unpriced days. Suppress them.
+    if (totalCost === 0 || windowCompleteness.status !== "complete") {
+      busiestDay = null;
       busyDayIndex = null;
       quietDayIndex = null;
     }
@@ -197,11 +229,12 @@ export function ActivityHeatmap({
       quietDayIndex,
       quietDayAvg,
       totalCost,
+      costStatus: windowCompleteness.status,
       windowDays: allCells.length,
     };
 
     return { cells: cellsWithLevel, monthLabels: months, insights };
-  }, [usage, pricings, tz, locale]);
+  }, [usage, pricing, tz, locale]);
 
   const labelWidth = 28;
   const svgWidth = labelWidth + HEATMAP_WEEKS * (CELL_SIZE + CELL_GAP);
@@ -258,9 +291,13 @@ export function ActivityHeatmap({
                     prose around it is translated. */}
                 <title>
                   {c.date}:{" "}
-                  {c.cost > 0
-                    ? `$${c.cost.toFixed(2)}`
-                    : t(($) => $.charts.heatmap_no_activity)}
+                  {c.costStatus === "unavailable"
+                    ? "—"
+                    : c.costStatus === "partial"
+                      ? `≥$${c.cost.toFixed(2)}`
+                      : c.cost > 0
+                        ? `$${c.cost.toFixed(2)}`
+                        : t(($) => $.charts.heatmap_no_activity)}
                 </title>
               </rect>
             ))}
@@ -308,6 +345,7 @@ function InsightsRow({
     quietDayIndex,
     quietDayAvg,
     totalCost,
+    costStatus,
     windowDays,
   } = insights;
   return (
@@ -337,7 +375,7 @@ function InsightsRow({
       />
       <Insight
         label={t(($) => $.charts.heatmap_window_total, { count: windowDays })}
-        value={formatUsd(totalCost)}
+        value={formatUsdWithStatus(totalCost, costStatus)}
       />
     </dl>
   );

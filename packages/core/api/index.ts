@@ -18,6 +18,10 @@ export type {
   ClientUsageRequest,
   RecentDesktopClient,
   RecentDesktopClientsResponse,
+  UsagePriceQuery,
+  UsagePriceTier,
+  UsagePriceResult,
+  UsagePricesResponse,
 } from "./client";
 export { parseWithFallback, setSchemaLogger } from "./schema";
 export type { ProjectChatActivity } from "./schemas";

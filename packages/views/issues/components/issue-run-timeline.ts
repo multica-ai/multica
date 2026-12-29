@@ -1,9 +1,14 @@
 import type { AgentTask } from "@multica/core/types";
 import {
+  COMPLETE_COST_COMPLETENESS,
   estimateCost,
   estimateCostBreakdown,
+  inspectRowCostStatus,
+  mergeCostCompleteness,
   summarizeTaskUsage,
   type CostBreakdown,
+  type CostCompleteness,
+  type CostStatus,
   type TaskUsageSummary,
 } from "../../runtimes/utils";
 import { taskDurationMs } from "./task-run-labels";
@@ -69,12 +74,16 @@ export interface CostShare {
   /** An agent id or a model id, depending on the split. */
   key: string;
   cost: number;
+  costStatus?: CostStatus;
 }
 
 export interface RunTimeline {
   /** Oldest first. */
   runs: TimelineRun[];
   totalCost: number;
+  /** Completeness of `totalCost` across all priced runs. */
+  costStatus: CostStatus;
+  costCompleteness: CostCompleteness;
   /** Credits across runs, kept in each provider's own unit. */
   totalCredits: TaskUsageSummary["credits"];
   pricedCount: number;
@@ -137,8 +146,15 @@ function addTokens(into: TokenTotals, usage: TaskUsageSummary): void {
   into.total += usage.tokens;
 }
 
-function sortedShares(map: Map<string, number>): CostShare[] {
-  return Array.from(map, ([key, cost]) => ({ key, cost })).toSorted((a, b) => b.cost - a.cost);
+function sortedShares(
+  map: Map<string, number>,
+  completenessMap?: Map<string, CostCompleteness>,
+): CostShare[] {
+  return Array.from(map, ([key, cost]) => ({
+    key,
+    cost,
+    costStatus: completenessMap?.get(key)?.status ?? "complete",
+  })).toSorted((a, b) => b.cost - a.cost);
 }
 
 export function toTimelineRun(task: AgentTask, nowMs: number): TimelineRun | null {
@@ -171,6 +187,7 @@ export function buildRunTimeline(tasks: readonly AgentTask[], nowMs: number): Ru
     .toSorted((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
   let totalCost = 0;
+  let totalCompleteness: CostCompleteness = COMPLETE_COST_COMPLETENESS;
   const totalCredits = new Map<string, number>();
   let pricedCount = 0;
   let cacheSavings = 0;
@@ -182,11 +199,17 @@ export function buildRunTimeline(tasks: readonly AgentTask[], nowMs: number): Ru
   const tokens = emptyTokens();
   const laneMap = new Map<string, TimelineRun[]>();
   const agentCost = new Map<string, number>();
+  const agentCompleteness = new Map<string, CostCompleteness>();
   const modelCost = new Map<string, number>();
+  const modelCompleteness = new Map<string, CostCompleteness>();
 
   for (const run of runs) {
     if (run.usage) {
       totalCost += run.usage.cost;
+      totalCompleteness = mergeCostCompleteness([
+        totalCompleteness,
+        run.usage.costCompleteness,
+      ]);
       for (const [provider, credits] of run.usage.credits) {
         totalCredits.set(provider, (totalCredits.get(provider) ?? 0) + credits);
       }
@@ -195,11 +218,25 @@ export function buildRunTimeline(tasks: readonly AgentTask[], nowMs: number): Ru
       maxRunCost = Math.max(maxRunCost, run.usage.cost);
       addTokens(tokens, run.usage);
       agentCost.set(run.task.agent_id, (agentCost.get(run.task.agent_id) ?? 0) + run.usage.cost);
+      agentCompleteness.set(
+        run.task.agent_id,
+        mergeCostCompleteness([
+          agentCompleteness.get(run.task.agent_id),
+          run.usage.costCompleteness,
+        ]),
+      );
       // Per slice, not per run: a run that spilled from one model to another
       // has a row for each, priced at its own rate.
       for (const slice of run.task.usage ?? []) {
         if (!slice.model) continue;
         modelCost.set(slice.model, (modelCost.get(slice.model) ?? 0) + estimateCost(slice));
+        modelCompleteness.set(
+          slice.model,
+          mergeCostCompleteness([
+            modelCompleteness.get(slice.model),
+            inspectRowCostStatus(slice),
+          ]),
+        );
       }
     }
     if (run.durationMs != null) agentMs += run.durationMs;
@@ -228,14 +265,18 @@ export function buildRunTimeline(tasks: readonly AgentTask[], nowMs: number): Ru
   const elapsedMs = first ? Math.max(0, lastEnd - first.startMs) : 0;
 
   let peak: TimelineRun | null = null;
-  for (const run of runs) {
-    if (run.usage && (!peak || run.usage.cost > peak.usage!.cost)) peak = run;
+  if (totalCompleteness.status === "complete") {
+    for (const run of runs) {
+      if (run.usage && (!peak || run.usage.cost > peak.usage!.cost)) peak = run;
+    }
+    if (peak && (totalCost <= 0 || peak.usage!.cost / totalCost < PEAK_MIN_SHARE)) peak = null;
   }
-  if (peak && (totalCost <= 0 || peak.usage!.cost / totalCost < PEAK_MIN_SHARE)) peak = null;
 
   return {
     runs,
     totalCost,
+    costStatus: totalCompleteness.status,
+    costCompleteness: totalCompleteness,
     totalCredits,
     pricedCount,
     tokens,
@@ -250,8 +291,8 @@ export function buildRunTimeline(tasks: readonly AgentTask[], nowMs: number): Ru
     cumulative,
     peak,
     lanes: Array.from(laneMap, ([agentId, laneRuns]) => ({ agentId, runs: laneRuns })),
-    costByAgent: sortedShares(agentCost),
-    costByModel: sortedShares(modelCost),
+    costByAgent: sortedShares(agentCost, agentCompleteness),
+    costByModel: sortedShares(modelCost, modelCompleteness),
     maxRunCost,
   };
 }
@@ -439,6 +480,7 @@ export interface RunDayGroup {
   /** Newest first within the day. */
   runs: TimelineRun[];
   cost: number;
+  costStatus: CostStatus;
   /** Credits for the day, kept in each provider's own unit. */
   credits: Map<string, number>;
   tokens: number;
@@ -447,25 +489,43 @@ export interface RunDayGroup {
 
 /** Newest day first, newest run first — the order people scan a log in. */
 export function groupRunsByDay(runs: readonly TimelineRun[]): RunDayGroup[] {
-  const groups = new Map<number, RunDayGroup>();
+  const groups = new Map<number, { group: RunDayGroup; completeness: CostCompleteness }>();
   for (const run of runs.toSorted((a, b) => b.startMs - a.startMs)) {
     const day = new Date(run.startMs);
     day.setHours(0, 0, 0, 0);
     const key = day.getTime();
-    let group = groups.get(key);
-    if (!group) {
-      group = { dayMs: key, runs: [], cost: 0, credits: new Map(), tokens: 0, agentMs: 0 };
-      groups.set(key, group);
+    let entry = groups.get(key);
+    if (!entry) {
+      entry = {
+        group: {
+          dayMs: key,
+          runs: [],
+          cost: 0,
+          costStatus: "complete",
+          credits: new Map(),
+          tokens: 0,
+          agentMs: 0,
+        },
+        completeness: COMPLETE_COST_COMPLETENESS,
+      };
+      groups.set(key, entry);
     }
-    group.runs.push(run);
-    group.cost += run.usage?.cost ?? 0;
+    entry.group.runs.push(run);
+    entry.group.cost += run.usage?.cost ?? 0;
+    if (run.usage) {
+      entry.completeness = mergeCostCompleteness([
+        entry.completeness,
+        run.usage.costCompleteness,
+      ]);
+      entry.group.costStatus = entry.completeness.status;
+    }
     for (const [provider, credits] of run.usage?.credits ?? []) {
-      group.credits.set(provider, (group.credits.get(provider) ?? 0) + credits);
+      entry.group.credits.set(provider, (entry.group.credits.get(provider) ?? 0) + credits);
     }
-    group.tokens += run.usage?.tokens ?? 0;
-    group.agentMs += run.durationMs ?? 0;
+    entry.group.tokens += run.usage?.tokens ?? 0;
+    entry.group.agentMs += run.durationMs ?? 0;
   }
-  return Array.from(groups.values());
+  return Array.from(groups.values(), (entry) => entry.group);
 }
 
 // ─── Model names ───────────────────────────────────────────────────────────

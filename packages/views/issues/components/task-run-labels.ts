@@ -1,7 +1,7 @@
 import type { AgentTask } from "@multica/core/types";
 import { providerDisplayName } from "@multica/core/runtimes";
 import { useT } from "../../i18n";
-import { formatSpend, type TaskUsageSummary } from "../../runtimes/utils";
+import { formatSpend, type CostStatus, type TaskUsageSummary } from "../../runtimes/utils";
 import { stripMentionMarkdown } from "../utils/strip-mention-markdown";
 
 // Display labels shared by every surface that lists an issue's agent runs:
@@ -118,7 +118,9 @@ export function taskDurationMs(task: AgentTask): number | null {
 }
 
 /** Formats a run's spend, labelling provider credits in the reader's locale. */
-export function useFormatSpend(): (usage: Pick<TaskUsageSummary, "cost" | "credits">) => string {
+export function useFormatSpend(): (
+  usage: Pick<TaskUsageSummary, "cost" | "credits"> & { costStatus?: CostStatus },
+) => string {
   const { t } = useT("issues");
   return (usage) => formatSpend(usage, (credits, provider) => t(($) => $.runs_timeline.credits_count, {
     credits,

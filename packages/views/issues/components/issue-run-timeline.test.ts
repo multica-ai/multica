@@ -151,14 +151,53 @@ describe("buildRunTimeline", () => {
     );
 
     expect(timeline.costByAgent).toEqual([
-      { key: "agent-b", cost: 30 },
-      { key: "agent-a", cost: 5 },
+      { key: "agent-b", cost: 30, costStatus: "complete" },
+      { key: "agent-a", cost: 5, costStatus: "complete" },
     ]);
     // A run that used two models counts toward each at its own rate.
     expect(timeline.costByModel).toEqual([
-      { key: "claude-sonnet-5", cost: 20 },
-      { key: "claude-opus-5", cost: 15 },
+      { key: "claude-sonnet-5", cost: 20, costStatus: "complete" },
+      { key: "claude-opus-5", cost: 15, costStatus: "complete" },
     ]);
+    expect(timeline.costStatus).toBe("complete");
+  });
+
+  it("marks timeline and day totals partial when priced and unpriced runs are mixed", () => {
+    const timeline = buildRunTimeline(
+      [
+        makeTask({
+          id: "priced",
+          agent_id: "agent-a",
+          started_at: "2026-09-24T10:00:00",
+          usage: usage(200_000), // $5
+        }),
+        makeTask({
+          id: "unpriced",
+          agent_id: "agent-b",
+          started_at: "2026-09-24T11:00:00",
+          usage: [
+            {
+              provider: "acme",
+              model: "unknown-model-x",
+              input_tokens: 1_000_000,
+              output_tokens: 0,
+              cache_read_tokens: 0,
+              cache_write_tokens: 0,
+            },
+          ],
+        }),
+      ],
+      NOW,
+    );
+
+    expect(timeline.costStatus).toBe("partial");
+    expect(timeline.peak).toBeNull();
+    expect(timeline.costByAgent).toEqual([
+      { key: "agent-a", cost: 5, costStatus: "complete" },
+      { key: "agent-b", cost: 0, costStatus: "unavailable" },
+    ]);
+    const days = groupRunsByDay(timeline.runs);
+    expect(days[0]?.costStatus).toBe("partial");
   });
 
   it("keeps a run without usage at no figure, not $0", () => {

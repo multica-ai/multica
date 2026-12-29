@@ -2,6 +2,34 @@
 // runtime module is loaded only where there is a DOM for it to assert on.
 import type {} from "@testing-library/jest-dom/vitest";
 import "@multica/vitest-setup/web-storage";
+import {
+  setServerPriceResolverForTest,
+  type ModelPricingTier,
+} from "@multica/core/runtimes/server-pricing-store";
+import serverPricesFixture from "../runtimes/test-fixtures/server-prices.json";
+
+// Seed the server pricing cache from the Go-verified fixture so view and
+// utility tests resolve known models synchronously without network calls.
+// Individual tests can override this via `setServerPriceResolverForTest`.
+const fixtureVendor = serverPricesFixture.vendor as Record<string, ModelPricingTier>;
+const fixtureScoped = serverPricesFixture.scoped as Record<string, ModelPricingTier | null>;
+
+export function installDefaultServerPriceResolver(): void {
+  setServerPriceResolverForTest((provider, model) => {
+    const p = provider.trim().toLowerCase();
+    const m = model.trim().toLowerCase();
+    if (p) {
+      const scopedKey = `${p}/${m}`;
+      if (Object.hasOwn(fixtureScoped, scopedKey)) {
+        return fixtureScoped[scopedKey] ?? null;
+      }
+      if (p === "cursor") return null;
+    }
+    return fixtureVendor[m] ?? null;
+  });
+}
+
+installDefaultServerPriceResolver();
 
 if (typeof window !== "undefined") {
   await import("@testing-library/jest-dom/vitest");

@@ -19,7 +19,7 @@ import {
 } from "@multica/ui/components/ui/dialog";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useActorName } from "@multica/core/workspace/hooks";
-import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
+import { usePricingSnapshot } from "@multica/core/runtimes/server-pricing-store";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { DeferredTooltip } from "../../common/deferred-tooltip";
 import { TranscriptButton } from "../../common/task-transcript";
@@ -31,8 +31,10 @@ import {
   collectUnmappedModels,
   formatTokens,
   formatUsd,
+  formatUsdWithStatus,
   hasTokenFigure,
   type CostBreakdown,
+  type CostStatus,
 } from "../../runtimes/utils";
 import { AttributionBadge } from "./attribution-badge";
 import {
@@ -149,26 +151,25 @@ function IssueRunsDialogContent({
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
     issueTasksOptions(issueId, includeChildren, "history"),
   );
-  // `estimateCost` reads custom rates imperatively out of the Zustand store,
-  // so nothing re-renders this dialog when the user saves a new rate. Subscribe
-  // to the snapshot and carry it into every memo that prices usage — same
-  // reason the runtime usage page subscribes in usage-section.tsx.
-  const pricings = useCustomPricingStore((s) => s.pricings);
+  // `estimateCost` reads server prices and custom rates imperatively out of
+  // the pricing stores, so subscribe to the combined snapshot and carry it
+  // into every memo that prices usage — same reason usage-section.tsx does.
+  const pricing = usePricingSnapshot();
   // Active runs stretch to "now". The clock is re-read when the task list
   // changes or the dialog mounts rather than ticking: the bars move by
   // minutes, and a live timer already runs in the sidebar row.
   const timeline = useMemo(
     () => buildRunTimeline(tasks, Date.now()),
-    // `pricings` re-prices on a saved custom rate.
+    // `pricing` re-prices when server rates arrive or custom rates change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks, pricings],
+    [tasks, pricing],
   );
   // Models with no rate-table entry and no provider-reported cost: their tokens
   // are counted but their spend is not, so the totals understate reality.
   const unmapped = useMemo(
     () => collectUnmappedModels(tasks.flatMap((task) => task.usage ?? [])),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `pricings` changes which models are priced
-    [tasks, pricings],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `pricing` changes which models are priced
+    [tasks, pricing],
   );
 
   return (
@@ -273,7 +274,13 @@ function RunStats({ timeline }: { timeline: RunTimeline }) {
         {/* Proportional figures: a standalone hero number set in tabular
             digits reads loose. "—" when nothing reported usage — never $0. */}
         <span className="text-display-sm font-semibold">
-          {priced ? formatSpend({ cost: timeline.totalCost, credits: timeline.totalCredits }) : "—"}
+          {priced
+            ? formatSpend({
+                cost: timeline.totalCost,
+                credits: timeline.totalCredits,
+                costStatus: timeline.costStatus,
+              })
+            : "—"}
         </span>
       </Stat>
       <Stat label={t(($) => $.runs_timeline.stat_tokens)}>
@@ -501,7 +508,7 @@ function RunActivityChart({
         role="img"
         aria-label={t(($) => $.runs_timeline.chart_aria, {
           count: n,
-          cost: formatUsd(timeline.totalCost),
+          cost: formatUsdWithStatus(timeline.totalCost, timeline.costStatus),
         })}
         className="flex gap-3"
         onPointerMove={trackPointer}
@@ -706,18 +713,21 @@ function RunHoverCard({ run, parts }: { run: TimelineRun; parts: boolean }) {
 function CostSplit({ timeline }: { timeline: RunTimeline }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  if (timeline.costStatus === "unavailable") return null;
   return (
     <div className="grid grid-cols-1 gap-x-8 gap-y-3 border-b px-6 py-3 sm:grid-cols-2">
       <ShareBand
         title={t(($) => $.runs_timeline.by_agent)}
         shares={timeline.costByAgent}
         total={timeline.totalCost}
+        totalCostStatus={timeline.costStatus}
         label={(key) => getActorName("agent", key)}
       />
       <ShareBand
         title={t(($) => $.runs_timeline.by_model)}
         shares={timeline.costByModel}
         total={timeline.totalCost}
+        totalCostStatus={timeline.costStatus}
         label={shortModelName}
         hint={(key) => key}
       />
@@ -729,12 +739,14 @@ function ShareBand({
   title,
   shares,
   total,
+  totalCostStatus,
   label,
   hint,
 }: {
   title: string;
   shares: CostShare[];
   total: number;
+  totalCostStatus: CostStatus;
   label: (key: string) => string;
   /** Native tooltip for an entry, when its label shortens the key. */
   hint?: (key: string) => string;
@@ -743,36 +755,53 @@ function ShareBand({
   const percent = usePercent();
   const named = shares.slice(0, SERIES_SWATCHES.length);
   const rest = shares.slice(SERIES_SWATCHES.length);
+  const restStatus: CostStatus = rest.some((s) => s.costStatus === "unavailable")
+    ? "unavailable"
+    : rest.some((s) => s.costStatus === "partial")
+      ? "partial"
+      : "complete";
   const entries = [
-    ...named.map((s, i) => ({ key: s.key, name: label(s.key), hint: hint?.(s.key), cost: s.cost, swatch: swatchFor(i) })),
+    ...named.map((s, i) => ({
+      key: s.key,
+      name: label(s.key),
+      hint: hint?.(s.key),
+      cost: s.cost,
+      costStatus: s.costStatus ?? ("complete" as CostStatus),
+      swatch: swatchFor(i),
+    })),
     ...(rest.length > 0
       ? [{
           key: OTHERS_KEY,
           name: t(($) => $.runs_timeline.others),
           hint: undefined,
           cost: rest.reduce((sum, s) => sum + s.cost, 0),
+          costStatus: restStatus,
           swatch: OTHERS_SWATCH,
         }]
       : []),
-  ].filter((e) => e.cost > 0);
+  ].filter((e) => e.cost > 0 || e.costStatus !== "complete");
   if (entries.length === 0) return null;
   const entriesTotal = sumOf(entries.map((e) => e.cost));
 
   return (
     <section aria-label={title} className="min-w-0">
       <div className="text-micro font-medium uppercase tracking-wider text-muted-foreground">{title}</div>
-      <div aria-hidden className="mt-1.5 mb-1.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-        {entries.map((e) => (
-          <span key={e.key} className={e.swatch} style={shareStyle(e.cost, entriesTotal)} />
-        ))}
-      </div>
+      {entriesTotal > 0 && (
+        <div aria-hidden className="mt-1.5 mb-1.5 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+          {entries.map((e) => (
+            <span key={e.key} className={e.swatch} style={shareStyle(e.cost, entriesTotal)} />
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-caption tabular-nums text-muted-foreground">
         {entries.map((e) => (
           <span key={e.key} className="flex min-w-0 items-center gap-1.5" title={e.hint}>
             <span aria-hidden className={cn("size-2 shrink-0 rounded-xs", e.swatch)} />
             <span className="truncate text-foreground">{e.name}</span>
-            <span>{formatUsd(e.cost)}</span>
-            <span className="text-faint-foreground">{percent(total > 0 ? e.cost / total : 0)}</span>
+            <span>{formatUsdWithStatus(e.cost, e.costStatus)}</span>
+            {totalCostStatus === "complete" && (
+              <span className="text-faint-foreground">{percent(total > 0 ? e.cost / total : 0)}</span>
+            )}
           </span>
         ))}
       </div>
@@ -1100,7 +1129,12 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
                 label={partLabel(part.key)}
                 tokens={tokenCount[part.key]}
                 cost={breakdown[part.key]}
-                share={usage.cost > 0 ? percent(breakdown[part.key] / usage.cost) : ""}
+                costStatus={usage.costStatus}
+                share={
+                  usage.costStatus === "complete" && usage.cost > 0
+                    ? percent(breakdown[part.key] / usage.cost)
+                    : ""
+                }
               />
             ))}
             <span />
@@ -1128,7 +1162,7 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
             <dd className="tabular-nums">
               {t(($) => $.runs_timeline.cache_hit_value, {
                 percent: percent(hit),
-                amount: formatUsd(usage.cacheSavings),
+                amount: formatUsdWithStatus(usage.cacheSavings, usage.costStatus),
               })}
             </dd>
           </>
@@ -1157,12 +1191,14 @@ function RunDetailPart({
   label,
   tokens,
   cost,
+  costStatus,
   share,
 }: {
   swatch: string;
   label: string;
   tokens: number;
   cost: number;
+  costStatus: CostStatus;
   share: string;
 }) {
   return (
@@ -1170,7 +1206,7 @@ function RunDetailPart({
       <span aria-hidden className={cn("size-2 rounded-xs", swatch)} />
       <span className="truncate text-muted-foreground">{label}</span>
       <span className="text-right">{formatTokens(tokens)}</span>
-      <span className="w-14 text-right font-medium">{formatUsd(cost)}</span>
+      <span className="w-14 text-right font-medium">{formatUsdWithStatus(cost, costStatus)}</span>
       <span className="w-10 text-right text-faint-foreground">{share}</span>
     </>
   );
