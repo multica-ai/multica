@@ -4994,23 +4994,37 @@ func findCodexSessionRollouts(root, threadID string) []string {
 	return matches
 }
 
+// codexRolloutThreadIDMaxBytes bounds how many bytes readCodexRolloutThreadID
+// scans when searching the head of a rollout file for session_meta. Because
+// readAgentStreamLine discards oversized lines rather than stopping on them,
+// the line limit alone would otherwise let a file with few or no newlines turn
+// a fallback lookup into a full-file scan.
+const codexRolloutThreadIDMaxBytes = 64 << 20
+
 // readCodexRolloutThreadID reads only the head of a rollout. Codex writes the
-// canonical session_meta first; the line cap prevents a malformed legacy file
-// without metadata from turning ownership checks into a full multi-GB scan.
+// canonical session_meta first; the line and byte caps prevent a malformed
+// legacy file without metadata from turning ownership checks into a full
+// multi-GB scan.
 func readCodexRolloutThreadID(path string) (string, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false
 	}
 	defer f.Close()
+	return readCodexRolloutThreadIDFrom(f, codexRolloutThreadIDMaxBytes)
+}
 
+func readCodexRolloutThreadIDFrom(r io.Reader, maxBytes int64) (string, bool) {
 	var evt struct {
 		Type    string `json:"type"`
 		Payload *struct {
 			ID string `json:"id"`
 		} `json:"payload"`
 	}
-	reader := bufio.NewReaderSize(f, 64*1024)
+	if maxBytes > 0 {
+		r = io.LimitReader(r, maxBytes)
+	}
+	reader := bufio.NewReaderSize(r, 64*1024)
 	for lineCount := 0; lineCount < 64; lineCount++ {
 		line, err := readAgentStreamLine(reader)
 		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
@@ -5128,7 +5142,8 @@ func parseCodexSessionFileSince(path string, startTime time.Time, resumed bool) 
 	for {
 		line, err := readAgentStreamLine(reader)
 		if err != nil && !errors.Is(err, bufio.ErrTooLong) && !errors.Is(err, io.EOF) {
-			break
+			slog.Warn("codex session rollout read failed", "path", path, "error", err)
+			return nil
 		}
 		if line != nil && (bytesContainsStr(line, "token_count") || bytesContainsStr(line, "turn_context")) {
 			var evt codexSessionTokenCount

@@ -1522,6 +1522,80 @@ func TestParseCodexSessionFileSinceSurvivesOversizedRecords(t *testing.T) {
 			t.Fatalf("usage = %+v, want %+v", got.usage, want)
 		}
 	})
+
+	t.Run("cumulative counter reset across oversized record", func(t *testing.T) {
+		t.Parallel()
+		path := writeRolloutWithBlob(
+			t,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:05Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}}`,
+				`{"timestamp":"2026-07-13T00:00:11Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":150,"output_tokens":25}}}}`,
+			},
+			2*1024*1024,
+			[]string{
+				`{"timestamp":"2026-07-13T00:00:12Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
+				`{"timestamp":"2026-07-13T00:00:13Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":40,"output_tokens":12}}}}`,
+			},
+		)
+		got := parseCodexSessionFileSince(path, startTime, true)
+		if got == nil {
+			t.Fatal("expected usage after counter reset across >1MiB record")
+		}
+		if got.model != "gpt-5.4" {
+			t.Fatalf("model = %q, want %q", got.model, "gpt-5.4")
+		}
+		// Post-start span 1: (150-100, 25-10) = (50, 15).
+		// Post-start span 2 after counter reset: (40, 12).
+		want := TokenUsage{InputTokens: 90, OutputTokens: 27}
+		if got.usage != want {
+			t.Fatalf("usage = %+v, want %+v", got.usage, want)
+		}
+	})
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func TestReadCodexRolloutThreadIDStopsAtByteCap(t *testing.T) {
+	t.Parallel()
+
+	const capBytes = 32 * 1024
+
+	t.Run("session_meta past byte cap is not read", func(t *testing.T) {
+		t.Parallel()
+		data := strings.Repeat("x", capBytes*4) + "\n" +
+			`{"type":"session_meta","payload":{"id":"thread-past-cap"}}` + "\n"
+		cr := &countingReader{r: strings.NewReader(data)}
+
+		got, ok := readCodexRolloutThreadIDFrom(cr, capBytes)
+		if ok || got != "" {
+			t.Fatalf("readCodexRolloutThreadIDFrom() = (%q, %v), want (\"\", false)", got, ok)
+		}
+		if cr.n > capBytes {
+			t.Fatalf("bytes read = %d, want <= %d", cr.n, capBytes)
+		}
+	})
+
+	t.Run("newline-free stream stops at byte cap", func(t *testing.T) {
+		t.Parallel()
+		cr := &countingReader{r: strings.NewReader(strings.Repeat("y", capBytes*8))}
+
+		got, ok := readCodexRolloutThreadIDFrom(cr, capBytes)
+		if ok || got != "" {
+			t.Fatalf("readCodexRolloutThreadIDFrom() = (%q, %v), want (\"\", false)", got, ok)
+		}
+		if cr.n != capBytes {
+			t.Fatalf("bytes read = %d, want %d", cr.n, capBytes)
+		}
+	})
 }
 
 func TestReadCodexRolloutThreadIDSurvivesOversizedLeadingRecord(t *testing.T) {
