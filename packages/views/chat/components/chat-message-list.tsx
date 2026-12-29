@@ -121,6 +121,7 @@ import {
   saveChatScroll,
   sentRowId,
 } from "./chat-view-memory";
+import { ChatMessageTopicChip } from "./chat-message-topic-chip";
 
 // ─── Public component ────────────────────────────────────────────────────
 
@@ -141,6 +142,8 @@ interface ChatMessageListProps {
    * (stick-to-bottom.ts). Omit to pay the settle on every mount.
    */
   revealKey?: string | null;
+  /** Whose reading position the list remembers and restores; defaults to `revealKey`. */
+  scrollMemoryKey?: string | null;
   /**
    * Subtle reveal transition played once the list has landed at the live end
    * (`hasReachedLiveEnd`): directional glide for archive-advance (`"next"` /
@@ -222,6 +225,12 @@ interface ChatMessageListProps {
   scrollHandleRef?: RefObject<ChatMessageListScrollHandle | null>;
   /** Show the right-edge turn outline minimap on wide containers with ≥3 turns (false for Floating Chat). */
   showMinimap?: boolean;
+  /**
+   * The messages are a placeholder: the previous topic filter's, kept on
+   * screen while the new filter's first page loads. The list dims and takes
+   * no input, so nothing acts on rows that are about to be replaced.
+   */
+  stale?: boolean;
 }
 
 /** Shorter than a message row, so the opening rows always fill the viewport. */
@@ -270,6 +279,7 @@ function LoadingHistory() {
 export function ChatMessageList({
   active = true,
   revealKey = null,
+  scrollMemoryKey = revealKey,
   enterTransition = null,
   onRevealed,
   messages,
@@ -300,6 +310,7 @@ export function ChatMessageList({
   sendScrollNonce = 0,
   scrollHandleRef,
   showMinimap = true,
+  stale = false,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
@@ -313,7 +324,7 @@ export function ChatMessageList({
   const listRef = useRef<ChatListHandle>(null);
 
   // Restore saved non-bottom reading position when returning to a session (A2).
-  const [savedScroll] = useState(() => getSavedChatScroll(revealKey));
+  const [savedScroll] = useState(() => getSavedChatScroll(scrollMemoryKey));
   const shouldRestoreSavedScroll = savedScroll?.atEnd === false;
   const lastProcessedSendNonceRef = useRef(sendScrollNonce);
 
@@ -348,14 +359,14 @@ export function ChatMessageList({
   // reader who scrolled up 25–120px and switched sessions returns to their
   // exact parked offset instead of snapping back to the bottom.
   useEffect(() => {
-    if (!revealKey || !scrollContainerEl) return;
+    if (!scrollMemoryKey || !scrollContainerEl) return;
     let raf = 0;
     const record = () => {
       raf = 0;
       if (!scrollContainerEl.isConnected) return;
       const atEnd = isLatched();
       const anchor = !atEnd && listRef.current?.readingAnchor();
-      saveChatScroll(revealKey, {
+      saveChatScroll(scrollMemoryKey, {
         atEnd,
         scrollTop: scrollContainerEl.scrollTop,
         ...(anchor && { anchor }),
@@ -370,7 +381,7 @@ export function ChatMessageList({
       record();
       scrollContainerEl.removeEventListener("scroll", onScroll);
     };
-  }, [isLatched, revealKey, scrollContainerEl]);
+  }, [isLatched, scrollMemoryKey, scrollContainerEl]);
 
   // Expose composer PageUp / PageDown direct feed scroll (A2).
   useEffect(() => {
@@ -699,7 +710,15 @@ export function ChatMessageList({
      *  pinned above the composer instead of scrolling with the rows. */}
     <div ref={annotations?.cardRef} {...annotations?.captureProps} className="relative flex min-h-0 flex-1 flex-col @container">
     {annotations?.popup}
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      data-stale={stale || undefined}
+      aria-busy={stale || undefined}
+      inert={stale || undefined}
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+        stale && "opacity-60",
+      )}
+    >
     <div
       ref={setScrollContainerRef}
       data-tab-scroll-root
@@ -1410,6 +1429,7 @@ function UserMessageBubble({
           )}
         </div>
       </div>
+      {message.topic_id && <ChatMessageTopicChip message={message} />}
     </div>
   );
 }
@@ -1897,9 +1917,10 @@ function MessageFooter({
   const showCopy = !isPending && !isNoResponse && copyContent.trim().length > 0;
   const timeLabel = formatMessageTime(message.created_at, locale);
   const showElapsed = !hideElapsed && message.elapsed_ms != null;
-  if (!showElapsed && !showCopy && !timeLabel) return null;
+  if (!showElapsed && !showCopy && !timeLabel && !message.topic_id) return null;
   return (
     <div className="flex items-center gap-1.5">
+      <ChatMessageTopicChip message={message} />
       {showElapsed ? (
         <ElapsedCaption
           variant={isNoResponse ? "finished" : "replied"}

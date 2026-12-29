@@ -14,6 +14,7 @@ import {
   useMarkAllChatSessionsRead,
   useSetChatSessionArchived,
   useSetChatSessionProject,
+  useSetChatSessionTopicContextBudget,
 } from "./mutations";
 import { chatKeys, chatSessionsOptions } from "./queries";
 import type { ChatSession } from "../types";
@@ -285,6 +286,68 @@ describe("useSetChatSessionProject", () => {
     expect(
       qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!.project_id,
     ).toBe("project-1");
+  });
+});
+
+describe("useSetChatSessionTopicContextBudget", () => {
+  let qc: QueryClient;
+  let updateChatSession: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    updateChatSession = vi.fn();
+    setApiInstance({ updateChatSession } as unknown as ApiClient);
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["a number", 50_000],
+    ["0 (never restart)", 0],
+    ["null (the default)", null],
+  ])("optimistically sets the budget to %s", async (_label, budget) => {
+    updateChatSession.mockResolvedValue(makeSession({ topic_context_budget: budget }));
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ topic_context_budget: 20_000 }),
+      makeSession({ id: "s2", topic_context_budget: 7 }),
+    ]);
+
+    const { result } = renderHook(() => useSetChatSessionTopicContextBudget(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ sessionId: "s1", budget });
+    });
+
+    expect(updateChatSession).toHaveBeenCalledWith("s1", { topic_context_budget: budget });
+    const sessions = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    expect(sessions[0]!.topic_context_budget).toBe(budget);
+    expect(sessions[1]!.topic_context_budget).toBe(7);
+  });
+
+  it("rolls the budget back when the update fails", async () => {
+    updateChatSession.mockRejectedValue(new Error("boom"));
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ topic_context_budget: 20_000 }),
+    ]);
+
+    const { result } = renderHook(() => useSetChatSessionTopicContextBudget(), {
+      wrapper: createWrapper(qc),
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ sessionId: "s1", budget: 0 }),
+      ).rejects.toThrow("boom");
+    });
+
+    expect(
+      qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))![0]!.topic_context_budget,
+    ).toBe(20_000);
   });
 });
 

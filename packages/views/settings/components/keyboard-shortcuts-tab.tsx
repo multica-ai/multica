@@ -320,6 +320,10 @@ function ShortcutRow({
   // whose behavior isn't obvious from the shortcut label alone.
   const description = [
     "cyclePageWidth",
+    "previousChat",
+    "nextChat",
+    "previousTopic",
+    "nextTopic",
     "unsubscribeArchiveInboxItem",
     "runIssueQuickAction",
     "replyToIssue",

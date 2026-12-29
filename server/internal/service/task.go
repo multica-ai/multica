@@ -2789,7 +2789,7 @@ func (s *TaskService) SendDirectChatMessage(
 	if len(modes) > 0 {
 		mode = modes[0]
 	}
-	return s.sendDirectChatMessage(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, mode)
+	return s.sendDirectChatMessage(ctx, session, agent, initiatorUserID, content, attachmentIDs, uploaderType, uploaderID, nil, mode, ChatTopicFiling{})
 }
 
 func (s *TaskService) sendDirectChatMessage(
@@ -2803,6 +2803,7 @@ func (s *TaskService) sendDirectChatMessage(
 	uploaderID pgtype.UUID,
 	submission *chatSubmission,
 	mode ChatSendMode,
+	filing ChatTopicFiling,
 ) (*DirectChatSendResult, error) {
 	if session.IsProjectChannel {
 		return nil, ErrChatSessionNotFound
@@ -2925,6 +2926,12 @@ func (s *TaskService) sendDirectChatMessage(
 		// markdown into the content, so a steered turn reads the references
 		// like any channel-ingested message. Locking the turn serializes the
 		// binding with every terminal transition.
+		// The filing was decided before this transaction; a merge committed
+		// since then moved the topic's rows, so follow it.
+		filing, err := liveChatTopicFiling(ctx, qtx, filing)
+		if err != nil {
+			return err
+		}
 		var task db.AgentTaskQueue
 		canSteer := uploaderType == "member" && !util.HasActiveSkillRef(content)
 		// Recheck order under the session lock even when the sending window
@@ -2938,6 +2945,13 @@ func (s *TaskService) sendDirectChatMessage(
 			// Never steer a message into an outgoing Lead Agent's in-flight run
 			// after a Lead hot-swap.
 			out.Steered = err == nil && task.AgentID == currentSession.AgentID
+			if out.Steered {
+				var steerable bool
+				filing, steerable = steeredChatTopicFiling(filing, task)
+				// A message the person explicitly filed into another topic
+				// than the running turn's becomes its own turn instead.
+				out.Steered = steerable
+			}
 			if err == nil && !out.Steered {
 				task = db.AgentTaskQueue{}
 			}
@@ -2971,6 +2985,7 @@ func (s *TaskService) sendDirectChatMessage(
 				OriginatorSource:     attrSource,
 				TriggerEvidenceKind:  attrEvidenceKind,
 				TriggerEvidenceRefID: attrEvidenceRef,
+				ChatTopicID:          filing.TopicID,
 			})
 			if err != nil {
 				return fmt.Errorf("create direct chat task: %w", err)
@@ -3020,6 +3035,8 @@ func (s *TaskService) sendDirectChatMessage(
 			TaskID:          chatInputOwnerID(task),
 			MessageKind:     pgtype.Text{String: protocol.ChatMessageKindMessage, Valid: true},
 			QuotedMessageID: quotedMessageID,
+			TopicID:         filing.TopicID,
+			TopicFiledBy:    pgtype.Text{String: filing.FiledBy, Valid: filing.Filed()},
 		})
 		if err != nil {
 			return fmt.Errorf("create user chat message: %w", err)
@@ -3643,10 +3660,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 				return err
 			}
 			if cancelled.ChatSessionID.Valid {
-				if err := qtx.AdvanceCancelledChatSessionPointer(ctx, cancelled.ID); err != nil {
-					return err
-				}
-				if err := qtx.AdvanceCancelledChatSessionAgentState(ctx, cancelled.ID); err != nil {
+				if err := AdvanceCancelledChatTurnPointer(ctx, qtx, cancelled.ID); err != nil {
 					return err
 				}
 			}
@@ -4099,21 +4113,8 @@ func (s *TaskService) RetireCancelledTaskSession(ctx context.Context, taskID pgt
 		if !t.ChatSessionID.Valid {
 			return nil
 		}
-		if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
-			ID:        t.ChatSessionID,
-			AgentID:   t.AgentID,
-			SessionID: pgtype.Text{String: sessionID, Valid: true},
-			RuntimeID: t.RuntimeID,
-		}); err != nil {
+		if err := clearChatTurnResumePointerIfMatches(ctx, qtx, t, sessionID); err != nil {
 			return fmt.Errorf("clear retired chat session resume pointer: %w", err)
-		}
-		if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
-			ChatSessionID: t.ChatSessionID,
-			AgentID:       t.AgentID,
-			SessionID:     pgtype.Text{String: sessionID, Valid: true},
-			RuntimeID:     t.RuntimeID,
-		}); err != nil {
-			return fmt.Errorf("clear retired chat session agent state: %w", err)
 		}
 		return nil
 	})
@@ -5578,6 +5579,12 @@ func (s *TaskService) CompleteTask(ctx context.Context, taskID pgtype.UUID, resu
 // must only run them when transitioned is true; a replay against an already
 // terminal task is still an idempotent success but must not emit them again.
 func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgtype.UUID, result []byte, sessionID, workDir, branchName string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string) (*db.AgentTaskQueue, bool, error) {
+	return s.CompleteTaskWithTurnContext(ctx, taskID, result, sessionID, workDir, branchName, sessionRolloutMissing, retiredSessionID, durableWorkDir, TurnContextTokens{})
+}
+
+// CompleteTaskWithTurnContext is CompleteTaskWithTransition with the run's
+// measured call contexts, which a chat topic turn records on its topic.
+func (s *TaskService) CompleteTaskWithTurnContext(ctx context.Context, taskID pgtype.UUID, result []byte, sessionID, workDir, branchName string, sessionRolloutMissing bool, retiredSessionID, durableWorkDir string, turnContext TurnContextTokens) (*db.AgentTaskQueue, bool, error) {
 	var task db.AgentTaskQueue
 	var change *qoderIssueChange
 	// chatAssistantMsg is the single assistant outcome row written for a chat
@@ -5642,28 +5649,10 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 					sessionRuntimeID = t.RuntimeID
 				}
 				// COALESCE in SQL guarantees empty inputs don't wipe the
-				// existing resume pointer; scoping by agent_id guarantees a late
-				// completion from a swapped-out Lead Agent cannot overwrite the
-				// active Lead's chat_session pointer or work_dir (MUL-11612).
-				if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
-					ID:        t.ChatSessionID,
-					AgentID:   t.AgentID,
-					SessionID: pgtype.Text{String: sessionID, Valid: sessionID != ""},
-					WorkDir:   pgtype.Text{String: workDir, Valid: workDir != ""},
-					RuntimeID: sessionRuntimeID,
-				}); err != nil {
-					return fmt.Errorf("update chat session resume pointer: %w", err)
-				}
-				if sessionID != "" || workDir != "" {
-					if err := qtx.UpsertChatSessionAgentStateCoalesce(ctx, db.UpsertChatSessionAgentStateCoalesceParams{
-						ChatSessionID: t.ChatSessionID,
-						AgentID:       t.AgentID,
-						RuntimeID:     sessionRuntimeID,
-						SessionID:     pgtype.Text{String: sessionID, Valid: sessionID != ""},
-						WorkDir:       pgtype.Text{String: workDir, Valid: workDir != ""},
-					}); err != nil {
-						return fmt.Errorf("update chat session agent state: %w", err)
-					}
+				// existing resume pointer; we still surface DB errors. A topic
+				// turn writes its topic's pointer instead of the chat's.
+				if err := updateChatTurnResumePointer(ctx, qtx, t, sessionID, workDir, sessionRuntimeID, turnContext, retiredSessionID != ""); err != nil {
+					return err
 				}
 				// A turn that recovered by abandoning its session still has to
 				// retire it here. The COALESCE above cannot: a fresh retry that
@@ -5672,21 +5661,8 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 				// (GH #6066). Runs after the update so a real new id wins first and
 				// the match guard then finds nothing to clear.
 				if retiredSessionID != "" {
-					if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
-						ID:        t.ChatSessionID,
-						AgentID:   t.AgentID,
-						SessionID: pgtype.Text{String: retiredSessionID, Valid: true},
-						RuntimeID: t.RuntimeID,
-					}); err != nil {
+					if err := clearChatTurnResumePointerIfMatches(ctx, qtx, t, retiredSessionID); err != nil {
 						return fmt.Errorf("clear retired chat session resume pointer: %w", err)
-					}
-					if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
-						ChatSessionID: t.ChatSessionID,
-						AgentID:       t.AgentID,
-						SessionID:     pgtype.Text{String: retiredSessionID, Valid: true},
-						RuntimeID:     t.RuntimeID,
-					}); err != nil {
-						return fmt.Errorf("clear retired chat session agent state: %w", err)
 					}
 				}
 			}
@@ -6186,31 +6162,15 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 				deadSession = t.SessionID.String
 			}
 			if deadSession != "" {
-				if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
-					ID:        t.ChatSessionID,
-					AgentID:   t.AgentID,
-					SessionID: pgtype.Text{String: deadSession, Valid: true},
-					RuntimeID: t.RuntimeID,
-				}); err != nil {
+				if err := clearChatTurnResumePointerIfMatches(ctx, qtx, t, deadSession); err != nil {
 					return fmt.Errorf("clear poisoned chat session resume pointer: %w", err)
-				}
-				if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
-					ChatSessionID: t.ChatSessionID,
-					AgentID:       t.AgentID,
-					SessionID:     pgtype.Text{String: deadSession, Valid: true},
-					RuntimeID:     t.RuntimeID,
-				}); err != nil {
-					return fmt.Errorf("clear poisoned chat session agent state: %w", err)
 				}
 			}
 			// Seal off older pre-overflow sessions so GetLastChatTaskSession
 			// starts clean instead of jumping backward onto a stale session
 			// from before this overflow (MUL-11913).
 			if failureReason == taskfailure.ReasonAgentContextOverflow.String() || taskfailure.InputTokensOverModelLimit(diagnostic) {
-				if err := qtx.StampChatSessionRolloverAt(ctx, db.StampChatSessionRolloverAtParams{
-					ID:      t.ChatSessionID,
-					AgentID: t.AgentID,
-				}); err != nil {
+				if err := stampChatTurnRollover(ctx, qtx, t); err != nil {
 					return fmt.Errorf("stamp chat session rollover cutoff: %w", err)
 				}
 			}
@@ -6220,21 +6180,8 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// have succeeded, and the pointer would otherwise still name the
 		// transcript it retried away from.
 		if t.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(t) && report.RetiredSessionID != "" {
-			if err := qtx.ClearChatSessionSessionIfMatches(ctx, db.ClearChatSessionSessionIfMatchesParams{
-				ID:        t.ChatSessionID,
-				AgentID:   t.AgentID,
-				SessionID: pgtype.Text{String: report.RetiredSessionID, Valid: true},
-				RuntimeID: t.RuntimeID,
-			}); err != nil {
+			if err := clearChatTurnResumePointerIfMatches(ctx, qtx, t, report.RetiredSessionID); err != nil {
 				return fmt.Errorf("clear retired chat session resume pointer: %w", err)
-			}
-			if err := qtx.ClearChatSessionAgentStateIfMatches(ctx, db.ClearChatSessionAgentStateIfMatchesParams{
-				ChatSessionID: t.ChatSessionID,
-				AgentID:       t.AgentID,
-				SessionID:     pgtype.Text{String: report.RetiredSessionID, Valid: true},
-				RuntimeID:     t.RuntimeID,
-			}); err != nil {
-				return fmt.Errorf("clear retired chat session agent state: %w", err)
 			}
 		}
 
@@ -6250,25 +6197,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			if report.SessionID != "" {
 				sessionRuntimeID = t.RuntimeID
 			}
-			if err := qtx.UpdateChatSessionSession(ctx, db.UpdateChatSessionSessionParams{
-				ID:        t.ChatSessionID,
-				AgentID:   t.AgentID,
-				SessionID: pgtype.Text{String: report.SessionID, Valid: report.SessionID != ""},
-				WorkDir:   pgtype.Text{String: report.WorkDir, Valid: report.WorkDir != ""},
-				RuntimeID: sessionRuntimeID,
-			}); err != nil {
-				return fmt.Errorf("update chat session resume pointer: %w", err)
-			}
-			if report.SessionID != "" || report.WorkDir != "" {
-				if err := qtx.UpsertChatSessionAgentStateCoalesce(ctx, db.UpsertChatSessionAgentStateCoalesceParams{
-					ChatSessionID: t.ChatSessionID,
-					AgentID:       t.AgentID,
-					RuntimeID:     sessionRuntimeID,
-					SessionID:     pgtype.Text{String: report.SessionID, Valid: report.SessionID != ""},
-					WorkDir:       pgtype.Text{String: report.WorkDir, Valid: report.WorkDir != ""},
-				}); err != nil {
-					return fmt.Errorf("update chat session agent state: %w", err)
-				}
+			turnContext := TurnContextTokens{FirstCall: report.FirstCallContextTokens, LastCall: report.LastCallContextTokens}
+			if err := updateChatTurnResumePointer(ctx, qtx, t, report.SessionID, report.WorkDir, sessionRuntimeID, turnContext, report.RetiredSessionID != ""); err != nil {
+				return err
 			}
 		}
 
@@ -9260,6 +9191,9 @@ func (s *TaskService) broadcastChatDone(ctx context.Context, task db.AgentTaskQu
 		}
 		if msg.ElapsedMs.Valid {
 			payload.ElapsedMs = msg.ElapsedMs.Int64
+		}
+		if msg.TopicID.Valid {
+			payload.TopicID = util.UUIDToString(msg.TopicID)
 		}
 		if msg.MessageKind == "message" {
 			session, sessionErr := s.Queries.GetChatSession(ctx, task.ChatSessionID)

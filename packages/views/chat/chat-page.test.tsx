@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useAppearanceStore } from "@multica/core/appearance";
+import { configureShortcutPlatform } from "@multica/core/shortcuts";
+import { configStore } from "@multica/core/config";
+import { CHAT_TOPICS_FLAG } from "@multica/core/feature-flags";
 import type { Agent } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
@@ -32,6 +35,21 @@ const mockArchiveOutcome = vi.hoisted(() => ({
     | { moved: true; targetSessionId: null; direction: null },
 }));
 const mockHasMessages = vi.hoisted(() => ({ current: false }));
+// The controller's topic filter and the filter of the messages it returns:
+// they differ while the new filter's first page loads (stale placeholder).
+const mockMessages = vi.hoisted(() => ({
+  topicFilter: null as string | null,
+  messagesFilter: null as string | null,
+  stale: false,
+  listMounts: 0,
+  topicsEnabled: false,
+}));
+// Where merged topics of the open chat went (source id to target id).
+const mockTopicMerges = vi.hoisted(() => ({ current: {} as Record<string, string> }));
+// The chat's draft each composer focus landed in.
+const mockComposerFocuses = vi.hoisted(() => ({ current: [] as (string | null)[] }));
+// The open chat's open topics, in rail order, for Previous / Next topic.
+const mockOpenTopics = vi.hoisted(() => ({ current: [] as { id: string; status: string }[] }));
 const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
   vi.fn(() => {
     const outcome = mockArchiveOutcome.current;
@@ -41,37 +59,111 @@ const mockAdvanceSelectionAfterArchive = vi.hoisted(() =>
 );
 const mockArchiveSession = vi.hoisted(() => vi.fn());
 const mockSelectSession = vi.hoisted(() => vi.fn());
+const mockSelectFromKeyboard = vi.hoisted(() => vi.fn());
 
 // These tests target the page-level URL wiring (`?agent=` / `?session=`), so
 // the conversation internals are stubbed and the controller is replaced with
 // a ref-driven fake the tests can steer. The thread-list stub stays
 // interactive: selecting a thread is the user action that must supersede a
 // pending `?agent=` intent.
-vi.mock("./components/chat-message-list", () => ({
-  ChatMessageList: ({
-    revealKey,
-    enterTransition,
-    onNewChat,
+vi.mock("./components/chat-message-list", async () => {
+  const { useEffect } = await import("react");
+  return {
+    ChatMessageList: ({
+      revealKey,
+      enterTransition,
+      onNewChat,
+      stale,
+    }: {
+      revealKey?: string | null;
+      enterTransition?: string | null;
+      onNewChat?: () => void;
+      stale?: boolean;
+    }) => {
+      lastMessageListProps.current = { revealKey, enterTransition, onNewChat };
+      useEffect(() => {
+        mockMessages.listMounts += 1;
+      }, []);
+      return (
+        <div
+          data-testid="chat-message-list"
+          data-reveal-key={revealKey ?? ""}
+          data-enter-transition={enterTransition ?? ""}
+          data-stale={stale ? "true" : "false"}
+        >
+          chat-message-list
+        </div>
+      );
+    },
+    ChatMessageSkeleton: () => <div>chat-message-skeleton</div>,
+  };
+});
+// Keeps the part of ChatInput's contract the page's focus wiring relies on: it
+// reports the draft it holds and focuses once per non-zero request.
+vi.mock("./components/chat-input", async () => {
+  const { useEffect } = await import("react");
+  return {
+    ChatInput: ({
+      focusRequest,
+      onFocusRequestApplied,
+      onDraftLoaded,
+    }: {
+      focusRequest?: number;
+      onFocusRequestApplied?: (request: number) => void;
+      onDraftLoaded?: (draftKey: string | null) => void;
+    }) => {
+      const draftKey = storeRef.current.activeSessionId;
+      useEffect(() => {
+        if (!focusRequest) return;
+        mockComposerFocuses.current.push(draftKey);
+        onFocusRequestApplied?.(focusRequest);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request, as ChatInput
+      }, [focusRequest]);
+      useEffect(() => {
+        onDraftLoaded?.(draftKey);
+      }, [draftKey, onDraftLoaded]);
+      return <div>chat-input</div>;
+    },
+  };
+});
+// The rail's own behavior is tested in chat-topics-rail.test.tsx. Here it is
+// its two ways of moving the filter: a picked row, and the view following it.
+vi.mock("./components/chat-topics-rail", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./components/chat-topics-rail")>()),
+  ChatTopicsHeaderButton: () => null,
+  ChatTopicsSplit: ({ rail, children }: { rail: ReactNode; children: ReactNode }) => (
+    <>
+      {children}
+      {rail}
+    </>
+  ),
+  ChatTopicsRail: ({
+    onPick,
+    onFilterChange,
   }: {
-    revealKey?: string | null;
-    enterTransition?: string | null;
-    onNewChat?: () => void;
-  }) => {
-    lastMessageListProps.current = { revealKey, enterTransition, onNewChat };
-    return (
-      <div
-        data-testid="chat-message-list"
-        data-reveal-key={revealKey ?? ""}
-        data-enter-transition={enterTransition ?? ""}
-      >
-        chat-message-list
-      </div>
-    );
-  },
-  ChatMessageSkeleton: () => <div>chat-message-skeleton</div>,
+    onPick: (filter: string | null) => void;
+    onFilterChange: (filter: string | null) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onPick("t1")}>
+        pick-topic
+      </button>
+      <button type="button" onClick={() => onFilterChange("t2")}>
+        follow-topic
+      </button>
+    </>
+  ),
 }));
-vi.mock("./components/chat-input", () => ({
-  ChatInput: () => <div>chat-input</div>,
+vi.mock("./components/chat-topic-composer-chip", () => ({ ChatTopicComposerChip: () => null }));
+vi.mock("./components/use-chat-topics", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./components/use-chat-topics")>()),
+  useChatTopics: () => ({
+    topics: mockOpenTopics.current,
+    open: mockOpenTopics.current,
+    closed: [],
+    isLoading: false,
+  }),
+  useChatTopicMerges: () => mockTopicMerges.current,
 }));
 const mockChatContextItems = vi.hoisted(() => vi.fn(() => []));
 vi.mock("./components/use-chat-context-items", () => ({
@@ -112,7 +204,14 @@ vi.mock("./components/chat-thread-list", () => ({
   ),
 }));
 const mockSessions = vi.hoisted(() => ({
-  current: [] as { id: string; agent_id: string }[],
+  current: [] as {
+    id: string;
+    agent_id: string;
+    status?: string;
+    pinned?: boolean;
+    updated_at?: string;
+    last_message?: null;
+  }[],
 }));
 const mockCurrentSession = vi.hoisted(() => ({
   current: null as { id: string; agent_id: string } | null,
@@ -188,7 +287,11 @@ vi.mock("@multica/core/paths", () => ({
   spaceForPath: () => "chat",
   useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
   useRequiredWorkspaceSlug: () => "acme",
-  useWorkspacePaths: () => ({ chat: () => "/acme/chat" }),
+  useWorkspacePaths: () => ({
+    chat: () => "/acme/chat",
+    chatSession: (id: string) => `/acme/chat?session=${id}`,
+    chatTopic: (id: string, topic: string) => `/acme/chat?session=${id}&topic=${topic}`,
+  }),
 }));
 const platformWorkspace = vi.hoisted(() => ({ slug: "acme" }));
 vi.mock("@multica/core/platform", async (importOriginal) => ({
@@ -202,8 +305,23 @@ vi.mock("@multica/core/platform", async (importOriginal) => ({
 // committing the post-effect re-render (no React state changed), leaving the
 // DOM frozen on the first commit — which silently hides exactly the class of
 // bug the StrictMode regression below exists to catch.
+interface MockChatStore {
+  activeSessionId: string | null;
+  composerFocusRequest?: {
+    id: number;
+    sessionId: string;
+    surface: string;
+    fromKeyboard?: boolean;
+  } | null;
+  requestComposerFocus?: (
+    sessionId: string,
+    surface: string,
+    options?: { fromKeyboard?: boolean },
+  ) => void;
+  dropComposerFocusRequest?: (id: number) => void;
+}
 const storeRef = vi.hoisted(() => ({
-  current: { activeSessionId: null as string | null },
+  current: { activeSessionId: null } as MockChatStore,
 }));
 const storeListeners = vi.hoisted(() => new Set<() => void>());
 const availableAgentsRef = vi.hoisted(() => ({ current: [] as Agent[] }));
@@ -227,7 +345,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("@multica/core/chat", () => ({
   useChatStore: Object.assign(
-    (selector?: (s: { activeSessionId: string | null }) => unknown) =>
+    (selector?: (s: MockChatStore) => unknown) =>
       selector ? selector(storeRef.current) : storeRef.current,
     { getState: () => storeRef.current },
   ),
@@ -284,6 +402,7 @@ vi.mock("./components/use-chat-controller", async () => {
         hasOlderMessages: false,
         isFetchingOlderMessages: false,
         fetchOlderMessages,
+        messagesStale: mockMessages.stale,
         wakeups: [],
         inputRef: { current: null },
         queuedTasks: [],
@@ -362,11 +481,16 @@ vi.mock("./components/use-chat-controller", async () => {
         handleMoveQueuedTask: vi.fn(),
         handleRemoveQueuedTask: vi.fn(),
         handleClearQueuedTasks: vi.fn(),
+        topicsEnabled: mockMessages.topicsEnabled,
+        topicFilter: mockMessages.topicFilter,
+        messagesFilter: mockMessages.messagesFilter,
+        messagesStale: mockMessages.stale,
         uploadEnabled: true,
         handleNewChat: vi.fn(),
         handleStartNewChat: mockStartNewChat,
         handleSelectAgent: vi.fn(),
         handleSelectSession: mockSelectSession,
+        handleSelectSessionFromKeyboard: mockSelectFromKeyboard,
         handleProjectChange: vi.fn(),
         advanceSelectionAfterArchive: mockAdvanceSelectionAfterArchive,
         archiveSession: mockArchiveSession,
@@ -476,6 +600,7 @@ function renderPage(
       };
       view.rerender(makeUi());
     },
+    unmount: () => view.unmount(),
   };
 }
 
@@ -490,8 +615,15 @@ beforeEach(() => {
   lastMessageListProps.current = null;
   mockArchiveOutcome.current = { moved: false };
   mockHasMessages.current = false;
+  Object.assign(mockMessages, { topicFilter: null, messagesFilter: null, stale: false, listMounts: 0, topicsEnabled: false });
+  mockOpenTopics.current = [];
+  mockTopicMerges.current = {};
+  mockComposerFocuses.current = [];
   mockCurrentSession.current = null;
   mockSessions.current = [];
+  mockSelectFromKeyboard.mockImplementation((session: { id: string }) => {
+    mockSetActiveSession(session.id);
+  });
 });
 
 describe("ChatPage URL synchronization", () => {
@@ -1205,5 +1337,358 @@ describe("ChatPage across multica_v1", () => {
     expect(localStorage.getItem("list_column_width")).toBe("424");
     expect(wrapper.style.getPropertyValue("--chat-list-width")).toBe("390px");
     expect(wrapper.style.getPropertyValue("--list-column-width")).toBe("424px");
+  });
+});
+
+describe("ChatPage Previous / Next chat keys", () => {
+  const chat = (id: string, minutesAgo: number, extra: { pinned?: boolean; archived?: boolean } = {}) => ({
+    id,
+    agent_id: "agent-1",
+    status: extra.archived ? "archived" : "active",
+    pinned: extra.pinned ?? false,
+    updated_at: new Date(Date.parse("2026-12-18T12:00:00Z") - minutesAgo * 60_000).toISOString(),
+    last_message: null,
+  });
+  // As the list shows them: pinned first, then the most recent; archived left out.
+  const sessions = () => [
+    chat("older", 30),
+    chat("archived", 5, { archived: true }),
+    chat("recent", 10),
+    chat("pinned", 60, { pinned: true }),
+  ];
+  const press = (key: "[" | "]", target: EventTarget = document.body) => {
+    const event = new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+
+  beforeEach(() => {
+    configureShortcutPlatform("macos");
+    mockSessions.current = sessions();
+    mockHasMessages.current = true;
+  });
+
+  afterEach(() => {
+    configureShortcutPlatform(null);
+  });
+
+  it("opens the chat below with ⌘] and the one above with ⌘[, in list order, skipping archived chats", () => {
+    storeRef.current = { activeSessionId: "recent" };
+    renderPage("session=recent");
+
+    const next = press("]");
+    expect(next.defaultPrevented).toBe(true);
+    expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "older" }));
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-enter-transition", "next");
+
+    press("[");
+    press("[");
+    expect(mockSelectFromKeyboard.mock.calls.map(([s]) => s.id)).toEqual(["older", "recent", "pinned"]);
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-enter-transition", "prev");
+    expect(mockSelectSession).not.toHaveBeenCalled();
+  });
+
+  it("stops at the top and the bottom of the list", () => {
+    storeRef.current = { activeSessionId: "pinned" };
+    renderPage("session=pinned");
+    press("[");
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+
+    act(() => mockSetActiveSession("older"));
+    press("]");
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+  });
+
+  it("starts at the top from a new chat or an archived one", () => {
+    renderPage("");
+    press("]");
+    expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "pinned" }));
+
+    act(() => mockSetActiveSession("archived"));
+    press("[");
+    expect(mockSelectFromKeyboard).toHaveBeenLastCalledWith(expect.objectContaining({ id: "older" }));
+  });
+
+  it("keeps the compact list in history when a key opens the first chat from it", () => {
+    layout.width = FOLD_INNER_PORTRAIT;
+    const { pushWithReturnPath, replace, rerender } = renderPage("");
+
+    press("]");
+    expect(pushWithReturnPath).toHaveBeenCalledExactlyOnceWith("/acme/chat?session=pinned");
+    rerender({ search: "session=pinned" });
+    expect(mockSelectFromKeyboard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "pinned" }));
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once another route is current", () => {
+    storeRef.current = { activeSessionId: "recent" };
+    const { rerender } = renderPage("session=recent");
+    rerender({ pathname: "/acme/issues", search: "" });
+
+    const event = press("]");
+    expect(event.defaultPrevented).toBe(false);
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatPage topic filter switches", () => {
+  it("keeps the previous filter's list, dimmed, until the next filter's page lands, then remounts once", () => {
+    mockHasMessages.current = true;
+    storeRef.current = { activeSessionId: "session-1" };
+    const { rerender } = renderPage("session=session-1");
+    expect(mockMessages.listMounts).toBe(1);
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-stale", "false");
+
+    // The rail picks T1; its first page is still loading.
+    Object.assign(mockMessages, { topicFilter: "t1", messagesFilter: null, stale: true });
+    rerender();
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-stale", "true");
+    expect(screen.queryByText("chat-empty-state")).not.toBeInTheDocument();
+    expect(screen.queryByText("chat-message-skeleton")).not.toBeInTheDocument();
+    expect(mockMessages.listMounts).toBe(1);
+
+    // T1's page lands: a fresh list for the new filter, no longer dimmed.
+    Object.assign(mockMessages, { messagesFilter: "t1", stale: false });
+    rerender();
+    expect(screen.getByTestId("chat-message-list")).toHaveAttribute("data-stale", "false");
+    expect(mockMessages.listMounts).toBe(2);
+  });
+});
+
+/** A store snapshot on `activeSessionId` that takes composer focus requests. */
+function storeWithFocusRequests(activeSessionId: string): MockChatStore {
+  let seq = 0;
+  const patch = (next: Partial<MockChatStore>) => {
+    storeRef.current = { ...storeRef.current, ...next };
+    storeListeners.forEach((l) => l());
+  };
+  return {
+    activeSessionId,
+    composerFocusRequest: null,
+    requestComposerFocus: (sessionId, surface, options) =>
+      patch({ composerFocusRequest: { id: ++seq, sessionId, surface, ...options } }),
+    dropComposerFocusRequest: () => patch({ composerFocusRequest: null }),
+  };
+}
+
+describe("ChatPage compose focus on a topic pick", () => {
+  const session = { id: "session-1", agent_id: "agent-1" };
+
+  beforeEach(() => {
+    configStore.setState({ featureFlags: { [CHAT_TOPICS_FLAG]: true } });
+    mockMessages.topicsEnabled = true;
+    mockHasMessages.current = true;
+    mockCurrentSession.current = session;
+    storeRef.current = storeWithFocusRequests(session.id);
+  });
+
+  afterEach(() => {
+    configStore.setState({ featureFlags: {} });
+    vi.unstubAllGlobals();
+  });
+
+  /** The URL moved to a topic, and the controller with it. */
+  const showTopic = (rerender: ReturnType<typeof renderPage>["rerender"], topic: string) => {
+    Object.assign(mockMessages, { topicFilter: topic, messagesFilter: topic });
+    rerender({ search: `session=${session.id}&topic=${topic}` });
+  };
+
+  it("focuses the compose box once when a topic is picked in the rail", () => {
+    const { replace, rerender } = renderPage(`session=${session.id}`);
+    fireEvent.click(screen.getByText("pick-topic"));
+    expect(replace).toHaveBeenLastCalledWith(`/acme/chat?session=${session.id}&topic=t1`);
+    showTopic(rerender, "t1");
+    expect(mockComposerFocuses.current).toEqual([session.id]);
+    expect(storeRef.current.composerFocusRequest).toBeNull();
+  });
+
+  it("leaves focus alone on a touch screen", () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query === "(pointer: coarse)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    const { replace } = renderPage(`session=${session.id}`);
+    fireEvent.click(screen.getByText("pick-topic"));
+    expect(replace).toHaveBeenLastCalledWith(`/acme/chat?session=${session.id}&topic=t1`);
+    expect(mockComposerFocuses.current).toEqual([]);
+    expect(storeRef.current.composerFocusRequest).toBeNull();
+  });
+
+  it("leaves focus in the rail's sheet, which covers the compose box", () => {
+    layout.width = 390;
+    const { replace } = renderPage(`session=${session.id}`);
+    fireEvent.click(screen.getByText("pick-topic"));
+    expect(replace).toHaveBeenLastCalledWith(`/acme/chat?session=${session.id}&topic=t1`);
+    expect(mockComposerFocuses.current).toEqual([]);
+    expect(storeRef.current.composerFocusRequest).toBeNull();
+  });
+
+  it("leaves focus alone on a page load and a &topic= link", () => {
+    Object.assign(mockMessages, { topicFilter: "t1", messagesFilter: "t1" });
+    const { rerender } = renderPage(`session=${session.id}&topic=t1`);
+    expect(mockComposerFocuses.current).toEqual([]);
+    showTopic(rerender, "t2");
+    expect(mockComposerFocuses.current).toEqual([]);
+  });
+
+  it("leaves focus alone when the view follows a merge", () => {
+    Object.assign(mockMessages, { topicFilter: "t1", messagesFilter: "t1" });
+    const { replace, rerender } = renderPage(`session=${session.id}&topic=t1`);
+    // This client merged T1 into T2: the rail moves the view.
+    fireEvent.click(screen.getByText("follow-topic"));
+    expect(replace).toHaveBeenLastCalledWith(`/acme/chat?session=${session.id}&topic=t2`);
+    expect(mockComposerFocuses.current).toEqual([]);
+    // Another client did: the page redirects.
+    replace.mockClear();
+    mockTopicMerges.current = { t1: "t2" };
+    rerender();
+    expect(replace).toHaveBeenLastCalledWith(`/acme/chat?session=${session.id}&topic=t2`);
+    showTopic(rerender, "t2");
+    expect(mockComposerFocuses.current).toEqual([]);
+  });
+});
+
+describe("ChatPage Previous / Next topic keys", () => {
+  // ⌥⌘[ / ⌥⌘] in a browser on macOS (⇧⌘[ / ⇧⌘] are the browser's own tab keys).
+  const press = (key: "[" | "]", target: EventTarget = document.body) => {
+    const event = new KeyboardEvent("keydown", {
+      key: key === "[" ? "\u201c" : "\u2018",
+      code: key === "[" ? "BracketLeft" : "BracketRight",
+      metaKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  const filters = (replace: ReturnType<typeof vi.fn>) =>
+    replace.mock.calls.map(([path]) => new URLSearchParams(String(path).split("?")[1]).get("topic"));
+
+  beforeEach(() => {
+    configureShortcutPlatform("macos");
+    mockMessages.topicsEnabled = true;
+    mockOpenTopics.current = [
+      { id: "t1", status: "open" },
+      { id: "t2", status: "open" },
+    ];
+    mockHasMessages.current = true;
+    mockCurrentSession.current = { id: "session-1", agent_id: "agent-1" };
+    storeRef.current = storeWithFocusRequests("session-1");
+  });
+
+  afterEach(() => {
+    configureShortcutPlatform(null);
+  });
+
+  it("steps from All messages to General and puts the cursor in the compose box", () => {
+    const { replace } = renderPage("session=session-1");
+
+    const first = press("]");
+    expect(first.defaultPrevented).toBe(true);
+    expect(filters(replace)).toEqual(["general"]);
+    expect(mockComposerFocuses.current).toEqual(["session-1"]);
+
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+  });
+
+  it("has nowhere to go before All messages", () => {
+    const { replace } = renderPage("session=session-1");
+    press("[");
+    expect(replace).not.toHaveBeenCalled();
+    expect(mockComposerFocuses.current).toEqual([]);
+  });
+
+  it("counts a quick second press from the topic the first one asked for", () => {
+    const { replace, rerender } = renderPage("session=session-1");
+    // The URL and the filter haven't moved yet.
+    press("]");
+    press("]");
+    press("[");
+    expect(filters(replace)).toEqual(["general", "t1", "general"]);
+
+    // Once a filter shows, a step counts from it, however it got there.
+    mockMessages.topicFilter = "t2";
+    rerender({ search: "session=session-1&topic=t2" });
+    press("[");
+    expect(filters(replace).at(-1)).toBe("t1");
+  });
+
+  it("focuses the compose box on a touch screen too, since a key means a keyboard", () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query === "(pointer: coarse)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })),
+    );
+    renderPage("session=session-1");
+    press("]");
+    expect(mockComposerFocuses.current).toEqual(["session-1"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("goes back to All messages from General, and stops after the last open topic", () => {
+    mockMessages.topicFilter = "general";
+    const general = renderPage("session=session-1&topic=general");
+    press("[");
+    expect(general.replace).toHaveBeenLastCalledWith("/acme/chat?session=session-1");
+    general.unmount();
+
+    mockMessages.topicFilter = "t2";
+    const last = renderPage("session=session-1&topic=t2");
+    press("]");
+    expect(last.replace).not.toHaveBeenCalled();
+    press("[");
+    expect(filters(last.replace)).toEqual(["t1"]);
+  });
+
+  it("from a closed topic, goes to All messages or the last open topic", () => {
+    mockMessages.topicFilter = "closed-1";
+    const next = renderPage("session=session-1&topic=closed-1");
+    press("]");
+    expect(next.replace.mock.calls).toEqual([["/acme/chat?session=session-1"]]);
+    next.unmount();
+
+    const previous = renderPage("session=session-1&topic=closed-1");
+    press("[");
+    expect(previous.replace.mock.calls).toEqual([["/acme/chat?session=session-1&topic=t2"]]);
+  });
+
+  it("leaves the keys alone when the chat has no topics, or in another input", () => {
+    mockMessages.topicsEnabled = false;
+    const off = renderPage("session=session-1");
+    expect(press("]").defaultPrevented).toBe(false);
+    expect(off.replace).not.toHaveBeenCalled();
+    off.unmount();
+
+    mockMessages.topicsEnabled = true;
+    const on = renderPage("session=session-1");
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    expect(press("]", input).defaultPrevented).toBe(false);
+    expect(on.replace).not.toHaveBeenCalled();
+    input.remove();
+  });
+
+  it("doesn't step chats, and Previous / Next chat don't step topics", () => {
+    const { replace } = renderPage("session=session-1");
+    press("]");
+    expect(mockSelectFromKeyboard).not.toHaveBeenCalled();
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "]", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(filters(replace)).toEqual(["general"]);
   });
 });

@@ -9,6 +9,8 @@ const updateMutate = vi.hoisted(() => vi.fn());
 const pushMock = vi.hoisted(() => vi.fn());
 const openInDesktopMock = vi.hoisted(() => vi.fn());
 const navState = vi.hoisted(() => ({ hasOpenInDesktop: false }));
+const topics = vi.hoisted(() => ({ enabled: false }));
+const setBudget = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({
@@ -21,6 +23,11 @@ vi.mock("@multica/core/chat/mutations", () => ({
   useUpdateChatSession: () => ({ mutate: updateMutate }),
   useDeleteChatSession: () => ({ mutate: vi.fn() }),
   useSetChatSessionArchived: () => ({ mutate: vi.fn() }),
+  useSetChatSessionTopicContextBudget: () => ({ mutateAsync: setBudget, isPending: false }),
+}));
+
+vi.mock("./use-chat-topics", () => ({
+  useChatTopicsEnabled: () => topics.enabled,
 }));
 
 vi.mock("@multica/core/chat", () => ({
@@ -340,5 +347,59 @@ describe("ChatSessionHeader rename keyboard behavior", () => {
 
     expect(screen.queryByRole("textbox", { name: RENAME_LABEL })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next session" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatSessionHeader topic context", () => {
+  const CONTEXT = enChat.topics.context;
+
+  beforeEach(() => {
+    topics.enabled = false;
+    setBudget.mockReset();
+    setBudget.mockResolvedValue(session);
+  });
+
+  function renderHeader() {
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ChatSessionHeader session={session} agent={null} />
+      </I18nProvider>,
+    );
+  }
+
+  it("is not offered when the chat has no topics", () => {
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Rename chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: CONTEXT.menu })).not.toBeInTheDocument();
+  });
+
+  it("opens the setting from the ⋯ menu, saves, and returns focus to the menu button", async () => {
+    topics.enabled = true;
+    renderHeader();
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: CONTEXT.menu }));
+
+    const dialog = await screen.findByRole("dialog", { name: CONTEXT.title });
+    const input = within(dialog).getByRole("textbox", { name: CONTEXT.budget_label });
+    fireEvent.change(input, { target: { value: "40000" } });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: CONTEXT.save }));
+    });
+    expect(setBudget).toHaveBeenCalledWith({ sessionId: "session-1", budget: 40_000 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("closes on Escape without saving", async () => {
+    topics.enabled = true;
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: CONTEXT.menu }));
+    const dialog = await screen.findByRole("dialog", { name: CONTEXT.title });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(setBudget).not.toHaveBeenCalled();
   });
 });

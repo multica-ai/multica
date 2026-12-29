@@ -36,6 +36,7 @@ import {
   useV1SidebarPrefs,
 } from "@multica/core/navigation";
 import { useAppShell } from "../../layout/app-shell-context";
+import { useChatTopicsEnabled } from "./use-chat-topics";
 import { createLogger } from "@multica/core/logger";
 import type { AgentPresenceDetail } from "@multica/core/agents";
 import type { Agent, ChatPendingTask, Squad } from "@multica/core/types";
@@ -140,6 +141,11 @@ export function useChatWorkspaceController(opts?: {
   isActive?: boolean;
   /** The surface a history pick asks to focus its compose box on. */
   focusSurface?: ComposerFocusSurface;
+  /**
+   * Where the next send is filed: a topic id or "general". Omitted lets the
+   * server file it automatically.
+   */
+  sendTopicId?: string;
 }) {
   const isActive = opts?.isActive ?? true;
   const focusSurface = opts?.focusSurface ?? "page";
@@ -168,6 +174,10 @@ export function useChatWorkspaceController(opts?: {
   );
   const { data: projects = [], isSuccess: projectsLoaded } = useQuery(
     projectListOptions(wsId),
+  );
+  // Topic filtering and filing apply only to a chat that offers topics.
+  const topicsEnabled = useChatTopicsEnabled(
+    activeSessionId ? sessions.find((s) => s.id === activeSessionId) : null,
   );
 
   const currentSession = activeSessionId
@@ -356,6 +366,7 @@ export function useChatWorkspaceController(opts?: {
     onSendAccepted,
     hasUnread: currentHasUnread,
     isStillActiveForRead,
+    sendTopicId: topicsEnabled ? opts?.sendTopicId : undefined,
   });
 
   const { pendingTaskId, requestInputFocus } = conversation;
@@ -449,6 +460,18 @@ export function useChatWorkspaceController(opts?: {
     [requestComposerFocus, focusSurface, selectSession],
   );
 
+  // Previous / Next chat from the keyboard: the same switch, and the cursor
+  // goes to the compose box so typing carries on in the chat that opened.
+  // A keyboard switch focuses on a touch screen too: a hardware keyboard
+  // raises no on-screen one.
+  const handleSelectSessionFromKeyboard = useCallback(
+    (session: { id: string; agent_id: string; project_id?: string | null }) => {
+      requestComposerFocus(session.id, focusSurface, { fromKeyboard: true });
+      selectSession(session);
+    },
+    [requestComposerFocus, focusSurface, selectSession],
+  );
+
   const handleProjectChange = useCallback(
     (projectId: string | null) => {
       if (projectId === activeProjectId) return;
@@ -524,6 +547,7 @@ export function useChatWorkspaceController(opts?: {
     conversation,
     // identity / lists
     wsId,
+    topicsEnabled,
     user,
     agents,
     availableAgents,
@@ -576,6 +600,7 @@ export function useChatWorkspaceController(opts?: {
     handleStartNewChat,
     handleSelectAgent,
     handleSelectSession,
+    handleSelectSessionFromKeyboard,
     handleProjectChange,
     advanceSelectionAfterArchive,
     archiveSession,
@@ -591,12 +616,26 @@ export function useChatWorkspaceController(opts?: {
  */
 export function useChatController(opts?: {
   isActive?: boolean;
+  /**
+   * Show one topic's messages (a topic id, or "general"); null or omitted
+   * shows the whole chat. The server filters, so pagination stays intact.
+   */
+  topicFilter?: string | null;
+  /** Where the next send is filed; see `useChatWorkspaceController`. */
+  sendTopicId?: string;
 }) {
   const isActive = opts?.isActive ?? true;
-  const workspace = useChatWorkspaceController({ isActive, focusSurface: "page" });
+  const workspace = useChatWorkspaceController({
+    isActive,
+    focusSurface: "page",
+    sendTopicId: opts?.sendTopicId,
+  });
+  const topicFilter =
+    workspace.topicsEnabled && workspace.activeSessionId ? opts?.topicFilter ?? null : null;
   const sessionMessages = useChatSessionMessages({
     sessionId: workspace.activeSessionId,
     enabled: isActive,
+    topicFilter,
     pendingTask: workspace.conversation.pendingTask,
     pendingTaskLoading: workspace.conversation.pendingTaskLoading,
     optimisticMessages: workspace.conversation.optimisticMessages,
@@ -611,7 +650,10 @@ export function useChatController(opts?: {
   return {
     ...workspace,
     conversation,
+    topicFilter,
     messages: sessionMessages.messages,
+    messagesFilter: sessionMessages.messagesFilter,
+    messagesStale: sessionMessages.messagesStale,
     showSkeleton: sessionMessages.showSkeleton,
     hasMessages: sessionMessages.hasMessages,
     hasOlderMessages: sessionMessages.hasOlderMessages,

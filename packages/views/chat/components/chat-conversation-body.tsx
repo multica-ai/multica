@@ -87,6 +87,11 @@ export interface ChatConversationBodyProps {
   unmountMessagesWhenInactive?: boolean;
   /** Reveal readiness callback (used by ChatWindow open reveal). */
   onMessagesReady?: () => void;
+  /**
+   * Which slice of the chat the messages are (ChatPage's topic filter). Each
+   * slice is a list of its own, with its own reading position.
+   */
+  messageListScope?: string | null;
   /** Directional enter transition (used by ChatPage archive advance). */
   enterTransition?: ChatMessageEnterTransition | null;
   /** Optional permanent conversation-start header above the message list (Space). */
@@ -150,6 +155,7 @@ export function ChatConversationBody({
   emptyState,
   unmountMessagesWhenInactive = false,
   onMessagesReady,
+  messageListScope = null,
   enterTransition = null,
   listHeader,
   hideWakeupCards,
@@ -196,6 +202,7 @@ export function ChatConversationBody({
     isFetchingOlderMessages = false,
     fetchOlderMessages,
     messagePagesSource,
+    messagesStale = false,
     wakeups,
     handleSend,
     handleStop,
@@ -397,7 +404,9 @@ export function ChatConversationBody({
       key: promotedFromNew ? stableListKeyRef.current.key : (sessionId ?? "__new__"),
     };
   }
-  const messageListKey = stableListKeyRef.current.key;
+  const messageListKey = messageListScope
+    ? `${stableListKeyRef.current.key}:${messageListScope}`
+    : stableListKeyRef.current.key;
 
   return (
     <ChatQuoteContext value={quote}>
@@ -448,6 +457,10 @@ export function ChatConversationBody({
           <ChatMessageList
             key={messageListKey}
             revealKey={sessionId}
+            scrollMemoryKey={
+              sessionId && messageListScope ? `${sessionId}:${messageListScope}` : sessionId
+            }
+            stale={messagesStale}
             enterTransition={enterTransition}
             messages={messages}
             pendingTask={pendingTask}

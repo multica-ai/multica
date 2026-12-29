@@ -21,6 +21,9 @@ describe("paths.workspace(slug)", () => {
     expect(ws.chatWithAgent("agent one")).toBe(
       "/acme/chat?agent=agent%20one",
     );
+    expect(ws.chatTopic("session one", "topic/1")).toBe(
+      "/acme/chat?session=session%20one&topic=topic%2F1",
+    );
     expect(ws.chatSession("session one")).toBe(
       "/acme/chat?session=session%20one",
     );

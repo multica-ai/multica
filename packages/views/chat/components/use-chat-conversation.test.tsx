@@ -9,6 +9,8 @@ import type { Agent, ChatPendingTask, ChatQueuedTask, MemberWithUser } from "@mu
 import {
   resolveChatStatusBannerKind,
   useChatConversation,
+  useChatConversationCore,
+  useChatSessionMessages,
   type UseChatConversationOptions,
 } from "./use-chat-conversation";
 
@@ -751,5 +753,94 @@ describe("useChatConversation shared engine", () => {
         "task-u-1",
       ]),
     );
+  });
+});
+
+describe("sending into a chat topic", () => {
+  const accepted = {
+    message_id: "msg-topic",
+    task_id: TASK_UUID,
+    created_at: "2026-12-21T00:00:00Z",
+    supports_queue: true,
+  };
+
+  beforeEach(() => {
+    registerChatStore(createChatStore({ storage: localStorage }));
+    vi.clearAllMocks();
+    mocks.currentWsId = "ws-1";
+    mocks.listChatDraftRestores.mockResolvedValue({ restores: [] });
+    mocks.listChatMessagesPage.mockResolvedValue({ messages: [], limit: 50, has_more: false });
+    mocks.getPendingChatTask.mockResolvedValue(null);
+    mocks.listChatSessionWakeups.mockResolvedValue([]);
+  });
+
+  it("files the send under the chosen topic and leaves an automatic one to the server", async () => {
+    const qc = makeQueryClient();
+    mocks.sendChatMessage.mockResolvedValue(accepted);
+    const { result, rerender } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: ownedAgent,
+      sendTopicId: "t1",
+    });
+    await act(async () => void (await result.current.handleSend("into T1")));
+    expect(mocks.sendChatMessage.mock.calls[0]?.[3]).toMatchObject({ topicId: "t1" });
+
+    rerender({ sessionId: SESSION_ID, agent: ownedAgent });
+    await act(async () => void (await result.current.handleSend("anywhere")));
+    expect(mocks.sendChatMessage.mock.calls[1]?.[3]).not.toHaveProperty("topicId");
+  });
+
+  it("files nothing for the first message of a new chat", async () => {
+    const qc = makeQueryClient();
+    mocks.sendChatMessage.mockResolvedValue(accepted);
+    const { result } = renderConversation(qc, {
+      sessionId: null,
+      agent: ownedAgent,
+      ensureSession: async () => SESSION_ID,
+      sendTopicId: "t1",
+    });
+    await act(async () => void (await result.current.handleSend("hello")));
+    expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.sendChatMessage.mock.calls[0]?.[3]).not.toHaveProperty("topicId");
+  });
+
+  it.each([
+    ["t1", "t1", true],
+    ["t2", "t1", false],
+    ["general", "general", true],
+    ["general", "t1", false],
+    [undefined, "t1", true],
+  ])("shows an in-flight send to %s in the %s view: %s", async (target, topicFilter, shown) => {
+    const qc = makeQueryClient();
+    qc.setQueryData(chatKeys.messagesPageForTopic(SESSION_ID, topicFilter), {
+      pages: [{ messages: [], limit: 50, has_more: false }],
+      pageParams: [null],
+    });
+    mocks.sendChatMessage.mockReturnValue(new Promise(() => {}));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => {
+        const core = useChatConversationCore({
+          sessionId: SESSION_ID,
+          agent: ownedAgent,
+          sendTopicId: target,
+        });
+        const session = useChatSessionMessages({
+          sessionId: SESSION_ID,
+          topicFilter,
+          pendingTask: core.pendingTask,
+          optimisticMessages: core.optimisticMessages,
+          optimisticBaselineById: core.optimisticBaselineById,
+        });
+        return { core, session };
+      },
+      { wrapper },
+    );
+    act(() => {
+      void result.current.core.handleSend("on its way");
+    });
+    expect(result.current.session.messages.map((m) => m.content)).toEqual(shown ? ["on its way"] : []);
   });
 });

@@ -36,11 +36,33 @@ history, bottom-bar chips, bottom-bar history and Ask Multica. In each case
 `document.activeElement` must be the compose editor, and typing must land in it.
 A page load, a reload and Back/Forward must leave focus alone, and so must a
 switch on a touch screen (`hasTouch`, `pointer: coarse`), where focusing would
-raise the keyboard over the conversation. Same synthetic boundaries as the
+raise the keyboard over the conversation. With the chat topics flag on, a topic
+picked in the rail (click and Enter) must land in the compose editor too, while
+a `&topic=` link and a topic's actions menu must not move focus there. Same synthetic boundaries as the
 chat session lists; only unanswered chat calls fail it.
 
 ```bash
 PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test --config=playwright.perf.config.ts chat-compose-focus.spec.ts
+```
+
+## Chat keyboard navigation
+
+`chat-keyboard-nav.spec.ts` checks Previous chat and Next chat (`⌘[` / `⌘]`
+on macOS, `Ctrl+[` / `Ctrl+]` on Windows and Linux; the spec sets the browser's
+platform for each). On the Chat page they step through the list from the
+compose box, skip the archived chat and stop at either end; in the floating
+window they step through the bottom bar's chips; from the sidebar's Chat list
+they open the next chat in Chat. After every step `document.activeElement` must
+be the compose editor. Caret and selection keys in the compose box must still
+edit the text, and outside a chat the keys must stay Go back and Go forward.
+With the chat topics flag on, Previous topic and Next topic (`⌥⌘[` / `⌥⌘]` in a
+browser on macOS, `Ctrl+Shift+[` / `Ctrl+Shift+]` on Windows and Linux) step
+through All messages, General and the open topics, skip the closed topic, stop
+at either end and keep the cursor in the compose box.
+Same synthetic boundaries as the chat session lists.
+
+```bash
+PLAYWRIGHT_BASE_URL=http://localhost:3000 pnpm exec playwright test --config=playwright.perf.config.ts chat-keyboard-nav.spec.ts
 ```
 
 ## Agent recent work

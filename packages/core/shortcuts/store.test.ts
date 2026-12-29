@@ -108,6 +108,42 @@ describe("shortcut store", () => {
     expect(findShortcutConflict("goChat", custom)).toBe("goInbox");
   });
 
+  it("lets Previous / Next chat share Go back / Go forward's keys, and nothing else", () => {
+    const back = createShortcutChord("[", { primary: true });
+    const forward = createShortcutChord("]", { primary: true });
+    expect(findShortcutConflict("previousChat", back)).toBeNull();
+    expect(findShortcutConflict("goBack", back)).toBeNull();
+    expect(findShortcutConflict("nextChat", forward)).toBeNull();
+    // Crossed over, or on any other action, the key is taken.
+    expect(findShortcutConflict("previousChat", forward)).toBe("nextChat");
+    expect(findShortcutConflict("goBack", forward)).toBe("nextChat");
+    expect(findShortcutConflict("createIssue", back)).toBe("previousChat");
+    expect(findShortcutConflict("nextChat", createShortcutChord("K", { primary: true }))).toBe("openSearch");
+  });
+
+  it("resolves Previous / Next topic to the platform's default, and keeps no override for it", () => {
+    const option = createShortcutChord("[", { primary: true, alt: true });
+    const shift = createShortcutChord("{", { primary: true, shift: true });
+    configureShortcutPlatform("macos");
+    configureShortcutRuntime("web");
+    expect(getShortcut("previousTopic")).toEqual(option);
+    expect(getShortcut("nextTopic")).toEqual(createShortcutChord("]", { primary: true, alt: true }));
+    // Re-recording the default is not an override.
+    useShortcutStore.getState().setShortcut("previousTopic", option);
+    expect(useShortcutStore.getState().overrides).toEqual({});
+    // A browser on macOS never passes ⇧⌘[ on, so it can't be recorded there.
+    useShortcutStore.getState().setShortcut("previousTopic", shift);
+    expect(getShortcut("previousTopic")).toEqual(option);
+    // The topic keys are taken for other actions.
+    expect(findShortcutConflict("createIssue", option)).toBe("previousTopic");
+    configureShortcutRuntime("desktop");
+    expect(getShortcut("previousTopic")).toEqual(shift);
+    configureShortcutPlatform("windows");
+    configureShortcutRuntime("web");
+    expect(getShortcut("nextTopic")).toEqual(createShortcutChord("}", { primary: true, shift: true }));
+    expect(findShortcutConflict("previousChat", shift)).toBe("previousTopic");
+  });
+
   it("treats an Option chord saved under its glyph as taken by the same keypress", () => {
     configureShortcutPlatform("macos");
     useShortcutStore.getState().setShortcut(

@@ -24,6 +24,7 @@ import type { NodeViewProps } from "@tiptap/react";
 import { IssueMentionCard } from "../../issues/components/issue-mention-card";
 import { ProjectMentionCard } from "../../projects/components/project-mention-card";
 import { DocMentionCard } from "../../docs/components/doc-mention-card";
+import { ChatTopicMentionCard } from "../../chat/components/chat-topic-mention-card";
 
 export function MentionView({ node }: NodeViewProps) {
   const { type, id, label } = node.attrs;
@@ -63,6 +64,18 @@ export function MentionView({ node }: NodeViewProps) {
         onClick={(e: React.MouseEvent) => e.stopPropagation()}
       >
         <DocMentionCard docId={id} fallbackLabel={label} />
+      </NodeViewWrapper>
+    );
+  }
+
+  if (type === "topic") {
+    return (
+      <NodeViewWrapper
+        as="span"
+        className="inline align-middle"
+        onClick={(e: React.MouseEvent) => e.stopPropagation()}
+      >
+        <ChatTopicMentionCard topicId={id} fallbackLabel={label} />
       </NodeViewWrapper>
     );
   }

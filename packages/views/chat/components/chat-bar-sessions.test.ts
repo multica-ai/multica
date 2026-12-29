@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ChatSession } from "@multica/core/types";
-import { chatActivity, selectChatBarSessions } from "./chat-bar-sessions";
+import { chatActivity, chatBarOrder, selectChatBarSessions } from "./chat-bar-sessions";
 
 function session(id: string, minute: number, overrides: Partial<ChatSession> = {}): ChatSession {
   const at = new Date(Date.UTC(2026, 10, 11, 8, minute)).toISOString();
@@ -156,5 +156,25 @@ describe("selectChatBarSessions", () => {
     });
 
     expect(ids(visible)).toEqual(["only"]);
+  });
+});
+
+describe("chatBarOrder", () => {
+  it("lists every chip, overflow included, newest first, without pulling the open chat forward", () => {
+    const sessions = Array.from({ length: 7 }, (_, i) => session(`c${i}`, i, { has_unread: i !== 3 }));
+    const order = chatBarOrder({
+      sessions: [...sessions, session("archived", 30, { has_unread: true, status: "archived" })],
+      runningSessionIds: new Set(),
+      // The oldest chip is open: the bar shows it first, the order keeps its place.
+      openSessionId: "c0",
+      kept: [],
+      dismissed: {},
+    });
+    expect(order.map((s) => s.id)).toEqual(["c6", "c5", "c4", "c2", "c1", "c0"]);
+    expect(
+      ids(
+        select({ sessions, openSessionId: "c0" }).visible,
+      )[0],
+    ).toBe("c0");
   });
 });

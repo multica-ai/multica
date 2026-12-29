@@ -50,6 +50,13 @@ export const chatKeys = {
   messages: (sessionId: string) => [...chatKeys.messagesAll(), sessionId] as const,
   messagesPageAll: () => ["chat", "messages-page"] as const,
   messagesPage: (sessionId: string) => [...chatKeys.messagesPageAll(), sessionId] as const,
+  /**
+   * One topic's page of a session (`filter` is a topic id or "general").
+   * Nested under `messagesPage(sessionId)` so every invalidation of the
+   * session's transcript reaches the filtered views too.
+   */
+  messagesPageForTopic: (sessionId: string, filter: string) =>
+    [...chatKeys.messagesPage(sessionId), "topic", filter] as const,
   pendingTaskAll: () => ["chat", "pending-task"] as const,
   pendingTask: (sessionId: string) => [...chatKeys.pendingTaskAll(), sessionId] as const,
   /** Client-only marker: this session's last turn awaits a quick-actions supplement. */
@@ -155,11 +162,25 @@ export function chatMessagesOptions(sessionId: string) {
   });
 }
 
-export function chatMessagesPageOptions(sessionId: string, limit = 50) {
+/**
+ * A session's transcript, newest page first. `topicFilter` (a topic id, or
+ * "general") asks the server for one topic's messages; null is the whole chat.
+ */
+export function chatMessagesPageOptions(
+  sessionId: string,
+  limit = 50,
+  topicFilter: string | null = null,
+) {
   return infiniteQueryOptions({
-    queryKey: chatKeys.messagesPage(sessionId),
+    queryKey: topicFilter
+      ? chatKeys.messagesPageForTopic(sessionId, topicFilter)
+      : chatKeys.messagesPage(sessionId),
     queryFn: ({ pageParam }) =>
-      api.listChatMessagesPage(sessionId, { before: pageParam, limit }),
+      api.listChatMessagesPage(sessionId, {
+        before: pageParam,
+        limit,
+        ...(topicFilter ? { topicId: topicFilter } : {}),
+      }),
     initialPageParam: null as { created_at: string; id: string } | null,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? lastPage.next_cursor ?? undefined : undefined,
@@ -370,6 +391,20 @@ export function holdChatSession(qc: QueryClient, sessionId: string): () => void 
   ];
   const releases = observers.map((observer) => observer.subscribe(() => {}));
   return () => releases.forEach((release) => release());
+}
+
+/**
+ * Warms the first page of one filter of a chat (null: all messages, a topic
+ * id, or "general") under the key the conversation reads, so switching the
+ * topics rail to it renders from cache. Already cached pages cost nothing.
+ */
+export function prefetchChatMessagesPage(
+  qc: QueryClient,
+  sessionId: string,
+  topicFilter: string | null,
+): Promise<void> {
+  if (!sessionId) return Promise.resolve();
+  return qc.prefetchInfiniteQuery(chatMessagesPageOptions(sessionId, 50, topicFilter));
 }
 
 export function myChatWakeupsOptions(wsId: string) {

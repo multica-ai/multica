@@ -11,6 +11,9 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { useRequiredWorkspaceSlug, useWorkspacePaths } from "@multica/core/paths";
 import { getCurrentSlug } from "@multica/core/platform";
 import { useChatStore } from "@multica/core/chat";
+import { sortChatSessions } from "@multica/core/chat/queries";
+import { useFeatureEnabled } from "@multica/core/config";
+import { CHAT_TOPICS_FLAG } from "@multica/core/feature-flags";
 import type { Agent, ChatSession } from "@multica/core/types";
 import { ActorAvatar } from "../common/actor-avatar";
 import { CollectionPageState } from "../layout/collection-page";
@@ -28,15 +31,37 @@ import { ChatWakeupStrip } from "./components/chat-wakeups";
 import { ChatThreadList } from "./components/chat-thread-list";
 import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
+import { ChatTopicEmptyState, isEmptyTopicView } from "./components/chat-topic-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
 import { useChatContextItems } from "./components/use-chat-context-items";
 import { useComposerFocusRequest } from "./components/use-chat-input-focus";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
+import {
+  stepChat,
+  TOPIC_STEP_ACTIONS,
+  useChatSwitchShortcuts,
+} from "./components/use-chat-switch-shortcuts";
 import { useRegisterCommandBarContext } from "../search/register-context";
 import { CollapsibleSlot } from "./components/collapsible-slot";
 import { IssuePeekHost } from "../issues/components/issue-peek";
 import { ChatPeekScope } from "./components/chat-peek-scope";
+import {
+  ChatTopicsHeaderButton,
+  ChatTopicsRail,
+  ChatTopicsSplit,
+  useChatTopicsRail,
+} from "./components/chat-topics-rail";
+import { ChatTopicComposerChip } from "./components/chat-topic-composer-chip";
+import {
+  sendTopicIdForTarget,
+  topicRailFilters,
+  topicTargetForFilter,
+  useChatTopicMerges,
+  useChatTopics,
+  type ChatTopicFilter,
+  type ChatTopicTarget,
+} from "./components/use-chat-topics";
 
 /**
  * Chat tab — the first-class two-pane surface (thread list on the left,
@@ -71,9 +96,64 @@ export function ChatPage() {
   const isCompact = useIsCompact();
 
   const isSurfaceActive = isCurrentChatRoute && getCurrentSlug() === workspaceSlug;
+
+  // Topics (behind the chat_topics flag, never for channel-bound chats). The
+  // selected topic lives in the URL (`&topic=<id|general>`) and filters the
+  // transcript on the server; the composer chip says where the next message
+  // goes and follows the selection. The controller drops both when the open
+  // chat has no topics.
+  const topicsFlag = useFeatureEnabled(CHAT_TOPICS_FLAG, false);
+  const urlTopic = searchParams.get("topic") || null;
+  const [composerTarget, setComposerTarget] = useState<ChatTopicTarget>(() =>
+    topicTargetForFilter(urlTopic),
+  );
+
   const c = useChatController({
     isActive: isSurfaceActive,
+    topicFilter: urlTopic,
+    sendTopicId: sendTopicIdForTarget(composerTarget),
   });
+  const topicsEnabled = c.topicsEnabled ?? false;
+  const topicFilter: ChatTopicFilter = c.topicFilter ?? null;
+  // The filter of the messages on screen: the previous one while the new
+  // filter's first page loads, so the pane never empties between filters.
+  const shownFilter: ChatTopicFilter = c.messagesStale ? (c.messagesFilter ?? null) : topicFilter;
+  const targetScope = `${c.activeSessionId ?? ""}:${topicFilter ?? ""}`;
+  const [prevTargetScope, setPrevTargetScope] = useState(targetScope);
+  if (targetScope !== prevTargetScope) {
+    setPrevTargetScope(targetScope);
+    setComposerTarget(topicTargetForFilter(topicFilter));
+  }
+  // A merged topic's view and composer target follow it into the target,
+  // whether this client merged it or another one did.
+  const topicMerges = useChatTopicMerges(c.activeSessionId, topicsEnabled);
+  const filterMergedInto = topicFilter ? topicMerges[topicFilter] : undefined;
+  const targetMergedInto = topicMerges[composerTarget];
+  if (targetMergedInto && !filterMergedInto) setComposerTarget(targetMergedInto);
+  // A deep link to a topic (a mention chip) opens the rail on it.
+  const topicsRail = useChatTopicsRail({ selection: topicFilter });
+  const setTopicFilter = (filter: ChatTopicFilter) => {
+    if (!c.activeSessionId) return;
+    replace(
+      filter
+        ? wsPaths.chatTopic(c.activeSessionId, filter)
+        : wsPaths.chatSession(c.activeSessionId),
+    );
+  };
+  // Picking a topic in the rail puts the cursor in the compose box, like
+  // picking a chat (`useComposerFocusRequest`). A `&topic=` link, a merge and
+  // a page load change the filter without asking. Neither does a pick in the
+  // compact sheet, which stays open over the compose box.
+  const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
+  const pickTopic = (filter: ChatTopicFilter) => {
+    if (c.activeSessionId && !topicsRail.isMobile) requestComposerFocus(c.activeSessionId, "page");
+    setTopicFilter(filter);
+  };
+  const activeSessionId = c.activeSessionId;
+  useEffect(() => {
+    if (!filterMergedInto || !activeSessionId || !isSurfaceActive) return;
+    replace(wsPaths.chatTopic(activeSessionId, filterMergedInto));
+  }, [filterMergedInto, activeSessionId, isSurfaceActive, replace, wsPaths]);
   const prefetchSession = useChatSessionPrefetch({
     wsId: c.wsId,
     sessions: c.sessions,
@@ -96,7 +176,7 @@ export function ChatPage() {
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
   const urlNew = searchParams.get("new") === "1";
-  const pendingListSelection = useRef<ChatSession | null>(null);
+  const pendingListSelection = useRef<{ session: ChatSession; fromKeyboard: boolean } | null>(null);
   // Back or Forward just landed on the bare list entry.
   const steppedToList = useRef(false);
 
@@ -128,8 +208,9 @@ export function ChatPage() {
     // shows the list instead of returning to the chat the user just left.
     const steppedBack = isCompact && steppedToList.current;
     steppedToList.current = false;
-    if (selection && selection.id === urlSession) {
-      c.handleSelectSession(selection);
+    if (selection && selection.session.id === urlSession) {
+      if (selection.fromKeyboard) c.handleSelectSessionFromKeyboard(selection.session);
+      else c.handleSelectSession(selection.session);
       return;
     }
     if (resumesLastChat && !steppedBack) return;
@@ -238,11 +319,15 @@ export function ChatPage() {
       ? sessionTransition.direction
       : null;
 
-  const handleSelect = (session: ChatSession) => {
+  const openSession = (
+    session: ChatSession,
+    direction: ChatMessageEnterTransition,
+    fromKeyboard: boolean,
+  ) => {
     if (pendingListSelection.current) return;
     supersedeAgentIntent();
     if (session.id !== c.activeSessionId) {
-      setSessionTransition({ sessionId: session.id, direction: "fade" });
+      setSessionTransition({ sessionId: session.id, direction });
     }
     setComposingNew(false);
     if (
@@ -254,12 +339,56 @@ export function ChatPage() {
       !urlAgent
     ) {
       // Let the URL commit before showing the conversation's Back button.
-      pendingListSelection.current = session;
+      pendingListSelection.current = { session, fromKeyboard };
       pushWithReturnPath(`${wsPaths.chat()}?session=${session.id}`);
       return;
     }
-    c.handleSelectSession(session);
+    if (fromKeyboard) c.handleSelectSessionFromKeyboard(session);
+    else c.handleSelectSession(session);
   };
+  const handleSelect = (session: ChatSession) => openSession(session, "fade", false);
+
+  // Previous / Next chat: the chat above or below the open one in the list,
+  // archived chats left out as the list leaves them out. The pane glides the
+  // way the list moved, as it does when archiving advances.
+  useChatSwitchShortcuts({
+    scope: "page",
+    enabled: isSurfaceActive,
+    onStep: (step) => {
+      const ordered = sortChatSessions(c.sessions.filter((s) => s.status !== "archived"));
+      const targetId = stepChat(ordered.map((s) => s.id), c.activeSessionId, step);
+      const target = ordered.find((s) => s.id === targetId);
+      if (target) openSession(target, step === "next" ? "next" : "prev", true);
+    },
+  });
+
+  // Previous / Next topic: the open chat's topics in the rail's order (All
+  // messages, General, the open topics), whether or not the rail is showing.
+  // From a closed topic, Next goes to All messages and Previous to the last
+  // open topic. The cursor stays in, or moves to, the compose box.
+  const { open: openTopics } = useChatTopics(c.activeSessionId, topicsEnabled);
+  // Where the last step went, until the URL and the filter read from it catch
+  // up: a quick second press counts from there, not from the topic still shown.
+  const steppedToRef = useRef<{ filter: ChatTopicFilter } | null>(null);
+  useEffect(() => {
+    steppedToRef.current = null;
+  }, [topicFilter, c.activeSessionId]);
+  useChatSwitchShortcuts({
+    scope: "page",
+    enabled: isSurfaceActive && topicsEnabled && !!c.activeSessionId,
+    actions: TOPIC_STEP_ACTIONS,
+    onStep: (step) => {
+      if (!c.activeSessionId) return;
+      // stepChat takes ids; All messages (null) goes in as "".
+      const ids = topicRailFilters(openTopics).map((filter) => filter ?? "");
+      const from = steppedToRef.current ? steppedToRef.current.filter : topicFilter;
+      const target = stepChat(ids, from ?? "", step);
+      if (target === null) return;
+      steppedToRef.current = { filter: target || null };
+      requestComposerFocus(c.activeSessionId, "page", { fromKeyboard: true });
+      setTopicFilter(target || null);
+    },
+  });
 
   const handleArchive = (session: ChatSession) => {
     supersedeAgentIntent();
@@ -436,6 +565,75 @@ export function ChatPage() {
     </IconButton>
   ) : null;
 
+  // The conversation below its header: the transcript, banners, queue and
+  // composer. Beside the topics rail when the chat offers topics.
+  const conversationBody = (
+    <ChatConversationBody
+      conversation={c.conversation}
+      messageListScope={shownFilter}
+      enterTransition={activeTransition}
+      allowBodyFocusRedirect
+      onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
+      inputContextItems={contextItems}
+      extraFocusRequest={composerFocus.focusRequest}
+      appliedFocusRequest={composerFocus.appliedFocusRequest}
+      onFocusRequestApplied={composerFocus.onFocusRequestApplied}
+      onComposerDraftLoaded={composerFocus.onDraftLoaded}
+      inputLeftAdornment={
+        topicsEnabled && c.activeSessionId ? (
+          <ChatTopicComposerChip
+            sessionId={c.activeSessionId}
+            target={composerTarget}
+            onTargetChange={setComposerTarget}
+            disabled={c.isSessionArchived}
+          />
+        ) : undefined
+      }
+      emptyState={
+        c.activeSessionId &&
+        shownFilter &&
+        isEmptyTopicView({ topicsEnabled, topicFilter: shownFilter, session: c.currentSession }) ? (
+          <div
+            key={`${c.activeSessionId}:${shownFilter}`}
+            aria-busy={c.messagesStale || undefined}
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150 ease-ui-out motion-reduce:transition-none",
+              c.messagesStale && "opacity-60",
+            )}
+          >
+            <ChatTopicEmptyState sessionId={c.activeSessionId} filter={shownFilter} />
+          </div>
+        ) : (
+          <div
+            key={c.activeSessionId ?? "new"}
+            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
+          >
+            <EmptyState
+              agent={c.activeAgent}
+              hasSessions={c.sessions.length > 0}
+              onPickPrompt={c.sendConversationStarter}
+            />
+          </div>
+        )
+      }
+      hideActiveWakeupCards
+      beforeQueueSlot={
+        <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
+          {v1Enabled && c.activeSessionId ? (
+            <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+          ) : (
+            <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
+          )}
+        </CollapsibleSlot>
+      }
+      inputProjects={c.projects}
+      inputProjectId={c.activeProjectId}
+      inputProjectContextUnsupported={c.projectContextUnsupported}
+      onInputProjectChange={changeProjectContext}
+      inputIsProjectUpdating={c.isProjectUpdating}
+    />
+  );
+
   const conversation = (
     <div className="flex flex-1 flex-col min-h-0 @container">
       {c.currentSession ? (
@@ -463,6 +661,16 @@ export function ChatPage() {
           agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
+          topicsControl={
+            topicsEnabled ? (
+              <ChatTopicsHeaderButton
+                ref={topicsRail.buttonRef}
+                sessionId={c.currentSession.id}
+                open={topicsRail.open}
+                onToggle={topicsRail.toggle}
+              />
+            ) : undefined
+          }
         />
       ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
         // Keep the 48px header band reserved while the active session row
@@ -472,45 +680,29 @@ export function ChatPage() {
           {null}
         </PageHeader>
       ) : null}
-
-      <ChatConversationBody
-        conversation={c.conversation}
-        enterTransition={activeTransition}
-        allowBodyFocusRedirect
-        onNewChat={c.activeAgent ? () => startNewChat(c.activeAgent) : undefined}
-        inputContextItems={contextItems}
-        extraFocusRequest={composerFocus.focusRequest}
-        appliedFocusRequest={composerFocus.appliedFocusRequest}
-        onFocusRequestApplied={composerFocus.onFocusRequestApplied}
-        onComposerDraftLoaded={composerFocus.onDraftLoaded}
-        emptyState={
-          <div
-            key={c.activeSessionId ?? "new"}
-            className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", emptyEnterClass)}
-          >
-            <EmptyState
-              agent={c.activeAgent}
-              hasSessions={c.sessions.length > 0}
-              onPickPrompt={c.sendConversationStarter}
-            />
-          </div>
-        }
-        hideActiveWakeupCards
-        beforeQueueSlot={
-          <CollapsibleSlot slotKey="chat-wakeup-slot" visible={hasActiveWakeup}>
-            {v1Enabled && c.activeSessionId ? (
-              <V1ChatFollowupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
-            ) : (
-              <ChatWakeupStrip sessionId={c.activeSessionId} wakeups={c.wakeups} />
-            )}
-          </CollapsibleSlot>
-        }
-        inputProjects={c.projects}
-        inputProjectId={c.activeProjectId}
-        inputProjectContextUnsupported={c.projectContextUnsupported}
-        onInputProjectChange={changeProjectContext}
-        inputIsProjectUpdating={c.isProjectUpdating}
-      />
+      {topicsFlag ? (
+        <ChatTopicsSplit
+          controller={topicsRail}
+          railLabel={t(($) => $.topics.rail_title)}
+          rail={
+            topicsEnabled && c.activeSessionId ? (
+              <ChatTopicsRail
+                sessionId={c.activeSessionId}
+                filter={topicFilter}
+                onFilterChange={setTopicFilter}
+                onPick={pickTopic}
+                onClose={() => topicsRail.setOpen(false, { returnFocus: true })}
+                focusRequest={topicsRail.focusRequest}
+                readOnly={c.isSessionArchived}
+              />
+            ) : null
+          }
+        >
+          {conversationBody}
+        </ChatTopicsSplit>
+      ) : (
+        conversationBody
+      )}
     </div>
   );
 

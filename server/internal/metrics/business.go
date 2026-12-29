@@ -68,6 +68,8 @@ type BusinessMetrics struct {
 	chatClaimSessionFallbackNeeded prometheus.Counter
 	chatClaimSessionFallbackResult *prometheus.CounterVec
 	chatClaimResumeQueryDuration   *prometheus.HistogramVec
+	chatTopicRouter                *prometheus.CounterVec
+	chatTopicRouterDuration        *prometheus.HistogramVec
 	runtimeSweepStageDuration      *prometheus.HistogramVec
 	runtimeSweepCandidateRows      *prometheus.CounterVec
 	runtimeSweepRowsChanged        *prometheus.CounterVec
@@ -261,6 +263,19 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Help:      "Duration of chat-claim resume-history queries by fixed query name.",
 			Buckets:   chatClaimResumeQueryDurationBuckets,
 		}, metricLabels("multica_chat_claim_resume_query_duration_seconds")),
+		chatTopicRouter: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica",
+			Subsystem: "chat_topic",
+			Name:      "router_total",
+			Help:      "Total chat topic router calls by result (hit, new, general, or failure).",
+		}, metricLabels("multica_chat_topic_router_total")),
+		chatTopicRouterDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "multica",
+			Subsystem: "chat_topic",
+			Name:      "router_duration_seconds",
+			Help:      "Duration of chat topic router calls by result.",
+			Buckets:   chatClaimResumeQueryDurationBuckets,
+		}, metricLabels("multica_chat_topic_router_duration_seconds")),
 		runtimeSweepStageDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica",
 			Subsystem: "runtime_sweeper",
@@ -432,6 +447,8 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.chatClaimSessionFallbackNeeded,
 		m.chatClaimSessionFallbackResult,
 		m.chatClaimResumeQueryDuration,
+		m.chatTopicRouter,
+		m.chatTopicRouterDuration,
 		m.runtimeSweepStageDuration,
 		m.runtimeSweepCandidateRows,
 		m.runtimeSweepRowsChanged,
@@ -931,6 +948,18 @@ func (m *BusinessMetrics) recordChatClaimSessionFallbackResult(result string) {
 		return
 	}
 	m.chatClaimSessionFallbackResult.WithLabelValues(result).Inc()
+}
+
+// RecordChatTopicRouter records one chat topic router call: its result (hit,
+// new, general or failure) and how long it took.
+func (m *BusinessMetrics) RecordChatTopicRouter(result string, seconds float64) {
+	if m == nil {
+		return
+	}
+	m.chatTopicRouter.WithLabelValues(result).Inc()
+	if seconds >= 0 {
+		m.chatTopicRouterDuration.WithLabelValues(result).Observe(seconds)
+	}
 }
 
 func (m *BusinessMetrics) observeChatClaimResumeQuery(query string, seconds float64) {

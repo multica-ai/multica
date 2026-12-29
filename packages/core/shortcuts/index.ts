@@ -8,6 +8,8 @@ export {
   isFixedShortcutConflictId,
   shortcutFirstStep,
   shortcutFromEvent,
+  shortcutActionsShareKey,
+  getDefaultShortcut,
   shortcutChordEquals,
   shortcutMatchesEvent,
   shortcutModifiersMatchEvent,

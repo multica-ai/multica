@@ -18,6 +18,7 @@ import { StatusIcon } from "../../issues/components/status-icon";
 import { useLocale, useT } from "../../i18n";
 import { CHAT_COLUMN, CHAT_GUTTER } from "./chat-column";
 import { WakeupTimingEditor } from "./chat-wakeup-timing-editor";
+import { ChatMessageTopicChip } from "./chat-message-topic-chip";
 
 const EMPTY: ChatWakeup[] = [];
 const MINUTE = 60_000;
@@ -698,6 +699,7 @@ export function ChatWakeupDivider({ message, wakeup }: { message: ChatMessage; w
       <span className="min-w-0 truncate">
         {suffix ? `${reason} · ${suffix}` : reason}
       </span>
+      <ChatMessageTopicChip message={message} className="shrink-0" />
       <span aria-hidden className="h-px flex-1 bg-surface-border" />
     </div>
   );
