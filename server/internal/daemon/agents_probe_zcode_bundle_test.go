@@ -5,10 +5,74 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
+
+func TestZcodeDesktopBundlePathsFor(t *testing.T) {
+	const home = "/home/jane"
+	local := filepath.Join(home, "AppData", "Local")
+	macBundle := filepath.Join("ZCode.app", "Contents", "Resources", "glm", "zcode.cjs")
+	for _, tc := range []struct {
+		name, goos string
+		env        map[string]string
+		want       []string
+	}{
+		{"windows", "windows", map[string]string{"LOCALAPPDATA": local, "ProgramFiles": "/pf", "ProgramW6432": "/pf"}, []string{
+			filepath.Join(local, "Programs", "ZCode", "ZCode.exe"),
+			filepath.Join("/pf", "ZCode", "ZCode.exe"),
+		}},
+		{"windows without LOCALAPPDATA", "windows", nil, []string{
+			filepath.Join(local, "Programs", "ZCode", "ZCode.exe"),
+		}},
+		{"darwin", "darwin", nil, []string{
+			filepath.Join("/Applications", macBundle),
+			filepath.Join(home, "Applications", macBundle),
+		}},
+		{"linux", "linux", nil, []string{"/opt/ZCode/zcode"}},
+		{"other", "freebsd", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := zcodeDesktopBundlePathsFor(tc.goos, envFrom(tc.env), home); !slices.Equal(got, tc.want) {
+				t.Fatalf("paths = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbeAgentCLIsDiscoversWindowsZCodeDesktop(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the probe reads the host's own layout")
+	}
+	localAppData := t.TempDir()
+	bin := filepath.Join(localAppData, "Programs", "ZCode", "ZCode.exe")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origResolve := resolveAgentsViaLoginShell
+	t.Cleanup(func() { resolveAgentsViaLoginShell = origResolve })
+	resolveAgentsViaLoginShell = func([]string) map[string]string { return map[string]string{} }
+	resetShellResolveCacheForTest(t)
+	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("ProgramFiles", t.TempDir())
+	t.Setenv("ProgramW6432", "")
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("MULTICA_ZCODE_PATH", "")
+
+	if entry, ok := probeAgentCLIs()["zcode"]; !ok || entry.Path != bin || entry.Command != "zcode" {
+		t.Fatalf("discovered ZCode = %+v, present = %v", entry, ok)
+	}
+	// An explicit but wrong override must not silently select the Desktop app.
+	t.Setenv("MULTICA_ZCODE_PATH", filepath.Join(localAppData, "missing", "ZCode.exe"))
+	if entry, ok := probeAgentCLIs()["zcode"]; ok {
+		t.Fatalf("invalid MULTICA_ZCODE_PATH fell back to %q", entry.Path)
+	}
+}
 
 func TestProbeAgentCLIsDiscoversZCodeAppBundle(t *testing.T) {
 	if runtime.GOOS != "darwin" {
