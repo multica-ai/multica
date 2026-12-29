@@ -153,8 +153,8 @@ export default function NewIssueModal() {
           />
           <CreateFormAttributeRow />
           {isParkedWithAgent && assignee && (
-            <View className="flex-row items-center justify-between gap-2 rounded-lg border border-border bg-secondary/60 px-3 py-2">
-              <View className="flex-1 flex-row items-center gap-2">
+            <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-2 rounded-lg border border-border bg-secondary/60 px-3 py-2">
+              <View className="flex-1 min-w-[160px] flex-row items-center gap-2">
                 <Ionicons name="pause-circle-outline" size={16} color={mutedFg} />
                 <Text className="flex-1 text-xs text-foreground">
                   {t("parked.create_hint", {
@@ -165,9 +165,12 @@ export default function NewIssueModal() {
               </View>
               <Pressable
                 onPress={() => setStatus("todo")}
-                className="rounded-md px-2 py-1 active:bg-secondary"
+                className="shrink-0 max-w-full rounded-md px-2 py-1 active:bg-secondary"
               >
-                <Text className="text-xs font-medium text-primary">
+                <Text
+                  className="text-xs font-medium text-primary"
+                  numberOfLines={1}
+                >
                   {t("parked.switch_to_todo")}
                 </Text>
               </Pressable>

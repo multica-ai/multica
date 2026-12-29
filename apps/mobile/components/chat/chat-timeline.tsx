@@ -29,6 +29,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { useT } from "@/lib/i18n";
 
 interface Props {
@@ -55,7 +56,11 @@ export function ChatTimeline({ items, isStreaming = false }: Props) {
         >
           <Ionicons name="chevron-forward" size={12} color="#71717a" />
           {isStreaming ? <StreamingDot /> : null}
-          <Text className="text-xs text-muted-foreground">
+          <Text
+            className="text-xs text-muted-foreground shrink"
+            numberOfLines={1}
+            style={TABULAR_NUMS}
+          >
             {t("timeline.steps_count", { count: processSteps.length })}
           </Text>
         </View>
@@ -134,14 +139,21 @@ function ToolCallRow({ item }: { item: TaskMessagePayload }) {
   // wrapping a static row in Collapsible adds a wasted tap target.
   if (!hasInput) {
     return (
-      <View className="py-0.5 flex-row items-center gap-1.5">
+      <View className="py-0.5 flex-row items-center gap-1.5 min-w-0">
         <View style={{ width: 12 }} />
-        <Text className="text-xs font-medium text-foreground">
+        <Text
+          className={
+            summary
+              ? "text-xs font-medium text-foreground shrink-0 max-w-[45%]"
+              : "flex-1 min-w-0 text-xs font-medium text-foreground"
+          }
+          numberOfLines={1}
+        >
           {item.tool ?? t("timeline.tool")}
         </Text>
         {summary ? (
           <Text
-            className="flex-1 text-xs text-muted-foreground"
+            className="flex-1 min-w-0 text-xs text-muted-foreground"
             numberOfLines={1}
           >
             {summary}
@@ -153,14 +165,21 @@ function ToolCallRow({ item }: { item: TaskMessagePayload }) {
   return (
     <Collapsible>
       <CollapsibleTrigger asChild>
-        <View className="py-0.5 flex-row items-center gap-1.5 active:opacity-70">
+        <View className="py-0.5 flex-row items-center gap-1.5 min-w-0 active:opacity-70">
           <Ionicons name="chevron-forward" size={12} color="#71717a" />
-          <Text className="text-xs font-medium text-foreground">
+          <Text
+            className={
+              summary
+                ? "text-xs font-medium text-foreground shrink-0 max-w-[45%]"
+                : "flex-1 min-w-0 text-xs font-medium text-foreground"
+            }
+            numberOfLines={1}
+          >
             {item.tool ?? t("timeline.tool")}
           </Text>
           {summary ? (
             <Text
-              className="flex-1 text-xs text-muted-foreground"
+              className="flex-1 min-w-0 text-xs text-muted-foreground"
               numberOfLines={1}
             >
               {summary}
