@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,21 @@ import (
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+type stubHandlerRollingSummaryLLM struct {
+	enabled bool
+	calls   int
+	prompts []string
+	reply   string
+}
+
+func (s *stubHandlerRollingSummaryLLM) Enabled() bool { return s.enabled }
+
+func (s *stubHandlerRollingSummaryLLM) GenerateText(_ context.Context, _, _, userPrompt string) (string, error) {
+	s.calls++
+	s.prompts = append(s.prompts, userPrompt)
+	return s.reply, nil
+}
 
 func TestCompactProjectChat_PermissionsAndHandoff(t *testing.T) {
 	if testHandler == nil {
@@ -176,18 +192,18 @@ func TestProjectChatHandoff_PreservesNewestLongTurnsAndLatestThreeCheckinBriefs(
 		t.Fatalf("handoff turns are out of chronological order")
 	}
 
-	// Without rolling summary (tighter 6,000 char cap on 12 messages), seed
-	// 5 more long exchanges and verify the NEWEST turn (USER_LONG_8 / LEAD_LONG_8)
-	// is always retained instead of being truncated away after older turns.
-	for i := 4; i <= 8; i++ {
+	// Without rolling summary (24,000-char cap on 16 messages), seed enough
+	// long exchanges to exceed the cap and verify the NEWEST turn survives
+	// while the oldest turns are trimmed first.
+	for i := 4; i <= 11; i++ {
 		tid := dbid.NewV7()
 		t1 := base.Add(time.Duration(i*2) * time.Second)
 		t2 := t1.Add(time.Second)
 		dbfx.Exec(t, `
 			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
 			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t1)
-		uBody := fmt.Sprintf("USER_LONG_%d %s", i, strings.Repeat("u", 780))
-		aBody := fmt.Sprintf("LEAD_LONG_%d %s", i, strings.Repeat("a", 780))
+		uBody := fmt.Sprintf("USER_LONG_%d %s", i, strings.Repeat("u", 2000))
+		aBody := fmt.Sprintf("LEAD_LONG_%d %s", i, strings.Repeat("a", 2000))
 		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
 			dbid.NewV7(), sessUUID, uBody, tid, t1)
 		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
@@ -197,11 +213,14 @@ func TestProjectChatHandoff_PreservesNewestLongTurnsAndLatestThreeCheckinBriefs(
 	csNoSummary.RollingSummary.Valid = false
 	csNoSummary.RollingSummary.String = ""
 	fallbackHandoff := h.buildProjectLeadHandoffPrefix(t.Context(), csNoSummary, nil)
-	if !strings.Contains(fallbackHandoff, "USER_LONG_8") || !strings.Contains(fallbackHandoff, "LEAD_LONG_8") {
+	if !strings.Contains(fallbackHandoff, "USER_LONG_11 ") || !strings.Contains(fallbackHandoff, "LEAD_LONG_11 ") {
 		t.Fatalf("fallback handoff dropped newest turns when hitting char cap:\n%s", fallbackHandoff)
 	}
-	if strings.Contains(fallbackHandoff, "USER_LONG_1") {
-		t.Fatalf("expected oldest turns trimmed first under 6,000-char cap")
+	if strings.Contains(fallbackHandoff, "USER_LONG_1 ") || strings.Contains(fallbackHandoff, "USER_LONG_4 ") {
+		t.Fatalf("expected oldest turns trimmed first under 24,000-char cap")
+	}
+	if !strings.Contains(fallbackHandoff, `multica chat search "<keywords>"`) || !strings.Contains(fallbackHandoff, `multica chat history --around <message_id>`) {
+		t.Fatalf("no-summary handoff must still point to chat history search tools:\n%s", fallbackHandoff)
 	}
 
 	// Review #3B: 4 consecutive isolated check-in briefs -> must return the
@@ -369,5 +388,112 @@ func TestProjectChatHandoff_InvertedSummaryVerificationAndMemberHistoryIsolation
 	handoffB := p.h.buildProjectLeadHandoffPrefix(t.Context(), csB, nil)
 	if strings.Contains(handoffB, "旧版横幅") || strings.Contains(handoffB, "保留旧版") {
 		t.Fatalf("member B handoff leaked member A's summary:\n%s", handoffB)
+	}
+}
+
+func TestProjectChatHandoff_OnDemandFallbackSummaryAttachmentsAndNoNoticeCrowding(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h, _ := newWorkbenchHandler(t, true)
+	llmStub := &stubHandlerRollingSummaryLLM{
+		enabled: true,
+		reply:   "Confirmed User Decisions:\n- Build export modal after option pick; exclude Legacy-Pack-A.",
+	}
+	h.TaskService.RollingSummary = llmStub
+
+	rt := dbfx.Runtime(t, "Fallback runtime", testutil.Cols{"owner_id": testUserID, "status": "online"})
+	lead := dbfx.Agent(t, "Fallback Lead", rt, testutil.Cols{"owner_id": testUserID, "visibility": "workspace", "permission_mode": "public_to"})
+
+	var project ProjectResponse
+	testutil.Call(t, h.CreateProject, withMemberEvalCtx(t, newRequest(http.MethodPost, "/api/projects", map[string]any{
+		"title": "Passive Fallback Test", "lead_agent_id": lead,
+	}), testUserID)).Want(http.StatusCreated).JSON(&project)
+	cleanupCreatedProject(t, project.ID, project.ChatSessionID)
+
+	sessUUID := parseUUID(*project.ChatSessionID)
+	agentUUID := parseUUID(lead)
+	rtUUID := parseUUID(rt)
+	wsUUID := parseUUID(testWorkspaceID)
+	ownerUUID := parseUUID(testUserID)
+	t.Cleanup(func() {
+		dbfx.Exec(t, `DELETE FROM attachment WHERE chat_message_id IN (SELECT id FROM chat_message WHERE chat_session_id=$1)`, sessUUID)
+	})
+
+	// Seed 8 exchanges (16 real messages -> 4 older than the 12-msg tail) plus
+	// 4 project_notice rows interspersed in the newest turns.
+	base := time.Now().UTC().Add(-20 * time.Minute)
+	var latestAssistantMsgID, attachmentOnlyUserMsgID string
+	for i := 1; i <= 8; i++ {
+		tid := dbid.NewV7()
+		t1 := base.Add(time.Duration(i*10) * time.Second)
+		t2 := t1.Add(2 * time.Second)
+		dbfx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, $5, $5)`, tid, agentUUID, rtUUID, sessUUID, t2)
+		uID := dbid.NewV7()
+		aID := dbid.NewV7()
+		uText := fmt.Sprintf("REAL_USER_%02d", i)
+		if i == 7 {
+			// Attachment-only user message must survive in recent verbatim tail.
+			uText = ""
+			attachmentOnlyUserMsgID = uuidToString(uID)
+		}
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			uID, sessUUID, uText, tid, t1)
+		dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			aID, sessUUID, fmt.Sprintf("REAL_LEAD_%02d", i), tid, t2)
+		if i == 8 {
+			latestAssistantMsgID = uuidToString(aID)
+		}
+		if i >= 5 {
+			dbfx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, 'project_notice', $4)`,
+				dbid.NewV7(), sessUUID, fmt.Sprintf("Switched Lead Agent %d", i), t2.Add(time.Second))
+		}
+	}
+
+	// Bind attachments to message 7 (attachment-only) and message 8 (text + image).
+	dbfx.Exec(t, `
+		INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, filename, content_type, size_bytes, url, chat_session_id, chat_message_id)
+		VALUES ($1, $2, 'member', $3, 'reference-only.png', 'image/png', 512, 'https://private.invalid/a', $4, $5)`,
+		dbid.NewV7(), wsUUID, ownerUUID, sessUUID, parseUUID(attachmentOnlyUserMsgID))
+	dbfx.Exec(t, `
+		INSERT INTO attachment (id, workspace_id, uploader_type, uploader_id, filename, content_type, size_bytes, url, chat_session_id, chat_message_id)
+		VALUES ($1, $2, 'member', $3, 'mockup-01.png', 'image/png', 1024, 'https://private.invalid/b', $4, $5)`,
+		dbid.NewV7(), wsUUID, ownerUUID, sessUUID, parseUUID(latestAssistantMsgID))
+
+	cs, err := h.Queries.GetChatSession(t.Context(), sessUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs.RollingSummary.Valid {
+		t.Fatalf("expected no rolling summary prior to cold-start handoff")
+	}
+
+	handoff := h.buildProjectLeadHandoffPrefix(t.Context(), cs, nil)
+	if llmStub.calls != 1 {
+		t.Fatalf("expected 1 on-demand fallback summary call on cold start, got %d", llmStub.calls)
+	}
+	if !strings.Contains(handoff, "Build export modal after option pick; exclude Legacy-Pack-A.") {
+		t.Fatalf("expected on-demand fallback summary in handoff:\n%s", handoff)
+	}
+	// All 12 newest real messages (turns 3..8) must survive despite 4 project_notice rows.
+	for i := 3; i <= 8; i++ {
+		if i != 7 && !strings.Contains(handoff, fmt.Sprintf("REAL_USER_%02d", i)) {
+			t.Fatalf("missing recent user turn %02d in handoff:\n%s", i, handoff)
+		}
+		if !strings.Contains(handoff, fmt.Sprintf("REAL_LEAD_%02d", i)) {
+			t.Fatalf("missing recent lead turn %02d in handoff:\n%s", i, handoff)
+		}
+	}
+	if strings.Contains(handoff, "Switched Lead Agent") {
+		t.Fatalf("project_notice rows must not appear or crowd verbatim tail:\n%s", handoff)
+	}
+	if !strings.Contains(handoff, "[Attachments: reference-only.png (image/png)]") ||
+		!strings.Contains(handoff, "[Attachments: mockup-01.png (image/png)]") {
+		t.Fatalf("expected attachment metadata in recent verbatim turns:\n%s", handoff)
+	}
+	if strings.Contains(handoff, "https://private.invalid") {
+		t.Fatalf("handoff must never expose raw attachment URLs:\n%s", handoff)
 	}
 }
