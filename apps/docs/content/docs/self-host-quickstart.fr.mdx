@@ -51,6 +51,8 @@ cd multica
 make selfhost
 ```
 
+Si le port 8080 ou 3000 est occupé à la première installation, exécutez plutôt `make selfhost SELFHOST_AUTO_PORTS=1` (nécessite Node.js). Cette option fonctionne aussi avec `make selfhost-build`. Ne spécifiez pas de ports en même temps. Seuls les ports occupés changent et les choix sont enregistrés dans `.env`. Remplacez les adresses par défaut ci-dessous par celles affichées au démarrage.
+
 Relancer `make selfhost` réutilise le `.env` et les volumes existants ; les secrets ne sont pas régénérés.
 
 <Accordions>

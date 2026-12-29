@@ -516,7 +516,7 @@ chmod +x "$stub_dir/docker" "$stub_dir/curl"
 recipe_dir="$tmp_dir/recipe"
 mkdir -p "$recipe_dir/scripts"
 cp Makefile .env.example docker-compose.selfhost.yml docker-compose.selfhost.build.yml "$recipe_dir/"
-cp scripts/selfhost-wait.sh "$recipe_dir/scripts/"
+cp scripts/selfhost-wait.sh scripts/selfhost-ports.mjs "$recipe_dir/scripts/"
 
 record="$tmp_dir/published"
 curl_log="$tmp_dir/probed"
@@ -850,6 +850,51 @@ for first_run_target in selfhost selfhost-build; do
   done
 done
 rm -f "$recipe_dir/.env.worktree"
+
+# Hold two real loopback sockets instead of relying on what is listening on
+# the machine. Only the recipe fixture's template is changed.
+(
+  cd "$recipe_dir"
+  export PATH="$stub_dir:$PATH" REAL_DOCKER="$real_docker"
+  export STUB_PUBLISHED_RECORD="$record" STUB_CURL_LOG="$curl_log"
+  node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+
+let template = readFileSync(".env.example", "utf8");
+const busy = [];
+for (const key of ["PORT", "FRONTEND_PORT"]) {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  server.unref();
+  const { port } = server.address();
+  busy.push(port);
+  template = template.replace(new RegExp("^" + key + "=[0-9]+", "m"), key + "=" + port);
+}
+writeFileSync(".env.example", template);
+for (const target of ["selfhost", "selfhost-build"]) {
+  unlinkSync(".env");
+  writeFileSync(process.env.STUB_CURL_LOG, "");
+  writeFileSync(process.env.STUB_PUBLISHED_RECORD, "");
+  const start = () => execFileSync("make", [target, "SELFHOST_AUTO_PORTS=1"]);
+  start();
+  const env = readFileSync(".env", "utf8");
+  const backend = Number(env.match(/^PORT=(\d+)$/m)[1]);
+  const frontend = Number(env.match(/^FRONTEND_PORT=(\d+)$/m)[1]);
+  assert.ok(backend > 0 && frontend > 0);
+  assert.ok(!busy.includes(backend), target + " kept the occupied backend port");
+  assert.ok(!busy.includes(frontend), target + " kept the occupied frontend port");
+  assert.notEqual(backend, frontend);
+  start();
+  assert.ok(readFileSync(".env", "utf8") === env, "repeat run rewrote .env");
+}
+JS
+)
+require_consistent 'auto-selected backend' "$(sed -n 's/^PORT=//p' "$recipe_dir/.env")"
+test "$(published_port frontend)" = "$(sed -n 's/^FRONTEND_PORT=//p' "$recipe_dir/.env")"
 
 # The readiness wait's own failure handling (stopped vs. slow-starting backend)
 # lives in its own suite; run it from here so the script-checks job covers it.

@@ -84,6 +84,8 @@ make selfhost
 
 When `.env` is missing, `make selfhost` and `make selfhost-build` copy `.env.example` and generate random values for `JWT_SECRET`, `POSTGRES_PASSWORD` and `MULTICA_VCS_SECRET_KEY`. They reuse an existing `.env`.
 
+If 8080 or 3000 is busy on first setup, run `make selfhost SELFHOST_AUTO_PORTS=1` instead (requires Node.js). This also works with `make selfhost-build`. Do not set explicit ports at the same time. Only busy ports change, and the choices are saved in `.env`. Use the addresses printed at startup in place of the defaults below.
+
 By default it pulls the latest stable release images from GHCR. To build the backend/web from your current checkout instead, run `make selfhost-build`.
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.

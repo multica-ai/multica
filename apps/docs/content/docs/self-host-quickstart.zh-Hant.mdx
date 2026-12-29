@@ -51,6 +51,8 @@ cd multica
 make selfhost
 ```
 
+若首次安裝時 8080 或 3000 已被佔用，請改用 `make selfhost SELFHOST_AUTO_PORTS=1`（需要 Node.js）。`make selfhost-build` 也支援這個選項。請勿同時指定連接埠。只有被佔用的連接埠會更換，結果會寫入 `.env`。下文的預設位址請換成啟動時顯示的位址。
+
 之後再次執行 `make selfhost` 會繼續使用現有的 `.env` 和資料卷，不會重新生成金鑰。
 
 <Accordions>

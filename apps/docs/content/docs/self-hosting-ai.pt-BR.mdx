@@ -68,6 +68,8 @@ Se fez a configuração manual, execute `make selfhost-stop` no repositório clo
 
 ## Portas personalizadas
 
+Antes de criar o arquivo `.env`, use `make selfhost SELFHOST_AUTO_PORTS=1` ou `make selfhost-build SELFHOST_AUTO_PORTS=1` (requer Node.js) para substituir apenas as portas ocupadas. Não especifique portas ao mesmo tempo. Use os valores de `PORT` e `FRONTEND_PORT` salvos no `.env` no passo 3 abaixo. Para uma instalação existente, altere as portas manualmente.
+
 Se as portas padrão (`8080`/`3000`) já estiverem em uso:
 
 1. Edite `.env` e altere `PORT` e `FRONTEND_PORT`. Essas são portas do host; os contêineres continuam escutando em `8080`/`3000` internamente, então nenhum rebuild é necessário.

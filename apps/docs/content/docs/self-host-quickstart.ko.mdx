@@ -51,6 +51,8 @@ cd multica
 make selfhost
 ```
 
+처음 설치할 때 8080 또는 3000이 사용 중이면 대신 `make selfhost SELFHOST_AUTO_PORTS=1`을 실행하세요(Node.js 필요). `make selfhost-build`에서도 이 옵션을 사용할 수 있습니다. 포트를 동시에 직접 지정하지 마세요. 사용 중인 포트만 변경되며 설정은 `.env`에 저장됩니다. 아래의 기본 주소 대신 시작할 때 표시된 주소를 사용하세요.
+
 이후 `make selfhost`를 다시 실행하면 기존 `.env`와 data volume을 계속 사용하며 키를 새로 만들지 않습니다.
 
 <Accordions>

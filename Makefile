@@ -8,6 +8,17 @@ ifneq ($(wildcard $(ENV_FILE)),)
 include $(ENV_FILE)
 endif
 
+# Check for explicit ports before the local development defaults below.
+# Only the first-run recipes use this command, never an existing .env.
+selfhost_init_env := cp .env.example .env
+ifeq ($(SELFHOST_AUTO_PORTS),1)
+ifneq ($(strip $(PORT) $(BACKEND_PORT) $(API_PORT) $(SERVER_PORT) $(FRONTEND_PORT)),)
+selfhost_init_env := echo "SELFHOST_AUTO_PORTS cannot be combined with explicit ports" >&2; false
+else
+selfhost_init_env := node scripts/selfhost-ports.mjs
+endif
+endif
+
 POSTGRES_DB ?= multica
 POSTGRES_USER ?= multica
 POSTGRES_PASSWORD ?= multica
@@ -91,7 +102,7 @@ selfhost: ## Create .env if needed, then pull and start the official self-hosted
 	$(REQUIRE_COMPOSE)
 	@if [ ! -f .env ]; then \
 		echo "==> Creating .env from .env.example..."; \
-		cp .env.example .env; \
+		$(selfhost_init_env) || exit 1; \
 		JWT=$$(openssl rand -hex 32); \
 		PGPASS=$$(openssl rand -hex 24); \
 		VCSKEY=$$(openssl rand -base64 32); \
@@ -130,7 +141,7 @@ selfhost-build: ## Build backend/web from the current checkout and start the sel
 	$(REQUIRE_COMPOSE)
 	@if [ ! -f .env ]; then \
 		echo "==> Creating .env from .env.example..."; \
-		cp .env.example .env; \
+		$(selfhost_init_env) || exit 1; \
 		JWT=$$(openssl rand -hex 32); \
 		PGPASS=$$(openssl rand -hex 24); \
 		VCSKEY=$$(openssl rand -base64 32); \

@@ -65,6 +65,8 @@ For the manual setup, run `make selfhost-stop` from the cloned repository instea
 
 ## Custom Ports
 
+Before `.env` exists, `make selfhost SELFHOST_AUTO_PORTS=1` (or `make selfhost-build SELFHOST_AUTO_PORTS=1`) uses Node.js to replace only occupied host ports. Do not combine this with explicit ports. Use the saved `PORT` and `FRONTEND_PORT` from `.env` in step 3 below. For an existing installation, change the ports manually.
+
 If the default ports (8080/3000) are in use:
 
 1. Edit `.env` and change `PORT` and `FRONTEND_PORT`. These are host ports; the

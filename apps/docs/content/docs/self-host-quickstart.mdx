@@ -51,6 +51,8 @@ cd multica
 make selfhost
 ```
 
+If 8080 or 3000 is busy on first setup, run `make selfhost SELFHOST_AUTO_PORTS=1` instead (requires Node.js). This also works with `make selfhost-build`. Do not set explicit ports at the same time. Only busy ports change, and the choices are saved in `.env`. Use the addresses printed at startup in place of the defaults below.
+
 Running `make selfhost` again reuses the existing `.env` and volumes; it does not regenerate secrets.
 
 <Accordions>

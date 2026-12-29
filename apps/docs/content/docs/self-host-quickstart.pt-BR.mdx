@@ -51,6 +51,8 @@ cd multica
 make selfhost
 ```
 
+Se a porta 8080 ou 3000 estiver em uso na primeira instalação, execute `make selfhost SELFHOST_AUTO_PORTS=1` (requer Node.js). A opção também funciona com `make selfhost-build`. Não especifique portas ao mesmo tempo. Somente as portas ocupadas mudam, e os valores ficam salvos em `.env`. Use os endereços exibidos na inicialização em vez dos padrões abaixo.
+
 Executar `make selfhost` novamente reutiliza o `.env` e os volumes existentes; os segredos não são regenerados.
 
 <Accordions>
