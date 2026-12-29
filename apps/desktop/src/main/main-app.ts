@@ -229,7 +229,11 @@ const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
     if (!window.isDestroyed()) window.close();
   },
 );
-const pendingDesktopAuth = new PendingDesktopAuthManager();
+// Closing the last window quits Desktop on Windows and Linux, so the browser
+// callback can be what starts it again. Keep the pending login across that.
+const pendingDesktopAuth = new PendingDesktopAuthManager({
+  storagePath: () => join(app.getPath("userData"), "pending-desktop-auth.json"),
+});
 const notificationGate = new NotificationGate();
 const shownNotifications = new ShownNotifications<Notification>();
 const mainRendererMessages = new MainRendererMessageQueue<BrowserWindow>(

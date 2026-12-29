@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import {
   PendingDesktopAuthManager,
   DESKTOP_AUTH_NONCE_TTL_MS,
@@ -117,5 +120,76 @@ describe("PendingDesktopAuthManager", () => {
     manager.clear();
     expect(manager.hasPending()).toBe(false);
     expect(manager.consumeCallback("jwt", "nonce-clear")).toBeNull();
+  });
+});
+
+describe("PendingDesktopAuthManager across a Desktop restart", () => {
+  const start = 1_700_000_000_000;
+  let dir: string;
+  let file: string;
+  let now: number;
+  // Each call stands for one Desktop process sharing the same userData.
+  const launch = () =>
+    new PendingDesktopAuthManager({
+      now: () => now,
+      generateNonce: () => "nonce-restart",
+      storagePath: () => file,
+    });
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "multica-desktop-auth-"));
+    file = join(dir, "pending-desktop-auth.json");
+    now = start;
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("accepts the callback once, and not again after another restart", () => {
+    launch().beginLogin("https://multica.ai");
+    if (process.platform !== "win32") {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
+
+    expect(launch().verifyCallback("jwt", "nonce-restart")).toEqual({ ok: true, token: "jwt" });
+    expect(existsSync(file)).toBe(false);
+    expect(launch().verifyCallback("jwt", "nonce-restart")).toEqual({ ok: false, reason: "stale" });
+  });
+
+  it("still rejects a wrong nonce without cancelling the login", () => {
+    launch().beginLogin("https://multica.ai");
+
+    const restarted = launch();
+    expect(restarted.verifyCallback("attacker-jwt", "other")).toEqual({ ok: false, reason: "mismatch" });
+    expect(restarted.verifyCallback("attacker-jwt", null)).toEqual({ ok: false, reason: "missing_nonce" });
+    expect(launch().consumeCallback("jwt", "nonce-restart")).toBe("jwt");
+  });
+
+  it("keeps the original expiry", () => {
+    launch().beginLogin("https://multica.ai");
+    now = start + DESKTOP_AUTH_NONCE_TTL_MS + 1;
+
+    expect(launch().verifyCallback("jwt", "nonce-restart")).toEqual({ ok: false, reason: "stale" });
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("forgets a cleared login", () => {
+    const manager = launch();
+    manager.beginLogin("https://multica.ai");
+    manager.clear();
+    expect(launch().hasPending()).toBe(false);
+  });
+
+  it.each(["", "{", "null", "[]", '{"nonce":"","createdAt":1}', '{"nonce":"nonce-restart"}', '{"nonce":1,"createdAt":1}'])(
+    "treats an unusable stored login as none: %s",
+    (content) => {
+      writeFileSync(file, content);
+      expect(launch().verifyCallback("jwt", "nonce-restart")).toEqual({ ok: false, reason: "stale" });
+    },
+  );
+
+  it("keeps working in memory when the file cannot be written", () => {
+    file = join(dir, "missing", "pending-desktop-auth.json");
+    const manager = launch();
+    manager.beginLogin("https://multica.ai");
+    expect(manager.consumeCallback("jwt", "nonce-restart")).toBe("jwt");
   });
 });
