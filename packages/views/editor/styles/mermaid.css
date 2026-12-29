@@ -216,11 +216,13 @@
 @media (hover: hover) {
   .rich-text-editor .mermaid-diagram-toolbar {
     opacity: 0;
+    backdrop-filter: none;
   }
 
   .rich-text-editor .mermaid-diagram:hover .mermaid-diagram-toolbar,
   .rich-text-editor .mermaid-diagram-toolbar:focus-within {
     opacity: 1;
+    backdrop-filter: blur(8px);
   }
 }
 

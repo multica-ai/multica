@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
@@ -1492,5 +1494,36 @@ describe("Attachment — loading flicker guards (MUL-10893)", () => {
       ),
     );
     expect(getAttachmentMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("toolbar backdrop-filter compositor guards", () => {
+  it("keeps backdrop-filter off resting hidden .image-toolbar and enables it only when open", () => {
+    const css = readFileSync(resolve(__dirname, "./styles/attachment.css"), "utf8");
+    const resting = css.match(/\.image-toolbar\s*\{([^}]*)\}/)?.[1];
+    const open = css.match(
+      /\.image-toolbar:is\(\[data-placement="top"\],\s*\[data-placement="bottom"\]\)\s*\{([^}]*)\}/,
+    )?.[1];
+    expect(resting).toBeTruthy();
+    expect(resting).not.toMatch(/backdrop-filter\s*:/);
+    expect(open).toBeTruthy();
+    expect(open).toMatch(/backdrop-filter:\s*blur\(8px\)/);
+  });
+
+  it("disables backdrop-filter on resting hidden .mermaid-diagram-toolbar under hover media", () => {
+    const css = readFileSync(resolve(__dirname, "./styles/mermaid.css"), "utf8");
+    const hoverBlocks = [...css.matchAll(/@media\s*\(hover:\s*hover\)\s*\{([\s\S]*?)\n\}/g)].map(
+      (match) => match[1] ?? "",
+    );
+    const hoverBlock = hoverBlocks.find((block) => block.includes(".mermaid-diagram-toolbar"));
+    expect(hoverBlock).toBeTruthy();
+    const resting = hoverBlock?.match(
+      /\.rich-text-editor\s+\.mermaid-diagram-toolbar\s*\{([^}]*)\}/,
+    )?.[1];
+    const visible = hoverBlock?.match(
+      /\.mermaid-diagram-toolbar:focus-within\s*\{([^}]*)\}/,
+    )?.[1];
+    expect(resting).toMatch(/backdrop-filter:\s*none/);
+    expect(visible).toMatch(/backdrop-filter:\s*blur\(8px\)/);
   });
 });
