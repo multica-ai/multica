@@ -22,10 +22,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
-	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -153,8 +151,9 @@ type SendCodeRequest struct {
 }
 
 type VerifyCodeRequest struct {
-	Email string `json:"email"`
-	Code  string `json:"code"`
+	Email        string `json:"email"`
+	Code         string `json:"code"`
+	SignupSource string `json:"signup_source,omitempty"`
 }
 
 func generateCode() (string, error) {
@@ -316,10 +315,8 @@ func (h *Handler) findOrCreateUser(ctx context.Context, email string) (user db.U
 //
 // The cap is the server-side defence against a client that manages to set
 // an oversize cookie; it matches SIGNUP_SOURCE_MAX_LEN on the frontend.
-const signupSourceMaxLen = 512
-
 func signupSourceFromRequest(r *http.Request) string {
-	c, err := r.Cookie("multica_signup_source")
+	c, err := r.Cookie(signupSourceCookieName)
 	if err != nil || c == nil {
 		return ""
 	}
@@ -590,7 +587,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isNew {
-		obsmetrics.RecordEvent(h.Analytics, h.Metrics, analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r)))
+		h.recordUserSignup(r.Context(), r, user, "email", req.SignupSource)
 	}
 
 	if h.requireSecondFactorForLogin(w, r, user, firstFactorEmail) {
@@ -661,8 +658,9 @@ type UpdateMeRequest struct {
 }
 
 type GoogleLoginRequest struct {
-	Code        string `json:"code"`
-	RedirectURI string `json:"redirect_uri"`
+	Code         string `json:"code"`
+	RedirectURI  string `json:"redirect_uri"`
+	SignupSource string `json:"signup_source,omitempty"`
 }
 
 type googleTokenResponse struct {
@@ -841,9 +839,7 @@ func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isNew {
-		evt := analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r))
-		evt.Properties["auth_method"] = "google"
-		obsmetrics.RecordEvent(h.Analytics, h.Metrics, evt)
+		h.recordUserSignup(r.Context(), r, user, "google", req.SignupSource)
 	}
 
 	// Update name and avatar from Google profile if the user was just created

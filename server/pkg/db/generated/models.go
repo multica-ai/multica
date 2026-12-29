@@ -2585,6 +2585,21 @@ type User struct {
 	SuspendedReason       pgtype.Text        `json:"suspended_reason"`
 }
 
+type UserAcquisition struct {
+	UserID        pgtype.UUID        `json:"user_id"`
+	Channel       string             `json:"channel"`
+	UtmSource     pgtype.Text        `json:"utm_source"`
+	UtmMedium     pgtype.Text        `json:"utm_medium"`
+	UtmCampaign   pgtype.Text        `json:"utm_campaign"`
+	UtmContent    pgtype.Text        `json:"utm_content"`
+	UtmTerm       pgtype.Text        `json:"utm_term"`
+	ReferrerHost  pgtype.Text        `json:"referrer_host"`
+	LandingPath   pgtype.Text        `json:"landing_path"`
+	SignupSurface string             `json:"signup_surface"`
+	RawSource     pgtype.Text        `json:"raw_source"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type UserComposioConnection struct {
 	ID                 pgtype.UUID        `json:"id"`
 	UserID             pgtype.UUID        `json:"user_id"`
