@@ -195,6 +195,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"account_deletion":                   workspaceDeleteKeep, // Account-scoped deletion audit, not workspace-owned.
 	"verification_code_lockout":          workspaceDeleteKeep,
 	"user_two_factor":                    workspaceDeleteKeep, // Account-scoped two-step verification; account deletion removes it.
+	"two_factor_policy":                  workspaceDeleteKeep, // Account-scoped: protects the owner's machine in every workspace.
+	"two_factor_policy_change":           workspaceDeleteKeep, // Account-scoped history of two_factor_policy; account deletion removes it.
+	"two_factor_grant":                   workspaceDeleteKeep, // Account-scoped verification of a machine; account deletion removes it.
 	"user_totp":                          workspaceDeleteKeep, // Account-scoped authenticator secret; account deletion removes it.
 	"user_recovery_code":                 workspaceDeleteKeep, // Account-scoped recovery codes; account deletion removes them.
 	"auth_login_challenge":               workspaceDeleteKeep, // Account-scoped pending sign-ins; account deletion removes them.

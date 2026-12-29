@@ -402,6 +402,8 @@
       "runtime_offline": "Runtime offline",
       "runtime_access_revoked": "Access revoked",
       "project_access_revoked": "Project access lost",
+      "verification_expired": "Not verified in time",
+      "verification_unattributed": "No one could verify this run",
       "runtime_recovery": "Runtime recovery",
       "timeout": "Timeout",
       "iteration_limit": "Iteration limit",

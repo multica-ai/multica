@@ -16,19 +16,23 @@ UPDATE agent_task_queue
 SET handoff_note = CASE
         WHEN handoff_note IS NULL OR handoff_note = '' THEN $2::text
         ELSE handoff_note || E'\n\n' || $2::text
-    END
+    END,
+    -- A decision that was not made in a verified session takes back the run's
+    -- two-step verification release.
+    context = CASE WHEN $3::bool THEN context ELSE context - 'two_factor_release' END
 WHERE id = $1 AND status = 'queued'
 `
 
 type AppendQueuedTaskHandoffNoteParams struct {
-	ID   pgtype.UUID `json:"id"`
-	Note string      `json:"note"`
+	ID       pgtype.UUID `json:"id"`
+	Note     string      `json:"note"`
+	Verified bool        `json:"verified"`
 }
 
 // Folds a decision into a run that has not been claimed yet, so approving a
 // batch of requests starts one run instead of one per request.
 func (q *Queries) AppendQueuedTaskHandoffNote(ctx context.Context, arg AppendQueuedTaskHandoffNoteParams) (int64, error) {
-	result, err := q.db.Exec(ctx, appendQueuedTaskHandoffNote, arg.ID, arg.Note)
+	result, err := q.db.Exec(ctx, appendQueuedTaskHandoffNote, arg.ID, arg.Note, arg.Verified)
 	if err != nil {
 		return 0, err
 	}

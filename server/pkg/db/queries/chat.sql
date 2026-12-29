@@ -1248,6 +1248,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1281,6 +1282,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1393,6 +1395,7 @@ WITH latest_visible AS (
                   FROM agent_task_queue AS head
                   WHERE head.chat_session_id = claimed_input.chat_session_id
                     AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+                    AND head.context->>'two_factor_hold' IS NULL
                     AND head.regenerate_quick_actions_for IS NULL
                   ORDER BY
                     CASE
@@ -1466,6 +1469,7 @@ WHERE queued_input.chat_session_id = $1
         FROM agent_task_queue AS head
         WHERE head.chat_session_id = queued_input.chat_session_id
           AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+          AND head.context->>'two_factor_hold' IS NULL
           AND head.regenerate_quick_actions_for IS NULL
         ORDER BY
           CASE
@@ -1496,6 +1500,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1589,6 +1594,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1676,6 +1682,7 @@ WHERE message.id = sqlc.arg('id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1733,6 +1740,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1792,6 +1800,7 @@ WHERE message.chat_session_id = sqlc.arg('chat_session_id')
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = sqlc.arg('chat_session_id')
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -1870,6 +1879,7 @@ UPDATE agent_task_queue AS task
 SET status = 'queued', fire_at = now()
 WHERE task.chat_session_id = @chat_session_id
   AND task.status = 'deferred'
+  AND task.context->>'two_factor_hold' IS NULL
   AND task.issue_id IS NULL
   AND task.parent_task_id IS NULL
   AND task.escalation_for_task_id IS NULL
@@ -2069,6 +2079,7 @@ WITH head AS (
     FROM agent_task_queue
     WHERE chat_session_id = $1
       AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND context->>'two_factor_hold' IS NULL
       AND regenerate_quick_actions_for IS NULL
     ORDER BY
         CASE
@@ -2124,6 +2135,8 @@ SELECT
     task.wait_reason,
     task.autopilot_run_id,
     COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
+    (task.context->>'two_factor_hold' IS NOT NULL)::bool AS needs_verification,
+    task.originator_user_id,
     message.id AS message_id,
     message.quoted_message_id,
     COALESCE(message.content, '')::text AS content,
@@ -2144,6 +2157,8 @@ WHERE task.chat_session_id = $1
 ORDER BY
     CASE
       WHEN task.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+      -- Waiting for two-step verification: never the session's current turn.
+      WHEN task.context->>'two_factor_hold' IS NOT NULL THEN 3
       WHEN task.status = 'deferred' THEN 1
       ELSE 2
     END,
@@ -2239,6 +2254,8 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  -- A run held for two-step verification waits for a person (MUL-12583).
+  AND atq.context->>'two_factor_hold' IS NULL
   AND cs.is_project_main = FALSE
   AND NOT cs.is_project_channel
   AND cs.workspace_id = $1
@@ -2264,6 +2281,8 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    -- Nor does a run held for two-step verification (MUL-12583).
+    AND atq.context->>'two_factor_hold' IS NULL
     AND cs.is_project_main = FALSE
     AND NOT cs.is_project_channel
     AND cs.workspace_id = sqlc.arg(workspace_id)

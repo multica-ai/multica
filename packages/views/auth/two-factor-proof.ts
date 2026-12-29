@@ -5,6 +5,7 @@ import { classifyTwoFactorError, type TwoFactorFailure } from "@multica/core/two
 import type {
   PasskeyCeremony,
   TwoFactorMethod,
+  TwoFactorStatus,
   TwoFactorVerification,
 } from "@multica/core/types";
 import { useT } from "../i18n";
@@ -19,6 +20,23 @@ const subscribeToNothing = () => () => {};
  */
 export function usePasskeysUsable(): boolean {
   return useSyncExternalStore(subscribeToNothing, passkeysUsable, () => false);
+}
+
+/**
+ * The account's methods that work here, most convenient first. Recovery codes
+ * are left out: not everything that asks for a second step takes one.
+ */
+export function verificationMethods(
+  status: TwoFactorStatus | undefined,
+  passkeysHere: boolean,
+): readonly Exclude<TwoFactorMethod, "recovery_code">[] {
+  if (!status) return [];
+  return [
+    ...(passkeysHere && status.passkeys_available && status.passkeys.length > 0
+      ? (["passkey"] as const)
+      : []),
+    ...(status.totp_enabled && status.totp_available ? (["totp"] as const) : []),
+  ];
 }
 
 export interface TwoFactorProofEntry {

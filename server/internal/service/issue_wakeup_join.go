@@ -361,9 +361,15 @@ func (s *IssueWakeupService) JoinWaitingWakeups(ctx context.Context, task db.Age
 		Chain               []string       `json:"wakeup_chain"`
 		BaseChain           *[]string      `json:"wakeup_base_chain"`
 		LegacyStrippedJoins []string       `json:"wakeup_legacy_stripped_joins"`
+		Release             *struct{}      `json:"two_factor_release"`
 	}
 	_ = json.Unmarshal(task.Context, &stored)
 	candidates, err := s.Tasks.Queries.ListWaitingWakeups(ctx, db.ListWaitingWakeupsParams{IssueID: task.IssueID, AgentID: task.AgentID})
+	if stored.Release != nil {
+		// Two-step verification released this run as the person saw it, so
+		// nothing else rides along.
+		candidates = nil
+	}
 	if err != nil || (len(candidates) == 0 && len(stored.Joined) == 0) {
 		return task.Context, err
 	}

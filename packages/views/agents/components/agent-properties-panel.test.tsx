@@ -8,6 +8,7 @@ import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
+import { signInForTest } from "../../test/session";
 
 const pickers = vi.hoisted(() => ({
   runtime: null as null | {
@@ -147,6 +148,7 @@ function activityToday(total: number, completed: number, failed: number): AgentA
 }
 
 beforeEach(() => {
+  signInForTest();
   pickers.runtime = null;
   pickers.model = null;
   activityRef.current = new Map();

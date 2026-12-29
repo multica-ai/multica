@@ -70,6 +70,8 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   question_follow_up: "type.question_follow_up",
   app_action_reminder: "type.app_action_reminder",
   app_connect_requested: "type.app_connect_requested",
+  run_verification_required: "type.run_verification_required",
+  run_verification_expired: "type.run_verification_expired",
   app_action_result: "type.app_action_result",
 };
 
