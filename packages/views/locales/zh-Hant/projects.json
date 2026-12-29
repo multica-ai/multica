@@ -450,6 +450,9 @@
     "close": "關閉",
     "sr_description": "介紹新版 Multica Projects 的專案主管對話與團隊共享任務功能。",
     "confirm": "知道了",
+    "explore_cta": "查看專案",
+    "create_cta": "新建專案",
+    "later": "稍後再說",
     "preview": {
       "chat_title": "對話",
       "user_message": "把官網做成中英雙語。",

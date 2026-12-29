@@ -450,6 +450,9 @@
     "close": "닫기",
     "sr_description": "Lead Agent 대화와 팀 공유 작업이 포함된 새로운 Multica Projects 소개입니다.",
     "confirm": "확인",
+    "explore_cta": "프로젝트 보기",
+    "create_cta": "프로젝트 만들기",
+    "later": "나중에 하기",
     "preview": {
       "chat_title": "대화",
       "user_message": "웹사이트를 중국어와 영어 이중 언어로 만들어 줘.",
