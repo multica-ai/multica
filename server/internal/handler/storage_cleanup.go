@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,13 @@ const (
 // storageCleanupPreviewTTL is how long a preview can be run. Creating a
 // preview deletes the ones older than this.
 const storageCleanupPreviewTTL = 24 * time.Hour
+
+// storageCleanupUnusedPrefix starts the ID of a preview that lists unused
+// attachments. A server from before those can read the pinned rows but not why
+// each is listed, so it would delete one shown as unused whose issue has closed
+// since, whatever uses it now. It takes only a bare UUID, so it refuses this ID
+// and the admin previews again. Clients send the ID back as they got it.
+const storageCleanupUnusedPrefix = "unused:"
 
 // storageCleanupBatchSize is how many attachments one delete statement takes.
 // storageCleanupBudget bounds one cleanup request: it stops starting batches
@@ -259,6 +267,9 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 		Options:           make([]StorageCleanupPreviewOption, len(req.OlderThanDays)),
 		UnusedCheckFailed: scanErr != nil,
 	}
+	if slices.ContainsFunc(candidates, func(c db.ListStorageCleanupCandidatesRow) bool { return !c.OwnerIssueID.Valid }) {
+		out.PreviewID = storageCleanupUnusedPrefix + out.PreviewID
+	}
 	for i, days := range req.OlderThanDays {
 		cutoff := asOf.AddDate(0, 0, -days)
 		option := StorageCleanupPreviewOption{OlderThanDays: days}
@@ -347,7 +358,7 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	previewID, ok := parseUUIDOrBadRequest(w, req.PreviewID, "preview_id")
+	previewID, ok := parseUUIDOrBadRequest(w, strings.TrimPrefix(req.PreviewID, storageCleanupUnusedPrefix), "preview_id")
 	if !ok {
 		return
 	}

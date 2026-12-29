@@ -160,8 +160,16 @@ describe("StorageCleanupDialog", () => {
     expect(screen.queryByText(notice)).not.toBeInTheDocument();
   });
 
-  it("keeps the dialog open with an error when the cleanup fails", async () => {
-    apiMock.runStorageCleanup.mockRejectedValue(new Error("boom"));
+  // An older server refuses a preview it cannot run safely, so trying again
+  // has to run a new one.
+  it("keeps the dialog open with an error and previews again when the cleanup fails", async () => {
+    const preview = await apiMock.previewStorageCleanup("ws-1", [7, 30, 90, 180]);
+    apiMock.previewStorageCleanup
+      .mockResolvedValueOnce({ ...preview, previewId: "unused:preview-1" })
+      .mockResolvedValueOnce({ ...preview, previewId: "preview-2" });
+    apiMock.runStorageCleanup
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ deletedCount: 10, freedBytes: 1_500_000_000, hasMore: false, remainingCount: 0 });
     const user = userEvent.setup();
     const onOpenChange = renderDialog();
 
@@ -170,5 +178,10 @@ describe("StorageCleanupDialog", () => {
     expect(await screen.findByText("Couldn't free up space. Try again.")).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(toastMock.success).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(apiMock.previewStorageCleanup).toHaveBeenCalledTimes(3));
+    await user.click(await screen.findByRole("button", { name: "Free 1.5 GB" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(apiMock.runStorageCleanup.mock.calls.map(([, run]) => run.previewId)).toEqual(["unused:preview-1", "preview-2"]);
   });
 });

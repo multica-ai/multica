@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -280,6 +281,29 @@ func TestStorageCleanupKeepsFilesWhoseReasonNoLongerHolds(t *testing.T) {
 	}
 }
 
+// While a new version rolls out, a preview may be run by a server that does not
+// know why a file was listed, and would delete one shown as unused because its
+// issue has closed since. That server takes only a bare UUID, so it must refuse
+// a preview that lists unused files. It can still run any other.
+func TestStorageCleanupUnusedPreviewIsRefusedByOlderServers(t *testing.T) {
+	f := newUnusedCleanupFixture(t)
+	useMockStorage(t)
+	f.upload(t, testutil.Cols{"issue_id": f.Issue(t, "Done", testutil.Cols{"status": "done"})})
+
+	closedOnly, _ := previewOne(t, f.WorkspaceID, 30)
+	if _, err := util.ParseUUID(closedOnly); err != nil {
+		t.Errorf("preview %q lists only a closed issue's file, but an older server refuses it", closedOnly)
+	}
+	f.upload(t)
+	withUnused, _ := previewOne(t, f.WorkspaceID, 30)
+	if _, err := util.ParseUUID(withUnused); err == nil {
+		t.Errorf("preview %q lists an unused file, but an older server runs it", withUnused)
+	}
+	if got := f.clean(t, withUnused); got != (StorageCleanupResponse{DeletedCount: 2, FreedBytes: 200}) {
+		t.Errorf("cleanup = %+v, want both files deleted", got)
+	}
+}
+
 // failStorageCleanupScan makes the read of the workspace's text fail, as it
 // does when it runs out of time, and returns what makes it work again.
 func failStorageCleanupScan(t *testing.T) (restore func()) {
@@ -382,7 +406,7 @@ var (
 	storageCleanupSourceLine      = regexp.MustCompile(`SELECT concat_ws\(' ', (.+?)\)`)
 	storageCleanupWorkspaceFilter = regexp.MustCompile(`WHERE (\w+)\.workspace_id = sqlc\.arg`)
 	// The aliases the query gives the tables it finds a row's workspace by.
-	storageCleanupAliases    = map[string]string{"cs": "chat_session", "m": "member", "sk": "skill", "ta": "agent"}
+	storageCleanupAliases    = map[string]string{"cs": "chat_session", "m": "member", "sk": "skill", "ar": "agent_runtime"}
 	storageCleanupColumnName = regexp.MustCompile(`"?(\w+)"?\.(\w+)`)
 )
 

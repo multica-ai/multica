@@ -97,8 +97,10 @@ WITH body AS (
   UNION ALL SELECT concat_ws(' ', issue_wakeup.instruction) FROM issue_wakeup WHERE issue_wakeup.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', chat_wakeup.instruction, chat_wakeup.last_check_note) FROM chat_wakeup WHERE chat_wakeup.workspace_id = sqlc.arg(workspace_id)
   UNION ALL SELECT concat_ws(' ', app_action_request.summary, app_action_request.arguments, app_action_request.approved_arguments) FROM app_action_request WHERE app_action_request.workspace_id = sqlc.arg(workspace_id)
-  -- What a run was handed, until it ends: it reads this when it is claimed.
-  UNION ALL SELECT concat_ws(' ', agent_task_queue.handoff_note, agent_task_queue.context, agent_task_queue.trigger_summary, agent_task_queue.issue_snapshot, autopilot_run.trigger_payload) FROM agent_task_queue JOIN agent ta ON ta.id = agent_task_queue.agent_id LEFT JOIN autopilot_run ON autopilot_run.id = agent_task_queue.autopilot_run_id WHERE ta.workspace_id = sqlc.arg(workspace_id) AND agent_task_queue.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+  -- What a run was handed, until it ends: it reads this when it is claimed. A
+  -- run that has not ended always has a runtime, and one of its own workspace;
+  -- idx_agent_task_queue_runtime_unfinished holds just those runs, by runtime.
+  UNION ALL SELECT concat_ws(' ', agent_task_queue.handoff_note, agent_task_queue.context, agent_task_queue.trigger_summary, agent_task_queue.issue_snapshot, autopilot_run.trigger_payload) FROM agent_task_queue JOIN agent_runtime ar ON ar.id = agent_task_queue.runtime_id LEFT JOIN autopilot_run ON autopilot_run.id = agent_task_queue.autopilot_run_id WHERE ar.workspace_id = sqlc.arg(workspace_id) AND agent_task_queue.completed_at IS NULL
   -- The request of a quick create that failed, which can be submitted again.
   UNION ALL SELECT concat_ws(' ', inbox_item.details) FROM inbox_item WHERE inbox_item.workspace_id = sqlc.arg(workspace_id) AND inbox_item.type IN ('quick_create_failed', 'quick_create_unconfirmed')
   UNION ALL SELECT concat_ws(' ', feedback.message, feedback.metadata) FROM feedback WHERE feedback.workspace_id = sqlc.arg(workspace_id)
