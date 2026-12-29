@@ -53,6 +53,7 @@ import {
 import {
   DEFAULT_ISSUE_CREATE_FIELDS,
   ISSUE_CREATE_FIELDS,
+  selectDefaultProjectId,
   useIssueCreateSettingsStore,
   type IssueCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
@@ -64,6 +65,8 @@ import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
 import { isDesktopShell } from "../../platform/local-directory";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
+import { ProjectPicker } from "../../projects/components/project-picker";
+import { ClearablePillButton } from "../../common/pill-button";
 import {
   SETTINGS_ANCHOR_ATTR,
   SETTINGS_SEGMENTED_GROUP_CLASS,
@@ -167,6 +170,7 @@ export function PreferencesTab() {
         <SettingsCard>
           <IssueOpeningRow />
           {isDesktopShell() && <NewTabRow />}
+          <DefaultProjectRow />
           <IssueFieldsBlock />
         </SettingsCard>
       </SettingsSection>
@@ -410,6 +414,42 @@ function FloatingChatRow() {
         checked={enabled}
         onCheckedChange={(checked) => setEnabled(checked)}
         aria-label={t(($) => $.chat.floating_label)}
+      />
+    </SettingsRow>
+  );
+}
+
+function DefaultProjectRow() {
+  const { t } = useT("settings");
+  const userId = useAuthStore((s) => s.user?.id);
+  const defaultProjectId = useIssueCreateSettingsStore(
+    selectDefaultProjectId(userId),
+  );
+  const setDefaultProject = useIssueCreateSettingsStore((s) => s.setDefaultProject);
+  const label = t(($) => $.preferences.default_project.title);
+  const projectId = defaultProjectId ?? null;
+
+  return (
+    <SettingsRow
+      anchor="default-project"
+      label={label}
+      description={t(($) => $.preferences.default_project.hint)}
+    >
+      <ProjectPicker
+        projectId={projectId}
+        recordPicks={false}
+        disabled={!userId}
+        onUpdate={(updates) => {
+          if (!userId) return;
+          setDefaultProject(userId, updates.project_id ?? undefined);
+        }}
+        triggerRender={
+          <ClearablePillButton
+            aria-label={label}
+            onClear={projectId ? () => setDefaultProject(userId, undefined) : undefined}
+            clearLabel={t(($) => $.preferences.default_project.clear)}
+          />
+        }
       />
     </SettingsRow>
   );

@@ -128,6 +128,7 @@ describe("QuickCreateResubmitButton", () => {
     expect(modalOpen).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
       initial_description: "Login page shows a blank screen\non Safari 18",
+      project_id: null,
       assignee_type: "agent",
       assignee_id: "agent-1",
     });
@@ -142,6 +143,7 @@ describe("QuickCreateResubmitButton", () => {
     expect(modalOpen).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
       initial_description: "Fix the build",
+      project_id: null,
     });
   });
 });

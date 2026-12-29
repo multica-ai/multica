@@ -44,19 +44,41 @@ function toggle<F extends string>(all: F[], current: F[], field: F, visible: boo
   return all.filter((f) => (f === field ? visible : current.includes(f)));
 }
 
+function normalizeDefaultProjectByUser(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [userId, projectId] of Object.entries(raw as Record<string, unknown>)) {
+    if (userId && typeof projectId === "string" && projectId) out[userId] = projectId;
+  }
+  return out;
+}
+
 // Which optional fields the unified create-issue dialog keeps directly on its
-// toolbar. Owned by Settings → Preferences → Issue creation; any field toggled
-// off stays reachable from the dialog's ⋯ overflow and re-surfaces while it
-// holds a non-default value.
+// toolbar, and each member's optional default project for new issues in this
+// workspace. Owned by Settings → Preferences → Issue creation; any field
+// toggled off stays reachable from the dialog's ⋯ overflow and re-surfaces
+// while it holds a non-default value.
 interface IssueCreateSettingsState {
   issueCreateFields: IssueCreateField[];
+  /** Per-user default project for this workspace. Absent means no default. */
+  defaultProjectByUser: Record<string, string>;
   setIssueCreateFieldVisible: (field: IssueCreateField, visible: boolean) => void;
+  setDefaultProject: (
+    userId: string | null | undefined,
+    projectId: string | null | undefined,
+  ) => void;
+}
+
+export function selectDefaultProjectId(userId: string | null | undefined) {
+  return (state: IssueCreateSettingsState): string | undefined =>
+    userId ? state.defaultProjectByUser[userId] : undefined;
 }
 
 export const useIssueCreateSettingsStore = create<IssueCreateSettingsState>()(
   persist(
     (set) => ({
       issueCreateFields: DEFAULT_ISSUE_CREATE_FIELDS,
+      defaultProjectByUser: {},
       setIssueCreateFieldVisible: (field, visible) =>
         set((s) => ({
           issueCreateFields: toggle(
@@ -66,6 +88,22 @@ export const useIssueCreateSettingsStore = create<IssueCreateSettingsState>()(
             visible,
           ),
         })),
+      setDefaultProject: (userId, projectId) =>
+        set((s) => {
+          if (!userId) return s;
+          if (projectId) {
+            if (s.defaultProjectByUser[userId] === projectId) return s;
+            return {
+              defaultProjectByUser: {
+                ...s.defaultProjectByUser,
+                [userId]: projectId,
+              },
+            };
+          }
+          if (!(userId in s.defaultProjectByUser)) return s;
+          const { [userId]: _removed, ...rest } = s.defaultProjectByUser;
+          return { defaultProjectByUser: rest };
+        }),
     }),
     {
       name: "multica_issue_create_settings",
@@ -81,6 +119,9 @@ export const useIssueCreateSettingsStore = create<IssueCreateSettingsState>()(
         return {
           ...currentState,
           issueCreateFields: migrated,
+          defaultProjectByUser: normalizeDefaultProjectByUser(
+            persisted.defaultProjectByUser,
+          ),
         };
       },
     },

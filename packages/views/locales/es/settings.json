@@ -200,6 +200,11 @@
       "quick": "Crear con agente",
       "unsupported": "No disponible al crear con un agente"
     },
+    "default_project": {
+      "title": "Proyecto predeterminado",
+      "hint": "Se preselecciona al crear una tarea. Puedes cambiarlo o quitarlo en cualquier momento.",
+      "clear": "Quitar proyecto predeterminado"
+    },
     "issue_fields_title": "Campos al crear tareas",
     "layout_title": "Diseño",
     "classic_layout": "Usar el diseño clásico",

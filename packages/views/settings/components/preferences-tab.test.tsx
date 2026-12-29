@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   describe,
   it,
@@ -9,12 +9,15 @@ import {
   afterEach,
   vi,
 } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, cleanup, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enAuth from "../../locales/en/auth.json";
 import enSettings from "../../locales/en/settings.json";
+import enProjects from "../../locales/en/projects.json";
+import enIssues from "../../locales/en/issues.json";
 
 const navigationState = vi.hoisted(() => ({ search: "", replace: vi.fn() }));
 vi.mock("../../navigation", () => ({
@@ -26,6 +29,8 @@ vi.mock("../../navigation", () => ({
 }));
 const mockPersist = vi.hoisted(() => vi.fn());
 const mockUpdateMe = vi.hoisted(() => vi.fn());
+const mockListProjects = vi.hoisted(() => vi.fn());
+mockListProjects.mockResolvedValue({ projects: [] });
 const mockToastWarning = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
@@ -70,7 +75,11 @@ vi.mock("@multica/core/paths", () => ({
 }));
 
 vi.mock("@multica/core/api", () => ({
-  api: { updateMe: mockUpdateMe },
+  api: { updateMe: mockUpdateMe, listProjects: mockListProjects },
+}));
+
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
 }));
 
 vi.mock("sonner", () => ({
@@ -110,13 +119,22 @@ import {
 } from "@multica/core/issues/stores/issue-create-settings-store";
 
 const TEST_RESOURCES = {
-  en: { common: enCommon, auth: enAuth, settings: enSettings },
+  en: {
+    common: enCommon,
+    auth: enAuth,
+    settings: enSettings,
+    projects: enProjects,
+    issues: enIssues,
+  },
 };
 
 function I18nWrapper({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
   return (
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
-      {children}
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     </I18nProvider>
   );
 }
@@ -412,6 +430,7 @@ describe("PreferencesTab — Create-issue fields", () => {
   function resetStore() {
     useIssueCreateSettingsStore.setState({
       issueCreateFields: DEFAULT_ISSUE_CREATE_FIELDS,
+      defaultProjectByUser: {},
     });
   }
   beforeEach(resetStore);
@@ -452,6 +471,70 @@ describe("PreferencesTab — Create-issue fields", () => {
       DEFAULT_ISSUE_CREATE_FIELDS,
     );
     expect(resetBtn).toBeDisabled();
+  });
+});
+
+describe("PreferencesTab — Default project", () => {
+  function resetStore() {
+    useIssueCreateSettingsStore.setState({ defaultProjectByUser: {} });
+  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    userRef.current = { id: "user-1" };
+    resetStore();
+    mockListProjects.mockResolvedValue({
+      projects: [
+        { id: "proj-web", title: "Web", archived_at: null },
+        { id: "proj-mobile", title: "Mobile", archived_at: null },
+      ],
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    resetStore();
+    userRef.current = null;
+  });
+
+  it("sets and clears the current member's default project", async () => {
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const trigger = await screen.findByRole("button", { name: "Default project" });
+    await waitFor(() => expect(trigger).toHaveTextContent("No project"));
+    await user.click(trigger);
+    await user.click(await screen.findByRole("button", { name: /Web/ }));
+
+    expect(
+      useIssueCreateSettingsStore.getState().defaultProjectByUser,
+    ).toEqual({ "user-1": "proj-web" });
+    await waitFor(() => expect(trigger).toHaveTextContent("Web"));
+
+    const clear = screen.getByRole("button", { name: "Clear default project" });
+    await user.click(clear);
+
+    expect(
+      useIssueCreateSettingsStore.getState().defaultProjectByUser,
+    ).toEqual({});
+    await waitFor(() => expect(trigger).toHaveTextContent("No project"));
+    expect(
+      screen.queryByRole("button", { name: "Clear default project" }),
+    ).toBeNull();
+  });
+
+  it("shows and updates the signed-in member's own selection", async () => {
+    useIssueCreateSettingsStore.setState({
+      defaultProjectByUser: { "user-1": "proj-mobile", "user-2": "proj-web" },
+    });
+    const user = userEvent.setup();
+    render(<PreferencesTab />, { wrapper: I18nWrapper });
+
+    const trigger = await screen.findByRole("button", { name: "Default project" });
+    await waitFor(() => expect(trigger).toHaveTextContent("Mobile"));
+    await user.click(screen.getByRole("button", { name: "Clear default project" }));
+
+    expect(
+      useIssueCreateSettingsStore.getState().defaultProjectByUser,
+    ).toEqual({ "user-2": "proj-web" });
   });
 });
 

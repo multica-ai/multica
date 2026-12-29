@@ -684,6 +684,42 @@ describe("issue draft store — hasDraft upload semantics & logout cleanup", () 
     expect(hasDraft()).toBe(false);
   });
 
+  it("persists an explicit project clear across workspace rehydration", async () => {
+    setCurrentWorkspace("project-clear", "ws_pc");
+    await flush();
+    await flush();
+
+    useIssueDraftStore.getState().setDraft({ projectCleared: true });
+    const stored = JSON.parse(
+      localStorage.getItem("multica_issue_draft:project-clear") ?? "{}",
+    );
+    expect(stored.state.draft.projectCleared).toBe(true);
+
+    setCurrentWorkspace(null, null);
+    await flush();
+    setCurrentWorkspace("project-clear", "ws_pc");
+    await flush();
+    await flush();
+
+    expect(useIssueDraftStore.getState().draft.projectCleared).toBe(true);
+  });
+
+  it("drops an untouched batch's inherited project clear but keeps an edited one", () => {
+    const store = useIssueDraftStore.getState();
+    store.setDraft({ projectCleared: true });
+    store.beginBatchContinuation();
+    useIssueDraftStore.getState().endBatchContinuation();
+    expect(useIssueDraftStore.getState().draft.projectCleared).toBeUndefined();
+
+    const next = useIssueDraftStore.getState();
+    next.setDraft({ projectCleared: true });
+    next.beginBatchContinuation();
+    useIssueDraftStore.getState().setDraft({ title: "Keep my clear" });
+    useIssueDraftStore.getState().endBatchContinuation();
+    expect(useIssueDraftStore.getState().draft.projectCleared).toBe(true);
+    expect(useIssueDraftStore.getState().draft.projectId).toBeUndefined();
+  });
+
   it("registered reset wipes the last-assignee preference and leaves no persisted key", async () => {
     setCurrentWorkspace("acme", "ws_a");
     await flush();

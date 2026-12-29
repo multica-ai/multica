@@ -1101,6 +1101,7 @@ describe("InboxPage", () => {
     expect(modalState.open).toHaveBeenCalledWith("create-issue", {
       isolated_draft: true,
       initial_description: prompt,
+      project_id: null,
       assignee_type: "agent",
       assignee_id: "agent-1",
     });

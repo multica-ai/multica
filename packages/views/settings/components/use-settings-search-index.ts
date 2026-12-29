@@ -359,6 +359,12 @@ export function useSettingsSearchIndex(
         : []),
       {
         tab: "preferences",
+        anchor: "default-project",
+        title: tr(($) => $.preferences.default_project.title),
+        description: tr(($) => $.preferences.default_project.hint),
+      },
+      {
+        tab: "preferences",
         anchor: "issue",
         title: tr(($) => $.preferences.issue_fields_title),
         description: tr(($) => $.issue.description),

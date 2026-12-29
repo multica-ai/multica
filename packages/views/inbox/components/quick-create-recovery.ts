@@ -136,6 +136,9 @@ function openRecoveredIssue(details: InboxDetails, extras: RecoveryExtras): void
   useModalStore.getState().open("create-issue", {
     isolated_draft: true,
     initial_description: promptOf(details),
+    // The recovered request's project wins; a request without one stays
+    // projectless instead of picking up the member's default project.
+    project_id: null,
     ...recoveredFields(details, extras),
     ...(actor ? { assignee_type: actor.kind, assignee_id: actor.id } : {}),
     ...(attachments.length > 0 ? { initial_attachments: attachments } : {}),
