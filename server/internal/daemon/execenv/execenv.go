@@ -286,6 +286,9 @@ type TaskContextForEnv struct {
 	InitiatorID    string
 	InitiatorName  string
 	InitiatorEmail string
+
+	// Allocated skill slug, set only after successful skill materialization.
+	commandReferenceSkill string
 }
 
 // SkillContextForEnv represents a skill to be written into the execution environment.
@@ -312,6 +315,10 @@ type SkillContextForEnv struct {
 	// Ephemeral marks a skill mounted for this run only by a member's $skill
 	// selection: installed on disk, but left out of the runtime brief.
 	Ephemeral bool
+
+	// Only the daemon needs this marker. The preparation helper receives
+	// the generated reference in Files like any other supporting file.
+	hasCommandReference bool
 }
 
 // SkillFileContextForEnv represents a supporting file within a skill.

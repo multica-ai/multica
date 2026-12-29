@@ -93,12 +93,16 @@ func resolveSkillSlugs(skills []SkillContextForEnv) []string {
 // returned by Prepare or Reuse. Names are positional so duplicate display names
 // and skills hidden from model invocation retain their original identities.
 func ApplyPreparedSkillNames(task TaskContextForEnv, names []string) TaskContextForEnv {
+	task.commandReferenceSkill = ""
 	if len(names) == 0 || len(names) != len(task.AgentSkills) {
 		return task
 	}
 	task.AgentSkills = append([]SkillContextForEnv(nil), task.AgentSkills...)
 	for i, name := range names {
 		task.AgentSkills[i].Name = name
+		if task.AgentSkills[i].hasCommandReference {
+			task.commandReferenceSkill = name
+		}
 	}
 	return task
 }

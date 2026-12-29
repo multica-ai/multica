@@ -9751,6 +9751,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskCtx.ConnectedApps = task.ConnectedApps
 	}
 
+	if provider == "codex" && !usesCustomProfileCommand {
+		taskCtx = execenv.WithCodexCommandReference(taskCtx)
+	}
+
 	// A local_directory task gets a fresh CODEX_HOME but mounts the same
 	// per-conversation sessions store as the task it replaces. Codex scopes its
 	// own thread writer lock to CODEX_HOME, so those two processes otherwise use
