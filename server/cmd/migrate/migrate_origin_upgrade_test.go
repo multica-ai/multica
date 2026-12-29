@@ -460,6 +460,7 @@ var migrationsAfter742 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -756,6 +757,7 @@ var migrationsAfter753 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1049,6 +1051,7 @@ var migrationsAfter755 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1342,6 +1345,7 @@ var migrationsAfter756 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1629,6 +1633,7 @@ var migrationsAfter761 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -1914,6 +1919,7 @@ var migrationsAfter762 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -2201,6 +2207,7 @@ var migrationsAfter763 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -4473,6 +4480,7 @@ var migrationsAfter778 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -4800,6 +4808,7 @@ var migrationsAfter780 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -5128,6 +5137,7 @@ var migrationsAfter781 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -5456,6 +5466,7 @@ var migrationsAfter782 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -5782,6 +5793,7 @@ var migrationsAfter785 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -6102,6 +6114,7 @@ var migrationsAfter790 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -6415,6 +6428,7 @@ var migrationsAfter794 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -6719,6 +6733,7 @@ var migrationsAfter806 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7021,6 +7036,7 @@ var migrationsAfter807 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7316,6 +7332,7 @@ var migrationsAfter813 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7610,6 +7627,7 @@ var migrationsAfter815 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -7904,6 +7922,7 @@ var migrationsAfter818 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -8201,6 +8220,7 @@ var migrationsAfter819 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -8497,6 +8517,7 @@ var migrationsAfter823 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -8788,6 +8809,7 @@ var migrationsAfter832 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9076,6 +9098,7 @@ var migrationsAfter838 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9360,6 +9383,7 @@ var migrationsAfter842 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9587,6 +9611,7 @@ var migrationsAfter857 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9741,6 +9766,7 @@ var migrationsAfter950 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9858,6 +9884,7 @@ var migrationsAfter983 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -9971,6 +9998,7 @@ var migrationsAfter988 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10079,6 +10107,7 @@ var migrationsAfter992 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10144,6 +10173,7 @@ var migrationsAfter1035 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
@@ -10174,14 +10204,14 @@ func TestRecordedShareCRM10361037UpgradesThroughTwoFactorAndWakeupActor(t *testi
 	})
 }
 
-// migrationsAfter1045 are upstream 1046-1062 plus the reserved-range ShareCRM
+// migrationsAfter1045 are upstream 1046-1063 plus the reserved-range ShareCRM
 // pair this release ships. Upstream through 1045_wakeup_change_actor is
 // applied, and the ShareCRM origin pair is recorded as
 // 1046_issue_origin_sharecrm_chat /
 // 1047_issue_origin_sharecrm_chat_validate. Those ledger keys stay. The old
 // files are not on disk, so they are not executed again. Upstream reused
 // 1046-1047 for the unfinished issue-task index and project member chat, then
-// published 1048-1062. Those files must still run under their published
+// published 1048-1063. Those files must still run under their published
 // names. 900001/900002 run because the ledger key is the full filename.
 var migrationsAfter1045 = []string{
 	"1046_agent_task_queue_issue_unfinished_idx",
@@ -10201,6 +10231,7 @@ var migrationsAfter1045 = []string{
 	"1060_browser_push",
 	"1061_browser_push_user_idx",
 	"1062_browser_push_expires_idx",
+	"1063_webhook_delivery_failed_dedupe_idx",
 	"900001_issue_origin_sharecrm_chat",
 	"900002_issue_origin_sharecrm_chat_validate",
 }
