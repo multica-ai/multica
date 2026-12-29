@@ -1,6 +1,7 @@
 package execenv
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -245,15 +246,16 @@ const (
 	GitHubCLIAuthUnavailable GitHubCLIAuthMode = "unavailable"
 )
 
-// mentionAt matches an "@" that GitHub could read as the start of a mention.
-// One after a letter or digit, as in an email address, is not.
-var mentionAt = regexp.MustCompile(`(^|[^0-9A-Za-z])@+`)
+// attributionAt matches every "@", capturing the ones GitHub never reads as a
+// mention: before a domain, whatever precedes it (dev-@example.org), or right
+// after a letter or digit.
+var attributionAt = regexp.MustCompile(`(@[0-9A-Za-z-]+\.[0-9A-Za-z]|[0-9A-Za-z]@)|@`)
 
-// prAttributionName makes a login, display name or autopilot title safe for the
-// PR attribution line: a GitHub mention subscribes that account to the PR and
+// prAttributionName makes an agent, login, display name or autopilot title safe
+// for the PR attribution line: a GitHub mention subscribes that account to the PR and
 // emails it on every later push and comment (MUL-12275).
 func prAttributionName(name string) string {
-	return strings.TrimSpace(mentionAt.ReplaceAllString(sanitizeNameForBriefMarkdown(name), "$1"))
+	return strings.TrimSpace(attributionAt.ReplaceAllString(sanitizeNameForBriefMarkdown(name), "$1"))
 }
 
 // BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
@@ -278,7 +280,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	b.WriteString("## Managed Git Identity\n\n")
 	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
 	var parts []string
-	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
+	parts = append(parts, fmt.Sprintf("Agent: %s", cmp.Or(prAttributionName(agentName), "Multica Agent")))
 	if login := prAttributionName(initiatorGitHubLogin); login != "" {
 		parts = append(parts, fmt.Sprintf("Requested by: %s", login))
 	} else if name := prAttributionName(initiatorName); name != "" {
@@ -289,7 +291,7 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Keep the requester's name without an `@`: a mention would email them on every later push and comment.", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
