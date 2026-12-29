@@ -184,8 +184,8 @@ Codex、Hermes 和 OpenClaw 的处理稍有不同：
 
 ZCode 使用原生 NDJSON `app-server` 协议，支持会话创建、续接、取消、模型发现、思考强度和 MCP。任务通过 yolo 模式执行，无需等待交互式工具审批。每个模型的思考档位来自运行时目录，创建智能体时会保留对应默认值。
 
-macOS 可自动发现 ZCode Desktop 内置的 CLI；需要本机已安装 Node.js。Linux 也可自动发现 ZCode Desktop，在后台运行内置 CLI，不打开桌面窗口，无需额外安装 Node.js 或手动配置环境变量。运行时读取桌面端已启用且填有 API key 的连接（包括 Coding Plan 的 API key），为当前进程生成独占临时配置，退出后删除，原配置不变。若模型列表为空，请先在桌面端配置一个可用的 API key 连接。
+macOS 可自动发现 ZCode Desktop 内置的 CLI；需要本机已安装 Node.js。Linux 和 Windows 也可自动发现 ZCode Desktop，在后台运行内置 CLI，不打开桌面窗口，无需额外安装 Node.js 或手动配置环境变量。运行时读取桌面端已启用且填有 API key 的连接（包括 Coding Plan 的 API key），为当前进程生成独占临时配置，退出后删除，原配置不变。若模型列表为空，请先在桌面端配置一个可用的 API key 连接。
 
 **不支持账号登录。** 通过登录 ZCode 账号得到的模型（例如 Coding Plan 登录、Start Plan）无法在 Multica 中运行。ZCode 会加密保存这类凭据，并要求宿主应用解密，而 Multica 不提供这项能力。这些模型仍可能出现在模型选择器中，但使用它们的运行会在几秒后失败，并报出类似 `Select a model before continuing (code CONFIGURATION_ERROR)` 的错误。智能体的模型留空、ZCode 默认选中账号模型时也一样。Coding Plan 可以签发 API key：在 ZCode 中用它添加一个 API key 连接，再为智能体选择该连接下的模型。
 
-**Windows 与启动脚本。** 在 Windows 上，守护进程不会查找 ZCode Desktop，只使用 PATH 中的 `zcode`，或 `MULTICA_ZCODE_PATH` 指定的路径。无论哪种系统，只要 `zcode` 是启动脚本（例如 npm 安装的 `zcode.cmd`），就不会导入 ZCode Desktop 中的连接（[#10412](https://github.com/multica-ai/multica/issues/10412)）。这时只在 ZCode Desktop 中添加连接还不够，`zcode` CLI 自身也需要有可用的 API key 连接。
+**Windows 与启动脚本。** 在 Windows 上，守护进程先使用 PATH 中的 `zcode`，再查找默认安装目录中的 ZCode Desktop。如果 ZCode Desktop 安装在其他位置，请将 `MULTICA_ZCODE_PATH` 设为其中 `ZCode.exe` 的路径。无论哪种系统，只要 `zcode` 是启动脚本（例如 npm 安装的 `zcode.cmd`），就不会导入 ZCode Desktop 中的连接（[#10412](https://github.com/multica-ai/multica/issues/10412)）。这时只在 ZCode Desktop 中添加连接还不够，`zcode` CLI 自身也需要有可用的 API key 连接。

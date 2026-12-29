@@ -130,6 +130,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	dbfx.Insert(t, "pinned_item", testutil.Cols{
 		"workspace_id": shared, "user_id": userID, "item_type": "issue", "item_id": sharedIssue, "position": 1,
 	})
+	dbfx.InsertNoID(t, "user_acquisition", testutil.Cols{
+		"user_id": userID, "channel": "google", "utm_campaign": "spring", "raw_source": `{"utm_source":"google"}`,
+	}, "user_id = $1", userID)
 	sharedLink := createTestShareLink(t, shared, "member", 0, 0)
 	pat := "mul_" + uuid.NewString()
 	dbfx.Insert(t, "personal_access_token", testutil.Cols{
@@ -264,6 +267,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("pinned items left = %d", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_acquisition WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("user_acquisition rows left = %d", n)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, shared, otherOwner); n != 1 {
 		t.Fatal("the shared workspace keeps its other owner")

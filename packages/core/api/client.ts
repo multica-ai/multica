@@ -1,3 +1,4 @@
+import { getSignupSourcePayload } from "../analytics/signup-source";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import type {
@@ -1716,16 +1717,24 @@ export class ApiClient {
   }
 
   async verifyCode(email: string, code: string): Promise<LoginResponse> {
+    const signupSource = getSignupSourcePayload();
     return this.fetch("/auth/verify-code", {
       method: "POST",
-      body: JSON.stringify({ email, code }),
+      body: JSON.stringify(
+        signupSource ? { email, code, signup_source: signupSource } : { email, code },
+      ),
     });
   }
 
   async googleLogin(code: string, redirectUri: string): Promise<LoginResponse> {
+    const signupSource = getSignupSourcePayload();
     return this.fetch("/auth/google", {
       method: "POST",
-      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+      body: JSON.stringify(
+        signupSource
+          ? { code, redirect_uri: redirectUri, signup_source: signupSource }
+          : { code, redirect_uri: redirectUri },
+      ),
     });
   }
 
