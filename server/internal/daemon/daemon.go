@@ -416,6 +416,20 @@ func removeLocalWorktreeSupplementHooks(workDir, hooksFile string) error {
 	return nil
 }
 
+// traecliHookCommand returns the hook that keeps a TRAE run's subagents in the
+// foreground, or nil when the run has to go without them. Windows is excluded
+// because the POSIX quoting of the hook command is not verified there.
+func traecliHookCommand(provider string) []string {
+	if provider != "traecli" || runtime.GOOS == "windows" {
+		return nil
+	}
+	executable, err := resolveSelfExecutable()
+	if err != nil {
+		return nil
+	}
+	return []string{executable, agent.TraecliHookHelperArg}
+}
+
 func defaultExecutionEnvironmentCommand() ([]string, error) {
 	executable, err := resolveSelfExecutable()
 	if err != nil {
@@ -11095,12 +11109,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
 	}
 	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
-	basePromptOptions := append([]PromptOption(nil), promptOptions...)
-	priorContextUsed := false
 	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
 		if prevSnap, ok := d.contextLedger().Get(provider, task.PriorSessionID); ok {
 			promptOptions = append(promptOptions, WithPriorContextSnapshot(&prevSnap))
-			priorContextUsed = true
 		}
 	}
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
@@ -11109,11 +11120,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
 		task.FirstTurnIssue = nil
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-	}
-	var freshFallbackPrompt string
-	if priorContextUsed || task.PriorSessionID != "" {
-		freshFallbackOpts := append(append([]PromptOption(nil), basePromptOptions...), WithFreshFallbackContext())
-		freshFallbackPrompt, _ = buildRuntimePrompt(task, provider, env.SkillDirectories, freshFallbackOpts...)
 	}
 	// The overlay is authoritative once built, so nothing on the command line
 	// may re-point HERMES_HOME out of it. Both argv regions are stripped
@@ -11197,7 +11203,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			runtimeBriefWritten = true
 		}
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-		freshFallbackPrompt = ""
 	}
 	backend, err := agent.ResolveBackend(provider, backendConfig)
 	if err != nil {
@@ -11338,6 +11343,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
+		TraecliHookCommand:         traecliHookCommand(provider),
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
 		Model:                      model,
@@ -11365,7 +11371,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// can never pay for it twice (MUL-5722).
 		ResumeExpected:         task.PriorSessionID != "",
 		ResumeContinuityNotice: backendResumeContinuityNotice(task),
-		FreshFallbackPrompt:    freshFallbackPrompt,
 		PrepareSessionMCP:      prepareSessionMCP,
 		TaskToken:              agentToken,
 		MulticaServerURL:       d.cfg.ServerBaseURL,
@@ -11490,14 +11495,38 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Skills:               env.SkillReceipts(provider, taskCtx.AgentSkills),
 		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
 	}
+	// The server stores the last report, so a slow initial write must not
+	// overwrite a fresh-session correction.
 	initialReceipt := buildContextReceipt(receiptInput)
-	preLaunchWG.Add(1)
-	go func(reqCtx context.Context) {
-		defer preLaunchWG.Done()
-		receiptCtx, receiptCancel := context.WithTimeout(reqCtx, 5*time.Second)
-		defer receiptCancel()
+	receiptCtx := ctx
+	initialReceiptDone := make(chan struct{})
+	preLaunchWG.Go(func() {
+		defer close(initialReceiptDone)
 		d.reportContextReceipt(receiptCtx, task.ID, initialReceipt, taskLog)
-	}(ctx)
+	})
+	reportFreshReceipt := func(in contextReceiptInput) {
+		in.ResumedSession = false
+		in.FreshRetry = true
+		receipt := buildContextReceipt(in)
+		preLaunchWG.Go(func() {
+			<-initialReceiptDone
+			d.reportContextReceipt(receiptCtx, task.ID, receipt, taskLog)
+		})
+	}
+
+	// A task without a prior session renders the full request and every
+	// context baseline. The backend calls this only when the live resume
+	// missed, so a stored prompt also means the initial receipt is wrong.
+	var fallbackPrompt atomic.Pointer[string]
+	if execOpts.ResumeExpected {
+		cold := task
+		cold.PriorSessionID = ""
+		execOpts.FreshFallbackPrompt = func() (string, *agent.SkillInvocation) {
+			text, skills := buildRuntimePrompt(cold, provider, env.SkillDirectories, promptOptions...)
+			fallbackPrompt.Store(&text)
+			return text, skills
+		}
+	}
 
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
@@ -11619,7 +11648,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
 		execOpts.ResumeContinuityNotice = ""
-		execOpts.FreshFallbackPrompt = ""
+		execOpts.FreshFallbackPrompt = nil
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
 		freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
@@ -11649,19 +11678,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			receiptInput.RuntimeBrief = execOpts.SystemPrompt
 		}
 		receiptInput.BriefWritten = runtimeBriefWritten
-		receiptInput.ResumedSession = false
-		receiptInput.FreshRetry = true
 		receiptInput.TaskCtx = taskCtx
 		receiptInput.Skills = env.SkillReceipts(provider, taskCtx.AgentSkills)
 		receiptInput.ExistingInstructions = execenv.ExistingRuntimeConfigContent(env.WorkDir, provider)
-		retryReceipt := buildContextReceipt(receiptInput)
-		preLaunchWG.Add(1)
-		go func(reqCtx context.Context) {
-			defer preLaunchWG.Done()
-			receiptCtx, receiptCancel := context.WithTimeout(reqCtx, 5*time.Second)
-			defer receiptCancel()
-			d.reportContextReceipt(receiptCtx, task.ID, retryReceipt, taskLog)
-		}(ctx)
+		reportFreshReceipt(receiptInput)
 
 		retryResult, retryTools, retryErr := d.executeAndDrain(ctx, backend, freshPrompt, withPriorTaskUsage(execOpts, firstUsage), taskLog, task.ID, env.CodexHome, &msgSeq)
 		if retryErr != nil {
@@ -11679,6 +11699,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// session keeps firstResult so the bad session stays excluded rather
 		// than being relabeled resumable by a benign-looking second error.
 		result, tools = reconcileFreshRetryResult(firstResult, firstUsage, firstTools, retryResult, retryTools, retryErr)
+	} else if fresh := fallbackPrompt.Load(); fresh != nil {
+		receiptInput.Prompt = execOpts.ResumeContinuityNotice + *fresh
+		reportFreshReceipt(receiptInput)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize
@@ -12158,6 +12181,7 @@ func (d *Daemon) repairWorktreeDelivery(ctx context.Context, backend agent.Backe
 	// just did; the prompt is self-contained for the backends that cannot.
 	opts.ResumeSessionID = result.SessionID
 	opts.ResumeContinuityNotice = ""
+	opts.FreshFallbackPrompt = nil
 	// No additional messages during housekeeping. The repair turn's reply is
 	// discarded (mergeWorktreeRepairResult keeps the task's own), so a
 	// message accepted here would be acknowledged as delivered and its answer

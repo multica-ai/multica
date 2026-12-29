@@ -85,7 +85,7 @@ func multicaGHCommand() string {
 func writeBackgroundTaskSafetySlim(b *strings.Builder, provider string) {
 	b.WriteString("## Background Task Safety\n\n")
 	if provider == "antigravity" {
-		b.WriteString("Multica marks the task terminal when the `agy -p` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy -p` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
+		b.WriteString("Multica marks the task terminal when the `agy` process exits — any run-owned work still active is orphaned, its result lost, and the final comment you meant to post never sends. Non-daemon `task-XXX` commands and subagents managed by agy keep `agy` alive and deliver completion notifications in the same process. Stop calling tools and yield the model subturn while waiting, without polling `manage_task` or task logs. Processes detached from agy (such as `&` or `nohup`) have no such wakeup; an issue or chat wakeup (`multica issue wakeup create` / `multica chat wakeup create`) is different — the platform stores it and starts a new run later. For detached work, never background-and-yield: collect required results inside foreground tool calls that block to completion, run unobservable work synchronously, and never end a turn \"standing by\" for something to finish — that message becomes your final output.\n\n")
 	} else if provider == "claude" {
 		// When Claude Code reports session state, the Claude backend holds a
 		// run open until the non-ambient background tasks it tracks have ended
@@ -1254,9 +1254,10 @@ func builtinSlug(skills []SkillContextForEnv, name string) (string, bool) {
 	return "", false
 }
 
-// writeSkills keeps native discovery's names-only index, except for TRAE:
-// its task-local skills need descriptions and file-loading instructions when
-// the runtime does not discover them.
+// writeSkills keeps native discovery's names-only index plus the directory the
+// skills are installed in, except for TRAE: its task-local skills need
+// descriptions and file-loading instructions when the runtime does not
+// discover them.
 func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 	skills := briefSkills(ctx.AgentSkills)
 	if len(skills) == 0 {
@@ -1272,6 +1273,14 @@ func writeSkills(b *strings.Builder, provider string, ctx TaskContextForEnv) {
 		fmt.Fprintf(b, "- **%s**\n", skill.Name)
 	}
 	b.WriteString("\n")
+	// Instructions may name a skill's script without loading the skill, and a
+	// bare name then sends the agent searching the whole filesystem (#13103).
+	// The path stays relative so the brief is identical in every work directory
+	// (MUL-5377). Runtimes that load skills from a private per-task home report
+	// another delivery location and get no hint.
+	if dir := filepath.ToSlash(skillsDirPath("", provider)); dir == SkillDeliveryLocation("", provider) {
+		fmt.Fprintf(b, "Skill files, including scripts, are under `%s/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n", dir)
+	}
 	platformSlug, _ := builtinSlug(skills, platformSkillName)
 	// One recall hint for the platform skill, because it is the only listed
 	// skill whose trigger is "the platform itself" rather than a task the

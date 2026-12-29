@@ -170,6 +170,7 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1063_webhook_delivery_failed_dedupe_idx":                   "idx_webhook_delivery_failed_dedupe",
 	"1062_browser_push_expires_idx":                             "idx_browser_push_expires",
 	"1061_browser_push_user_idx":                                "idx_browser_push_user",
 	"1059_comment_source_task_id_idx":                           "idx_comment_source_task_id",
@@ -936,7 +937,12 @@ func cleanupInvalidConcurrentIndexHook(indexRegclass string) preMigrationHook {
 		}
 
 		qualifiedName := pgx.Identifier{schemaName, relationName}.Sanitize()
-		if _, err := pool.Exec(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+qualifiedName); err != nil {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire connection to drop invalid concurrent index %s: %w", qualifiedName, err)
+		}
+		defer conn.Release()
+		if err := execConcurrentIndexDDL(ctx, conn, "DROP INDEX CONCURRENTLY IF EXISTS "+qualifiedName); err != nil {
 			return fmt.Errorf("drop invalid concurrent index %s: %w", qualifiedName, err)
 		}
 		slog.Warn("removed invalid index before migration retry", "index", qualifiedName)
@@ -979,8 +985,8 @@ func runAttributionStrictHook(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-// migrationAdvisoryLockKey is the int64 identifier used with Postgres
-// pg_advisory_lock to serialize the migration loop across concurrent
+// migrationAdvisoryLockKey is the int64 identifier of the Postgres session
+// advisory lock used to serialize the migration loop across concurrent
 // runners (multi-replica backend Deployment, scale-up, or a manual
 // `migrate up` overlapping with pod startup). The exact value is
 // arbitrary — it just needs to be stable across every process that runs
@@ -1009,7 +1015,7 @@ type runOptions struct {
 	// May be schema-qualified (e.g. "migrate_test_xyz.schema_migrations").
 	// Empty means defaultSchemaMigrationsTable.
 	SchemaMigrationsTable string
-	// AdvisoryLockKey is the int64 used with pg_advisory_lock. Zero means
+	// AdvisoryLockKey is the int64 advisory lock key. Zero means
 	// migrationAdvisoryLockKey. Tests pass a unique key per run so
 	// concurrent test workers do not block on the production migration
 	// runner if it happens to share the database.
@@ -1152,7 +1158,7 @@ func logMigrationNotice(_ *pgconn.PgConn, notice *pgconn.Notice) {
 //
 // It is safe to invoke concurrently from multiple goroutines or
 // processes against the same database with the same options: every
-// caller blocks on pg_advisory_lock, and once it is their turn the
+// caller waits for the advisory lock, and once it is their turn the
 // already-applied EXISTS check turns each finished migration into a
 // no-op skip. See GitHub multica-ai/multica#3647 / MUL-2923.
 func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) error {
@@ -1176,14 +1182,13 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) err
 		lockKey = migrationAdvisoryLockKey
 	}
 
-	// pg_advisory_lock is scoped to a single session, so we must pin one
+	// The advisory lock is scoped to a single session, so we must pin one
 	// *pgxpool.Conn for the whole run — calling pool.Exec would attach the
 	// lock to a random connection that pgxpool could hand back out before
-	// the loop finishes, making the lock effectively a no-op. We use the
-	// blocking pg_advisory_lock (not pg_try_*) so a late-arriving runner
-	// queues behind the current one instead of crash-looping; once it
-	// acquires the lock the EXISTS checks below turn finished migrations
-	// into no-op skips.
+	// the loop finishes, making the lock effectively a no-op. A
+	// late-arriving runner queues behind the current one instead of
+	// crash-looping; once it acquires the lock the EXISTS checks below turn
+	// finished migrations into no-op skips.
 	//
 	// We deliberately do NOT wrap the loop in a single transaction: the
 	// repo already ships migrations using CREATE INDEX CONCURRENTLY,
@@ -1194,7 +1199,7 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) err
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+	if err := acquireMigrationLock(ctx, conn, lockKey); err != nil {
 		return fmt.Errorf("acquire migration advisory lock: %w", err)
 	}
 	// Best-effort explicit unlock on the success path. On error returns
@@ -1270,7 +1275,12 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, opts runOptions) err
 		}
 
 		if applySQL {
-			if _, err := conn.Exec(ctx, string(sql)); err != nil {
+			if migrations.IsConcurrentIndexSQL(string(sql)) {
+				err = execConcurrentIndexDDL(ctx, conn, string(sql))
+			} else {
+				_, err = conn.Exec(ctx, string(sql))
+			}
+			if err != nil {
 				return fmt.Errorf("apply migration %q: %w", file, err)
 			}
 		}
