@@ -1828,29 +1828,6 @@ func (q *Queries) GetTaskChannelOrigin(ctx context.Context, id pgtype.UUID) (Get
 	return i, err
 }
 
-const getTaskContextTokenUsage = `-- name: GetTaskContextTokenUsage :one
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = $1
-`
-
-type GetTaskContextTokenUsageRow struct {
-	TotalInputTokens    int64 `json:"total_input_tokens"`
-	MaxModelInputTokens int64 `json:"max_model_input_tokens"`
-}
-
-// Aggregates reported input/cache tokens for a single completed task so the
-// idle rollover check can detect high context pressure on token-reporting
-// providers.
-func (q *Queries) GetTaskContextTokenUsage(ctx context.Context, taskID pgtype.UUID) (GetTaskContextTokenUsageRow, error) {
-	row := q.db.QueryRow(ctx, getTaskContextTokenUsage, taskID)
-	var i GetTaskContextTokenUsageRow
-	err := row.Scan(&i.TotalInputTokens, &i.MaxModelInputTokens)
-	return i, err
-}
-
 const getVisibleChatMessageInSession = `-- name: GetVisibleChatMessageInSession :one
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id, message.quoted_message_id
 FROM chat_message AS message
