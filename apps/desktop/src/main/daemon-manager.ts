@@ -1809,7 +1809,12 @@ async function profileActivity(active: ActiveProfile, health: HealthPayload | nu
 }
 
 export interface SetupDaemonManagerOptions {
-  updater?: Pick<import("./updater").AutoUpdaterController, "quitUpdate" | "quitAfterConfirmation">;
+  updater?: Pick<
+    import("./updater").AutoUpdaterController,
+    "quitUpdate" | "quitAfterConfirmation"
+  > & {
+    isSessionEnding?: () => boolean;
+  };
   onStatusChange?: (status: DaemonStatus) => void;
   onPrefsChange?: (prefs: DaemonPrefs) => void;
 }
@@ -2094,7 +2099,7 @@ export function setupDaemonManager(
   app.on("before-quit", (event) => {
     // The Windows updater registers first and owns its pending or approved quit.
     if (event.defaultPrevented) return;
-    if (desiredRunningBeforeUpdateStop !== null) {
+    if (desiredRunningBeforeUpdateStop !== null || options.updater?.isSessionEnding?.()) {
       setDesiredDaemonRunning(false);
       stopPolling();
       stopLogTail();

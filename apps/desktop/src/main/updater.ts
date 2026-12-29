@@ -15,6 +15,7 @@ import {
 import type { DaemonInstallPrep } from "./update-install-gate";
 import { classifyUpdaterError } from "./updater-errors";
 import { type DialogLocale, resolveDialogLocale } from "./dialog-locale";
+import { createWindowsSessionEndMonitor } from "./windows-session-end";
 
 // Silent background updates: electron-updater downloads on its own as soon
 // as `update-available` fires; we only surface UI when the package is fully
@@ -81,6 +82,7 @@ export interface SetupAutoUpdaterOptions {
 }
 
 export interface AutoUpdaterController {
+  isSessionEnding: () => boolean;
   quitUpdate: () => "manual" | "automatic" | undefined;
   quitAfterConfirmation: (install: boolean) => void;
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
@@ -268,6 +270,21 @@ export function setupAutoUpdater(
   // vanishes without a message, and a failed install is never reported.
   // quitAfterConfirmation runs the visible installer instead. #11040
   if (daemonGate) autoUpdater.autoInstallOnAppQuit = false;
+  // Never spawn the Windows NSIS installer while the OS is shutting down,
+  // restarting, or logging off: NSIS deletes the old executable before
+  // extracting the new one, and Windows kills the installer mid-flight,
+  // leaving shortcuts pointing at a missing executable.
+  const sessionEndMonitor = createWindowsSessionEndMonitor({
+    platform,
+    getWindows: getMainWindows,
+    onStateChange: (ending) => {
+      if (ending) {
+        autoUpdater.autoInstallOnAppQuit = false;
+      } else if (!daemonGate) {
+        autoUpdater.autoInstallOnAppQuit = true;
+      }
+    },
+  });
   const preferencesFilePath = updaterPreferencesPath(app.getPath("userData"));
   let automaticUpdatesEnabled =
     DEFAULT_UPDATER_PREFERENCES.automaticUpdates;
@@ -469,33 +486,45 @@ export function setupAutoUpdater(
       if (appQuitting) return;
       finishing = false;
       quitRequested = false;
-      daemonGate?.resumeAfterAbortedInstall();
+      if (!sessionEndMonitor.isEnding()) {
+        daemonGate?.resumeAfterAbortedInstall();
+      }
     }, INSTALL_QUIT_WATCHDOG_MS);
-    if (install) autoUpdater.quitAndInstall(false, true);
-    else app.quit();
+    if (install && !sessionEndMonitor.isEnding()) {
+      autoUpdater.quitAndInstall(false, true);
+    } else {
+      app.quit();
+    }
   };
 
   // All entry points join this promise. Once stopping starts, nobody cancels
   // or replaces its PID wait, and no other flow can resume the daemon.
   const installWithDaemonGate = (): Promise<void> => {
     if (installFlow) return installFlow;
-    if (finishing || !daemonGate) return Promise.resolve();
+    if (finishing || !daemonGate || sessionEndMonitor.isEnding()) return Promise.resolve();
     installFlow = (async () => {
       let install = true;
       try {
         const prep = await daemonGate.prepare({ interruptActiveTasks: false });
         if (prep.kind === "busy") {
-          install = await daemonGate.confirmInstallWhileBusy(prep.activeTasks);
-          if (install) await daemonGate.prepare({ interruptActiveTasks: true });
+          install =
+            !sessionEndMonitor.isEnding() &&
+            (await daemonGate.confirmInstallWhileBusy(prep.activeTasks));
+          if (install && !sessionEndMonitor.isEnding()) {
+            await daemonGate.prepare({ interruptActiveTasks: true });
+          }
         }
       } catch (err) {
         // Preserve the existing installer fallback if preparation fails.
         console.error("[updater] daemon preparation failed; installing anyway:", err);
       }
+      if (sessionEndMonitor.isEnding()) install = false;
       if (install) finish(true);
       else {
-        daemonGate.resumeAfterAbortedInstall();
-        if (quitRequested) finish(false);
+        if (!sessionEndMonitor.isEnding()) {
+          daemonGate.resumeAfterAbortedInstall();
+        }
+        if (quitRequested || sessionEndMonitor.isEnding()) finish(false);
       }
     })().finally(() => { installFlow = null; });
     return installFlow;
@@ -504,6 +533,7 @@ export function setupAutoUpdater(
   if (daemonGate) {
     app.on("will-quit", () => { appQuitting = true; });
     app.on("before-quit", (event) => {
+      if (sessionEndMonitor.isEnding()) return;
       // Only an already-running install takes precedence. Ordinary quit
       // must go through the desktop confirmation before stopping anything.
       if (finishing || !installFlow) return;
@@ -530,6 +560,9 @@ export function setupAutoUpdater(
 
   autoUpdater.on("update-downloaded", (info: UpdateDownloadedEvent) => {
     updateReadyToInstall = true;
+    for (const win of getMainWindows()) {
+      sessionEndMonitor.attachWindow(win);
+    }
     // Duplicate download events for a version that is already shown in a live
     // window must preserve ownership instead of re-prompting in another window.
     const sameShownInLiveWindow =
@@ -628,6 +661,7 @@ export function setupAutoUpdater(
   });
 
   const installUpdate = async () => {
+    if (sessionEndMonitor.isEnding()) return;
     if (!daemonGate) {
       restarting = true;
       setTimeout(() => { restarting = false; }, INSTALL_QUIT_WATCHDOG_MS);
@@ -710,14 +744,16 @@ export function setupAutoUpdater(
   scheduleBackgroundChecks();
 
   return {
+    isSessionEnding: () => sessionEndMonitor.isEnding(),
     quitUpdate: () => {
+      if (sessionEndMonitor.isEnding()) return undefined;
       if (restarting) return "manual";
       // While finishing, the user already accepted or declined this install.
       return daemonGate && updateReadyToInstall && !finishing ? "automatic" : undefined;
     },
     quitAfterConfirmation: (install) => {
       // The quit flow already stopped the daemon for an approved install.
-      if (daemonGate && install) {
+      if (daemonGate && install && !sessionEndMonitor.isEnding()) {
         // build/installer.nsh keeps this install from reopening the app.
         autoUpdater.autoRunAppAfterInstall = false;
         autoUpdater.quitAndInstall(false);
