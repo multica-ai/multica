@@ -52,7 +52,6 @@
   "list": {
     "loading_selection": "Загрузка уведомления…",
     "empty": "Нет уведомлений",
-    "archive_tooltip": "Архивировать",
     "time": {
       "just_now": "только что",
       "minutes": "{{count}} мин",
@@ -63,7 +62,6 @@
     "waiting_title": "Ожидание",
     "snoozed_title": "Отложенные",
     "archived_empty": "Нет архивных уведомлений",
-    "unarchive_tooltip": "Восстановить из архива",
     "actions_aria": "Действия с уведомлением",
     "load_more": "Загрузить ещё",
     "loading_more": "Загрузка…",
@@ -145,6 +143,8 @@
     "question_follow_up": "Требует внимания",
     "app_action_reminder": "Срок подтверждения скоро истечёт",
     "app_connect_requested": "Подключить приложение",
+    "run_verification_required": "Нужна двухэтапная аутентификация",
+    "run_verification_expired": "Запуск отменён: не подтверждён вовремя",
     "app_action_result": "Результат действия приложения",
     "doc_comment": "Новый комментарий в документе",
     "doc_mentioned": "Вас упомянули в документе",

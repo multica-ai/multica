@@ -2,8 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError } from "@multica/core/api";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { ChatWakeup, Project } from "@multica/core/types";
+import type { ChatMessage, ChatWakeup, Project } from "@multica/core/types";
+import { createPopoverHandle } from "@multica/ui/components/ui/popover";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatWakeupDivider, CheckinCardContext, type CheckinCard } from "../../chat/components/chat-wakeups";
 import * as timezones from "../../common/timezone-select";
 import autopilots from "../../locales/en/autopilots.json";
 import chat from "../../locales/en/chat.json";
@@ -87,17 +90,20 @@ const conditional = rule("Research", {
 const timed = rule("Attachments");
 const failed = rule("Export", { status: "fired", last_task_id: "report", last_task_status: "failed" });
 
-function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
+function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}, conversation?: (card: CheckinCard) => ReactNode) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const card: CheckinCard = createPopoverHandle();
   const ui = (rules: ChatWakeup[]) => (
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { autopilots, projects, chat, common, issues, inbox } }}>
         <header>
           <ProjectWakeupControl
+            card={card}
             project={{ ...project, ...overrides }}
             wakeups={rules}
           />
         </header>
+        {conversation?.(card)}
       </I18nProvider>
     </QueryClientProvider>
   );
@@ -107,7 +113,7 @@ function mount(wakeups: ChatWakeup[], overrides: Partial<Project> = {}) {
   return { client, trigger, refresh: (rules: ChatWakeup[]) => view.rerender(ui(rules)) };
 }
 
-const openSettings = async () => fireEvent.click(await screen.findByRole("button", { name: "Check-in settings" }));
+const openSettings = async () => fireEvent.click(await screen.findByRole("button", { name: "More check-in settings" }));
 const back = () => fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
 beforeEach(() => {
@@ -160,7 +166,8 @@ describe("Project wakeups", () => {
     const { trigger } = mount([], { checkin_enabled: false });
     expect(trigger).toHaveTextContent(/^Check-in$/);
     expect(trigger).toHaveAccessibleName("Check-in");
-    expect(await screen.findByText("Every 4 hr · Off")).toBeInTheDocument();
+    expect(await screen.findByText("Off")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "4 hr" })).toBeNull();
     expect(screen.queryByText("Follow-ups")).toBeNull();
   });
 
@@ -202,10 +209,7 @@ describe("Project wakeups", () => {
     const { trigger } = mount([conditional, timed]);
     expect(trigger).toHaveAccessibleName("Check-in every 4 hr · 2 follow-ups");
     fireEvent.click(await screen.findByRole("switch", { name: "Automatic check-ins" }));
-    await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
-      checkin_enabled: false,
-      checkin_interval_seconds: 14400,
-    }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", { checkin_enabled: false }));
     expect(api.cancelChatWakeup).not.toHaveBeenCalled();
     expect(api.rescheduleChatWakeup).not.toHaveBeenCalled();
   });
@@ -213,19 +217,52 @@ describe("Project wakeups", () => {
   it("changes only the project interval and reports a failed save", async () => {
     api.updateProject.mockRejectedValueOnce(new Error("offline"));
     mount([timed]);
-    await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "30 min" }));
     await waitFor(() => expect(error).toHaveBeenCalledWith(projects.wakeup.update_failed));
     expect(api.updateProject).toHaveBeenCalledWith("project", { checkin_interval_seconds: 1800 });
     expect(api.rescheduleChatWakeup).not.toHaveBeenCalled();
   });
 
+  it("stays usable while a change is saved, and saves the next one after it", async () => {
+    let finish = () => {};
+    api.updateProject.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const { refresh } = mount([]);
+    fireEvent.click(await screen.findByRole("tab", { name: "1 hr" }));
+    await waitFor(() => expect(api.updateProject).toHaveBeenCalledTimes(1));
+    const next = screen.getByRole("tab", { name: "30 min" });
+    expect(next).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(next);
+    await waitFor(() => expect(next).toHaveAttribute("aria-selected", "true"));
+    expect(api.updateProject).toHaveBeenCalledTimes(1);
+    // A read of the older project lands before either change is saved.
+    refresh([]);
+    expect(next).toHaveAttribute("aria-selected", "true");
+    finish();
+    await waitFor(() => expect(api.updateProject).toHaveBeenLastCalledWith("project", { checkin_interval_seconds: 1800 }));
+    expect(api.updateProject).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the new next time after a save instead of showing the old one", async () => {
+    const at = (hours: number) => ({ next_at: new Date(Date.now() + hours * 3_600_000).toISOString() });
+    api.getProjectCheckin.mockResolvedValue(at(4));
+    mount([]);
+    const old = (await screen.findByText(/^next /)).textContent!;
+    let read = (_: unknown) => {};
+    api.getProjectCheckin.mockImplementation(() => new Promise((resolve) => { read = resolve; }));
+    fireEvent.click(screen.getByRole("tab", { name: "1 hr" }));
+    await waitFor(() => expect(api.getProjectCheckin).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(screen.queryByText(old)).toBeNull();
+    await act(async () => { read(at(1)); });
+    expect((await screen.findByText(/^next /)).textContent).not.toBe(old);
+  });
+
   it("prepares the schedule while check-ins are off without turning them on or forgetting the pause", async () => {
     mount([], { checkin_enabled: false, checkin_paused_reason: "idle_paused" });
     await openSettings();
-    fireEvent.click(await screen.findByRole("tab", { name: "1 hr" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Quiet hours" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledExactlyOnceWith("project", {
-      checkin_interval_seconds: 3600,
+      checkin_quiet_hours: expect.objectContaining({ enabled: true }),
     }));
   });
 
@@ -241,7 +278,7 @@ describe("Project wakeups", () => {
     expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
     expect(trigger).toHaveTextContent(/^Check-in$/);
     expect(trigger).toHaveAccessibleName("Check-in");
-    expect(screen.getByRole("button", { name: "Check-in settings" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "More check-in settings" })).toHaveFocus();
     refresh([conditional]);
     expect(screen.getByRole("button", { name: /Research/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Wake now" })).toBeNull();
@@ -292,7 +329,61 @@ describe("Project wakeups", () => {
     fireEvent.click(toggle);
     expect(api.updateProject).not.toHaveBeenCalled();
     expect(screen.getByText(projects.wakeup.archived)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Check-in settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More check-in settings" })).toBeNull();
+  });
+});
+
+describe("Opening the card from the conversation", () => {
+  const divider = { id: "m", chat_session_id: "session", role: "user", content: "", task_id: "t", created_at: "2026-12-24T16:00:00Z", message_kind: "project_checkin" } as ChatMessage;
+
+  it("opens the same card, with the same unsaved instructions", async () => {
+    api.getProjectCheckin.mockResolvedValue({ status: "idle", instructions: "", default_instructions: "Default text" });
+    const { trigger } = mount([], {}, (card) => (
+      <CheckinCardContext value={card}><ChatWakeupDivider message={divider} wakeup={undefined} /></CheckinCardContext>
+    ));
+    await openSettings();
+    const row = () => screen.findByRole("button", { name: /^Check-in instructions/ });
+    await waitFor(async () => expect(await row()).toBeEnabled());
+    fireEvent.click(await row());
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Half written" } });
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByTestId("project-wakeup-panel")).toBeNull());
+
+    const line = screen.getByRole("button", { name: /^Project check-in · / });
+    fireEvent.click(line);
+    expect(await screen.findAllByTestId("project-wakeup-panel")).toHaveLength(1);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("tab", { name: "4 hr" })).toBeInTheDocument();
+    await openSettings();
+    await waitFor(async () => expect(await row()).toHaveAccessibleName("Check-in instructionsNot saved"));
+  });
+
+  it("closes when the row that opened it leaves the conversation", async () => {
+    const line = (card: CheckinCard, shown: boolean) => shown && (
+      <CheckinCardContext value={card}><ChatWakeupDivider message={divider} wakeup={undefined} /></CheckinCardContext>
+    );
+    let shown = true;
+    const { trigger, refresh } = mount([], {}, (card) => line(card, shown));
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByTestId("project-wakeup-panel")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: /^Project check-in · / }));
+    expect(await screen.findByTestId("project-wakeup-panel")).toBeInTheDocument();
+    refresh([timed]);
+    expect(screen.getByTestId("project-wakeup-panel")).toBeInTheDocument();
+    shown = false;
+    refresh([]);
+    await waitFor(() => expect(screen.queryByTestId("project-wakeup-panel")).toBeNull());
+  });
+
+  it("stays plain text where there is no card", () => {
+    render(
+      <I18nProvider locale="en" resources={{ en: { projects, chat } }}>
+        <ChatWakeupDivider message={divider} wakeup={undefined} />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/^Project check-in · /)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
@@ -338,7 +429,6 @@ describe("Daily check-in time", () => {
 
   it("starts Daily at a clock time, and keeps one that was already chosen", async () => {
     mount([]);
-    await openSettings();
     expect(screen.queryByLabelText("Hour")).toBeNull();
     fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
@@ -348,7 +438,6 @@ describe("Daily check-in time", () => {
 
   it("does not replace a stored time when Daily is picked again", async () => {
     mount([], { checkin_daily_time: { time: "18:30", timezone: "Asia/Tokyo" } });
-    await openSettings();
     fireEvent.click(await screen.findByRole("tab", { name: "Daily" }));
     await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("project", {
       checkin_interval_seconds: 86400,
@@ -358,7 +447,6 @@ describe("Daily check-in time", () => {
   it("shows the current moment of a Daily check-in without a time, and saves only a change", async () => {
     const next = new Date(2099, 0, 1, 14, 7);
     mount([], { checkin_interval_seconds: 86400, checkin_next_at: next.toISOString() });
-    await openSettings();
     const hour = await screen.findByLabelText("Hour");
     expect(hour).toHaveValue("14");
     expect(screen.getByLabelText("Minute")).toHaveValue("07");
@@ -378,7 +466,7 @@ describe("Check-in instructions", () => {
   const row = () => screen.findByRole("button", { name: /^Check-in instructions/ });
   const field = () => screen.getByRole("textbox", { name: "Check-in instructions" });
   const open = async (current: string) => {
-    if (!screen.queryByRole("tab", { name: "Daily" })) await openSettings();
+    if (screen.queryByRole("button", { name: "More check-in settings" })) await openSettings();
     await waitFor(async () => expect(await row()).toHaveAccessibleName(`Check-in instructions${current}`));
     fireEvent.click(await row());
   };
@@ -573,7 +661,7 @@ describe("Manual project check-ins", () => {
     mount([]);
     await screen.findByText("Every 4 hr · You can’t change this");
     expect(screen.queryByTestId("project-checkin-run")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Check-in settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More check-in settings" })).toBeNull();
     expect(screen.getByRole("switch")).toHaveAttribute("aria-disabled", "true");
     expect(api.runProjectCheckin).not.toHaveBeenCalled();
   });

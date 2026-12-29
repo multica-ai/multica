@@ -562,35 +562,35 @@ export const CLIP_MANIFEST: Record<string, ClipManifestEntry> = {
     }
   },
   "project": {
-    "duration": 3.4,
+    "duration": 8.5,
     "chapters": [
       {
-        "id": "overview",
+        "id": "goal",
         "at": 0.3
       },
       {
         "id": "issues",
-        "at": 1
+        "at": 3.3
       },
       {
-        "id": "resources",
-        "at": 2.6
+        "id": "overview",
+        "at": 5.8
       }
     ],
     "dark": {
-      "duration": 3.3,
+      "duration": 8.4,
       "chapters": [
         {
-          "id": "overview",
+          "id": "goal",
           "at": 0.3
         },
         {
           "id": "issues",
-          "at": 1
+          "at": 3.2
         },
         {
-          "id": "resources",
-          "at": 2.6
+          "id": "overview",
+          "at": 5.7
         }
       ]
     }

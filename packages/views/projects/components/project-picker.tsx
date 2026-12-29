@@ -4,9 +4,10 @@ import { useState } from "react";
 import { FolderKanban } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { projectListOptions } from "@multica/core/projects/queries";
-import { isProjectArchived, selectableProjects } from "@multica/core/projects";
+import { isProjectArchived } from "@multica/core/projects";
 import { useWorkspaceId } from "@multica/core/hooks";
-import type { UpdateIssueRequest } from "@multica/core/types";
+import { useProjectChoices } from "../use-project-choices";
+import type { Project, UpdateIssueRequest } from "@multica/core/types";
 import { ProjectIcon } from "./project-icon";
 import { ArchivedProjectTag } from "./project-archive";
 import {
@@ -28,6 +29,7 @@ export function ProjectPicker({
   defaultOpen = false,
   open: controlledOpen,
   onOpenChange,
+  recordPicks = true,
   disabled = false,
 }: {
   /** `undefined` for a selection whose issues sit in different projects: no row is checked. */
@@ -44,6 +46,8 @@ export function ProjectPicker({
   defaultOpen?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** A host that defers the choice until submit or confirmation records it there. */
+  recordPicks?: boolean;
   /** Read-only lock. When true the trigger is disabled and out of the tab
    *  order and the menu can never open, so no project-context mutation can
    *  fire — pointer OR keyboard. Clearing lives inside the menu, so locking
@@ -65,13 +69,6 @@ export function ProjectPicker({
   // A disabled picker can never be open, and no interaction may reopen it.
   const open = disabled ? false : controlledOpen ?? internalOpen;
   const setOpen = disabled ? () => {} : onOpenChange ?? setInternalOpen;
-
-  // Client-side filter: substring match plus pinyin so Chinese project names
-  // are reachable by latin input (e.g. "sjtmh" → "数据透明化").
-  const query = filter.trim().toLowerCase();
-  const filtered = selectableProjects(projects, projectId).filter(
-    (p) => p.title.toLowerCase().includes(query) || matchesPinyin(p.title, query),
-  );
 
   // Callers that bring their own trigger (create pill, chat pill, autopilot
   // card, table cell) take over the trigger entirely.
@@ -120,27 +117,65 @@ export function ProjectPicker({
           <span className="text-muted-foreground">{t(($) => $.picker.no_project)}</span>
         </PickerItem>
 
-        {filtered.map((p) => (
-          <PickerItem
-            key={p.id}
-            selected={p.id === projectId}
-            truncationTooltip={p.title}
-            onClick={() => {
-              onUpdate({ project_id: p.id });
-              setOpen(false);
-            }}
-          >
-            <ProjectIcon project={p} size="sm" />
-            <span className="truncate">{p.title}</span>
-            {isProjectArchived(p) && <ArchivedProjectTag />}
-          </PickerItem>
-        ))}
-
-        {projects.length === 0 && (
-          <div className="px-2 py-1.5 text-caption text-muted-foreground">{t(($) => $.picker.empty)}</div>
-        )}
-        {projects.length > 0 && filtered.length === 0 && query && <PickerEmpty />}
+        <ProjectOptions
+          projects={projects}
+          projectId={projectId}
+          filter={filter}
+          recordPicks={recordPicks}
+          onPick={(id) => {
+            onUpdate({ project_id: id });
+            setOpen(false);
+          }}
+        />
       </PropertyPicker>
     </div>
+  );
+}
+
+function ProjectOptions({
+  projects,
+  projectId,
+  filter,
+  recordPicks,
+  onPick,
+}: {
+  projects: Project[];
+  projectId: string | null | undefined;
+  filter: string;
+  recordPicks: boolean;
+  onPick: (id: string) => void;
+}) {
+  const { t } = useT("projects");
+  const { choices, recordProject } = useProjectChoices(projects, projectId);
+  // Client-side filter: substring match plus pinyin so Chinese project names
+  // are reachable by latin input (e.g. "sjtmh" → "数据透明化").
+  const query = filter.trim().toLowerCase();
+  const filtered = choices.filter(
+    (p) => p.title.toLowerCase().includes(query) || matchesPinyin(p.title, query),
+  );
+
+  return (
+    <>
+      {filtered.map((p) => (
+        <PickerItem
+          key={p.id}
+          selected={p.id === projectId}
+          truncationTooltip={p.title}
+          onClick={() => {
+            if (recordPicks) recordProject(p.id);
+            onPick(p.id);
+          }}
+        >
+          <ProjectIcon project={p} size="sm" />
+          <span className="truncate">{p.title}</span>
+          {isProjectArchived(p) && <ArchivedProjectTag />}
+        </PickerItem>
+      ))}
+
+      {projects.length === 0 && (
+        <div className="px-2 py-1.5 text-caption text-muted-foreground">{t(($) => $.picker.empty)}</div>
+      )}
+      {projects.length > 0 && filtered.length === 0 && query && <PickerEmpty />}
+    </>
   );
 }

@@ -36,7 +36,6 @@ func TestTraePromptStreamDisconnect(t *testing.T) {
 		{"missing cause", prompt(`{"additional_details":"` + emptyStream + `"}`), ReasonAgentProviderServerError},
 		{"different prompt error", strings.Replace(confirmed, emptyStream, "invalid request", 1), ReasonAgentProviderServerError},
 		{"wrong RPC code", strings.Replace(confirmed, "-32603", "-32602", 1), ReasonAgentProviderServerError},
-		{"different method", strings.ReplaceAll(confirmed, "session/prompt", "session/load"), ReasonAgentProviderServerError},
 		{"quoted tool output", "tool output: " + confirmed, ReasonAgentProviderServerError},
 		{"malformed data", strings.TrimSuffix(confirmed, "})") + ")", ReasonAgentProviderServerError},
 	} {
@@ -48,6 +47,16 @@ func TestTraePromptStreamDisconnect(t *testing.T) {
 				t.Errorf("NormalizeDaemonReason() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+
+	// Not a prompt error, and no provider was called: the final report must reach
+	// neither the server-error label nor provider_network, which retries.
+	load := strings.ReplaceAll(confirmed, "session/prompt", "session/load")
+	if got := Classify(load); got != ReasonAgentProviderServerError {
+		t.Errorf("Classify(session/load) = %q, want %q", got, ReasonAgentProviderServerError)
+	}
+	if got := NormalizeDaemonReason(ReasonAgentProviderServerError.String(), load); got != ReasonAgentUnknown {
+		t.Errorf("NormalizeDaemonReason(session/load) = %q, want %q", got, ReasonAgentUnknown)
 	}
 
 	for _, legacy := range []string{"", "agent_error", ReasonAgentUnknown.String()} {

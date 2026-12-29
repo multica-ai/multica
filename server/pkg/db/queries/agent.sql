@@ -734,6 +734,7 @@ RETURNING *;
 UPDATE agent_task_queue
 SET status = 'queued', fire_at = now()
 WHERE id = $1 AND issue_id IS NOT NULL AND status = 'deferred'
+  AND context->>'two_factor_hold' IS NULL
 RETURNING *;
 
 -- name: SetDeferredChannelIssueTaskRuntimeOverlay :execrows
@@ -1111,7 +1112,9 @@ INSERT INTO agent_task_queue (
     originator_source, rerun_of_task_id, id
 )
 SELECT
-    p.agent_id, COALESCE(a.runtime_id, p.runtime_id), 'queued', p.priority, p.context,
+    p.agent_id, COALESCE(a.runtime_id, p.runtime_id), 'queued', p.priority,
+    -- A person's release covers the run they released, not one started from it.
+    p.context - 'two_factor_hold' - 'two_factor_release',
     TRUE, p.is_leader_task, p.squad_id, p.usage_squad_id,
     sqlc.arg(actor_user_id), sqlc.arg(actor_user_id),
     sqlc.narg(runtime_mcp_overlay), sqlc.narg(runtime_connected_apps),
@@ -2451,6 +2454,7 @@ WITH head AS MATERIALIZED (
   FROM agent_task_queue AS candidate
   WHERE candidate.chat_session_id = $1
     AND candidate.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+    AND candidate.context->>'two_factor_hold' IS NULL
     AND candidate.regenerate_quick_actions_for IS NULL
   ORDER BY
     CASE
@@ -2510,6 +2514,8 @@ SET agent_id = sqlc.arg('agent_id'),
     runtime_id = sqlc.arg('runtime_id'),
     status = 'queued',
     fire_at = CASE WHEN agent_task_queue.status = 'deferred' THEN now() ELSE agent_task_queue.fire_at END,
+    -- Two-step verification is checked again for the new agent's machine.
+    context = agent_task_queue.context - 'two_factor_hold',
     session_id = NULL,
     work_dir = NULL,
     accountable_user_id = sqlc.narg('accountable_user_id'),
@@ -2756,6 +2762,19 @@ WHERE EXISTS (
       AND (
           t.status = 'queued'
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
+          OR (t.status = 'deferred' AND sqlc.narg('verification')::text = 'held')
+      )
+      -- On a machine that asks for two-step verification, a comment joins only
+      -- a run of the same person in the same state: a comment its author
+      -- verified ('released') never releases a run that is waiting, and one
+      -- that was not ('held') never rides along with a released run.
+      AND (
+          sqlc.narg('verification')::text IS NULL
+          OR (t.originator_user_id = sqlc.narg('new_originator_user_id')::uuid
+              AND CASE sqlc.narg('verification')::text
+                  WHEN 'released' THEN t.context->>'two_factor_release' IS NOT NULL
+                  ELSE t.context->>'two_factor_hold' IS NOT NULL
+              END)
       )
       -- Head-scoped (TEN-356, #5914): never fold across HEADs. The physical
       -- unique index is per (issue_id, agent_id, thread), so an insert-race loser can
@@ -3004,20 +3023,69 @@ WHERE id = @comment_id
 -- of idx_comment_delegated_failure_unsettled matches the first four conditions,
 -- narrowing the scan to unsettled signals. Reversible eligibility must still
 -- be checked before LIMIT so paused signals cannot starve executable ones.
+--
+-- A closed issue keeps its signals unsettled, so most of what the index returns
+-- is waiting on an issue that may never reopen. open_signal decides that from
+-- the issue and its status alone, and is MATERIALIZED so the planner cannot
+-- move the task lookups ahead of it: it estimates one row at every step, which
+-- leaves the join order arbitrary.
+WITH open_signal AS MATERIALIZED (
+    SELECT signal.id, signal.source_task_id,
+           source_issue.id AS issue_id,
+           source_issue.workspace_id,
+           source_issue.assignee_type,
+           source_issue.assignee_id
+    FROM comment signal
+    JOIN issue source_issue
+      ON source_issue.id = signal.issue_id
+     AND source_issue.workspace_id = signal.workspace_id
+    LEFT JOIN issue_status source_status
+      ON source_status.workspace_id = source_issue.workspace_id
+     AND source_status.key = source_issue.status
+    WHERE signal.author_type = 'system'
+      AND signal.type = 'progress_update'
+      AND signal.source_task_id IS NOT NULL
+      AND signal.recovery_settled_at IS NULL
+      -- A deleted recovery signal is withdrawn, even when replies keep its row.
+      AND signal.deleted_at IS NULL
+      -- Implied by the CASE below, but needs no issue_status row, so the
+      -- built-in closed statuses skip that lookup too.
+      AND source_issue.status NOT IN ('done', 'cancelled')
+      -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
+      -- for open, non-parked work, and toggling parks_agent off must never
+      -- retroactively sweep pre-existing signals that were created while parked.
+      AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
+      AND (
+          source_status.parks_agent_disabled_at IS NULL
+          OR signal.created_at > source_status.parks_agent_disabled_at
+      )
+      -- A coordinator waiting in Triage is the entry's proposed owner, not its
+      -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
+      -- a status, so it is a predicate of its own rather than a CASE arm.
+      AND source_issue.triage_state IS NULL
+      AND CASE
+          WHEN source_issue.status IN ('backlog', 'todo') THEN 'unstarted'
+          WHEN source_issue.status IN ('in_progress', 'in_review', 'blocked') THEN 'started'
+          WHEN source_issue.status = 'done' THEN 'done'
+          WHEN source_issue.status = 'cancelled' THEN 'closed'
+          ELSE source_status.category
+      END IN ('unstarted', 'started')
+)
 SELECT recovery.*
-FROM comment recovery
-JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
-JOIN issue source_issue ON source_issue.id = source.issue_id
+FROM open_signal
+JOIN agent_task_queue failed ON failed.id = open_signal.source_task_id
+JOIN agent_task_queue source
+  ON source.id = failed.delegated_from_task_id
+ AND source.issue_id = open_signal.issue_id
 -- A member turn on a direct-handoff squad's own issue recovers to the squad
 -- leader, not to the member that handed the work over. Must match
 -- squadDirectHandoffLeader, which picks the same target at dispatch.
 LEFT JOIN squad direct_squad
   ON NOT source.is_leader_task
- AND failed.issue_id = source_issue.id
- AND source_issue.assignee_type = 'squad'
- AND direct_squad.id = source_issue.assignee_id
- AND direct_squad.workspace_id = source_issue.workspace_id
+ AND failed.issue_id = open_signal.issue_id
+ AND open_signal.assignee_type = 'squad'
+ AND direct_squad.id = open_signal.assignee_id
+ AND direct_squad.workspace_id = open_signal.workspace_id
  AND direct_squad.archived_at IS NULL
  AND direct_squad.handoff_mode = 'direct'
  AND direct_squad.leader_id <> source.agent_id
@@ -3030,18 +3098,8 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_id = source.agent_id
  )
 JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
-LEFT JOIN issue_status source_status
-  ON source_status.workspace_id = source_issue.workspace_id
- AND source_status.key = source_issue.status
-WHERE recovery.author_type = 'system'
-  AND recovery.type = 'progress_update'
-  AND recovery.source_task_id IS NOT NULL
-  AND recovery.recovery_settled_at IS NULL
-  -- A deleted recovery signal is withdrawn, even when replies keep its row.
-  AND recovery.deleted_at IS NULL
-  AND recovery.issue_id = source_issue.id
-  AND recovery.workspace_id = source_issue.workspace_id
-  AND failed.status = 'failed'
+JOIN comment recovery ON recovery.id = open_signal.id
+WHERE failed.status = 'failed'
   AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
@@ -3049,28 +3107,9 @@ WHERE recovery.author_type = 'system'
   AND source.issue_id IS NOT NULL
   AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
-  -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
-  -- for open, non-parked work, and toggling parks_agent off must never
-  -- retroactively sweep pre-existing signals that were created while parked.
-  AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
-  AND (
-      source_status.parks_agent_disabled_at IS NULL
-      OR recovery.created_at > source_status.parks_agent_disabled_at
-  )
-  -- A coordinator waiting in Triage is the entry's proposed owner, not its
-  -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
-  -- a status, so it is a predicate of its own rather than a CASE arm.
-  AND source_issue.triage_state IS NULL
-  AND CASE
-      WHEN source_issue.status IN ('backlog', 'todo') THEN 'unstarted'
-      WHEN source_issue.status IN ('in_progress', 'in_review', 'blocked') THEN 'started'
-      WHEN source_issue.status = 'done' THEN 'done'
-      WHEN source_issue.status = 'cancelled' THEN 'closed'
-      ELSE source_status.category
-  END IN ('unstarted', 'started')
   AND source_agent.archived_at IS NULL
   AND source_agent.runtime_id IS NOT NULL
-  AND source_agent.workspace_id = source_issue.workspace_id
+  AND source_agent.workspace_id = open_signal.workspace_id
   AND NOT EXISTS (
       SELECT 1
       FROM agent_task_queue retry
@@ -3080,7 +3119,7 @@ WHERE recovery.author_type = 'system'
   AND NOT EXISTS (
       SELECT 1
       FROM agent_task_queue covering
-      WHERE covering.issue_id = source_issue.id
+      WHERE covering.issue_id = open_signal.issue_id
         AND covering.agent_id = source_agent.id
         AND (
             recovery.id = ANY(covering.delivered_comment_ids)
@@ -3396,8 +3435,10 @@ RETURNING *;
 -- claims it. The queued window can be long when the runtime is offline or
 -- busy on a prior task, and a silent UI during that window looks like the
 -- platform never received the trigger.
+-- A run waiting for two-step verification is 'deferred' and is included too.
 SELECT * FROM agent_task_queue
-WHERE issue_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+WHERE issue_id = $1 AND (status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')
+  OR (status = 'deferred' AND context->>'two_factor_hold' IS NOT NULL))
 ORDER BY created_at DESC;
 
 -- name: ListActiveTasksByIssueFamily :many
@@ -3557,7 +3598,7 @@ SELECT atq.* FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
   AND atq.status = 'deferred'
-  AND atq.context->>'wakeup_id' IS NOT NULL
+  AND (atq.context->>'wakeup_id' IS NOT NULL OR atq.context->>'two_factor_hold' IS NOT NULL)
 
 UNION ALL
 
@@ -3904,6 +3945,13 @@ WHERE (sqlc.narg('new_trigger_comment_id')::uuid IS NULL OR EXISTS (
       AND t.issue_id = @issue_id::uuid
       AND t.agent_id = @agent_id::uuid
       AND t.status = 'queued'
+      -- See MergeCommentIntoPendingTask.
+      AND (
+          sqlc.narg('verification')::text IS NULL
+          OR (t.originator_user_id = sqlc.narg('new_originator_user_id')::uuid
+              AND sqlc.narg('verification')::text = 'released'
+              AND t.context->>'two_factor_release' IS NOT NULL)
+      )
       AND t.comment_thread_id IS NOT DISTINCT FROM comment_thread_root_id(sqlc.narg('new_trigger_comment_id')::uuid)
       AND (
           COALESCE(sqlc.narg('head_sha')::text, '') = ''

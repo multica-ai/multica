@@ -19,6 +19,7 @@
     "project": "Bilan du projet",
     "description": "Passe le projet en revue et vous envoie un bilan s’il y a quelque chose à dire.",
     "settings": "Réglages du bilan",
+    "more_settings": "Autres réglages du bilan",
     "back": "Retour",
     "off": "Désactivé",
     "archived": "Projet archivé. Plus de bilans.",
@@ -459,6 +460,9 @@
     "close": "Fermer",
     "sr_description": "Présentation des nouveautés de Multica Projects avec discussion privée et tâches partagées.",
     "confirm": "Compris",
+    "explore_cta": "Explorer les projets",
+    "create_cta": "Créer un projet",
+    "later": "Plus tard",
     "preview": {
       "chat_title": "Discussion",
       "user_message": "Rends le site bilingue en chinois et en anglais.",

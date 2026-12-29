@@ -151,6 +151,20 @@
       "toast_failed": "Échec du renommage de la machine"
     }
   },
+  "run_verification": {
+    "title": "Validation en deux étapes",
+    "require": "Valider avant le début des exécutions",
+    "scope": "Chacun valide pour ses propres exécutions, dans tous les espaces de travail de cette machine. Un autre utilisateur système, un autre compte Multica ou un MULTICA_DAEMON_ID personnalisé sur cet ordinateur compte comme une autre machine, non protégée.",
+    "window": "Redemander après",
+    "custom": "Personnalisé...",
+    "custom_label": "Minutes ({{min}}-{{max}})",
+    "required": "Requise avant le début des exécutions",
+    "verified_until": "Votre validation est valable jusqu'à {{time}}.",
+    "end_now": "Terminer maintenant",
+    "save_failed": "Impossible d'enregistrer la validation en deux étapes",
+    "end_failed": "Impossible de mettre fin à votre validation",
+    "agent_note": "Sur cette machine, les exécutions démarrent après la validation en deux étapes."
+  },
   "health": {
     "online": {
       "label": "En ligne",

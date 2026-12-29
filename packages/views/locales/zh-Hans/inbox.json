@@ -46,7 +46,6 @@
   "list": {
     "loading_selection": "正在加载通知...",
     "empty": "暂无通知",
-    "archive_tooltip": "归档",
     "time": {
       "just_now": "刚刚",
       "minutes": "{{count}} 分钟",
@@ -57,7 +56,6 @@
     "waiting_title": "等待中",
     "snoozed_title": "已延后",
     "archived_empty": "暂无已归档通知",
-    "unarchive_tooltip": "取消归档",
     "actions_aria": "通知操作",
     "load_more": "加载更多",
     "loading_more": "加载中...",
@@ -136,6 +134,8 @@
     "question_follow_up": "待跟进",
     "app_action_reminder": "确认即将过期",
     "app_connect_requested": "请连接应用",
+    "run_verification_required": "需要两步验证",
+    "run_verification_expired": "运行已取消：未及时验证",
     "app_action_result": "应用操作结果",
     "doc_comment": "文档有新评论",
     "doc_mentioned": "在文档中提到了你",

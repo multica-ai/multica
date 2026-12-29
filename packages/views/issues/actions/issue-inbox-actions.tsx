@@ -21,7 +21,7 @@ import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/q
 import { nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxMarkDoneButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
+import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { inboxRowHref } from "../../inbox/components/inbox-display";
 import { InboxKeptActions, InboxNextButton, useKeptInboxRowText } from "../../inbox/components/inbox-kept-actions";
 import {
@@ -406,7 +406,6 @@ export function IssueInboxBar({
           />
         }
       />
-      {canMarkDone && <InboxMarkDoneButton onClick={markDoneItem} />}
       <InboxArchiveButton onClick={archiveItem} />
     </InboxOpenBar>
   );

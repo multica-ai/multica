@@ -394,6 +394,7 @@ var storageCleanupIgnoredColumns = map[string]string{
 	"runtime_profile.description":                    "plain text",
 	"runtime_rate_limit.snapshot":                    "usage figures",
 	"task_message.content":                           "log of a run",
+	"user_acquisition.utm_content":                   "UTM marketing parameter, not uploaded content",
 	"vcs_commit_status.context":                      "CI check name",
 	"vcs_commit_status.description":                  "CI check text",
 	"vcs_pull_request.author_avatar_url":             "code host address",

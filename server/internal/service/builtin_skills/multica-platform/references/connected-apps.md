@@ -21,11 +21,12 @@ Apps listed under their own MCP server name (for example `mobbin`) expose their 
 
 ## CLI apps (`multica app feishu`)
 
-CLI-backed apps activate lazily through Multica's managed local proxy on first real use:
+CLI-backed apps activate lazily through Multica's managed local proxy on first real use when a Feishu / Lark Connected App is attached to the run:
 
-- Invoke Feishu / Lark with `multica app feishu <args...>` (using the daemon-provided `MULTICA_CLI_PATH`). Never invoke an unverified `lark-cli` directly from `PATH`.
+- When a Feishu / Lark Connected App is attached to the run, invoke Feishu / Lark with `multica app feishu <args...>` (using the daemon-provided `MULTICA_CLI_PATH`). Never invoke `lark-cli` directly from `PATH` in that state.
+- When **no** Feishu / Lark Connected App is attached to the run, you may invoke the local `lark-cli` from `PATH` directly with its own login state. If you are unsure whether an app is attached, run `multica app list --output json` first.
 - Inspect built-in Feishu / Lark guides with `multica app feishu skills list` and `multica app feishu skills read <skill>`.
-- Multica manages authentication and proxy routing centrally. `config`, `auth`, and `event +subscribe` are disabled and blocked by the CLI wrapper.
+- When the managed proxy is active, Multica manages authentication and proxy routing centrally: `config`, `auth`, and `event +subscribe` are disabled and blocked by the CLI wrapper.
 
 ## Requesting connections or missing permissions
 

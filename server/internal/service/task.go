@@ -1650,6 +1650,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 			"agent_id", util.UUIDToString(issue.AssigneeID),
 		)
 		s.RecordHumanDelegation(ctx, attr)
+		s.releaseOwnRun(ctx, attr, task)
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
 	}
@@ -1718,6 +1719,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		"force_fresh_session", forceFreshSession,
 	)
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	if fireAt.Valid {
 		return task, nil
 	}
@@ -1898,6 +1900,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 
 	slog.Info("mention task enqueued", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(issue.ID), "agent_id", util.UUIDToString(agentID), "is_leader_task", isLeader)
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	if workflowHandoff {
 		s.publishDeferredWorkflowHandoff(ctx, task)
 		return task, nil
@@ -2135,6 +2138,7 @@ func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, r
 	// triggered" because the modal closes immediately and the task
 	// sits in 'queued' until the next sleepWithContextOrWakeup tick.
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return task, nil
 }
@@ -2208,6 +2212,7 @@ func (s *TaskService) RetrySourceContextQuickCreate(ctx context.Context, workspa
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit source context manual retry: %w", err)
 	}
+	s.releaseOwnRun(ctx, attribution.Result{UserID: requesterID, HumanAction: true}, child)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, child)
 	s.NotifyTaskEnqueued(ctx, child)
 	return &child, nil
@@ -2631,7 +2636,9 @@ func (s *TaskService) FinalizeChatTaskEnqueue(ctx context.Context, task db.Agent
 	// originator (DirectHumanRun); an unresolved sender is unattributed or
 	// owner_fallback and is skipped here.
 	if task.OriginatorSource.String == string(attribution.SourceDirectHuman) && !task.RetryOfTaskID.Valid {
-		s.RecordHumanDelegation(ctx, attribution.Result{UserID: task.OriginatorUserID, HumanAction: true})
+		own := attribution.Result{UserID: task.OriginatorUserID, HumanAction: true}
+		s.RecordHumanDelegation(ctx, own)
+		s.releaseOwnRun(ctx, own, task)
 	}
 	if task.Status == "deferred" {
 		slog.Info("chat task deferred for channel media",
@@ -2966,6 +2973,8 @@ func (s *TaskService) sendDirectChatMessage(
 			// Never steer a message into an outgoing Lead Agent's in-flight run
 			// after a Lead hot-swap.
 			out.Steered = err == nil && task.AgentID == currentSession.AgentID
+			// Without a valid verification the message waits as its own run.
+			out.Steered = out.Steered && s.mayReachMachine(ctx, qtx, attr.UserID, task.RuntimeID)
 			if err == nil && !out.Steered {
 				task = db.AgentTaskQueue{}
 			}
@@ -3131,6 +3140,7 @@ func (s *TaskService) sendDirectChatMessage(
 		"chat_session_id", util.UUIDToString(session.ID),
 		"agent_id", util.UUIDToString(session.AgentID))
 	s.RecordHumanDelegation(ctx, attr)
+	s.releaseOwnRun(ctx, attr, out.Task)
 	// Notify only after commit. See EnqueueTaskForIssue for ordering rationale.
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, out.Task)
 	s.NotifyTaskEnqueued(ctx, out.Task)
@@ -5804,15 +5814,19 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 		// actually about to run.
 		suggest := s.chatQuickActionsEligible(ctx, task, chatAssistantMsg)
 		s.broadcastChatDone(ctx, task, chatAssistantMsg, suggest)
+		// Detached: the reply is already delivered and the user's next turn
+		// must never wait on suggestions.
 		if suggest {
-			// Detached: the reply is already delivered and the user's next turn
-			// must never wait on suggestions.
 			s.GenerateChatQuickActionsAsync(task, ChatQuickActionsAutomatic)
 		}
-		// Detached: incrementally fold older settled turns into the Project
-		// main chat's rolling summary and rotate to a fresh underlying session
-		// in the idle gap once the segment crosses safe thresholds (MUL-11913).
-		s.MaintainProjectChatContextAsync(task, sessionID)
+		// Normal turns keep the underlying provider's warm session and native
+		// compaction untouched; platform fallback summarization runs only when
+		// the warm session is lost/unresumable (e.g. session_rollout_missing,
+		// context_overflow), on Lead swap / check-in enqueue, or on manual
+		// compact (MUL-12506).
+		if sessionRolloutMissing && !IsIsolatedProjectCheckinTask(task) {
+			s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
+		}
 	}
 
 	// Reconcile agent status
@@ -6498,6 +6512,13 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if cs, err := s.Queries.GetChatSession(ctx, task.ChatSessionID); err == nil && cs.IsProjectMain {
 			s.publishProjectChatActivity(ctx, cs, failureMessage.ID)
 		}
+	}
+	if task.ChatSessionID.Valid && !IsIsolatedProjectCheckinTask(task) && ResumeUnsafeFailure(failureReason, diagnostic) {
+		// Pre-warm the fallback summary asynchronously right when the warm
+		// provider session dies (e.g. context_overflow / oversized rollout) so
+		// the next cold-start retry can hand off immediately with zero added
+		// wait (MUL-12506).
+		s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
 	}
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
 
@@ -8348,11 +8369,11 @@ func (s *TaskService) RecoverPendingDelegatedFailures(ctx context.Context, maxPe
 	if maxPerTick <= 0 {
 		return result, nil
 	}
-	// The scan stays on primary (MUL-11238). Before the LIMIT applies it probes
-	// several large tables at random for every unsettled signal, so it is cheap
-	// only where those pages are already cached, which in practice is primary.
-	// On a read replica they are mostly cold, and the round becomes a long
-	// storage-bound read.
+	// The scan stays on primary (MUL-11238). Before the LIMIT applies it looks up
+	// the issue of every unsettled signal, and several more large tables for those
+	// whose issue is open, all at random, so it is cheap only where those pages
+	// are already cached, which in practice is primary. On a read replica they are
+	// mostly cold, and the round becomes a long storage-bound read.
 	pending, err := s.Queries.ListPendingDelegatedFailureRecoveries(ctx, maxPerTick)
 	if err != nil {
 		return result, fmt.Errorf("list pending delegated failure recoveries: %w", err)
@@ -8815,9 +8836,13 @@ func priorityToInt(p string) int32 {
 // TaskService (e.g. AutopilotService.dispatchRunOnly) that insert a
 // row into agent_task_queue directly. Invalidates the empty-claim
 // cache and kicks the daemon WS so the new task is claimed without
-// waiting for the next poll.
+// waiting for the next poll. On a machine that asks for two-step verification
+// it holds a run nobody released instead (see run_verification.go).
 func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQueue) {
 	s.captureTaskQueued(ctx, task)
+	if s.holdUnverifiedRun(ctx, task) {
+		return
+	}
 	s.notifyTaskAvailable(task)
 }
 

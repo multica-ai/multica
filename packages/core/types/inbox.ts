@@ -59,6 +59,10 @@ export type InboxItemType =
   | "question_follow_up"
   | "app_action_reminder"
   | "app_connect_requested"
+  // Two-step verification for runs (MUL-12583): a run the recipient started
+  // waits for them to verify, or was cancelled because they did not in time.
+  | "run_verification_required"
+  | "run_verification_expired"
   | "app_action_result";
 
 /**

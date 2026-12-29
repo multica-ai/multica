@@ -1,28 +1,103 @@
 ---
 title: Projetos
-description: Organize tarefas relacionadas em projetos e dê a elas um objetivo, um plano e um contexto de execução compartilhados.
+description: Dê aos seus agentes um objetivo, não uma lista de tarefas. Converse em particular com seu Lead Agent enquanto a equipe compartilha a visão geral, as tarefas e os recursos.
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 import { ProjectDemo } from "@/components/demos/project-demo";
 
-Projetos organizam trabalhos que exigem várias [tarefas](/issues) para serem concluídos — um lançamento de produto, uma migração ou um recurso entregue em etapas.
+**Dê aos seus agentes um objetivo, não uma lista de tarefas.**
 
-Um trabalho que cabe em uma única tarefa não precisa de projeto. Projetos fazem sentido para conjuntos de trabalho que compartilham um objetivo, precisam acompanhar o progresso em conjunto ou exigem repositórios e diretórios de trabalho compartilhados.
+Projetos organizam trabalhos que precisam de várias [tarefas](/issues) para terminar: um recurso entregue em etapas, o lançamento de um produto ou uma migração. Em cada projeto, você escolhe um **Lead Agent**. Diga a ele o objetivo e os limites: ele propõe um plano, distribui as tarefas entre agentes e squads, acompanha o progresso e volta quando precisa que você decida ou valide algo.
+
+Só você vê a conversa. **Visão geral**, **Tarefas**, **Atividade** e **Recursos** são compartilhados com todos que têm acesso ao projeto.
+
+Para experimentar o ciclo completo em um app de exemplo, siga o [tutorial do primeiro projeto](/first-project-tutorial).
+
+<ProjectDemo />
+
+## Escolha entre chat, tarefa e projeto
+
+| Você precisa de | Use | Quem vê |
+|---|---|---|
+| Uma resposta rápida, explorar ideias ou um rascunho sem registro | **[Chat](/chat)** | Só você |
+| Um trabalho específico, com responsável e entrega | **[Tarefa](/issues)** | O espaço de trabalho ou os membros do projeto |
+| Um objetivo que exige várias tarefas e alguém para planejar, distribuir e acompanhar | **Projeto** | A conversa com seu Lead Agent: só você. Visão geral, tarefas, atividade e recursos: todos que têm acesso ao projeto |
+
+Um trabalho que cabe em uma única tarefa não precisa de projeto.
 
 ## Partes de um projeto
 
-| Parte | Finalidade |
+| Parte | Função |
 |---|---|
-| **Nome, ícone e descrição** | Objetivo, escopo e requisitos duradouros; a descrição entra no contexto de execução dos agentes que trabalham no projeto. |
+| **Nome, ícone e visão geral** | Objetivo, escopo e requisitos duradouros. A visão geral é a descrição do projeto e entra no contexto de toda execução de agente dentro dele. |
 | **Status** | `planned` (Planejado), `in_progress` (Em andamento), `paused` (Pausado), `completed` (Concluído) ou `cancelled` (Cancelado). |
 | **Prioridade** | `urgent` (Urgente), `high` (Alta), `medium` (Média), `low` (Baixa) ou `none` (Nenhuma). |
-| **Líder** | Um membro ou um agente — quem coordena o projeto. |
+| **Líder** | Um membro ou agente que toda a equipe vê como responsável pelo projeto. |
+| **Seu Lead Agent** | O agente com quem você conversa neste projeto. Cada membro escolhe o seu. |
 | **Acesso** | Todo o espaço de trabalho ou apenas membros do projeto. Consulte [Projetos privados](#private-projects). |
 | **Datas de início e entrega** | Período planejado do projeto. Na web e no Desktop, escolha o dia no calendário ou digite `in 2 weeks` acima dele, confira a prévia e pressione `Enter`. |
 | **Tarefas e progresso** | O trabalho contido no projeto e quanto dele já foi concluído. |
 | **Recursos** | Repositórios do GitHub vinculados ou diretórios locais em computadores específicos. |
 | **Fluxo de trabalho** | As etapas que as tarefas seguem e quem assume em cada etapa. |
+
+## O líder e seu Lead Agent [#project-lead]
+
+São duas configurações separadas; mudar uma nunca altera a outra.
+
+- **O líder** é compartilhado. Aparece na visão geral e em **Todos os projetos**. Em **Novo projeto**, o padrão é você, e dá para escolher outro membro, um agente ou **Sem líder**. Um membro que seja líder também pode trocar o fluxo de trabalho do projeto. Definir um líder não atribui tarefas nem inicia qualquer trabalho. Para repassar uma etapa a ele, defina **Líder do projeto** como responsável daquela etapa no [fluxo de trabalho](/workflows).
+- **Seu Lead Agent** é pessoal. Ele conduz sua conversa particular no projeto. O Multica nunca escolhe um por você, mesmo que só haja um agente disponível. Em **Novo projeto**, ele é obrigatório quando você já tem um agente que pode usar. Se ainda não tiver, crie o projeto primeiro e escolha depois. Você pode trocar a qualquer momento no cabeçalho da conversa, sem perder o histórico.
+
+## Página do projeto
+
+Um projeto abre em dois painéis.
+
+- À esquerda, a **Conversa** é o seu diálogo com o Lead Agent. O cabeçalho traz [**Verificação**](#project-check-ins), o seletor de Lead Agent e um menu com **Organizar contexto**, que condensa mensagens antigas quando a conversa fica longa. Enquanto houver tarefas do projeto em execução, uma linha como "2 tarefas em execução" aparece acima do campo de mensagem; clique nela para vê-las.
+- À direita, **Tarefas** e **Visão geral** são compartilhadas. Pesquise e filtre tarefas ou clique em uma para ver detalhes, pull requests e log de execução sem sair da conversa. A **Visão geral** reúne a descrição, as propriedades e os recursos, e dá acesso à **Atividade**, um feed das mudanças nas tarefas do projeto, da mais recente para a mais antiga.
+
+Use o seletor no topo para alternar entre **Conversa** e, em página inteira, **Quadro**, lista, tabela, raias ou Gantt. Na primeira vez, o projeto abre na **Conversa**; depois, abre na última visualização que você escolheu neste dispositivo.
+
+Se outra pessoa salvar a visão geral enquanto você a edita, seu rascunho é mantido. Escolha **Comparar alterações**, **Usar última versão** ou **Salvar minha versão**.
+
+## O que é privado e o que é compartilhado [#private-chat-and-shared-boundaries]
+
+| Conteúdo | Quem pode ver ou usar | Observações |
+|---|---|---|
+| **Visão geral, propriedades e recursos** | Todos que têm acesso ao projeto | Vincular um repositório não dá acesso a ele, e uma pasta local só funciona no próprio computador. |
+| **Tarefas, comentários e seus anexos** | Todos que têm acesso ao projeto | |
+| **Atividade** | Todos que têm acesso ao projeto | Mostra apenas mudanças nas tarefas, nunca conversas. |
+| **Sua conversa com o Lead Agent e seus rascunhos** | **Só você** | Colegas, administradores do espaço de trabalho e Lead Agents de outros membros não têm acesso. |
+| **Arquivos anexados na conversa** | **Só você** e seu Lead Agent | Os links não abrem para mais ninguém. Para compartilhar um arquivo, anexe-o a uma tarefa. |
+| **Verificações, acompanhamentos e pontos de não lidas** | **Só você** | No projeto, um ponto azul indica uma nova resposta e um vermelho, uma execução com falha. Eles não entram na contagem de não lidas do **Chat**. |
+| **Apps conectados** | Contas pessoais: só o membro que enviou a mensagem. Contas da equipe: conectadas por administradores do espaço de trabalho | Uma execução nunca usa a conta pessoal de quem criou o projeto. |
+
+[Convidados](/members-roles#guests) podem ler, comentar e reagir nos projetos compartilhados com eles. Não podem criar nem editar tarefas, alterar o projeto ou conversar com um Lead Agent.
+
+<Callout type="info">
+Tudo o que o Lead Agent escreve em uma tarefa, em um comentário ou na visão geral fica visível para todos que têm acesso ao projeto, mesmo que tenha surgido na sua conversa particular. Ele é instruído a escrever só o que o trabalho exige, mas não peça que copie anotações pessoais ou credenciais para lá.
+</Callout>
+
+## Projetos existentes e novos membros
+
+- **Um projeto sem Lead Agent** mantém a visão geral, as tarefas e os recursos. O painel esquerdo mostra **Escolha o seu Lead Agent**.
+- **Um projeto que já tinha uma conversa** a mantém, visível apenas para o membro a quem ela pertence.
+- **Um membro que entra no projeto** vê o mesmo conteúdo compartilhado e escolhe o próprio Lead Agent. Isso inicia uma conversa particular separada e não muda nada para os demais.
+- **Trocar de Lead Agent** mantém a conversa e repassa as mensagens na fila ao novo agente.
+- **Remover seu Lead Agent** só é possível pela CLI: `multica project update <project-id> --clear-lead-agent`. O comando cancela execuções na fila, fecha a conversa e desativa suas verificações. Escolha um Lead Agent de novo para reabrir a mesma conversa.
+
+## Verificações do projeto [#project-check-ins]
+
+Com as verificações ativas, seu Lead Agent revisa o projeto periodicamente e só escreve na sua conversa particular quando tem algo a dizer. Elas vêm **desativadas por padrão** para cada membro, e sua frequência, suas instruções e seus resumos não afetam mais ninguém.
+
+1. Clique em **Verificação** (o relógio) no cabeçalho da conversa e ative **Verificações automáticas**.
+2. Escolha a frequência: `30 min`, `1 h`, `4 h` ou `Diária`. Com `Diária`, defina o horário e o fuso logo abaixo. O padrão é `4 h`.
+3. Para o restante, abra **Mais configurações da verificação**: o **Horário de descanso** segue o espaço de trabalho ou é definido para este projeto, e as **Instruções da verificação** dizem ao Lead Agent o que observar.
+
+Quando aparecer uma linha **Verificação do projeto** na conversa, clique nela para abrir o mesmo cartão e ajustar a frequência ali mesmo. Uma verificação ignorada por falta de mudanças não adiciona essa linha. **Verificar agora** inicia uma verificação imediatamente sem alterar a programação.
+
+- Uma verificação pergunta antes de criar tarefas ou editar a visão geral, mesmo com instruções suas. Se as instruções mandarem lembrar um responsável em um comentário de tarefa, todos que podem ver a tarefa verão o comentário.
+- As verificações pausam após 5 dias sem atividade. Envie uma mensagem para retomá-las.
+- Elas param quando o projeto é concluído, cancelado ou arquivado. Restaurar um projeto arquivado não as reativa.
 
 ## Explorar projetos
 
@@ -30,21 +105,11 @@ Abra **Todos os projetos** e use o menu de exibição para escolher **Tabela** o
 
 A tabela pode mostrar data de início, data de vencimento, progresso e última atividade. Ordene por esses campos ou por nome, status, prioridade ou data de criação. Layout, agrupamento, ordenação, colunas visíveis e filtros são salvos por usuário e por espaço de trabalho entre dispositivos; o texto de busca não é salvo.
 
-## Página do projeto
-
-Abrir um projeto exibe três abas:
-
-- **Visão geral** — nome, ícone, descrição recolhível (compartilhada com agentes como contexto) e recursos vinculados ao projeto.
-- **Tarefas** — as tarefas do projeto no layout escolhido: lista, quadro, tabela, Gantt ou raias.
-- **Atividade** — um feed da mais recente para a mais antiga com criação de tarefas e mudanças de status, responsável, prioridade, data, título e duplicidade em todo o projeto.
-
-A última aba aberta é lembrada por projeto neste dispositivo; projetos ainda sem tarefas abrem em **Visão geral**.
-
-A barra lateral direita fica disponível em todas as abas: **Propriedades** e **Atividade recente**, com **Ver tudo** abrindo a aba **Atividade**. Para filtrar por responsável ou etiqueta, use diretamente os filtros da aba **Tarefas**.
-
 ## Projetos e tarefas
 
 Um projeto pode conter qualquer número de tarefas; uma tarefa pertence a no máximo um projeto. Crie tarefas diretamente dentro do projeto ou escolha e altere o projeto nas propriedades da tarefa. Na seção Projetos da barra lateral, você também pode arrastar uma tarefa para o bloco de outro projeto — sua linha ou qualquer linha da lista de tarefas expandida — para movê-la para lá; soltá-la de volta no próprio projeto não faz nada.
+
+Na Web e no aplicativo para computador, o seletor mostra primeiro os projetos que você selecionou ou abriu recentemente e depois os demais por atividade recente. O histórico fica neste dispositivo, separado por conta e espaço de trabalho. Ao criar uma tarefa, só o projeto escolhido no envio é registrado.
 
 O progresso do projeto é calculado automaticamente a partir das tarefas vinculadas:
 
@@ -55,8 +120,6 @@ progress = issues in the done category ÷ (all issues in the project − issues 
 Entre os status integrados, `done` (Concluído) conta como concluído e `cancelled` (Cancelado) entra na categoria fechado. Uma tarefa fechada saiu do escopo do projeto, então não conta nem como concluída nem no total. Status personalizados seguem sua categoria. A porcentagem é arredondada para baixo, portanto 100% significa que todas as tarefas ainda no escopo foram concluídas. Quando um projeto não tem tarefas no escopo, a lista de projetos omite o progresso.
 
 O status do projeto e o status das tarefas são independentes: concluir todas as tarefas não altera o projeto para `completed`, e mudar o status do projeto não altera suas tarefas em lote.
-
-<ProjectDemo />
 
 ## Descrição do projeto e contexto de execução
 
@@ -75,10 +138,6 @@ Consulte [Recursos do projeto](/project-resources) para saber qual escolher e qu
 
 Escolha o **Fluxo de trabalho** do projeto para definir as colunas do quadro e quem assume em cada etapa. Por exemplo, desenvolvimento pode ir para um agente, revisão para outro e aceitação para um membro da equipe. Projetos sem outra escolha usam **Padrão**: todos os status ficam disponíveis e nada é repassado automaticamente. Consulte [Fluxos de trabalho](/workflows) para configuração e troca em um projeto existente.
 
-## Líder do projeto
-
-O líder pode ser um membro ou um agente; um membro que seja líder também pode trocar o fluxo de trabalho do projeto. Definir alguém como líder não atribui tarefas a essa pessoa nem inicia qualquer trabalho. Para repassar uma etapa ao líder, defina o responsável daquela etapa como **Líder do projeto** no fluxo de trabalho.
-
 ## Projetos privados [#private-projects]
 
 O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membros do projeto**. Um projeto privado — junto com suas tarefas, comentários e anexos — só fica visível para quem está na lista de membros dele. Para todos os demais, ele não aparece em listas nem na busca, e um link direto abre como não encontrado.
@@ -90,8 +149,8 @@ O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membro
 ### Quem pode ver um projeto privado
 
 - **Apenas as pessoas na lista de membros, e ninguém mais.** O cargo no espaço de trabalho não libera acesso: um `owner` ou `admin` que não esteja na lista não vê o projeto. Eles podem ser adicionados à lista como qualquer pessoa e também removidos dela.
-- **Agentes** seguem as pessoas para quem trabalham. Uma execução de agente só enxerga um projeto privado quando tanto quem disparou a execução quanto o proprietário do agente estão na lista. Uma tarefa em um projeto privado só pode ser atribuída a um agente cujo proprietário esteja na lista.
-- **A perda de acesso vale na hora.** Quando alguém é removido da lista, ou um projeto se torna privado sem essa pessoa, as páginas que ela tem abertas passam a mostrar que o projeto não foi encontrado. As execuções na fila que dependem do acesso dela são canceladas e mostram **Acesso ao projeto perdido**; as que já começaram não são canceladas.
+- **Agentes** seguem as pessoas para quem trabalham. Uma execução de agente só enxerga um projeto privado quando tanto quem disparou a execução quanto o proprietário do agente estão na lista. Uma tarefa em um projeto privado só pode ser atribuída a um agente cujo proprietário esteja na lista. O mesmo vale para Lead Agents.
+- **A perda de acesso vale na hora.** Quando alguém é removido da lista, ou um projeto se torna privado sem essa pessoa, as páginas que ela tem abertas passam a mostrar que o projeto não foi encontrado. As execuções na fila que dependem do acesso dela são canceladas e mostram **Acesso ao projeto perdido**; as que já começaram não são canceladas. Ela também deixa de receber as respostas da conversa do projeto, que volta a aparecer se ela for adicionada de novo.
 - Um membro que sai do espaço de trabalho sai automaticamente de todos os projetos privados dele.
 
 <Callout type="info">
@@ -109,7 +168,7 @@ O líder de um projeto privado pode ser um membro, um agente ou ninguém, como e
 
 ### Criar um projeto privado ou tornar um projeto privado
 
-- **Novo projeto**: na caixa de criação, abra **Acesso**, escolha **Somente membros do projeto** e adicione membros. Você sempre entra na lista, assim como qualquer pessoa definida como líder.
+- **Novo projeto**: na caixa de criação, abra **Acesso**, escolha **Somente membros do projeto** e adicione membros. Você sempre entra na lista, assim como qualquer pessoa definida como líder. Se o Lead Agent escolhido pertencer a alguém fora da lista, a caixa mostra o nome dessa pessoa para você adicioná-la ou escolher outro agente.
 - **Projeto existente**: clique em **Acesso** nas propriedades do projeto e escolha **Somente membros do projeto**. Tornar privado um projeto visível ao espaço de trabalho exige permissão de `owner` ou `admin`; quem faz a alteração entra na lista, junto com o líder caso este seja uma pessoa.
 - **CLI**: passe `--visibility private` para `project create` ou `project update`, usando `--member` (nome, e-mail ou ID de usuário; repetível) para a lista inicial. Gerencie a lista depois com `project member list|add|remove`.
 
@@ -119,7 +178,7 @@ multica project update <project-id> --visibility private --member alice@example.
 multica project member add <project-id> carol@example.com
 ```
 
-Mudar um projeto privado de volta para **Todo o espaço de trabalho** torna o projeto e suas tarefas, comentários e anexos visíveis para membros com função `owner`, `admin` ou `member`. Convidados só veem o projeto se ele for compartilhado com eles. O app pede confirmação antes; `multica project update --visibility workspace` aplica a mudança imediatamente.
+Mudar um projeto privado de volta para **Todo o espaço de trabalho** torna o projeto e suas tarefas, comentários e anexos visíveis para membros com função `owner`, `admin` ou `member`. Convidados só veem o projeto se ele for compartilhado com eles. O app pede confirmação antes; `multica project update --visibility workspace` aplica a mudança imediatamente. Em qualquer caso, a conversa de cada membro com seu Lead Agent continua privada.
 
 ### Recuperação pelo proprietário do espaço de trabalho [#workspace-owner-recovery]
 
@@ -145,20 +204,30 @@ Nas configurações da seção Projetos, **Somente ícones padrão** substitui �
 
 ## Arquivar e restaurar
 
-Escolha **Arquivar projeto** no menu do projeto ou **Arquivar** na lista de projetos. Qualquer pessoa com permissão para editar o projeto pode arquivá-lo ou restaurá-lo. Arquivar o oculta das listas e seletores comuns de projetos e impede que novas tarefas sejam criadas nele ou movidas para ele. Tarefas existentes, histórico e configurações são preservados; tarefas existentes continuam podendo ser lidas e editadas. O status do projeto não muda.
+Escolha **Arquivar projeto** no menu do projeto ou **Arquivar** na lista de projetos. Qualquer pessoa com permissão para editar o projeto pode arquivá-lo ou restaurá-lo. Arquivar o oculta das listas e seletores comuns de projetos e impede que novas tarefas sejam criadas nele ou movidas para ele. Tarefas existentes, histórico e configurações são preservados; tarefas existentes continuam podendo ser lidas e editadas. O status do projeto não muda. As conversas do projeto ficam somente para leitura e as verificações param.
 
-Automações ativas que criam tarefas no projeto são pausadas. Para restaurar o projeto, alterne o menu de título da lista de projetos para **Projetos arquivados** e escolha **Restaurar**, ou use **Restaurar projeto** na página dele. Restaurar não retoma aquelas automações; reative-as separadamente quando estiver pronto.
+Automações ativas que criam tarefas no projeto são pausadas. Para restaurar o projeto, alterne o menu de título da lista de projetos para **Projetos arquivados** e escolha **Restaurar**, ou use **Restaurar projeto** na página dele. Restaurar não retoma aquelas automações nem as verificações dos membros; reative-as separadamente quando quiser.
 
 ## Criar, editar e excluir
 
 Proprietários, administradores e membros podem criar e editar projetos. Membros podem excluir projetos que criaram ou que um agente atualmente sob sua titularidade criou; agentes podem excluir apenas os próprios projetos. Membros humanos com função `owner` e `admin` podem excluir qualquer projeto, incluindo projetos antigos com criador desconhecido. Um projeto privado só pode ser editado ou excluído por pessoas que estejam na lista de membros, então um `owner` ou `admin` precisa estar na lista antes.
 
 <Callout type="warning">
-Excluir um projeto não exclui suas tarefas: elas são desvinculadas e permanecem no espaço de trabalho. A descrição, o status e os recursos do projeto são excluídos permanentemente.
+Excluir um projeto não exclui suas tarefas: elas são desvinculadas e permanecem no espaço de trabalho. A descrição, o status e os recursos do projeto são excluídos permanentemente. A conversa do projeto de cada membro é arquivada.
 </Callout>
+
+## Solução de problemas [#troubleshooting-projects]
+
+- **Você não tem nenhum agente que possa usar.** Crie o projeto sem escolher um. Dentro dele, clique em **Criar agente para este projeto** ou peça [acesso](/agents#permissions-and-access) ao proprietário de um agente.
+- **Um projeto privado diz que seus agentes pertencem a pessoas de fora.** Um agente só trabalha em um projeto privado se o proprietário dele estiver na lista de membros. Adicione essa pessoa em **Acesso** ou crie seu próprio agente.
+- **Seu Lead Agent está offline.** Você ainda pode deixar uma mensagem; ela será processada quando o runtime se reconectar. As verificações previstas nesse intervalo são ignoradas. Confira o computador em **Equipe → Runtimes** ou consulte [Daemon e runtimes](/daemon-runtimes).
+- **Uma verificação falha ou diz que o chat está ocupado.** Espere a resposta atual terminar e clique em **Tentar de novo**. Se continuar falhando, abra a execução e confirme que a ferramenta de programação está conectada e ainda tem cota. Consulte [Solução de problemas](/troubleshooting).
+- **Um colega não consegue abrir um arquivo da sua conversa do projeto.** Anexe o arquivo a uma tarefa ou a um comentário.
+- **O Desktop não mostra a conversa nos projetos.** Sua versão pode ser antiga demais. Atualize em **Configurações → Atualizações** (consulte [Aplicativo Desktop](/desktop-app#atualizando-o-desktop)) ou abra o projeto no app web, que tem o mesmo espaço de trabalho e as mesmas conversas.
 
 ## Próximos passos
 
+- [Tutorial do primeiro projeto](/first-project-tutorial) — leve um app de exemplo do objetivo a um pull request aprovado.
 - [Recursos do projeto](/project-resources) — vincule repositórios do GitHub ou diretórios locais.
 - [Tarefas](/issues) — crie e organize o trabalho concreto dentro de um projeto.
 - [Agentes](/agents) — entenda identidade, configuração e Acesso de agentes.

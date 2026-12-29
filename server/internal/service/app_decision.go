@@ -35,9 +35,12 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if err := s.guardRunProjectAccess(ctx, issue, agent, actorID, actorID); err != nil {
 		return err
 	}
-	waiting, err := s.Queries.FindWaitingIssueRun(ctx, db.FindWaitingIssueRunParams{IssueID: issueID, AgentID: agentID, OriginatorUserID: actorID})
+	own := attribution.Result{UserID: actorID, HumanAction: true}
+	waiting, err := s.Queries.FindWaitingIssueRun(ctx, db.FindWaitingIssueRunParams{IssueID: issueID, AgentID: agentID, OriginatorUserID: actorID, IncludeReleased: true})
 	if err == nil {
-		folded, err := s.Queries.AppendQueuedTaskHandoffNote(ctx, db.AppendQueuedTaskHandoffNoteParams{ID: waiting, Note: note})
+		folded, err := s.Queries.AppendQueuedTaskHandoffNote(ctx, db.AppendQueuedTaskHandoffNoteParams{
+			ID: waiting, Note: note, Verified: s.MergeVerification(ctx, own, agent.RuntimeID).String != verificationHeld,
+		})
 		if err != nil {
 			return fmt.Errorf("fold decision into waiting run: %w", err)
 		}
@@ -73,6 +76,7 @@ func (s *TaskService) EnqueueAppDecisionRun(ctx context.Context, issueID, agentI
 	if err != nil {
 		return fmt.Errorf("create decision run: %w", err)
 	}
+	s.releaseOwnRun(ctx, own, task)
 	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
 	s.NotifyTaskEnqueued(ctx, task)
 	return nil
