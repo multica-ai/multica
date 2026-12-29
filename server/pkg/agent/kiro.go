@@ -34,6 +34,17 @@ var kiroBlockedArgs = map[string]blockedArgMode{
 	"--trust-tools":     blockedWithValue,
 }
 
+// kiroACPClientName and kiroACPLaunchArgs are shared by task runs and model
+// discovery. Kiro CLI 3 chooses the engine behind `acp` from the launch flags
+// and the client name, and the engines advertise different catalogs, so a
+// discovery launch that differs from a run lists models for the wrong engine
+// (GH #14200).
+const kiroACPClientName = "multica-agent-sdk"
+
+func kiroACPLaunchArgs() []string {
+	return []string{"acp", "--trust-all-tools"}
+}
+
 // kiroBackend implements Backend by spawning `kiro-cli acp` and communicating
 // via the standard ACP JSON-RPC 2.0 transport over stdin/stdout.
 //
@@ -139,7 +150,7 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		blockedArgs = maps.Clone(kiroBlockedArgs)
 		blockedArgs["--effort"] = blockedWithValue
 	}
-	kiroArgs := append([]string{"acp", "--trust-all-tools"}, filterCustomArgs(opts.CustomArgs, blockedArgs, b.cfg.Logger)...)
+	kiroArgs := append(kiroACPLaunchArgs(), filterCustomArgs(opts.CustomArgs, blockedArgs, b.cfg.Logger)...)
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, kiroArgs...)
 	hideAgentWindow(cmd)
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(kiroArgs, trustAgentCommandPositional(0, "acp")))
@@ -331,7 +342,7 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		initResult, err := c.request(runCtx, "initialize", map[string]any{
 			"protocolVersion": 1,
 			"clientInfo": map[string]any{
-				"name":    "multica-agent-sdk",
+				"name":    kiroACPClientName,
 				"version": "0.2.0",
 			},
 			"clientCapabilities": map[string]any{},
