@@ -315,6 +315,8 @@ multica agent update <agent-id> --help
 
 multica skill list
 multica skill get <skill-id>
+multica skill versions <skill-id>
+multica skill get <skill-id> --version <version>
 multica skill import --url <skill-url>
 multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
@@ -648,7 +650,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `mcp list/add/update/remove` | Manage the workspace's MCP server library | Writes are owner/admin. A server added here is assigned to no agent — give it to one with `multica agent mcp add`. `list` shows names and transports only; the stored entry is write-only and never returned. `--server-config-file` / `--server-config-stdin` keep tokens out of shell history |
 | | `member list/invitations/invite <email>` | View members, send invites, list pending invitations | `invite`: `--role` (member or admin, default member) |
 | `repo` | `list/add/remove/checkout` | Manage workspace repositories. `checkout <url>` runs inside an agent task | `add` / `remove` accept repeated `--url`. For one URL, `add` also accepts `--description` and `--sparse-paths` or `--clear-sparse-paths`. `checkout` accepts `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
-| `skill` | `list/get/create/update/delete` | Manage skills | `create` / `update`: `--visibility` (`workspace` or `members`), `--visible-to` (user IDs, with `--visibility members`); `get`: `--with-content` (returns metadata and `revision` by default); `update`: `--base-revision` (from `skill get`; rejects stale overwrites with HTTP 409) |
+| `skill` | `list/get/create/update/delete` | Manage skills | `create` / `update`: `--visibility` (`workspace` or `members`), `--visible-to` (user IDs, with `--visibility members`); `get`: `--with-content` (returns metadata and `revision` by default), `--version <N>` (reads an immutable version snapshot with full `content` and `files`; compatible with `--with-content`); `update`: `--base-revision` (from `skill get`; rejects stale overwrites with HTTP 409) |
+| | `versions <skill-id>` | List immutable version history for a skill | `--output` (`table` or `json`; default `table`, empty history returns `[]` in JSON) |
 | | `import` | Import a skill from a URL, local file, or directory | `--url` / `--file` / `--dir`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; default `fail`) |
 | | `refresh <skill-id>` | Download an imported skill again from its source and replace it in place, keeping its ID and agent assignments | |
 | | `search <query>` | Search skills | |

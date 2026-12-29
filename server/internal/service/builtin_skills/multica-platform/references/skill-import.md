@@ -324,6 +324,8 @@ it is what keeps a large skill inspectable at all: inlining every body made a
 multica skill get <skill-id> --output json                  # metadata
 multica skill get <skill-id> --with-content --output json   # bodies inlined
 multica skill files list <skill-id>                         # paths and sizes
+multica skill versions <skill-id> --output json             # immutable version history (newest first)
+multica skill get <skill-id> --version <N> --output json    # immutable snapshot (always includes content and files)
 ```
 
 Reach for `--with-content` only when you are going to read the content. To find

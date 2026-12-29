@@ -315,6 +315,8 @@ multica agent update <agent-id> --help
 
 multica skill list
 multica skill get <skill-id>
+multica skill versions <skill-id>
+multica skill get <skill-id> --version <version>
 multica skill import --url <skill-url>
 multica agent skills list <agent-id>
 multica agent skills add <agent-id> --skill-ids <skill-id>
@@ -633,7 +635,8 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `mcp list/add/update/remove` | Gerenciar a biblioteca de servidores MCP do espaço de trabalho | Escritas exigem `owner`/`admin`. Um servidor adicionado aqui não fica atribuído a nenhum agente — atribua-o com `multica agent mcp add`. `list` exibe apenas nomes e transportes; a entrada armazenada é somente escrita e nunca é retornada. `--server-config-file` / `--server-config-stdin` mantêm tokens fora do histórico do shell |
 | | `member list/invitations/invite <email>` | Ver membros, enviar convites e listar convites pendentes | `invite`: `--role` (`member` ou `admin`, padrão `member`) |
 | `repo` | `list/add/remove/checkout` | Gerenciar repositórios do espaço de trabalho. `checkout <url>` só funciona na execução de um agente | `add` / `remove` aceitam `--url` repetido. Para uma URL, `add` também aceita `--description` e `--sparse-paths` ou `--clear-sparse-paths`. `checkout` aceita `--ref`, `--fresh`, `--sparse-paths`, `--no-sparse` |
-| `skill` | `list/get/create/update/delete` | Gerenciar skills | `create` / `update`: `--visibility` (`workspace` ou `members`), `--visible-to` (IDs de usuários, com `--visibility members`); `get`: `--with-content` (retorna metadados e `revision` por padrão); `update`: `--base-revision` (de `skill get`; rejeita sobrescritas desatualizadas com HTTP 409) |
+| `skill` | `list/get/create/update/delete` | Gerenciar skills | `create` / `update`: `--visibility` (`workspace` ou `members`), `--visible-to` (IDs de usuários, com `--visibility members`); `get`: `--with-content` (retorna metadados e `revision` por padrão), `--version <N>` (lê um instantâneo imutável da versão com `content` e `files` completos; compatível com `--with-content`); `update`: `--base-revision` (de `skill get`; rejeita sobrescritas desatualizadas com HTTP 409) |
+| | `versions <skill-id>` | Listar histórico imutável de versões de um skill | `--output` (`table` ou `json`; padrão `table`, histórico vazio retorna `[]` em JSON) |
 | | `import` | Importar uma skill de uma URL, arquivo local ou pasta | `--url` / `--file` / `--dir`, `--on-conflict` (`fail`, `overwrite`, `rename`, `skip`; padrão `fail`) |
 | | `refresh <skill-id>` | Baixar novamente uma skill importada da origem e substituí-la no local, mantendo o ID e os vínculos com agentes | |
 | | `search <query>` | Buscar skills | |

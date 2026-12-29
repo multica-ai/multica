@@ -352,6 +352,10 @@ func runSkillList(cmd *cobra.Command, _ []string) error {
 }
 
 func runSkillGet(cmd *cobra.Command, args []string) error {
+	if handled, err := maybeRunSkillGetVersion(cmd, args); handled {
+		return err
+	}
+
 	client, err := newSkillAPIClient(cmd)
 	if err != nil {
 		return err
