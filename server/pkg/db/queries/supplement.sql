@@ -226,12 +226,20 @@ SELECT * FROM task_supplement_capability WHERE task_id = @task_id;
 
 -- name: ListTaskSupplementsByCommentIDs :many
 -- One comment may steer several runs; receipts carry the run's agent so a
--- client can say whose turn received it.
+-- client can say whose turn received it. While a missed comment is accepted
+-- input for the agent's next run it has no failed receipt to act on; a refused
+-- hand-off drops the obligation, and the receipt shows again.
 SELECT s.*, t.agent_id
 FROM task_supplement s
 LEFT JOIN agent_task_queue t ON t.id = s.task_id
 WHERE s.workspace_id = @workspace_id
   AND s.comment_id = ANY(@comment_ids::uuid[])
+  AND NOT (s.status = 'failed' AND s.failure_reason IS NOT DISTINCT FROM 'turn_missed'
+           AND EXISTS (
+               SELECT 1 FROM comment_delivery_obligation o
+               WHERE o.workspace_id = s.workspace_id AND o.comment_id = s.comment_id
+                 AND o.agent_id = t.agent_id
+           ))
 ORDER BY s.created_at, s.task_id;
 
 -- name: ListTaskSupplementCapabilities :many
@@ -249,20 +257,60 @@ WHERE workspace_id = @workspace_id
   AND task_id = ANY(@task_ids::uuid[])
 GROUP BY task_id;
 
--- name: SettleTerminalTaskSupplements :execrows
+-- name: SettleTerminalTaskSupplements :many
 -- Application terminal transitions call this in the same transaction as the
 -- agent_task_queue update. Re-checking the persisted task status makes an
 -- accidental early call a no-op while preserving the task-row -> supplement
 -- lock order used by creation and delivery acknowledgement.
+--
+-- turn_missed records that a completed run provably never read the comment:
+-- the daemon never claimed it, or reported a confirmed miss on the first
+-- attempt. Everything else is ambiguous. Ordinary steers bind with the comment
+-- id as their request id; a supplement sent to one exact run does not, and
+-- must never start another.
 UPDATE task_supplement AS supplement
 SET status = 'failed',
-    failure_reason = 'turn_ended',
+    failure_reason = CASE
+        WHEN task.status = 'completed'
+         AND supplement.client_request_id = supplement.comment_id
+         AND ((supplement.status = 'pending' AND supplement.attempt_count = 0)
+              OR (supplement.failure_reason = 'turn_missed' AND supplement.attempt_count = 1))
+        THEN 'turn_missed' ELSE 'turn_ended' END,
     updated_at = now()
 FROM agent_task_queue AS task
 WHERE supplement.task_id = task.id
   AND task.id = ANY(@task_ids::uuid[])
   AND task.status IN ('completed', 'failed', 'cancelled')
-  AND supplement.status IN ('pending', 'delivering');
+  AND supplement.status IN ('pending', 'delivering')
+RETURNING supplement.failure_reason;
+
+-- name: HandOffMissedSteers :many
+-- Accepts the member comments a completed run missed as input for the same
+-- agent's next run, in the transaction that completes the run. No client can
+-- then see the run ended while its reply is neither delivered nor accepted.
+-- Agent comments keep their own replay in reconcileCommentsOnCompletion.
+INSERT INTO comment_delivery_obligation (
+    workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
+    actor_type, actor_id, originator_user_id
+)
+SELECT c.workspace_id, c.issue_id, c.id, t.agent_id, c.revision, c.content, c.updated_at,
+       'member', c.author_id, c.author_id
+FROM task_supplement s
+JOIN agent_task_queue t ON t.id = s.task_id
+JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
+WHERE s.task_id = ANY(@task_ids::uuid[])
+  AND s.status = 'failed' AND s.failure_reason = 'turn_missed'
+  AND c.author_type = 'member' AND c.deleted_at IS NULL
+ON CONFLICT (comment_id, agent_id) DO NOTHING
+RETURNING workspace_id, comment_id;
+
+-- name: DeleteMissedTaskSupplement :exec
+-- A run of the same agent took over the comment this one missed.
+DELETE FROM task_supplement s
+USING agent_task_queue t
+WHERE s.comment_id = @comment_id AND s.workspace_id = @workspace_id
+  AND s.status = 'failed' AND s.failure_reason = 'turn_missed'
+  AND t.id = s.task_id AND t.agent_id = @agent_id;
 
 -- name: GetTaskSupplementClaimState :one
 -- Every running task polls the claim route, and almost every poll finds
@@ -388,9 +436,11 @@ WHERE s.task_id = t.id
 RETURNING s.*;
 
 -- name: AckTaskSupplementFailed :one
+-- A confirmed miss stays in flight until the run ends, which decides whether
+-- the comment is handed to a follow-up or offered for a manual resend.
 UPDATE task_supplement
-SET status = 'failed',
-    failure_reason = @failure_reason,
+SET status = CASE WHEN sqlc.narg('failure_reason')::text = 'turn_missed' THEN 'delivering' ELSE 'failed' END,
+    failure_reason = sqlc.narg('failure_reason')::text,
     updated_at = now()
 WHERE task_id = @task_id
   AND comment_id = @comment_id
