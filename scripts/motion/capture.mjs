@@ -185,7 +185,8 @@ async function sample(page, label, targets, action, { quietMs = 400, timeoutMs =
   }
   const frames = await page.evaluate(() => {
     window.__motionSampler.stopped = true;
-    return window.__motionSampler.frames;
+    // A busy page can deliver one frame's observer after the next frame's.
+    return window.__motionSampler.frames.sort((a, b) => a.t - b.t);
   });
   samples.push({ label, targets, frames });
   return frames;

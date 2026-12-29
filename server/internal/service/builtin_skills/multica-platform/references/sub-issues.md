@@ -125,9 +125,11 @@ that ended without a new status count as stopped without delivering; they do
 not hold up the others. Queued and running runs, a member who has not reached
 `in_review`, and an agent waiting for its own wakeup or its own sub-issues are
 waited for; parked, unassigned and stage-blocked sub-issues are not. The facts
-list every sub-issue with its outcome and whether it changed. To send one back,
-comment on that sub-issue and mention its agent; the parent wakes again when it
-stops. Accepting a sub-issue by closing it does not wake the parent again, but
+list the sub-issues with their outcome and mark the changed ones, which come
+first. A long list is cut: `sub_issues_omitted` counts the rest, and
+`multica issue children <parent-id>` shows them. To send one back, comment on
+that sub-issue and mention its agent; the parent wakes again when it stops.
+Accepting a sub-issue by closing it does not wake the parent again, but
 closing a stage still does when the next one needs promoting: delivery never
 starts a stage by itself.
 

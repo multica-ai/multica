@@ -7749,7 +7749,10 @@ WITH visible_issue AS NOT MATERIALIZED (
     WHERE c.workspace_id = $1
       AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
     UNION
-    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    SELECT t.agent_id FROM visible_doc d
+    CROSS JOIN LATERAL (
+        SELECT q.agent_id FROM agent_task_queue q WHERE q.doc_id = d.id OFFSET 0
+    ) t
     WHERE t.agent_id = ANY($4::uuid[])
 )
 SELECT a.id, a.name, a.avatar_url
@@ -7779,6 +7782,10 @@ type ListMetAgentNamesRow struct {
 //
 // Each source is its own set, never a per-agent EXISTS: under OR the planner
 // turns those into whole-table scans of comment, one per agent.
+//
+// Doc runs are looked up one visible doc at a time. As a plain join the planner
+// can merge the docs with the doc runs of every workspace; OFFSET 0 changes no
+// result and keeps the lookup from being flattened back into that join.
 func (q *Queries) ListMetAgentNames(ctx context.Context, arg ListMetAgentNamesParams) ([]ListMetAgentNamesRow, error) {
 	rows, err := q.db.Query(ctx, listMetAgentNames,
 		arg.WorkspaceID,

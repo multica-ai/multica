@@ -1600,7 +1600,6 @@ export function InboxPage() {
           openQuestions={v1OpenQuestions}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
-          onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           isHydrating={v1WorkingLoading}
           isGuest={isGuest}
@@ -1634,7 +1633,6 @@ export function InboxPage() {
           loadingMore={archiveQuery.isFetchingNextPage}
           loadMoreError={archiveQuery.isFetchNextPageError}
           onSelect={handleSelect}
-          onAction={isArchivedView ? handleUnarchive : handleArchive}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0
               ? t(($) => $.filters.empty)

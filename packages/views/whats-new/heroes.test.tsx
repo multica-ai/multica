@@ -46,6 +46,8 @@ describe("What's new hero art", () => {
     ["create-issue-dialog", ["New issue", "Title (auto-generated if empty)", "MUL-128"]],
     ["two-step-verification", ["Two-step verification", "Passkey", "Add passkey", "Authenticator app", "Turn on"]],
     ["wake-on-delivery", ["Sub-issues", "Wakes Builder on delivery", "When to wake", "After all are delivered", "After all are closed", "Don't wake"]],
+    ["project-page", ["Web app", "Make the website bilingual in Chinese and English.", "Lead Agent", "Split into 3 issues", "Overview", "Issues", "Translate homepage", "Check layout"]],
+    ["project-check-ins", ["Project check-in", "Every 4 hr", "Check-in frequency", "30 min", "Daily"]],
   ])("draws %s from the product's own strings", (id, texts) => {
     const { container } = renderHero(id, "en");
     for (const text of texts) expect(container).toHaveTextContent(text);

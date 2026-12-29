@@ -15,6 +15,7 @@ import { isFeatureLockedError } from "@multica/core/billing";
 import type { ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
 import { api } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
+import { recordProjectUse } from "@multica/core/projects";
 import { canDeleteProject } from "@multica/core/projects/deletion-permissions";
 import { projectDetailOptions, projectSubscriptionOptions } from "@multica/core/projects/queries";
 import { Spinner } from "@multica/ui/components/ui/spinner";
@@ -259,6 +260,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
   useRegisterCommandBarContext(
     useMemo(() => (project ? { kind: "project", project } : null), [project]),
   );
+  useEffect(() => {
+    recordProjectUse(userId, wsId, project?.id);
+  }, [userId, wsId, project?.id]);
   const recordRecentContext = useRecentContextStore((s) => s.recordVisit);
   useEffect(() => {
     if (project) {

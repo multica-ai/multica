@@ -111,7 +111,6 @@ function renderRow({
           isSelected={false}
           settled={settled}
           onClick={vi.fn()}
-          onAction={vi.fn()}
         />
       </InboxContextMenuProvider>,
     ),
@@ -163,7 +162,7 @@ describe("inbox row context menu", () => {
     expect(onAction).toHaveBeenCalledWith("inbox-3");
   });
 
-  it("offers mark as done & archive on rows the page accepts", async () => {
+  it("offers mark as done & archive separated from pure notification triage", async () => {
     const onMarkDone = vi.fn();
     const { row } = renderRow({
       entry: item({ id: "inbox-5", issue_status: "in_review" }),
@@ -171,7 +170,17 @@ describe("inbox row context menu", () => {
     });
 
     fireEvent.contextMenu(row);
-    fireEvent.click(await screen.findByText("Mark as done & archive"));
+    const archiveItem = await screen.findByRole("menuitem", { name: "Archive" });
+    const markDoneItem = screen.getByRole("menuitem", { name: "Mark as done & archive" });
+    const separators = screen.getAllByRole("separator");
+    expect(
+      separators.some(
+        (sep) =>
+          Boolean(archiveItem.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(sep.compareDocumentPosition(markDoneItem) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    ).toBe(true);
+    fireEvent.click(markDoneItem);
 
     expect(onMarkDone).toHaveBeenCalledWith("inbox-5");
   });
@@ -386,7 +395,6 @@ describe("inbox row compact menu", () => {
             view="inbox"
             isSelected={false}
             onClick={onClick}
-            onAction={vi.fn()}
           />
         </InboxContextMenuProvider>,
       ),
