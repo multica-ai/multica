@@ -457,7 +457,9 @@ Browser login callbacks accept only loopback hosts (`localhost`, `127.0.0.1`,
 `[::1]`) by default. For a browser on another LAN machine, enable
 `ALLOW_PRIVATE_CLI_CALLBACK=true` on the backend (so the web app also accepts
 strictly parsed RFC 1918 IPv4 literals) and run
-`multica login --callback-host <CLI-machine-LAN-IPv4>`. If route detection
+`multica login --callback-host <CLI-machine-LAN-IPv4>`. With that setting on and
+a private-IP app URL, `multica login` over SSH on the server machine uses the
+server's LAN IPv4 without the flag. If route detection
 selects an unsupported virtual-adapter address (for example `198.18.0.1`), login
 stops before opening the browser. When the browser and CLI run on the same
 machine, retry with `multica login --callback-host 127.0.0.1`; SSH-only machines

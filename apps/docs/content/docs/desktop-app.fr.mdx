@@ -115,6 +115,8 @@ Sous **Local workspaces**, basculez entre **Tout** et **Nettoyable** pour examin
 
 La mise à jour automatique est activée par défaut. L'application recherche et télécharge les nouvelles versions en arrière-plan ; une fois le téléchargement terminé, Desktop affiche une seule fois par version une carte de mise à jour en bas à droite de la fenêtre active lors d'un moment calme (avec **Redémarrer maintenant**, **Plus tard** et **Voir le journal des modifications**). Si vous choisissez **Plus tard**, fermez la carte ou cliquez à l'extérieur (dans une fenêtre large), elle se replie dans l'indicateur de mise à jour en bas de la barre latérale d'application sur toutes les fenêtres ouvertes (dans les fenêtres étroites, dans la barre du tiroir de navigation avec un point vert sur le bouton de barre latérale) afin que vous puissiez cliquer dessus pour rouvrir l'invite juste à côté à tout moment, ou laisser la mise à jour s'installer à la prochaine fermeture. Dans **Paramètres → Mises à jour**, vous pouvez désactiver les vérifications automatiques, rechercher manuellement de nouvelles versions ou cliquer directement sur **Redémarrer maintenant** une fois le téléchargement prêt.
 
+Sous Windows, l'installation à la fermeture ouvre une fenêtre d'installation. Attendez qu'elle se ferme avant de rouvrir Desktop, car le programme d'installation ferme toute instance de l'application en cours d'exécution. S'il signale une erreur, vous conservez la version actuelle et la mise à jour vous est proposée à nouveau.
+
 Si une vérification manuelle ou un téléchargement échoue, les réglages affichent un court message et un bouton **Réessayer**. Vous pouvez continuer à utiliser la version actuelle pendant ce temps.
 
 Les versions macOS 0.14.1 dépourvues de configuration de mise à jour nécessitent une mise à niveau manuelle : quittez Desktop et installez une version 0.14.3 ou ultérieure compatible avec votre macOS depuis la [page de téléchargement](https://multica.ai/download). **Réessayer** ne peut pas restaurer un fichier absent de l’application installée.
@@ -224,7 +226,7 @@ C:\Users\<you>\AppData\Local\Programs\@multicadesktop\resources\app.asar.unpacke
 
 Il s'agit d'un faux positif. Le suffixe `!ml` signifie que le verdict provient des heuristiques d'apprentissage automatique de Defender, et non d'une signature de logiciel malveillant. Les builds Windows de Multica ne sont pas encore signées avec Authenticode, et un binaire non signé tout juste publié, qui lance des processus en arrière-plan et ouvre des connexions réseau, est facilement jugé suspect par ces heuristiques. Chaque artefact Windows est construit par GitHub Actions à partir du code source public de ce dépôt.
 
-Vous pouvez le vérifier vous-même : chaque release GitHub publie un fichier `checksums.txt` couvrant toutes les archives du CLI.
+Vous pouvez le vérifier vous-même : chaque release GitHub publie un fichier `checksums.txt` couvrant toutes les archives du CLI et tous les paquets Desktop.
 
 ```powershell
 Get-FileHash .\multica-cli-<version>-windows-amd64.zip -Algorithm SHA256

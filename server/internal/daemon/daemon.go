@@ -383,6 +383,13 @@ func workdirSupplementHookCommand(env *execenv.Environment, installable func(str
 	return []string{executable, helperArg}, true
 }
 
+// expectTaskTextReply reports whether the run is a member's own turn in a
+// web chat, where a person is waiting for a visible reply; every other run
+// may end silent.
+func expectTaskTextReply(task Task) bool {
+	return memberSkillTurn(task) && task.ChatChannelType == ""
+}
+
 // localWorktreeSupplementHooksFile returns the managed hooks file, relative to
 // the worktree root, that a steerable run installs in a local worktree, or ""
 // when the run installs none there. workdirSupplementHookCommand guarantees the
@@ -2429,6 +2436,8 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// "starting" until d.ready is set after preflight, so a slow or *failing*
 	// preflight is never misreported as a started daemon. resolveAuth has
 	// already run, so a missing token still fails fast before we begin serving.
+	d.setStorageBackgroundContext(ctx)
+	defer d.stopStorageScan()
 	go d.serveHealth(ctx, healthLn, time.Now())
 
 	// Before the workspace sync below has the server retry the tasks of an
@@ -9483,14 +9492,19 @@ func (d *Daemon) reportThinkingLevelWarning(ctx context.Context, taskID, warning
 	d.reportTaskNotice(ctx, taskID, warning, msgSeq, taskLog)
 }
 
-// reportTaskNotice writes a daemon-authored text row into the run transcript.
+// taskMessageNotice is the transcript row type for what the runtime or daemon
+// tells the reader. The agent did not say it, so readers of the agent's output
+// (chat cancellation, channel replies) skip these rows.
+const taskMessageNotice = "notice"
+
+// reportTaskNotice writes a daemon-authored notice row into the run transcript.
 func (d *Daemon) reportTaskNotice(ctx context.Context, taskID, notice string, msgSeq *atomic.Int32, taskLog *slog.Logger) {
 	if notice == "" {
 		return
 	}
 	message := TaskMessageData{
 		Seq:       int(msgSeq.Add(1)),
-		Type:      "text",
+		Type:      taskMessageNotice,
 		Content:   redact.Text(notice) + "\n\n",
 		CreatedAt: time.Now(),
 	}
@@ -11106,12 +11120,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
 	}
 	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
-	basePromptOptions := append([]PromptOption(nil), promptOptions...)
-	priorContextUsed := false
 	if task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable {
 		if prevSnap, ok := d.contextLedger().Get(provider, task.PriorSessionID); ok {
 			promptOptions = append(promptOptions, WithPriorContextSnapshot(&prevSnap))
-			priorContextUsed = true
 		}
 	}
 	prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
@@ -11120,11 +11131,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskLog.Info("first-turn issue record dropped: turn too long for the command line", "bytes", len(prompt))
 		task.FirstTurnIssue = nil
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-	}
-	var freshFallbackPrompt string
-	if priorContextUsed || task.PriorSessionID != "" {
-		freshFallbackOpts := append(append([]PromptOption(nil), basePromptOptions...), WithFreshFallbackContext())
-		freshFallbackPrompt, _ = buildRuntimePrompt(task, provider, env.SkillDirectories, freshFallbackOpts...)
 	}
 	// The overlay is authoritative once built, so nothing on the command line
 	// may re-point HERMES_HOME out of it. Both argv regions are stripped
@@ -11208,7 +11214,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			runtimeBriefWritten = true
 		}
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
-		freshFallbackPrompt = ""
 	}
 	backend, err := agent.ResolveBackend(provider, backendConfig)
 	if err != nil {
@@ -11349,6 +11354,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       started.SupplementNegotiated,
 		SupplementHookCommand:      supplementHookCommand,
+		ExpectTextReply:            expectTaskTextReply(task),
 		TraecliHookCommand:         traecliHookCommand(provider),
 		Cwd:                        env.WorkDir,
 		PiSkillPaths:               env.PiSkillPaths,
@@ -11377,7 +11383,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// can never pay for it twice (MUL-5722).
 		ResumeExpected:         task.PriorSessionID != "",
 		ResumeContinuityNotice: backendResumeContinuityNotice(task),
-		FreshFallbackPrompt:    freshFallbackPrompt,
 		PrepareSessionMCP:      prepareSessionMCP,
 		TaskToken:              agentToken,
 		MulticaServerURL:       d.cfg.ServerBaseURL,
@@ -11502,14 +11507,38 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Skills:               env.SkillReceipts(provider, taskCtx.AgentSkills),
 		ExistingInstructions: execenv.ExistingRuntimeConfigContent(env.WorkDir, provider),
 	}
+	// The server stores the last report, so a slow initial write must not
+	// overwrite a fresh-session correction.
 	initialReceipt := buildContextReceipt(receiptInput)
-	preLaunchWG.Add(1)
-	go func(reqCtx context.Context) {
-		defer preLaunchWG.Done()
-		receiptCtx, receiptCancel := context.WithTimeout(reqCtx, 5*time.Second)
-		defer receiptCancel()
+	receiptCtx := ctx
+	initialReceiptDone := make(chan struct{})
+	preLaunchWG.Go(func() {
+		defer close(initialReceiptDone)
 		d.reportContextReceipt(receiptCtx, task.ID, initialReceipt, taskLog)
-	}(ctx)
+	})
+	reportFreshReceipt := func(in contextReceiptInput) {
+		in.ResumedSession = false
+		in.FreshRetry = true
+		receipt := buildContextReceipt(in)
+		preLaunchWG.Go(func() {
+			<-initialReceiptDone
+			d.reportContextReceipt(receiptCtx, task.ID, receipt, taskLog)
+		})
+	}
+
+	// A task without a prior session renders the full request and every
+	// context baseline. The backend calls this only when the live resume
+	// missed, so a stored prompt also means the initial receipt is wrong.
+	var fallbackPrompt atomic.Pointer[string]
+	if execOpts.ResumeExpected {
+		cold := task
+		cold.PriorSessionID = ""
+		execOpts.FreshFallbackPrompt = func() (string, *agent.SkillInvocation) {
+			text, skills := buildRuntimePrompt(cold, provider, env.SkillDirectories, promptOptions...)
+			fallbackPrompt.Store(&text)
+			return text, skills
+		}
+	}
 
 	// Shared across the resume-retry below so the retry's transcript rows
 	// keep ascending seq values for the same task.
@@ -11631,7 +11660,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
 		execOpts.ResumeContinuityNotice = ""
-		execOpts.FreshFallbackPrompt = ""
+		execOpts.FreshFallbackPrompt = nil
 		taskCtx.PriorSessionResumed = false
 		runtimeBriefWritten = false
 		freshBrief, briefErr := execenv.InjectRuntimeConfig(env.WorkDir, provider, taskCtx)
@@ -11661,19 +11690,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			receiptInput.RuntimeBrief = execOpts.SystemPrompt
 		}
 		receiptInput.BriefWritten = runtimeBriefWritten
-		receiptInput.ResumedSession = false
-		receiptInput.FreshRetry = true
 		receiptInput.TaskCtx = taskCtx
 		receiptInput.Skills = env.SkillReceipts(provider, taskCtx.AgentSkills)
 		receiptInput.ExistingInstructions = execenv.ExistingRuntimeConfigContent(env.WorkDir, provider)
-		retryReceipt := buildContextReceipt(receiptInput)
-		preLaunchWG.Add(1)
-		go func(reqCtx context.Context) {
-			defer preLaunchWG.Done()
-			receiptCtx, receiptCancel := context.WithTimeout(reqCtx, 5*time.Second)
-			defer receiptCancel()
-			d.reportContextReceipt(receiptCtx, task.ID, retryReceipt, taskLog)
-		}(ctx)
+		reportFreshReceipt(receiptInput)
 
 		retryResult, retryTools, retryErr := d.executeAndDrain(ctx, backend, freshPrompt, withPriorTaskUsage(execOpts, firstUsage), taskLog, task.ID, env.CodexHome, &msgSeq)
 		if retryErr != nil {
@@ -11691,6 +11711,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		// session keeps firstResult so the bad session stays excluded rather
 		// than being relabeled resumable by a benign-looking second error.
 		result, tools = reconcileFreshRetryResult(firstResult, firstUsage, firstTools, retryResult, retryTools, retryErr)
+	} else if fresh := fallbackPrompt.Load(); fresh != nil {
+		receiptInput.Prompt = execOpts.ResumeContinuityNotice + *fresh
+		reportFreshReceipt(receiptInput)
 	}
 
 	// Worktree mode: if the agent finished with its work somewhere Finalize
@@ -12170,6 +12193,7 @@ func (d *Daemon) repairWorktreeDelivery(ctx context.Context, backend agent.Backe
 	// just did; the prompt is self-contained for the backends that cannot.
 	opts.ResumeSessionID = result.SessionID
 	opts.ResumeContinuityNotice = ""
+	opts.FreshFallbackPrompt = nil
 	// No additional messages during housekeeping. The repair turn's reply is
 	// discarded (mergeWorktreeRepairResult keeps the task's own), so a
 	// message accepted here would be acknowledged as delivered and its answer
@@ -12680,7 +12704,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				if msg.Type == agent.MessageNotice {
 					mu.Lock()
 					sealPendingLocked()
-					batch = append(batch, TaskMessageData{Seq: int(msgSeq.Add(1)), Type: "text", Content: msg.Content + "\n\n", CreatedAt: time.Now().UTC()})
+					batch = append(batch, TaskMessageData{Seq: int(msgSeq.Add(1)), Type: taskMessageNotice, Content: msg.Content + "\n\n", CreatedAt: time.Now().UTC()})
 					mu.Unlock()
 					continue
 				}

@@ -1795,6 +1795,7 @@ export const CommentTriggerOutcomeSchema = z.object({
   target_id: z.string(),
   status: z.string().default(""),
   reason_code: z.string().default(""),
+  source: z.string().optional().catch(undefined),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({
@@ -2938,6 +2939,16 @@ export const WorkspaceWorkingAgentSchema = z.object({
 
 export const WorkspaceWorkingAgentListSchema = z.array(WorkspaceWorkingAgentSchema);
 
+// Agents the caller meets in content but cannot list (`/api/agent-names` GET).
+// Also parsed by mobile.
+export const AgentNameListSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar_url: z.string().nullable().optional().transform((v) => v ?? null).catch(null),
+  }).loose(),
+);
+
 export const ReassignTaskResponseSchema = z.object({
   cancelled_task: AgentTaskSchema,
   task: AgentTaskSchema,
@@ -2965,7 +2976,7 @@ export const TaskMessagePayloadSchema = z.object({
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error"]).catch("text"),
+  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),

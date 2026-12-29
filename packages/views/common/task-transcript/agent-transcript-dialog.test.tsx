@@ -545,6 +545,20 @@ describe("AgentTranscriptDialog", () => {
     expect(proseRow?.querySelector(".icon-bot")).not.toBeNull();
   });
 
+  it("reads a runtime notice in place without crediting it to the agent", () => {
+    renderDialog([
+      { seq: 1, type: "notice", content: "Warning: MCP server docs failed to start." },
+      { seq: 2, type: "text", content: "On it." },
+    ]);
+
+    const [notice, prose] = screen.getAllByTestId("rich-content").map((el) => el.closest(".group")!);
+    expect(notice).toHaveTextContent("Warning: MCP server docs failed to start.");
+    expect(notice).toHaveTextContent("Notice");
+    expect(notice!.querySelector(".icon-bot")).toBeNull();
+    expect(prose!.querySelector(".icon-bot")).not.toBeNull();
+    expect(screen.getByRole("menuitemcheckbox", { name: "Notice" })).toBeInTheDocument();
+  });
+
   it("names a tool facet the way its rows do, keeping the prefix in the key", () => {
     renderDialog([{ seq: 1, type: "tool_use", tool: "Bash", input: { command: "ls" } }]);
 

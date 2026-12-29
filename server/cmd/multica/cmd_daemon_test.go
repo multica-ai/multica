@@ -623,6 +623,7 @@ func fakeRunningDaemon(t *testing.T, profile string) <-chan struct{} {
 	if err != nil {
 		t.Skipf("health port for profile %s unavailable: %v", profile, err)
 	}
+	recordDaemonPID(t, profile, os.Getpid())
 	stopped := make(chan struct{}, 1)
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

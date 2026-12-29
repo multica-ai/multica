@@ -371,6 +371,7 @@
       "tool_output": "工具輸出",
       "output": "輸出",
       "error": "錯誤",
+      "notice": "提示",
       "unknown_tool": "未知工具",
       "truncated": "此輸出在儲存時已截斷。",
       "diagnostics": "技術詳情",

@@ -3,14 +3,14 @@
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
-import { useT } from "../../i18n";
+import { useLocale, useT } from "../../i18n";
 import { useNavigation } from "../../navigation";
 
-function formatResetAt(value: string | undefined): string {
+function formatResetAt(value: string | undefined, locale: string): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 /**
@@ -19,10 +19,11 @@ function formatResetAt(value: string | undefined): string {
  */
 export function AppCallQuotaNotice({ item }: { item: InboxItem }) {
   const { t } = useT("inbox");
+  const locale = useLocale();
   const navigation = useNavigation();
   const wsPaths = useWorkspacePaths();
   const details = item.details ?? {};
-  const resetAt = formatResetAt(details.reset_at);
+  const resetAt = formatResetAt(details.reset_at, locale);
   const body =
     details.limit && resetAt
       ? t(($) => $.detail.app_tool_calls_quota_exceeded_body, { limit: details.limit, resetAt })

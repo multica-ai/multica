@@ -7,3 +7,4 @@ export * from "./repo-ref";
 export * from "./stars";
 export * from "./connection-event";
 export * from "./connection-store";
+export * from "./install-grant";
