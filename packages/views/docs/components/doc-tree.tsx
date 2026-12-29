@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -1451,20 +1452,26 @@ export function DocTree({ leading }: { leading?: ReactNode } = {}) {
               </PanelSection>
             </>
           )}
-          <DragOverlay dropAnimation={dropAnimation}>
-            {dragged && (
-              <div className={cn(DRAG_OVERLAY_CLASS, ISSUE_DRAG_OVERLAY_CLASS)}>
-                {dragged.kind === "folder" ? (
-                  <Folder className="size-4 shrink-0 text-muted-foreground" />
-                ) : (
-                  <FileText className="size-4 shrink-0 text-muted-foreground" />
+          {/* Fixed to the viewport, so it cannot live in PanelBody: the
+              scroll fade's containment would offset it by the panel. */}
+          {typeof document !== "undefined" &&
+            createPortal(
+              <DragOverlay dropAnimation={dropAnimation}>
+                {dragged && (
+                  <div className={cn(DRAG_OVERLAY_CLASS, ISSUE_DRAG_OVERLAY_CLASS)}>
+                    {dragged.kind === "folder" ? (
+                      <Folder className="size-4 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="min-w-0 truncate">
+                      {dragged.item.title || t(($) => $.untitled)}
+                    </span>
+                  </div>
                 )}
-                <span className="min-w-0 truncate">
-                  {dragged.item.title || t(($) => $.untitled)}
-                </span>
-              </div>
+              </DragOverlay>,
+              document.body,
             )}
-          </DragOverlay>
         </DndContext>
       </PanelBody>
       <MoveDialog

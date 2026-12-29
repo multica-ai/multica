@@ -1993,7 +1993,11 @@ describe("CreateIssueModal", () => {
     );
     expect(sourceContext).toHaveClass("shrink-0");
     expect(description?.parentElement).toBe(sourceContext?.parentElement);
-    expect(description?.nextElementSibling).toBe(sourceContext);
+    // Only the formatting toolbar's mount point sits between them, so Tab
+    // reaches the toolbar before the preview.
+    const toolbarContainer = description?.nextElementSibling;
+    expect(toolbarContainer).toHaveClass("contents");
+    expect(toolbarContainer?.nextElementSibling).toBe(sourceContext);
     expect(description).not.toContainElement(sourceContext);
   });
 
