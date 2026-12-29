@@ -796,8 +796,8 @@ function canonicalCandidates(model: string): string[] {
   // turn reports `us.anthropic.claude-sonnet-5`, which matched no table key at
   // all, so every such turn rendered as $0 plus an "unmapped" warning. Only the
   // vendor-prefixed forms are rewritten: `us.amazon.nova-*` and friends stay
-  // unmapped rather than borrowing a Claude rate. Mirrors `normalizeBedrockID`
-  // in server/internal/metrics/pricing.go.
+  // unmapped rather than borrowing a Claude rate. Mirrors `NormalizeBedrock`
+  // in server/pkg/modelid/bedrock.go.
   const stripBedrock = (s: string) => {
     const prefix = /^(?:(?:us|eu|apac|global)\.)?anthropic\.(claude-)/;
     if (!prefix.test(s)) return s;

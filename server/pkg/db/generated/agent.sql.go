@@ -6625,6 +6625,120 @@ func (q *Queries) ListAgentAccessRowsAnyKind(ctx context.Context, workspaceID pg
 	return items, nil
 }
 
+const listAgentSummaries = `-- name: ListAgentSummaries :many
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility,
+       status, max_concurrent_tasks, owner_id, created_at, updated_at, description,
+       runtime_id, ''::text AS instructions, archived_at, archived_by, custom_env,
+       custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist,
+       permission_mode, kind, system_key, disabled_runtime_skills, service_tier,
+       conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed,
+       tool_details_visibility
+FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+  AND ($2::boolean OR archived_at IS NULL)
+ORDER BY created_at ASC
+`
+
+type ListAgentSummariesParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IncludeArchived bool        `json:"include_archived"`
+}
+
+type ListAgentSummariesRow struct {
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	Name                     string             `json:"name"`
+	AvatarUrl                pgtype.Text        `json:"avatar_url"`
+	RuntimeMode              string             `json:"runtime_mode"`
+	RuntimeConfig            []byte             `json:"runtime_config"`
+	Visibility               string             `json:"visibility"`
+	Status                   string             `json:"status"`
+	MaxConcurrentTasks       int32              `json:"max_concurrent_tasks"`
+	OwnerID                  pgtype.UUID        `json:"owner_id"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	Description              string             `json:"description"`
+	RuntimeID                pgtype.UUID        `json:"runtime_id"`
+	Instructions             string             `json:"instructions"`
+	ArchivedAt               pgtype.Timestamptz `json:"archived_at"`
+	ArchivedBy               pgtype.UUID        `json:"archived_by"`
+	CustomEnv                []byte             `json:"custom_env"`
+	CustomArgs               []byte             `json:"custom_args"`
+	McpConfig                []byte             `json:"mcp_config"`
+	Model                    pgtype.Text        `json:"model"`
+	ThinkingLevel            pgtype.Text        `json:"thinking_level"`
+	ComposioToolkitAllowlist []string           `json:"composio_toolkit_allowlist"`
+	PermissionMode           string             `json:"permission_mode"`
+	Kind                     string             `json:"kind"`
+	SystemKey                pgtype.Text        `json:"system_key"`
+	DisabledRuntimeSkills    []byte             `json:"disabled_runtime_skills"`
+	ServiceTier              pgtype.Text        `json:"service_tier"`
+	ConversationStarters     []byte             `json:"conversation_starters"`
+	CustomEnvSealed          []byte             `json:"custom_env_sealed"`
+	CustomArgsSealed         []byte             `json:"custom_args_sealed"`
+	McpConfigSealed          []byte             `json:"mcp_config_sealed"`
+	ToolDetailsVisibility    string             `json:"tool_details_visibility"`
+}
+
+// Summary projection for GET /api/agents callers whose client reads the prompt
+// from the agent detail endpoint. `instructions` is never read; the empty
+// literal only keeps the column order identical to db.Agent so the handler can
+// cast each row. Every other column is named in table order; a new table column
+// must be added here too, or the conversion fails to compile.
+func (q *Queries) ListAgentSummaries(ctx context.Context, arg ListAgentSummariesParams) ([]ListAgentSummariesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentSummaries, arg.WorkspaceID, arg.IncludeArchived)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentSummariesRow{}
+	for rows.Next() {
+		var i ListAgentSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.AvatarUrl,
+			&i.RuntimeMode,
+			&i.RuntimeConfig,
+			&i.Visibility,
+			&i.Status,
+			&i.MaxConcurrentTasks,
+			&i.OwnerID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Description,
+			&i.RuntimeID,
+			&i.Instructions,
+			&i.ArchivedAt,
+			&i.ArchivedBy,
+			&i.CustomEnv,
+			&i.CustomArgs,
+			&i.McpConfig,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.ComposioToolkitAllowlist,
+			&i.PermissionMode,
+			&i.Kind,
+			&i.SystemKey,
+			&i.DisabledRuntimeSkills,
+			&i.ServiceTier,
+			&i.ConversationStarters,
+			&i.CustomEnvSealed,
+			&i.CustomArgsSealed,
+			&i.McpConfigSealed,
+			&i.ToolDetailsVisibility,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentTaskCheckStates = `-- name: ListAgentTaskCheckStates :many
 SELECT atq.id, atq.status, a.workspace_id, atq.runtime_id,
        rt.workspace_id AS runtime_workspace_id,
@@ -7635,7 +7749,10 @@ WITH visible_issue AS NOT MATERIALIZED (
     WHERE c.workspace_id = $1
       AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
     UNION
-    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    SELECT t.agent_id FROM visible_doc d
+    CROSS JOIN LATERAL (
+        SELECT q.agent_id FROM agent_task_queue q WHERE q.doc_id = d.id OFFSET 0
+    ) t
     WHERE t.agent_id = ANY($4::uuid[])
 )
 SELECT a.id, a.name, a.avatar_url
@@ -7665,6 +7782,10 @@ type ListMetAgentNamesRow struct {
 //
 // Each source is its own set, never a per-agent EXISTS: under OR the planner
 // turns those into whole-table scans of comment, one per agent.
+//
+// Doc runs are looked up one visible doc at a time. As a plain join the planner
+// can merge the docs with the doc runs of every workspace; OFFSET 0 changes no
+// result and keeps the lookup from being flattened back into that join.
 func (q *Queries) ListMetAgentNames(ctx context.Context, arg ListMetAgentNamesParams) ([]ListMetAgentNamesRow, error) {
 	rows, err := q.db.Query(ctx, listMetAgentNames,
 		arg.WorkspaceID,

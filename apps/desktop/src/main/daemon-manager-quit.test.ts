@@ -68,6 +68,10 @@ async function setupInstallingCLI() {
   setupDaemonManager(() => null);
   await context.handlers.get("daemon:set-target-api-url")!({}, "https://example.test");
 }
+const hostPlatform = process.platform;
+function setPlatform(value: NodeJS.Platform) {
+  Object.defineProperty(process, "platform", { value });
+}
 function requestQuit() {
   const event = { preventDefault: vi.fn() };
   context.beforeQuit!(event);
@@ -87,6 +91,7 @@ function addWindow(initiallyVisible = true) {
 
 describe("desktop daemon lifecycle", () => {
   beforeEach(() => {
+    setPlatform("darwin");
     vi.resetModules(); vi.clearAllMocks(); context.fetch.mockReset(); vi.useFakeTimers(); context.handlers.clear();
     context.autoStart = false; context.autoStop = true; context.locale = "en"; context.holdStart = false;
     context.windows = [];
@@ -105,7 +110,7 @@ describe("desktop daemon lifecycle", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
-  afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
+  afterEach(() => { setPlatform(hostPlatform); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it.each(["startup", "cached"])("recovers a malformed %s profile on login", async (stage) => {
     if (stage === "startup") context.profileConfig = "{";
@@ -255,6 +260,25 @@ describe("desktop daemon lifecycle", () => {
     await setup(); requestQuit();
     await vi.waitFor(() => expect(context.emit).toHaveBeenCalledWith("activate"));
     expect(context.dialog).toHaveBeenCalledWith(expect.objectContaining({ buttons: ["取消", "退出"] }));
+    expect(context.exec).not.toHaveBeenCalled(); expect(context.quit).not.toHaveBeenCalled();
+  });
+
+  it("quits from the first button on Windows, including after a failed stop", async () => {
+    setPlatform("win32");
+    context.dialog.mockResolvedValue({ response: 0 });
+    await setup(); requestQuit();
+    await vi.waitFor(() => expect(context.finishStop).toBeTypeOf("function"));
+    expect(context.dialog).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Quit", "Cancel"], cancelId: 1 }));
+    context.finishStop!(new Error("stop failed"));
+    await vi.waitFor(() => expect(context.quit).toHaveBeenCalledOnce());
+    expect(context.dialog).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: ["Ignore and quit", "Cancel quit"], cancelId: 1 }));
+  });
+
+  it("cancels from the second button on Windows without issuing a stop", async () => {
+    setPlatform("win32");
+    context.dialog.mockResolvedValue({ response: 1 });
+    await setup(); requestQuit();
+    await vi.waitFor(() => expect(context.emit).toHaveBeenCalledWith("activate"));
     expect(context.exec).not.toHaveBeenCalled(); expect(context.quit).not.toHaveBeenCalled();
   });
 

@@ -328,13 +328,16 @@ importers:
     dependencies:
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(electron@44.9.3)
+        version: 4.0.0(electron@44.13.1)
       electron-updater:
         specifier: ^6.8.3
         version: 6.8.3
       fix-path:
         specifier: ^5.0.0
         version: 5.0.0
+      zod:
+        specifier: 'catalog:'
+        version: 4.3.6
     devDependencies:
       '@dnd-kit/core':
         specifier: 'catalog:'
@@ -350,7 +353,7 @@ importers:
         version: 3.2.2(react@19.2.3)
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(electron@44.9.3)
+        version: 3.0.2(electron@44.13.1)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.5.0)
@@ -415,8 +418,8 @@ importers:
         specifier: ^5.1.1
         version: 5.2.0(vite@8.1.7(@types/node@25.5.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.47.1)(tsx@4.23.15)(yaml@2.9.1))
       electron:
-        specifier: ^44.9.3
-        version: 44.9.3
+        specifier: 44.13.1
+        version: 44.13.1
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -7652,8 +7655,8 @@ packages:
     resolution: {integrity: sha512-bO3y10YikuUwUuDUQRM4KfwNkKhnpVO7IPdbsrejwN9/AABJzzTQ4GeHwyzNSrVO+tEH3/Np255a3sVZpZDjvg==}
     engines: {node: '>=8.0.0'}
 
-  electron@44.9.3:
-    resolution: {integrity: sha512-Cv9/yMnZxNWsMlIe8T4v//NKHdUvbeyoTJoXE3BIcRxus2meeFaO9h/P3zB5d4cBXum51IgAYrT2QjpIDWKpJA==}
+  electron@44.13.1:
+    resolution: {integrity: sha512-sO6zqWwYSTK+RQLwUicWGHFwnOsr32GdrWh1jgYkOR58bwXpQWXMagmEWDGUsKskXuYPbrQBJjrMRbn8HLv4mg==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -13577,17 +13580,17 @@ snapshots:
 
   '@electron-internal/extract-zip@1.0.5': {}
 
-  '@electron-toolkit/preload@3.0.2(electron@44.9.3)':
+  '@electron-toolkit/preload@3.0.2(electron@44.13.1)':
     dependencies:
-      electron: 44.9.3
+      electron: 44.13.1
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.5.0)':
     dependencies:
       '@types/node': 25.5.0
 
-  '@electron-toolkit/utils@4.0.0(electron@44.9.3)':
+  '@electron-toolkit/utils@4.0.0(electron@44.13.1)':
     dependencies:
-      electron: 44.9.3
+      electron: 44.13.1
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -19132,7 +19135,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  electron@44.9.3:
+  electron@44.13.1:
     dependencies:
       '@electron-internal/extract-zip': 1.0.5
       '@electron/get': 5.1.0

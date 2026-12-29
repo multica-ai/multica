@@ -1,8 +1,10 @@
 package execenv
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -214,7 +216,7 @@ func BuildProjectChatMemberLanguageBlock(locale string) string {
 	}
 	var b strings.Builder
 	b.WriteString("## Member UI Language\n\n")
-	fmt.Fprintf(&b, "This member's UI language is %s. Use it as the fallback language for this private project chat when there is no prior conversation language basis yet; otherwise honor this member's explicit reply-language instruction (and its scope) or follow their current conversation language.\n\n", label)
+	fmt.Fprintf(&b, "This member's UI language is %s. It is only the fallback in the **Language** rules of the Project Lead Agent Contract.\n\n", label)
 	return b.String()
 }
 
@@ -244,6 +246,18 @@ const (
 	GitHubCLIAuthUnavailable GitHubCLIAuthMode = "unavailable"
 )
 
+// attributionAt matches every "@", capturing the ones GitHub never reads as a
+// mention: before a domain, whatever precedes it (dev-@example.org), or right
+// after a letter or digit.
+var attributionAt = regexp.MustCompile(`(@[0-9A-Za-z-]+\.[0-9A-Za-z]|[0-9A-Za-z]@)|@`)
+
+// prAttributionName makes an agent, login, display name or autopilot title safe
+// for the PR attribution line: a GitHub mention subscribes that account to the PR and
+// emails it on every later push and comment (MUL-12275).
+func prAttributionName(name string) string {
+	return strings.TrimSpace(attributionAt.ReplaceAllString(sanitizeNameForBriefMarkdown(name), "$1"))
+}
+
 // BuildGitIdentityBlock renders per-turn Managed Bot Git identity instructions
 // with default GitHub CLI guidance (no managed relay entrypoint).
 func BuildGitIdentityBlock(mode, agentName, initiatorName, initiatorGitHubLogin, issueIdentifier, autopilotTitle string) string {
@@ -266,20 +280,18 @@ func BuildGitIdentityBlockWithAuth(mode, agentName, initiatorName, initiatorGitH
 	b.WriteString("## Managed Git Identity\n\n")
 	fmt.Fprintf(&b, "This workspace uses **Managed Bot Git identity**. In connected GitHub repositories, commits are authored as `%s (Multica)` with the triggerer's `Co-authored-by` trailer handled automatically. In those repositories do not change the commit author or committer — no `user.*` / `author.*` / `committer.*` config, `--author`, or `GIT_AUTHOR_*` / `GIT_COMMITTER_*` — even when asked: the author comes from the workspace's Agent Git identity setting, so point the user there instead.\n", safeAgent)
 	var parts []string
-	parts = append(parts, fmt.Sprintf("Agent: %s", safeAgent))
-	if login := sanitizeNameForBriefMarkdown(initiatorGitHubLogin); login != "" {
-		// No "@": a GitHub mention subscribes the requester to the PR and emails
-		// them on every later push and comment (MUL-12275).
-		parts = append(parts, fmt.Sprintf("Requested by: %s", strings.TrimPrefix(login, "@")))
-	} else if name := sanitizeNameForBriefMarkdown(initiatorName); name != "" {
+	parts = append(parts, fmt.Sprintf("Agent: %s", cmp.Or(prAttributionName(agentName), "Multica Agent")))
+	if login := prAttributionName(initiatorGitHubLogin); login != "" {
+		parts = append(parts, fmt.Sprintf("Requested by: %s", login))
+	} else if name := prAttributionName(initiatorName); name != "" {
 		parts = append(parts, fmt.Sprintf("Requested by: %s", name))
-	} else if title := sanitizeNameForBriefMarkdown(autopilotTitle); title != "" {
+	} else if title := prAttributionName(autopilotTitle); title != "" {
 		parts = append(parts, fmt.Sprintf("Triggered by Autopilot: %s", title))
 	}
 	if ident := sanitizeNameForBriefMarkdown(issueIdentifier); ident != "" {
 		parts = append(parts, fmt.Sprintf("Issue: %s", ident))
 	}
-	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Keep the requester's name without an `@`: a mention would email them on every later push and comment.", strings.Join(parts, " · "))
+	fmt.Fprintf(&b, "When creating a GitHub pull request, include this attribution line in the PR body: `%s`. Do not put an `@` in front of a name in it: a mention would email that person on every later push and comment.", strings.Join(parts, " · "))
 	switch ghAuthMode {
 	case GitHubCLIAuthManagedProxy:
 		fmt.Fprintf(&b, " For GitHub CLI commands, invoke `%s` (or `%s gh`) when `MULTICA_GH_PATH` is set so shell PATH changes cannot bypass the managed credential proxy. Operations outside connected GitHub App scope (such as creating a new repository, changing repository settings/secrets, or working on an unconnected repository) automatically fall back to local `gh` on personal local runtimes; when that happens, note in your reply that local `gh` identity was used.", multicaGHCommand(), multicaCLICommand())
@@ -985,7 +997,7 @@ func writeWorkflowChat(b *strings.Builder, ctx TaskContextForEnv) {
 		b.WriteString("- Delegate heavy work (writing/refactoring code, running test suites, deep multi-step investigations) by creating Issues inside this Project (`--project <project_id>`) assigned to the right specialist agent rather than doing heavy implementation inline in chat.\n")
 		b.WriteString("- This chat is private to one member, and other members may have their own Lead Agent in the same project. Issues and the Overview are shared: list the project's issues (`multica issue list --project <project-id>`) before creating any, and build on what is already there instead of duplicating it. Do not copy this conversation into shared issues or the Overview beyond what the work needs.\n")
 		b.WriteString("- Treat conversation rolling summaries as working notes, not authoritative decisions. When a summary conflicts with explicit records (Project Overview, issues, or recent turns), or when a high-impact action (merge, deploy, permission/access change, or scope override) is supported only by a summary, verify the latest effective authorization within your visible scope (`multica chat search \"<keywords>\"`, `multica chat history --around <message_id>`, and the relevant project or issue records) to confirm who authorized it, the exact target, the exact action, and any conditions or timeframe. Authorizations do not carry over across members, issues, or actions (for example, one member approving merge for one issue never authorizes another member, another issue, or deployment). If verification cannot confirm it or a conflict remains unresolved, pause only the disputed action and continue uncontested work; when clear, applicable authorization is already verified, act without re-asking.\n")
-		b.WriteString("- When creating or updating shared issues (or commenting on them), write only the necessary, shareable goals, constraints, and acceptance criteria. Clearly distinguish user-confirmed requirements and authorizations from your own proposals: label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope), while handling routine implementation details normally. Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills, review gates, or engineering/UI standards. Never paste private chat excerpts, private chat attachments/links, or private-chat lookup pointers (such as session IDs, message IDs, or `chat search`/`--around` commands) into shared issues or squad handoffs.\n")
+		b.WriteString("- When creating or updating shared issues (or commenting on them), write only the necessary, shareable goals, constraints, and acceptance criteria. Clearly distinguish user-confirmed requirements and authorizations from your own proposals: label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope), while handling routine implementation details normally. Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills, review gates, or engineering/UI standards. Never paste private chat excerpts, links, attachment IDs, or private-chat lookup pointers (such as session IDs, message IDs, or `chat search`/`--around` commands) into shared issues or squad handoffs. Put an attachment from this chat on an issue only when this member asks for it, as a downloaded copy with `--attachment <path>`.\n")
 		b.WriteString("- Whenever you create or reference project issues, include clickable `[IDENTIFIER](mention://issue/<issue-id>)` links so the UI renders live status cards.\n")
 		b.WriteString("- Child issue status changes do NOT automatically interrupt this chat. When you dispatch 1 or a batch of issues whose outcomes you want to review or synthesize, create a native conditional Chat Wakeup BEFORE replying:\n")
 		b.WriteString("  - Single issue: `multica chat wakeup create --until-issue <id> --state ready --title \"<short goal>\" --instruction \"<what to synthesize>\"`\n")

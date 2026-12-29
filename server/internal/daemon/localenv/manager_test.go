@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -85,6 +86,24 @@ func waitReady(t *testing.T, m *Manager, key string) Environment {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return m.WaitReady(ctx, key)
+}
+
+// The public host may not resolve on, or route back to, the machine itself, so
+// an environment still becomes ready on localhost.
+func TestManagerReportsThePublicHost(t *testing.T) {
+	m, task := newTestManager(t)
+	m.PublicHost = "devbox.invalid"
+	env, err := m.Start(task, task.RootDir, "web", os.Getenv("PATH"))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	env = waitReady(t, m, env.Key)
+	if env.State != StateRunning || env.URL != fmt.Sprintf("http://devbox.invalid:%d", env.Port) {
+		t.Fatalf("environment = %+v, want it running at the public host", env)
+	}
+	if !slices.Contains(childEnv("", env.Port, "web", m.PublicHost), "MULTICA_HOST=devbox.invalid") {
+		t.Fatal("start and stop commands do not see MULTICA_HOST")
+	}
 }
 
 func TestManagerStartsSupervisesAndStops(t *testing.T) {
