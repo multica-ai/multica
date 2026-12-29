@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/multitracer"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -433,5 +434,82 @@ func TestBatchUpdateAgentEnv_OneConnection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// failRuntimeLookupTracer fails every GetAgentRuntimeForWorkspace query on its
+// pool, inside and outside transactions, and leaves other queries alone.
+type failRuntimeLookupTracer struct{}
+
+func (failRuntimeLookupTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "-- name: GetAgentRuntimeForWorkspace ") {
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		return ctx
+	}
+	return ctx
+}
+
+func (failRuntimeLookupTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func newRuntimeLookupFailureHandler(t *testing.T) *Handler {
+	t.Helper()
+	cfg := testPool.Config()
+	cfg.ConnConfig.Tracer = failRuntimeLookupTracer{}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return New(db.New(pool), pool, testHandler.Hub, events.New(), testHandler.EmailService, nil, nil, nil, Config{})
+}
+
+// A failed runtime lookup must not pass for a runtime that accepts env: the
+// preview and the save both report the agent as failed.
+func TestBatchUpdateAgentEnv_RuntimeLookupFailure(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	h := newRuntimeLookupFailureHandler(t)
+	agentID := dbfx.Agent(t, "lookup failure batch agent", dbfx.Runtime(t, "lookup failure batch runtime"))
+	want := BatchAgentEnvResult{
+		AgentID: agentID, Status: batchEnvStatusFailed, Reason: batchEnvReasonError,
+		Added: []string{}, Overwritten: []string{}, Removed: []string{},
+	}
+	for _, dryRun := range []bool{true, false} {
+		var resp BatchUpdateAgentEnvResponse
+		testutil.Call(t, h.BatchUpdateAgentEnv, newRequest(http.MethodPost, "/api/agents/env/batch", BatchUpdateAgentEnvRequest{
+			AgentIDs: []string{agentID},
+			Set:      map[string]string{"COLOR": "green"},
+			DryRun:   dryRun,
+		})).Want(http.StatusOK).JSON(&resp)
+		if !reflect.DeepEqual(resp.Results, []BatchAgentEnvResult{want}) {
+			t.Fatalf("dry_run=%t: results = %+v, want %+v", dryRun, resp.Results, want)
+		}
+		if got := readAgentEnvForTest(t, agentID); len(got) != 0 {
+			t.Fatalf("dry_run=%t: stored env = %v, want none", dryRun, got)
+		}
+	}
+}
+
+// An agent without a runtime is not a lookup failure: its env stays editable.
+func TestBatchUpdateAgentEnv_AgentWithoutRuntime(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agentID := dbfx.Agent(t, "no runtime batch agent", "")
+	for _, dryRun := range []bool{true, false} {
+		var resp BatchUpdateAgentEnvResponse
+		testutil.Call(t, testHandler.BatchUpdateAgentEnv, newRequest(http.MethodPost, "/api/agents/env/batch", BatchUpdateAgentEnvRequest{
+			AgentIDs: []string{agentID},
+			Set:      map[string]string{"COLOR": "green"},
+			DryRun:   dryRun,
+		})).Want(http.StatusOK).JSON(&resp)
+		if len(resp.Results) != 1 || resp.Results[0].Status != batchEnvStatusUpdated {
+			t.Fatalf("dry_run=%t: results = %+v, want one update", dryRun, resp.Results)
+		}
+	}
+	if got := readAgentEnvForTest(t, agentID); !maps.Equal(got, map[string]string{"COLOR": "green"}) {
+		t.Fatalf("stored env = %v", got)
 	}
 }
