@@ -17,14 +17,27 @@
  *    where it must stay: shifted only by the rows that lay wholly above the
  *    viewport, never by rows inside or below it.
  * 2. A one-shot ResizeObserver, created after Virtuoso's, runs after its
- *    synchronous resize handling (`skipAnimationFrameInResizeObserver`) in the
- *    same frame, and applies whatever residual remains to `scrollTop` — before
- *    the frame paints, whether Virtuoso compensated, skipped or overshot.
+ *    synchronous resize handling (`skipAnimationFrameInResizeObserver`) and
+ *    applies whatever residual remains to `scrollTop` — before the frame
+ *    paints, whether Virtuoso compensated, skipped or overshot.
+ * 3. Because VirtualThreadRow mounts from IntersectionObserver (which runs
+ *    after ResizeObserver in the rendering pipeline), our one-shot observer
+ *    often fires on the NEXT frame — after a user wheel/trackpad scroll has
+ *    already moved `scrollTop` and dispatched a `scroll` event (or rAF).
+ *    Tracking scroll deltas before the ResizeObserver cycle keeps user scroll
+ *    intact while still isolating Virtuoso's synchronous ResizeObserver shift.
  */
 
 interface PendingRow { row: HTMLElement; previousHeight: number }
 
+interface ActiveAnchorSession {
+  shiftAbove: number;
+  lastAbove: HTMLElement | null;
+  cleanup: () => void;
+}
+
 const batches = new WeakMap<HTMLElement, PendingRow[]>();
+const activeSessions = new WeakMap<HTMLElement, ActiveAnchorSession>();
 const ANCHOR_CANDIDATES = "[data-virtual-thread-row], [data-item-index]";
 
 /** Called from a row's layout effect when its real content first replaces its placeholder. */
@@ -49,14 +62,40 @@ function settle(container: HTMLElement, pending: PendingRow[]) {
   // recover each row's pre-change box.
   let shiftAbove = 0;
   let lastAbove: HTMLElement | null = null;
+  let hasHeightChange = false;
+  let pastViewportTop = false;
   for (const { row, previousHeight } of ordered) {
     const rect = row.getBoundingClientRect();
-    const previousBottom = rect.top - shiftAbove + previousHeight;
     const delta = rect.height - previousHeight;
-    if (previousBottom > viewportTop) break;
+    if (Math.abs(delta) >= 1) hasHeightChange = true;
+    if (pastViewportTop) continue;
+    const previousBottom = rect.top - shiftAbove + previousHeight;
+    if (previousBottom > viewportTop) {
+      pastViewportTop = true;
+      continue;
+    }
     shiftAbove += delta;
     lastAbove = row;
   }
+  if (!hasHeightChange) return;
+
+  // If an earlier commit is still waiting for the same ResizeObserver cycle,
+  // fold its uncompensated shift above the viewport into this single session so
+  // two observers cannot fight each other.
+  const previous = activeSessions.get(container);
+  if (previous) {
+    previous.cleanup();
+    shiftAbove += previous.shiftAbove;
+    if (previous.lastAbove && previous.lastAbove.isConnected && container.contains(previous.lastAbove)) {
+      if (
+        !lastAbove ||
+        (lastAbove.compareDocumentPosition(previous.lastAbove) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        lastAbove = previous.lastAbove;
+      }
+    }
+  }
+
   // The row or timeline item the reader's position hangs on: the first one after
   // the last changed row above the viewport (every change before it was above
   // the viewport, so it must not move on screen), else the first one in view.
@@ -65,13 +104,49 @@ function settle(container: HTMLElement, pending: PendingRow[]) {
     ? candidates.find((el) => !el.contains(lastAbove!) && !!(lastAbove!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
     : candidates.find((el) => el.getBoundingClientRect().top >= viewportTop);
   if (!anchor) return;
-  const expectedTop = anchor.getBoundingClientRect().top - shiftAbove;
+  let expectedTop = anchor.getBoundingClientRect().top - shiftAbove;
+  let lastScrollTop = container.scrollTop;
+  let rafId = 0;
+
+  const cleanup = () => {
+    observer.disconnect();
+    container.removeEventListener("scroll", syncScroll);
+    if (rafId !== 0 && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (activeSessions.get(container)?.cleanup === cleanup) {
+      activeSessions.delete(container);
+    }
+  };
+
+  const syncScroll = () => {
+    if (!anchor.isConnected) {
+      cleanup();
+      return;
+    }
+    const currentScrollTop = container.scrollTop;
+    const scrollDelta = currentScrollTop - lastScrollTop;
+    if (scrollDelta !== 0) {
+      expectedTop -= scrollDelta;
+      lastScrollTop = currentScrollTop;
+    }
+  };
 
   const observer = new ResizeObserver(() => {
-    observer.disconnect();
+    cleanup();
     if (!anchor.isConnected) return;
     const residual = anchor.getBoundingClientRect().top - expectedTop;
     if (Math.abs(residual) >= 1) container.scrollTop += residual;
   });
+
+  activeSessions.set(container, { shiftAbove, lastAbove, cleanup });
+  container.addEventListener("scroll", syncScroll, { passive: true });
+  if (typeof requestAnimationFrame === "function") {
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      syncScroll();
+    });
+  }
   observer.observe(anchor);
 }
