@@ -130,9 +130,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	dbfx.Insert(t, "pinned_item", testutil.Cols{
 		"workspace_id": shared, "user_id": userID, "item_type": "issue", "item_id": sharedIssue, "position": 1,
 	})
-	dbfx.Insert(t, "user_acquisition", testutil.Cols{
+	dbfx.InsertNoID(t, "user_acquisition", testutil.Cols{
 		"user_id": userID, "channel": "google", "utm_campaign": "spring", "raw_source": `{"utm_source":"google"}`,
-	})
+	}, "user_id = $1", userID)
 	sharedLink := createTestShareLink(t, shared, "member", 0, 0)
 	pat := "mul_" + uuid.NewString()
 	dbfx.Insert(t, "personal_access_token", testutil.Cols{

@@ -323,6 +323,7 @@ func canonicaliseHostSegment(value string) string {
 // We deliberately keep this defensive — the cookie is set client-side, so any
 // shape is possible.
 func canonicaliseSignupChannel(value string) string {
+	value = strings.ReplaceAll(value, "\x00", "")
 	value = strings.ToLower(strings.TrimSpace(value))
 	if value == "" {
 		return ""

@@ -29,6 +29,7 @@ func TestNormalizePR3LabelsCollapseUnknownValues(t *testing.T) {
 		{"signup_source_unknown", metrics.NormalizeSignupSource, "rakuten-affiliate-program", "other", "other"},
 		{"signup_source_empty", metrics.NormalizeSignupSource, "", "direct", "direct"},
 		{"signup_source_json_utm", metrics.NormalizeSignupSource, `{"utm_source":"twitter","utm_medium":"social"}`, "twitter", "other"},
+		{"signup_source_json_utm_nul", metrics.NormalizeSignupSource, "{\"utm_source\":\"google\\u0000\"}", "google", "other"},
 		{"signup_source_json_referrer_origin_github", metrics.NormalizeSignupSource, `{"referrer_origin":"https://github.com","landing_path":"/"}`, "github", "other"},
 		{"signup_source_json_referrer_origin_x", metrics.NormalizeSignupSource, `{"referrer_origin":"https://x.com"}`, "twitter", "other"},
 		{"signup_source_json_utm_beats_referrer", metrics.NormalizeSignupSource, `{"utm_source":"producthunt","referrer_origin":"https://google.com","landing_path":"/"}`, "product_hunt", "other"},
