@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -602,6 +602,10 @@ func (h *Handler) publishProjectWorkbenchBindingEvents(workspaceID, userID strin
 				"error", err,
 			)
 		}
+		// Pre-warm the fallback summary asynchronously after a Lead Agent swap
+		// so the incoming Lead's cold-start claim never blocks on the assist
+		// LLM (MUL-12506).
+		h.TaskService.PrepareProjectChatFallbackSummaryAsync(res.Session.ID)
 	} else if len(res.CancelledTasks) > 0 {
 		for _, t := range res.CancelledTasks {
 			h.publish(protocol.EventTaskCancelled, workspaceID, "system", "", map[string]any{
@@ -951,47 +955,52 @@ func (h *Handler) RecordProjectCheckinSilent(w http.ResponseWriter, r *http.Requ
 
 const (
 	projectLeadHandoffMessageLimit       = 16
-	projectLeadHandoffMaxChars           = 24000
+	projectLeadHandoffMaxChars           = 38000
 	projectLeadHandoffMsgMaxRunes        = 2500
 	projectLeadRollingRecentMessageLimit = 12
-	projectLeadRollingRecentMaxChars     = 24000
-	projectLeadRollingRecentMsgMaxRunes  = 2500
-	projectLeadFallbackSummaryTimeout    = 15 * time.Second
-	projectIsolatedCheckinMsgMaxRunes    = 1500
+	// Must fit 12 full-length verbatim messages (12 * (2500 + ellipsis + label
+	// + bounded attachment metadata <= 3020) = 36,240 <= 38,000) so the char
+	// cap never drops turns right after the summary cursor and opens a middle
+	// gap (MUL-12506).
+	projectLeadRollingRecentMaxChars    = 38000
+	projectLeadRollingRecentMsgMaxRunes = 2500
+	projectIsolatedCheckinMsgMaxRunes   = 1500
 )
+
+func isMessageStrictlyAfterCursor(msgAt pgtype.Timestamptz, msgID pgtype.UUID, cursorAt pgtype.Timestamptz, cursorID pgtype.UUID) bool {
+	if !cursorAt.Valid || !cursorID.Valid {
+		return true
+	}
+	if !msgAt.Valid {
+		return false
+	}
+	if msgAt.Time.After(cursorAt.Time) {
+		return true
+	}
+	if msgAt.Time.Before(cursorAt.Time) {
+		return false
+	}
+	return bytes.Compare(msgID.Bytes[:], cursorID.Bytes[:]) > 0
+}
 
 // buildProjectLeadHandoffPrefix builds the cold-start continuity context for a
 // Project main chat whenever the claiming turn starts a fresh provider session
 // (context-overflow / resume-unsafe recovery, manual context compaction, Lead
 // Agent hot-swap, or isolated Project check-in).
 //
-// Because normal turns leave compaction to the underlying provider and never
-// run per-turn background rewrites (MUL-12506), cold start triggers an
-// on-demand bounded catch-up of the fallback summary only when settled messages
-// exist beyond the recent verbatim window. It then combines:
-//  1. the fallback summary (earlier decisions & exclusions, when present),
-//  2. a generous recent verbatim window (excluding system notices, including
-//     attachment metadata), and
-//  3. explicit pointers to on-demand chat history search tools.
+// This runs inside the daemon claim path (which shares a tight ~3.75s build
+// budget across batched tasks), so it NEVER calls or waits on the assist LLM.
+// It reads only the persisted fallback summary + cursor, combines them with a
+// generous recent verbatim window (excluding system notices, including
+// attachment metadata), detects any unsummarized gap between the summary cursor
+// and the verbatim tail, discloses that gap explicitly instead of claiming
+// continuous coverage, and schedules non-blocking background catch-up when
+// uncovered older messages exist (MUL-12506).
 func (h *Handler) buildProjectLeadHandoffPrefix(
 	ctx context.Context,
 	cs db.ChatSession,
 	excludeIDs []pgtype.UUID,
 ) string {
-	if h.TaskService != nil {
-		summaryCtx, cancel := context.WithTimeout(ctx, projectLeadFallbackSummaryTimeout)
-		refreshed, updated, err := h.TaskService.EnsureProjectChatFallbackSummary(summaryCtx, cs.ID)
-		cancel()
-		if err != nil {
-			slog.Warn("project chat on-demand fallback summary failed; continuing with existing handoff context",
-				"chat_session_id", uuidToString(cs.ID),
-				"error", err,
-			)
-		} else if updated {
-			cs = refreshed
-		}
-	}
-
 	rollingSummary := strings.TrimSpace(cs.RollingSummary.String)
 	hasRollingSummary := cs.RollingSummary.Valid && rollingSummary != ""
 
@@ -1004,9 +1013,10 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		recentMaxChars = projectLeadRollingRecentMaxChars
 	}
 
+	fetchLimit := int32(msgLimit + len(excludeIDs) + 12)
 	rows, err := h.Queries.ListRecentChatMessagesForHandoff(ctx, db.ListRecentChatMessagesForHandoffParams{
 		ChatSessionID: cs.ID,
-		Limit:         int32(msgLimit + len(excludeIDs) + 12),
+		Limit:         fetchLimit,
 	})
 	if err != nil {
 		rows = nil
@@ -1043,7 +1053,10 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		}
 	}
 
-	filtered := make([]db.ListRecentChatMessagesForHandoffRow, 0, msgLimit)
+	// Collect all non-empty real conversation messages from the fetched window
+	// (newest-first) so we know both the selected verbatim tail and the
+	// immediately preceding real message older than that tail (if any).
+	realRows := make([]db.ListRecentChatMessagesForHandoffRow, 0, len(rows))
 	for _, row := range rows {
 		if _, skip := excluded[uuidToString(row.ID)]; skip {
 			continue
@@ -1055,21 +1068,22 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		if trimmed == "" && len(attsByMsg[row.ID]) == 0 {
 			continue
 		}
-		filtered = append(filtered, row)
-		if len(filtered) >= msgLimit {
-			break
-		}
+		realRows = append(realRows, row)
 	}
-	if !hasRollingSummary && len(filtered) == 0 {
+	if !hasRollingSummary && len(realRows) == 0 {
 		return ""
 	}
 
 	// Build candidate lines newest-first so character budgets always preserve
 	// the latest turns (the immediate follow-up context) rather than keeping
 	// older turns and dropping the most recent ones (MUL-11913 review #1).
-	selectedLines := make([]string, 0, len(filtered))
+	selectedLines := make([]string, 0, min(len(realRows), msgLimit))
+	selectedCount := 0
 	totalRunes := 0
-	for _, row := range filtered {
+	for _, row := range realRows {
+		if selectedCount >= msgLimit {
+			break
+		}
 		label := "User"
 		if row.Role == "assistant" {
 			label = "Lead Agent"
@@ -1093,8 +1107,61 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 			break
 		}
 		selectedLines = append(selectedLines, line)
+		selectedCount++
 		totalRunes += lineRunes
 	}
+
+	// Detect whether any real settled message sits strictly before the oldest
+	// verbatim turn AND strictly after the persisted summary cursor (or before
+	// the verbatim turn when no summary exists). Because realRows is ordered
+	// newest-first, realRows[selectedCount] (when present) is the exact
+	// immediately-preceding real message before the verbatim tail.
+	hasUncoveredGap := false
+	if selectedCount > 0 {
+		oldestIncluded := realRows[selectedCount-1]
+		if selectedCount < len(realRows) {
+			prevReal := realRows[selectedCount]
+			if !hasRollingSummary || isMessageStrictlyAfterCursor(prevReal.CreatedAt, prevReal.ID, cs.RollingSummaryCursorAt, cs.RollingSummaryCursorID) {
+				hasUncoveredGap = true
+			}
+		} else if len(rows) >= int(fetchLimit) {
+			// Rare case: the fetch limit filled up with skipped notices/excluded
+			// rows right before oldestIncluded, so probe once after the cursor.
+			var cursorAt pgtype.Timestamptz
+			var cursorID pgtype.UUID
+			if hasRollingSummary {
+				cursorAt = cs.RollingSummaryCursorAt
+				cursorID = cs.RollingSummaryCursorID
+			}
+			if probeRows, probeErr := h.Queries.ListSettledChatMessagesAfterCursor(ctx, db.ListSettledChatMessagesAfterCursorParams{
+				ChatSessionID: cs.ID,
+				CursorAt:      cursorAt,
+				CursorID:      cursorID,
+				RowLimit:      32,
+			}); probeErr == nil {
+				for _, r := range probeRows {
+					if _, skip := excluded[uuidToString(r.ID)]; skip {
+						continue
+					}
+					if r.MessageKind == protocol.ChatMessageKindProjectNotice {
+						continue
+					}
+					if r.ID != oldestIncluded.ID && !isMessageStrictlyAfterCursor(r.CreatedAt, r.ID, oldestIncluded.CreatedAt, oldestIncluded.ID) {
+						hasUncoveredGap = true
+					}
+					break
+				}
+			}
+		}
+	}
+
+	// Trigger non-blocking background catch-up whenever uncovered older
+	// messages exist so subsequent cold starts inherit a complete summary
+	// without ever delaying this claim (MUL-12506).
+	if hasUncoveredGap && h.TaskService != nil {
+		h.TaskService.PrepareProjectChatFallbackSummaryAsync(cs.ID)
+	}
+
 	// Reverse selected lines to chronological order.
 	for i, j := 0, len(selectedLines)-1; i < j; i, j = i+1, j-1 {
 		selectedLines[i], selectedLines[j] = selectedLines[j], selectedLines[i]
@@ -1104,7 +1171,11 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 	if hasRollingSummary {
 		b.WriteString("[Project Conversation Rolling Summary — working recap, not authoritative]\n")
 		b.WriteString(rollingSummary)
-		b.WriteString("\n[Note: This summary is a non-authoritative recap of turns older than the verbatim window below. Continue normally when your next step aligns with Project Overview and recent turns; whenever this recap conflicts with explicit records (Project Overview, issues, or recent verbatim turns), when earlier details or attachments are needed, or when a high-impact action (merge, deploy, permissions, or scope override) is supported only by this summary, verify the original messages in this private chat with `multica chat search \"<keywords>\"` and `multica chat history --around <message_id>` (confirming member, target, action, and conditions) before acting. Full earlier messages remain stored in this session.]\n[End Rolling Summary]")
+		if hasUncoveredGap {
+			b.WriteString("\n[Warning: This summary is a non-authoritative recap and does NOT cover all earlier messages — there is an unsummarized gap between this summary and the recent verbatim turns below. Do not assume this recap is complete. Whenever earlier context, constraints, or attachments may be missing, whenever this recap conflicts with explicit records (Project Overview, issues, or recent verbatim turns), or when a high-impact action (merge, deploy, permissions, or scope override) is supported only by this summary, verify the original messages in this private chat with `multica chat search \"<keywords>\"` and `multica chat history --around <message_id>` (confirming member, target, action, and conditions) before acting. Full earlier messages remain stored in this session.]\n[End Rolling Summary]")
+		} else {
+			b.WriteString("\n[Note: This summary is a non-authoritative recap of turns older than the verbatim window below. Continue normally when your next step aligns with Project Overview and recent turns; whenever this recap conflicts with explicit records (Project Overview, issues, or recent verbatim turns), when earlier details or attachments are needed, or when a high-impact action (merge, deploy, permissions, or scope override) is supported only by this summary, verify the original messages in this private chat with `multica chat search \"<keywords>\"` and `multica chat history --around <message_id>` (confirming member, target, action, and conditions) before acting. Full earlier messages remain stored in this session.]\n[End Rolling Summary]")
+		}
 		if len(selectedLines) > 0 {
 			b.WriteString("\n\n")
 		}
@@ -1120,6 +1191,8 @@ func (h *Handler) buildProjectLeadHandoffPrefix(
 		}
 		if hasRollingSummary {
 			b.WriteString("[End Recent Conversation]")
+		} else if hasUncoveredGap {
+			b.WriteString("[Warning: Earlier messages before the recent turns above are NOT included in this handoff and have not been summarized yet. Use `multica chat search \"<keywords>\"` and `multica chat history --around <message_id>` to inspect missing earlier context, decisions, or constraints when needed. Full earlier messages remain stored in this private chat.]\n[End Handoff Context]")
 		} else {
 			b.WriteString("[Note: Full earlier messages remain stored in this private chat. When earlier context, constraints, or prior decisions may be missing from this excerpt, search with `multica chat search \"<keywords>\"` and inspect context with `multica chat history --around <message_id>`.]\n[End Handoff Context]")
 		}

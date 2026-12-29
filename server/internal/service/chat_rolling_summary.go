@@ -51,6 +51,11 @@ const (
 	rollingSummaryMaxConcurrent = 8
 	// Maximum attachments listed inline per message in summary / handoff metadata.
 	chatAttachmentMetadataLimit = 10
+	// Hard rune cap on a single attachment filename/type token and on the total
+	// inline metadata marker so 12 full-length verbatim messages always fit
+	// inside the cold-start character budget without creating a middle gap.
+	chatAttachmentTokenMaxRunes    = 80
+	chatAttachmentMetadataMaxRunes = 500
 )
 
 var (
@@ -211,10 +216,7 @@ func (s *TaskService) EnsureProjectChatFallbackSummary(ctx context.Context, chat
 		defer release()
 	}
 	cs, updated, err := s.ensureProjectChatFallbackSummaryLocked(ctx, chatSessionID)
-	if err != nil {
-		return cs, waited, err
-	}
-	return cs, updated || waited, nil
+	return cs, updated || waited, err
 }
 
 func (s *TaskService) ensureProjectChatFallbackSummaryLocked(ctx context.Context, chatSessionID pgtype.UUID) (db.ChatSession, bool, error) {
@@ -233,17 +235,15 @@ func (s *TaskService) ensureProjectChatFallbackSummaryLocked(ctx context.Context
 	}
 
 	_, updated, foldErr := s.foldRollingSummaryBatches(ctx, cs, rollingSummaryKeepRecentMessages, 1, false)
+	if updated {
+		if refreshed, reloadErr := s.Queries.GetChatSession(ctx, chatSessionID); reloadErr == nil {
+			cs = refreshed
+		}
+	}
 	if foldErr != nil {
 		return cs, updated, foldErr
 	}
-	if !updated {
-		return cs, false, nil
-	}
-	refreshed, err := s.Queries.GetChatSession(ctx, chatSessionID)
-	if err != nil {
-		return cs, true, nil
-	}
-	return refreshed, true, nil
+	return cs, updated, nil
 }
 
 // CompactProjectChat performs an explicit user-triggered "Organize context"
@@ -538,11 +538,11 @@ func FormatChatMessageAttachmentMetadata(atts []db.Attachment) string {
 		if len(parts) >= chatAttachmentMetadataLimit {
 			break
 		}
-		name := sanitizeAttachmentMetadataToken(a.Filename)
+		name := truncateRollingSummaryRunes(sanitizeAttachmentMetadataToken(a.Filename), chatAttachmentTokenMaxRunes)
 		if name == "" {
 			name = "attachment"
 		}
-		ctype := sanitizeAttachmentMetadataToken(a.ContentType)
+		ctype := truncateRollingSummaryRunes(sanitizeAttachmentMetadataToken(a.ContentType), chatAttachmentTokenMaxRunes)
 		if ctype != "" {
 			parts = append(parts, fmt.Sprintf("%s (%s)", name, ctype))
 		} else {
@@ -556,7 +556,12 @@ func FormatChatMessageAttachmentMetadata(atts []db.Attachment) string {
 	if len(atts) > chatAttachmentMetadataLimit {
 		suffix = fmt.Sprintf(", +%d more", len(atts)-chatAttachmentMetadataLimit)
 	}
-	return "[Attachments: " + strings.Join(parts, ", ") + suffix + "]"
+	rendered := "[Attachments: " + strings.Join(parts, ", ") + suffix + "]"
+	if utf8.RuneCountInString(rendered) > chatAttachmentMetadataMaxRunes {
+		innerBudget := chatAttachmentMetadataMaxRunes - 2
+		rendered = truncateRollingSummaryRunes(strings.TrimSuffix(rendered, "]"), innerBudget) + "]"
+	}
+	return rendered
 }
 
 func sanitizeAttachmentMetadataToken(s string) string {

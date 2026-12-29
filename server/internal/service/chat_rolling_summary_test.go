@@ -289,6 +289,30 @@ func TestEnsureProjectChatFallbackSummary_ShortChatSkipsAndLongChatFoldsContiguo
 	if updated2 || llmStub.calls != 2 {
 		t.Fatalf("expected no-op on already-caught-up session, got updated=%v calls=%d", updated2, llmStub.calls)
 	}
+
+	// Partial failure on a multi-batch backlog (batch 1 succeeds and persists,
+	// batch 2 fails/times out) must still return the persisted batch-1 summary
+	// alongside the error so callers never drop committed progress.
+	partialLLM := &stubRollingSummaryLLM{
+		enabled: true,
+		reply:   "Batch 1 persisted summary.",
+	}
+	partialLLM.onCall = func(call int) {
+		if call == 2 {
+			partialLLM.err = context.DeadlineExceeded
+		}
+	}
+	fPartial := newRollingSummaryFixture(t, partialLLM)
+	for i := 1; i <= 50; i++ {
+		fPartial.addCompletedExchange(t, fmt.Sprintf("P-U%03d", i), fmt.Sprintf("P-A%03d", i), "prov-sess-1")
+	}
+	partialCS, partialUpdated, partialErr := fPartial.svc.EnsureProjectChatFallbackSummary(t.Context(), fPartial.session)
+	if !errors.Is(partialErr, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded on batch 2, got %v", partialErr)
+	}
+	if !partialUpdated || partialCS.RollingSummary.String != "Batch 1 persisted summary." {
+		t.Fatalf("expected persisted batch-1 summary returned despite batch-2 timeout, got updated=%v summary=%+v", partialUpdated, partialCS.RollingSummary)
+	}
 }
 
 func TestEnsureProjectChatFallbackSummary_DeduplicatesConcurrentWaiter(t *testing.T) {
@@ -499,8 +523,38 @@ func TestProjectCheckinIsolationPreservesMainSessionAndSurfacesBrief(t *testing.
 		f.session, agentID, f.runtime,
 	)
 
-	// Trigger check-in: must enqueue with force_fresh_session=true and isolated_session=true.
+	// Trigger check-in: must enqueue with force_fresh_session=true and isolated_session=true,
+	// and pre-warm the fallback summary asynchronously when older turns exist.
+	checkinSummaryDone := make(chan struct{})
+	checkinLLM := &stubRollingSummaryLLM{
+		enabled: true,
+		reply:   "Pre-warmed check-in summary.",
+		onCall: func(call int) {
+			if call == 1 {
+				close(checkinSummaryDone)
+			}
+		},
+	}
+	f.Tasks.RollingSummary = checkinLLM
+	baseClock := time.Now().UTC().Add(-20 * time.Minute)
+	for i := 1; i <= 8; i++ {
+		tid := dbid.NewV7()
+		t1 := baseClock.Add(time.Duration(i*2) * time.Second)
+		t2 := t1.Add(time.Second)
+		f.fx.Exec(t, `
+			INSERT INTO agent_task_queue (id, agent_id, runtime_id, status, priority, chat_session_id, chat_input_task_id, session_id, completed_at, created_at)
+			VALUES ($1, $2, $3, 'completed', 1, $4, $1, 'warm-main-sess', $5, $5)`, tid, agentID, f.runtime, f.session, t2)
+		f.fx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'user', $3, $4, 'message', $5)`,
+			dbid.NewV7(), f.session, fmt.Sprintf("Checkin old U%d", i), tid, t1)
+		f.fx.Exec(t, `INSERT INTO chat_message (id, chat_session_id, role, content, task_id, message_kind, created_at) VALUES ($1, $2, 'assistant', $3, $4, 'message', $5)`,
+			dbid.NewV7(), f.session, fmt.Sprintf("Checkin old A%d", i), tid, t2)
+	}
 	f.check(t, true, "running")
+	select {
+	case <-checkinSummaryDone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected isolated check-in enqueue to trigger background fallback summary pre-warm")
+	}
 	checkinTaskID := f.load(t).CheckinLastTaskID
 	checkinTask, err := f.Tasks.Queries.GetAgentTask(t.Context(), checkinTaskID)
 	if err != nil {

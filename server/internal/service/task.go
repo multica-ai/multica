@@ -5810,9 +5810,13 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			s.GenerateChatQuickActionsAsync(task, ChatQuickActionsAutomatic)
 		}
 		// Normal turns keep the underlying provider's warm session and native
-		// compaction untouched; platform fallback summarization runs only on
-		// resume-unsafe failures, cold-start handoffs, or manual compact
-		// (MUL-12506).
+		// compaction untouched; platform fallback summarization runs only when
+		// the warm session is lost/unresumable (e.g. session_rollout_missing,
+		// context_overflow), on Lead swap / check-in enqueue, or on manual
+		// compact (MUL-12506).
+		if sessionRolloutMissing && !IsIsolatedProjectCheckinTask(task) {
+			s.PrepareProjectChatFallbackSummaryAsync(task.ChatSessionID)
+		}
 	}
 
 	// Reconcile agent status
