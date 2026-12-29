@@ -48,6 +48,7 @@ Você também precisa escolher um serviço de e-mail; caso contrário, códigos 
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Quanto tempo aguardar após um sinal de encerramento antes de iniciar o desligamento gracioso |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Por quanto tempo um runtime offline pode reconectar antes de suas execuções em andamento falharem; valores abaixo de `150s` são ajustados |
 | `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (desativado) | Se o campo de minutos do cron incluir 0 ou 30, aplica a cada ocorrência um atraso fixo calculado a partir do ID do gatilho. O atraso é maior ou igual a zero e menor que a duração configurada no formato Go (por exemplo, `4m`). Os demais agendamentos não são afetados. |
+| `MULTICA_SCHEDULER_HISTORY_RETENTION` | `720h` (30 dias) | Por quanto tempo as execuções concluídas de tarefas em segundo plano ficam na tabela `sys_cron_executions`. Aceita uma duração no formato Go; `0` mantém todas as linhas. A execução mais recente de cada agendamento, as execuções ativas e as falhas que ainda podem ser repetidas são sempre mantidas. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Web e Desktop mantêm um índice de busca local por espaço de trabalho. Uma tarefa cujos comentários somam mais de 16 MiB é indexada sem eles, então a busca local não encontra o texto desses comentários. Defina como `off` para os clientes buscarem pelo servidor |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Habilita o intervalo de 365 dias na página Análises; defina como `off` se consultas de painel de um ano forem lentas demais para o seu banco |
 
