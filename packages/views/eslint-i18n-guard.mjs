@@ -74,3 +74,28 @@ export const NO_UNTRANSLATED_TOAST = {
   message:
     "Toast copy must come from useT(). Pass a translated string, not a literal — including fallback branches and description/action.label options.",
 };
+
+// Formatting without a locale follows the browser's language instead of the
+// one picked for the UI. `undefined` and `[]` mean the same as leaving the
+// argument out, so all three are pinned.
+const NO_LOCALE = [
+  "[arguments.length=0]",
+  "[arguments.0.type='Identifier'][arguments.0.name='undefined']",
+  "[arguments.0.type='ArrayExpression'][arguments.0.elements.length=0]",
+];
+
+const TO_LOCALE_STRING =
+  "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/]";
+
+// `Intl.*Format` works with and without `new`. Reading `.resolvedOptions()`
+// off it asks for the browser's own settings (its time zone), not for text.
+const INTL_FORMAT =
+  ":matches(NewExpression, CallExpression)[callee.object.name='Intl'][callee.property.name=/^(\\w+Format|DisplayNames|PluralRules)$/]:not(MemberExpression[property.name='resolvedOptions'] > *)";
+
+export const NO_IMPLICIT_LOCALE = {
+  selector: [TO_LOCALE_STRING, INTL_FORMAT]
+    .flatMap((call) => NO_LOCALE.map((missing) => `${call}${missing}`))
+    .join(", "),
+  message:
+    "Dates and numbers must be formatted in the UI language, not the browser's. Pass the locale from useLocale(); a function outside React takes it as a parameter.",
+};

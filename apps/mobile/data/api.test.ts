@@ -73,6 +73,17 @@ describe("api.listAgents", () => {
   });
 });
 
+describe("api.createComment", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the comment's idempotency key as a header", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.createComment("issue-1", "ping", { idempotencyKey: "key-1" });
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({ "Idempotency-Key": "key-1" });
+  });
+});
+
 // The server leaves guests out of the member list unless the caller declares
 // it can render them; useIsGuest reads the caller's own row from that list.
 describe("api.listMembers", () => {
@@ -332,5 +343,64 @@ describe("api.uploadFile (Expo 57 multipart encoding)", () => {
       ),
     ).rejects.toThrow("Failed to read local file: 404");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+// iOS can suspend a backgrounded network task without settling its fetch.
+describe("request timeouts", () => {
+  // Never responds; rejects on abort the way expo/fetch does, with a plain
+  // error whose name is not "AbortError".
+  const hangUntilAborted = (signal: AbortSignal) =>
+    new Promise<Response>((_resolve, reject) => {
+      const fail = () => reject(new Error("fetch failed: The operation was aborted."));
+      if (signal.aborted) fail();
+      else signal.addEventListener("abort", fail);
+    });
+  const fetchMock = vi.fn((input: string, init?: RequestInit) =>
+    input.startsWith("file://")
+      ? Promise.resolve(new Response(new Uint8Array([1])))
+      : hangUntilAborted(init!.signal!),
+  );
+
+  beforeEach(() => {
+    fetchMock.mockClear();
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["an upload", 600_000, () => api.uploadFile({ uri: "file:///a.txt", name: "a.txt", type: "text/plain" })],
+    ["a JSON request", 30_000, () => api.listAgents()],
+  ])("fails %s that never settles after %ims", async (_label, timeoutMs, send) => {
+    const settled = vi.fn();
+    const result = send().catch((err: unknown) => err).finally(settled);
+
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalled();
+    expect(await result).toMatchObject({
+      name: "ApiError",
+      status: 0,
+      message: `Request timed out after ${timeoutMs}ms`,
+    });
+  });
+
+  it.each(["before", "after"])("does not report a caller abort %s sending as a timeout", async (when) => {
+    const caller = new AbortController();
+    if (when === "before") caller.abort();
+    const result = api.listAgents({ signal: caller.signal }).catch((err: unknown) => err);
+    caller.abort();
+
+    expect(await result).toMatchObject({ message: "fetch failed: The operation was aborted." });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

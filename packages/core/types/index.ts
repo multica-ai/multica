@@ -57,6 +57,7 @@ export type {
   AgentActivityBucket,
   AgentRunCount,
   WorkspaceWorkingAgent,
+  AgentName,
   WorkspaceWorkingAgentType,
   WorkspaceWorkingAgentMineRelation,
   TaskFailureReason,

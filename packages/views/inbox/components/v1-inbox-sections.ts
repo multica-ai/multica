@@ -113,6 +113,7 @@ const V1_INBOX_ITEM_KIND: Record<InboxItemType, "ask" | "news"> = {
   autopilot_paused: "ask",
   autopilot_quota_exceeded: "ask",
   app_tool_calls_quota_exceeded: "ask",
+  storage_quota_exceeded: "ask",
   // The issue is the viewer's own, and it is their turn.
   question_follow_up: "ask",
   issue_assigned: "ask",

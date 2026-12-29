@@ -57,7 +57,7 @@ earlier stages close.
 
 | Need | Create the child with |
 |---|---|
-| Children that run in parallel | `--status todo`, no stage |
+| Children that may run in parallel | `--status todo`, no stage; an `in_place` directory still runs them one at a time (below) |
 | Children that run in order, each starting on its own | `--stage <N>` and `--status todo` |
 | A step the parent reviews results before starting | that step's stage in a parked status (e.g. `--status backlog` only if parked in this workspace), or unassigned in a status with no workflow handoff |
 | Skip starting on this `issue create` write only (does not park later unblocks) | `--no-start` |
@@ -65,11 +65,28 @@ earlier stages close.
 
 Order sub-issues of one parent with stages, not with `--blocked-by` chains.
 
-Parallel children — all start now:
+Parallel children — all are queued now, and overlap as far as agent and runtime
+capacity and the project's directory allow:
 
 ```bash
 multica issue create --title "..." --parent <issue-id> --assignee <agent> --status todo
 ```
+
+**A `local_directory` in `in_place` mode (the default) runs them one at a
+time**, read-only reviews included: each run locks the directory, and the others
+wait in `waiting_local_directory` while their issues still show `todo`. Before
+you tell anyone the children run in parallel, check the project's resources, and
+say so when they will run in sequence:
+
+```bash
+multica project resource list <project-id> --output json   # resource_ref.execution_mode; missing means in_place
+multica issue runs <child-id> --active --output json       # is this child running or waiting?
+```
+
+`worktree` mode lets them overlap, but the path must be a git repository with at
+least one commit; a plain folder holding several repositories cannot use it. The
+mode is the project owner's choice, so suggest it instead of switching it. See
+local_directory execution modes in `references/projects.md`.
 
 ### Stages: order sub-issues into barrier groups
 

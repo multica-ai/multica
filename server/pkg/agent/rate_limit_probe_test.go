@@ -138,6 +138,48 @@ func TestParseGrokUsageStdout(t *testing.T) {
 	}
 }
 
+// Grok Build pretty-prints `grok usage --json` across several lines.
+func TestParseGrokUsageStdout_PrettyPrinted(t *testing.T) {
+	now := time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC)
+	const usage = `{
+  "status": "ok",
+  "plan": "Premium",
+  "period": "weekly",
+  "usedPercent": 27.5,
+  "resetsAt": "2026-12-20T20:40:39Z",
+  "payAsYouGo": {
+    "mode": "unlimited",
+    "usedCents": 0
+  },
+  "partialFailure": null
+}
+`
+	for name, stdout := range map[string]string{
+		"object only":           usage,
+		"surrounding log lines": "INFO checking {quota}\n{\"level\":\"info\"}\n" + usage + "INFO done\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			snap, err := parseGrokUsageStdout([]byte(stdout), now)
+			if err != nil || snap == nil || len(snap.Windows) != 1 {
+				t.Fatalf("got (%+v, %v), want one window", snap, err)
+			}
+			w := snap.Windows[0]
+			if snap.PlanType != "Premium" || w.Kind != RateLimitWindowWeekly || *w.UsedPercent != 27.5 {
+				t.Fatalf("snap = %+v, window = %+v", snap, w)
+			}
+			if want := time.Date(2026, 12, 20, 20, 40, 39, 0, time.UTC); w.ResetsAt == nil || !w.ResetsAt.Equal(want) {
+				t.Fatalf("ResetsAt = %v, want %v", w.ResetsAt, want)
+			}
+		})
+	}
+
+	// A failed response must not yield a snapshot from an object nested in it.
+	failed := "{\n  \"status\": \"error\",\n  \"cached\": {\"status\": \"ok\", \"usedPercent\": 5}\n}\n"
+	if snap, err := parseGrokUsageStdout([]byte(failed), now); snap != nil || err != nil {
+		t.Fatalf("failed response = (%+v, %v), want (nil, nil)", snap, err)
+	}
+}
+
 func TestSemverAtLeast(t *testing.T) {
 	if !semverAtLeast("agy 1.5.22 (build 9)", 1, 5, 22) {
 		t.Fatalf("expected 1.5.22 >= 1.5.22")

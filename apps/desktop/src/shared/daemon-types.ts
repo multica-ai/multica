@@ -264,6 +264,14 @@ export interface StorageReport {
   orphan_session_count?: number;
   max_bytes?: number;
   safe_reclaimable_bytes?: number;
+  scanning?: boolean;
+  has_snapshot?: boolean;
+  with_git?: boolean;
+  scanned_tasks?: number;
+  total_tasks?: number;
+  scan_phase?: "disk" | "git";
+  scan_error?: string;
+  scan_error_code?: StorageErrorCode;
 }
 
 export type StorageCleanMode = "safe_gc" | "artifacts" | "delete" | "repo_cache" | "trash";
@@ -299,11 +307,21 @@ export interface StorageCleanResponse {
  * these to localized copy; `error` stays as the English detail for logs and
  * for unexpected daemon / CLI / OS failures, which carry no code.
  */
-export type StorageErrorCode = "daemon_unavailable" | "daemon_stopped" | "reveal_rejected";
+export type StorageErrorCode =
+  | "daemon_unavailable"
+  | "daemon_stopped"
+  | "reveal_rejected"
+  | "scan_timeout";
+
+export interface StorageFetchOptions {
+  includeGit?: boolean;
+  refresh?: boolean;
+  async?: boolean;
+}
 
 export type StorageFetchResult =
   | { ok: true; report: StorageReport; source: "daemon" | "cli" }
-  | { ok: false; error: string; code?: StorageErrorCode };
+  | { ok: false; error: string; code?: StorageErrorCode; source?: "daemon" | "cli" };
 
 export type StorageCleanResult =
   | { ok: true; result: StorageCleanResponse }
