@@ -355,6 +355,22 @@ if ($NeedsLogin) {
     Write-Utf8NoBom $ConfigPath ($cfg | ConvertTo-Json -Depth 3)
 }
 
+# Onboarding gate: users.onboarded_at (not workspace count) is the source of
+# truth for /onboarding. Creating a workspace via the API leaves it NULL, so
+# mark onboarding complete when a workspace already exists.
+$profileCfg = Read-ProfileConfig $ConfigPath
+$pat = $profileCfg.token
+$me = Invoke-RestMethod -Uri "$ServerUrl/api/me" -Headers @{ Authorization = "Bearer $pat" } -TimeoutSec 10
+if (-not $me.onboarded_at) {
+    $wsList = Invoke-RestMethod -Uri "$ServerUrl/api/workspaces" -Headers @{ Authorization = "Bearer $pat" } -TimeoutSec 10
+    $firstWs = @($wsList) | Select-Object -First 1
+    if ($firstWs) {
+        $completeBody = @{ completion_path = 'skip_existing'; workspace_id = $firstWs.id } | ConvertTo-Json -Compress
+        Invoke-JsonPost "$ServerUrl/api/me/onboarding/complete" $completeBody @{ Authorization = "Bearer $pat" } | Out-Null
+        Write-Host "  marked onboarding complete (workspace $($firstWs.slug))"
+    }
+}
+
 # Daemon: build multica.exe explicitly (Windows resolves extensionless bin/multica
 # to a stale .exe if one exists), align commit with the backend, then start.
 Push-Location (Join-Path $RepoRoot 'server')
