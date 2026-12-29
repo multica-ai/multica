@@ -311,8 +311,21 @@ describe("UI primitive token consistency and scrim hierarchy", () => {
     // keeps a circular arc and splits from its card at every corner. Nesting
     // the pseudo-elements also keeps them out on avatars, pills and circles.
     const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
-    const rule = /\[class\*="rounded-"\][^{}]*:not\(\[class\*="rounded-full"\]\):not\(\[class\*="rounded-avatar"\]\):not\(\[class\*="rounded-label"\]\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(baseCss);
+    const rule = /\[class\*="rounded-"\][^{}]*:not\(\[class\*="rounded-full"\]\):not\(\[class\*="rounded-avatar"\]\):not\(\[class\*="rounded-label"\]\):not\(\[class\*="rounded-page"\]\)\s*\{([^{}]*)\{([^{}]*)\}/.exec(baseCss);
     expect(rule?.[1]?.split(",").map((selector) => selector.trim())).toEqual(["&", "&::before", "&::after"]);
     expect(rule?.[2]?.trim()).toBe("corner-shape: var(--surface-corner-shape);");
+  });
+
+  it("keeps the window-sized page frame off the superellipse clip", () => {
+    const baseCss = readFileSync(resolve(__dirname, "../../../styles/base.css"), "utf8");
+    const selector = /:where\(\s*\[class\*="rounded-"\][^{}]*/.exec(baseCss)?.[0].trim() ?? "";
+    const bends = (className: string) => {
+      const element = document.createElement("div");
+      element.className = className;
+      return element.matches(selector);
+    };
+    expect(bends("overflow-hidden rounded-card")).toBe(true);
+    expect(bends("overflow-hidden rounded-page")).toBe(false);
+    expect(bends("overflow-hidden md:rounded-page")).toBe(false);
   });
 });
