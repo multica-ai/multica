@@ -408,6 +408,10 @@ type AgentTaskResponse struct {
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
 
+	// NeedsVerificationFrom is the user whose two-step verification this run
+	// waits for (status "deferred"); empty when it waits for none.
+	NeedsVerificationFrom string `json:"needs_verification_from,omitempty"`
+
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
 	ReassignedToTaskID       string                 `json:"reassigned_to_task_id,omitempty"`
@@ -1013,6 +1017,10 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 	if t.HandoffNote.Valid {
 		handoffNote = t.HandoffNote.String
 	}
+	needsVerificationFrom := ""
+	if service.TaskHeldForVerification(t) {
+		needsVerificationFrom = uuidToString(t.OriginatorUserID)
+	}
 	return AgentTaskResponse{
 		// Task-scoped provenance must not transfer through copied retry context.
 		CancelledByCommentChange: t.Status == "cancelled" && cancellation.TaskID != "" && cancellation.TaskID == taskIDStr,
@@ -1036,6 +1044,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		IssueID:                uuidToString(t.IssueID),
 		WorkspaceID:            workspaceID,
 		Status:                 t.Status,
+		NeedsVerificationFrom:  needsVerificationFrom,
 		Priority:               t.Priority,
 		DispatchedAt:           timestampToPtr(t.DispatchedAt),
 		StartedAt:              timestampToPtr(t.StartedAt),
@@ -2834,6 +2843,10 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !h.requireSecondFactorForAgentUpdate(w, r, existing, targetRuntimeID, req, rawMcpConfig, hasMcpConfig) {
+		return
+	}
+
 	// Paid feature check after every permission and validation check above.
 	var invocationAdmission featureAdmission
 	if invocationAddition {
@@ -2934,6 +2947,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if pendingMovedTo.Valid {
+			// Runs held for the old machine wait for a verification that may no
+			// longer be needed, or for another machine's now.
+			held, err := h.Queries.ListHeldTasksForAgent(r.Context(), existing.ID)
+			if err == nil {
+				err = h.TaskService.RecheckHeldRuns(r.Context(), held)
+			}
+			if err != nil {
+				slog.Warn("update agent: recheck held runs failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+			}
 			h.TaskService.NotifyRuntimeMayHaveWork(pendingMovedTo)
 		}
 	}

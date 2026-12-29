@@ -752,6 +752,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	if _, err := twofactor.Remove(ctx, qtx, userID); err != nil {
 		return out, err
 	}
+	if err := qtx.DeleteTwoFactorRunDataForUser(ctx, userID); err != nil {
+		return out, err
+	}
 	rawReport, err := json.Marshal(report)
 	if err != nil {
 		return out, err

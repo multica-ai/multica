@@ -18,6 +18,8 @@ func (o *Outbound) Reply(ctx context.Context, inst engine.ResolvedInstallation, 
 	switch result.Outcome {
 	case engine.OutcomeAgentOffline:
 		text = "This agent is offline. Start its runtime in Multica, then send your message again."
+	case engine.OutcomeNeedsVerification:
+		text = engine.VerificationNoticeEnglish(result)
 	case engine.OutcomeAgentArchived:
 		text = "This agent is archived. Restore it in Multica before continuing."
 	case engine.OutcomeInvokeDenied:
