@@ -30,6 +30,16 @@ func TestBuildGitIdentityBlock(t *testing.T) {
 			t.Fatalf("attribution for login %q must not @mention the requester on GitHub:\n%s", login, block)
 		}
 	}
+	for _, tc := range []struct{ name, autopilot, want string }{
+		{name: "@alice", want: "Requested by: alice ·"},
+		{name: "Alice (@alice)", want: "Requested by: Alice (alice) ·"},
+		{name: "alice@example.test", want: "Requested by: alice@example.test ·"},
+		{name: "@", autopilot: "@alice: ping @@bob", want: "Triggered by Autopilot: alice: ping bob ·"},
+	} {
+		if block := execenv.BuildGitIdentityBlock("bot", "Emacs", tc.name, "", "MUL-10855", tc.autopilot); !strings.Contains(block, tc.want) {
+			t.Fatalf("attribution for name %q, autopilot %q: want %q in:\n%s", tc.name, tc.autopilot, tc.want, block)
+		}
+	}
 	if strings.Contains(got, "MULTICA_GH_PATH") {
 		t.Fatalf("default git identity block must not advertise MULTICA_GH_PATH when relay is inactive:\n%s", got)
 	}
