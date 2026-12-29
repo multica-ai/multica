@@ -9751,8 +9751,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskCtx.ConnectedApps = task.ConnectedApps
 	}
 
-	if provider == "codex" && !usesCustomProfileCommand {
-		taskCtx = execenv.WithCodexCommandReference(taskCtx)
+	if !usesCustomProfileCommand {
+		taskCtx = execenv.WithCommandReference(provider, taskCtx)
 	}
 
 	// A local_directory task gets a fresh CODEX_HOME but mounts the same

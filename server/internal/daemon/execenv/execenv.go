@@ -287,8 +287,10 @@ type TaskContextForEnv struct {
 	InitiatorName  string
 	InitiatorEmail string
 
-	// Allocated skill slug, set only after successful skill materialization.
-	commandReferenceSkill string
+	// Only the provider that prepared the reference may advertise it.
+	// The skill slug is set only after successful materialization.
+	commandReferenceProvider string
+	commandReferenceSkill    string
 }
 
 // SkillContextForEnv represents a skill to be written into the execution environment.

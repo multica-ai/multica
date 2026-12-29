@@ -553,7 +553,7 @@ func sanitizeBriefCodeToken(s string) string {
 	return s
 }
 
-// These entries also form the on-demand reference for Codex issue tasks.
+// These entries also form the on-demand reference for supported issue tasks.
 func writeIssueChangeCommands(b *strings.Builder) {
 	b.WriteString("- `multica issue create --title \"...\"` / `multica issue update <id>` — optional fields: `multica issue create --help` / `multica issue update --help`. Both take `--due-date <YYYY-MM-DD>`. Put agent-authored long descriptions in `--description-file <path>` (heredoc stdin can swallow trailing flags, #4182); write that file inside your working directory, never `/tmp` or shared paths. On update, clear a parent with `--parent \"\"`; for a full description replacement, pass `--description-base-revision <description_revision from issue get>`.\n")
 	b.WriteString("- `multica issue edit-description <id> --old <exact text> --new <text>` — use for partial edits to preserve concurrent changes. Use `--old-file` / `--new-file` for multiline text, code or quotes.\n")
@@ -587,7 +587,7 @@ func writeAvailableCommands(b *strings.Builder, ctx TaskContextForEnv, reference
 	if referenceSkill == "" {
 		writeIssueChangeCommands(b)
 	} else {
-		writeCodexCommandPointer(b, referenceSkill, ctx)
+		writeCommandPointer(b, referenceSkill, ctx)
 	}
 	writeIssueStatusCommand(b, ctx)
 	b.WriteString(duplicateOfCommandLine)
@@ -1612,7 +1612,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 	} else {
 		mark(briefSegmentReference)
 		var referenceSkill string
-		if provider == "codex" && taskKind == kindIssue {
+		if taskKind == kindIssue && provider == ctx.commandReferenceProvider {
 			referenceSkill = ctx.commandReferenceSkill
 		}
 		writeAvailableCommands(&b, ctx, referenceSkill)
