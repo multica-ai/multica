@@ -60,6 +60,7 @@ describe("IssueSidebarSections", () => {
 
     expect(within(dialog).queryByRole("switch", { name: "Plugins" })).toBeNull();
     expect(within(dialog).getByRole("switch", { name: "Properties" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(dialog).getByRole("switch", { name: "Parent issue" })).toBeChecked();
     expect(within(dialog).getByText("Always shown")).toBeInTheDocument();
     expect(within(dialog).getByRole("switch", { name: "Apps" }).closest("li")).toHaveTextContent("None on this issue");
 

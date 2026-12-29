@@ -797,6 +797,71 @@ describe("IssueDetail (shared)", () => {
     expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
   });
 
+  it("shows the parent issue in the sidebar with tree and remove actions", async () => {
+    const parent: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Parent issue",
+      parent_issue_id: null,
+    };
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(issueId === "parent-1" ? parent : { ...mockIssue, parent_issue_id: "parent-1" }),
+    );
+    mockApiObj.updateIssue.mockResolvedValue({ ...mockIssue, parent_issue_id: null });
+    const { container } = renderIssueDetail();
+    const parentSection = () => container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]')!;
+
+    await waitFor(() =>
+      expect(within(parentSection()).getByRole("link", { name: /TES-7\s*Parent issue/ })).toBeInTheDocument(),
+    );
+    expect(within(parentSection()).getByRole("button", { name: "Parent issue" })).toBeInTheDocument();
+    expect(within(parentSection()).getByRole("link", { name: /TES-7\s*Parent issue/ })).toHaveAttribute(
+      "href",
+      "/test/issues/TES-7",
+    );
+    expect(within(parentSection()).getByRole("button", { name: "View issue tree" })).toBeInTheDocument();
+
+    fireEvent.click(within(parentSection()).getByRole("button", { name: "Remove parent issue" }));
+    await waitFor(() =>
+      expect(mockApiObj.updateIssue).toHaveBeenCalledWith("issue-1", { parent_issue_id: null, stage: null }),
+    );
+  });
+
+  it("keeps the sidebar parent section read-only for guests", async () => {
+    mockApiObj.listMembers.mockResolvedValue([
+      { user_id: "user-1", name: "Test User", email: "test@test.com", role: "guest" },
+    ]);
+    const parent: Issue = {
+      ...mockIssue,
+      id: "parent-1",
+      identifier: "TES-7",
+      number: 7,
+      title: "Parent issue",
+      parent_issue_id: null,
+    };
+    mockApiObj.getIssue.mockImplementation((issueId: string) =>
+      Promise.resolve(issueId === "parent-1" ? parent : { ...mockIssue, parent_issue_id: "parent-1" }),
+    );
+    const { container } = renderIssueDetail();
+    const parentSection = () => container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]')!;
+
+    await waitFor(() =>
+      expect(within(parentSection()).getByRole("link", { name: /TES-7\s*Parent issue/ })).toBeInTheDocument(),
+    );
+    expect(within(parentSection()).getByRole("button", { name: "View issue tree" })).toBeInTheDocument();
+    expect(within(parentSection()).queryByRole("button", { name: "Remove parent issue" })).not.toBeInTheDocument();
+  });
+
+  it("renders no sidebar parent section when the issue has no parent", async () => {
+    const { container } = renderIssueDetail();
+    await screen.findByText("Properties");
+    const section = container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]');
+    expect(section).not.toBeNull();
+    expect(section!.childElementCount).toBe(0);
+  });
+
   it("hides every optional property row when none are set", async () => {
     // Override the default fixture: nothing optional set.
     mockApiObj.getIssue.mockResolvedValue({

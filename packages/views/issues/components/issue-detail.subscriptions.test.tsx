@@ -661,10 +661,12 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
 
       const { container } = renderIssueDetail();
       const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
-      expect(buttons).toHaveLength(2);
+      expect(buttons).toHaveLength(3);
 
       const parentLine = screen.getByText("Sub-issue of").closest("a")!.parentElement!;
       const parentTreeBtn = within(parentLine).getByRole("button", { name: "View issue tree" });
+      const parentSection = container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]')!;
+      const sidebarTreeBtn = within(parentSection).getByRole("button", { name: "View issue tree" });
 
       const inlineSection = container.querySelector<HTMLElement>('[class~="group/sub-issues"]')!;
       const inlineTreeBtn = within(inlineSection).getByRole("button", { name: "View issue tree" });
@@ -694,6 +696,15 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
       await waitFor(() => {
         expect(screen.getByRole("dialog", { name: "Issue tree" })).toBeInTheDocument();
       });
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Issue tree" })).not.toBeInTheDocument();
+      });
+
+      fireEvent.click(sidebarTreeBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "Issue tree" })).toBeInTheDocument();
+      });
     });
 
     it("keeps the inline task tree button usable when the sub-issues list is collapsed", async () => {
@@ -718,14 +729,16 @@ describe("IssueDetail (sub-issues, subscriptions and timeline filters)", () => {
       expect(mockApiObj.getIssueTree).toHaveBeenCalledWith("issue-1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
-    it("names the parent once, under the title, with the only task tree button when there are no sub-issues", async () => {
+    it("names the parent under the title and in the sidebar when there are no sub-issues", async () => {
       mockIssueWithParent();
 
       const { container } = renderIssueDetail();
-      expect(await screen.findAllByText("Parent Issue")).toHaveLength(1);
+      expect(await screen.findAllByText("Parent Issue")).toHaveLength(2);
       const buttons = await screen.findAllByRole("button", { name: "View issue tree" });
-      expect(buttons).toHaveLength(1);
+      expect(buttons).toHaveLength(2);
       expect(buttons[0]!.parentElement).toContainElement(screen.getByText("Sub-issue of"));
+      const parentSection = container.querySelector<HTMLElement>('[data-issue-sidebar-section="parent"]')!;
+      expect(within(parentSection).getByRole("button", { name: "View issue tree" })).toBeInTheDocument();
       expect(container.querySelector('[class~="group/sub-issues"]')).toBeNull();
     });
 

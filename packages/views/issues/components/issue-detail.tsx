@@ -37,6 +37,7 @@ import {
   Plus,
   SlidersHorizontal,
   Tag,
+  Unlink,
   Users,
   ArrowUpRight,
 } from "@multica/ui/icons";
@@ -459,7 +460,8 @@ const EMPTY_PROPERTIES: IssueProperty[] = [];
 //     the user explicitly added it via "+ Add" in this session
 //     (priority / due_date / labels)
 //
-// Parent is not in either group: it is the line under the title.
+// Parent is not in either group: it has its own standalone section below the
+// Properties block, rendered only when the issue actually has a parent.
 //
 // `OPTIONAL_PROP_KEYS` is the open set — adding a new optional field
 // means appending here, wiring its row in the JSX switch below, and
@@ -470,7 +472,7 @@ const EMPTY_PROPERTIES: IssueProperty[] = [];
 // render site below — it stays in this list so seeding/visibility flow through
 // the same machinery as the other optional props.
 /** The sidebar sections a guest gets: read-only facts about the issue itself. */
-const GUEST_SIDEBAR_SECTIONS = new Set<IssueSidebarSection>(["properties", "deliverables"]);
+const GUEST_SIDEBAR_SECTIONS = new Set<IssueSidebarSection>(["properties", "parent", "deliverables"]);
 
 const OPTIONAL_PROP_KEYS = ["project", "priority", "stage", "start_date", "due_date", "labels"] as const;
 type OptionalPropKey = (typeof OPTIONAL_PROP_KEYS)[number];
@@ -1575,6 +1577,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         ? !dock.collapsed
         : desktopSidebarOpen;
   const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const [parentIssueOpen, setParentIssueOpen] = useState(true);
   const [treeOpen, setTreeOpen] = useState(false);
   useEffect(() => setTreeOpen(false), [id]);
   // An empty section the reader picked from the add row, shown until its form closes.
@@ -3302,14 +3305,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // never written to the detail cache: it has no description, and the parent's
   // page and hover card read that entry as a hydrated issue.
   const parentListRow = parentIssueId ? allIssues.find((i) => i.id === parentIssueId) : undefined;
-  const { data: parentDetail } = useQuery({
+  const parentQuery = useQuery({
     ...issueDetailOptions(wsId, parentIssueId ?? ""),
     // A detail entry that already exists is preferred below, so it has to stay
     // observed: an invalidation only refetches a query that has an enabled
     // observer, and a disabled one would keep showing the entry's old title.
     enabled: (query) => !!parentIssueId && (!parentListRow || query.state.data !== undefined),
   });
-  const parentIssue = parentDetail ?? parentListRow ?? null;
+  const parentIssue = parentQuery.data ?? parentListRow ?? null;
 
   // Project segment in the breadcrumb. The issue's project_id is the source of
   // truth — same URL renders the same breadcrumb regardless of entry path.
@@ -4339,6 +4342,52 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       />
     ),
     plugins: <PluginPanelSection issueId={issue.id} />,
+    // Parent issue — standalone section, only when the issue has a parent.
+    // Setting a parent is reachable via the issue actions menu; this card
+    // surfaces an existing parent without occupying sidebar space for issues
+    // that don't have one.
+    parent: parentIssue && (
+      <div>
+        <IssueSidebarSectionHeader
+          title={t(($) => $.detail.section_parent_issue)}
+          open={parentIssueOpen}
+          onOpenChange={setParentIssueOpen}
+          actions={
+            <>
+              <IconButton size="icon-xs" label={t(($) => $.detail.task_tree_view)} onClick={() => setTreeOpen(true)}>
+                <ListTree className="size-3.5" />
+              </IconButton>
+              {!guest && (
+                <IconButton size="icon-xs" label={t(($) => $.actions.remove_parent_issue)} onClick={() => actions.removeParent()}>
+                  <Unlink />
+                </IconButton>
+              )}
+            </>
+          }
+        />
+        <IssueSidebarCollapsible open={parentIssueOpen}>
+          <div className="px-2">
+            <div className="flex items-center gap-0.5 rounded-md px-2 transition-colors hover:bg-accent/50 group/parent">
+              <AppLink
+                href={paths.issueDetail(issueRouteRef(parentIssue))}
+                title={parentIssue.title}
+                className="flex min-w-0 flex-1 items-center gap-1.5 py-2 text-label"
+              >
+                <StatusIcon
+                  status={parentIssue.status}
+                  color={resolveStatusColor(parentIssue.status)}
+                  icon={resolveStatusIcon(parentIssue.status)}
+                  category={issueStatusCategory(parentIssue) ?? undefined}
+                  className="h-3.5 w-3.5 shrink-0"
+                />
+                <span className="shrink-0 text-muted-foreground">{parentIssue.identifier}</span>
+                <span className="truncate group-hover/parent:text-foreground">{parentIssue.title}</span>
+              </AppLink>
+            </div>
+          </div>
+        </IssueSidebarCollapsible>
+      </div>
+    ),
     // Blockers, the issues this one blocks, and duplicates (MUL-10050).
     relations: <IssueRelationsSection issue={issue} siblings={parentChildIssues} onUpdate={handleUpdateField} />,
     // Pull requests — unavailable when the workspace disables the PR sidebar
@@ -4391,6 +4440,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         properties: propertiesLoading,
         // A list row does not name the issues this one blocks.
         relations: issueQuery.isPlaceholderData,
+        parent: awaitingFirstAnswer(parentQuery),
         deliverables: timelineLoading,
       }}
       available={ISSUE_SIDEBAR_SECTIONS.filter(
