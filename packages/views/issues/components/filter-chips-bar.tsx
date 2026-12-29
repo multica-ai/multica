@@ -6,6 +6,7 @@ import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { useStatusLabel } from "../utils/status-label";
 import { useMemo, type ReactNode, type Ref } from "react";
 import {
+  UI_CLIP_UNTIL_SETTLED,
   UI_EASE_IN,
   UI_EASE_OUT,
   UI_MOTION_DURATION,
@@ -819,7 +820,7 @@ export function FilterChipsBar({
             height: "auto",
             marginBottom: 8,
             transition: { duration: reduceMotion ? 0 : UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
-            transitionEnd: { overflow: "visible" },
+            ...UI_CLIP_UNTIL_SETTLED,
           }}
           exit={
             reduceMotion

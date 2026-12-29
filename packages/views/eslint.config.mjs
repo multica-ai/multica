@@ -4,6 +4,7 @@ import { NO_ROUND_CONTROLS } from "@multica/eslint-config/control-shape";
 import { NO_RAW_CHECKBOX } from "@multica/eslint-config/raw-checkbox";
 import { NO_FULL_PAGE_NAVIGATION } from "@multica/eslint-config/full-page-navigation";
 import { NO_SYSTEM_ONLY_REDUCED_MOTION } from "@multica/eslint-config/reduced-motion";
+import { NO_TRANSITION_END_OVERFLOW } from "@multica/eslint-config/transition-end-overflow";
 import i18next from "eslint-plugin-i18next";
 import {
   NO_IMPLICIT_LOCALE,
@@ -68,6 +69,7 @@ export default [
         NO_RAW_CHECKBOX,
         NO_FULL_PAGE_NAVIGATION,
         NO_SYSTEM_ONLY_REDUCED_MOTION,
+        NO_TRANSITION_END_OVERFLOW,
       ],
       "no-restricted-imports": [
         "error",
@@ -99,7 +101,7 @@ export default [
     ignores: ["**/*.test.{ts,tsx}", "test/**"],
     rules: {
       "i18next/no-literal-string": "off",
-      "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX, NO_FULL_PAGE_NAVIGATION, NO_SYSTEM_ONLY_REDUCED_MOTION],
+      "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX, NO_FULL_PAGE_NAVIGATION, NO_SYSTEM_ONLY_REDUCED_MOTION, NO_TRANSITION_END_OVERFLOW],
     },
   },
 ];
