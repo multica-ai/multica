@@ -392,22 +392,18 @@ export function useAttachmentPreview(): AttachmentPreviewHandle {
 // previous frame: the image shows as itself and loads in place — handing the
 // PDF's URL to <img> would fail and be blamed on the image being opened.
 //
-// On load failure the hook reports the error and keeps the last good frame —
-// when the whole remaining sequence is broken the reader stays on the last
-// image that worked (with the "unavailable" toast) instead of a broken glyph.
+// Decoding offscreen is only an optimization. If the probe rejects, let
+// the visible image try the URL and report its own load error.
 //
 // Engines without `Image.decode()` (jsdom in tests) swap immediately: the old
 // pre-MUL-5752 behaviour, traded back for correctness there.
 function useSettledImageURL(
   targetUrl: string,
   enabled: boolean,
-  onLoadError?: () => void,
   identity = targetUrl,
   pending = false,
 ): string {
   const [settled, setSettled] = useState<{ url: string; identity: string } | null>(null);
-  const onErrorRef = useRef(onLoadError);
-  onErrorRef.current = onLoadError;
 
   useEffect(() => {
     if (!enabled) {
@@ -429,8 +425,7 @@ function useSettledImageURL(
         if (!cancelled) setSettled({ url: targetUrl, identity });
       },
       () => {
-        // Rejection covers both load failure and undecodable bytes.
-        if (!cancelled) onErrorRef.current?.();
+        if (!cancelled) setSettled(null);
       },
     );
     return () => {
@@ -1077,7 +1072,7 @@ function PreviewPanel({
   // swap itself is what used to flash. Also absorbs the re-sign URL upgrade
   // (raw -> signed) without a second visible load.
   const mediaUrl = useSettledImageURL(
-    targetUrl, kind === "image", onImageError,
+    targetUrl, kind === "image",
     state.attachmentId ?? state.mediaUrl, resigned.pending,
   );
   // A load error from the <img> belongs to the file being opened only when
@@ -2002,6 +1997,8 @@ function ImagePreview({
         autoFocus
       >
         <img
+          // A late error from the previous URL must not reach the new frame.
+          key={url}
           // A cached image is already `complete` before React attaches onLoad,
           // so that event never fires — measure from the ref as well.
           ref={readNaturalSize}

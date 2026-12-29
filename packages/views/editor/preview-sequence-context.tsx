@@ -176,6 +176,8 @@ interface Session {
   index: number;
   /** The file opened with `stayOnError`; a load failure keeps it on screen. */
   pinnedKey?: string;
+  /** Limit each user action to one automatic move on a load failure. */
+  autoSkipped?: boolean;
 }
 
 export function PreviewSequenceProvider({
@@ -305,11 +307,11 @@ function SessionViewer({
   const items = useMemo(() => split ? files.filter(isDocument) : files, [files, split]);
   const current = files[session.index]!;
   const index = dock ? items.indexOf(current) : session.index;
-  const select = useCallback((next: number) => {
+  const select = useCallback((next: number, autoSkipped = false) => {
     const item = files[next]!;
     if (dock && !isDocument(item)) return openAt(item.key);
     if (dock) dock.setFilename(item.filename);
-    setSession((prev) => prev && { ...prev, index: next });
+    setSession((prev) => prev && { ...prev, index: next, autoSkipped });
     return true;
   }, [files, dock, openAt, setSession]);
 
@@ -347,20 +349,15 @@ function SessionViewer({
     select(files.indexOf(items[next]!));
   };
 
-  // A frame that fails to decode is skipped rather than left on screen: the
-  // attachment was deleted, or its signed URL outlived the session. Advance
-  // the way the reader was heading, then the other way, and only give up (and
-  // leave the broken frame visible) when nothing loadable is left.
+  // A run of failures must not walk the entire gallery on its own. Stop
+  // on the second failure and let the reader choose where to go next.
   const handleImageError = useCallback(() => {
     const failed = current;
     if (!failed || brokenRef.current.has(failed.key)) return;
 
     brokenRef.current = new Set(brokenRef.current).add(failed.key);
     setBroken(brokenRef.current);
-    // The file the reader asked for by name: stay and show the failure on the
-    // stage rather than swapping in a different image.
-    if (failed.key === session.pinnedKey) return;
-    toast.error(t(($) => $.image.unavailable));
+    if (failed.key === session.pinnedKey || session.autoSkipped) return;
 
     const forward = directionRef.current;
     const next = step(forward, brokenRef.current);
@@ -368,8 +365,10 @@ function SessionViewer({
       next >= 0
         ? next
         : step(forward === 1 ? -1 : 1, brokenRef.current);
-    if (target >= 0) select(target);
-  }, [current, session.pinnedKey, select, step, t]);
+    if (target >= 0 && select(target, true)) {
+      toast.error(t(($) => $.image.unavailable), { id: "preview-image-skipped" });
+    }
+  }, [current, session.pinnedKey, session.autoSkipped, select, step, t]);
 
   const prevIndex = step(-1, broken);
   const nextIndex = step(1, broken);
@@ -399,7 +398,7 @@ function SessionViewer({
           onClosed?.();
         }}
         onImageError={handleImageError}
-        imageFailed={current.key === session.pinnedKey && broken.has(current.key)}
+        imageFailed={broken.has(current.key)}
         titleAccessory={details?.titleAccessory}
         info={
           details?.info

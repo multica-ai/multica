@@ -554,6 +554,47 @@ describe("PreviewSequenceProvider", () => {
     expectCounter("3 / 3");
   });
 
+  it("lets the visible image load when background decoding rejects", async () => {
+    const restore = stubDecode(function () {
+      return this.src === THREE[1]!.download_url ? Promise.reject(new Error("decode")) : Promise.resolve();
+    });
+    try {
+      render(
+        <PreviewSequenceProvider items={sequenceOf(THREE)}>
+          <Opener openKey={THREE[0]!.id} />
+        </PreviewSequenceProvider>,
+      );
+      fireEvent.click(screen.getByText("open"));
+      const first = await screen.findByRole("img", { name: THREE[0]!.filename });
+      fireEvent.click(nextButton());
+      await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", THREE[1]!.download_url));
+      fireEvent.load(screen.getByRole("img"));
+      fireEvent.error(first);
+      expectCounter("2 / 3");
+      expect(toastErrorMock).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("stops after one automatic skip and lets the reader continue manually", async () => {
+    render(
+      <PreviewSequenceProvider items={sequenceOf(THREE)}>
+        <Opener openKey={THREE[0]!.id} />
+      </PreviewSequenceProvider>,
+    );
+    fireEvent.click(screen.getByText("open"));
+    fireEvent.error(await screen.findByRole("img", { name: THREE[0]!.filename }));
+    await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", THREE[1]!.download_url));
+    fireEvent.error(screen.getByRole("img"));
+    expectCounter("2 / 3");
+    expect(screen.getByText("Couldn't load preview")).toBeInTheDocument();
+    expect(toastErrorMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(nextButton());
+    expectCounter("3 / 3");
+    await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", THREE[2]!.download_url));
+  });
+
   it("skips a broken image and says so", async () => {
     render(
       <PreviewSequenceProvider items={sequenceOf(THREE)}>
