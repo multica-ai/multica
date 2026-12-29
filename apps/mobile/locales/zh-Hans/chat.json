@@ -132,6 +132,7 @@
     "agent_error_provider_server_error": "提供方服务端出错",
     "agent_error_provider_network": "连接提供方时网络出错",
     "agent_error_provider_content_filter": "被提供方内容过滤拦截",
+    "agent_error_session_resume_failed": "智能体找不到之前保存的会话。请检查运行时是否仍在使用原来的配置文件，或新开一个对话。",
     "agent_error_process_failure": "智能体进程崩溃",
     "agent_error_empty_or_unparseable_output": "智能体未返回可用输出",
     "agent_error_agent_timeout": "智能体运行超时",

@@ -50,6 +50,7 @@ export const REASONS = new Set([
   "agent_error.provider_content_filter",
 
   // Agent process side — agent / runner.
+  "agent_error.session_resume_failed",
   "agent_error.process_failure",
   "agent_error.empty_or_unparseable_output",
   "agent_error.agent_timeout",

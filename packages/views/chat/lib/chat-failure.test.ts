@@ -41,8 +41,9 @@ describe("resolveChatFailureMeta", () => {
     }
   });
 
-  it("routes context overflow and poisoned-session reasons to new_chat without secondary retry", () => {
+  it("routes lost or unusable sessions to new_chat without secondary retry", () => {
     for (const [reason, copyKey] of [
+      ["agent_error.session_resume_failed", "session_resume_failed"],
       ["agent_error.context_overflow", "context_overflow"],
       ["codex_resume_oversized", "codex_resume_oversized"],
       ["api_invalid_request", "api_invalid_request"],

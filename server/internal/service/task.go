@@ -6075,6 +6075,15 @@ func (s *TaskService) FailClaimedTask(ctx context.Context, task db.AgentTaskQueu
 	return failed, err
 }
 
+func taskFailureMessage(reason, diagnostic string) string {
+	// ACP data can include a session ID and arbitrary runtime metadata. Keep
+	// those out of the run, chat details and system comment, even for old daemons.
+	if reason == taskfailure.ReasonAgentSessionResumeFailed.String() {
+		return "The agent couldn't find the saved session (session/resume, -32603). Check the runtime profile and session store."
+	}
+	return redact.Text(diagnostic)
+}
+
 func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.UUID, report protocol.TaskFailRequest, fence *ClaimGenerationFence) (*db.AgentTaskQueue, bool, error) {
 	// Strip bytes PostgreSQL cannot store before anything else reads errMsg, so
 	// the classifier, the transaction and every downstream consumer see the one
@@ -6107,7 +6116,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// The retry and resume decisions below read the diagnostic as reported.
 	// Every copy that is stored, logged or broadcast is errMsg, filtered.
 	diagnostic := errMsg
-	errMsg = redact.Text(errMsg)
+	errMsg = taskFailureMessage(failureReason, diagnostic)
 
 	// Pre-compute the auto-retry so the retry child can be created inside the
 	// SAME transaction as the fail (MUL-4351). Doing it atomically closes the

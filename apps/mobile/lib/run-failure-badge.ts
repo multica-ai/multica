@@ -43,6 +43,7 @@ export const FAILURE_BADGE_REASONS = new Set([
   "agent_error.provider_server_error",
   "agent_error.provider_network",
   "agent_error.provider_content_filter",
+  "agent_error.session_resume_failed",
   "agent_error.process_failure",
   "agent_error.empty_or_unparseable_output",
   "agent_error.agent_timeout",

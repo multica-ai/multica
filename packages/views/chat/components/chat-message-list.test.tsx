@@ -1861,7 +1861,7 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
   // missed every refined reason and fell through to the generic fallback.
   // A user whose skill bundle download stalled was told only "Something went
   // wrong", and the maintainer debugging it had nothing better to go on.
-  function renderFailure(reason: string) {
+  function renderFailure(reason: string, freshContextMode?: "project" | "in_place") {
     return render(
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         <QueryClientProvider client={new QueryClient()}>
@@ -1877,6 +1877,7 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
                 failure_reason: reason,
               },
             ]}
+            freshContextMode={freshContextMode}
             pendingTask={undefined}
             availability="online"
           />
@@ -1886,6 +1887,17 @@ describe("ChatMessageList failure copy (MUL-5370 regression)", () => {
   }
 
   const FALLBACK = enChat.message_list.failure.fallback;
+
+  it.each([undefined, "project", "in_place"] as const)(
+    "explains a missing agent session in %s chat without claiming context overflow",
+    async (mode) => {
+      renderFailure("agent_error.session_resume_failed", mode);
+      expect(
+        await screen.findByText(enChat.message_list.failure.session_resume_failed),
+      ).toBeInTheDocument();
+      expect(screen.getByText(enChat.message_list.failure_title.session_resume_failed)).toBeInTheDocument();
+    },
+  );
 
   it("explains revoked access with a rebind action rather than a generic retry", async () => {
     renderFailure("runtime_access_revoked");

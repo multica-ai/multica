@@ -135,6 +135,7 @@ Antigravity가 하위 에이전트를 시작하면 상위 실행 기록에 도�
 | `provider_network` | 모델 서비스와의 네트워크 오류 | 자동 재시도됩니다. 계속 발생하면 실행 컴퓨터의 네트워크 확인 |
 | `provider_content_filter` | 모델 서비스의 콘텐츠 필터가 요청 또는 응답을 차단함 | 자동 재시도되지 않습니다. 표현을 바꾸거나 공급자의 콘텐츠 필터 설정 확인 |
 | `model_not_found_or_unavailable` | 모델이 없거나 현재 사용할 수 없음 | 에이전트 설정에서 사용 가능한 모델 선택 |
+| `session_resume_failed` | 에이전트가 저장된 세션을 찾지 못함 | 데몬이 이전과 같은 프로필과 세션 저장소를 사용하는지 확인하거나 새 채팅 시작 |
 | `context_overflow` | 컨텍스트가 모델 window를 초과함 | 태스크 범위를 줄이거나 입력 내용 축소 |
 | `missing_config` | API key 등 필수 설정이 없음 | 에이전트 환경 변수 또는 도구 설정 보완 |
 | `runtime_missing_executable` | AI 코딩 도구 실행 파일을 찾을 수 없음 | 도구를 다시 설치합니다. [AI 코딩 도구 설치](/install-agent-runtime) 참고 |

@@ -79,6 +79,7 @@ const REASON_CLASS: Record<string, FailureClass> = {
   environment_prepare_failed: "runtime",
 
   // The agent process itself produced the failure.
+  "agent_error.session_resume_failed": "agent",
   "agent_error.process_failure": "agent",
   // Codex could not hand its stored thread back within our transport limits.
   // "agent" rather than "runtime": the daemon is healthy and the provider is

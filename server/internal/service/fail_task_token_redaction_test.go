@@ -11,6 +11,15 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
+func TestMissingSessionMessageOmitsRuntimeData(t *testing.T) {
+	const raw = `hermes session/resume failed: session/resume: Internal error (code=-32603, data={"details":"not_found","sessionId":"ses_private","metadata":"private"})`
+	reason := taskfailure.NormalizeDaemonReason(taskfailure.ReasonAgentProviderServerError.String(), raw)
+	got := taskFailureMessage(reason.String(), raw)
+	if !strings.Contains(got, "saved session") || strings.Contains(got, "private") || strings.Contains(got, "data=") {
+		t.Fatalf("unexpected session failure message: %q", got)
+	}
+}
+
 // A failure diagnostic can quote a credential (an HTTP 401 echoing the token,
 // a CLI error printing its own flags). The stored error, the failure comment
 // and the backend log must not keep it, and the failure reason must still be

@@ -135,6 +135,7 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 | `provider_network` | Échec réseau lors de la connexion au fournisseur du modèle | Relance automatique ; vérifiez le réseau de la machine d'exécution si le problème persiste |
 | `provider_content_filter` | Le filtre de contenu du fournisseur du modèle a bloqué la requête ou la réponse | Pas de relance automatique ; reformulez la requête ou vérifiez les paramètres de filtrage du fournisseur |
 | `model_not_found_or_unavailable` | Le modèle n'existe pas ou est actuellement indisponible | Choisissez un modèle disponible dans les paramètres de l'agent |
+| `session_resume_failed` | L’agent ne trouve pas la session enregistrée | Vérifiez que le démon utilise le même profil et le même répertoire de sessions qu’auparavant ou démarrez une nouvelle discussion |
 | `context_overflow` | Le contexte a dépassé la fenêtre du modèle | Réduisez le périmètre de la tâche ou le volume d'entrée |
 | `missing_config` | Une configuration requise, comme une clé API, est manquante | Renseignez les variables d'environnement de l'agent ou la configuration de l'outil |
 | `runtime_missing_executable` | L'exécutable de l'outil de codage IA est introuvable | Réinstallez l'outil ; voir [Installer les outils de codage IA](/install-agent-runtime) |

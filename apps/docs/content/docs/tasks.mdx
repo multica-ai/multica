@@ -135,6 +135,7 @@ The `agent_error.` prefix is omitted in this table.
 | `provider_network` | Network failure reaching the model provider | Retries automatically; check the executing machine's network if it persists |
 | `provider_content_filter` | The model provider's content filter blocked the request or response | Not retried automatically; rephrase the request or review the provider's content filter settings |
 | `model_not_found_or_unavailable` | The model does not exist or is currently unavailable | Pick an available model in the agent settings |
+| `session_resume_failed` | The agent couldn't find the saved session | Check that the daemon is using the original profile and session store, or start a new chat |
 | `context_overflow` | Context exceeded the model window | Narrow the issue scope or reduce the input |
 | `missing_config` | Required configuration such as an API key is missing | Fill in the agent's environment variables or the tool configuration |
 | `runtime_missing_executable` | The AI coding tool's executable was not found | Reinstall the tool; see [Install AI coding tools](/install-agent-runtime) |

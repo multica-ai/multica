@@ -30,7 +30,7 @@
 //     local_directory_missing, invalid_task_identity,
 //     runtime_access_denied
 //
-//   - 14 agent-side values (with `agent_error.` prefix) produced by
+//   - Agent-side values (with `agent_error.` prefix) produced by
 //     Classify(rawError) when the agent process surfaced an error string.
 //     IsAgentError reports membership in this set.
 //
@@ -49,7 +49,7 @@ import "strings"
 // taxonomy change can be made package-wide.
 type Reason string
 
-// agentErrorPrefix marks the 14 sub-reasons that originate inside the
+// agentErrorPrefix marks the sub-reasons that originate inside the
 // agent process (provider error, runner crash, context overflow, etc.)
 // as opposed to the platform-side reasons (queue expiry, runtime
 // offline, sweeper timeout, etc.). IsAgentError uses this prefix so
@@ -257,6 +257,10 @@ const (
 	// the same verdict, so it must not ride provider_network's retries.
 	ReasonAgentProviderContentFilter Reason = "agent_error.provider_content_filter"
 
+	// ReasonAgentSessionResumeFailed: the runtime could not find the saved
+	// session. Only the terminal failure is classified, after any recovery.
+	ReasonAgentSessionResumeFailed Reason = "agent_error.session_resume_failed"
+
 	// ReasonAgentProcessFailure: agent subprocess exited non-zero,
 	// crashed, or returned an unexpected signal. Runner / backend
 	// quality issue.
@@ -343,6 +347,7 @@ var allReasons = []Reason{
 	ReasonAgentProviderContentFilter,
 
 	// Agent process side: agent / runner errors.
+	ReasonAgentSessionResumeFailed,
 	ReasonAgentProcessFailure,
 	ReasonAgentEmptyOrUnparseableOutput,
 	ReasonAgentTimeout,

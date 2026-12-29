@@ -135,6 +135,7 @@ Antigravity 启动子智能体时，主运行会将这次派发记录为一条�
 | `provider_network` | 到模型服务的网络故障 | 会自动重试；持续出现时检查执行电脑的网络 |
 | `provider_content_filter` | 模型服务的内容过滤拦截了请求或回复 | 不会自动重试；换个说法，或检查服务商的内容过滤设置 |
 | `model_not_found_or_unavailable` | 模型不存在或当前不可用 | 在智能体设置中改选可用模型 |
+| `session_resume_failed` | 智能体找不到之前保存的会话 | 检查守护进程是否仍在使用原来的配置和会话存储目录，或新开一个对话 |
 | `context_overflow` | 上下文超出模型窗口 | 缩小任务范围或减少输入内容 |
 | `missing_config` | 缺少 API key 等必需配置 | 补齐智能体环境变量或工具配置 |
 | `runtime_missing_executable` | 找不到 AI 编程工具的可执行文件 | 重新安装该工具，见[安装 AI 编程工具](/install-agent-runtime) |

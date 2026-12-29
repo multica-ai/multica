@@ -40,6 +40,7 @@ export type ChatFailureCopyKey =
   | "iteration_limit"
   | "api_invalid_request"
   | "codex_resume_oversized"
+  | "session_resume_failed"
   | "provider_network"
   | "provider_content_filter"
   | "provider_auth_or_access"
@@ -101,6 +102,7 @@ const REASON_TO_COPY_KEY: Record<string, ChatFailureCopyKey> = {
   "agent_error.provider_quota_limit": "provider_quota_limit",
   "agent_error.provider_capacity_or_rate_limit": "provider_capacity_or_rate_limit",
   "agent_error.provider_server_error": "provider_server_error",
+  "agent_error.session_resume_failed": "session_resume_failed",
   "agent_error.process_failure": "process_failure",
   "agent_error.empty_or_unparseable_output": "empty_or_unparseable_output",
   "agent_error.agent_timeout": "agent_timeout",
@@ -129,6 +131,7 @@ const AGENT_SETTINGS_KEYS: ReadonlySet<ChatFailureCopyKey> = new Set([
 ]);
 
 const NEW_CHAT_KEYS: ReadonlySet<ChatFailureCopyKey> = new Set([
+  "session_resume_failed",
   "context_overflow",
   "codex_resume_oversized",
   "api_invalid_request",

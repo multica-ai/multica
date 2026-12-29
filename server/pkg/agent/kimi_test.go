@@ -222,6 +222,20 @@ func runKimiThinkingTest(t *testing.T, fakePath string, env map[string]string, o
 	}
 }
 
+func TestKimiResumeNotFoundFailure(t *testing.T) {
+	t.Parallel()
+	fakePath := filepath.Join(t.TempDir(), "kimi")
+	const frame = `{"code":-32603,"message":"Internal error","data":{"details":"not_found"}}`
+	writeTestExecutable(t, fakePath, []byte(fakeACPRejectedResumeScript("session/resume", frame)))
+	result := runKimiThinkingTest(t, fakePath, nil, ExecOptions{ResumeSessionID: "ses_missing"})
+	if result.Status != "failed" || result.ResumeRejected {
+		t.Fatalf("status = %q, ResumeRejected = %v, want terminal failure without retry", result.Status, result.ResumeRejected)
+	}
+	if got := taskfailure.Classify(result.Error); got != taskfailure.ReasonAgentSessionResumeFailed {
+		t.Errorf("Classify(%q) = %q, want a session resume failure", result.Error, got)
+	}
+}
+
 func TestKimiBackendSetsThinkingLevelBeforePrompt(t *testing.T) {
 	t.Parallel()
 	recordPath := filepath.Join(t.TempDir(), "requests.jsonl")

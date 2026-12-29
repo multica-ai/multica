@@ -1117,6 +1117,34 @@ func TestBackendResumeContinuityNoticeSuppressedWhenPromptAlreadyHasIt(t *testin
 	}
 }
 
+func TestHermesResumeNotFoundFinalResult(t *testing.T) {
+	t.Parallel()
+	first := agent.Result{
+		Status:         "failed",
+		ResumeRejected: true,
+		Error:          `hermes session/resume failed: session/resume: Internal error (code=-32603, data={"details":"not_found"})`,
+	}
+	if !shouldRetryWithFreshSession(first, "ses_missing", 0, "hermes") {
+		t.Fatal("Hermes should still retry the rejected resume")
+	}
+	for _, tc := range []struct {
+		retry agent.Result
+		want  taskfailure.Reason
+	}{
+		{agent.Result{Status: "completed", SessionID: "ses_new"}, ""},
+		{agent.Result{Status: "failed", SessionID: "ses_new", Error: "hermes session/prompt failed: HTTP 503"}, taskfailure.ReasonAgentProviderServerError},
+		{agent.Result{Status: "failed", Error: "session/new failed"}, taskfailure.ReasonAgentSessionResumeFailed},
+	} {
+		final, _ := reconcileFreshRetryResult(first, nil, 0, tc.retry, 0, nil)
+		if final.Status != tc.retry.Status {
+			t.Fatalf("status = %q, want %q", final.Status, tc.retry.Status)
+		}
+		if final.Status == "failed" && taskfailure.Classify(final.Error) != tc.want {
+			t.Errorf("Classify(%q) = %q, want %q", final.Error, taskfailure.Classify(final.Error), tc.want)
+		}
+	}
+}
+
 // TestReconcileFreshRetryResult locks the GH #5975 review must-fix: the
 // poisoned prior session id (carried only on the first result) must never be
 // grafted onto the fresh retry's result, and a fresh retry that does not

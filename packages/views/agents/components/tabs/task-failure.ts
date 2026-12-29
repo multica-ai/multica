@@ -37,6 +37,7 @@ export const FAILURE_REASON_I18N_KEYS = {
   "agent_error.provider_content_filter": "agent_error_provider_content_filter",
 
   // Agent process side — agent / runner.
+  "agent_error.session_resume_failed": "agent_error_session_resume_failed",
   "agent_error.process_failure": "agent_error_process_failure",
   "agent_error.empty_or_unparseable_output":
     "agent_error_empty_or_unparseable_output",

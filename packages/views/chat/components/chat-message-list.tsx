@@ -2057,8 +2057,11 @@ function FailureBubble({
   const isActionNeeded = meta.category === "action";
   const cleanedRawError = useMemo(() => formatRawErrorForDisplay(rawError), [rawError]);
 
+  // A missing session does not trigger the server's context-overflow reset.
   const isInPlaceFreshContext =
-    meta.recovery === "new_chat" && freshContextMode !== "new_chat";
+    meta.recovery === "new_chat" &&
+    meta.copyKey !== "session_resume_failed" &&
+    freshContextMode !== "new_chat";
   const title = t(($) => $.message_list.failure_title[meta.copyKey]);
   const guidance = isInPlaceFreshContext
     ? freshContextMode === "project"

@@ -87,6 +87,27 @@ func isProviderContentFilter(lower string) bool {
 	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
 }
 
+// Match the complete error from ACP backends that call session/resume.
+// The same RPC code and data can come from a prompt or a provider request.
+// Keep the JSON case-sensitive and never search quoted input for the token.
+func isACPResumeNotFound(message string) bool {
+	backend, data, ok := strings.Cut(message, " session/resume failed: session/resume: Internal error (code=-32603, data=")
+	if !ok {
+		return false
+	}
+	switch backend {
+	case "hermes", "kimi", "qoder", "reasonix", "zeroclaw":
+	default:
+		return false
+	}
+	data, ok = strings.CutSuffix(data, ")")
+	if !ok {
+		return false
+	}
+	var payload map[string]any
+	return json.Unmarshal([]byte(data), &payload) == nil && payload["details"] == "not_found"
+}
+
 // Trae wraps both access denials and unrelated provider failures in the same
 // prompt error. Require an explicit denial in the RPC data's message.
 func isTraePromptResourceDenied(message string) bool {
@@ -274,6 +295,9 @@ func Classify(rawError string) Reason {
 		// callers should never hand us empty input — if they do, the
 		// safest landing is the catchall.
 		return ReasonAgentUnknown
+	}
+	if isACPResumeNotFound(trimmed) {
+		return ReasonAgentSessionResumeFailed
 	}
 	if isTraePromptResourceDenied(trimmed) {
 		return ReasonAgentProviderAuthOrAccess
@@ -1124,6 +1148,9 @@ func NormalizeDaemonReason(reason, rawError string) Reason {
 	lowerError := strings.ToLower(strings.TrimSpace(rawError))
 	switch Reason(reason) {
 	case "", "agent_error", ReasonAgentUnknown, ReasonAgentProviderServerError:
+		if isACPResumeNotFound(strings.TrimSpace(rawError)) {
+			return ReasonAgentSessionResumeFailed
+		}
 		if refined := classifyTraePromptStreamFailure(lowerError); refined != "" {
 			return refined
 		}
