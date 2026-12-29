@@ -67,7 +67,10 @@ func TestProbeAgentCLIsDiscoversWindowsZCodeDesktop(t *testing.T) {
 		{name: "invalid override", perUser: complete, override: "missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			write := func(path string) string {
 				t.Helper()
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
