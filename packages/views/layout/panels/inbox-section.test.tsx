@@ -241,6 +241,17 @@ describe("InboxSection", () => {
     expect(rows()[1]!.querySelector("[data-mc='unread-dot']")).toBeNull();
   });
 
+  it("titles limit notices in the reader's locale, not by the server's English copy", () => {
+    renderSection(
+      (["autopilot_quota_exceeded", "app_tool_calls_quota_exceeded", "storage_quota_exceeded"] as const).map((type) =>
+        item({ id: type, issue_id: null, type, title: "Server title" }),
+      ),
+    );
+    expect(screen.queryByText("Server title")).toBeNull();
+    expect(screen.getByText("Attachment storage limit reached")).toBeInTheDocument();
+    expect(screen.getByText("App call limit reached")).toBeInTheDocument();
+  });
+
   it("opens every notification on the Inbox page, an issue's by the issue and an issue-less one by its own id", () => {
     renderSection([
       item({ id: "n1", issue_id: "issue-a", title: "Commented", details: { comment_id: "c-1" } }),

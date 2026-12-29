@@ -710,7 +710,7 @@ function AddTriggerDialog({
               <SegmentedToggle
                 value={kind}
                 onChange={setKind}
-                buttonClassName="px-3 py-1.5 text-body"
+                buttonClassName="px-3 py-1.5 text-body whitespace-nowrap"
                 options={[
                   [
                     "schedule",

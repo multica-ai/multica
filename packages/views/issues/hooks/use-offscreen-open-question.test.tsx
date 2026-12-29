@@ -1,11 +1,16 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { memo, useCallback, useLayoutEffect, useRef } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TimelineEntry } from "@multica/core/types";
 import {
   OpenQuestionVisibilityProvider,
   useOffscreenOpenQuestion,
+  useOpenQuestionCardRegistry,
   useRegisterOpenQuestionCard,
+  useTimelineRangeChannel,
+  type OpenQuestionCardRegistry,
+  type TimelineRangeSubscription,
+  type TimelineVisibleRange,
 } from "./use-offscreen-open-question";
 
 type ObserverCallback = IntersectionObserverCallback;
@@ -176,6 +181,7 @@ describe("useOffscreenOpenQuestion", () => {
   });
 
   afterEach(() => {
+    cleanup();
     scroller.remove();
     globalThis.IntersectionObserver = originalIO;
   });
@@ -382,5 +388,147 @@ describe("useOffscreenOpenQuestion", () => {
       composer.remove();
       globalThis.ResizeObserver = originalRO;
     }
+  });
+
+  it("isolates Virtuoso range updates behind useTimelineRangeChannel without re-rendering the host or idle subscribers", () => {
+    let hostRenders = 0;
+    let slotRenders = 0;
+    let latestReportRange: ((range: TimelineVisibleRange) => void) | null = null;
+
+    const IsolatedSlot = memo(function IsolatedSlot({
+      issueId,
+      openQuestions,
+      scrollContainerEl,
+      targetRowIndex,
+      timelineItemCount,
+      visibleRangeSubscription,
+      cardRegistry,
+    }: {
+      issueId: string;
+      openQuestions: TimelineEntry[];
+      scrollContainerEl: HTMLElement | null;
+      targetRowIndex: number;
+      timelineItemCount: number;
+      visibleRangeSubscription: TimelineRangeSubscription;
+      cardRegistry: OpenQuestionCardRegistry;
+    }) {
+      slotRenders += 1;
+      const state = useOffscreenOpenQuestion({
+        issueId,
+        openQuestions,
+        scrollContainerEl,
+        targetRowIndex,
+        visibleRangeSubscription,
+        cardRegistry,
+        timelineItemCount,
+        enabled: true,
+      });
+      return (
+        <div
+          data-testid="isolated-state"
+          data-visible={String(state.visible)}
+          data-direction={state.direction}
+        />
+      );
+    });
+
+    function Host({
+      issueId,
+      openQuestions,
+      targetRowIndex,
+      mountedCards = [],
+    }: {
+      issueId: string;
+      openQuestions: TimelineEntry[];
+      targetRowIndex: number;
+      mountedCards?: { id: string; top: number; bottom: number }[];
+    }) {
+      hostRenders += 1;
+      const { subscription, reportRange } = useTimelineRangeChannel(issueId);
+      const registry = useOpenQuestionCardRegistry();
+      latestReportRange = reportRange;
+      return (
+        <OpenQuestionVisibilityProvider value={registry.registerCard}>
+          {mountedCards.map((c) => (
+            <MockCard key={c.id} id={c.id} top={c.top} bottom={c.bottom} />
+          ))}
+          {openQuestions.length > 0 && (
+            <IsolatedSlot
+              key={issueId}
+              issueId={issueId}
+              openQuestions={openQuestions}
+              scrollContainerEl={scroller}
+              targetRowIndex={targetRowIndex}
+              timelineItemCount={60}
+              visibleRangeSubscription={subscription}
+              cardRegistry={registry}
+            />
+          )}
+        </OpenQuestionVisibilityProvider>
+      );
+    }
+
+    // 1. Long list with no open questions: 50 range updates trigger 0 host re-renders and 0 observers.
+    const { rerender } = render(
+      <Host issueId="issue-plain" openQuestions={[]} targetRowIndex={-1} />,
+    );
+    expect(hostRenders).toBe(1);
+    expect(slotRenders).toBe(0);
+    expect(FakeIntersectionObserver.instances).toHaveLength(0);
+
+    act(() => {
+      for (let i = 0; i < 50; i++) {
+        latestReportRange!({ startIndex: i, endIndex: i + 4 });
+      }
+    });
+    expect(hostRenders).toBe(1);
+    expect(FakeIntersectionObserver.instances).toHaveLength(0);
+
+    // 2. Switch to an issue with an open question at row 10: range resets to unsettled first.
+    const q1 = makeQuestion("q-1");
+    rerender(<Host issueId="issue-q" openQuestions={[q1]} targetRowIndex={10} />);
+    expect(hostRenders).toBe(2);
+    expect(screen.getByTestId("isolated-state").getAttribute("data-visible")).toBe("false");
+
+    // First range settles with question below viewport -> pill shows pointing below.
+    act(() => {
+      latestReportRange!({ startIndex: 0, endIndex: 4 });
+    });
+    expect(hostRenders).toBe(2);
+    expect(screen.getByTestId("isolated-state").getAttribute("data-visible")).toBe("true");
+    expect(screen.getByTestId("isolated-state").getAttribute("data-direction")).toBe("below");
+
+    // Scrolling through 4 more ranges while still above row 10 causes 0 extra renders of host OR slot.
+    const slotRendersAfterBelow = slotRenders;
+    act(() => {
+      latestReportRange!({ startIndex: 1, endIndex: 5 });
+      latestReportRange!({ startIndex: 2, endIndex: 6 });
+      latestReportRange!({ startIndex: 3, endIndex: 7 });
+      latestReportRange!({ startIndex: 4, endIndex: 8 });
+    });
+    expect(hostRenders).toBe(2);
+    expect(slotRenders).toBe(slotRendersAfterBelow);
+
+    // Crossing past row 10 flips direction to "above", still without re-rendering the host.
+    act(() => {
+      latestReportRange!({ startIndex: 12, endIndex: 16 });
+    });
+    expect(hostRenders).toBe(2);
+    expect(screen.getByTestId("isolated-state").getAttribute("data-direction")).toBe("above");
+
+    // Continuing to scroll past rows 13..55 causes 0 extra renders of host OR slot.
+    const slotRendersAfterAbove = slotRenders;
+    act(() => {
+      for (let i = 13; i < 55; i++) {
+        latestReportRange!({ startIndex: i, endIndex: i + 4 });
+      }
+    });
+    expect(hostRenders).toBe(2);
+    expect(slotRenders).toBe(slotRendersAfterAbove);
+
+    // Switching to a third issue resets the channel synchronously so it waits for settlement again.
+    const q2 = makeQuestion("q-2");
+    rerender(<Host issueId="issue-q2" openQuestions={[q2]} targetRowIndex={0} />);
+    expect(screen.getByTestId("isolated-state").getAttribute("data-visible")).toBe("false");
   });
 });

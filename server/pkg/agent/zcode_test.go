@@ -16,6 +16,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // The fakes below are minimal `zcode app-server` implementations written as
@@ -662,6 +664,61 @@ func TestZcodePermissionAndUnknownReverseRequests(t *testing.T) {
 	c.handleLine(`{"method":"state.updated","params":{}}`)
 	if buf.String() != "" {
 		t.Fatalf("expected no response to plain notifications, got %q", buf.String())
+	}
+}
+
+// TestZcodeRejectedCredentialRequestExplainsFailure covers ZCode account
+// sign-in (GH #11763): the run fails with ZCode's own text, which never mentions
+// credentials, so the rejected request has to explain it. The explanation needs
+// both the rejection and a failure.
+func TestZcodeRejectedCredentialRequestExplainsFailure(t *testing.T) {
+	t.Parallel()
+	const (
+		zcodeError = "Select a model before continuing (code CONFIGURATION_ERROR)"
+		explained  = zcodeError + " [multica] " + taskfailure.ZcodeAccountSignInHint
+	)
+	request := func(method string) string {
+		return `      printf '{"id":"server-8","method":"` + method + `","params":{"ciphertext":"do-not-log"}}\n'
+      IFS= read -r reply
+`
+	}
+	failed := zcodeEventFrame(6, "turn.failed", `{"error":{"message":"Select a model before continuing","code":"CONFIGURATION_ERROR"}}`)
+	completed := zcodeEventFrame(6, "turn.completed", `{"response":"ok","resultType":"success"}`)
+	sendRejected := strings.Replace(fakeZcodeHappyScript(""), `  case "$line" in`, `  case "$line" in
+    *'"method":"session/send"'*)
+`+request("interaction/requestCredentialCipher")+`      printf '{"id":%s,"error":{"code":-32603,"message":"no model"}}\n' "$id"
+      ;;`, 1)
+
+	for _, tc := range []struct {
+		name, script, method, status, wantError string
+	}{
+		{"rejected then failed", fakeZcodeHappyScript(request("interaction/requestCredentialCipher") + failed), "interaction/requestCredentialCipher", "failed", explained},
+		{"rejected then send refused", sendRejected, "interaction/requestCredentialCipher", "failed", "zcode session/send failed: rpc error -32603: no model [multica] " + taskfailure.ZcodeAccountSignInHint},
+		{"another request rejected then failed", fakeZcodeHappyScript(request("interaction/browserList") + failed), "interaction/browserList", "failed", zcodeError},
+		{"rejected then completed", fakeZcodeHappyScript(request("interaction/requestCredentialCipher") + completed), "interaction/requestCredentialCipher", "completed", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logs syncBuffer
+			backend, err := New("zcode", Config{
+				ExecutablePath: writeFakeZcodeScript(t, tc.script),
+				Logger:         slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(context.Background(), "prompt", ExecOptions{Cwd: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := collectZcodeSession(t, session)
+			if res.Status != tc.status || res.Error != tc.wantError {
+				t.Fatalf("got status=%q error=%q, want status=%q error=%q", res.Status, res.Error, tc.status, tc.wantError)
+			}
+			if got := logs.String(); !strings.Contains(got, "method="+tc.method) || strings.Contains(got, "do-not-log") {
+				t.Fatalf("log must name the rejected method and omit its params:\n%s", got)
+			}
+		})
 	}
 }
 

@@ -29,7 +29,11 @@ import { Image as RNImage, Pressable, View } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import type { Attachment } from "@multica/core/types";
 import { matchAttachmentByURL } from "@multica/core/attachments/image-sequence";
-import { resolveAttachmentUrl } from "@/lib/attachment-url";
+import { getApiToken, subscribeApiToken } from "@/data/auth-token";
+import {
+  buildAttachmentImageSource,
+  resolveAttachmentUrl,
+} from "@/lib/attachment-url";
 import { useLightbox } from "./lightbox-provider";
 import { useImageSequence } from "./image-sequence";
 
@@ -42,7 +46,23 @@ interface Props {
 export function MarkdownImage({ uri, attachments }: Props) {
   const { open } = useLightbox();
   const sequence = useImageSequence();
-  const [aspect, setAspect] = useState<number | null>(null);
+  const [token, setToken] = useState<string | null>(getApiToken());
+
+  useEffect(() => {
+    setToken(getApiToken());
+    return subscribeApiToken(() => setToken(getApiToken()));
+  }, []);
+
+  const match = useMemo(
+    () => matchAttachmentByURL(uri, attachments),
+    [uri, attachments],
+  );
+  const metadataAspect =
+    match?.width && match?.height && match.width > 0 && match.height > 0
+      ? match.width / match.height
+      : null;
+
+  const [aspect, setAspect] = useState<number | null>(metadataAspect);
 
   const resolvedUri = useMemo(() => {
     // mc://file/<id> → look up the matching attachment's loadable URL.
@@ -53,44 +73,65 @@ export function MarkdownImage({ uri, attachments }: Props) {
     // builder uses, so the URI a tap reports is byte-identical to the one
     // `ImageSequenceProvider` put in the array — otherwise the lightbox could
     // not find its position and would silently drop back to a single image.
-    const match = matchAttachmentByURL(uri, attachments);
     const candidate: string | null | undefined = match
       ? match.download_url || match.markdown_url || match.url
       : uri;
     // The backend may return a server-relative `download_url` (e.g.
-    // `/api/attachments/{id}/download`) when no CloudFront signer is
-    // configured — see MUL-2976. RN's image loader has no document
-    // origin to resolve against, so prepend `EXPO_PUBLIC_API_URL` for
-    // server-relative paths and let absolute URLs / external links pass
+    // `/api/attachments/{id}/download`) for project-chat attachments or
+    // non-CloudFront deployments — see MUL-2976. RN's image loader has no
+    // document origin to resolve against, so prepend `EXPO_PUBLIC_API_URL`
+    // for server-relative paths and let absolute URLs / external links pass
     // through unchanged.
     return resolveAttachmentUrl(candidate) ?? uri;
-  }, [uri, attachments]);
+  }, [uri, match]);
+
+  const { source, isPrivateApiDownload } = useMemo(
+    () => buildAttachmentImageSource(resolvedUri, token),
+    [resolvedUri, token],
+  );
 
   useEffect(() => {
+    if (metadataAspect) {
+      setAspect(metadataAspect);
+      return;
+    }
     let cancelled = false;
-    RNImage.getSize(
-      resolvedUri,
-      (w, h) => {
-        if (cancelled || !w || !h) return;
-        setAspect(w / h);
-      },
-      () => {
-        // Network failure / decode failure / 404 / unknown URI scheme
-        // (e.g. unresolved mc://) — keep the 16:9 fallback so the slot
-        // still shows the muted background instead of collapsing.
-        if (!cancelled) setAspect(16 / 9);
-      },
-    );
+    const onSuccess = (w: number, h: number) => {
+      if (cancelled || !w || !h) return;
+      setAspect(w / h);
+    };
+    const onFailure = () => {
+      // Network failure / decode failure / 404 / unknown URI scheme
+      // (e.g. unresolved mc://) — keep the 16:9 fallback so the slot
+      // still shows the muted background instead of collapsing.
+      if (!cancelled) setAspect(16 / 9);
+    };
+    if (source.headers && typeof RNImage.getSizeWithHeaders === "function") {
+      RNImage.getSizeWithHeaders(
+        source.uri,
+        source.headers,
+        onSuccess,
+        onFailure,
+      );
+    } else if (!isPrivateApiDownload) {
+      RNImage.getSize(source.uri, onSuccess, onFailure);
+    }
     return () => {
       cancelled = true;
     };
-  }, [resolvedUri]);
+  }, [source.uri, source.headers, isPrivateApiDownload, metadataAspect]);
 
   return (
     <Pressable onPress={() => open(resolvedUri, sequence)}>
       <View className="rounded-lg overflow-hidden bg-muted">
         <ExpoImage
-          source={{ uri: resolvedUri }}
+          source={source}
+          cachePolicy={isPrivateApiDownload ? "none" : undefined}
+          onLoad={(e) => {
+            const w = e.source?.width;
+            const h = e.source?.height;
+            if (w && h && w > 0 && h > 0) setAspect(w / h);
+          }}
           style={{ width: "100%", aspectRatio: aspect ?? 16 / 9 }}
           contentFit="contain"
           transition={150}

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
-import { CoreProvider } from "@multica/core/platform";
+import { CoreProvider, clearBrowserPush } from "@multica/core/platform";
 import { installUserTimingCap } from "@multica/core/diagnostics";
 import { registerEE } from "@multica/ee";
 import { createBrowserCookieLocaleAdapter } from "@multica/core/i18n/browser";
@@ -97,7 +97,8 @@ export function WebProviders({
             wsUrl={wsUrl || deriveWsUrl()}
             cookieAuth={cookieAuth}
             onLogin={setLoggedInCookie}
-            onLogout={clearLoggedInCookie}
+            onLogout={() => { clearLoggedInCookie(); void clearBrowserPush(); }}
+            onSessionExpired={() => { void clearBrowserPush(); }}
             identity={identity}
             locale={locale}
             resources={resources}

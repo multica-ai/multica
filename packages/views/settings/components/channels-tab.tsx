@@ -87,29 +87,31 @@ export function ChannelsTab() {
             <div
               key={id}
               {...{ [SETTINGS_ANCHOR_ATTR]: id }}
-              className="flex flex-wrap items-center gap-3 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-4 scroll-mt-6 transition-colors duration-700 data-[flash=true]:bg-surface-selected"
             >
-              <IntegrationChannelIcon channel={id} />
-              <div className="min-w-0 shrink-0">
-                <span className="block text-body font-medium leading-5">
-                  {t(($) => $[id].section_title)}
-                </span>
-                <span className="block text-caption leading-4 text-muted-foreground">
-                  {OWNER_OR_ADMIN_CHANNELS.has(id)
-                    ? t(($) => $.channels.owner_or_admin)
-                    : t(($) => $.channels.admin_only)}
-                </span>
+              <div className="flex min-w-0 flex-1 basis-48 items-center gap-3 sm:flex-initial">
+                <IntegrationChannelIcon channel={id} />
+                <div className="min-w-0 flex-1">
+                  <span className="block text-body font-medium leading-5">
+                    {t(($) => $[id].section_title)}
+                  </span>
+                  <span className="block text-caption leading-4 text-muted-foreground">
+                    {OWNER_OR_ADMIN_CHANNELS.has(id)
+                      ? t(($) => $.channels.owner_or_admin)
+                      : t(($) => $.channels.admin_only)}
+                  </span>
+                </div>
               </div>
-              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right">
+              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 text-right sm:flex-1 sm:basis-40">
                 {query.isError || agentsQuery.isError ? (
                   <span
                     role="alert"
-                    className="text-caption text-muted-foreground"
+                    className="whitespace-nowrap text-caption text-muted-foreground"
                   >
                     {t(($) => $.integrations.status_unknown)}
                   </span>
                 ) : query.isPending || agentsQuery.isPending ? (
-                  <span className="text-caption text-muted-foreground">
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
                     {t(($) => $.integrations.status_loading)}
                   </span>
                 ) : connectedAgents.length || orphaned.length ? (
@@ -129,18 +131,18 @@ export function ChannelsTab() {
                     </AppLink>
                   ))
                 ) : !query.data?.configured && isAdmin ? (
-                  <span className="text-caption text-muted-foreground">
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
                     {t(($) => $.channels.unavailable)}
                   </span>
                 ) : (
-                  <span className="text-caption text-muted-foreground">
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
                     {t(($) => $.channels.disconnected)}
                   </span>
                 )}
                 {orphaned.map((entry) => (
                   <span
                     key={entry.installation.id}
-                    className="inline-flex items-center gap-2 text-caption text-muted-foreground"
+                    className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-caption text-muted-foreground"
                   >
                     {t(($) => $.channels.agent_unavailable)}
                     <Button
@@ -157,7 +159,7 @@ export function ChannelsTab() {
                 !query.isError &&
                 !query.data?.configured &&
                 isAdmin ? (
-                  <span className="text-caption text-muted-foreground">
+                  <span className="whitespace-nowrap text-caption text-muted-foreground">
                     · {t(($) => $.channels.unavailable)}
                   </span>
                 ) : null}
@@ -166,6 +168,7 @@ export function ChannelsTab() {
                 <Button
                   size="xs"
                   variant="outline"
+                  className="ml-auto shrink-0 sm:ml-0"
                   onClick={() => void query.refetch()}
                 >
                   {t(($) => $.lark.install_retry)}
@@ -174,6 +177,7 @@ export function ChannelsTab() {
                 <Button
                   size="sm"
                   variant="outline"
+                  className="ml-auto shrink-0 sm:ml-0"
                   disabled={
                     !agents.some(
                       (agent) =>

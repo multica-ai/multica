@@ -469,13 +469,14 @@ function handleDeepLink(url: string): void {
       return;
     }
 
-    // multica://open/{issue,chat,project,doc}?url=…
+    // multica://open/{issue,chat,project,doc,settings}?url=…
     if (
       parsed.hostname === "open" &&
       (parsed.pathname === "/issue" ||
         parsed.pathname === "/chat" ||
         parsed.pathname === "/project" ||
-        parsed.pathname === "/doc")
+        parsed.pathname === "/doc" ||
+        parsed.pathname === "/settings")
     ) {
       // Keep the source instance in the payload. The authenticated renderer
       // validates it against runtime config before opening a workspace tab.

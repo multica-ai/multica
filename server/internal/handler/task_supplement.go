@@ -128,11 +128,25 @@ type taskSupplementReceiptResponse struct {
 	DeliveredAt   *string `json:"supplement_delivered_at,omitempty"`
 }
 
+// supplementFailureReason maps turn_missed, which only the server and daemon
+// use, to what clients know: still in flight while the run is active, then the
+// ordinary turn_ended failure with its manual resend.
+func supplementFailureReason(status string, reason pgtype.Text) *string {
+	if reason.String != protocol.TaskSupplementFailureTurnMissed {
+		return textToPtr(reason)
+	}
+	if status != "failed" {
+		return nil
+	}
+	ended := protocol.TaskSupplementFailureTurnEnded
+	return &ended
+}
+
 func supplementReceipt(s db.TaskSupplement) taskSupplementReceiptResponse {
 	return taskSupplementReceiptResponse{
 		TaskID:        uuidToString(s.TaskID),
 		Status:        s.Status,
-		FailureReason: textToPtr(s.FailureReason),
+		FailureReason: supplementFailureReason(s.Status, s.FailureReason),
 		DeliveredAt:   timestampToPtr(s.DeliveredAt),
 	}
 }
@@ -166,7 +180,7 @@ func (h *Handler) listCommentSupplements(ctx context.Context, workspaceID pgtype
 			TaskID:        uuidToString(row.TaskID),
 			AgentID:       uuidToString(row.AgentID),
 			Status:        row.Status,
-			FailureReason: textToPtr(row.FailureReason),
+			FailureReason: supplementFailureReason(row.Status, row.FailureReason),
 			DeliveredAt:   timestampToPtr(row.DeliveredAt),
 		})
 	}
@@ -458,7 +472,7 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 	service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), "member", uuidToString(authorID), payload)
 	h.notifyTaskSupplementAvailable(r.Context(), task)
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
+	h.archiveActorInboxOnAgentComment(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), "member", uuidToString(authorID), comment.CreatedAt)
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -680,7 +694,7 @@ func (h *Handler) ClaimTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		wsCtx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{
 			WorkspaceID: workspaceID,
 		})
-		if !featureflags.MulticaV1Enabled(wsCtx, h.FeatureFlags) {
+		if !featureflags.ProjectWorkbenchEnabled(wsCtx, h.FeatureFlags) {
 			h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 			writeJSON(w, http.StatusOK, map[string]any{})
 			return
@@ -884,7 +898,8 @@ func stableTaskSupplementFailureReason(reason string) string {
 	reason = strings.TrimSpace(sanitizeNullBytes(reason))
 	switch reason {
 	case protocol.TaskSupplementFailureTurnNotStarted, protocol.TaskSupplementFailureTimeout,
-		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureProviderRejected:
+		protocol.TaskSupplementFailureTurnEnded, protocol.TaskSupplementFailureTurnMissed,
+		protocol.TaskSupplementFailureProviderRejected:
 		return reason
 	default:
 		// Provider and Go errors are private daemon diagnostics. Never persist or

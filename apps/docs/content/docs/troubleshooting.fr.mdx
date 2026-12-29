@@ -186,6 +186,24 @@ Pour un seul agent, ajoutez les variables de proxy requises par son outil dans [
 Ces réglages s’appliquent uniquement au processus de l’outil de cet agent, pas au daemon. Si le daemon a besoin du proxy pour joindre le serveur Multica ou pour récupérer la liste à jour des modèles (il la récupère avec son propre environnement), configurez son environnement de lancement séparément. Pour un daemon lancé à l’ouverture de session, voir [Démarrage à l’ouverture de session](/daemon-runtimes#autostart).
 
 </Accordion>
+<Accordion title="La mise à jour du CLI échoue avec permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+Si `multica update`, **Mettre à jour** sur la page **Runtimes** ou la mise à jour automatique du daemon échoue avec `create temp file: open /usr/local/bin/multica-update-…: permission denied`, votre utilisateur ne peut pas écrire dans le répertoire où se trouve le CLI. Une mise à jour remplace le CLI dans son propre répertoire, avec les droits de l'utilisateur qui l'exécute. Les versions précédentes du script d'installation utilisaient `sudo` pour placer le CLI dans `/usr/local/bin`.
+
+**Si vous êtes seul à utiliser ce CLI**, déplacez-le dans votre répertoire personnel. Attendez la fin des tâches en cours, puis exécutez :
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Ajoutez la ligne `export` à `~/.bashrc` ou `~/.zshrc` pour que les nouveaux terminaux trouvent le CLI. Le redémarrage met aussi à jour le chemin utilisé par le [démarrage à l'ouverture de session](/daemon-runtimes#autostart). Si vous utilisez des profils nommés, exécutez `multica daemon restart --profile <name>` pour chacun d'eux.
+
+**Si plusieurs comptes partagent ce CLI**, laissez-le en place et demandez à un administrateur de relancer le [script d'installation](/cli). Le script met le CLI à jour au même endroit avec `sudo`. Pour arrêter les mises à jour automatiques qui échouent, chaque compte peut exécuter `multica config set disable_auto_update true`, puis `multica daemon restart`.
+
+</Accordion>
 <Accordion title="Les exécutions se bloquent sur macOS après une mise à jour du CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
 
 Après la mise à jour du CLI `multica` installé avec Homebrew, par `brew upgrade`, `multica update`, **Mettre à jour** sur la page **Runtimes** ou la mise à jour automatique du daemon, une exécution qui lit `~/Desktop`, `~/Documents`, `~/Downloads`, iCloud Drive ou un autre dossier protégé peut cesser de progresser : le processus de l'agent n'utilise plus de CPU, et l'exécution ne se termine ni n'échoue.

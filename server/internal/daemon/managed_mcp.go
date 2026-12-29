@@ -1,5 +1,10 @@
 package daemon
 
+import (
+	"encoding/json"
+	"reflect"
+)
+
 // A run whose runtime cannot load a Multica-managed MCP set
 // (agent.LoadsManagedMcp) must not receive the MCP servers Multica adds on its
 // own: the Connected Apps gateway and per-app servers the server merged into
@@ -22,4 +27,25 @@ func markAppsWithoutManagedMcp(apps []ConnectedAppData) []ConnectedAppData {
 		marked[i] = app
 	}
 	return marked
+}
+
+// appsOverlayMcpServers names the servers in config that the Connected Apps
+// merge put there: the ones withoutApps lacks or holds with another entry,
+// since the overlay replaces a server the user configured under the same name.
+func appsOverlayMcpServers(config, withoutApps json.RawMessage) []string {
+	servers := func(raw json.RawMessage) map[string]any {
+		var doc struct {
+			McpServers map[string]any `json:"mcpServers"`
+		}
+		_ = json.Unmarshal(raw, &doc)
+		return doc.McpServers
+	}
+	configured := servers(withoutApps)
+	var names []string
+	for name, entry := range servers(config) {
+		if own, ok := configured[name]; !ok || !reflect.DeepEqual(own, entry) {
+			names = append(names, name)
+		}
+	}
+	return names
 }

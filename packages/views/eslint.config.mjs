@@ -6,6 +6,7 @@ import { NO_FULL_PAGE_NAVIGATION } from "@multica/eslint-config/full-page-naviga
 import { NO_SYSTEM_ONLY_REDUCED_MOTION } from "@multica/eslint-config/reduced-motion";
 import i18next from "eslint-plugin-i18next";
 import {
+  NO_IMPLICIT_LOCALE,
   NO_UNTRANSLATED_ATTRIBUTES,
   NO_UNTRANSLATED_TOAST,
 } from "./eslint-i18n-guard.mjs";
@@ -62,6 +63,7 @@ export default [
         "error",
         NO_UNTRANSLATED_ATTRIBUTES,
         NO_UNTRANSLATED_TOAST,
+        NO_IMPLICIT_LOCALE,
         NO_ROUND_CONTROLS,
         NO_RAW_CHECKBOX,
         NO_FULL_PAGE_NAVIGATION,

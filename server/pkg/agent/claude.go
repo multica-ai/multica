@@ -69,6 +69,9 @@ func claudeReportsCommandLifecycle(version string) bool {
 // with --output-format stream-json.
 type claudeBackend struct {
 	cfg Config
+	// reportedMCPServers holds each server name and status already reported, so
+	// a repeated init event or a relaunch within the run stays silent.
+	reportedMCPServers sync.Map
 }
 
 func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
@@ -720,6 +723,9 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		sid := t.sessionID
 		t.mu.Unlock()
 		trySend(t.msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sid})
+		if msg.Subtype == "init" {
+			t.backend.reportMCPStartup(t.msgCh, msg.MCPServers)
+		}
 		if end {
 			t.endTurn(failed)
 		}
@@ -1342,6 +1348,40 @@ func claudeMapHasAsyncLaunchStatus(value map[string]any) bool {
 	return ok && status == "async_launched"
 }
 
+// reportMCPStartup posts a notice for each MCP server Claude Code started the
+// session without. The run goes on, and only the init event names the servers.
+func (b *claudeBackend) reportMCPStartup(ch chan<- Message, raw json.RawMessage) {
+	// Only these two fields are read: an entry can also carry the raw error and
+	// connection details.
+	var servers []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &servers) != nil {
+		return
+	}
+	for _, server := range servers {
+		var problem string
+		switch server.Status {
+		case "needs-auth":
+			problem = "requires authentication. Reconnect it before using its tools."
+		case "failed":
+			problem = "failed to start."
+		default:
+			continue
+		}
+		if _, reported := b.reportedMCPServers.LoadOrStore(server.Name+"\x00"+server.Status, struct{}{}); reported {
+			continue
+		}
+		// A name that looks like it holds a credential is left out.
+		label := "An MCP server"
+		if name := strings.TrimSpace(server.Name); name != "" && sanitizeAgentDiagnostic(name) == name && !urlUserinfoRe.MatchString(name) {
+			label = "MCP server " + name
+		}
+		trySend(ch, Message{Type: MessageNotice, Content: "Warning: " + label + " " + problem})
+	}
+}
+
 // ── Claude SDK JSON types ──
 
 type claudeSDKMessage struct {
@@ -1369,6 +1409,9 @@ type claudeSDKMessage struct {
 
 	// log fields
 	Log *claudeLogEntry `json:"log,omitempty"`
+
+	// system/init fields
+	MCPServers json.RawMessage `json:"mcp_servers,omitempty"`
 
 	// rate_limit_event fields
 	RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
@@ -2447,6 +2490,33 @@ func versionProbeRejectedArgs(ctx context.Context, err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() > 0
 }
 
+// versionProbeStderrBytes bounds the stderr excerpt in a version probe error,
+// which is read as one log line.
+const versionProbeStderrBytes = 512
+
+// withVersionProbeStderr adds what the CLI printed to stderr to the error of a
+// probe that exited non-zero: "exit status 127" alone does not say what is
+// wrong. Errors of a killed probe stay as they are.
+func withVersionProbeStderr(err error) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() <= 0 {
+		return err
+	}
+	// Redact before cutting, so a cut cannot hide the key that marks a secret.
+	// URL credentials (a proxy address, say) are not covered by the shared rules.
+	// Color codes go first: one inside a URL would hide part of it.
+	stderr := ansiControlSequenceRe.ReplaceAllString(string(exitErr.Stderr), "")
+	stderr = urlUserinfoRe.ReplaceAllString(stderr, "$1[REDACTED]@")
+	excerpt := strings.Join(strings.Fields(sanitizeAgentDiagnostic(stderr)), " ")
+	if excerpt == "" {
+		return err
+	}
+	if len(excerpt) > versionProbeStderrBytes {
+		excerpt = "..." + excerpt[len(excerpt)-versionProbeStderrBytes:]
+	}
+	return fmt.Errorf("%w; stderr: %s", err, strings.ToValidUTF8(excerpt, ""))
+}
+
 // runVersionProbe runs one `<cli> <args>` version probe and returns the
 // recognised version line. detectCLIVersion adds the command and the exec
 // diagnosis to any probe error.
@@ -2470,7 +2540,11 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = probeWaitDelay
 	data, err := outputOwned(cmd, runtimeCmd.logger)
-	version, recognised := extractVersionLine(string(data))
+	output := string(data)
+	version, recognised := extractVersionLine(output)
+	if recognised {
+		version = traeVersionWithPublicEdition(version, output)
+	}
 	if err != nil {
 		// recognised, not `version != ""`. The two differ exactly where it
 		// matters: extractVersionLine falls back to the trimmed raw output when
@@ -2493,7 +2567,7 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 		if ctx.Err() == context.DeadlineExceeded {
 			return "", &versionProbeTimeoutError{limit: detectVersionTimeout, cause: err}
 		}
-		return "", err
+		return "", withVersionProbeStderr(err)
 	}
 	return version, nil
 }
