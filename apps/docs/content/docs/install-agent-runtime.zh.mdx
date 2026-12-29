@@ -121,7 +121,7 @@ Multica 使用 `amp --execute --stream-json --executor local`，通过标准输�
 
 如果你只安装了 Codex Desktop 而没有在 `PATH` 上单独安装 `codex` CLI，守护进程会自动发现桌面应用自带的 CLI：
 
-- **macOS**：按顺序检查 `/Applications` 和 `~/Applications` 中的 `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex` 以及旧版 `Codex.app/Contents/Resources/codex`。
+- **macOS**：按顺序检查 `/Applications` 和 `~/Applications` 中的 `ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`、`ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex` 以及旧版 `Codex.app/Contents/Resources/codex`。
 - **Windows**：先检查 `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` 下的用户级副本（按目录修改时间从新到旧），再检查 `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` 下的 MSIX 打包可执行文件（按版本号从高到低）。
 
 显式设置的 `MULTICA_CODEX_PATH` 以及 `PATH` 上的 `codex` 优先于桌面应用自带路径。

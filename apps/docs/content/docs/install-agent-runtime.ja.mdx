@@ -121,7 +121,7 @@ TUI だけでなく、`codearts run --model provider/model "OK とだけ返し�
 
 `PATH` に独立した `codex` CLI を入れず Codex Desktop だけをインストールしている場合でも、デーモンは同梱 CLI を自動検出します。
 
-- **macOS**：`/Applications`、次に `~/Applications` で `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex`、旧 `Codex.app/Contents/Resources/codex` の順に探します。
+- **macOS**：`/Applications`、次に `~/Applications` で `ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`、`ChatGPT.app/Contents/Resources/codex-cli/bin/codex`、`ChatGPT.app/Contents/Resources/codex`、旧 `Codex.app/Contents/Resources/codex` の順に探します。
 - **Windows**：まず `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` のユーザー単位コピー（更新日時が新しいディレクトリ優先）、次に `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` の MSIX パッケージ（バージョンが高い順）を探します。
 
 明示的な `MULTICA_CODEX_PATH` や `PATH` 上の `codex` が、デスクトップアプリ同梱のパスより優先されます。
