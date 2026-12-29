@@ -7590,6 +7590,110 @@ func (q *Queries) ListIssueTimelineTasks(ctx context.Context, arg ListIssueTimel
 	return items, nil
 }
 
+const listMetAgentNames = `-- name: ListMetAgentNames :many
+WITH visible_issue AS NOT MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issue i
+    WHERE i.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])))
+), visible_project AS NOT MATERIALIZED (
+    SELECT p.lead_type, p.lead_id, p.lead_agent_id FROM project p
+    WHERE p.workspace_id = $1
+      AND ($2::uuid[] IS NULL OR NOT (p.id = ANY($2::uuid[])))
+), visible_doc AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id FROM doc d
+    WHERE d.workspace_id = $1
+      AND (d.visibility = 'workspace' OR d.owner_id = $3::uuid)
+), met AS (
+    SELECT i.assignee_id AS agent_id FROM visible_issue i
+    WHERE i.assignee_type = 'agent' AND i.assignee_id = ANY($4::uuid[])
+    UNION
+    SELECT i.creator_id FROM visible_issue i
+    WHERE i.creator_type = 'agent' AND i.creator_id = ANY($4::uuid[])
+    UNION
+    SELECT c.author_id FROM comment c JOIN visible_issue i ON i.id = c.issue_id
+    WHERE c.workspace_id = $1 AND c.deleted_at IS NULL
+      AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
+    UNION
+    SELECT s.user_id FROM issue_subscriber s JOIN visible_issue i ON i.id = s.issue_id
+    WHERE s.user_type = 'agent' AND s.user_id = ANY($4::uuid[])
+    UNION
+    SELECT t.agent_id FROM (
+        SELECT DISTINCT q.agent_id, q.issue_id FROM agent_task_queue q
+        WHERE q.agent_id = ANY($4::uuid[]) AND q.issue_id IS NOT NULL
+    ) t JOIN visible_issue i ON i.id = t.issue_id
+    UNION
+    SELECT p.lead_id FROM visible_project p
+    WHERE p.lead_type = 'agent' AND p.lead_id = ANY($4::uuid[])
+    UNION
+    SELECT p.lead_agent_id FROM visible_project p
+    WHERE p.lead_agent_id = ANY($4::uuid[])
+    UNION
+    SELECT d.created_by_id FROM visible_doc d
+    WHERE d.created_by_type = 'agent' AND d.created_by_id = ANY($4::uuid[])
+    UNION
+    SELECT v.author_id FROM doc_version v JOIN visible_doc d ON d.id = v.doc_id
+    WHERE v.workspace_id = $1
+      AND v.author_type = 'agent' AND v.author_id = ANY($4::uuid[])
+    UNION
+    SELECT c.author_id FROM doc_comment c JOIN visible_doc d ON d.id = c.doc_id
+    WHERE c.workspace_id = $1
+      AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
+    UNION
+    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    WHERE t.agent_id = ANY($4::uuid[])
+)
+SELECT a.id, a.name, a.avatar_url
+FROM agent a JOIN met ON met.agent_id = a.id
+WHERE a.workspace_id = $1 AND a.kind = 'user'
+ORDER BY a.created_at ASC
+`
+
+type ListMetAgentNamesParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	ViewerID         pgtype.UUID   `json:"viewer_id"`
+	AgentIds         []pgtype.UUID `json:"agent_ids"`
+}
+
+type ListMetAgentNamesRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Name      string      `json:"name"`
+	AvatarUrl pgtype.Text `json:"avatar_url"`
+}
+
+// Of the agents a member may not open (@agent_ids), the name and avatar of the
+// ones they meet in content they can read: an issue it is assigned to, created,
+// commented on, follows or ran for, a project it leads, a doc it wrote,
+// commented on or ran for. An agent met nowhere is not returned, so its
+// existence stays private (MUL-5409); a deleted comment shows no author.
+//
+// Each source is its own set, never a per-agent EXISTS: under OR the planner
+// turns those into whole-table scans of comment, one per agent.
+func (q *Queries) ListMetAgentNames(ctx context.Context, arg ListMetAgentNamesParams) ([]ListMetAgentNamesRow, error) {
+	rows, err := q.db.Query(ctx, listMetAgentNames,
+		arg.WorkspaceID,
+		arg.HiddenProjectIds,
+		arg.ViewerID,
+		arg.AgentIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMetAgentNamesRow{}
+	for rows.Next() {
+		var i ListMetAgentNamesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.AvatarUrl); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNonOwnerAgentsByRuntime = `-- name: ListNonOwnerAgentsByRuntime :many
 SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility FROM agent
 WHERE runtime_id = $1

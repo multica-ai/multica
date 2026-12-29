@@ -43,6 +43,71 @@ SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListMetAgentNames :many
+-- Of the agents a member may not open (@agent_ids), the name and avatar of the
+-- ones they meet in content they can read: an issue it is assigned to, created,
+-- commented on, follows or ran for, a project it leads, a doc it wrote,
+-- commented on or ran for. An agent met nowhere is not returned, so its
+-- existence stays private (MUL-5409); a deleted comment shows no author.
+--
+-- Each source is its own set, never a per-agent EXISTS: under OR the planner
+-- turns those into whole-table scans of comment, one per agent.
+WITH visible_issue AS NOT MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issue i
+    WHERE i.workspace_id = @workspace_id
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+), visible_project AS NOT MATERIALIZED (
+    SELECT p.lead_type, p.lead_id, p.lead_agent_id FROM project p
+    WHERE p.workspace_id = @workspace_id
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (p.id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+), visible_doc AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id FROM doc d
+    WHERE d.workspace_id = @workspace_id
+      AND (d.visibility = 'workspace' OR d.owner_id = sqlc.narg('viewer_id')::uuid)
+), met AS (
+    SELECT i.assignee_id AS agent_id FROM visible_issue i
+    WHERE i.assignee_type = 'agent' AND i.assignee_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT i.creator_id FROM visible_issue i
+    WHERE i.creator_type = 'agent' AND i.creator_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT c.author_id FROM comment c JOIN visible_issue i ON i.id = c.issue_id
+    WHERE c.workspace_id = @workspace_id AND c.deleted_at IS NULL
+      AND c.author_type = 'agent' AND c.author_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT s.user_id FROM issue_subscriber s JOIN visible_issue i ON i.id = s.issue_id
+    WHERE s.user_type = 'agent' AND s.user_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT t.agent_id FROM (
+        SELECT DISTINCT q.agent_id, q.issue_id FROM agent_task_queue q
+        WHERE q.agent_id = ANY(@agent_ids::uuid[]) AND q.issue_id IS NOT NULL
+    ) t JOIN visible_issue i ON i.id = t.issue_id
+    UNION
+    SELECT p.lead_id FROM visible_project p
+    WHERE p.lead_type = 'agent' AND p.lead_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT p.lead_agent_id FROM visible_project p
+    WHERE p.lead_agent_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT d.created_by_id FROM visible_doc d
+    WHERE d.created_by_type = 'agent' AND d.created_by_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT v.author_id FROM doc_version v JOIN visible_doc d ON d.id = v.doc_id
+    WHERE v.workspace_id = @workspace_id
+      AND v.author_type = 'agent' AND v.author_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT c.author_id FROM doc_comment c JOIN visible_doc d ON d.id = c.doc_id
+    WHERE c.workspace_id = @workspace_id
+      AND c.author_type = 'agent' AND c.author_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    WHERE t.agent_id = ANY(@agent_ids::uuid[])
+)
+SELECT a.id, a.name, a.avatar_url
+FROM agent a JOIN met ON met.agent_id = a.id
+WHERE a.workspace_id = @workspace_id AND a.kind = 'user'
+ORDER BY a.created_at ASC;
+
 -- name: GetAgent :one
 SELECT * FROM agent
 WHERE id = $1;
