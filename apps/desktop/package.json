@@ -66,7 +66,7 @@
     "@types/react-dom": "catalog:",
     "@typescript/native": "catalog:",
     "@vitejs/plugin-react": "^5.1.1",
-    "electron": "^44.13.3",
+    "electron": "44.13.1",
     "electron-builder": "^26.0.12",
     "electron-vite": "^6.0.0",
     "globals": "^16.0.0",
