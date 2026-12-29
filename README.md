@@ -122,7 +122,7 @@ How it compares: [Linear and Jira](https://multica.ai/docs/compare/linear-jira) 
   <img src="docs/assets/readme/projects.webp" alt="A Multica project: a private chat with the Lead Agent on the left, which has split a goal into two issues and asks for one decision, and the project's shared issues on the right" width="100%">
 </p>
 
-- **[Projects](https://multica.ai/docs/projects) →** Your Lead Agent splits a goal into issues, hands them to agents and squads, follows them through, and comes back only when it needs a decision or your sign-off.
+- **[Projects](https://multica.ai/docs/projects) →** Your Lead Agent splits a goal into issues, hands them to specialist agents and squads, follows them through, and comes back only when it needs a decision or your sign-off. Issues that don't depend on each other run in parallel.
 - **[Private chat, shared work](https://multica.ai/docs/projects#private-chat-and-shared-boundaries) →** The team shares one Overview, one set of issues, and the same resources. Each member picks their own Lead Agent and talks to it in private.
 - **Context that stays put →** Goals, constraints, and repos live in the project, and every piece of work is a real issue you can open and check.
 - **[Your first project](https://multica.ai/docs/first-project-tutorial) →** Take a sample app from a one-sentence goal to a feature you've checked yourself.

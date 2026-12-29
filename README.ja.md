@@ -118,7 +118,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
   <img src="docs/assets/readme/projects.webp" alt="Multica のプロジェクト。左は Lead Agent との非公開チャットで、目標を 2 件のタスクに分け、判断を 1 つ求めています。右はチームで共有するプロジェクトのタスクです" width="100%">
 </p>
 
-- **[プロジェクト](https://multica.ai/docs/ja/projects) →** Lead Agent が目標をタスクに分け、エージェントやスクワッドに割り当てて進捗を追い、判断や確認が必要なときだけ戻ってきます。
+- **[プロジェクト](https://multica.ai/docs/ja/projects) →** Lead Agent が目標をタスクに分け、専門のエージェントやスクワッドに割り当てます。互いに依存しないタスクは並行して進みます。Lead Agent は進捗を追い、判断や確認が必要なときだけ戻ってきます。
 - **[会話は非公開、仕事は共有](https://multica.ai/docs/ja/projects#private-chat-and-shared-boundaries) →** 概要、タスク、リソースはチームで共有します。Lead Agent はメンバーがそれぞれ選び、会話は本人にしか見えません。
 - **コンテキストはプロジェクトに残る →** 目標、制約、リポジトリはプロジェクトにまとまり、どの作業も実際のタスクとして開いて確認できます。
 - **[はじめてのプロジェクト](https://multica.ai/docs/ja/first-project-tutorial) →** サンプルアプリを使い、一文の目標から自分で確認した機能まで進めます。

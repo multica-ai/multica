@@ -115,7 +115,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
   <img src="docs/assets/readme/projects.webp" alt="一个 Multica 项目：左侧是和 Lead Agent 的私密对话，它把目标拆成两个任务，并请你做一个决定；右侧是团队共享的项目任务" width="100%">
 </p>
 
-- **[项目](https://multica.ai/docs/zh/projects) →** Lead Agent 把目标拆成任务，派给智能体和小队，一路跟进，只在需要你拍板或验收时回来找你。
+- **[项目](https://multica.ai/docs/zh/projects) →** Lead Agent 把目标拆成任务，派给专业智能体或小队，互不依赖的任务并行处理；它一路跟进，只在需要你拍板或验收时回来找你。
 - **[对话私密，工作共享](https://multica.ai/docs/zh/projects#private-chat-and-shared-boundaries) →** 团队共用同一份概览、任务和资源；每个人选自己的 Lead Agent，对话只有自己能看到。
 - **上下文留在项目里 →** 目标、约束和仓库都跟着项目走，每一项工作都是真实的任务，随时可以点开核对。
 - **[第一个项目](https://multica.ai/docs/zh/first-project-tutorial) →** 用一个示例应用，从一句目标做到你亲手验收的功能。

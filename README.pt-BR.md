@@ -126,7 +126,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
   <img src="docs/assets/readme/projects.webp" alt="Um projeto no Multica: à esquerda, a conversa particular com o Lead Agent, que dividiu um objetivo em duas tarefas e pede uma decisão; à direita, as tarefas compartilhadas do projeto" width="100%">
 </p>
 
-- **[Projetos](https://multica.ai/docs/pt-BR/projects) →** Seu Lead Agent divide o objetivo em tarefas, distribui entre agentes e squads, acompanha o andamento e só volta quando precisa de uma decisão ou do seu aceite.
+- **[Projetos](https://multica.ai/docs/pt-BR/projects) →** Seu Lead Agent divide o objetivo em tarefas, distribui entre agentes especializados e squads, acompanha o andamento e só volta quando precisa de uma decisão ou do seu aceite. Tarefas que não dependem umas das outras avançam em paralelo.
 - **[Conversa privada, trabalho compartilhado](https://multica.ai/docs/pt-BR/projects#private-chat-and-shared-boundaries) →** A equipe compartilha a visão geral, as tarefas e os recursos. Cada membro escolhe o próprio Lead Agent e conversa com ele em particular.
 - **Contexto que fica no projeto →** Objetivos, restrições e repositórios ficam no projeto, e cada trabalho é uma tarefa real que você pode abrir e conferir.
 - **[Seu primeiro projeto](https://multica.ai/docs/pt-BR/first-project-tutorial) →** Leve um app de exemplo de um objetivo em uma frase a um recurso que você mesmo conferiu.
