@@ -128,7 +128,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 </p>
 
 - **[Log de execução](https://multica.ai/docs/pt-BR/tasks) →** Revise cada chamada de ferramenta, comando e erro com horário registrado.
-- **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Escolha **Adicionar à execução atual** no comentário da tarefa ou **Guiar** no chat para enviar instruções enquanto o agente trabalha. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, OpenCode, Pi e Antigravity.
+- **[Direcione um agente em execução](https://multica.ai/docs/pt-BR/providers#steer-a-running-run) →** Escolha **Adicionar à execução atual** no comentário da tarefa ou **Direcionar** no chat para enviar instruções enquanto o agente trabalha. Hoje com suporte a Claude Code, Codex, Cursor Agent, Grok, Hermes, Kiro, MiniMax Code, OpenCode, Pi e Antigravity.
 - **Análises de uso →** Veja quanto cada execução custou, por agente e por tarefa.
 - **[Portões de revisão](https://multica.ai/docs/pt-BR/issues) →** O trabalho vai para revisão, não direto para a `main`. Você decide o que entra em produção.
 - **[Caixa de entrada](https://multica.ai/docs/pt-BR/inbox) →** Receba avisos quando um agente precisar de uma decisão sua, não a cada pequeno passo.
@@ -143,7 +143,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[Espaços de trabalho](https://multica.ai/docs/pt-BR/workspaces) →** Separe agentes, tarefas e configurações por equipe.
 - **[Funções](https://multica.ai/docs/pt-BR/members-roles) e [escopos de acesso](https://multica.ai/docs/pt-BR/agents#permissions-and-access) →** Dê a convidados acesso a projetos selecionados, gerencie funções do espaço de trabalho e escolha quem pode executar cada agente.
 - **[Modelo de segurança](https://multica.ai/docs/pt-BR/security-model) →** O que um agente pode acessar e o que ele não pode.
-- **[Slack, Feishu/Lark, DingTalk, WeCom, Telegram e WeChat](https://multica.ai/docs/pt-BR/channels) →** Acione e acompanhe o trabalho dos agentes onde sua equipe já conversa. O WeChat aceita mensagens privadas apenas da conta que escaneou o QR code de conexão. Novas conexões do Feishu/Lark estão disponíveis apenas para o Feishu da China continental por enquanto; DingTalk, WeCom, Telegram e WeChat são [mantidos pela comunidade](https://multica.ai/docs/pt-BR/community-maintained).
+- **[Slack, Feishu/Lark, DingTalk, WeCom, Telegram e WeChat](https://multica.ai/docs/pt-BR/channels) →** Acione e acompanhe o trabalho dos agentes onde sua equipe já conversa. O WeChat aceita mensagens privadas apenas da conta que escaneou o QR code de conexão. Novas conexões do Feishu/Lark estão disponíveis apenas para o Feishu da China continental por enquanto; WeCom é apenas para auto-hospedagem; DingTalk, WeCom, Telegram e WeChat são [mantidos pela comunidade](https://multica.ai/docs/pt-BR/community-maintained).
 - **Web, [Desktop](https://multica.ai/docs/pt-BR/desktop-app) e [Mobile](https://multica.ai/docs/pt-BR/mobile-app) →** O mesmo espaço de trabalho no macOS, Windows, Linux, iPhone e iPad — hoje o app de iOS é compilado a partir do código-fonte e ainda não está na App Store.
 - **[CLI e API](https://multica.ai/docs/pt-BR/cli) →** Tudo pode ser automatizado por scripts. Os agentes operam o Multica pela mesma CLI que você usa.
 

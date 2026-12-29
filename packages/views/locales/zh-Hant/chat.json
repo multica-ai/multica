@@ -103,7 +103,7 @@
       "local_directory_missing": "這個專案關聯的本地資料夾在執行 AI 代理的那臺機器上已不存在，任務沒有啟動。恢復這個資料夾後再試；如果要換一個資料夾，需要在那臺機器的桌面端開啟專案，在「資源」中移除舊資料夾，再透過「新增 → 本地資料夾...」重新關聯，瀏覽器裡無法選擇資料夾。",
       "provider_network": "與模型服務的連線中斷，回覆沒能完成。檢查網路後重試。",
       "provider_content_filter": "模型服務的內容過濾攔截了這次執行。同樣的請求重試大概率還會被攔，換個說法，或檢查服務商的內容過濾設定。",
-      "provider_auth_or_access": "服務商拒絕了該 AI 代理的憑證或存取權限。請檢查 API Key 或帳號狀態——可能已過期或權限已失效。",
+      "provider_auth_or_access": "服務商拒絕了該 AI 代理的憑證或存取權限。請檢查 API Key 或帳號登入狀態，確認有權存取所要求的資源後再試。",
       "provider_quota_limit": "AI 代理的模型帳號額度已用盡。充值或更換帳號後再試。",
       "provider_capacity_or_rate_limit": "模型服務繁忙或觸發了限流。稍後再試。",
       "context_overflow": "此對話長度已超出模型上限。請開啟新對話以繼續。",
@@ -204,7 +204,8 @@
     },
     "retry_fresh_context": "在全新上下文中重試",
     "project_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會在保留專案上下文的前提下開啟新的模型會話繼續。",
-    "in_place_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會開啟新的模型會話繼續。"
+    "in_place_fresh_context_guidance": "目前對話已超出模型上下文上限。直接重試或傳送下一則訊息，會開啟新的模型會話繼續。",
+    "context_compacted_notice": "已整理早期上下文"
   },
   "session_history": {
     "untitled": "無標題",
@@ -393,7 +394,8 @@
       "fired": "已回報",
       "expired": "已到期",
       "cancelled": "已取消",
-      "failed": "未能執行"
+      "failed": "未能執行",
+      "silent_dismissed": "已靜默消音"
     },
     "report": {
       "waiting": "等待回報",
@@ -420,6 +422,13 @@
     },
     "queue_label": "喚醒：{{title}}",
     "queue_fallback": "喚醒"
+  },
+  "quote": {
+    "reply": "引用回覆",
+    "clear": "移除引用",
+    "you": "你",
+    "unavailable": "原訊息已無法使用",
+    "send_failed_toast": "你引用的訊息已無法使用，移除引用後即可傳送。"
   },
   "minimap": {
     "aria_label": "對話大綱",

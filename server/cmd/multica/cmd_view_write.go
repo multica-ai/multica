@@ -163,7 +163,7 @@ func init() {
 	viewCreateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	viewUpdateCmd.Flags().String("name", "", "New name (at most 80 characters)")
-	viewUpdateCmd.Flags().String("scope-variant", "", "New tab within the view's scope (see `view create --help`); the scope itself cannot change")
+	viewUpdateCmd.Flags().String("scope-variant", "", "New tab within the view's scope (see view create --help); the scope itself cannot change")
 	viewUpdateCmd.Flags().String("visibility", "", "private or workspace")
 	addViewDefinitionFlags(viewUpdateCmd, true)
 	viewUpdateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -189,7 +189,7 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.StringArray("label", nil, "Label to match (name, ID, or ID prefix)")
 	f.StringArray("relation", nil, "How the viewer relates to the issue: "+strings.Join(viewRelations, ", ")+"; not available on my views")
 	f.StringArray("due", nil, "Due date bucket to match: "+strings.Join(viewDueDates, ", "))
-	f.StringArray("property", nil, `Custom property condition, written as for `+"`issue list --property`"+`: "Name=Value", "Score>=3", "Notes~=review" (one per flag; repeating a property matches any of its values)`)
+	f.StringArray("property", nil, `Custom property condition, written as for issue list --property: "Name=Value", "Score>=3", "Notes~=review" (one per flag; repeating a property matches any of its values)`)
 	f.StringArray("negate", nil, "Filter that matches \"is not\" instead of \"is\": "+strings.Join(viewNegatableFlagNames(), ", "))
 	f.Bool("agent-running", false, "Only issues an agent is working on right now")
 	f.Bool("agent-idle", false, "Only issues without running or queued agent work")
@@ -207,7 +207,7 @@ func addViewDefinitionFlags(cmd *cobra.Command, clearable bool) {
 	f.String("direction", "", "Sort direction: asc or desc (default: desc for created_at and updated_at, asc otherwise)")
 	f.Bool("show-sub-issues", true, "Show sub-issues (--show-sub-issues=false lists top-level issues only)")
 
-	f.String("definition-file", "", `JSON file with "query" and/or "display" objects (e.g. edited `+"`view get`"+` output); flags apply on top`)
+	f.String("definition-file", "", `JSON file with "query" and/or "display" objects (e.g. edited "view get" output); flags apply on top`)
 	if clearable {
 		f.Bool("clear-filters", false, "Drop every saved filter before the filter flags apply")
 	}

@@ -69,7 +69,7 @@ func TestProjectCheckin_TracksResourcesOverviewOfflineAndOrdinaryChat(t *testing
 	})
 	t.Cleanup(func() {
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
+		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID)
 		pool.Exec(ctx, `DELETE FROM project_resource WHERE project_id = $1`, projectID)
 	})
 
@@ -368,7 +368,7 @@ func TestLeadSwap_IsolatesLateCompletionAndReauthorizesWakeups(t *testing.T) {
 		pool.Exec(ctx, `DELETE FROM chat_session_agent_state WHERE chat_session_id = $1`, sessionID)
 		pool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, sessionID)
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
+		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID)
 	})
 
 	// Running task for A + failed task for A + queued wakeup task for A.
@@ -520,7 +520,7 @@ func TestChatWakeup_PrivateProjectProgressAndClaimGuards(t *testing.T) {
 	t.Cleanup(func() {
 		pool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id = $1`, sessionID)
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
+		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID)
 	})
 
 	condRaw, _ := json.Marshal(ChatWakeupCondition{
@@ -659,7 +659,7 @@ func TestAutopilotChatTurn_SettlementAndTargetGuards(t *testing.T) {
 	fx.Exec(t, `UPDATE project SET lead_agent_id = $2, chat_session_id = $3 WHERE id = $1`, projectID, leadAgent, mainChatID)
 	t.Cleanup(func() {
 		fx.Pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id IN ($1, $2)`, mainChatID, ordinaryChatID)
-		fx.Pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id IN ($1, $2)`, mainChatID, ordinaryChatID)
+		fx.Pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id IN ($1, $2)`), mainChatID, ordinaryChatID)
 	})
 
 	apID, triggerID := fx.autopilotWithTrigger(t, leadAgent, owner, owner)
@@ -790,7 +790,7 @@ func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *t
 	t.Cleanup(func() {
 		pool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
-		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
+		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id IN ($1, $2)`), projSessionID, ordinarySessionID)
 	})
 
 	dueAt := time.Now().UTC().Add(-time.Minute)
@@ -920,7 +920,7 @@ func TestProjectCheckin_ConcurrentWithSendDirectChatMessageNoDeadlock(t *testing
 		WHERE id = $1`, projectID, agentID, sessionID)
 	t.Cleanup(func() {
 		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id = $1`, sessionID)
-		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
+		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID)
 	})
 
 	flags := projectWorkbenchFlags(ws)

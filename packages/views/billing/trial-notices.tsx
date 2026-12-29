@@ -161,7 +161,7 @@ function TrialReminderBanner({
     <section
       role="status"
       data-slot="trial-reminder"
-      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-2.5 ring-1 ring-warning/30"
+      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-3 ring-1 ring-warning/30"
     >
       <Hourglass aria-hidden="true" className="size-4 shrink-0 text-warning" />
       <p className="min-w-0 flex-1 text-body">
@@ -393,18 +393,18 @@ function TrialEndedDialog({
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-2.5 text-body">
-          <li className="flex items-start gap-2.5">
+          <li className="flex items-start gap-2">
             <Users aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
             <span>{t(($) => $.trial.ended.kept)}</span>
           </li>
           {privateProjectsLocked ? (
-            <li className="flex items-start gap-2.5">
+            <li className="flex items-start gap-2">
               <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>{t(($) => $.trial.ended.private_projects)}</span>
             </li>
           ) : null}
           {autopilotEnforced && usage ? (
-            <li className="flex items-start gap-2.5">
+            <li className="flex items-start gap-2">
               <Bot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>
                 {usage.reached && usage.reset_at

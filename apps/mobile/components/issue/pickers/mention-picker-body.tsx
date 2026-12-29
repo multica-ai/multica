@@ -47,6 +47,7 @@ import {
 } from "@/data/stores/mention-draft-store";
 import { useScrollToTopOnChange } from "@/lib/use-scroll-to-top-on-change";
 import { THEME } from "@/lib/theme";
+import { TABULAR_NUMS } from "@/lib/typography";
 import { isAgentRuntimeBound } from "@/lib/is-agent-runtime-bound";
 import { commentMentionCandidates } from "@/lib/comment-mention-candidates";
 import { useIsGuest } from "@/lib/use-is-guest";
@@ -125,7 +126,9 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
     const timer = setTimeout(() => {
       void api
         .searchIssues(
-          { q: trimmed, limit: 8, include_closed: false },
+          // An issue is mentioned by its key or title, and rows do not show
+          // comment matches, so missing them needs no notice.
+          { q: trimmed, limit: 8, include_closed: false, allow_partial: true },
           { signal: ac.signal },
         )
         .then((res) => {
@@ -296,19 +299,23 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
               </View>
             )}
             {item.kind === "issue" ? (
-              <View className="flex-1 flex-row items-center gap-2">
-                <Text className="text-sm font-medium text-muted-foreground">
+              <View className="flex-1 min-w-0 flex-row items-center gap-2">
+                <Text
+                  className="text-sm font-medium text-muted-foreground shrink-0"
+                  numberOfLines={1}
+                  style={TABULAR_NUMS}
+                >
                   {item.issue.identifier}
                 </Text>
                 <Text
-                  className="flex-1 text-base text-foreground"
+                  className="flex-1 min-w-0 text-base text-foreground"
                   numberOfLines={1}
                 >
                   {item.issue.title}
                 </Text>
               </View>
             ) : (
-              <Text className="flex-1 text-base text-foreground">
+              <Text className="flex-1 min-w-0 text-base text-foreground">
                 {item.kind === "all"
                   ? t("picker.everyone")
                   : item.kind === "member"
@@ -319,13 +326,19 @@ export function MentionPickerBody({ query, mode = "comment" }: Props) {
               </Text>
             )}
             {item.kind === "agent" ? (
-              <Text className="text-sm text-muted-foreground">
+              <Text
+                className="text-sm text-muted-foreground shrink-0"
+                numberOfLines={1}
+              >
                 {isAgentRuntimeBound(item.agent)
                   ? t("picker.agent")
                   : t("picker.needs_runtime")}
               </Text>
             ) : item.kind === "squad" ? (
-              <Text className="text-sm text-muted-foreground">
+              <Text
+                className="text-sm text-muted-foreground shrink-0"
+                numberOfLines={1}
+              >
                 {needsRuntime
                   ? t("picker.leader_needs_runtime")
                   : t("picker.squad")}

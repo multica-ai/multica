@@ -343,7 +343,6 @@ export function V1AnimatedInboxRow({
       return;
     }
     const durationMs = UI_MOTION_DURATION.fast * 1000;
-    const startTime = typeof document !== "undefined" ? document.timeline?.currentTime : null;
     const outerAnim = outer.animate(
       [
         { height: "0px", overflow: "hidden" },
@@ -351,7 +350,6 @@ export function V1AnimatedInboxRow({
       ],
       { duration: durationMs, easing: UI_EASE_OUT_CSS },
     );
-    if (typeof startTime === "number") outerAnim.startTime = startTime;
 
     const innerAnim =
       inner && typeof inner.animate === "function"
@@ -365,7 +363,6 @@ export function V1AnimatedInboxRow({
             { duration: durationMs, easing: UI_EASE_OUT_CSS },
           )
         : null;
-    if (innerAnim && typeof startTime === "number") innerAnim.startTime = startTime;
 
     outerAnim.onfinish = () => {
       enteredRef.current = true;
@@ -401,7 +398,9 @@ export function V1AnimatedInboxRow({
     }
     exitingStartedRef.current = true;
     const durationMs = UI_MOTION_DURATION.fast * 1000;
-    const startTime = typeof document !== "undefined" ? document.timeline?.currentTime : null;
+    // As on entry, let the browser start both effects on the next paint.
+    // Backdating to the previous frame can skip most of the exit while
+    // the next detail is rendering.
     const outerAnim = outer.animate(
       [
         { height: `${startHeight}px`, overflow: "hidden" },
@@ -409,7 +408,6 @@ export function V1AnimatedInboxRow({
       ],
       { duration: durationMs, easing: UI_EASE_OUT_CSS, fill: "forwards" },
     );
-    if (typeof startTime === "number") outerAnim.startTime = startTime;
 
     const inner = innerRef.current;
     const innerAnim =
@@ -424,7 +422,6 @@ export function V1AnimatedInboxRow({
             { duration: durationMs, easing: UI_EASE_OUT_CSS, fill: "forwards" },
           )
         : null;
-    if (innerAnim && typeof startTime === "number") innerAnim.startTime = startTime;
 
     let done = false;
     const finish = () => {

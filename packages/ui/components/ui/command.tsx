@@ -75,7 +75,7 @@ function CommandInput({
         e.preventDefault()
         e.currentTarget.querySelector("input")?.focus()
       }}
-      className="flex h-10.5 cursor-text items-center gap-2.5 border-b border-border/80 px-4 in-data-[slot=popover-content]:h-9.5 in-data-[slot=popover-content]:gap-2 in-data-[slot=popover-content]:px-3.5"
+      className="flex h-11 cursor-text items-center gap-2 border-b border-border/80 px-4 in-data-[slot=popover-content]:h-10 in-data-[slot=popover-content]:gap-2 in-data-[slot=popover-content]:px-3"
     >
       <SearchIcon className="size-4 shrink-0 text-faint-foreground" aria-hidden="true" />
       <CommandPrimitive.Input
@@ -106,7 +106,7 @@ function CommandList({
     <CommandPrimitive.List
       data-slot="command-list"
       className={cn(
-        "no-scrollbar max-h-72 scroll-py-1.5 overflow-x-hidden overflow-y-auto p-1.5 outline-none [&_[cmdk-list-sizer]]:flex [&_[cmdk-list-sizer]]:flex-col [&_[cmdk-list-sizer]]:gap-0.5",
+        "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto p-1 outline-none [&_[cmdk-list-sizer]]:flex [&_[cmdk-list-sizer]]:flex-col [&_[cmdk-list-sizer]]:gap-0.5",
         className
       )}
       {...props}
@@ -135,7 +135,7 @@ function CommandGroup({
     <CommandPrimitive.Group
       data-slot="command-group"
       className={cn(
-        "overflow-hidden p-0 text-foreground not-first:mt-1.5 [&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-col [&_[cmdk-group-items]]:gap-0.5 **:[[cmdk-group-heading]]:px-2.5 **:[[cmdk-group-heading]]:pt-1 **:[[cmdk-group-heading]]:pb-1.5 **:[[cmdk-group-heading]]:text-caption **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground in-data-[slot=popover-content]:**:[[cmdk-group-heading]]:px-2",
+        "overflow-hidden p-0 text-foreground not-first:mt-2 [&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-col [&_[cmdk-group-items]]:gap-0.5 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1 **:[[cmdk-group-heading]]:text-caption **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground in-data-[slot=popover-content]:**:[[cmdk-group-heading]]:px-2",
         className
       )}
       {...props}
@@ -150,7 +150,7 @@ function CommandSeparator({
   return (
     <CommandPrimitive.Separator
       data-slot="command-separator"
-      className={cn("-mx-1.5 my-1 h-px bg-border", className)}
+      className={cn("-mx-1 my-1 h-px bg-border", className)}
       {...props}
     />
   )
@@ -165,7 +165,7 @@ function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex min-h-9 cursor-default items-center gap-2.5 rounded-menu-item px-2.5 py-1.5 text-body transition-colors outline-hidden select-none in-data-[slot=popover-content]:min-h-8 in-data-[slot=popover-content]:gap-2 in-data-[slot=popover-content]:px-2 data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:[&_svg_.icon-body]:fill-current",
+        "group/command-item relative flex min-h-9 cursor-default items-center gap-2 rounded-menu-item px-2 py-1.5 text-body transition-colors outline-hidden select-none in-data-[slot=popover-content]:min-h-8 in-data-[slot=popover-content]:gap-2 in-data-[slot=popover-content]:px-2 data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-menu-item-hover data-selected:text-menu-item-hover-foreground active:bg-surface-selected [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-selected:[&_svg_.icon-body]:fill-current",
         className
       )}
       {...props}

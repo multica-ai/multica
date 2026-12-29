@@ -97,7 +97,7 @@ describe("useGlobalCommands under Multica 1.0 outside AppShellProvider (Desktop 
     });
   });
 
-  it("navigates straight to /chat?new=1 instead of opening the removed floating window even without AppShellProvider", () => {
+  it("navigates straight to Chat instead of opening the removed floating window even without AppShellProvider", () => {
     const { result } = renderHook(() => useGlobalCommands([]), {
       wrapper: ({ children }) => (
         <I18nProvider locale="en" resources={RESOURCES}>
@@ -111,24 +111,7 @@ describe("useGlobalCommands under Multica 1.0 outside AppShellProvider (Desktop 
     chatCmd!.run?.();
 
     expect(state.chat.setOpen).not.toHaveBeenCalled();
-    expect(state.push).toHaveBeenCalledWith("/acme/chat?new=1");
-  });
-
-  it("resumes an existing chat session when activeSessionId is set", () => {
-    state.chat.activeSessionId = "sess-9";
-    const { result } = renderHook(() => useGlobalCommands([]), {
-      wrapper: ({ children }) => (
-        <I18nProvider locale="en" resources={RESOURCES}>
-          {children}
-        </I18nProvider>
-      ),
-    });
-
-    const chatCmd = result.current.find((c) => c.id === "chat-with-agent");
-    chatCmd!.run?.();
-
-    expect(state.chat.setOpen).not.toHaveBeenCalled();
-    expect(state.push).toHaveBeenCalledWith("/acme/chat?session=sess-9");
+    expect(state.push).toHaveBeenCalledWith("/acme/chat");
   });
 
   it("exposes the layout toggle command under multica_v1 and restores floating chat when switched to classic", () => {

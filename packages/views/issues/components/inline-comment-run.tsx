@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal } from "@multica/ui/icons";
+import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal, TriangleAlert } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -91,7 +91,7 @@ export const REPLY_PENDING_CALL_NOTICE_MS = 60_000;
 function ReplyRunPendingCall({ task }: { task: AgentTask }) {
   const { t } = useT("issues");
   const [now, setNow] = useState(Date.now);
-  const { data } = useTaskMessages(task.id, true);
+  const { data } = useTaskMessages(task, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, true);
   const pending = useMemo(() => lastPendingCall(buildSteps(items)), [items]);
@@ -204,7 +204,7 @@ function HeaderTranscriptDialog({ run, logFromKeyboard, onOpenChange }: {
   const { getActorName } = useActorName();
   const { task } = run;
   const active = isActiveCommentRun(task);
-  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, true);
+  const { data, isPending, isError, refetch } = useTaskMessages(task, active, true);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   return <AgentTranscriptDialog open onOpenChange={onOpenChange}
     task={task} items={items} steers={run.steers ?? NO_STEERS} agentName={getActorName("agent", task.agent_id)} isLive={active} finalFocus={logFromKeyboard}
@@ -246,7 +246,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const loadTranscript = task.status === "running"
     || ((presentation === "inline" || presentation === "quiet-row") && expanded)
     || fullLogOpen;
-  const { data, isPending, isError, refetch } = useTaskMessages(task.id, active, loadTranscript);
+  const { data, isPending, isError, refetch } = useTaskMessages(task, active, loadTranscript);
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
   const steps = useMemo(() => buildSteps(items), [items]);
@@ -263,7 +263,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const elapsed = end !== undefined && Number.isFinite(Date.parse(start)) && Number.isFinite(end)
     ? formatDuration(start, end) : "";
   const output = !hasReply ? commentRunOutput(task) : null;
-  const latest = steps.findLast((step) => step.kind !== "text" || step.item.content?.trim());
+  const latest = steps.findLast((step) => step.kind !== "notice" && (step.kind !== "text" || step.item.content?.trim()));
   const pendingCall = lastPendingCall(steps);
   const current = pendingCall ?? latest;
   // Keep the last activity visible after a tool returns, until new progress arrives.
@@ -548,7 +548,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const pending = call && live && !row.result;
   const detailsHidden = call && callDetailsHidden(row);
   const error = !grouped && !call && row.kind === "error";
-  const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
+  const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : row.kind === "notice" ? TriangleAlert : AlertCircle;
   const previewCall = grouped ? row.steps[0] : call ? row : undefined;
   const toolSummary = previewCall
     ? redactSecrets(traceToolArgSummary(previewCall.call?.input, { formatText }) || (previewCall.result ? traceEventSummary(previewCall.result, { formatText }) : ""))
@@ -556,7 +556,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const summary = call
     ? toolSummary || row.tool
     : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
-    : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
+    : row.kind === "text" || row.kind === "notice" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
     : t(($) => $.inline_run.error);
   const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;

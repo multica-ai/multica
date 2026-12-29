@@ -86,7 +86,7 @@ func TestCompleteTask_ReconcilesMemberCommentPostedDuringRun(t *testing.T) {
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'running', 0, now() - interval '10 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentID, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	// A deliberate member comment that arrived DURING the run (after started_at).
 	dbfx.Exec(t, `
@@ -136,7 +136,7 @@ func TestCompleteTask_ReplayDoesNotCreateSecondFollowUp(t *testing.T) {
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'running', 0, now() - interval '10 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentID, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 	dbfx.Exec(t, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, created_at)
 		VALUES ($1, $2, 'member', $3, 'also handle this once', 'comment', $4, now() - interval '1 minute')
@@ -196,7 +196,7 @@ func TestCompleteTask_NoReconcileWhenNoNewMemberComment(t *testing.T) {
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'running', 0, now() - interval '10 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentID, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	if w := completeTaskViaHandler(t, taskID, "done"); w.Code != http.StatusOK {
 		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
@@ -249,7 +249,7 @@ func TestCompleteTask_DoesNotReTriggerOtherAgentMentionedDuringRun(t *testing.T)
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'running', 0, now() - interval '10 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentA, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	// A member comment posted DURING A's run that @-mentions agent B.
 	mention := "[@B](mention://agent/" + agentB + ") please take a look"
@@ -336,7 +336,7 @@ func TestCompleteTask_ReconcilesAgentAuthoredMentionToCompletedAgent(t *testing.
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'dispatched', 0, now() - interval '10 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentB, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	// Agent A posts an explicit @B mention through the real trigger path while
 	// B is dispatched. Insert the row, then drive triggerTasksForComment exactly
@@ -412,7 +412,7 @@ func TestCompleteTask_DoesNotReconcilePlainAgentReply(t *testing.T) {
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'running', 0, now() - interval '10 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentB, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	// A plain agent-authored reply during B's run — NO mention of anyone.
 	dbfx.Exec(t, `
@@ -447,7 +447,7 @@ func TestCompleteTask_DoesNotReconcilePlainWorkerReplyOnSquadIssue(t *testing.T)
 	fx := newSquadCommentTriggerFixture(t)
 	issueID := uuidToString(fx.Issue.ID)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(context.Background(), `DELETE FROM comment WHERE issue_id = $1`, issueID)
 	})
 
@@ -529,9 +529,9 @@ func TestConsecutiveCommentsDifferentOriginatorsFullEnqueuePath(t *testing.T) {
 		"assignee_id":   agentID,
 	})
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID)
+		testPool.Exec(ctx, testutil.DeleteIssueByID, issueID)
 	})
 
 	issue, err := testHandler.Queries.GetIssue(ctx, util.MustParseUUID(issueID))
@@ -617,7 +617,7 @@ func TestCompleteTask_ReconcilesDispatchedWindowComment(t *testing.T) {
 		VALUES ($1, $2, $3, $4, ARRAY[$4::uuid], 'running', 0, now() - interval '10 minutes', now() - interval '5 minutes', now() - interval '2 minutes')
 		RETURNING id
 	`, agentID, runtimeID, issueID, triggerCommentID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	// A member comment in the dispatch→start window: after dispatched_at
 	// (5m ago), before started_at (2m ago). A started_at anchor would miss it.
@@ -717,7 +717,7 @@ func TestCompleteTask_ReconcilesPreDispatchMergeRaceComment(t *testing.T) {
 			now() - interval '10 minutes', now() - interval '6 minutes', now() - interval '5 minutes')
 		RETURNING id
 	`, agentID, runtimeID, issueID, triggerCommentID, deliveredCoalescedID).Scan(&taskID)
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
 	dbfx.Exec(t, `UPDATE comment SET parent_id=$2 WHERE issue_id=$1 AND id<>$2`, issueID, triggerCommentID)
 
@@ -802,7 +802,7 @@ func TestCompleteTask_ReconcilesPlannedButUndeliveredComments(t *testing.T) {
 				RETURNING id
 			`, agentID, runtimeID, issueID, trigger, old1, old2, delivered).Scan(&taskID)
 			t.Cleanup(func() {
-				testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+				testPool.Exec(context.Background(), testutil.DeleteTasksWhere(`issue_id = $1`), issueID)
 			})
 
 			if w := completeTaskViaHandler(t, taskID, "done"); w.Code != http.StatusOK {

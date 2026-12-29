@@ -34,7 +34,7 @@ function I18nWrapper({ children }: { children: ReactNode }) {
   );
 }
 
-const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | null }));
+const mockParentIssue = vi.hoisted(() => ({ value: null as Issue | Promise<Issue> | null }));
 const mockPush = vi.hoisted(() => vi.fn());
 const mockCreateIssue = vi.hoisted(() => vi.fn());
 const mockUpdateIssue = vi.hoisted(() => vi.fn());
@@ -302,7 +302,7 @@ vi.mock("@multica/core/issues/mutations", () => ({
       data: unknown;
     }) => mockCreateCommentSubIssue(anchorCommentId, data),
   }),
-  useUpdateIssue: () => ({ mutate: mockUpdateIssue }),
+  useUpdateIssue: () => ({ mutate: mockUpdateIssue, mutateAsync: mockUpdateIssue }),
 }));
 
 vi.mock("@multica/core/labels", () => ({
@@ -615,7 +615,16 @@ vi.mock("@multica/ui/components/ui/dropdown-menu", () => ({
 }));
 
 vi.mock("./issue-picker-modal", () => ({
-  IssuePickerModal: () => null,
+  IssuePickerCommand: ({ excludeIds, onSelect, onOpenChange }: {
+    excludeIds: string[];
+    onSelect: (issue: Pick<Issue, "id" | "identifier" | "priority">) => void;
+    onOpenChange: (open: boolean) => void;
+  }) => ["TES-1", "TES-2", "TES-3"].filter((id) => !excludeIds.includes(id)).map((id) => (
+    <button key={id} onClick={() => {
+      onSelect({ id, identifier: id, priority: "none" });
+      onOpenChange(false);
+    }}>{id}</button>
+  )),
 }));
 
 vi.mock("@multica/ui/components/ui/tooltip", () => ({
@@ -824,6 +833,54 @@ describe("CreateIssueModal", () => {
     });
   });
 
+  it("picks relations in place and excludes both the parent and previously added children", async () => {
+    const user = userEvent.setup();
+    mockDraftStore.draft.title = "Release checklist";
+    mockDraftStore.draft.projectId = "project-1";
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const more = screen.getByRole("button", { name: "More options" });
+    await user.click(screen.getByText("Set parent issue..."));
+    const picker = await screen.findByRole("dialog", { name: "Set parent issue" });
+    expect(picker).toHaveAttribute("data-slot", "popover-content");
+    await user.click(screen.getByText("TES-1"));
+    await user.click(screen.getByText("Add sub-issue..."));
+    expect(screen.queryByText("TES-1")).toBeNull();
+    await user.click(screen.getByText("TES-2"));
+    await user.click(screen.getByText("Add sub-issue..."));
+    expect(screen.queryByText("TES-1")).toBeNull();
+    expect(screen.queryByText("TES-2")).toBeNull();
+    expect(screen.getByText("TES-3")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(screen.getByText("Sub-issue: TES-2")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Release checklist", project_id: "project-1", parent_issue_id: "TES-1",
+    }));
+    await waitFor(() => expect(mockUpdateIssue).toHaveBeenCalledWith({
+      id: "TES-2", parent_issue_id: "issue-123",
+    }));
+  });
+
+  it("keeps the parent chip focused while fetching the replacement parent's fields", async () => {
+    const user = userEvent.setup();
+    mockParentIssue.value = { id: "TES-1", identifier: "TES-1", priority: "none" } as Issue;
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ parent_issue_id: "TES-1" }} />);
+    const chip = await screen.findByRole("button", { name: "Sub-issue of TES-1" });
+    let resolveDetail!: (issue: Issue) => void;
+    mockParentIssue.value = new Promise<Issue>((resolve) => { resolveDetail = resolve; });
+
+    await user.click(chip);
+    await user.click(await screen.findByText("TES-2"));
+    await waitFor(() => expect(chip).toHaveFocus());
+    expect(chip).toHaveTextContent("Sub-issue of TES-2");
+    expect(screen.getByRole("button", { name: "Copy parent fields" })).toBeDisabled();
+
+    resolveDetail({ id: "TES-2", identifier: "TES-2", priority: "high" } as Issue);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy parent fields" })).toBeEnabled());
+    expect(chip).toHaveFocus();
+  });
+
   it("applies selected parent fields to the submitted issue without replacing its scope", async () => {
     const user = userEvent.setup();
     mockParentIssue.value = {
@@ -845,6 +902,16 @@ describe("CreateIssueModal", () => {
       priority: "high", start_date: "2026-11-05", due_date: undefined,
       properties: { "property-tier": "option-enterprise" }, parent_issue_id: "parent-copy",
     }));
+  });
+
+  it("exposes independently themeable sections without relying on child order", () => {
+    renderModal(<CreateIssueModal onClose={vi.fn()} />);
+    const sections = document.querySelectorAll<HTMLElement>('[data-mc="issue-form-section"]');
+    expect(Array.from(sections, (section) => section.dataset.section).sort()).toEqual([
+      "assignees", "description", "footer", "header", "properties", "title",
+    ]);
+    expect(document.querySelector('[data-section="header"]')).toHaveAttribute("data-expanded", "false");
+    expect(screen.getByRole("button", { name: "Create issue" }).closest('[data-section="footer"]')).not.toBeNull();
   });
 
   it("dictates into the description and leaves creating to the button", async () => {
@@ -1150,6 +1217,24 @@ describe("CreateIssueModal", () => {
       issueId: "issue-123",
       labelId: "bbbbbbbb-1111-2222-3333-444444444444",
     });
+  });
+
+  it("carries the current project through consecutive creates, including a mid-batch switch", async () => {
+    const user = userEvent.setup();
+    mockQuickCreateStore.keepOpen = true;
+    mockListProjects.mockResolvedValue({ projects: [{ id: "proj-live" }, { id: "proj-1" }] });
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-live" }} />);
+
+    for (const [index, project] of ["proj-live", "proj-live", "proj-1", "proj-1"].entries()) {
+      if (index === 2) await user.click(screen.getByTestId("project-picker"));
+      await user.type(screen.getByPlaceholderText("Issue title"), "Task " + index);
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      await waitFor(() => expect(mockCreateIssue).toHaveBeenNthCalledWith(
+        index + 1, expect.objectContaining({ project_id: project }),
+      ));
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", project);
+      expect(mockDraftStore.draft.projectId).toBe(project);
+    }
   });
 
   it("keeps status, assignee, parent, and stage for the next issue in a batch", async () => {
@@ -1887,7 +1972,7 @@ describe("CreateIssueModal", () => {
       "flex-1",
       "min-h-0",
       "overflow-y-auto",
-      "px-5",
+      "px-4",
     );
     expect(sourceContext).toHaveClass("shrink-0");
     expect(description?.parentElement).toBe(sourceContext?.parentElement);
@@ -2283,11 +2368,13 @@ describe("CreateIssueModal", () => {
           purchaseSeats: false,
           changePlan: false,
           checkPlanChange: false,
+          cancelScheduledPlanChange: false,
           purchaseAutopilotRuns: false,
           startTrial: true,
         },
         autopilotAddon: null,
         planChange: null,
+        scheduledPlanChange: null,
         trial: null,
       });
 

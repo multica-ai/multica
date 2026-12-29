@@ -30,13 +30,13 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 在 GitHub 中选择账号或组织，并授权全部仓库或指定仓库。
 </Step>
 <Step>
-安装完成后回到 Multica。
+回到 Multica，核对账号和工作区，然后点击**连接**。完成这一步后 GitHub 才会连接。
 </Step>
 </Steps>
 
-在 GitHub 一行或**添加仓库**菜单中选择**添加账号或组织**，即可连接另一个安装，无需先断开已有连接。如果该 GitHub App 此前已安装在你的账号或组织下（或已绑定其他工作区）且 GitHub 安装页未自动回调，可打开 GitHub 一行的 **⋯** 菜单选择**绑定已有安装**：Multica 会通过 GitHub OAuth 校验安装管理权，命中唯一未绑定安装时直接绑定，有多个时列出选择器供你确认。每条连接会显示账号与连接人；存量安装缺少推荐权限（如 **Workflows**）时，该行会显示**需要更新权限**提示和一键**更新权限**入口，补权前仍平滑降级不影响常规推送与 PR。**暂停 GitHub 功能**对工作区内所有连接生效，同时也会停用本地 `gh` PR 同步与轮询。
+在 GitHub 一行或**添加仓库**菜单中选择**添加账号或组织**，即可连接另一个安装，无需先断开已有连接。如果该 GitHub App 此前已安装在你的账号或组织下（或已绑定其他工作区）且 GitHub 安装页未自动回调，可打开 GitHub 一行的 **⋯** 菜单选择**绑定已有安装**：Multica 会通过 GitHub OAuth 校验安装管理权，然后列出你可以连接的安装。每条连接会显示账号与连接人；存量安装缺少推荐权限（如 **Workflows**）时，该行会显示**需要更新权限**提示和一键**更新权限**入口，补权前仍平滑降级不影响常规推送与 PR。**暂停 GitHub 功能**对工作区内所有连接生效，同时也会停用本地 `gh` PR 同步与轮询。
 
-如果 GitHub 从已有安装页跳转回 Multica 时未携带 OAuth `code`，Multica 会自动衔接 GitHub 用户授权以校验管理权并完成绑定。若仍验证失败，请重试连接或联系 Multica 运维人员检查 App 的用户授权设置。
+如果 GitHub 从已有安装页跳转回 Multica 时未携带 OAuth `code`，Multica 会自动衔接 GitHub 用户授权以校验管理权，再请你确认。工作区所有者或管理员需要在 10 分钟内确认。如果桌面端没有显示确认窗口，请在从 GitHub 返回的页面点击**在浏览器中继续**。若仍验证失败，请重试连接或联系 Multica 运维人员检查 App 的用户授权设置。
 
 连接状态会显示在同一页面。普通成员可以查看状态，但不能连接、断开或修改开关。
 
@@ -87,7 +87,7 @@ Resolves MUL-123
 
 正文中的普通提及，例如 `Related to MUL-123`，不会与该任务建立关联。Commit message 和 PR 评论也不会触发关联。
 
-也可以手动关联：在任务的 **Pull requests** 区块点 **+**，粘贴 PR 链接。任务还没有 PR 时这个区块不显示，改用侧栏底部以“添加”开头的那一行，例如**添加 Pull Request**或**添加唤醒或 Pull Request**。要把 PR 从任务上移除，打开这一行的 **⋯** 菜单，选择 **移除关联**；之后 Multica 不会再根据标题或分支把它关联回来。
+也可以手动关联：在任务的 **Pull requests** 区块点 **+**，粘贴 PR 链接。任务还没有 PR 时这个区块不显示，改在**属性**末尾点**添加 → Pull Request**。要把 PR 从任务上移除，打开这一行的 **⋯** 菜单，选择 **移除关联**；之后 Multica 不会再根据标题或分支把它关联回来。
 
 ## 在任务中查看 PR
 
@@ -101,7 +101,7 @@ Resolves MUL-123
 
 CI 状态和可合并性来自 Multica 从 GitHub API 拉取的快照，两者互相独立；已合并或已关闭的 PR 不再显示这两项。GitHub 暂时不可用时，卡片保留上一次的快照并标记为过期。Multica 只为关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR 刷新快照：webhook、CI 事件和定期刷新都会跳过其他 PR，因此安装的 GitHub API 配额只花在 Multica 用到的 PR 上。
 
-对于未安装 GitHub App 的仓库（例如外部开源仓库，或尚未安装 App 的工作区），成员依然可以直接从侧栏底部**添加…**入口粘贴公开 GitHub PR 链接；在本人本机运行节点上通过本地 `gh` 操作 PR 时，也会自动同步 PR 状态、CI 检查与可合并性。每位成员的本地 daemon 仅会定期轮询**该成员本人关联或同步过**的开放态本地 `gh` PR（不会轮询其他成员的 PR），且一旦后续接入了 GitHub App，App webhook 始终优先。在 **设置 → 代码 → GitHub → ⋯ → 暂停 GitHub 功能** 中暂停后，本地 PR 同步与轮询也会一并关闭。
+对于未安装 GitHub App 的仓库（例如外部开源仓库，或尚未安装 App 的工作区），成员依然可以直接从侧栏的**添加 → Pull Request** 粘贴公开 GitHub PR 链接；在本人本机运行节点上通过本地 `gh` 操作 PR 时，也会自动同步 PR 状态、CI 检查与可合并性。每位成员的本地 daemon 仅会定期轮询**该成员本人关联或同步过**的开放态本地 `gh` PR（不会轮询其他成员的 PR），且一旦后续接入了 GitHub App，App webhook 始终优先。在 **设置 → 代码 → GitHub → ⋯ → 暂停 GitHub 功能** 中暂停后，本地 PR 同步与轮询也会一并关闭。
 
 列表下方有一行说明接下来会发生什么，例如"等待 #19 合并后改为 已完成"，或者哪个 PR 已关闭、未合并。只有一个 PR 等待合并时，改为直接显示在它那一行，例如“合并后 → 已完成”。工作区设置为不改变、或者任务已经是目标状态时，不显示这行说明。
 
@@ -167,7 +167,7 @@ Repository permissions：
 | Issues | 可选。授予 Read and write 后，使用**托管 Bot 身份**的智能体可以评论或关闭 GitHub issue。只有安装授予了该权限，智能体令牌才会包含它。 |
 | Checks | Read-only；用于显示 CI 状态。也会传给**托管 Bot 身份**的智能体令牌，让智能体读取 check run |
 | Commit statuses | Read-only；用于汇总 legacy status 形式的 CI。也会传给**托管 Bot 身份**的智能体令牌 |
-| Actions | 可选，Read-only 或 Read and write；同一提交上，被同一工作流的新运行取代的已取消运行不再计入 CI 状态。也让**托管 Bot 身份**的智能体能读取工作流运行和日志；授予 Read and write 后，智能体还能重新运行或取消工作流运行 |
+| Actions | 可选，Read-only 或 Read and write；同一提交上，被同一工作流的新运行取代的已取消运行和失败作业不再计入 CI 状态。也让**托管 Bot 身份**的智能体能读取工作流运行和日志；授予 Read and write 后，智能体还能重新运行或取消工作流运行 |
 | Workflows | 推荐，Read and write；让**托管 Bot 身份**的智能体能够创建或更新 `.github/workflows/` CI 工作流文件。安装授予后默认自动透传给智能体令牌 |
 
 订阅以下事件：
@@ -175,7 +175,9 @@ Repository permissions：
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用于触发 CI 与可合并性刷新。
 
-仅获取 PR 快照时通过 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 权限；启用**托管 Bot 身份**则需要 Contents 与 Pull requests 的写权限（Issues 写权限可选）。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
+仅获取 PR 快照时通过 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 权限；启用**托管 Bot 身份**则需要 Contents 与 Pull requests 的写权限（Issues 写权限可选）。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，旧运行中的取消和失败仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
+
+授予 Actions 权限后，同一工作流针对同一事件和同一 PR 的新运行还在进行时，CI 状态保持进行中；同名作业在新运行中通过后，之前的失败不再计入。以下情况仍按失败计算：新运行跳过了该作业、同一次运行中有多个同名作业，或有其他打开的 PR 使用同一个源分支。
 
 <Callout type="warning">
 这里需要的是 **Webhook secret**，不是 OAuth Client secret。两边填写的 Webhook secret 不一致时，GitHub delivery 会返回 `401 invalid signature`。

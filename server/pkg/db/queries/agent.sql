@@ -27,6 +27,112 @@ SELECT * FROM agent
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentSummaries :many
+-- Summary projection for GET /api/agents callers whose client reads the prompt
+-- from the agent detail endpoint. `instructions` is never read; the empty
+-- literal only keeps the column order identical to db.Agent so the handler can
+-- cast each row. Every other column is named in table order; a new table column
+-- must be added here too, or the conversion fails to compile.
+SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility,
+       status, max_concurrent_tasks, owner_id, created_at, updated_at, description,
+       runtime_id, ''::text AS instructions, archived_at, archived_by, custom_env,
+       custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist,
+       permission_mode, kind, system_key, disabled_runtime_skills, service_tier,
+       conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed,
+       tool_details_visibility
+FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+  AND (sqlc.arg('include_archived')::boolean OR archived_at IS NULL)
+ORDER BY created_at ASC;
+
+-- name: ListAgentAccessRows :many
+-- Visibility-only projection for ListAllAgents callers. `instructions`,
+-- `mcp_config` and `custom_env` live in TOAST and are discarded by every
+-- visibility check; selecting only the fields the predicate reads avoids
+-- de-TOASTing every agent row on chat / wakeup / aggregation request paths.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1 AND kind = 'user'
+ORDER BY created_at ASC;
+
+-- name: ListAgentAccessRowsAnyKind :many
+-- Visibility-only projection including system execution carriers, matching
+-- ListAllAgentsAnyKind for restrictedAgentIDs.
+SELECT id, owner_id, permission_mode, kind, archived_at FROM agent
+WHERE workspace_id = $1
+ORDER BY created_at ASC;
+
+-- name: ListMetAgentNames :many
+-- Of the agents a member may not open (@agent_ids), the name and avatar of the
+-- ones they meet in content they can read: an issue it is assigned to, created,
+-- commented on, follows or ran for, a project it leads, a doc it wrote,
+-- commented on or ran for. An agent met nowhere is not returned, so its
+-- existence stays private (MUL-5409); a deleted comment shows no author.
+--
+-- Each source is its own set, never a per-agent EXISTS: under OR the planner
+-- turns those into whole-table scans of comment, one per agent.
+--
+-- Doc runs are looked up one visible doc at a time. As a plain join the planner
+-- can merge the docs with the doc runs of every workspace; OFFSET 0 changes no
+-- result and keeps the lookup from being flattened back into that join.
+WITH visible_issue AS NOT MATERIALIZED (
+    SELECT i.id, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id FROM issue i
+    WHERE i.workspace_id = @workspace_id
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+), visible_project AS NOT MATERIALIZED (
+    SELECT p.lead_type, p.lead_id, p.lead_agent_id FROM project p
+    WHERE p.workspace_id = @workspace_id
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (p.id = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+), visible_doc AS MATERIALIZED (
+    SELECT d.id, d.created_by_type, d.created_by_id FROM doc d
+    WHERE d.workspace_id = @workspace_id
+      AND (d.visibility = 'workspace' OR d.owner_id = sqlc.narg('viewer_id')::uuid)
+), met AS (
+    SELECT i.assignee_id AS agent_id FROM visible_issue i
+    WHERE i.assignee_type = 'agent' AND i.assignee_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT i.creator_id FROM visible_issue i
+    WHERE i.creator_type = 'agent' AND i.creator_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT c.author_id FROM comment c JOIN visible_issue i ON i.id = c.issue_id
+    WHERE c.workspace_id = @workspace_id AND c.deleted_at IS NULL
+      AND c.author_type = 'agent' AND c.author_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT s.user_id FROM issue_subscriber s JOIN visible_issue i ON i.id = s.issue_id
+    WHERE s.user_type = 'agent' AND s.user_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT t.agent_id FROM (
+        SELECT DISTINCT q.agent_id, q.issue_id FROM agent_task_queue q
+        WHERE q.agent_id = ANY(@agent_ids::uuid[]) AND q.issue_id IS NOT NULL
+    ) t JOIN visible_issue i ON i.id = t.issue_id
+    UNION
+    SELECT p.lead_id FROM visible_project p
+    WHERE p.lead_type = 'agent' AND p.lead_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT p.lead_agent_id FROM visible_project p
+    WHERE p.lead_agent_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT d.created_by_id FROM visible_doc d
+    WHERE d.created_by_type = 'agent' AND d.created_by_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT v.author_id FROM doc_version v JOIN visible_doc d ON d.id = v.doc_id
+    WHERE v.workspace_id = @workspace_id
+      AND v.author_type = 'agent' AND v.author_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT c.author_id FROM doc_comment c JOIN visible_doc d ON d.id = c.doc_id
+    WHERE c.workspace_id = @workspace_id
+      AND c.author_type = 'agent' AND c.author_id = ANY(@agent_ids::uuid[])
+    UNION
+    SELECT t.agent_id FROM visible_doc d
+    CROSS JOIN LATERAL (
+        SELECT q.agent_id FROM agent_task_queue q WHERE q.doc_id = d.id OFFSET 0
+    ) t
+    WHERE t.agent_id = ANY(@agent_ids::uuid[])
+)
+SELECT a.id, a.name, a.avatar_url
+FROM agent a JOIN met ON met.agent_id = a.id
+WHERE a.workspace_id = @workspace_id AND a.kind = 'user'
+ORDER BY a.created_at ASC;
+
 -- name: GetAgent :one
 SELECT * FROM agent
 WHERE id = $1;
@@ -186,9 +292,9 @@ RETURNING *;
 -- the system-agent cleanup that follows.
 --
 -- Callers MUST lock the runtime's system-agent chat sessions first
--- (LockChatSessionsBySystemRuntimeAgents): a Builder send or runtime switch
--- locks the session before the carrier, and taking the carrier first could
--- deadlock with it.
+-- (LockRuntimeRetirementSessions or LockRuntimeTeardownChatSessions): a
+-- Builder send or runtime switch locks the session before the carrier, and
+-- taking the carrier first could deadlock with it.
 UPDATE agent a
 SET runtime_id = NULL, updated_at = now()
 WHERE a.runtime_id = @runtime_id
@@ -371,25 +477,8 @@ SELECT * FROM agent
 WHERE runtime_id = $1 AND archived_at IS NULL AND kind = 'user'
 ORDER BY name ASC;
 
--- name: ListActiveAgentsByRuntimeForUpdate :many
--- FOR UPDATE variant used inside the cascade-delete transaction. Locks
--- each currently-active agent row so a concurrent archive/move of one
--- of those rows blocks until our transaction commits. Pair with
--- LockAgentRuntime, which holds the runtime row exclusively to also
--- block FK-validated INSERTs / runtime_id updates that would otherwise
--- add a new agent to the runtime mid-cascade. Together they guarantee
--- that the set we compared against expected_active_agent_ids is stable.
-SELECT * FROM agent
-WHERE runtime_id = $1 AND archived_at IS NULL AND kind = 'user'
-ORDER BY name ASC
-FOR UPDATE;
-
 -- name: ListUserAgentIDsByRuntime :many
--- Non-locking companion to ListUserAgentsByRuntimeForUpdate, for callers that
--- must reason about retention GC without taking the teardown's locks.
---
--- Archived rows are included deliberately, and that is the whole point: an
--- archived agent can still own a non-terminal task, and gcRuntime counts those
+-- An archived agent can still own a non-terminal task, and gcRuntime counts those
 -- before it will delete a runtime. A read that filtered them would report a
 -- runtime as reclaimable when the sweeper is going to skip it.
 SELECT id FROM agent
@@ -397,15 +486,29 @@ WHERE runtime_id = $1 AND kind = 'user'
 ORDER BY id;
 
 -- name: ListUserAgentsByRuntimeForUpdate :many
--- Locks active AND archived user agents before a runtime teardown. Locking only
--- the active snapshot leaves a restore race: an archived row can become active
--- after confirmation and then be silently unbound. Runtime/profile delete
--- locks the parent runtime first (blocking new FK references), then calls this
--- in stable ID order (blocking restore/archive/move on existing rows).
+-- Retirement and retention GC call this after their runtime FOR UPDATE and
+-- dependency NOWAIT gate. Keep this read non-blocking as well; explicit
+-- deletion uses LockRuntimeTeardowns instead.
 SELECT * FROM agent
 WHERE runtime_id = $1 AND kind = 'user'
 ORDER BY id
+FOR UPDATE NOWAIT;
+
+-- name: LockRuntimeTeardownAgents :exec
+-- Include archived agents and system carriers, which can also own tasks.
+SELECT id FROM agent
+WHERE runtime_id = ANY(@runtime_ids::uuid[])
+ORDER BY id
 FOR UPDATE;
+
+-- name: ListLockedRuntimeTeardownAgents :many
+-- Re-read after upgrading the runtime lock. Binds take the runtime lock first,
+-- so this normally returns the rows already locked. Never wait on any other
+-- agent while holding the exclusive runtime lock.
+SELECT * FROM agent
+WHERE runtime_id = ANY(@runtime_ids::uuid[])
+ORDER BY id
+FOR UPDATE NOWAIT;
 
 -- name: ListNonOwnerAgentsByRuntime :many
 -- Returns bound agents whose owners lose access under the desired shared_with
@@ -433,7 +536,30 @@ WHERE id = $1
 RETURNING *;
 
 -- name: ListAgentTasks :many
-SELECT * FROM agent_task_queue
+-- result is selected as NULL: run history does not return a run's final output,
+-- so that column is never read. Every other column is named, in table order,
+-- so the handler can convert a row to AgentTaskQueue. A column added to the
+-- table must be added here too, and that conversion fails to compile until it
+-- is.
+SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
+       completed_at, NULL::jsonb AS result, error, created_at, context,
+       runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id,
+       autopilot_run_id, attempt, max_attempts, parent_task_id,
+       failure_reason, trigger_summary, force_fresh_session, is_leader_task,
+       wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at,
+       squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at,
+       originator_user_id, runtime_connected_apps, coalesced_comment_ids,
+       delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at,
+       originator_source, delegated_from_task_id, retry_of_task_id,
+       rerun_of_task_id, rule_version_id, trigger_evidence_kind,
+       trigger_evidence_ref_id, accountable_user_id, session_rollout_missing,
+       retired_session_id, quick_actions_disabled,
+       regenerate_quick_actions_for, branch_name, durable_work_dir,
+       channel_context_revision, comment_thread_id, cancelled_by_type,
+       cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
+       usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
+       transcript_purged_at, transcript_purged_by, first_dispatched_at
+FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
   -- Keep this predicate in sync with handler.visibleTaskHistory.
@@ -606,7 +732,7 @@ RETURNING *;
 -- Early promotion is idempotent at the service layer: a task already promoted
 -- by the fire_at sweeper no longer matches and is treated as settled.
 UPDATE agent_task_queue
-SET status = 'queued', fire_at = NULL
+SET status = 'queued', fire_at = now()
 WHERE id = $1 AND issue_id IS NOT NULL AND status = 'deferred'
 RETURNING *;
 
@@ -918,11 +1044,13 @@ SELECT
         )
     END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+              OR COALESCE((p.context->>'isolated_session')::boolean, FALSE)
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity',
+    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+      OR COALESCE((p.context->>'isolated_session')::boolean, FALSE),
     p.is_leader_task,
     p.squad_id,
     p.usage_squad_id,
@@ -1077,11 +1205,15 @@ RETURNING *;
 -- The body may already have been embedded as either the primary trigger or a
 -- coalesced input; cancellation prevents an agent from acting on a stale or
 -- deleted version. Must run before deletion clears trigger_comment_id.
+-- A task's planned comments are always on the task's own issue, so @issue_id
+-- filters nothing out. It lets the scan use the (issue_id, id) index: no index
+-- covers coalesced_comment_ids, and callers hold the issue row lock meanwhile.
 UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = 'system', cancelled_by_id = NULL, cancelled_by_name = NULL,
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('comment_change_cancelled_task_id', id::text)
-WHERE (trigger_comment_id = $1 OR $1 = ANY(coalesced_comment_ids))
+WHERE issue_id = @issue_id
+  AND (trigger_comment_id = @comment_id OR @comment_id = ANY(coalesced_comment_ids))
   AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 RETURNING *;
 
@@ -1215,6 +1347,30 @@ JOIN agent a ON a.id = atq.agent_id
 LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
 WHERE atq.id = $1;
 
+-- name: ListAgentTaskCheckStates :many
+-- Batch form of GetAgentTaskStatus for the tasks.check RPC (MUL-12343), with
+-- the same authorization columns. supplement_pending only decides whether the
+-- daemon asks the claim route, so it skips that route's finer filters: a row
+-- the route then refuses costs one empty claim.
+SELECT atq.id, atq.status, a.workspace_id, atq.runtime_id,
+       rt.workspace_id AS runtime_workspace_id,
+       rt.daemon_id AS runtime_daemon_id,
+       rt.owner_id AS runtime_owner_id,
+       (atq.status = 'running' AND (
+           EXISTS (
+               SELECT 1 FROM task_supplement s
+               WHERE s.task_id = atq.id AND s.status = 'pending'
+           )
+           OR EXISTS (
+               SELECT 1 FROM chat_task_supplement cs
+               WHERE cs.task_id = atq.id AND cs.status = 'pending'
+           )
+       ))::bool AS supplement_pending
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+LEFT JOIN agent_runtime rt ON rt.id = atq.runtime_id
+WHERE atq.id = ANY(@task_ids::uuid[]);
+
 -- name: GetAgentTaskForDelegatedFailureUpdate :one
 -- Serializes the idempotent delegated-failure recovery signal for one failed
 -- task. FailTask and the stale-task sweepers can converge on the same row; the
@@ -1233,8 +1389,9 @@ WHERE parent_task_id = $1
 
 -- name: GetAgentTaskInWorkspace :one
 -- Loads a task only when its owning agent lives in the given workspace.
--- agent_id is NOT NULL on every task row (and ON DELETE CASCADE, so the agent
--- always exists), which makes this the universal tenant guard for
+-- agent_id is NOT NULL on every task row (and every agent delete deletes the
+-- agent's tasks first, so the agent always exists), which makes this the
+-- universal tenant guard for
 -- user-initiated cancellation — independent of which optional source FK
 -- (issue / chat_session / autopilot_run) happens to be set. It is what lets
 -- run_only autopilot tasks and quick_create tasks (whose issue does not exist
@@ -1325,7 +1482,23 @@ WHERE id = (
               )
             )
       )
-    ORDER BY atq.priority DESC, atq.created_at ASC, atq.id ASC
+      -- One chat runs its queue in the order it shows ("Send now" first), so
+      -- an older message never passes its chat's head however long it waited.
+      -- Same order as the visible-head selector above ListChatMessages.
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue ahead
+          WHERE ahead.chat_session_id = atq.chat_session_id
+            AND ahead.agent_id = atq.agent_id
+            AND ahead.runtime_id = atq.runtime_id
+            AND ahead.status = 'queued'
+            AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
+      )
+    -- One priority level is worth one hour of waiting, so newer higher-priority
+    -- work delays an older run but cannot starve it (#8551, #11621). Every row
+    -- ages at the same rate, so the order never changes while rows wait and
+    -- idx_agent_task_queue_claim_rank can hold it. fire_at is when a deferred
+    -- row was released; the time it was held back does not count as waiting.
+    ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
 )
@@ -2323,19 +2496,20 @@ FOR UPDATE OF t;
 -- name: ReassignQueuedChatTaskToAgent :one
 -- The new runtime comes from an agent read before the caller's transaction, so
 -- it may have been unbound and deleted since. The EXISTS checks take FOR KEY
--- SHARE on the new agent and runtime, the locks the agent_id and runtime_id
--- foreign keys take, so the move either waits for a concurrent delete of either
--- row or writes nothing (pgx.ErrNoRows) once it is gone, and the caller cancels
--- the task. They deliberately skip lock_task_owner_rows: the Lead Agent swap
--- calls this while holding chat_session and agent FOR UPDATE, and that
--- function's FOR KEY SHARE on the workspace would invert DeleteWorkspace's
--- workspace -> chat_session order and deadlock with it. The swap does not
--- change the task's workspace, so the workspace lock adds nothing here.
+-- SHARE on the new agent and runtime, the locks the dropped agent_id and
+-- runtime_id foreign keys took (MUL-11577), so the move either waits for a
+-- concurrent delete of either row or writes nothing (pgx.ErrNoRows) once it is
+-- gone, and the caller cancels the task. They deliberately skip
+-- lock_task_owner_rows: the Lead Agent swap calls this while holding
+-- chat_session and agent FOR UPDATE, and that function's FOR KEY SHARE on the
+-- workspace would invert DeleteWorkspace's workspace -> chat_session order and
+-- deadlock with it. The swap does not change the task's workspace, so the
+-- workspace lock adds nothing here.
 UPDATE agent_task_queue
 SET agent_id = sqlc.arg('agent_id'),
     runtime_id = sqlc.arg('runtime_id'),
     status = 'queued',
-    fire_at = NULL,
+    fire_at = CASE WHEN agent_task_queue.status = 'deferred' THEN now() ELSE agent_task_queue.fire_at END,
     session_id = NULL,
     work_dir = NULL,
     accountable_user_id = sqlc.narg('accountable_user_id'),
@@ -2971,33 +3145,6 @@ SELECT * FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('queued', 'dispatched')
 ORDER BY priority DESC, created_at ASC;
 
--- name: ListQueuedClaimCandidatesByRuntime :many
--- Returns rows the runtime is authorized to attempt to claim. Status is restricted to
--- 'queued' (in contrast to ListPendingTasksByRuntime which also includes
--- 'dispatched') because dispatched rows are by definition already owned
--- and cannot be re-claimed — including them in the candidate list pads
--- the result with rows that always lose the per-(issue, agent) race in
--- ClaimAgentTask, wasting CPU and a SELECT every poll cycle when the
--- runtime is busy on a long-running task. Backed by the partial index
--- idx_agent_task_queue_claim_candidates so the warm path is cheap.
-SELECT atq.* FROM agent_task_queue atq
-WHERE atq.runtime_id = $1
-  AND atq.status = 'queued'
-      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-  AND EXISTS (
-      -- Keep this authorization fence in sync with ClaimAgentTask.
-      SELECT 1
-      FROM agent a
-      JOIN agent_runtime r ON r.id = atq.runtime_id
-      WHERE a.id = atq.agent_id
-        AND a.runtime_id = atq.runtime_id
-        AND (
-            r.visibility = 'public'
-            OR r.visibility = 'private'
-        )
-  )
-ORDER BY atq.priority DESC, atq.created_at ASC;
-
 -- name: CancelSupersededDeferredRetriesForRuntimes :many
 -- Cancels deferred auto-retry rows that a newer active task has already
 -- superseded, so one rerun click still means exactly one more run.
@@ -3084,38 +3231,94 @@ WITH due AS (
       )
 )
 UPDATE agent_task_queue
-SET status = 'queued'
+SET status = 'queued', fire_at = now()
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
 RETURNING *;
 
--- name: ListQueuedClaimCandidatesByRuntimes :many
--- Batch variant of ListQueuedClaimCandidatesByRuntime (MUL-4257): returns
--- queued claim candidates across every runtime_id in the input set in ONE round
--- trip, so a daemon can list candidates for all of its runtimes with a single
--- query instead of one per runtime. Ordering matches the singular query
--- (priority, then FIFO) so the batch claim loop keeps the same fairness. The
--- runtime_id filter is served by the partial index
--- idx_agent_task_queue_claim_candidates; the cross-runtime ORDER BY still needs
--- a sort step (each runtime's slice is index-ordered, but merging several
--- runtimes' rows into one priority/FIFO order is not). The per-machine
--- candidate set is small, so this is cheap in practice.
-SELECT atq.* FROM agent_task_queue atq
-WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
-  AND atq.status = 'queued'
+-- name: ListClaimCandidateAgents :many
+-- Agents with queued work on any of the runtimes, in the order a poll should
+-- try them: by the first run each could claim right now, in ClaimAgentTask's
+-- order. A run its own fences hold back must not lend its age to the agent, or
+-- that agent would take the slot for newer work and keep passing another
+-- agent's older run. Agents whose queued runs are all held back come last:
+-- they still show the runtime has work, so it is not cached as empty.
+-- Keep the runtime check and the fences in sync with ClaimAgentTask.
+-- The queue is only read through the two LIMIT 1 laterals, one agent and
+-- runtime at a time (MUL-12282). Postgres cannot turn a lateral with LIMIT into
+-- a join, so neither can become a semi-join that matches the runtime list
+-- against every queued run on the server, which an EXISTS here did.
+SELECT a.id AS agent_id, r.id AS runtime_id
+FROM agent a
+JOIN agent_runtime r ON r.id = a.runtime_id
+JOIN LATERAL (
+    SELECT 1
+    FROM agent_task_queue atq
+    WHERE atq.agent_id = a.id
+      AND atq.runtime_id = r.id
+      AND atq.status = 'queued'
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
-  AND EXISTS (
-      -- Keep this authorization fence in sync with ClaimAgentTask.
-      SELECT 1
-      FROM agent a
-      JOIN agent_runtime r ON r.id = atq.runtime_id
-      WHERE a.id = atq.agent_id
-        AND a.runtime_id = atq.runtime_id
-        AND (
-            r.visibility = 'public'
-            OR r.visibility = 'private'
-        )
-  )
-ORDER BY atq.priority DESC, atq.created_at ASC;
+    LIMIT 1
+) queued ON TRUE
+LEFT JOIN LATERAL (
+    SELECT (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour' AS claim_rank
+    FROM agent_task_queue atq
+    WHERE atq.agent_id = a.id
+      AND atq.runtime_id = r.id
+      AND atq.status = 'queued'
+      AND r.status = 'online'
+      AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue checking
+          WHERE checking.agent_id = atq.agent_id
+            AND checking.runtime_id = atq.runtime_id
+            AND checking.failure_reason = 'cleanup_unconfirmed'
+            AND checking.status = 'failed'
+            AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+            AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+            AND NOT EXISTS (
+                SELECT 1 FROM agent_task_queue manual
+                WHERE manual.agent_id = atq.agent_id
+                  AND manual.runtime_id = atq.runtime_id
+                  AND manual.rerun_of_task_id IS NOT NULL
+                  AND manual.retry_of_task_id IS NULL
+                  AND manual.created_at > checking.completed_at
+                  AND (manual.id = atq.id OR manual.status = 'completed')
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue active
+          WHERE active.agent_id = atq.agent_id
+            AND active.status IN ('dispatched', 'running', 'waiting_local_directory')
+            AND (
+              (atq.issue_id IS NOT NULL AND active.issue_id = atq.issue_id)
+              OR (atq.chat_session_id IS NOT NULL AND active.chat_session_id = atq.chat_session_id)
+              OR (atq.doc_id IS NOT NULL AND active.doc_id = atq.doc_id)
+              OR (
+                atq.issue_id IS NULL
+                AND atq.chat_session_id IS NULL
+                AND atq.autopilot_run_id IS NULL
+                AND atq.doc_id IS NULL
+                AND active.issue_id IS NULL
+                AND active.chat_session_id IS NULL
+                AND active.autopilot_run_id IS NULL
+                AND active.doc_id IS NULL
+              )
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue ahead
+          WHERE ahead.chat_session_id = atq.chat_session_id
+            AND ahead.agent_id = atq.agent_id
+            AND ahead.runtime_id = atq.runtime_id
+            AND ahead.status = 'queued'
+            AND (-ahead.priority, ahead.created_at, ahead.id) < (-atq.priority, atq.created_at, atq.id)
+      )
+    ORDER BY (COALESCE(atq.fire_at, atq.created_at) AT TIME ZONE 'UTC') - atq.priority * interval '1 hour', atq.id
+    LIMIT 1
+) head ON TRUE
+WHERE r.id = ANY(@runtime_ids::uuid[])
+  AND r.visibility IN ('public', 'private')
+ORDER BY head.claim_rank ASC NULLS LAST, a.id;
 
 -- name: NextDeferredTaskFireAtForRuntimes :one
 -- Returns the next future deferred task for a daemon's authorized runtime set,
@@ -3183,7 +3386,7 @@ WITH due AS (
       )
 )
 UPDATE agent_task_queue
-SET status = 'queued'
+SET status = 'queued', fire_at = now()
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
 RETURNING *;
 
@@ -3491,6 +3694,16 @@ SELECT * FROM agent_task_queue
 WHERE issue_id = $1
 ORDER BY created_at DESC;
 
+-- name: ListIssueHandoffTasks :many
+-- The issue timeline only classifies handoff_foldable from a task's identity,
+-- status and planned/delivered comment links. The full task row also carries
+-- result/context/issue_snapshot JSONB, which the timeline never reads; keep this
+-- projection narrow so opening a long issue does not load its whole run history.
+SELECT id, agent_id, status, trigger_comment_id, coalesced_comment_ids, delivered_comment_ids
+FROM agent_task_queue
+WHERE issue_id = $1
+ORDER BY created_at DESC;
+
 -- name: ListTasksByIssueSubtree :many
 -- UNION deduplicates IDs, so even a corrupt parent cycle terminates.
 -- Constrain every recursive step to the authorized root's workspace.
@@ -3730,3 +3943,34 @@ SET status = 'cancelled',
 WHERE id = sqlc.arg('id')::uuid
   AND status = 'queued'
 RETURNING *;
+
+-- name: SyncQueuedIssueTaskPriority :execrows
+-- Issue runs take their priority from the issue when they are enqueued; a
+-- later priority edit moves the runs still waiting with it. The value is read
+-- from the issue row here, so concurrent edits settle on the latest one. Runs
+-- a claim has locked are skipped: they are about to start. Chat runs keep
+-- their own priority.
+UPDATE agent_task_queue AS atq
+SET priority = CASE i.priority
+    WHEN 'urgent' THEN 4
+    WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2
+    WHEN 'low' THEN 1
+    ELSE 0
+END
+FROM issue AS i
+WHERE i.id = @issue_id
+  AND atq.id IN (
+    SELECT waiting.id FROM agent_task_queue AS waiting
+    WHERE waiting.issue_id = @issue_id
+      AND waiting.status IN ('queued', 'deferred')
+      AND waiting.chat_session_id IS NULL
+    FOR UPDATE SKIP LOCKED
+  )
+  AND atq.priority IS DISTINCT FROM (CASE i.priority
+    WHEN 'urgent' THEN 4
+    WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2
+    WHEN 'low' THEN 1
+    ELSE 0
+  END);

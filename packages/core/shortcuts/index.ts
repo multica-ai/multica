@@ -17,6 +17,7 @@ export {
   isPortalLayerShortcutTarget,
   isShortcutRecorderTarget,
   isReservedShortcut,
+  isShortcutSafeInEditable,
   isShortcutAllowedForAction,
   isShortcutModifierKey,
   type FixedShortcutConflictId,

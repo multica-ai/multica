@@ -12,6 +12,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { useOptionalWS, type WSStatus } from "../realtime/context";
 import { useTaskMessageSubscription } from "../realtime/task-message-subscription";
+import type { AgentTask } from "../types/agent";
 import type { TaskMessagePayload } from "../types/events";
 import type {
   ChatMessagesPage,
@@ -404,17 +405,36 @@ export function taskMessagesOptions(taskId: string) {
 }
 
 /**
+ * How long after a run ends its log can still grow. A cancelled run is marked
+ * ended first; its daemon then stops the agent and reports the last messages,
+ * which takes up to about a minute.
+ */
+export const TASK_MESSAGES_SETTLE_MS = 2 * 60_000;
+
+/**
  * A visible run follows WS updates and backfills on mount and completion. A
  * live run is subscribed to, since the server sends its frames only to the
  * clients that subscribed; each confirmed subscription refetches, which covers
  * frames written between the first fetch and the subscription.
+ *
+ * An ended run is read again only while its cache may miss the tail: frames
+ * stop once no view subscribes, so a log last written before the run settled
+ * can be cut short. One written after that is complete and is not refetched.
  */
-export function useTaskMessages(taskId: string, isLive: boolean, enabled = true) {
+export function useTaskMessages(
+  task: Pick<AgentTask, "id" | "completed_at">,
+  isLive: boolean,
+  enabled = true,
+) {
+  const taskId = task.id;
+  const settledAt = Date.parse(task.completed_at ?? "") + TASK_MESSAGES_SETTLE_MS;
   const query = useQuery({
     ...taskMessagesOptions(taskId),
     enabled: enabled && isTaskMessageTaskId(taskId),
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
+    // Without an end time settledAt is NaN, and the log never counts as settled.
+    staleTime: ({ state }) => (isLive || state.dataUpdatedAt >= settledAt ? Infinity : 0),
+    refetchOnMount: isLive ? "always" : true,
+    refetchOnWindowFocus: isLive ? "always" : true,
   });
   const previous = useRef({ isLive, enabled });
   const { refetch } = query;
@@ -423,8 +443,9 @@ export function useTaskMessages(taskId: string, isLive: boolean, enabled = true)
     () => void refetch(),
   );
   useEffect(() => {
+    // Enabling an ended run needs no refetch here: the query fetches if stale.
     if (enabled && isTaskMessageTaskId(taskId)
-      && (!previous.current.enabled || (previous.current.isLive && !isLive))) {
+      && (isLive ? !previous.current.enabled : previous.current.isLive)) {
       void refetch({ cancelRefetch: false });
     }
     previous.current = { isLive, enabled };

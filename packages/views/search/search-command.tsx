@@ -459,7 +459,7 @@ function PaletteFrame({
         }}
         className="flex size-full flex-col overflow-hidden rounded-dialog bg-transparent text-popover-foreground"
       >
-        <div className="flex min-h-12 items-center gap-2.5 border-b border-border/80 px-4 py-3">
+        <div className="flex min-h-12 items-center gap-2 border-b border-border/80 px-4 py-3">
           <SearchIcon className="size-4 shrink-0 text-faint-foreground" aria-hidden="true" />
           {current && (
             <motion.nav

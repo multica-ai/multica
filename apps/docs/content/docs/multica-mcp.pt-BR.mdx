@@ -98,6 +98,8 @@ Tokens MCP estáticos são exibidos apenas uma vez. Nunca os envie para reposit�
 
 Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
 
+`search` retorna `comments_incomplete: true` quando não houve tempo para pesquisar todos os comentários das tarefas. Nesse caso, `issues` traz apenas as tarefas encontradas por título e descrição, e uma tarefa que corresponde em um comentário pode ficar de fora.
+
 `list_members` encontra membros visíveis por nome ou e-mail (`query`) e retorna `current_user_id`. Use o `user_id` de um membro como `assignee_id` com `assignee_type: member` ao criar ou atualizar uma tarefa, ou ao filtrar tarefas. O ID do registro de associação não é o ID do responsável.
 
 Enquanto `list_docs` retornar `next_offset`, passe esse valor em `offset` na chamada seguinte e mantenha o mesmo `scope`. Aqui o deslocamento conta documentos. Cada página repete a lista de pastas. Adicionar ou remover documentos entre chamadas pode omitir ou repetir itens.

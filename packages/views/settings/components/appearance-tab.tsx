@@ -98,6 +98,7 @@ import { useThemeInstallDialog } from "../../common/theme-install-dialog";
 import { ThemesButton, useStoreThemeInstall } from "./themes-dialog";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel, type PreviewMode } from "./theme-swatch";
 import {
+  SETTINGS_SEGMENTED_GROUP_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -201,13 +202,13 @@ function ColorSection() {
     label: themeLabelFor(manifest),
   }));
 
-  const option = (manifest: Theme, author?: string) => (
+  const option = (manifest: Theme, folder?: string) => (
     <SelectItem key={manifest.id} value={manifest.id}>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+      <span className="flex min-w-0 flex-1 items-center gap-2">
         <ThemeSwatch theme={manifest} mode={appliedMode} />
         <span className="truncate">{themeLabelFor(manifest)}</span>
-        {author ? (
-          <span className="ml-auto shrink-0 pl-3 text-caption text-muted-foreground">{author}</span>
+        {folder ? (
+          <span className="ml-auto shrink-0 pl-3 text-caption text-muted-foreground">{folder}</span>
         ) : null}
       </span>
     </SelectItem>
@@ -217,21 +218,21 @@ function ColorSection() {
     <SettingsSection title={t(($) => $.appearance.color.title)} anchor="color">
       <SettingsCard>
         <SettingsRow label={modeLabel} anchor="mode">
-          <div role="group" aria-label={modeLabel}>
+          <div role="group" aria-label={modeLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle<ModeChoice>
               value={modeValue}
               onChange={setMode}
-              buttonClassName="flex items-center gap-1.5 px-2.5 py-1 text-label"
+              buttonClassName="flex-auto min-w-0 flex items-center justify-center gap-1.5 px-2.5 py-1 text-label leading-tight"
               options={[
-                ["light", <><Sun aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.light)}</>],
-                ["dark", <><Moon aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.dark)}</>],
-                ["system", <><Monitor aria-hidden="true" className="size-3.5" />{t(($) => $.appearance.mode.system)}</>],
+                ["light", <><Sun aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.light)}</>],
+                ["dark", <><Moon aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.dark)}</>],
+                ["system", <><Monitor aria-hidden="true" className="size-3.5 shrink-0" />{t(($) => $.appearance.mode.system)}</>],
               ]}
             />
           </div>
         </SettingsRow>
         <SettingsRow label={themeLabel} description={t(($) => $.appearance.theme.description)} anchor="theme">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               items={items}
               value={selected.id}
@@ -243,7 +244,7 @@ function ColorSection() {
                 if (next) set({ theme: next });
               }}
             >
-              <SelectTrigger size="sm" className="w-48" aria-label={themeLabel}>
+              <SelectTrigger size="sm" className="w-48 max-w-full" aria-label={themeLabel}>
                 <SelectValue>
                   <span className="flex min-w-0 items-center gap-2">
                     <ThemeSwatch theme={selected} mode={appliedMode} />
@@ -265,7 +266,7 @@ function ColorSection() {
                     <SelectSeparator />
                     <SelectGroup>
                       <SelectLabel>{t(($) => $.appearance.theme.installed)}</SelectLabel>
-                      {imported.map((manifest) => option(manifest, manifest.author))}
+                      {imported.map((manifest) => option(manifest))}
                     </SelectGroup>
                   </>
                 ) : null}
@@ -655,7 +656,7 @@ function ThemeOptionRow({
       return (
         <SettingsRow label={label} description={description}>
           {swatches ? (
-            <div role="radiogroup" aria-label={label} className="flex items-center gap-2.5">
+            <div role="radiogroup" aria-label={label} className="flex items-center gap-2">
               {option.choices.map((choice) => (
                 <ColorSwatch
                   key={choice.value}
@@ -667,11 +668,11 @@ function ThemeOptionRow({
               ))}
             </div>
           ) : (
-            <div role="group" aria-label={label}>
+            <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
               <SegmentedToggle
                 value={String(value)}
                 onChange={onChange}
-                buttonClassName="px-3 py-1 text-label"
+                buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
                 options={option.choices.map((choice) => [choice.value, localizedText(choice.label, locale)] as const)}
               />
             </div>
@@ -891,26 +892,28 @@ function FontSizeSlider({
 }) {
   const { t } = useT("settings");
   return (
-    <div className="flex w-56 items-center gap-3">
-      <span aria-hidden="true" className="text-caption text-muted-foreground">
-        A
-      </span>
-      <Slider
-        aria-label={label}
-        min={sizes[0]}
-        max={sizes[sizes.length - 1]}
-        step={1}
-        value={value}
-        onValueChange={(next) => {
-          const size = Array.isArray(next) ? next[0] : next;
-          if (typeof size === "number" && sizes.includes(size)) onChange(size);
-        }}
-        className="flex-1"
-      />
-      <span aria-hidden="true" className="text-title-sm text-muted-foreground">
-        A
-      </span>
-      <span className="min-w-24 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">
+    <div className="flex w-72 max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex min-w-28 flex-1 items-center gap-3">
+        <span aria-hidden="true" className="text-caption text-muted-foreground">
+          A
+        </span>
+        <Slider
+          aria-label={label}
+          min={sizes[0]}
+          max={sizes[sizes.length - 1]}
+          step={1}
+          value={value}
+          onValueChange={(next) => {
+            const size = Array.isArray(next) ? next[0] : next;
+            if (typeof size === "number" && sizes.includes(size)) onChange(size);
+          }}
+          className="flex-1"
+        />
+        <span aria-hidden="true" className="text-title-sm text-muted-foreground">
+          A
+        </span>
+      </div>
+      <span className="ml-auto min-w-24 shrink-0 whitespace-nowrap text-right text-caption tabular-nums text-muted-foreground">
         {isDefault
           ? t(($) => $.appearance.font_size.default, { size: value })
           : t(($) => $.appearance.font_size.value, { size: value })}
@@ -1019,11 +1022,11 @@ function ContentTextSection() {
           />
         </SettingsRow>
         <SettingsRow label={leadingLabel} anchor="content-leading">
-          <div role="group" aria-label={leadingLabel}>
+          <div role="group" aria-label={leadingLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle
               value={contentLeading}
               onChange={(next) => set({ contentLeading: next })}
-              buttonClassName="px-3 py-1 text-label"
+              buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
               options={CONTENT_LEADINGS.map((id) => [id, t(($) => $.appearance.content_leading[id])] as const)}
             />
           </div>
@@ -1206,11 +1209,11 @@ function LayoutSection() {
           description={t(($) => $.appearance.content_width.description)}
           anchor="content-width"
         >
-          <div role="group" aria-label={widthLabel}>
+          <div role="group" aria-label={widthLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle
               value={contentWidth}
               onChange={(next) => set({ contentWidth: next })}
-              buttonClassName="px-3 py-1 text-label"
+              buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
               options={CONTENT_WIDTHS.map((id) => [id, t(($) => $.appearance.content_width[id])] as const)}
             />
           </div>
@@ -1220,11 +1223,11 @@ function LayoutSection() {
           description={t(($) => $.appearance.density.description)}
           anchor="density"
         >
-          <div role="group" aria-label={densityLabel}>
+          <div role="group" aria-label={densityLabel} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
             <SegmentedToggle
               value={density}
               onChange={(next) => set({ density: next })}
-              buttonClassName="px-3 py-1 text-label"
+              buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-label leading-tight"
               options={DENSITIES.map((id) => [id, t(($) => $.appearance.density[id])] as const)}
             />
           </div>

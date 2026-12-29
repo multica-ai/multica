@@ -247,7 +247,7 @@ export function WakeupCreateForm({
       <Title id={`${id}-title`} className="text-title-sm font-semibold">
         {t(($) => $.wakeups.create.title)}
       </Title>
-      <div className="mt-3.5 grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-y-2.5">
+      <div className="mt-3 grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-y-2">
         <span className="text-label text-muted-foreground">{t(($) => $.wakeups.create.when)}</span>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <ConditionMenu value={draft.condition} onChange={(condition) => update({ condition })} />
@@ -265,14 +265,14 @@ export function WakeupCreateForm({
         </div>
       </div>
       {wakesAssigneeOnComments(draft, issue?.assignee_type === "agent" ? (issue.assignee_id ?? null) : null) && (
-        <p className="mt-2.5 rounded-md bg-muted/60 px-2.5 py-2 text-caption leading-5 text-muted-foreground">
+        <p className="mt-3 rounded-md bg-muted/60 px-2.5 py-2 text-caption leading-5 text-muted-foreground">
           {t(($) => $.wakeups.create.assignee_comment_hint, { name: agentName ?? "" })}
         </p>
       )}
       {draft.condition === "at" && draft.atPreset === "custom" && (
         <WakeupCustomTimeInput
           ariaLabel={t(($) => $.wakeups.local_time, { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
-          className="mt-2.5"
+          className="mt-3"
           value={draft.atCustom}
           onChange={(atCustom) => update({ atCustom })}
         />
@@ -289,7 +289,7 @@ export function WakeupCreateForm({
         onChange={(event) => update({ instruction: event.target.value })}
       />
       {draft.condition === "recurring" && (
-        <div className="mt-4 grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-y-2.5">
+        <div className="mt-4 grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-y-2">
           <label htmlFor={`${id}-until`} className="text-caption text-muted-foreground">
             {t(($) => $.wakeups.create.until)}
           </label>
@@ -303,7 +303,7 @@ export function WakeupCreateForm({
         </div>
       )}
       {isEventCondition(draft.condition) && (
-        <div className="mt-4 grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-y-2.5">
+        <div className="mt-4 grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-y-2">
           <span className="text-caption text-muted-foreground">{t(($) => $.wakeups.create.trigger_count)}</span>
           <Segmented
             label={t(($) => $.wakeups.create.trigger_count)}

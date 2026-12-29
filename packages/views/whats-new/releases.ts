@@ -1,8 +1,9 @@
-import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, Sparkles, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
+import { AlarmClock, BellOff, Blocks, CalendarDays, CircleDot, CircleHelp, CirclePause, CodeXml, Command, CreditCard, FileText, Flag, Folder, FolderKanban, Gauge, Globe, History, Inbox, KeyRound, Layers, ListChecks, ListPlus, Lock, MessageSquarePlus, Mic, Monitor, Palette, PanelLeft, PanelRight, Pin, Plug, Quote, Server, SquarePlus, Target, Terminal, Undo2, Users, WeChat, Workflow, type IconComponent } from "@multica/ui/icons";
 import type { SupportedLocale } from "@multica/core/i18n";
 import type { WorkspacePaths } from "@multica/core/paths";
 import type { ReleaseStamp } from "@multica/core/whats-new";
-import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, VOICE_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
+import { SkillIcon } from "../skills/lib/skill-icon";
+import { AGENT_QUESTIONS_HERO, ANNOTATIONS_HERO, BILLING_HERO, BLOCK_EDITING_HERO, CHAT_STEERING_HERO, CHAT_WAKEUP_HERO, CREATE_ISSUE_HERO, DOCS_HERO, ENVIRONMENTS_HERO, FILE_SPLIT_HERO, INBOX_TABS_HERO, INBOX_TRIAGE_HERO, ISSUE_RELATIONS_HERO, MULTICA_MCP_HERO, NATURAL_DATES_HERO, PINNED_COMMENTS_HERO, PROJECT_FOLDERS_HERO, PROJECT_OVERVIEW_HERO, QUICK_SWITCH_HERO, SKILL_TRIGGER_HERO, SNOOZE_HERO, THEMES_HERO, TWO_FACTOR_HERO, VOICE_HERO, WAKE_ON_DELIVERY_HERO, WEIXIN_HERO, WORKFLOW_ROUTING_HERO, type WhatsNewHero } from "./heroes";
 
 export interface HighlightCopy {
   title: string;
@@ -51,6 +52,148 @@ export type CompleteWhatsNewRelease = Omit<WhatsNewRelease, "highlights"> & {
 };
 
 export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
+  {
+    version: "0.18.0",
+    date: "2026-12-28",
+    highlights: [
+      {
+        id: "two-step-verification",
+        icon: KeyRound,
+        hero: TWO_FACTOR_HERO,
+        action: { kind: "route", to: (p) => `${p.settings()}?tab=profile&section=two-step-verification` },
+        copy: {
+          en: {
+            title: "Protect your account with a passkey",
+            body: "In Settings → Profile, find Two-step verification and add a passkey from your browser, or turn on an authenticator app. The iOS app doesn't support it yet, so you won't be able to sign in there.",
+          },
+          "zh-Hans": {
+            title: "用通行密钥保护账号",
+            body: "打开「设置 → 个人资料」，在「两步验证」中通过浏览器添加通行密钥，或开启身份验证器应用。iOS 应用暂不支持，开启后将无法在 iOS 上登录。",
+          },
+          "zh-Hant": {
+            title: "用通行密鑰保護帳號",
+            body: "開啟「設定 → 個人資料」，在「兩步驟驗證」中透過瀏覽器新增通行密鑰，或開啟驗證器應用。iOS 應用暫不支援，開啟後將無法在 iOS 上登入。",
+          },
+          ja: {
+            title: "パスキーでアカウントを守る",
+            body: "「設定 → プロフィール」の「2 段階認証」で、ブラウザからパスキーを追加するか、認証アプリをオンにします。iOS アプリはまだ対応していないため、オンにすると iOS ではサインインできません。",
+          },
+          ko: {
+            title: "패스키로 계정 보호하기",
+            body: "'설정 → 프로필'의 '2단계 인증'에서 브라우저로 패스키를 추가하거나 인증 앱을 켜세요. iOS 앱은 아직 지원하지 않아, 켜고 나면 iOS에서는 로그인할 수 없습니다.",
+          },
+          fr: {
+            title: "Protégez votre compte avec une clé d'accès",
+            body: "Dans Paramètres → Profil, sous Validation en deux étapes, ajoutez une clé d'accès depuis votre navigateur ou activez une application d'authentification. L'application iOS ne la prend pas encore en charge : vous ne pourrez plus vous y connecter.",
+          },
+          es: {
+            title: "Protege tu cuenta con una llave de acceso",
+            body: "En Configuración → Perfil, busca Verificación en dos pasos y añade una llave de acceso desde el navegador o activa una aplicación de autenticación. La app de iOS aún no la admite, así que no podrás iniciar sesión en ella.",
+          },
+          ru: {
+            title: "Защитите аккаунт ключом доступа",
+            body: "В «Настройки → Профиль» найдите «Двухэтапная аутентификация» и добавьте ключ доступа в браузере или включите приложение-аутентификатор. Приложение для iOS её пока не поддерживает, и войти в нём не получится.",
+          },
+          "pt-BR": {
+            title: "Proteja sua conta com uma chave de acesso",
+            body: "Em Configurações → Perfil, encontre Verificação em duas etapas e adicione uma chave de acesso pelo navegador ou ative um aplicativo autenticador. O app para iOS ainda não oferece suporte, então não será possível entrar por ele.",
+          },
+        },
+      },
+      {
+        id: "wake-on-delivery",
+        icon: AlarmClock,
+        hero: WAKE_ON_DELIVERY_HERO,
+        copy: {
+          en: {
+            title: "Wake an agent when its sub-issues are delivered",
+            body: "On the parent issue, click the wakeup label next to Sub-issues and set When to wake to After all are delivered. Its agent then starts once every sub-issue is in review, closed, or stopped.",
+          },
+          "zh-Hans": {
+            title: "子任务交付后唤醒智能体",
+            body: "在父任务中点击「子任务」旁的唤醒标签，把「什么时候唤醒」设为「全部交付后」。子任务都进入审核、关闭或停下后，负责父任务的智能体就会启动。",
+          },
+          "zh-Hant": {
+            title: "子任務交付後喚醒 AI 代理",
+            body: "在父任務中點選「子任務」旁的喚醒標籤，把「什麼時候喚醒」設為「全部交付後」。子任務都進入審查、關閉或停下後，負責父任務的 AI 代理就會啟動。",
+          },
+          ja: {
+            title: "サブタスクが提出されたらエージェントを起動",
+            body: "親タスクの「サブタスク」の横にあるウェイクアップのラベルをクリックし、「起動するタイミング」を「すべて提出された後」にします。サブタスクがすべてレビュー中、クローズ、停止のいずれかになると、親タスクのエージェントが起動します。",
+          },
+          ko: {
+            title: "하위 태스크가 제출되면 에이전트 깨우기",
+            body: "상위 태스크에서 '하위 태스크' 옆의 깨우기 라벨을 누르고 '깨우는 시점'을 '모두 제출된 후'로 바꾸세요. 하위 태스크가 모두 리뷰 중이거나 닫히거나 멈추면 상위 태스크의 에이전트가 시작합니다.",
+          },
+          fr: {
+            title: "Réveillez un agent quand ses sous-tâches sont livrées",
+            body: "Dans la tâche parente, cliquez sur l'étiquette de réveil à côté de Sous-tâches et réglez Quand réveiller sur Une fois toutes livrées. Son agent démarre dès que toutes les sous-tâches sont en relecture, fermées ou arrêtées.",
+          },
+          es: {
+            title: "Activa un agente cuando se entregan sus subtareas",
+            body: "En la tarea principal, haz clic en la etiqueta de activación junto a Subtareas y elige Al entregarse todas en Cuándo activar. Su agente empieza cuando todas las subtareas están en revisión, cerradas o detenidas.",
+          },
+          ru: {
+            title: "Будите агента, когда подзадачи сданы",
+            body: "В родительской задаче нажмите на метку пробуждения рядом с «Подзадачи» и в поле «Когда будить» выберите «Когда все сданы». Агент начнёт работу, когда все подзадачи будут на проверке, закрыты или остановлены.",
+          },
+          "pt-BR": {
+            title: "Acione um agente quando as subtarefas forem entregues",
+            body: "Na tarefa pai, clique na etiqueta de acionamento ao lado de Subtarefas e defina Quando acionar como Após todas serem entregues. O agente começa quando todas as subtarefas estiverem em revisão, fechadas ou paradas.",
+          },
+        },
+      },
+    ],
+  },
+  {
+    version: "0.17.2",
+    date: "2026-12-23",
+    highlights: [
+      {
+        id: "create-issue-dialog",
+        icon: SquarePlus,
+        hero: CREATE_ISSUE_HERO,
+        copy: {
+          en: {
+            title: "Create an issue without a title",
+            body: "Open New issue, pick a member, agent, or squad next to Assign to, and describe what you need. Leave the title blank and Multica fills it in from your description.",
+          },
+          "zh-Hans": {
+            title: "新建任务，标题可以留空",
+            body: "打开「新建任务」，在「指派给」旁选择成员、智能体或小队，然后直接写描述。标题留空时，Multica 会根据描述自动补上。",
+          },
+          "zh-Hant": {
+            title: "新建任務，標題可以留空",
+            body: "打開「新建任務」，在「指派給」旁選擇成員、AI 代理或小隊，然後直接寫描述。標題留空時，Multica 會根據描述自動補上。",
+          },
+          ja: {
+            title: "タイトルなしでタスクを作成",
+            body: "「新規タスク」を開き、「担当者」の横でメンバー、エージェント、スクワッドを選んで、内容を説明欄に書きます。タイトルを空欄にすると、説明をもとに Multica が付けます。",
+          },
+          ko: {
+            title: "제목 없이 태스크 만들기",
+            body: "'새 태스크'를 열고 '담당자' 옆에서 멤버, 에이전트, 스쿼드를 고른 뒤 필요한 내용을 설명에 적으세요. 제목을 비워 두면 Multica가 설명을 바탕으로 채워 줍니다.",
+          },
+          fr: {
+            title: "Créez une tâche sans titre",
+            body: "Ouvrez Nouvelle tâche, choisissez un membre, un agent ou un squad à côté de Assigner à, puis décrivez votre besoin. Si le titre reste vide, Multica le remplit à partir de la description.",
+          },
+          es: {
+            title: "Crea una tarea sin título",
+            body: "Abre Nueva tarea, elige un miembro, un agente o un squad junto a Asignar a y describe lo que necesitas. Si dejas el título vacío, Multica lo completa a partir de la descripción.",
+          },
+          ru: {
+            title: "Создавайте задачи без названия",
+            body: "Откройте «Новая задача», выберите участника, агента или команду рядом с «Назначить» и опишите, что нужно сделать. Если оставить название пустым, Multica заполнит его по описанию.",
+          },
+          "pt-BR": {
+            title: "Crie uma tarefa sem título",
+            body: "Abra Nova tarefa, escolha um membro, agente ou squad ao lado de Atribuir a e descreva o que precisa. Se o título ficar vazio, o Multica o preenche com base na descrição.",
+          },
+        },
+      },
+    ],
+  },
   {
     version: "0.17.1",
     date: "2026-12-21",
@@ -278,7 +421,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
       },
       {
         id: "skill-trigger",
-        icon: Sparkles,
+        icon: SkillIcon,
         hero: SKILL_TRIGGER_HERO,
         copy: {
           en: {
@@ -1062,40 +1205,40 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         hero: QUICK_SWITCH_HERO,
         copy: {
           en: {
-            title: "Pick your usual agent in one keystroke",
-            body: "When you create an issue with an agent, your three most-used agents and squads sit next to Created by. Click one or press Alt/Option+1–3 to switch, or click the arrow beside them to search them all.",
+            title: "Pick your usual assignee in one keystroke",
+            body: "When you create an issue, the three members, agents, or squads you assign most sit next to Assign to. Click one or press Alt/Option+1–3 to pick it, or click the arrow beside them to search them all.",
           },
           "zh-Hans": {
-            title: "一键切换常用智能体",
-            body: "通过智能体创建任务时，「创建者」旁会列出你最常用的三个智能体或小队。点击或按 Alt/Option+1–3 即可切换，点旁边的箭头可以搜索全部。",
+            title: "一键选择常用负责人",
+            body: "新建任务时，「指派给」旁会列出你最常指派的三个成员、智能体或小队。点击或按 Alt/Option+1–3 即可选中，点旁边的箭头可以搜索全部。",
           },
           "zh-Hant": {
-            title: "一鍵切換常用 AI 代理",
-            body: "透過 AI 代理建立任務時，「建立者」旁會列出你最常用的三個 AI 代理或小隊。點選或按 Alt/Option+1–3 即可切換，點旁邊的箭頭可以搜尋全部。",
+            title: "一鍵選擇常用負責人",
+            body: "新建任務時，「指派給」旁會列出你最常指派的三個成員、AI 代理或小隊。點選或按 Alt/Option+1–3 即可選取，點旁邊的箭頭可以搜尋全部。",
           },
           ja: {
-            title: "よく使うエージェントをワンキーで選ぶ",
-            body: "エージェントでタスクを作成するとき、「作成者」の横によく使うエージェントやスクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で切り替え、横の矢印からすべてを検索できます。",
+            title: "よく使う担当者をワンキーで選ぶ",
+            body: "タスクを作成するとき、「担当者」の横によく割り当てるメンバー、エージェント、スクワッドが 3 つ並びます。クリックするか Alt/Option+1–3 で選び、横の矢印からすべてを検索できます。",
           },
           ko: {
-            title: "자주 쓰는 에이전트를 키 하나로 고르기",
-            body: "에이전트로 태스크를 만들 때 '생성자' 옆에 자주 쓰는 에이전트와 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 전환하고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
+            title: "자주 쓰는 담당자를 키 하나로 고르기",
+            body: "태스크를 만들 때 '담당자' 옆에 자주 배정하는 멤버, 에이전트, 스쿼드 3개가 표시됩니다. 클릭하거나 Alt/Option+1–3으로 고르고, 옆의 화살표를 누르면 전체를 검색할 수 있습니다.",
           },
           fr: {
-            title: "Choisissez votre agent habituel d'une touche",
-            body: "Quand vous créez une tâche avec un agent, vos trois agents et squads les plus utilisés s'affichent à côté de Créé par. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour changer, ou ouvrez la flèche à côté pour les chercher tous.",
+            title: "Choisissez votre responsable habituel d'une touche",
+            body: "Quand vous créez une tâche, les trois membres, agents ou squads que vous assignez le plus s'affichent à côté de Assigner à. Cliquez sur l'un d'eux ou appuyez sur Alt/Option+1–3 pour le choisir, ou ouvrez la flèche à côté pour les chercher tous.",
           },
           es: {
-            title: "Elige tu agente habitual con una tecla",
-            body: "Al crear una tarea con un agente, tus tres agentes y squads más usados aparecen junto a Creado por. Haz clic en uno o pulsa Alt/Option+1–3 para cambiar, o abre la flecha de al lado para buscar entre todos.",
+            title: "Elige tu responsable habitual con una tecla",
+            body: "Al crear una tarea, los tres miembros, agentes o squads que más asignas aparecen junto a Asignar a. Haz clic en uno o pulsa Alt/Option+1–3 para elegirlo, o abre la flecha de al lado para buscar entre todos.",
           },
           ru: {
-            title: "Выбирайте привычного агента одной клавишей",
-            body: "При создании задачи с агентом рядом с «Создано» появляются три агента и команды, которых вы выбираете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
+            title: "Выбирайте привычного исполнителя одной клавишей",
+            body: "При создании задачи рядом с «Назначить» появляются три участника, агента или команды, которых вы назначаете чаще всего. Нажмите на нужного или Alt/Option+1–3, а стрелка рядом открывает поиск по всем.",
           },
           "pt-BR": {
-            title: "Escolha seu agente habitual em uma tecla",
-            body: "Ao criar uma tarefa com um agente, seus três agentes e squads mais usados aparecem ao lado de Criado por. Clique em um ou pressione Alt/Option+1–3 para alternar, ou clique na seta ao lado para pesquisar todos.",
+            title: "Escolha seu responsável habitual em uma tecla",
+            body: "Ao criar uma tarefa, os três membros, agentes ou squads que você mais atribui aparecem ao lado de Atribuir a. Clique em um ou pressione Alt/Option+1–3 para escolhê-lo, ou clique na seta ao lado para pesquisar todos.",
           },
         },
       },
@@ -1777,7 +1920,7 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
       },
       {
         id: "agent-made-themes",
-        icon: Sparkles,
+        icon: Palette,
         action: { kind: "route", to: (p) => `${p.settings()}?tab=appearance` },
         copy: {
           en: {

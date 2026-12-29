@@ -547,7 +547,7 @@ function ToastItem({
                 )}
 
                 {hasDualActions && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       data-button=""

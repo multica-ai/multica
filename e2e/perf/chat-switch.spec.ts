@@ -499,3 +499,89 @@ test("unopened chats are not refetched until they are opened", async ({ context,
   expect(backend.requests.filter((r) => r.endsWith(`/tasks/${task}/messages`))).toHaveLength(1);
   for (const sample of [stale, done]) expect(sample.skeleton_frames).toBe(0);
 });
+
+test("reading history stays under the wheel while a reply grows, including after a switch", async ({ context, page, baseURL }) => {
+  const id = chatId(0);
+  const task = taskIdFor(0, 93);
+  const backend = new Backend();
+  backend.messages.set(id, buildMessages(0).map((message) => ({ ...message, task_id: null })));
+  backend.pending.set(id, { task_id: task, status: "running", created_at: at, queued_tasks: [] });
+  const timeline: unknown[] = [{ task_id: task, seq: 0, type: "text", content: "Live report." }];
+  backend.timelines.set(task, timeline);
+  const origin = new URL(baseURL!).origin;
+  await backend.install(context, origin);
+  await page.goto(`${origin}/perf/chat?session=${id}`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Live report.")).toBeVisible();
+  await settle(backend, 300);
+
+  const marker = page.locator('[data-turn-anchor="u-0-24"]');
+  const position = () => marker.evaluate((el) => el.getBoundingClientRect().top);
+  const list = page.locator("[data-tab-scroll-root]").filter({ has: marker });
+  const box = (await list.boundingBox())!;
+  await page.mouse.move(box.x + 32, box.y + box.height / 2);
+  let expected = await position();
+  for (const [i, delta] of [-48, -48, -48, -48, 48, 48].entries()) {
+    await page.mouse.wheel(0, delta);
+    const chunk = {
+      task_id: task, chat_session_id: id, issue_id: "", type: "text", seq: i + 1,
+      content: ` Batch ${i}. ${PARAGRAPH.repeat(2)}`,
+    };
+    timeline.push(chunk);
+    backend.send("task:message", chunk);
+    await expect(list).toContainText(`Batch ${i}.`);
+    // Let the live row's resize and any resulting scroll correction commit.
+    await page.evaluate(() => new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expected -= delta;
+    expect(Math.abs(await position() - expected)).toBeLessThanOrEqual(1);
+  }
+
+  await switchTo(page, 1, endMarker(1), "click", "main");
+  await page.getByText(title(0), { exact: true }).last().click();
+  await expect(marker).toBeVisible();
+  await settle(backend, 300);
+  expect(Math.abs(await position() - expected)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: /new reply|replying|jump to latest/i }).last().click();
+  await expect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThanOrEqual(1);
+});
+
+for (const distance of [144, 395, 900, 1240]) {
+  test(`switching back to a long chat preserves the reading line ${distance}px from the end`, async ({ context, page, baseURL }) => {
+    const { backend } = await open(context, page, baseURL, `/perf/chat?session=${chatId(LONG_CHAT)}`);
+    const marker = page.getByText(endMarker(LONG_CHAT));
+    await expect(marker).toBeVisible();
+    await settle(backend, 500);
+
+    const list = page.locator("[data-tab-scroll-root]").filter({ has: marker });
+    // The scroll height includes estimates outside the rendered window. Check
+    // the actual reply under the reader and the position within that reply.
+    const read = () => list.evaluate((el) => {
+      const view = el.getBoundingClientRect();
+      const center = document.elementFromPoint(view.x + view.width / 2, view.y + view.height / 2);
+      const row = center?.closest("[data-index]");
+      if (!row || !el.contains(row)) throw new Error("No message at the reading line");
+      return {
+        index: row.getAttribute("data-index"),
+        y: row.getBoundingClientRect().top - view.top,
+        fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight,
+      };
+    });
+
+    const box = (await list.boundingBox())!;
+    await page.mouse.move(box.x + 12, box.y + 100);
+    await page.mouse.wheel(0, -distance);
+    await settle(backend, 400);
+    const before = await read();
+    expect(Math.abs(before.fromEnd - distance)).toBeLessThanOrEqual(1);
+
+    await switchTo(page, 1, endMarker(1), "click", "main");
+    await page.getByText(title(LONG_CHAT), { exact: true }).last().click();
+    await expect(marker).toBeVisible();
+    await settle(backend, 850);
+    const after = await read();
+    expect(after.index).toBe(before.index);
+    expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.fromEnd - before.fromEnd)).toBeLessThanOrEqual(1);
+  });
+}

@@ -66,6 +66,28 @@ func TestSquadOperatingProtocolScopesParentStatusOwnership(t *testing.T) {
 	if !strings.Contains(guest, "## Squad Operating Protocol") {
 		t.Error("guest-leader protocol lost its section header")
 	}
+
+	// Both owning and guest squad leaders must preserve scope/suggestion/
+	// authorization/privacy boundaries when delegating issues to members.
+	for _, variant := range []struct {
+		name string
+		text string
+	}{
+		{"owner", strings.Join(strings.Fields(owner), " ")},
+		{"guest", compactGuest},
+	} {
+		for _, want := range []string{
+			"Preserve scope, suggestion, and authorization boundaries.",
+			"user-confirmed requirements/authorizations and optional suggestions",
+			"never upgrade a suggestion into mandatory or user-approved scope",
+			"never grant unapproved actions (such as merge, deploy, or skipping required skills/reviews)",
+			"never copy private chat excerpts, private attachments, or private-chat lookup pointers",
+		} {
+			if !strings.Contains(variant.text, want) {
+				t.Errorf("%s protocol missing %q", variant.name, want)
+			}
+		}
+	}
 }
 
 // seedSquadForBriefing creates a squad with the seeded test agent as
@@ -83,7 +105,7 @@ func seedSquadForBriefing(t *testing.T, leaderID string, name, instructions stri
 		t.Fatalf("create squad: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(ctx, `DELETE FROM squad WHERE id = $1`, squadID)
+		testPool.Exec(ctx, testutil.DeleteSquadByID, squadID)
 	})
 
 	uuid := util.MustParseUUID(squadID)
@@ -493,7 +515,7 @@ RETURNING id
 `, testWorkspaceID, testUserID, squadID, issueNumber).Scan(&issueID); err != nil {
 		t.Fatalf("create squad-assigned issue: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM issue WHERE id = $1`, issueID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteIssueByID, issueID) })
 
 	if err := testPool.QueryRow(ctx, `
 INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority, is_leader_task, squad_id)
@@ -504,7 +526,7 @@ RETURNING id
 `, agentID, runtimeID, issueID, squadID).Scan(&taskID); err != nil {
 		t.Fatalf("queue task: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE id = $1`, taskID) })
+	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTaskByID, taskID) })
 	return
 }
 

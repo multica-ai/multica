@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -93,7 +94,7 @@ func TestListAgentTasksPagination(t *testing.T) {
 
 	// A cursor remains usable if its boundary row is deleted between requests.
 	tasks, cursor := readPage("?limit=1", http.StatusOK)
-	if _, err := testPool.Exec(context.Background(), "DELETE FROM agent_task_queue WHERE id = $1", tasks[0].ID); err != nil {
+	if _, err := testPool.Exec(context.Background(), testutil.DeleteTaskByID, tasks[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	tasks, _ = readPage("?limit=1&before="+url.QueryEscape(cursor), http.StatusOK)
@@ -306,5 +307,49 @@ func TestListAgentTasksUsageAndAgentScopeAcrossPages(t *testing.T) {
 	testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&tasks)
 	if len(tasks) != 1 || tasks[0].ID != otherTask || len(tasks[0].Usage) != 1 || tasks[0].Usage[0].Model != "private-other-model" {
 		t.Fatalf("cross-agent cursor changed ownership scope: %+v", tasks)
+	}
+}
+
+// Run history lists a run without its final output. The key stays in the row,
+// and the issue's own runs still carry the result.
+func TestListAgentTasksLeavesResultUnread(t *testing.T) {
+	runtimeID := dbfx.Runtime(t, "result-free history runtime")
+	agentID := dbfx.Agent(t, "result-free history agent", runtimeID)
+	issueID := dbfx.Issue(t, "result-free history issue")
+	taskID := dbfx.Task(t, agentID, testutil.Cols{
+		"runtime_id": runtimeID,
+		"issue_id":   issueID,
+		"status":     "completed",
+		"error":      "kept error",
+		"result":     testutil.Raw(`'{"output":"final answer"}'::jsonb`),
+	})
+
+	for _, query := range []string{"", "?include_usage=true"} {
+		req := withURLParam(newRequest(http.MethodGet, "/api/agents/"+agentID+"/tasks"+query, nil), "id", agentID)
+		var rows []map[string]json.RawMessage
+		testutil.Call(t, testHandler.ListAgentTasks, req).Want(http.StatusOK).JSON(&rows)
+		if len(rows) != 1 {
+			t.Fatalf("%q: got %d rows, want 1", query, len(rows))
+		}
+		if result, ok := rows[0]["result"]; !ok || string(result) != "null" {
+			t.Fatalf("%q: result = %s (present %v), want a null key", query, result, ok)
+		}
+		// The rest of the row is the run as stored.
+		for key, want := range map[string]string{"id": taskID, "issue_id": issueID, "status": "completed", "error": "kept error"} {
+			var got string
+			if err := json.Unmarshal(rows[0][key], &got); err != nil || got != want {
+				t.Fatalf("%q: %s = %s, want %q", query, key, rows[0][key], want)
+			}
+		}
+	}
+
+	req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+issueID+"/task-runs", nil), "id", issueID)
+	var runs []AgentTaskResponse
+	testutil.Call(t, testHandler.ListTasksByIssue, req).Want(http.StatusOK).JSON(&runs)
+	if len(runs) != 1 || runs[0].ID != taskID {
+		t.Fatalf("issue runs = %+v, want the one run", runs)
+	}
+	if result, _ := runs[0].Result.(map[string]any); result["output"] != "final answer" {
+		t.Fatalf("issue run result = %v, want the stored output", runs[0].Result)
 	}
 }

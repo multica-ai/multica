@@ -35,8 +35,11 @@ import {
   CommandList,
 } from "@multica/ui/components/ui/command";
 import type { SupportedLocale } from "@multica/core/i18n";
+import { useV1LayoutOverride } from "@multica/core/navigation";
+import { useCurrentWorkspace } from "@multica/core/paths";
 import { useAuthStore } from "@multica/core/auth";
 import { useChatStore } from "@multica/core/chat";
+import { useDesktopAutoOpenPreference } from "@multica/core/desktop-handoff";
 import {
   useCommentComposerStore,
   type CommentImageLayout,
@@ -45,6 +48,7 @@ import {
 import {
   useIssueOpeningStore,
   type IssueOpenMode,
+  type NewTabTarget,
 } from "@multica/core/issues/stores/issue-opening-store";
 import {
   DEFAULT_ISSUE_CREATE_FIELDS,
@@ -58,9 +62,11 @@ import { browserTimezone, timezoneOptions } from "../../common/timezone-select";
 import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
+import { isDesktopShell } from "../../platform/local-directory";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SETTINGS_ANCHOR_ATTR,
+  SETTINGS_SEGMENTED_GROUP_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -76,14 +82,9 @@ const ISSUE_FIELD_ICON: Record<IssueCreateField, React.ComponentType<{ className
   start_date: Clock,
 };
 
-/**
- * Personal preferences organized into four clear mental-model groups:
- * Language & time, Chat & agents, Comments & discussion, and Issues.
- * Appearance stays exclusively on the Appearance page and personal bio stays
- * exclusively on Profile — zero cross-page duplication.
- */
 export function PreferencesTab() {
   const { t } = useT("settings");
+  const { canToggleLayout, preferClassic, setPreferClassic } = useV1LayoutOverride(useCurrentWorkspace());
   const fields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
   const setFieldVisible = useIssueCreateSettingsStore((s) => s.setIssueCreateFieldVisible);
   const fieldsAreDefault =
@@ -104,6 +105,31 @@ export function PreferencesTab() {
           <TimezoneRow />
         </SettingsCard>
       </SettingsSection>
+
+      {!isDesktopShell() && (
+        <SettingsSection title={t(($) => $.preferences.desktop_app_title)} anchor="desktop-links">
+          <SettingsCard>
+            <AutoOpenInDesktopRow />
+          </SettingsCard>
+        </SettingsSection>
+      )}
+
+      {canToggleLayout && (
+        <SettingsSection title={t(($) => $.preferences.layout_title)} anchor="layout">
+          <SettingsCard>
+            <SettingsRow
+              label={t(($) => $.preferences.classic_layout)}
+              description={t(($) => $.preferences.classic_layout_description)}
+            >
+              <Switch
+                checked={preferClassic}
+                onCheckedChange={setPreferClassic}
+                aria-label={t(($) => $.preferences.classic_layout)}
+              />
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       <SettingsSection title={t(($) => $.preferences.chat_agents_title)} anchor="chat-agents">
         <SettingsCard>
@@ -140,10 +166,31 @@ export function PreferencesTab() {
       >
         <SettingsCard>
           <IssueOpeningRow />
+          {isDesktopShell() && <NewTabRow />}
           <IssueFieldsBlock />
         </SettingsCard>
       </SettingsSection>
     </SettingsTab>
+  );
+}
+
+function AutoOpenInDesktopRow() {
+  const { t } = useT("settings");
+  const [enabled, setEnabled] = useDesktopAutoOpenPreference();
+  const label = t(($) => $.preferences.auto_open_in_desktop.title);
+
+  return (
+    <SettingsRow
+      anchor="auto-open-in-desktop"
+      label={label}
+      description={t(($) => $.preferences.auto_open_in_desktop.hint)}
+    >
+      <Switch
+        checked={enabled}
+        onCheckedChange={setEnabled}
+        aria-label={label}
+      />
+    </SettingsRow>
   );
 }
 
@@ -201,11 +248,11 @@ function RunningAgentReplyRow() {
       label={label}
       description={t(($) => $.preferences.running_agent_reply.hint)}
     >
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<RunningAgentReply>
           value={value}
           onChange={setValue}
-          buttonClassName="px-2.5 py-1 text-caption"
+          buttonClassName="flex-auto min-w-0 px-2.5 py-1 text-caption leading-tight"
           options={[
             ["steer", t(($) => $.preferences.running_agent_reply.steer)],
             ["after_run", t(($) => $.preferences.running_agent_reply.after_run)],
@@ -223,11 +270,11 @@ function CommentImageLayoutRow() {
   const label = t(($) => $.preferences.comment_images.title);
   return (
     <SettingsRow anchor="comment-images" label={label}>
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<CommentImageLayout>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-caption"
+          buttonClassName="flex-auto min-w-0 px-3 py-1 text-caption leading-tight"
           options={[
             ["thumbnails", t(($) => $.preferences.comment_images.thumbnails)],
             ["full", t(($) => $.preferences.comment_images.full)],
@@ -312,14 +359,40 @@ function IssueOpeningRow() {
       label={label}
       description={t(($) => $.issue.opening.hint)}
     >
-      <div role="group" aria-label={label}>
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
         <SegmentedToggle<IssueOpenMode>
           value={value}
           onChange={setValue}
-          buttonClassName="px-3 py-1 text-caption"
+          buttonClassName="flex-auto min-w-0 px-3 py-1 text-caption leading-tight"
           options={[
             ["peek", t(($) => $.issue.opening.peek)],
             ["page", t(($) => $.issue.opening.page)],
+          ]}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+function NewTabRow() {
+  const { t } = useT("settings");
+  const target = useIssueOpeningStore((s) => s.newTabTarget);
+  const setTarget = useIssueOpeningStore((s) => s.setNewTabTarget);
+  const label = t(($) => $.issue.new_tab.label);
+  return (
+    <SettingsRow
+      anchor="new-tab"
+      label={label}
+      description={t(($) => $.issue.new_tab.hint)}
+    >
+      <div role="group" aria-label={label} className={SETTINGS_SEGMENTED_GROUP_CLASS}>
+        <SegmentedToggle<NewTabTarget>
+          value={target}
+          onChange={setTarget}
+          buttonClassName="flex-auto min-w-0 px-3 py-1 text-caption leading-tight"
+          options={[
+            ["create", t(($) => $.issue.new_tab.create)],
+            ["issues", t(($) => $.issue.new_tab.issues)],
           ]}
         />
       </div>
@@ -352,9 +425,9 @@ function IssueFieldsBlock() {
   return (
     <div
       {...{ [SETTINGS_ANCHOR_ATTR]: "issue" }}
-      className="scroll-mt-6 px-4 py-3.5 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected"
+      className="scroll-mt-6 px-4 py-3 transition-colors duration-200 ease-ui-out motion-reduce:transition-none data-[flash=true]:bg-surface-selected"
     >
-      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-label font-medium text-foreground">
           {t(($) => $.preferences.issue_fields_title)}
         </span>

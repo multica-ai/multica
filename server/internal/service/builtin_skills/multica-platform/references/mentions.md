@@ -160,10 +160,11 @@ announce without requesting work from the assignee.
 
 For AGENT-authored comments, member mentions and `@all` do NOT suppress the
 squad leader fallback, with one exception: when a member of a squad in `direct`
-handoff mode comments on that squad's issue and mentions a person but no agent,
-nobody is woken (see `references/squads.md`, Handoff mode). Otherwise a
-worker's result on a squad-assigned issue still returns to the assigned leader;
-in a guest squad's delegation thread, it still returns to the guest leader.
+handoff mode mentions a person but no agent, on that squad's issue or in reply
+to its leader's delegation as a guest squad, nobody is woken (see
+`references/squads.md`, Handoff mode). Otherwise a worker's result on a
+squad-assigned issue still returns to the assigned leader; in a guest squad's
+delegation thread, it still returns to the guest leader.
 People receive notifications as usual, and the existing leader self-trigger
 protection and pending-run dedup still apply.
 
@@ -186,11 +187,11 @@ Report a blocked handoff and its `reason_code`. The CLI prints
 `Mention not triggered` on stderr for blocked mentions. A squad leader
 may still have received the fallback.
 
-A malformed link can leave the target out of the list entirely. For work
-delegated by another agent, `issue comment add` can return
-`no_agent_route: true` on the worker's issue. The CLI also reports on
-stderr that no mention or squad rule triggered an agent. An absent field
-proves nothing. Leave a finished report alone.
+A malformed link can leave the target out of the list entirely.
+`issue comment add` returns `no_agent_route: true` when the comment reached no
+agent although it replies to another agent, or the issue is assigned to another
+agent or squad. The CLI also reports it on stderr. An absent field proves
+nothing. Leave a finished report alone.
 
 Only investigate a missed handoff if someone still needs to act. Check
 whether a wakeup already covers the step. A correction is only for a link you

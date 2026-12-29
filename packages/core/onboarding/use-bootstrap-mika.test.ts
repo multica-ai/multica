@@ -20,7 +20,6 @@ const agent = {
   runtime_id: "runtime-1",
   name: "Mika",
   description: "Your workspace Chief of Staff.",
-  instructions: "",
   system_key: "mika",
   avatar_url: null,
   visibility: "workspace",

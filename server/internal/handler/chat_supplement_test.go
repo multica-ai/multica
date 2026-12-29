@@ -27,7 +27,7 @@ func newChatSupplementFixture(t *testing.T, negotiated bool) (string, string, st
 	dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": sessionID, "task_id": taskID, "role": "user", "content": "original objective"})
 	dbfx.Cleanup(t, `DELETE FROM chat_task_supplement WHERE chat_session_id=$1`, sessionID)
 	dbfx.Cleanup(t, `DELETE FROM task_supplement_capability WHERE task_id=$1`, taskID)
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE chat_session_id=$1 AND id<>$2`, sessionID, taskID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`chat_session_id=$1 AND id<>$2`), sessionID, taskID)
 	dbfx.Cleanup(t, `DELETE FROM task_supplement_capability WHERE task_id IN (SELECT id FROM agent_task_queue WHERE chat_session_id=$1)`, sessionID)
 	var capabilities []string
 	if negotiated {
@@ -654,7 +654,12 @@ func TestChatSupplementRuntimeTeardownDoesNotStartNewWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(t.Context())
-	if _, err := service.TeardownRuntime(t.Context(), testHandler.Queries.WithTx(tx), task.RuntimeID, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true}); err != nil {
+	qtx := testHandler.Queries.WithTx(tx)
+	target, err := service.LockRuntimeTeardown(t.Context(), qtx, task.RuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.TeardownRuntime(t.Context(), qtx, target, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(t.Context()); err != nil {

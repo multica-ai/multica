@@ -117,7 +117,6 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     hasOrderedFollowUps: false,
     showSkeleton: false,
     hasMessages: true,
-    firstItemIndex: 0,
     hasOlderMessages: false,
     isFetchingOlderMessages: false,
     fetchOlderMessages: vi.fn(),
@@ -187,6 +186,7 @@ describe("ChatConversationBody", () => {
     expect(captured.chatInputProps?.hasOrderedFollowUps).toBe(true);
     expect(captured.chatInputProps?.restoreDeferredMessage).toBe("waiting");
     expect(captured.chatInputProps?.draftKeyOverride).toBe("project-workbench:p1");
+    expect(captured.chatInputProps?.chatSessionId).toBe("sess-1");
     expect(captured.chatInputProps?.annotations).toBeTruthy();
   });
 

@@ -295,7 +295,7 @@ function MachineBlock({
         </span>
       </button>
       {open && harnesses.length === 0 ? (
-        <div className={cn(ROW, CHILD_INDENT, "gap-2.5 py-3")}>
+        <div className={cn(ROW, CHILD_INDENT, "gap-2 py-3")}>
           {starting ? (
             <Loader2
               aria-hidden="true"
@@ -337,7 +337,7 @@ function MachineBlock({
                       ROW,
                       CHILD_INDENT,
                       SELECTED,
-                      "items-start gap-2 pb-2.5 text-caption text-muted-foreground",
+                      "items-start gap-2 pb-3 text-caption text-muted-foreground",
                     )}
                   >
                     <TriangleAlert

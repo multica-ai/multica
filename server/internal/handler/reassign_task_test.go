@@ -68,7 +68,7 @@ func TestReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.
 		commentDeliveryRecordForTest(t, parseUUID(replyComment), parseUUID(sourceAgentID)),
 		commentDeliveryRecordForTest(t, parseUUID(rootComment), parseUUID(sourceAgentID)),
 	}
-	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id=$1`), issueID)
 	sourceTaskID := dbfx.Task(t, sourceAgentID, testutil.Cols{
 		"runtime_id":            testRuntimeID,
 		"issue_id":              issueID,
@@ -162,7 +162,7 @@ func TestReassignTaskByUser_DirectAssignUpdatesAssigneeAndStripsSquad(t *testing
 	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID))).
 		Want(http.StatusOK).JSON(&resp)
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, resp.Task.ID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, resp.Task.ID)
 	})
 
 	if !resp.AssigneeUpdated {

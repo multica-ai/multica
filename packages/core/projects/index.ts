@@ -15,6 +15,7 @@ export {
   useArchiveProject,
   useRestoreProject,
   useSetProjectSubscription,
+  useCompactProjectChat,
   ProjectDeletionOfflineError,
 } from "./mutations";
 export { isProjectArchived, selectableProjects } from "./archive";
@@ -33,6 +34,14 @@ export {
   type ProjectColumnKey,
   type ProjectListFilters,
 } from "./stores/view-store";
+export {
+  PROJECTS_FEATURE_INTRO_STORAGE_KEY,
+  isStandaloneNewProjectWorkspace,
+  subscribeProjectsFeatureIntroStorage,
+  useProjectsFeatureIntroSeen,
+  useProjectsFeatureIntroStore,
+  type ProjectsFeatureIntroState,
+} from "./feature-intro-store";
 export {
   projectResourceKeys,
   projectResourcesOptions,

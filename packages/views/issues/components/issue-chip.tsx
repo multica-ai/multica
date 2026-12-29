@@ -54,16 +54,26 @@ export interface IssueChipProps {
 const BASE_CLASS =
   "issue-mention inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-md border border-transparent bg-muted mx-0.5 px-1.5 py-0.5 text-caption";
 
-/** The issue a chip shows, from the issue list cache or, past its first page,
- *  the issue's own query. Undefined until it loads, or when it is gone. */
+/** The issue a chip shows, from the issue list cache or, when that is not
+ *  loaded or lacks it, the issue's own query. Undefined until it loads, or
+ *  when it is gone. */
 export function useChipIssue(issueId: string) {
+  return useChipIssueQuery(issueId).issue;
+}
+
+function useChipIssueQuery(issueId: string) {
   const wsId = useWorkspaceId();
-  const { data: issues = [] } = useQuery(issueListOptions(wsId));
+  // Reused when something else loaded it, never requested for a chip: the
+  // fallback below would start alongside it anyway.
+  const { data: issues = [] } = useQuery({
+    ...issueListOptions(wsId),
+    enabled: (query) => query.state.data !== undefined,
+  });
   const listIssue = issues.find((i) => i.id === issueId);
 
   // Fallback fetch for issues outside the list's first page (the first
-  // ISSUE_PAGE_SIZE issues across all categories).
-  const { data: detailIssue } = useQuery({
+  // ISSUE_PAGE_SIZE issues across all categories), or without a loaded list.
+  const { data: detailIssue, isLoading } = useQuery({
     ...issueDetailOptions(wsId, issueId),
     enabled: !listIssue,
     // Recover transient failures on focus without repeatedly fetching missing
@@ -72,7 +82,7 @@ export function useChipIssue(issueId: string) {
       !(query.state.error instanceof ApiError && query.state.error.status === 404),
   });
 
-  return listIssue ?? detailIssue;
+  return { issue: listIssue ?? detailIssue, isLoading };
 }
 
 export function IssueChip({
@@ -84,7 +94,7 @@ export function IssueChip({
 }: IssueChipProps) {
   const wsId = useWorkspaceId();
   const { colorOf: statusColorOf, iconOf: statusIconOf } = useIssueStatuses(wsId);
-  const issue = useChipIssue(issueId);
+  const { issue, isLoading } = useChipIssueQuery(issueId);
   const cls = className ? `${BASE_CLASS} ${className}` : BASE_CLASS;
   const identifierClass = selected
     ? "font-semibold text-foreground"
@@ -96,7 +106,7 @@ export function IssueChip({
 
   if (!issue) {
     return (
-      <span className={cls}>
+      <span className={cls} data-awaiting-size={isLoading || undefined}>
         <span className={`min-w-0 truncate ${identifierClass}`}>
           {fallbackLabel ?? issueId.slice(0, 8)}
         </span>

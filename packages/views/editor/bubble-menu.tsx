@@ -19,7 +19,7 @@
  *   inside the menu from stealing focus from the editor.
  */
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { useReducedMotion } from "@multica/core/appearance";
 import {
   computePosition,
@@ -275,7 +275,7 @@ function HeadingDropdown({ editor, onOpenChange, activeLevel }: { editor: Editor
   return (
     <Popover modal={false} open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
-        className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-caption font-medium hover:bg-muted"
+        className="inline-flex h-7 items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-caption font-medium hover:bg-muted"
         onMouseDown={(e) => e.preventDefault()}
       >
         {label}
@@ -293,7 +293,7 @@ function HeadingDropdown({ editor, onOpenChange, activeLevel }: { editor: Editor
           <button
             type="button"
             key={item.label}
-            className="flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
+            className="flex w-full cursor-default items-center gap-2 whitespace-nowrap rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
             onMouseDown={(e) => {
               e.preventDefault();
               item.action();
@@ -347,7 +347,7 @@ function ListDropdown({ editor, onOpenChange, isBullet, isOrdered, isTask }: { e
       >
         <button
           type="button"
-          className="flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
+          className="flex w-full cursor-default items-center gap-2 whitespace-nowrap rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
           onMouseDown={(e) => {
             e.preventDefault();
             editor.chain().focus().toggleBulletList().run();
@@ -359,7 +359,7 @@ function ListDropdown({ editor, onOpenChange, isBullet, isOrdered, isTask }: { e
         </button>
         <button
           type="button"
-          className="flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
+          className="flex w-full cursor-default items-center gap-2 whitespace-nowrap rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
           onMouseDown={(e) => {
             e.preventDefault();
             editor.chain().focus().toggleOrderedList().run();
@@ -371,7 +371,7 @@ function ListDropdown({ editor, onOpenChange, isBullet, isOrdered, isTask }: { e
         </button>
         <button
           type="button"
-          className="flex w-full cursor-default items-center gap-2 rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
+          className="flex w-full cursor-default items-center gap-2 whitespace-nowrap rounded-md px-1.5 py-1 text-caption outline-hidden select-none hover:bg-accent hover:text-accent-foreground"
           onMouseDown={(e) => {
             e.preventDefault();
             editor.chain().focus().toggleTaskList().run();
@@ -565,18 +565,21 @@ function EditorBubbleMenu({
     return () => { editor.off("blur", onBlur); };
   }, [editor]);
 
-  // Position the floating element with autoUpdate when visible
-  useEffect(() => {
+  // Position the floating element with autoUpdate when visible.
+  // A layout effect, so cleanup runs in the same commit that hides the toolbar;
+  // `active` drops a computePosition result that resolves after that.
+  useLayoutEffect(() => {
     const el = floatingRef.current;
     if (!visible || !el || !editor.isInitialized) return;
 
+    let active = true;
     const updatePosition = () => {
       computePosition(virtualRef, el, {
         strategy: "fixed",
         placement: "top",
         middleware: [offset(8), flip(), shift({ padding: 8 }), hide()],
       }).then(({ x, y, middlewareData }) => {
-        if (!el.isConnected) return;
+        if (!active || !el.isConnected) return;
         const hidden = middlewareData.hide?.referenceHidden;
         el.dataset.state = hidden ? "closed" : "open";
         el.style.visibility = hidden ? "hidden" : "visible";
@@ -588,7 +591,10 @@ function EditorBubbleMenu({
     // autoUpdate monitors all scroll ancestors (via contextElement),
     // resize, and animation frames — no manual scroll listener needed.
     const cleanup = autoUpdate(virtualRef, el, updatePosition);
-    return cleanup;
+    return () => {
+      active = false;
+      cleanup();
+    };
   }, [visible, editor, virtualRef]);
 
   // Close on outside click

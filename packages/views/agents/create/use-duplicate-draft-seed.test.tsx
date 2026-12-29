@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
-import type { Agent, RuntimeDevice } from "@multica/core/types";
+import type { AgentDetail, RuntimeDevice } from "@multica/core/types";
 import type { AgentDraft } from "@multica/core/agents";
 import { useDuplicateDraftSeed } from "./use-duplicate-draft-seed";
 
@@ -36,13 +36,13 @@ const SOURCE = {
   thinking_level: "high",
   service_tier: "priority",
   skills: [],
-} as unknown as Agent;
+} as unknown as AgentDetail;
 
 type SeedProps = {
   runtimesSettled: boolean;
   runtimes: RuntimeDevice[];
   canAddInvocationMembers?: boolean | null;
-  source?: Agent;
+  source?: AgentDetail;
 };
 
 function setup(initial: SeedProps) {
@@ -137,7 +137,7 @@ describe("useDuplicateDraftSeed", () => {
       ...SOURCE,
       permission_mode: "public_to",
       invocation_targets: [{ target_type: "member", target_id: "user-2" }],
-    } as unknown as Agent;
+    } as unknown as AgentDetail;
 
     it("waits for the plan, then copies a member list as Only me when it is locked", () => {
       const { onSeed, view } = setup({

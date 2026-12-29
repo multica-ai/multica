@@ -150,7 +150,7 @@ type FreshRefresher interface {
 
 // PolicyRefresher re-reads a workspace's whole policy from Cloud now. A
 // handler that has just changed the workspace's plan through Cloud (starting
-// a trial) calls it, so the gates this instance resolves next answer from the
+// a trial, switching plans) calls it, so the gates this instance resolves next answer from the
 // new plan instead of the policy cached before the change. A failed fetch
 // leaves the cache as it was.
 type PolicyRefresher interface {

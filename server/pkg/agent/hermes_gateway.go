@@ -130,12 +130,20 @@ func runHermesTaskGateway(ctx context.Context, cfg Config, home string, reserved
 	}
 }
 
-// StopHermesTaskGateway retires the gateway of a daemon-created Hermes home.
+// hermesGatewayStopTimeout bounds one retirement, retries included.
+const hermesGatewayStopTimeout = 30 * time.Second
+
+// StopHermesTaskGateway retires the gateway of a daemon-created Hermes home and
+// returns nil only once Hermes reports it stopped and it has released the home.
 // Gateway-backed ACP detaches its execution owner from the stdio process; it
 // must exit before the next task inherits this conversation's home, otherwise
 // tool shells retain the preceding task's credentials. In-process ACP creates
 // no gateway records, so older Hermes versions need no extra invocation.
 func StopHermesTaskGateway(cfg Config, home string) error {
+	return stopHermesTaskGateway(cfg, home, hermesGatewayStopTimeout)
+}
+
+func stopHermesTaskGateway(cfg Config, home string, timeout time.Duration) error {
 	if home == "" || cfg.Env["HERMES_HOME"] != home {
 		return nil
 	}
@@ -156,7 +164,7 @@ func StopHermesTaskGateway(cfg Config, home string) error {
 	if !found {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	stop := func(interrupt bool) ([]byte, error) {
 		args := []string{"--profile", "default", "gateway", "stop"}
@@ -169,16 +177,45 @@ func StopHermesTaskGateway(cfg Config, home string) error {
 		cmd.Env = append(cmd.Env, "HERMES_DISABLE_LAZY_INSTALLS=1")
 		return combinedOutputOwned(cmd, cfg.Logger)
 	}
-	output, err := stop(true)
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 &&
-		strings.HasSuffix(strings.TrimSpace(string(output)), "error: unrecognized arguments: --yes") {
-		// Old in-process ACP has no interrupt flag. A downgraded conversation
-		// can retain a gateway lock from a newer release; only retry parser errors.
-		_, err = stop(false)
-	}
-	if err != nil {
+	// One answer from Hermes does not settle it. It exits 1 with "not
+	// confirmed" while it still sees a gateway it could not stop itself, such
+	// as one already shutting down, and exits 0 after waiting 10s even for a
+	// gateway that outlived the wait. Ask again until it reports success and the
+	// home is released. Missing records prove nothing: a gateway removes its PID
+	// file before it exits. See #11907.
+	for {
+		output, err := stop(true)
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 &&
+			strings.HasSuffix(strings.TrimSpace(string(output)), "error: unrecognized arguments: --yes") {
+			// Old in-process ACP has no interrupt flag. A downgraded conversation
+			// can retain a gateway lock from a newer release; only retry parser errors.
+			output, err = stop(false)
+		}
+		stopping := ctx.Err() != nil || strings.Contains(string(output), "Gateway stop was not confirmed")
+		if err == nil {
+			var reserved bool
+			if reserved, err = hermesGatewayReserved(home); err == nil {
+				if !reserved {
+					return nil
+				}
+				stopping, err = true, errors.New("the gateway still holds its task home")
+			}
+		}
+		if stopping {
+			select {
+			case <-time.After(250 * time.Millisecond):
+				continue
+			case <-ctx.Done():
+				err = fmt.Errorf("still running after %s: %w", timeout, err)
+			}
+		}
+		if cfg.Logger != nil {
+			// Hermes explains itself only in its output, which stays out of the
+			// task error because it names host paths and processes.
+			cfg.Logger.Warn("hermes gateway stop failed", "hermes_home", home, "error", err,
+				"output", strings.TrimSpace(string(output)))
+		}
 		return fmt.Errorf("stop task Hermes gateway: %w", err)
 	}
-	return nil
 }

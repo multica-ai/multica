@@ -530,6 +530,13 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			}
 		}
 
+		// Kimi answers "refusal" both when the provider filtered the response and
+		// when a local hook blocked the prompt; only the wire log tells them apart.
+		if finalStatus == "completed" && promptStopReason == "refusal" {
+			if detail, filtered := scanKimiMainTurnFiltered(wireScan); filtered {
+				finalStatus, finalError = "failed", "kimi turn failed: "+detail
+			}
+		}
 		// kimi's own wire log is authoritative on turn outcome: its ACP
 		// adapter can answer session/prompt successfully while the turn's
 		// `agent.turn.ended` record says failed — a bare
@@ -795,13 +802,24 @@ func kimiWireRecordInTurn(recordTimeMillis int64, startTime time.Time, resumed b
 // terminates, with its own verdict in `outcome`.
 const kimiTurnEndedRecordType = "agent.turn.ended"
 
-// kimiWireTurnEnd is the parsed shape of one `agent.turn.ended` record.
+// kimiTurnEndedRecordTypeV2 replaced it: 2.4.1 writes both and 2.6.3 only this
+// one, with the verdict in `reason` and a structured `error`.
+const kimiTurnEndedRecordTypeV2 = "turn.ended"
+
+// kimiProviderFilteredCode is the `error.code` kimi-code records when the
+// provider's content filter blocked the response. A prompt blocked by a local
+// hook ends with reason "blocked" and never carries it.
+const kimiProviderFilteredCode = "provider.filtered"
+
+// kimiWireTurnEnd is the parsed shape of one turn-ended record of either type.
 // Turn ids alternate between number and string across kimi builds, so they
 // are deliberately not modeled — only the outcome and diagnostic matter.
 type kimiWireTurnEnd struct {
 	Type         string          `json:"type"`
 	Outcome      string          `json:"outcome"`
 	ErrorMessage json.RawMessage `json:"errorMessage"`
+	Reason       string          `json:"reason"`
+	Error        json.RawMessage `json:"error"`
 	Time         int64           `json:"time"`
 }
 
@@ -843,36 +861,61 @@ func kimiWireErrorMessage(raw json.RawMessage) string {
 // failed turn is that agent's own task path; only the main agent's terminal
 // event fails this run.
 func scanKimiMainTurnFailure(scan kimiUsageScan) (string, bool) {
-	root := kimiSessionRoot(scan.kimiHome)
-	if root == "" {
-		return "", false
-	}
-	for _, path := range kimiSessionWireLogs(root, scan.sessionID) {
-		if filepath.Base(filepath.Dir(path)) != "main" {
-			continue
+	detail, found := "", false
+	walkKimiMainTurnEnds(scan, func(record kimiWireTurnEnd) {
+		if record.Type == kimiTurnEndedRecordType && record.Outcome == "failed" {
+			// kimi's diagnostic is provider-authored text: a JSON
+			// credential in it (request={"api_key":...}) survives both
+			// the raw string and the shared redact.Text, so it takes
+			// the same sanitize pass as every child-process diagnostic
+			// before this reaches Result.Error (review on #9057).
+			detail, found = kimiWireErrorMessage(record.ErrorMessage), true
 		}
-		if detail, failed := kimiWireTurnFailure(path, scan); failed {
-			return detail, true
-		}
-	}
-	return "", false
+	})
+	return detail, found
 }
 
-// kimiWireTurnFailure walks one wire log for a failed main turn. A malformed
+// scanKimiMainTurnFiltered reports whether the main agent's last turn in this
+// run was blocked by the provider's content filter, with kimi's diagnostic.
+func scanKimiMainTurnFiltered(scan kimiUsageScan) (string, bool) {
+	detail, filtered := "", false
+	walkKimiMainTurnEnds(scan, func(record kimiWireTurnEnd) {
+		if record.Type != kimiTurnEndedRecordTypeV2 {
+			return
+		}
+		detail = kimiWireErrorMessage(record.Error)
+		filtered = record.Reason == "failed" && strings.HasPrefix(detail, "["+kimiProviderFilteredCode+"]")
+	})
+	return detail, filtered
+}
+
+// walkKimiMainTurnEnds calls visit for each turn the main agent ended during
+// this run, in log order.
+func walkKimiMainTurnEnds(scan kimiUsageScan, visit func(kimiWireTurnEnd)) {
+	root := kimiSessionRoot(scan.kimiHome)
+	if root == "" {
+		return
+	}
+	for _, path := range kimiSessionWireLogs(root, scan.sessionID) {
+		if filepath.Base(filepath.Dir(path)) == "main" {
+			walkKimiWireTurnEnds(path, scan, visit)
+		}
+	}
+}
+
+// walkKimiWireTurnEnds walks one wire log for ended turns. A malformed
 // or truncated line is skipped: the log is appended to live, so reporting
 // what is readable beats failing the scan (same policy as the usage scan).
 // A record beyond the scan bound is discarded rather than ending the walk —
 // an oversized context.append ahead of the terminal event must not hide the
 // failed outcome (review on #9057).
-func kimiWireTurnFailure(path string, scan kimiUsageScan) (string, bool) {
+func walkKimiWireTurnEnds(path string, scan kimiUsageScan, visit func(kimiWireTurnEnd)) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return
 	}
 	defer file.Close()
 
-	detail := ""
-	found := false
 	reader := bufio.NewReaderSize(file, agentStreamInitialBufferBytes)
 	for {
 		line, err := readAgentStreamLine(reader)
@@ -882,29 +925,19 @@ func kimiWireTurnFailure(path string, scan kimiUsageScan) (string, bool) {
 			// tail above).
 			break
 		}
-		if line != nil && bytes.Contains(line, []byte(kimiTurnEndedRecordType)) {
+		// The older type's name contains the newer one's.
+		if line != nil && bytes.Contains(line, []byte(kimiTurnEndedRecordTypeV2)) {
 			var record kimiWireTurnEnd
-			if err := json.Unmarshal(line, &record); err != nil || record.Type != kimiTurnEndedRecordType {
-				continue
-			}
-			if !kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
-				continue
-			}
-			if record.Outcome == "failed" {
-				// kimi's diagnostic is provider-authored text: a JSON
-				// credential in it (request={"api_key":...}) survives both
-				// the raw string and the shared redact.Text, so it takes
-				// the same sanitize pass as every child-process diagnostic
-				// before this reaches Result.Error (review on #9057).
-				detail = kimiWireErrorMessage(record.ErrorMessage)
-				found = true
+			if json.Unmarshal(line, &record) == nil &&
+				(record.Type == kimiTurnEndedRecordType || record.Type == kimiTurnEndedRecordTypeV2) &&
+				kimiWireRecordInTurn(record.Time, scan.startTime, scan.resumed) {
+				visit(record)
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 	}
-	return detail, found
 }
 
 // kimiChildHome follows the data directory selected by the launched CLI.

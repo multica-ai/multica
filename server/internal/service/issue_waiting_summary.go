@@ -12,8 +12,8 @@ import (
 )
 
 // ListWorkspaceWaitingSummaries returns one waiting signal per open issue whose
-// autonomous work is actively waiting, matching IssueHasActiveWork (MUL-10815,
-// MUL-11687). In order of preference, the row describes:
+// autonomous work is actively waiting (MUL-10815, MUL-11687). In order of
+// preference, the row describes:
 //  1. self: the issue's own active continuation wakeup;
 //  2. child_done: the system rule, while an open sub-issue has an active task
 //     or an active continuation wakeup;
@@ -61,6 +61,7 @@ func ListWorkspaceWaitingSummaries(ctx context.Context, starter dbreader.TxStart
 			IssueID: rule.IssueID, ID: rule.ID, WaitingSource: rule.SystemRule, AgentID: rule.AgentID,
 			Kind: rule.Kind, Mode: rule.Mode, EventTypes: rule.EventTypes, Timezone: rule.Timezone,
 			Condition: rule.Condition, CreatedAt: rule.CreatedAt,
+			IssueTitle: rule.IssueTitle, IssueIdentifier: rule.IssueIdentifier, IssueStatus: rule.IssueStatus,
 		})
 	}
 	slices.SortFunc(rows, func(a, b db.ListWorkspaceSelfWaitingSummaryRowsRow) int {

@@ -41,11 +41,13 @@ ORDER BY t.session_id;
 
 -- name: QoderSessionHasActiveTask :one
 -- A session still referenced by a live task must not be archived; the row is
--- retried later.
+-- retried later. The prefix is what idx_agent_task_queue_active_session holds;
+-- the full comparison decides.
 SELECT EXISTS (
     SELECT 1
     FROM agent_task_queue
-    WHERE session_id = $1::text
+    WHERE left(session_id, 256) = left($1::text, 256)
+      AND session_id = $1::text
       AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
 );
 

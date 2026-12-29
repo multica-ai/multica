@@ -627,7 +627,7 @@ describe("Open in new tab", () => {
     expect(windowOpen).toHaveBeenCalledWith(
       "https://app.example/test/issues/TES-1",
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
 
     windowOpen.mockRestore();

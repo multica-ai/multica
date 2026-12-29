@@ -190,6 +190,8 @@ function IdentifierIssueMentionLink({
   anchorKey?: string;
 }) {
   const issue = useResolveIssueIdentifier(identifier);
+  // Marked so that a list can wait for the chip, which is wider than the text.
+  if (issue === undefined) return <span data-awaiting-size>{fallback}</span>;
   if (!issue) return <>{fallback}</>;
   return <IssueMentionLink issueId={issue.id} label={identifier} anchorKey={anchorKey} />;
 }

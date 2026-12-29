@@ -40,8 +40,8 @@ import {
   clampTreeZoom,
   computeDefaultCollapsedIds,
   computeFitZoom,
+  computeOpeningZoom,
   getTreeLayoutMetrics,
-  INITIAL_FIT_MIN_ZOOM,
   layoutIssueTree,
   MAX_TREE_ZOOM,
   MIN_TREE_ZOOM,
@@ -81,25 +81,25 @@ type PendingScrollTarget =
 
 function TreeSkeleton() {
   const cardCls =
-    "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-2.5";
+    "animate-skeleton motion-reduce:animate-none absolute h-[72px] w-[216px] rounded-lg border border-surface-border bg-surface p-3";
   return (
     <div className="relative h-full min-h-[280px] w-full overflow-hidden">
-      <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 44 }}>
+      <div className={cardCls} style={{ left: "calc(50% - 250px)", top: "calc(50% - 36px)" }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-40 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-40 rounded-xs bg-muted" />
         <div className="mt-1.5 h-2.5 w-28 rounded-xs bg-muted" />
       </div>
-      <div className={cardCls} style={{ left: "calc(50% - 348px)", top: 184 }}>
+      <div className={cardCls} style={{ left: "calc(50% + 34px)", top: "calc(50% - 132px)" }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-36 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-36 rounded-xs bg-muted" />
       </div>
-      <div className={cardCls} style={{ left: "calc(50% - 108px)", top: 184 }}>
+      <div className={cardCls} style={{ left: "calc(50% + 34px)", top: "calc(50% - 36px)" }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-32 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-32 rounded-xs bg-muted" />
       </div>
-      <div className={cardCls} style={{ left: "calc(50% + 132px)", top: 184 }}>
+      <div className={cardCls} style={{ left: "calc(50% + 34px)", top: "calc(50% + 60px)" }}>
         <div className="h-2 w-14 rounded-xs bg-muted" />
-        <div className="mt-2.5 h-2.5 w-40 rounded-xs bg-muted" />
+        <div className="mt-3 h-2.5 w-40 rounded-xs bg-muted" />
       </div>
     </div>
   );
@@ -212,7 +212,8 @@ const TreeNodeCardContent = memo(function TreeNodeCardContent({
     </div>
   );
 
-  return <DeferredTooltip content={tooltipContent} trigger={card} side="top" />;
+  // Toward the parent, so the tooltip does not cover the siblings.
+  return <DeferredTooltip content={tooltipContent} trigger={card} side="left" />;
 });
 
 interface AnimatedTreeNodeProps extends TreeNodeCardProps {
@@ -233,10 +234,10 @@ const AnimatedTreeNode = memo(function AnimatedTreeNode({
       data-tree-node={node.id}
       data-current={model.isCurrent ? "true" : undefined}
       inert={!isPresent || undefined}
-      initial={animateBranch ? { x, y: y - 10, opacity: 0, scale: 0.96 } : false}
+      initial={animateBranch ? { x: x - 10, y, opacity: 0, scale: 0.96 } : false}
       animate={{ x, y, opacity: 1, scale: 1 }}
       exit={{
-        y: y - 8,
+        x: x - 8,
         opacity: 0,
         scale: 0.96,
         transition: { duration: UI_MOTION_DURATION.micro, ease: UI_EASE_IN },
@@ -422,14 +423,15 @@ export function IssueTreeDialog({
     [model, collapsedIds, metrics],
   );
 
-  // Initialize default collapse, fit zoom, and center on current node on open,
+  // Initialize default collapse, opening zoom, and center on current node on open,
   // fresh refetch payloads before user interaction, or canvas settle before interaction.
   useEffect(() => {
     if (!open || !model) return;
-    const realW = canvasRef.current?.clientWidth || canvasSize.width;
-    const realH = canvasRef.current?.clientHeight || canvasSize.height;
+    // The outer box, not the client box: the opening zoom decides whether the
+    // tree needs a scrollbar, so a size the scrollbar changes would refit forever.
+    const realW = canvasRef.current?.offsetWidth || canvasSize.width;
+    const realH = canvasRef.current?.offsetHeight || canvasSize.height;
     const cw = realW || 880;
-    const ch = realH || 580;
 
     const issueChanged = initializedIssueIdRef.current !== issueId;
     if (issueChanged) {
@@ -454,14 +456,7 @@ export function IssueTreeDialog({
 
     const initialCollapsed = computeDefaultCollapsedIds(model);
     const initialLayout = layoutIssueTree(model.root, initialCollapsed, metrics);
-    const fitZoom = computeFitZoom(
-      cw,
-      ch,
-      initialLayout.width,
-      initialLayout.height,
-      INITIAL_FIT_MIN_ZOOM,
-      1,
-    );
+    const openingZoom = computeOpeningZoom(cw, initialLayout.width);
 
     initializedIssueIdRef.current = issueId;
     initializedDataRef.current = data ?? null;
@@ -469,14 +464,14 @@ export function IssueTreeDialog({
 
     setAnimateBranch(false);
     setCollapsedIds(initialCollapsed);
-    setZoom(fitZoom);
+    setZoom(openingZoom);
 
     pendingScrollRef.current = initialLayout.currentNode
       ? {
           kind: "focus-node",
           layoutWidth: initialLayout.width,
           layoutHeight: initialLayout.height,
-          zoom: fitZoom,
+          zoom: openingZoom,
           focusX: initialLayout.currentNode.x,
           focusY: initialLayout.currentNode.y,
         }
@@ -909,7 +904,7 @@ export function IssueTreeDialog({
       >
         <div
           className={cn(
-            "flex shrink-0 items-center gap-2.5 border-b border-surface-border px-4",
+            "flex shrink-0 items-center gap-2 border-b border-surface-border px-4",
             isCompactHeight ? "h-11" : "h-[46px]",
           )}
         >

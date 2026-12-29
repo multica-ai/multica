@@ -446,7 +446,9 @@ func TestWakeupConditionChildrenAndOtherIssue(t *testing.T) {
 	}
 	f.Exec(t, "UPDATE issue SET status='cancelled' WHERE id=$1", first)
 	f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", other)
-	wakeTick(t, f, s, stage.ID)
+	if err := s.ProcessChildEvents(context.Background(), issue); err != nil {
+		t.Fatal(err)
+	}
 	wakeTick(t, f, s, watch.ID)
 	// Both hold for the same agent: the second waits for the first one's run
 	// and joins it when it is claimed, instead of queuing another behind it.

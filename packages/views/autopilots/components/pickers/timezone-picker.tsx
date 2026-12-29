@@ -48,7 +48,7 @@ function computeOffset(tz: string): string {
   }
 }
 
-function cityLabel(tz: string): string {
+export function cityLabel(tz: string): string {
   if (tz === "UTC") return "UTC";
   return tz.split("/").pop()?.replace(/_/g, " ") ?? tz;
 }

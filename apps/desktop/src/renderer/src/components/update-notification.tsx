@@ -258,7 +258,7 @@ function UpdatePromptCardBody({
       >
         <X />
       </Button>
-      <div className="flex items-start gap-2.5 pr-6">
+      <div className="flex items-start gap-2 pr-6">
         <div className="mt-0.5 shrink-0 rounded-md bg-success/10 p-1.5">
           <RefreshCw aria-hidden="true" className="size-4 text-success" />
         </div>
@@ -781,7 +781,7 @@ function UpdateRailEntryButton({
           align="end"
           sideOffset={8}
           data-slot="update-notification"
-          className="relative w-[min(20rem,calc(100vw-4.5rem))] p-3.5 shadow-floating"
+          className="relative w-[min(20rem,calc(100vw-4.5rem))] p-4 shadow-floating"
         >
           <UpdatePromptCardBody
             version={version}

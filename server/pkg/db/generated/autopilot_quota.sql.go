@@ -288,7 +288,12 @@ func (q *Queries) IncrementAutopilotQuotaReserved(ctx context.Context, arg Incre
 const listRecoverableAutopilotQuotaReservations = `-- name: ListRecoverableAutopilotQuotaReservations :many
 SELECT r.id, r.workspace_id, r.period_start, r.period_end, r.policy_revision, r.subscription_version, r.source, r.idempotency_key, r.state, r.created_at, r.finalized_at
 FROM autopilot_quota_reservation r
-LEFT JOIN autopilot_run ar ON ar.quota_reservation_id = r.id
+LEFT JOIN LATERAL (
+    SELECT run.id, run.status, run.source, run.issue_id, run.task_id
+    FROM autopilot_run run
+    WHERE run.quota_reservation_id = r.id
+    LIMIT 1
+) ar ON true
 WHERE r.state = 'reserved'
   AND (
       (
@@ -349,11 +354,12 @@ WHERE r.state = 'reserved'
               OR (ar.status = 'issue_created' AND ar.issue_id IS NULL)
               OR (ar.status = 'running' AND ar.task_id IS NULL)
           )
-          AND NOT EXISTS (
-              SELECT 1
+          AND (
+              SELECT task.id
               FROM agent_task_queue task
               WHERE task.autopilot_run_id = ar.id
-          )
+              LIMIT 1
+          ) IS NULL
       )
   )
 ORDER BY r.created_at
@@ -366,6 +372,11 @@ type ListRecoverableAutopilotQuotaReservationsParams struct {
 	RowLimit              int32              `json:"row_limit"`
 }
 
+// Runs every minute, so its cost must follow the reserved rows, not the run and
+// task history. The two LIMIT 1 subqueries look up one row per reservation by
+// index. Without the LIMIT the planner may hash instead, reading all of
+// autopilot_run (the join) or agent_task_queue (as NOT EXISTS). At most one run
+// has a given quota_reservation_id, so the LIMIT drops nothing.
 func (q *Queries) ListRecoverableAutopilotQuotaReservations(ctx context.Context, arg ListRecoverableAutopilotQuotaReservationsParams) ([]AutopilotQuotaReservation, error) {
 	rows, err := q.db.Query(ctx, listRecoverableAutopilotQuotaReservations, arg.TerminalCreatedBefore, arg.PartialCreatedBefore, arg.RowLimit)
 	if err != nil {

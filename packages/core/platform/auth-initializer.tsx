@@ -15,7 +15,9 @@ import {
   identify as identifyAnalytics,
   initAnalytics,
 } from "../analytics";
-import { configStore } from "../config";
+import { billingAvailabilityOptions } from "../billing/availability";
+import { configStore, featureFlagEnabled } from "../config";
+import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "../feature-flags";
 import { normalizeCommandURL } from "../runtimes/commands";
 import { workspaceListOptions } from "../workspace/queries";
 import { createLogger } from "../logger";
@@ -99,6 +101,10 @@ export function AuthInitializer({
           daemonSetupTarget,
         });
         configStore.getState().setFeatureFlags(cfg.feature_flags);
+        qc.setQueryData(
+          billingAvailabilityOptions().queryKey,
+          featureFlagEnabled(cfg.feature_flags, BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG),
+        );
         configStore.getState().setServerVersion(cfg.server_version);
         // Absent on every server that predates the worktree save gate, which
         // is exactly when the client must not offer the mode (#7113).
@@ -135,6 +141,9 @@ export function AuthInitializer({
             cfg.comment_delete_keep_replies_supported === true,
           );
         configStore.getState().setThemeStoreEnabled(cfg.theme_store_enabled === true);
+        configStore
+          .getState()
+          .setPasskeySignInAvailable(cfg.passkey_sign_in_available === true);
         if (cfg.posthog_key) {
           initAnalytics({
             key: cfg.posthog_key,
@@ -157,7 +166,7 @@ export function AuthInitializer({
       });
     configRequestRef.current = request;
     return request;
-  }, [identity?.version]);
+  }, [identity?.version, qc]);
 
   useEffect(() => {
     // Stamp attribution before anything else — the signup event (server-side)
@@ -234,6 +243,22 @@ export function AuthInitializer({
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
   }, [loadConfig]);
+
+  // A window left open must notice that billing was turned on (or off) without
+  // a reload. `focus` as well as visibility: Electron can regain focus without
+  // a visibility change. The query's stale time bounds how often this asks.
+  useEffect(() => {
+    const refresh = () => {
+      if (!configLoadedRef.current || document.visibilityState === "hidden") return;
+      void qc.prefetchQuery(billingAvailabilityOptions());
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [qc]);
 
   useEffect(() => {
     const api = getApi();

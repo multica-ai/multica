@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,9 +212,8 @@ func TestDshDesktopBundlePathsFor_ShimOutranksTheNodeScript(t *testing.T) {
 	if !strings.HasPrefix(got[0], shim) {
 		t.Fatalf("first candidate = %q, want the self-contained shim %q", got[0], shim)
 	}
-	last := got[len(got)-1]
-	if !strings.HasSuffix(last, "bin.js") {
-		t.Errorf("last candidate = %q, want the app-bundle script ranked last", last)
+	if !slices.ContainsFunc(got, func(path string) bool { return strings.HasSuffix(path, "bin.js") }) {
+		t.Errorf("candidates = %v, want the app-bundle script kept as a fallback", got)
 	}
 
 	// Windows never offers it: exec.LookPath rejects a .js unless PATHEXT says
@@ -323,22 +323,32 @@ func TestDshDesktopBinDirs_Ordering(t *testing.T) {
 	}
 }
 
-// macOS keeps its app-bundle candidates: system-wide /Applications before the
-// per-user ~/Applications, and only the first when there is no home.
+// macOS app-bundle candidates: the community app before the official one, so a
+// host with both keeps the CLI it already used, and for each app system-wide
+// /Applications before the per-user ~/Applications.
 func TestDshDesktopBundlePathsFor_DarwinAppBundle(t *testing.T) {
-	const bundle = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
-	got := dshDesktopBundlePathsFor("darwin", envFrom(nil), "/nonexistent-home")
+	const official = "DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+	const community = "DSH Desktop.app/Contents/Resources/app.asar.unpacked/node_modules/@deepseek-ai/dsh/lib/bin.js"
+	home := t.TempDir()
 
 	want := []string{
-		filepath.Join("/Applications", bundle),
-		filepath.Join("/nonexistent-home", "Applications", bundle),
+		filepath.Join("/Applications", community),
+		filepath.Join(home, "Applications", community),
+		filepath.Join("/Applications", official),
+		filepath.Join(home, "Applications", official),
 	}
+	got := dshDesktopBundlePathsFor("darwin", envFrom(nil), home)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("candidates =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	if paths := dshDesktopBundlePathsFor("darwin", envFrom(nil), ""); len(paths) != 1 {
-		t.Errorf("with no home, want only the /Applications candidate, got %v", paths)
+	wantSystem := []string{
+		filepath.Join("/Applications", community),
+		filepath.Join("/Applications", official),
+	}
+	got = dshDesktopBundlePathsFor("darwin", envFrom(nil), "")
+	if strings.Join(got, "\n") != strings.Join(wantSystem, "\n") {
+		t.Errorf("candidates with no home = %v, want %v", got, wantSystem)
 	}
 }
 

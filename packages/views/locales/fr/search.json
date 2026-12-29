@@ -80,7 +80,7 @@
     "copy_link": "Copier le lien du projet"
   },
   "agent": {
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "assign_issue": "Assigner une tâche à {{name}}...",
     "new_issue": "Nouvelle tâche pour {{name}}",
     "pin_in_chat": "Épingler dans la discussion",
@@ -136,6 +136,12 @@
     "update_failed": "Échec de la mise à jour",
     "assigned": "{{identifier}} assignée à {{name}}"
   },
+  "search_status": {
+    "comments_incomplete": "Tous les commentaires n'ont pas pu être parcourus : il peut manquer des tâches.",
+    "no_title_matches": "Aucun résultat dans les titres ni les descriptions. Tous les commentaires n'ont pas pu être parcourus.",
+    "failed": "La recherche n'a pas abouti.",
+    "retry": "Réessayer"
+  },
   "empty": {
     "no_results": "Aucun résultat.",
     "no_labels": "Aucun libellé",
@@ -148,7 +154,7 @@
   },
   "best": {
     "assign": "Assigner {{subject}} à {{name}}",
-    "chat": "Discuter avec {{name}}",
+    "chat": "Nouvelle discussion avec {{name}}",
     "new_issue_in": "Nouvelle tâche dans {{name}}"
   },
   "types": {

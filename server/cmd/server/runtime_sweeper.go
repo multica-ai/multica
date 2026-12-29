@@ -80,12 +80,14 @@ const (
 	// `sweepStaleRuntimes`, which flips the runtime offline so this backstop
 	// and FailTasksForOfflineRuntimes can apply the reconnect grace.
 	runningTimeoutSeconds = 9000.0
-	// queuedExpireBatchSize caps how many queued rows a single sweeper tick
+	// queuedExpireBatchSize caps how many queued rows one statement
 	// transitions to failed. Keeps the sweep transaction short even when
-	// the historical backlog is large (~89k at MUL-1899 baseline). At 30s
-	// ticks and 500 rows/tick we drain 60k rows/hour worst case — plenty
-	// of headroom for the documented backlog without monopolising DB CPU.
+	// the historical backlog is large (~89k at MUL-1899 baseline).
 	queuedExpireBatchSize = 500
+	// queuedExpireMaxBatches caps the batches one queued_task_expiry run
+	// takes, so a mass disconnect drains at up to 3,000 tasks per run
+	// without one run holding the scheduler indefinitely.
+	queuedExpireMaxBatches = 6
 	// chatFinalizeGraceSeconds is how long a cancelled chat task's deferred
 	// empty/non-empty judgment (#5219) waits for the daemon's cancel-ack
 	// before the sweeper settles it. Covers the daemon's 5s cancellation
@@ -156,13 +158,13 @@ func runPeriodicSweep(ctx context.Context, interval time.Duration, sweep func())
 func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handler.LivenessStore, taskSvc *service.TaskService, bus *events.Bus, reconnectGrace time.Duration) {
 	runPeriodicSweep(ctx, sweepInterval, func() {
 		// These stages retain their existing cadence and ordering. Runtime GC runs
-		// in an independent hourly loop; delegated-failure recovery runs as the
-		// delegated_failure_recovery scheduler job.
+		// in an independent hourly loop; delegated-failure recovery and queued-task
+		// expiry run as the delegated_failure_recovery and queued_task_expiry
+		// scheduler jobs.
 		sweepStaleRuntimes(ctx, queries, liveness, taskSvc, bus)
 		sweepOfflineRuntimeTasks(ctx, queries, taskSvc, reconnectGrace)
 		sweepExpiredRuntimeReconnectRetries(ctx, queries, taskSvc, reconnectGrace)
 		sweepStaleTasks(ctx, queries, taskSvc, bus, reconnectGrace)
-		sweepExpiredQueuedTasks(ctx, queries, taskSvc, reconnectGrace)
 		sweepDeferredChatFinalizations(ctx, queries, taskSvc)
 	})
 }
@@ -574,7 +576,7 @@ func gcRuntime(ctx context.Context, txStarter runtimeGCTxStarter, queries *db.Qu
 		return result, nil
 	}
 
-	teardown, err := service.TeardownRuntime(ctx, qtx, runtimeID, service.RuntimeTeardownOptions{KeepBuilderConversations: true})
+	teardown, err := service.TeardownRuntime(ctx, qtx, service.RuntimeTeardown{Runtime: runtime, UserAgents: lockedAgents}, service.RuntimeTeardownOptions{KeepBuilderConversations: true})
 	if err != nil {
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			result.skipReason = obsmetrics.RuntimeGCSkipNonTerminalTask
@@ -659,32 +661,42 @@ func sweepStaleTasks(ctx context.Context, queries *db.Queries, taskSvc *service.
 // that gate prevents new doomed enqueues; this one retires work already queued
 // against a runtime that then went away. It deliberately does NOT expire on
 // queue age — a heartbeating runtime is busy, not dead, and MUL-6558 showed a
-// wall clock killing healthy work behind a slow queue. Capped to
-// queuedExpireBatchSize per tick so a big backlog can't monopolise the DB.
-func sweepExpiredQueuedTasks(ctx context.Context, queries *db.Queries, taskSvc *service.TaskService, reconnectGrace time.Duration) (stats runtimeSweepStageStats) {
+// wall clock killing healthy work behind a slow queue.
+//
+// It runs as the queued_task_expiry scheduler job, one replica per bucket
+// (MUL-12400), and returns how many tasks it expired. A full batch means more
+// may be waiting, so it takes further batches up to queuedExpireMaxBatches.
+func sweepExpiredQueuedTasks(ctx context.Context, taskSvc *service.TaskService, reconnectGrace time.Duration, batchSize int32) (int, error) {
 	startedAt := time.Now()
+	var stats runtimeSweepStageStats
 	defer func() {
 		observeRuntimeSweepStage(taskServiceMetrics(taskSvc), obsmetrics.RuntimeSweepStageQueuedExpiry, startedAt, stats)
 	}()
 
-	failedTasks, err := taskSvc.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
-		ReconnectGraceSecs: reconnectGrace.Seconds(),
-		MaxPerTick:         queuedExpireBatchSize,
-	})
-	if err != nil {
-		slog.Warn("task sweeper: failed to expire stale queued tasks", "error", err)
-		return
+	// The follow-up of a committed batch is not replayed by a later run, so the
+	// job's run timeout may stop the next batch but not this batch's follow-up.
+	followUpCtx := context.WithoutCancel(ctx)
+	for range queuedExpireMaxBatches {
+		failedTasks, err := taskSvc.ExpireStaleQueuedTasks(ctx, db.ExpireStaleQueuedTasksParams{
+			ReconnectGraceSecs: reconnectGrace.Seconds(),
+			MaxPerTick:         batchSize,
+		})
+		if err != nil {
+			slog.Warn("task sweeper: failed to expire stale queued tasks", "error", err)
+			return stats.changed, err
+		}
+		stats.candidates += len(failedTasks)
+		stats.changed += len(failedTasks)
+		if len(failedTasks) > 0 {
+			slog.Info("task sweeper: expired stale queued tasks", "count", len(failedTasks))
+			taskSvc.CaptureQueuedExpiredTasks(followUpCtx, failedTasks)
+			taskSvc.HandleFailedTasks(followUpCtx, failedTasks)
+		}
+		if len(failedTasks) < int(batchSize) {
+			break
+		}
 	}
-	stats.candidates = len(failedTasks)
-	stats.changed = len(failedTasks)
-	if len(failedTasks) == 0 {
-		return
-	}
-
-	slog.Info("task sweeper: expired stale queued tasks", "count", len(failedTasks))
-	taskSvc.CaptureQueuedExpiredTasks(ctx, failedTasks)
-	taskSvc.HandleFailedTasks(ctx, failedTasks)
-	return
+	return stats.changed, nil
 }
 
 // sweepDeferredChatFinalizations settles cancelled chat tasks whose deferred

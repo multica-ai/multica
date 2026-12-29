@@ -8,18 +8,18 @@ import type { ApiClient } from "@multica/core/api/client";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, InboxUnarchiveResult } from "@multica/core/types";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { getTestResources } from "../../test/i18n";
 import { beginInboxUndoAction, dismissInboxUndo } from "./inbox-undo-toast";
-import { useArchiveInboxBatchWithUndo, useArchiveInboxWithUndo } from "./use-leave-inbox-row";
+import { useArchiveInboxBatchWithUndo, useArchiveInboxWithUndo, useRestoreArchivedInboxRow, useRestoreInbox } from "./use-leave-inbox-row";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
 
 const api = {
   archiveInbox: vi.fn(async (id: string) => ({ id })),
-  unarchiveInbox: vi.fn(async (id: string) => ({ id })),
+  unarchiveInbox: vi.fn(async (_id: string): Promise<InboxUnarchiveResult> => ({ archived: false, count: 1 })),
   listInbox: vi.fn(async (): Promise<InboxItem[]> => []),
   getInboxUnreadSummary: vi.fn(async () => []),
 };
@@ -71,12 +71,13 @@ function setup<T>(hook: () => T, items: InboxItem[] = []) {
       </QueryClientProvider>
     </I18nProvider>
   );
-  const { result, unmount } = renderHook(hook, { wrapper });
-  return { result, unmount, qc, nav };
+  const { result, unmount, rerender } = renderHook(hook, { wrapper });
+  return { result, unmount, rerender, qc, nav };
 }
 
 const undoOf = () =>
   (vi.mocked(toast.success).mock.calls.at(-1)?.[1] as unknown as { action: { onClick: () => void } }).action;
+const restoring = () => useInboxSelectionStore.getState().restoringRow;
 const left = () => useInboxSelectionStore.getState().leftRowKeyByWorkspace.ws;
 
 beforeEach(() => {
@@ -92,6 +93,134 @@ beforeEach(() => {
 afterEach(() => {
   dismissInboxUndo();
   cleanup();
+});
+
+it("does not report a successful restore for a closed question with no restored siblings", async () => {
+  const response = { ...item("card", { type: "agent_question", archived: true, issue_id: "a" }), count: 0 };
+  api.unarchiveInbox.mockResolvedValueOnce(response);
+  const { result } = setup(useRestoreInbox);
+  await act(async () => { await result.current("card"); });
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it("still confirms a closed question whose issue's other notifications came back", async () => {
+  api.unarchiveInbox.mockResolvedValueOnce({ archived: true, count: 2 });
+  const { result } = setup(useRestoreInbox);
+  await act(async () => { expect(await result.current("card")).toBe(true); });
+  expect(toast.success).toHaveBeenCalledTimes(1);
+});
+
+it("withdraws the Inbox Zero undo and stays put when nothing could be restored", async () => {
+  const { result: archive, nav } = setup(useArchiveInboxWithUndo);
+  await act(async () => { await archive.current("card", "issue-a", { returnHref: "/ws/inbox?issue=a" }); });
+  useInboxSelectionStore.getState().recordLastCleared("ws", {
+    kind: "archived", itemId: "card", key: "issue-a", label: "A", href: "/ws/inbox?issue=a", clearedAt: 0,
+  });
+  api.unarchiveInbox.mockResolvedValueOnce({ archived: true, count: 0 });
+  await act(async () => undoOf().onClick());
+  await waitFor(() => expect(useInboxSelectionStore.getState().lastClearedByWorkspace.ws).toBeUndefined());
+  expect(nav.push).not.toHaveBeenCalled();
+});
+
+describe("useRestoreArchivedInboxRow", () => {
+  const x = item("x", { issue_id: "issue-x", archived: true });
+  const y = item("y", { issue_id: "issue-y", archived: true });
+  const z = item("z", { issue_id: "issue-z", archived: true });
+
+  function setupArchive(openKey: string | null = "issue-x") {
+    let finish!: (result: InboxUnarchiveResult) => void;
+    let fail!: (err: Error) => void;
+    api.unarchiveInbox.mockImplementationOnce(
+      () => new Promise((resolve, reject) => { finish = resolve; fail = reject; }),
+    );
+    const open = vi.fn();
+    const props = { rows: [x, y, z], openKey, open };
+    const view = setup(() => useRestoreArchivedInboxRow(props));
+    return {
+      ...view,
+      open,
+      props,
+      restore: async (row = x) => { await act(async () => void view.result.current(row)); },
+      settle: async (result: InboxUnarchiveResult) => { await act(async () => finish(result)); },
+      reject: async () => { await act(async () => fail(new Error("offline"))); },
+    };
+  }
+
+  beforeEach(() => useInboxSelectionStore.setState({ leftRowKeyByWorkspace: {}, restoringRow: null }));
+
+  it("moves on only once the restore is confirmed", async () => {
+    const view = setupArchive();
+    await view.restore();
+    expect(view.open).not.toHaveBeenCalled();
+    // Holds the page on the row should a realtime refresh drop it first.
+    expect(restoring()).toEqual({ wsId: "ws", key: "issue-x" });
+    await view.settle({ archived: false, count: 1 });
+    expect(view.open).toHaveBeenCalledExactlyOnceWith("issue-y");
+  });
+
+  it("stays put when nothing was restored", async () => {
+    const view = setupArchive();
+    await view.restore();
+    await view.settle({ archived: true, count: 0 });
+    expect(view.open).not.toHaveBeenCalled();
+    expect(restoring()).toBeNull();
+    expect(left()).toBeUndefined();
+  });
+
+  it("stays put when the restore fails", async () => {
+    const view = setupArchive();
+    await view.restore();
+    await view.reject();
+    expect(view.open).not.toHaveBeenCalled();
+    expect(restoring()).toBeNull();
+    expect(left()).toBeUndefined();
+    expect(toast.error).toHaveBeenCalledWith("offline");
+  });
+
+  it("does not pull the user back after they opened another row", async () => {
+    const view = setupArchive();
+    await view.restore();
+    view.props.openKey = "issue-z";
+    view.rerender();
+    await view.settle({ archived: false, count: 1 });
+    expect(view.open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["stays on the row", "ws", "issue-x", 1],
+    ["leaves Archived", "ws", null, 0],
+    ["opens another archived row", "ws", "issue-z", 0],
+    ["switches to a workspace showing the same key", "ws-2", "issue-x", 0],
+  ])("goes by the shell once this surface has unmounted: the user %s", async (_case, openWsId, openKey, moves) => {
+    const view = setupArchive();
+    await view.restore();
+    view.unmount();
+    // What `KeptRowsRelease` reports on navigation.
+    useInboxSelectionStore.getState().releaseRestoringRow(openWsId, openKey);
+    await view.settle({ archived: false, count: 1 });
+    expect(view.open).toHaveBeenCalledTimes(moves);
+    expect(restoring()).toBeNull();
+  });
+
+  it("still finds the next row when a realtime refresh already dropped this one", async () => {
+    const view = setupArchive("issue-y");
+    await view.restore(y);
+    view.props.rows = [x, z];
+    view.rerender();
+    await view.settle({ archived: false, count: 1 });
+    expect(view.open).toHaveBeenCalledExactlyOnceWith("issue-z");
+  });
+
+  it("leaves the open row alone when another row is restored, and asks once per row", async () => {
+    const view = setupArchive("issue-z");
+    await view.restore();
+    await view.restore();
+    expect(api.unarchiveInbox).toHaveBeenCalledTimes(1);
+    expect(restoring()).toBeNull();
+    expect(left()).toBeUndefined();
+    await view.settle({ archived: false, count: 1 });
+    expect(view.open).not.toHaveBeenCalled();
+  });
 });
 
 describe("useArchiveInboxWithUndo", () => {
@@ -167,7 +296,7 @@ describe("useArchiveInboxWithUndo", () => {
   });
 
   it("does not yank focus back if a newer inbox action starts while undo is in flight", async () => {
-    let finishUnarchive!: (val: { id: string }) => void;
+    let finishUnarchive!: (val: InboxUnarchiveResult) => void;
     api.unarchiveInbox.mockImplementationOnce(() => new Promise((resolve) => (finishUnarchive = resolve)));
     const { result: archive, nav } = setup(useArchiveInboxWithUndo);
     await act(() => archive.current("n-a", "issue-a", { returnHref: "/acme/inbox?issue=issue-a" }));
@@ -177,7 +306,7 @@ describe("useArchiveInboxWithUndo", () => {
     // User starts a newer inbox action before unarchive completes.
     beginInboxUndoAction();
     await act(async () => {
-      finishUnarchive({ id: "n-a" });
+      finishUnarchive({ archived: false, count: 1 });
     });
 
     expect(left()).toBeUndefined();

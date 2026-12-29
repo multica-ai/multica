@@ -20,6 +20,8 @@ func (h *Handler) storageQuota() service.StorageQuota {
 		Sums:         h.Queries,
 		Entitlements: h.Entitlements,
 		Overages:     service.EntitlementOverages{Queries: h.Queries},
+		TxStarter:    h.TxStarter,
+		Bus:          h.Bus,
 	}
 	if h.Metrics != nil {
 		q.Metrics = h.Metrics

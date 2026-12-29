@@ -421,7 +421,7 @@ function CommentReplyActionsBar({
       data-testid="comment-reply-actions"
       role="group"
       aria-label={t(($) => $.comment.reply_actions.group_label)}
-      className={cn("mt-2.5 flex flex-wrap items-center gap-1.5", className)}
+      className={cn("mt-3 flex flex-wrap items-center gap-1.5", className)}
     >
       {rendered}
     </div>

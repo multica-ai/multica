@@ -440,7 +440,7 @@ describe("Display columns", () => {
 
 describe("Display layout", () => {
   function renderDisplayLayout(
-    props: { allowGantt?: boolean } = {},
+    props: { allowGantt?: boolean; iconOnly?: boolean } = {},
     setup: (store: StoreApi<IssueViewState>) => void = () => {},
   ) {
     setApiInstance(
@@ -479,6 +479,14 @@ describe("Display layout", () => {
 
     expect(store.getState().viewMode).toBe("table");
     expect(await screen.findByText("Table options")).toBeInTheDocument();
+  });
+
+  it("keeps the default button icon size in full view headers", () => {
+    renderDisplayLayout({ iconOnly: true });
+
+    const display = screen.getByRole("button", { name: "Display" });
+    expect(display).toHaveAttribute("data-size", "icon-sm");
+    expect(display.querySelector("svg")).not.toHaveClass("size-4");
   });
 
   it("offers Gantt only where the surface renders it", async () => {
@@ -1419,13 +1427,17 @@ describe("IssueDisplayControls list grouping", () => {
               hideFilter
               hideCardProperties
               iconOnly
+              iconClassName="size-4"
             />
           </ColumnStatusesProvider>
         </ViewStoreProvider>
       </QueryClientProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: "Display" }));
+    const display = screen.getByRole("button", { name: "Display" });
+    expect(display).toHaveAttribute("data-size", "icon-sm");
+    expect(display.querySelector("svg")).toHaveClass("size-4");
+    await user.click(display);
     expect(await screen.findByRole("combobox", { name: "Grouping" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Cancelled/i })).toBeInTheDocument();
     expect(screen.queryByText("Card properties")).not.toBeInTheDocument();

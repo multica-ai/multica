@@ -29,7 +29,11 @@ var agentCmd = &cobra.Command{
 var agentListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List agents in the workspace",
-	RunE:  runAgentList,
+	Long: `List agents in the workspace.
+
+Rows leave out each agent's instructions and the descriptions of its skills.
+Use 'multica agent get <id>' to read them.`,
+	RunE: runAgentList,
 }
 
 var agentGetCmd = &cobra.Command{
@@ -69,8 +73,16 @@ var agentRestoreCmd = &cobra.Command{
 var agentTasksCmd = &cobra.Command{
 	Use:   "tasks <id>",
 	Short: "List runs for an agent",
-	Args:  exactArgs(1),
-	RunE:  runAgentTasks,
+	Long: `List an agent's runs, newest first.
+
+Rows do not carry a run's final output: with --output json, "result" is always
+null. For a run on an issue you can access, list that issue's runs with
+"multica issue runs <issue-id> --output json". A run with no issue, such as a
+chat run, has no command that returns its result;
+"multica issue run-messages <run-id>" takes the full run UUID and returns the
+run's messages.`,
+	Args: exactArgs(1),
+	RunE: runAgentTasks,
 }
 
 var agentAvatarCmd = &cobra.Command{

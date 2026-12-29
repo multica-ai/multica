@@ -22,6 +22,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, Issue, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
+import { configStore } from "@multica/core/config";
+import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentCollapseStore } from "@multica/core/issues/stores";
@@ -740,15 +742,90 @@ describe("IssueDetail (comment navigation)", () => {
       queryClient.setQueryData(issueKeys.detail("ws-1", "issue-1"), mockIssue);
       queryClient.setQueryData(issueKeys.timeline("issue-1"), mockTimeline);
       queryClient.setQueryData(issueKeys.tasks("issue-1"), []);
+      vi.useFakeTimers();
+      try {
+        render(
+          <I18nProvider locale="en" resources={TEST_RESOURCES}>
+            <QueryClientProvider client={queryClient}>
+              <IssueDetail issueId="issue-1" highlightRequestPending />
+            </QueryClientProvider>
+          </I18nProvider>,
+        );
+        expect(screen.queryByTestId("comment-composer-shell")).toBeNull();
+        // A few frames, well before the hold's upper bound. The clock is fake
+        // because rendering the composer can itself outlast a real deadline.
+        await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+        expect(screen.getByTestId("comment-composer-shell")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(["wheel", "input"])("yields to %s while the deep link is waiting for data", async (intent) => {
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      renderIssueDetailWithHighlight("comment-2");
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      container.scrollTop = 120;
+      if (intent === "wheel") fireEvent.wheel(container);
+      else fireEvent.keyDown(editor, { key: "a" });
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      expect(hasHighlightedComment(document)).toBe(false);
+      expect(container.scrollTop).toBe(120);
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+    });
+
+    // The place saved on an earlier visit is the fallback for a link whose
+    // comment is gone. A reader who took over has already chosen a place.
+    it.each(["wheel", "input"])("does not return to an earlier reading position after %s takes over a pending deep link", async (intent) => {
+      mockApiObj.listTasksByIssue.mockResolvedValue([]);
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      const viewState = new Map([["timeline-anchor:main:issue-1", JSON.stringify({ commentId: "comment-1", offset: 40 })]]);
+      const adapter: ScrollRestorationAdapter = {
+        get: () => undefined,
+        getViewState: (key) => viewState.get(key),
+        setViewState: (key, value) => {
+          if (value === undefined) viewState.delete(key);
+          else viewState.set(key, value);
+        },
+      };
       render(
         <I18nProvider locale="en" resources={TEST_RESOURCES}>
-          <QueryClientProvider client={queryClient}>
-            <IssueDetail issueId="issue-1" highlightRequestPending />
+          <QueryClientProvider client={createTestQueryClient()}>
+            <ScrollRestorationProvider adapter={adapter}>
+              <IssueDetail issueId="issue-1" highlightCommentId="comment-2" />
+            </ScrollRestorationProvider>
           </QueryClientProvider>
         </I18nProvider>,
       );
-      // Within a frame, well before the hold's upper bound.
-      expect(await screen.findByTestId("comment-composer-shell", {}, { timeout: 200 })).toBeInTheDocument();
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      container.scrollTop = 120;
+      if (intent === "wheel") fireEvent.wheel(container);
+      else fireEvent.keyDown(editor, { key: "a" });
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      // Long enough for a landing to request its row and align to it.
+      await act(async () => { await new Promise((done) => window.setTimeout(done, 200)); });
+      expect(container.scrollTop).toBe(120);
+      expect(scrollIntoViewIndexSpy).not.toHaveBeenCalled();
+      expect(hasHighlightedComment(document)).toBe(false);
+    });
+
+    it("keeps the reader's place on a plain open whose timeline arrives after they scrolled", async () => {
+      let resolve!: (items: TimelineEntry[]) => void;
+      mockApiObj.listTimeline.mockReturnValue(new Promise<TimelineEntry[]>((done) => { resolve = done; }));
+      renderIssueDetail();
+      const editor = await screen.findByTestId("rich-text-editor");
+      const container = editor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+      fireEvent.wheel(container);
+      container.scrollTop = 120;
+      await act(async () => resolve(mockTimeline));
+      await waitFor(() => expect(document.getElementById("comment-comment-2")).not.toBeNull());
+      expect(container.scrollTop).toBe(120);
     });
 
     it("renders the composer while a deep link's timeline is still loading", async () => {
@@ -895,6 +972,96 @@ describe("IssueDetail (comment navigation)", () => {
   });
 
   describe("quick-jump rail replies", () => {
+    it.each(["reply", "run", "cancelled reply"] as const)("handles a cold virtualized %s jump", async (kind) => {
+      const issueId = `cold-jump-${kind.replace(" ", "-")}`;
+      const root = { ...mockTimeline[0]!, resolved_at: "2026-01-18T00:00:00Z" };
+      const replies = Array.from({ length: 32 }, (_, index) => ({
+        ...root, resolved_at: null, id: `${issueId}-reply-${index}`, parent_id: root.id,
+        content: `Cold reply ${index}`, created_at: new Date(Date.UTC(2026, 0, 17, 0, index)).toISOString(),
+      }));
+      const reply = replies[30]!;
+      const task: AgentTask = {
+        id: "4a2e8d1c-7f9b-4e2a-9c1d-123456789abc", agent_id: "agent-1", runtime_id: "runtime-1", issue_id: issueId,
+        status: "running", priority: 0, created_at: reply.created_at,
+        started_at: reply.created_at, dispatched_at: null, completed_at: null, result: null, error: null,
+        trigger_comment_id: reply.id, delivered_comment_ids: [reply.id],
+      };
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, id: issueId });
+      mockApiObj.listTimeline.mockResolvedValue([root, ...replies]);
+      mockApiObj.listTasksByIssue.mockResolvedValue(kind === "run" ? [task] : []);
+      useResolvedExpandStore.getState().setExpanded(issueId, root.id, true);
+
+      const anchorId = `comment-${kind === "run" ? task.id : reply.id}`;
+      let mountAnchor: (() => void) | undefined;
+      vi.stubGlobal("IntersectionObserver", class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(node: Element) {
+          if (node.id === anchorId) {
+            mountAnchor = () => this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+          }
+        }
+        disconnect() {}
+      });
+      const rowTop = 100;
+      const headerHeight = 36;
+      let anchorTop = 9_800;
+      const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        const scroller = this.closest<HTMLElement>("[data-tab-scroll-root]");
+        if (this === scroller) return new DOMRect(0, 0, 700, 200);
+        if (this.id === anchorId && scroller) return new DOMRect(0, anchorTop - scroller.scrollTop, 700, 320);
+        if (this.hasAttribute("data-item-index") && scroller) return new DOMRect(0, rowTop - scroller.scrollTop, 700, 10_500);
+        return new DOMRect();
+      });
+      const waitForFrames = () => act(async () => {
+        for (let frame = 0; frame < 4; frame++) {
+          await new Promise(requestAnimationFrame);
+        }
+      });
+      try {
+        const { container } = renderIssueDetail(issueId);
+        await waitFor(() => expect(mountAnchor).toBeDefined());
+        const anchor = document.getElementById(anchorId)!;
+        const scroller = anchor.closest<HTMLElement>("[data-tab-scroll-root]")!;
+        const stickyBar = container.querySelector("[data-thread-sticky-bar]")!;
+        Object.defineProperty(stickyBar, "offsetHeight", { value: headerHeight });
+        expect(anchor).toHaveAttribute("data-virtual-thread-mounted", "false");
+
+        if (kind === "run") {
+          fireEvent.click(screen.getByRole("button", { name: "Claude Agent is working" }));
+          fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
+        } else {
+          const rail = screen.getByRole("navigation", { name: "Quick navigation" });
+          act(() => within(rail).getByRole("button", { name: "Started working on this (resolved)" }).focus());
+          fireEvent.click(within(rail.closest<HTMLElement>("[data-thread-minimap]")!).getByRole("button", { name: "Show 32 replies" }), { detail: 0 });
+          fireEvent.click(within(rail).getByRole("button", { name: /: Cold reply 30$/ }));
+        }
+        await waitFor(() => expect(scroller.scrollTop).toBe(anchorTop - headerHeight - 16));
+        // Keep the placeholder around long enough that matching its position
+        // for a couple of frames cannot count as a successful landing.
+        await waitForFrames();
+        if (kind === "cancelled reply") {
+          fireEvent.wheel(scroller, { deltaY: -120 });
+          scroller.scrollTop = 40;
+          await waitForFrames();
+          expect(scroller.scrollTop).toBe(40);
+          return;
+        }
+        act(() => mountAnchor!());
+        // A preceding reply resizes as the target mounts. Virtuoso replays
+        // its last requested offset from the thread root on that size change.
+        anchorTop += 240;
+        scroller.scrollTop = rowTop + scrollToIndexSpy.mock.lastCall![0].offset;
+        await waitFor(() => expect(anchor.getBoundingClientRect().top).toBe(headerHeight + 16));
+        await waitForFrames();
+        expect(anchor).toHaveAttribute("data-virtual-thread-mounted", "true");
+        expect(anchor.getBoundingClientRect().top).toBe(headerHeight + 16);
+        expect(hasHighlightedComment(anchor)).toBe(true);
+      } finally {
+        rect.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("unfolds a resolved thread and lands on the reply picked from the rail", async () => {
       mockApiObj.listTimeline.mockResolvedValue([
         ...mockTimeline,
@@ -1823,4 +1990,61 @@ describe("IssueDetail (comment navigation)", () => {
     }
   });
 
+  it("lands on an app request once the timeline above it is in, and again only when asked", async () => {
+    const request = {
+      id: "request-1", kind: "connect", status: "pending", agent_id: "agent-1", issue_id: "issue-1",
+      chat_session_id: null, approver_user_id: "user-1", account_scope: "personal", toolkit_slug: "notion",
+      tool_slug: "", action_class: "read", summary: "Needs Notion", error: null, reason: null, redacted: false,
+      expires_at: "2099-01-01T00:00:00Z", decided_by: null, decided_at: null, created_at: "2026-01-01T00:00:00Z",
+    };
+    Object.assign(mockApiObj, { listAppRequests: vi.fn().mockResolvedValue({ requests: [request] }) });
+    configStore.getState().setFeatureFlags({ [COMPOSIO_MCP_APPS_FLAG]: true });
+    let resolveTimeline: (entries: TimelineEntry[]) => void = () => {};
+    mockApiObj.listTimeline.mockReturnValue(new Promise((resolve) => { resolveTimeline = resolve; }));
+
+    const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-tab-scroll-root")) return new DOMRect(0, 0, 1280, 768);
+      if (this.hasAttribute("data-app-request")) {
+        const scrollTop = this.closest<HTMLElement>("[data-tab-scroll-root]")?.scrollTop ?? 0;
+        return new DOMRect(0, 2016 - scrollTop, 760, 130);
+      }
+      return nativeRect.call(this);
+    });
+    try {
+      const queryClient = createTestQueryClient();
+      const page = (token: number) => (
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" highlightAppRequestId="request-1" highlightRequestToken={token} />
+          </QueryClientProvider>
+        </I18nProvider>
+      );
+      const { container, rerender } = render(page(0));
+      await waitFor(() => expect(container.querySelector('[data-app-request="request-1"]')).not.toBeNull());
+      const scroller = container.querySelector<HTMLElement>("[data-tab-scroll-root]")!;
+      expect(scroller.scrollTop).toBe(0);
+
+      await act(async () => resolveTimeline(mockTimeline));
+      await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(1900));
+
+      // The reader moves away; a new comment must not pull them back.
+      fireEvent.wheel(scroller);
+      scroller.scrollTop = 100;
+      act(() => {
+        queryClient.setQueryData(issueKeys.timeline("issue-1"), [
+          ...mockTimeline,
+          { ...mockTimeline[0]!, id: "comment-late", content: "Arrived while reading" },
+        ]);
+      });
+      await screen.findByText("Arrived while reading");
+      expect(scroller.scrollTop).toBe(100);
+
+      rerender(page(1));
+      await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(1900));
+    } finally {
+      rectSpy.mockRestore();
+      configStore.getState().setFeatureFlags({});
+    }
+  });
 });

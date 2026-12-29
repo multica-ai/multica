@@ -1,21 +1,14 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildIssueStatusCatalog } from "@multica/core/issue-statuses";
-import type { Issue, IssueDuplicates } from "@multica/core/types";
+import type { Issue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 
-const listIssueDuplicates = vi.fn<(id: string) => Promise<IssueDuplicates>>();
 const navigate = vi.fn();
 
-vi.mock("@multica/core/api", () => ({
-  api: {
-    listIssueDuplicates: (id: string) => listIssueDuplicates(id),
-  },
-}));
 vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "workspace-1",
 }));
@@ -82,14 +75,8 @@ const DUPLICATE = issue({
   duplicate_of: { id: "original", identifier: "MUL-6980", title: "Tap targets are too small", status: "in_progress" },
 });
 
-function renderWithQuery(ui: ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderWithI18n(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
-}
-
 afterEach(() => {
   cleanup();
-  listIssueDuplicates.mockReset();
   navigate.mockReset();
 });
 
@@ -102,14 +89,15 @@ describe("isDuplicateIssue", () => {
   });
 });
 
+// Rendered without a QueryClientProvider: the banner reads the loaded issue and
+// sends no request of its own.
 describe("IssueDuplicateBanner", () => {
-  it("links the whole strip to the original and keeps unmark secondary", async () => {
-    listIssueDuplicates.mockResolvedValue({ duplicate_of: ORIGINAL, duplicates: [] });
+  it("links the whole strip to the original and keeps unmark secondary", () => {
     const onUnmark = vi.fn();
-    renderWithQuery(<IssueDuplicateBanner issue={DUPLICATE} onUnmark={onUnmark} />);
+    renderWithI18n(<IssueDuplicateBanner issue={DUPLICATE} onUnmark={onUnmark} />);
 
     // The original's identifier and title sit inside the link, after the prefix.
-    const link = await screen.findByRole("link", { name: /Duplicate of MUL-6980 Tap targets are too small/ });
+    const link = screen.getByRole("link", { name: /Duplicate of MUL-6980 Tap targets are too small/ });
     expect(link.getAttribute("href")).toBe("/acme/issues/MUL-6980");
     // The unmark control is not nested inside the link.
     const unmark = screen.getByRole("button", { name: "Not a duplicate" });
@@ -119,15 +107,13 @@ describe("IssueDuplicateBanner", () => {
     expect(onUnmark).toHaveBeenCalledTimes(1);
   });
 
-  // The server clears the mark whenever the status leaves cancelled; a relation
-  // fetched before that must not keep the banner up after an optimistic reopen.
-  it("hides once the issue is no longer cancelled", async () => {
-    listIssueDuplicates.mockResolvedValue({ duplicate_of: ORIGINAL, duplicates: [] });
-    renderWithQuery(
+  // The server clears the mark whenever the status leaves cancelled; a mark
+  // cached before that must not keep the banner up after an optimistic reopen.
+  it("hides once the issue is no longer cancelled", () => {
+    renderWithI18n(
       <IssueDuplicateBanner issue={{ ...DUPLICATE, status: "todo" }} onUnmark={() => {}} />,
     );
 
-    await waitFor(() => expect(listIssueDuplicates).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: "Not a duplicate" })).toBeNull();
   });
 });
@@ -135,7 +121,7 @@ describe("IssueDuplicateBanner", () => {
 describe("IssueDuplicateOfMarker", () => {
   it("is a real link to the original where the row is not one", () => {
     const rowClick = vi.fn();
-    renderWithQuery(
+    renderWithI18n(
       <div onClick={rowClick}>
         {DUPLICATE.title} <IssueDuplicateOfMarker issue={DUPLICATE} />
       </div>,
@@ -152,7 +138,7 @@ describe("IssueDuplicateOfMarker", () => {
 
   it("navigates without an anchor when nested inside the row's link", () => {
     const rowClick = vi.fn();
-    renderWithQuery(
+    renderWithI18n(
       <a href="/acme/issues/duplicate" onClick={rowClick}>
         {DUPLICATE.title} <IssueDuplicateOfMarker issue={DUPLICATE} insideLink />
       </a>,
@@ -166,7 +152,7 @@ describe("IssueDuplicateOfMarker", () => {
   });
 
   it("renders nothing for an issue that is not a duplicate", () => {
-    const { container } = renderWithQuery(<IssueDuplicateOfMarker issue={ORIGINAL} />);
+    const { container } = renderWithI18n(<IssueDuplicateOfMarker issue={ORIGINAL} />);
     expect(container.textContent).toBe("");
   });
 });

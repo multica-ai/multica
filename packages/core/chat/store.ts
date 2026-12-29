@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { StorageAdapter } from "../types";
 import type { Attachment } from "../types/attachment";
+import type { ChatQuotedMessage } from "../types/chat";
 import { getCurrentSlug, registerForWorkspaceRehydration } from "../platform/workspace-storage";
 import { registerDraftCleanup } from "../drafts/cleanup-registry";
 import {
@@ -43,6 +44,10 @@ const APPLIED_RESTORES_KEY = "multica:chat:applied-draft-restores";
  * they are refetchable, so dropping one loses nothing.
  */
 const PENDING_SEND_RESTORES_KEY = "multica:chat:pending-send-restores";
+/** The message each draft replies to, saved next to the draft's text. */
+const DRAFT_QUOTES_KEY = "multica:chat:draft-quotes";
+/** A draft quote only labels the composer; the server resolves the original. */
+const DRAFT_QUOTE_PREVIEW_CHARS = 200;
 /**
  * Draft slot for a chat that hasn't been created yet. There is exactly one per
  * workspace: the new-chat composer's identity is "the chat I have not created",
@@ -181,6 +186,31 @@ function readDraftAttachments(storage: StorageAdapter, key: string): Record<stri
   }
 }
 
+function isQuotedMessage(value: unknown): value is ChatQuotedMessage {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { id?: unknown }).id === "string"
+  );
+}
+
+function readDraftQuotes(storage: StorageAdapter, key: string): Record<string, ChatQuotedMessage> {
+  return Object.fromEntries(
+    Object.entries(readDrafts(storage, key) as Record<string, unknown>).filter(
+      (entry): entry is [string, ChatQuotedMessage] => isQuotedMessage(entry[1]),
+    ),
+  );
+}
+
+function writeDraftQuotes(
+  storage: StorageAdapter,
+  key: string,
+  quotes: Record<string, ChatQuotedMessage>,
+) {
+  if (Object.keys(quotes).length === 0) storage.removeItem(key);
+  else storage.setItem(key, JSON.stringify(quotes));
+}
+
 function readAppliedRestores(storage: StorageAdapter, key: string): string[] {
   const raw = storage.getItem(key);
   if (!raw) return [];
@@ -221,6 +251,7 @@ function readPendingSendRestores(
       const queued = value.filter(isPendingSendRestore).map((r) => ({
         ...r,
         attachments: Array.isArray(r.attachments) ? r.attachments.filter(isAttachmentDraft) : [],
+        quotedMessage: isQuotedMessage(r.quotedMessage) ? r.quotedMessage : undefined,
       }));
       if (queued.length > 0) out[sessionId] = queued;
     }
@@ -329,7 +360,7 @@ export const CHAT_DEFAULT_H = 600;
  */
 export interface ChatTimelineItem {
   seq: number;
-  type: "tool_use" | "tool_result" | "thinking" | "text" | "error";
+  type: "tool_use" | "tool_result" | "thinking" | "text" | "error" | "notice";
   tool?: string;
   content?: string;
   input?: Record<string, unknown>;
@@ -346,6 +377,7 @@ export interface PendingSendRestore {
   id: string;
   content: string;
   attachments?: Attachment[];
+  quotedMessage?: ChatQuotedMessage;
   /** The session whose composer this belongs to. Never empty. */
   sessionId: string;
 }
@@ -363,6 +395,16 @@ export interface ChatState {
   quickChatAgentId: string | null;
   /** Bumped by `startNewChat`; the window focuses its composer on each bump. */
   newChatRequest: number;
+  /**
+   * One-shot request to put the cursor in a chat's compose box, left by an
+   * in-app switch to that chat (a history pick, the command palette, the
+   * sidebar's Chat peek, a bottom-bar chip). The surface it names takes it
+   * once it shows that chat with its draft loaded. A later request replaces
+   * it; moving the selection anywhere else, or closing the window it is for,
+   * drops it. Never persisted, so a page load, a reload, Back/Forward or a
+   * link carries none.
+   */
+  composerFocusRequest: ComposerFocusRequest | null;
   /** Chats kept as chips in the bottom bar, newest first. */
   chatBarKept: string[];
   /** Chips closed from the bar: sessionId → the chat's activity at that moment. */
@@ -372,6 +414,8 @@ export interface ChatState {
   /** Attachment rows referenced by each input draft. */
   /** Coordinator-owned uploads per draft slot (placeholders + completed). */
   inputDraftAttachments: Record<string, DraftUpload[]>;
+  /** The message each draft slot replies to. */
+  inputDraftQuotes: Record<string, ChatQuotedMessage>;
   /** Durable draft restores already written into a composer (#5219). */
   appliedDraftRestoreIds: string[];
   /** Server-less restores waiting for their session's composer, per session (#5219). */
@@ -389,6 +433,10 @@ export interface ChatState {
   setQuickChatAgentId: (id: string | null) => void;
   /** Ask Multica: open the window on a new chat with the quick-chat agent and no project. */
   startNewChat: () => void;
+  /** Ask `surface` to focus its compose box once it shows `sessionId`. Replaces any earlier request. */
+  requestComposerFocus: (sessionId: string, surface: ComposerFocusSurface) => void;
+  /** Drop the request with this `id` (taken, superseded or stranded); a newer request is kept. */
+  dropComposerFocusRequest: (id: number) => void;
   /** Give a chat a chip in the bottom bar. No-op when it already has one. */
   keepChatInBar: (sessionId: string) => void;
   /** Close a chat's chip until the chat moves past `activity`. */
@@ -408,6 +456,8 @@ export interface ChatState {
   failInputDraftUpload: (sessionId: string, clientUploadId: string, error?: string) => void;
   /** Drop a placeholder (dismiss a failure / interrupted). */
   removeInputDraftUpload: (sessionId: string, clientUploadId: string) => void;
+  /** Set or replace the message a draft replies to; null removes it. */
+  setInputDraftQuote: (sessionId: string, quote: ChatQuotedMessage | null) => void;
   clearInputDraft: (sessionId: string) => void;
   /** Record that a durable restore reached the composer; survives a reload. */
   markDraftRestoreApplied: (restoreId: string) => void;
@@ -422,12 +472,28 @@ export interface ChatState {
   setExpanded: (expanded: boolean) => void;
 }
 
+/** Which chat surface a composer focus request is for. */
+export type ComposerFocusSurface = "page" | "window";
+
+export interface ComposerFocusRequest {
+  /** Increases with every request, so a stale drop can't clear a newer one. */
+  id: number;
+  sessionId: string;
+  surface: ComposerFocusSurface;
+}
+
 export interface ChatStoreOptions {
   storage: StorageAdapter;
 }
 
+/** Closing the window drops a request meant for it. */
+function withoutWindowFocusRequest(state: Pick<ChatState, "composerFocusRequest">) {
+  return state.composerFocusRequest?.surface === "window" ? { composerFocusRequest: null } : {};
+}
+
 export function createChatStore(options: ChatStoreOptions) {
   const { storage } = options;
+  let composerFocusRequestSeq = 0;
 
   const wsKey = (base: string) => {
     const slug = getCurrentSlug();
@@ -463,10 +529,12 @@ export function createChatStore(options: ChatStoreOptions) {
     selectedProjectId: storage.getItem(wsKey(PROJECT_STORAGE_KEY)),
     quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),
     newChatRequest: 0,
+    composerFocusRequest: null,
     chatBarKept: initialChatBar.kept,
     chatBarDismissed: initialChatBar.dismissed,
     inputDrafts: initialDraftSlots.inputDrafts,
     inputDraftAttachments: initialDraftSlots.inputDraftAttachments,
+    inputDraftQuotes: readDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY)),
     appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
     pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
     chatWidth: Number(storage.getItem(CHAT_WIDTH_KEY)) || CHAT_DEFAULT_W,
@@ -475,13 +543,13 @@ export function createChatStore(options: ChatStoreOptions) {
     setOpen: (open) => {
       logger.debug("setOpen", { from: get().isOpen, to: open });
       storage.setItem(OPEN_KEY, String(open));
-      set({ isOpen: open });
+      set({ isOpen: open, ...(open ? {} : withoutWindowFocusRequest(get())) });
     },
     toggle: () => {
       const next = !get().isOpen;
       logger.debug("toggle", { to: next });
       storage.setItem(OPEN_KEY, String(next));
-      set({ isOpen: next });
+      set({ isOpen: next, ...(next ? {} : withoutWindowFocusRequest(get())) });
     },
     setFloatingChatEnabled: (enabled) => {
       logger.info("setFloatingChatEnabled", { to: enabled });
@@ -498,7 +566,13 @@ export function createChatStore(options: ChatStoreOptions) {
       } else {
         storage.removeItem(wsKey(SESSION_STORAGE_KEY));
       }
-      set({ activeSessionId: id });
+      // Moving the selection off a request's chat supersedes it, whether it
+      // had landed there or not: the person went somewhere else.
+      const request = get().composerFocusRequest;
+      set({
+        activeSessionId: id,
+        ...(request && request.sessionId !== id ? { composerFocusRequest: null } : {}),
+      });
     },
     setSelectedAgentId: (id) => {
       logger.info("setSelectedAgentId", { from: get().selectedAgentId, to: id });
@@ -525,6 +599,13 @@ export function createChatStore(options: ChatStoreOptions) {
       setActiveSession(null);
       setOpen(true);
       set((state) => ({ newChatRequest: state.newChatRequest + 1 }));
+    },
+    requestComposerFocus: (sessionId, surface) => {
+      composerFocusRequestSeq += 1;
+      set({ composerFocusRequest: { id: composerFocusRequestSeq, sessionId, surface } });
+    },
+    dropComposerFocusRequest: (id) => {
+      if (get().composerFocusRequest?.id === id) set({ composerFocusRequest: null });
     },
     keepChatInBar: (sessionId) => {
       const { chatBarKept, chatBarDismissed } = get();
@@ -694,7 +775,23 @@ export function createChatStore(options: ChatStoreOptions) {
       writeDraftAttachments(storage, wsKey(DRAFT_ATTACHMENTS_KEY), next);
       set({ inputDraftAttachments: next });
     },
+    setInputDraftQuote: (sessionId, quote) => {
+      const next = { ...get().inputDraftQuotes };
+      if (quote) {
+        next[sessionId] = {
+          ...quote,
+          content: quote.content?.slice(0, DRAFT_QUOTE_PREVIEW_CHARS),
+        };
+      } else if (sessionId in next) {
+        delete next[sessionId];
+      } else {
+        return;
+      }
+      writeDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY), next);
+      set({ inputDraftQuotes: next });
+    },
     clearInputDraft: (sessionId) => {
+      get().setInputDraftQuote(sessionId, null);
       const currentDrafts = get().inputDrafts;
       const currentAttachments = get().inputDraftAttachments;
       if (!(sessionId in currentDrafts) && !(sessionId in currentAttachments)) {
@@ -747,6 +844,11 @@ export function createChatStore(options: ChatStoreOptions) {
     resetInMemory: () => store.setState({ inputDraftAttachments: {} }),
   });
   registerDraftCleanup({
+    storageKey: DRAFT_QUOTES_KEY,
+    workspaceScoped: true,
+    resetInMemory: () => store.setState({ inputDraftQuotes: {} }),
+  });
+  registerDraftCleanup({
     storageKey: APPLIED_RESTORES_KEY,
     workspaceScoped: true,
     resetInMemory: () => store.setState({ appliedDraftRestoreIds: [] }),
@@ -783,6 +885,7 @@ export function createChatStore(options: ChatStoreOptions) {
     });
     store.setState({
       activeSessionId: nextSession,
+      composerFocusRequest: null,
       selectedAgentId: nextAgent,
       selectedProjectId: nextProject,
       quickChatAgentId: storage.getItem(wsKey(QUICK_CHAT_AGENT_KEY)),
@@ -790,6 +893,7 @@ export function createChatStore(options: ChatStoreOptions) {
       chatBarDismissed: nextChatBar.dismissed,
       inputDrafts: nextDrafts,
       inputDraftAttachments: nextDraftAttachments,
+      inputDraftQuotes: readDraftQuotes(storage, wsKey(DRAFT_QUOTES_KEY)),
       appliedDraftRestoreIds: readAppliedRestores(storage, wsKey(APPLIED_RESTORES_KEY)),
       pendingSendRestores: readPendingSendRestores(storage, wsKey(PENDING_SEND_RESTORES_KEY)),
     });

@@ -105,7 +105,7 @@
       "local_directory_missing": "La carpeta local vinculada a este proyecto ya no existe en la máquina que ejecuta el agente, así que la ejecución nunca arrancó. Restaura la carpeta y vuelve a intentarlo. Para usar otra carpeta, abre el proyecto en la app de escritorio de esa máquina, quita la carpeta anterior en Recursos y vincula la nueva con Añadir → Carpeta local...: el navegador no puede elegir carpetas.",
       "provider_network": "La conexión con el proveedor del modelo se perdió antes de que terminara la respuesta. Comprueba tu red e inténtalo de nuevo.",
       "provider_content_filter": "El filtro de contenido del proveedor del modelo bloqueó esta ejecución. Es probable que la misma solicitud vuelva a bloquearse: reformúlala o revisa la configuración del filtro de contenido del proveedor.",
-      "provider_auth_or_access": "El proveedor rechazó las credenciales o el acceso de este agente. Comprueba la clave de API o la cuenta: puede haber caducado o perdido el acceso.",
+      "provider_auth_or_access": "El proveedor rechazó las credenciales o el acceso de este agente. Comprueba su clave de API o el inicio de sesión de su cuenta y confirma que tenga acceso al recurso solicitado. Después, vuelve a intentarlo.",
       "provider_quota_limit": "La cuenta de modelo del agente se ha quedado sin crédito. Recárgala o cambia de cuenta, y reintenta.",
       "provider_capacity_or_rate_limit": "El proveedor del modelo está ocupado o limitando la cuenta. Inténtalo de nuevo en un momento.",
       "context_overflow": "Este chat se volvió demasiado largo para el modelo. Inicia un chat nuevo para continuar.",
@@ -194,7 +194,7 @@
       "codex_resume_oversized": "Sesión demasiado grande",
       "provider_network": "Conexión perdida con el modelo",
       "provider_content_filter": "Bloqueado por filtro de contenido",
-      "provider_auth_or_access": "Error de autenticación",
+      "provider_auth_or_access": "Error de autenticación o de acceso",
       "provider_quota_limit": "Cuota del modelo agotada",
       "provider_capacity_or_rate_limit": "Proveedor de modelo saturado",
       "provider_server_error": "Error del proveedor de modelo",
@@ -212,7 +212,8 @@
     },
     "retry_fresh_context": "Reintentar con contexto nuevo",
     "project_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia conservando el contexto del proyecto.",
-    "in_place_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia."
+    "in_place_fresh_context_guidance": "Esta conversación superó el límite de contexto del modelo. Reintenta o envía un nuevo mensaje para continuar en una sesión limpia.",
+    "context_compacted_notice": "Contexto anterior organizado"
   },
   "session_history": {
     "untitled": "Sin título",
@@ -401,7 +402,8 @@
       "fired": "Informado",
       "expired": "Plazo alcanzado",
       "cancelled": "Cancelado",
-      "failed": "No se pudo ejecutar"
+      "failed": "No se pudo ejecutar",
+      "silent_dismissed": "Descartado en silencio"
     },
     "report": {
       "waiting": "Esperando para informar",
@@ -428,6 +430,13 @@
     },
     "queue_label": "Recordatorio: {{title}}",
     "queue_fallback": "Recordatorio"
+  },
+  "quote": {
+    "reply": "Citar y responder",
+    "clear": "Quitar cita",
+    "you": "Tú",
+    "unavailable": "Mensaje original no disponible",
+    "send_failed_toast": "El mensaje citado ya no está disponible. Quita la cita para enviar."
   },
   "minimap": {
     "aria_label": "Esquema de conversación",

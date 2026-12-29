@@ -1,8 +1,8 @@
 import type { ReactNode, RefObject } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import type { VirtuosoHandle } from "react-virtuoso";
+import type { InboxListHandle, InboxListSection } from "./inbox-list";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -10,9 +10,11 @@ import { RESOURCES } from "../../locales";
 import { NavigationProvider } from "../../navigation";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { V1InboxSplitList } from "./v1-inbox-split-list";
+import { InboxRowTime, InboxTimeSamples, useInboxTimeSamples, useTimeAgo } from "./inbox-row-time";
 import type { V1InboxWorkingEntry } from "./v1-inbox-sections";
 
-const virtuosoScrollIntoView = vi.hoisted(() => vi.fn());
+const revealRow = vi.hoisted(() => vi.fn());
+const scrollToSection = vi.hoisted(() => vi.fn());
 const prefState = vi.hoisted(() => ({
   userId: "u-1",
   remoteByUserWs: new Map<string, Record<string, unknown>>(),
@@ -21,6 +23,10 @@ const prefState = vi.hoisted(() => ({
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (selector: (s: { user: { id: string } }) => unknown) =>
     selector({ user: { id: prefState.userId } }),
+}));
+
+vi.mock("@multica/core/hooks", () => ({
+  useWorkspaceId: () => "ws-1",
 }));
 
 vi.mock("@multica/core/issue-views/preferences", () => ({
@@ -53,24 +59,24 @@ vi.mock("@multica/core/issue-views/preferences", () => ({
 vi.mock("./inbox-list", () => ({
   InboxList: ({
     items,
+    compact,
+    section,
     onSelect,
     emptyLabel,
     emptyAction,
     emptyContent,
-    virtuosoRef,
+    listRef,
   }: {
     items: InboxItem[];
+    compact?: boolean;
+    section?: InboxListSection;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
     emptyAction?: ReactNode;
     emptyContent?: ReactNode;
-    virtuosoRef?: RefObject<VirtuosoHandle | null>;
+    listRef?: RefObject<InboxListHandle | null>;
   }) => {
-    if (virtuosoRef) {
-      (virtuosoRef as { current: VirtuosoHandle | null }).current = {
-        scrollIntoView: virtuosoScrollIntoView,
-      } as unknown as VirtuosoHandle;
-    }
+    if (listRef) listRef.current = { revealRow, scrollToSection };
     if (items.length === 0 && emptyContent) {
       return <div data-testid="mock-needs-me-list">{emptyContent}</div>;
     }
@@ -83,19 +89,22 @@ vi.mock("./inbox-list", () => ({
       );
     }
     return (
-      <div data-testid="mock-needs-me-list">
-        {items.map((item) => (
-          <button key={item.id} type="button" onClick={() => onSelect(item)}>
-            {item.title}
-          </button>
+      <div
+        data-testid="mock-needs-me-list"
+        data-compact={compact}
+        onScroll={(e) => section?.onBelowChange?.(e.currentTarget.scrollTop === 0)}
+      >
+        {items.map((item, index) => (
+          <div key={item.id}>
+            {index === section?.at && section.header}
+            <button type="button" onClick={() => onSelect(item)}>
+              {item.title}
+            </button>
+          </div>
         ))}
       </div>
     );
   },
-}));
-
-vi.mock("./inbox-list-item", () => ({
-  useTimeAgo: () => () => "just now",
 }));
 
 vi.mock("@multica/core/issues/queries", () => ({
@@ -199,8 +208,30 @@ describe("V1InboxSplitList", () => {
   beforeEach(() => {
     prefState.userId = "u-1";
     prefState.remoteByUserWs.clear();
-    virtuosoScrollIntoView.mockClear();
+    revealRow.mockClear();
     indicatorPropsSpy.mockClear();
+  });
+
+  it("applies notification density to Needs me and Updates only in the saved workspace", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxNotificationsCompact: true });
+    const qc = new QueryClient();
+    const list = (wsId: string) => wrap(
+      <V1InboxSplitList
+        wsId={wsId}
+        needsMeItems={[makeItem({ id: "ask", issue_id: "a" })]}
+        updateItems={[makeItem({ id: "update", issue_id: "b" })]}
+        workingEntries={[]}
+        selectedKey=""
+        onSelect={vi.fn()}
+        onSelectIssue={vi.fn()}
+      />,
+      qc,
+    );
+    const { rerender } = render(list("ws-1"));
+    const compact = () => screen.getByTestId("mock-needs-me-list").getAttribute("data-compact");
+    await waitFor(() => expect(compact()).toBe("true"));
+    rerender(list("ws-2"));
+    await waitFor(() => expect(compact()).toBe("false"));
   });
 
   it("renders Needs me items on top, persists manual Working collapse across refresh, and isolates across accounts", async () => {
@@ -230,7 +261,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qc1,
       ),
@@ -274,7 +304,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qcReload,
       ),
@@ -299,7 +328,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={onSelect}
           onSelectIssue={onSelectIssue}
-          onAction={vi.fn()}
         />,
         qcOtherUser,
       ),
@@ -346,7 +374,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-2"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -381,7 +408,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-queued"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -422,7 +448,6 @@ describe("V1InboxSplitList", () => {
             selectedKey="iss-2"
             onSelect={onSelect}
             onSelectIssue={onSelectIssue}
-            onAction={vi.fn()}
           />
           <textarea data-testid="detail-input" />
         </div>,
@@ -448,7 +473,6 @@ describe("V1InboxSplitList", () => {
             selectedKey="iss-3"
             onSelect={onSelect}
             onSelectIssue={onSelectIssue}
-            onAction={vi.fn()}
           />
           <textarea data-testid="detail-input" />
         </div>,
@@ -459,9 +483,9 @@ describe("V1InboxSplitList", () => {
 
     // ArrowUp from Working[0] steps back to Needs me[1] and scrolls Virtuoso to index 1.
     onSelect.mockClear();
-    virtuosoScrollIntoView.mockClear();
+    revealRow.mockClear();
     fireEvent.keyDown(splitList, { key: "ArrowUp" });
-    expect(virtuosoScrollIntoView).toHaveBeenCalledWith({ index: 1 });
+    expect(revealRow).toHaveBeenCalledWith(1, undefined);
     expect(onSelect).toHaveBeenCalledWith(needsMe[1]);
 
     // Arrow keys inside the sibling detail textarea must not be intercepted.
@@ -471,6 +495,73 @@ describe("V1InboxSplitList", () => {
     fireEvent.keyDown(detailInput, { key: "ArrowDown" });
     expect(onSelect).not.toHaveBeenCalled();
     expect(onSelectIssue).not.toHaveBeenCalled();
+  });
+
+  it("lists updates below Needs me under their own heading, and arrow keys run through both", () => {
+    const onSelect = vi.fn();
+    const mention = makeItem({ id: "nm-1", issue_id: "iss-1", title: "Please merge" });
+    const news = makeItem({ id: "up-1", issue_id: "iss-2", title: "Finished answer" });
+    const readNews = makeItem({ id: "up-2", issue_id: "iss-3", title: "Read answer", read: true });
+    const list = (needsMeItems: InboxItem[]) =>
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={needsMeItems}
+          updateItems={[news, readNews]}
+          workingEntries={[]}
+          selectedKey="iss-1"
+          onSelect={onSelect}
+          onSelectIssue={vi.fn()}
+        />,
+      );
+    const { container, rerender } = render(list([mention]));
+
+    const heading = container.querySelector('[data-slot="v1-inbox-updates"]') as HTMLElement;
+    // Only the unread one counts.
+    expect(heading.textContent).toMatch(/^Updates.*1$/);
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(screen.getByText("Please merge"), heading)).toBe(true);
+    expect(follows(heading, screen.getByText("Finished answer"))).toBe(true);
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+
+    fireEvent.keyDown(container.querySelector('[data-slot="v1-inbox-split-list"]')!, { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenLastCalledWith(news);
+
+    // No extra row should push Updates down while the last request exits.
+    rerender(list([]));
+    expect(screen.queryByText("Nothing waiting on you")).toBeNull();
+    expect(container.querySelector('[data-slot="v1-inbox-updates"]')).toHaveTextContent(/^Updates.*1$/);
+  });
+
+  it("jumps to offscreen Updates without opening or reading the preview", async () => {
+    const onSelect = vi.fn();
+    const latest = makeItem({ id: "up", issue_id: "news", type: "new_comment", title: "New reply" });
+    const list = (read: boolean) => wrap(
+      <V1InboxSplitList
+        wsId="ws-1"
+        needsMeItems={[makeItem({})]}
+        updateItems={[
+          makeItem({ id: "seen", issue_id: "seen", title: "Already read", read: true }),
+          { ...latest, read },
+        ]}
+        workingEntries={[]}
+        selectedKey="issue-1"
+        onSelect={onSelect}
+        onSelectIssue={vi.fn()}
+      />,
+    );
+    const { rerender } = render(list(true));
+    const scroller = screen.getByTestId("mock-needs-me-list");
+    const button = () => screen.queryByRole("button", { name: /Updates.*New reply/ });
+    fireEvent.scroll(scroller);
+    expect(button()).toBeNull();
+    rerender(list(false));
+    expect(button()).toHaveTextContent(/Updates.*1.*New reply/);
+    fireEvent.click(button()!);
+    expect(scrollToSection).toHaveBeenCalledOnce();
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.scroll(scroller, { target: { scrollTop: 500 } });
+    await waitFor(() => expect(button()).toBeNull());
   });
 
   it("keeps Working anchored to the bottom when Needs me is empty and shows calm caught-up empty state", () => {
@@ -496,7 +587,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -507,7 +597,7 @@ describe("V1InboxSplitList", () => {
     expect(workingPresence.className).toContain("shrink-0");
     expect(workingPresence.className).not.toContain("flex-1");
     expect(screen.getByText("Nothing waiting on you")).toBeTruthy();
-    expect(screen.getByText("Issues return here when agents finish")).toBeTruthy();
+    expect(screen.getByText("Questions, mentions and failures show up here")).toBeTruthy();
 
     // Explicit running-only filter hides Needs me and lets Working fill the list.
     rerender(
@@ -520,7 +610,6 @@ describe("V1InboxSplitList", () => {
           workingOnlyFilter
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -541,7 +630,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -568,7 +656,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -587,7 +674,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -617,7 +703,6 @@ describe("V1InboxSplitList", () => {
           }
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -651,7 +736,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-1"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -679,7 +763,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-1"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -701,7 +784,6 @@ describe("V1InboxSplitList", () => {
           selectedKey="iss-2"
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -722,7 +804,6 @@ describe("V1InboxSplitList", () => {
           isHydrating
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qcDeepLink,
       ),
@@ -742,7 +823,6 @@ describe("V1InboxSplitList", () => {
           isHydrating={false}
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qcDeepLink,
       ),
@@ -774,7 +854,6 @@ describe("V1InboxSplitList", () => {
           isHydrating
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
@@ -790,13 +869,67 @@ describe("V1InboxSplitList", () => {
           isHydrating={false}
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
       ),
     );
 
     expect(container.querySelector('[data-slot="v1-inbox-arrival-highlight"]')).toBeNull();
     expect(container.querySelector('[data-slot="v1-inbox-working-pulse"]')).toBeNull();
+  });
+
+  it("sizes times across sections using the displayed Working task time", () => {
+    const now = Date.now();
+    const recent = makeItem({ created_at: new Date(now - 180_000).toISOString() });
+    const old = makeItem({ created_at: new Date(now - 1234 * 86_400_000).toISOString() });
+    const entry: V1InboxWorkingEntry = {
+      kind: "inbox",
+      key: "iss-1",
+      issueId: "iss-1",
+      item: recent,
+      taskCreatedAt: new Date(now - 2345 * 86_400_000).toISOString(),
+    };
+    const { result, rerender } = renderHook(
+      (compact: boolean) => useInboxTimeSamples([recent], [old], compact ? undefined : [entry]),
+      { initialProps: true, wrapper: ({ children }) => wrap(children) },
+    );
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "1234d"]);
+    rerender(false);
+    expect(result.current.split("\n")).toEqual(["59m", "23h", "2345d"]);
+  });
+
+  it("keeps the time column stable on arrival and after a read update past one minute", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const existing = makeItem({ created_at: new Date(now - 31 * 60_000).toISOString() });
+    const incoming = makeItem({ id: "new", created_at: new Date(now).toISOString() });
+
+    function Rows({ items }: { items: InboxItem[] }) {
+      const samples = useInboxTimeSamples(items);
+      const timeAgo = useTimeAgo();
+      return (
+        <InboxTimeSamples value={samples}>
+          {items.map((item) => <InboxRowTime key={item.id} createdAt={item.created_at} />)}
+          <span>{timeAgo(items[0]!.created_at)}</span>
+        </InboxTimeSamples>
+      );
+    }
+
+    try {
+      const { rerender, container } = render(wrap(<Rows items={[existing]} />));
+      const column = () => Array.from(container.querySelectorAll("[data-time-samples]"));
+      const samples = column()[0]!.getAttribute("data-time-samples");
+      rerender(wrap(<Rows items={[incoming, existing]} />));
+      expect(screen.getByText("just now")).toBeTruthy();
+      expect(column().map((el) => el.textContent)).toEqual(["1m", "31m"]);
+      for (const el of column()) expect(el).toHaveAttribute("data-time-samples", samples);
+
+      clock.mockReturnValue(now + 61_000);
+      rerender(wrap(<Rows items={[{ ...incoming, read: true }, existing]} />));
+      expect(column().map((el) => el.textContent)).toEqual(["1m", "32m"]);
+      for (const el of column()) expect(el).toHaveAttribute("data-time-samples", samples);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("toggles Compact view and Show all workspace via the Working settings popover, deduping standard-row agent avatars", async () => {
@@ -843,7 +976,6 @@ describe("V1InboxSplitList", () => {
           selectedKey=""
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -855,6 +987,7 @@ describe("V1InboxSplitList", () => {
     );
 
     // Compact mode is on by default, and workspace-other entries render under the divider.
+    expect(container.querySelector("[data-time-samples]")).toBeNull();
     expect(container.querySelector('[data-slot="v1-inbox-working"]')?.getAttribute("data-working-density")).toBe("compact");
     expect(screen.getByText("Queued")).toBeTruthy();
     expect(container.querySelector('[data-slot="v1-inbox-working-workspace-divider"]')).toHaveTextContent(
@@ -878,7 +1011,7 @@ describe("V1InboxSplitList", () => {
     );
     expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingCompact).toBe(false);
     const standardInboxRow = screen.getByTestId("working-row-iss-1");
-    expect(standardInboxRow).toBeTruthy();
+    expect(standardInboxRow.querySelector("[data-time-samples]")).toHaveClass("text-right", "tabular-nums");
     // Standard mode renders the active agent's avatar (not the stale notification actor) and dedupes it.
     const standardInboxAvatar = standardInboxRow.querySelector('[data-testid="working-avatar"]');
     expect(standardInboxAvatar?.getAttribute("data-actor-type")).toBe("agent");
@@ -899,6 +1032,16 @@ describe("V1InboxSplitList", () => {
       expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingScope).toBe("workspace"),
     );
     expect(container.querySelector('[data-slot="v1-inbox-working-scope-badge"]')).toHaveTextContent("All");
+
+    // Toggle Show count in sidebar OFF -> persists preference without hiding the Working shelf itself
+    const sidebarCountSwitch = screen.getByRole("switch", { name: /Show count in sidebar/ });
+    expect(sidebarCountSwitch.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(sidebarCountSwitch);
+
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingShowInSidebar).toBe(false),
+    );
+    expect(container.querySelector('[data-slot="v1-inbox-working"]')).not.toBeNull();
   });
 
   it("hides the Show all workspace toggle for guests while keeping Compact view", async () => {
@@ -921,7 +1064,6 @@ describe("V1InboxSplitList", () => {
           isGuest
           onSelect={vi.fn()}
           onSelectIssue={vi.fn()}
-          onAction={vi.fn()}
         />,
         qc,
       ),
@@ -935,9 +1077,10 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Display settings" }));
     expect(await screen.findByText("Compact view")).toBeTruthy();
     expect(screen.queryByText("Show all workspace")).toBeNull();
+    expect(screen.queryByText("Show count in sidebar")).toBeNull();
   });
 
-  it("preserves action-required prompt, inline archive & touch row menu without selecting, and top-level issue_identifier tooltip in compact mode", () => {
+  it("omits action-required badges and inline archive while preserving touch row menu and top-level issue_identifier tooltip in compact mode", () => {
     const onSelect = vi.fn();
     const onSelectIssue = vi.fn();
     const onAction = vi.fn();
@@ -1015,7 +1158,6 @@ describe("V1InboxSplitList", () => {
             selectedKey=""
             onSelect={onSelect}
             onSelectIssue={onSelectIssue}
-            onAction={onAction}
           />
         </InboxContextMenuProvider>,
       ),
@@ -1037,13 +1179,14 @@ describe("V1InboxSplitList", () => {
     expect(questionAvatar?.getAttribute("data-actor-type")).toBe("agent");
     expect(questionAvatar?.getAttribute("data-actor-id")).toBe("agent-1");
 
-    // 1. Action-required indicator ("Waiting for your answer") stays visible in compact mode.
+    // 1. Working rows never display contradictory "Waiting for your ..." pills (those items belong in Needs me).
     expect(
       questionRow.querySelector('[data-slot="v1-compact-action-required"]'),
-    ).toHaveTextContent("Waiting for your answer");
+    ).toBeNull();
     expect(
       commentRow.querySelector('[data-slot="v1-compact-action-required"]'),
     ).toBeNull();
+    expect(screen.queryByText("Waiting for your answer")).toBeNull();
 
     // 3. Hover title uses top-level `item.issue_identifier` ("MUL-11947 · Full title").
     expect(questionRow.getAttribute("title")).toBe("MUL-11947 · Agent needs confirmation");
@@ -1075,5 +1218,244 @@ describe("V1InboxSplitList", () => {
     fireEvent.click(teamRow, { metaKey: true });
     expect(navAdapter.openInNewTab).toHaveBeenCalledWith("/acme/issues/DEV-5");
     expect(onSelectIssue).not.toHaveBeenCalled();
+  });
+
+  it("folds and unfolds Workspace others via its divider, persists preference, skips folded rows on arrow keys, and auto-expands for deep-linked selections", async () => {
+    const onSelect = vi.fn();
+    const onSelectIssue = vi.fn();
+    const myItem = makeItem({ id: "wk-mine", issue_id: "iss-mine", title: "My running task" });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      { kind: "inbox", key: "iss-mine", issueId: "iss-mine", item: myItem, agentId: "agent-1", status: "running" },
+      {
+        kind: "issue",
+        key: "iss-other-1",
+        issueId: "iss-other-1",
+        agentId: "agent-2",
+        issueTitle: "Teammate task one",
+        issueIdentifier: "DEV-11",
+        status: "running",
+        createdAt: "2026-12-22T02:00:00Z",
+        scope: "workspace",
+      },
+      {
+        kind: "issue",
+        key: "iss-other-2",
+        issueId: "iss-other-2",
+        agentId: "agent-3",
+        issueTitle: "Teammate task two",
+        issueIdentifier: "DEV-12",
+        status: "running",
+        createdAt: "2026-12-22T01:00:00Z",
+        scope: "workspace",
+      },
+    ];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container, rerender } = render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey="iss-mine"
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    const othersTrigger = screen.getByRole("button", { name: /Workspace others · 2/ });
+    expect(othersTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("working-row-iss-mine")).toBeTruthy();
+    expect(screen.getByTestId("working-row-iss-other-1")).toBeTruthy();
+
+    // Collapse Workspace others -> personal rows stay visible, others hide, preference persists.
+    fireEvent.click(othersTrigger);
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(true),
+    );
+    expect(othersTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("working-row-iss-mine")).toBeTruthy();
+    expect(screen.queryByTestId("working-row-iss-other-1")).toBeNull();
+
+    // ArrowDown from the last personal row stays put and does not jump into folded Workspace others.
+    const splitList = container.querySelector('[data-slot="v1-inbox-split-list"]') as HTMLElement;
+    fireEvent.keyDown(splitList, { key: "ArrowDown" });
+    expect(onSelectIssue).not.toHaveBeenCalled();
+
+    // Deep-linking to a Workspace others issue temporarily auto-expands the subgroup without flipping saved pref.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey="iss-other-1"
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+        />,
+        qc,
+      ),
+    );
+    expect(othersTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("working-row-iss-other-1")).toBeTruthy();
+    expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(true);
+
+    // Leaving the workspace-other selection folds it back to the persisted collapsed state.
+    rerender(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey="iss-mine"
+          onSelect={onSelect}
+          onSelectIssue={onSelectIssue}
+        />,
+        qc,
+      ),
+    );
+    expect(othersTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("working-row-iss-other-1")).toBeNull();
+
+    // Manually expanding again persists inboxWorkingOthersCollapsed: false and allows ArrowDown traversal.
+    fireEvent.click(othersTrigger);
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(false),
+    );
+    expect(othersTrigger.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(splitList, { key: "ArrowDown" });
+    expect(onSelectIssue).toHaveBeenCalledWith("iss-other-1");
+  });
+
+  it("keeps Workspace others collapsible even when the user has zero personal working entries", async () => {
+    prefState.remoteByUserWs.set("u-1:ws-1", { inboxWorkingOthersCollapsed: true });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "issue",
+        key: "iss-other-only",
+        issueId: "iss-other-only",
+        agentId: "agent-2",
+        issueTitle: "Only teammate task",
+        issueIdentifier: "DEV-20",
+        status: "running",
+        createdAt: "2026-12-22T02:00:00Z",
+        scope: "workspace",
+      },
+    ];
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      wrap(
+        <V1InboxSplitList
+          wsId="ws-1"
+          needsMeItems={[]}
+          workingEntries={workingEntries}
+          selectedKey=""
+          onSelect={vi.fn()}
+          onSelectIssue={vi.fn()}
+        />,
+        qc,
+      ),
+    );
+    await waitFor(() =>
+      expect(qc.getQueryState(["issue-view-prefs", "ws-1", "v1_sidebar", "u-1"])?.status).toBe(
+        "success",
+      ),
+    );
+
+    const othersTrigger = screen.getByRole("button", { name: /Workspace others · 1/ });
+    expect(othersTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("working-row-iss-other-only")).toBeNull();
+
+    fireEvent.click(othersTrigger);
+    await waitFor(() =>
+      expect(prefState.remoteByUserWs.get("u-1:ws-1")?.inboxWorkingOthersCollapsed).toBe(false),
+    );
+    expect(screen.getByTestId("working-row-iss-other-only")).toBeTruthy();
+  });
+  it("suppresses unread dot and live actions while preserving Open in new tab on settled Working rows", async () => {
+    const settledItem = makeItem({
+      id: "wk-settled-q",
+      issue_id: "iss-settled",
+      issue_identifier: "MUL-12017",
+      type: "agent_question",
+      title: "Answered question now working",
+      read: false,
+    });
+    const workingEntries: V1InboxWorkingEntry[] = [
+      {
+        kind: "inbox",
+        key: "iss-settled",
+        issueId: "iss-settled",
+        item: settledItem,
+        agentId: "agent-1",
+        status: "running",
+      },
+    ];
+
+    navAdapter.openInNewTab.mockClear();
+    render(
+      wrap(
+        <InboxContextMenuProvider
+          view="inbox"
+          actions={{
+            onMarkRead: vi.fn(),
+            onMarkUnread: vi.fn(),
+            onAction: vi.fn(),
+            onMarkDone: vi.fn(),
+            canMarkDone: () => false,
+            onDelete: vi.fn(),
+            onUnsubscribeArchive: vi.fn(),
+            canUnsubscribe: () => false,
+          }}
+        >
+          <V1InboxSplitList
+            wsId="ws-1"
+            needsMeItems={[]}
+            workingEntries={workingEntries}
+            selectedKey="iss-settled"
+            keptRow={{
+              itemId: "wk-settled-q",
+              label: "Archived · Leaves the Inbox when you move on",
+              settled: true,
+            }}
+            onSelect={vi.fn()}
+            onSelectIssue={vi.fn()}
+          />
+        </InboxContextMenuProvider>,
+      ),
+    );
+
+    const row = screen.getByTestId("working-row-iss-settled");
+    expect(row.querySelector('[data-mc="unread-dot"]')).toBeNull();
+    expect(row.textContent).not.toContain("Waiting for your answer");
+
+    // Right-click menu keeps Open in new tab and hides live actions.
+    fireEvent.contextMenu(row);
+    const openMenuItem = await screen.findByText("Open in new tab");
+    expect(screen.queryByText("Mark as read")).toBeNull();
+    expect(screen.queryByText("Archive")).toBeNull();
+    expect(screen.queryByText("Delete")).toBeNull();
+    fireEvent.click(openMenuItem);
+    expect(navAdapter.openInNewTab).toHaveBeenCalledWith(
+      "/acme/issues/MUL-12017",
+      undefined,
+      { activate: true },
+    );
+
+    // Compact touch menu preserves Open in new tab without live mutations.
+    const menuTrigger = row.querySelector('button[aria-label="Notification actions"]');
+    expect(menuTrigger).not.toBeNull();
+    fireEvent.click(menuTrigger!);
+    expect(await screen.findByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   });
 });

@@ -1,11 +1,16 @@
 "use client";
 
+import { Fragment, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, GitPullRequest, Network, Plus, Server, type IconComponent } from "@multica/ui/icons";
+import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -21,7 +26,7 @@ import { useT } from "../../i18n";
 import { issueRelations } from "../utils/relations";
 import { IssueRelationTypeItems } from "./issue-blockers";
 
-/** Sections that hide while empty and are offered from the add row instead. */
+/** Sections that hide while empty and are offered from the add menu instead. */
 export type IssueSidebarAddable = "wakeups" | "relations" | "pull_requests" | "environments";
 
 const ADDABLE_ORDER: readonly IssueSidebarAddable[] = ["wakeups", "relations", "pull_requests", "environments"];
@@ -85,81 +90,95 @@ export function useIssueSidebarAddables({
   return ADDABLE_ORDER.filter((id) => can[id] && !hidden.includes(id));
 }
 
+export interface IssueSidebarAddProperty {
+  id: string;
+  label: string;
+  icon: ReactNode;
+}
+
 /**
- * One quiet row after the last section that starts any of `items`. A single
- * item opens its form directly; several open a menu to pick from. Relations
- * have no form of their own: they open the relation types, the same items as
- * the Relations section's "+", which need the issue.
+ * The one place in the sidebar that adds something the issue does not have
+ * yet: a property, an empty section, or a custom property. A row that ends
+ * the Properties grid, gone once there is nothing left to add.
  */
 export function IssueSidebarAddRow({
-  items,
-  onPick,
   issue,
+  properties,
+  sections,
+  customProperties,
+  onAddProperty,
+  onAddSection,
+  onAddCustomProperty,
 }: {
-  items: readonly IssueSidebarAddable[];
-  onPick: (item: IssueSidebarAddable) => void;
-  issue?: Issue;
+  issue: Issue;
+  properties: readonly IssueSidebarAddProperty[];
+  sections: readonly IssueSidebarAddable[];
+  customProperties: readonly IssueSidebarAddProperty[];
+  onAddProperty: (id: string) => void;
+  onAddSection: (section: IssueSidebarAddable) => void;
+  onAddCustomProperty: (id: string) => void;
 }) {
   const { t } = useT("issues");
-  const shown = issue ? items : items.filter((id) => id !== "relations");
-  if (shown.length === 0) return null;
-  // One or two items are named; past that the menu names them, so the label
-  // does not grow a sentence for every combination.
-  const label =
-    shown.length === 1
-      ? t(($) => $.detail.add_row[shown[0]!])
-      : shown.length === 2
-        ? t(($) => $.detail.add_row.pair, {
-            first: t(($) => $.detail.add_row.noun[shown[0]!]),
-            second: t(($) => $.detail.add_row.noun[shown[1]!]),
-          })
-        : t(($) => $.detail.add_row.many);
-  const rowClass =
-    "flex h-7 max-w-full items-center gap-2.5 rounded-md px-2 text-caption text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-popup-open:bg-accent/50 data-popup-open:text-foreground";
-  const content = (
-    <>
-      <Plus aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="truncate">{label}</span>
-    </>
-  );
-  const only = shown.length === 1 ? shown[0]! : null;
+  const propertyItems = (items: readonly IssueSidebarAddProperty[], onAdd: (id: string) => void) =>
+    items.map((item) => (
+      <DropdownMenuItem key={item.id} className="[&_svg]:text-muted-foreground" onClick={() => onAdd(item.id)}>
+        {item.icon}
+        <TruncatedTooltip content={item.label}>
+          <span className="line-clamp-2 min-w-0 break-words [overflow-wrap:anywhere]">{item.label}</span>
+        </TruncatedTooltip>
+      </DropdownMenuItem>
+    ));
+  const groups = [
+    { id: "properties", label: t(($) => $.detail.section_properties), items: propertyItems(properties, onAddProperty) },
+    {
+      id: "linked",
+      label: t(($) => $.detail.add.linked),
+      items: sections.map((id) => {
+        const Icon = ADDABLE_ICON[id];
+        const name = t(($) => $.detail.add[id]);
+        // Relations have no form of their own: they open the relation types,
+        // the same items as the Relations section's "+".
+        return id === "relations" ? (
+          <DropdownMenuSub key={id}>
+            <DropdownMenuSubTrigger>
+              <Icon className="text-muted-foreground" />
+              {name}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-64">
+              <IssueRelationTypeItems issue={issue} />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : (
+          <DropdownMenuItem key={id} onClick={() => onAddSection(id)}>
+            <Icon className="text-muted-foreground" />
+            {name}
+          </DropdownMenuItem>
+        );
+      }),
+    },
+    { id: "custom", label: t(($) => $.detail.add.custom), items: propertyItems(customProperties, onAddCustomProperty) },
+  ].filter((group) => group.items.length > 0);
+  if (groups.length === 0) return null;
   return (
-    <div data-testid="issue-sidebar-add-row" className="px-2">
-      {only && only !== "relations" ? (
-        <button type="button" className={rowClass} onClick={() => onPick(only)}>
-          {content}
-        </button>
-      ) : (
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<button type="button" className={rowClass} />}>{content}</DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className={only ? "w-64" : "w-56"}>
-            {only ? (
-              <IssueRelationTypeItems issue={issue!} />
-            ) : (
-              shown.map((id) => {
-                const Icon = ADDABLE_ICON[id];
-                const name = t(($) => $.detail.add_row.menu[id]);
-                return id === "relations" ? (
-                  <DropdownMenuSub key={id}>
-                    <DropdownMenuSubTrigger>
-                      <Icon />
-                      {name}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent className="w-64">
-                      <IssueRelationTypeItems issue={issue!} />
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                ) : (
-                  <DropdownMenuItem key={id} onClick={() => onPick(id)}>
-                    <Icon />
-                    {name}
-                  </DropdownMenuItem>
-                );
-              })
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+    <div data-testid="issue-sidebar-add-row" className="col-span-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger className="-mx-2 flex h-8 items-center gap-2 rounded-md px-2 text-label text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-popup-open:bg-accent/50 data-popup-open:text-foreground">
+          <Plus aria-hidden="true" className="size-3.5 shrink-0" />
+          {t(($) => $.detail.add.action)}
+        </DropdownMenuTrigger>
+        {/* 388px is the sidebar's 420px resize limit minus its padding. */}
+        <DropdownMenuContent align="start" className="w-max min-w-52 max-w-[min(388px,var(--available-width))]">
+          {groups.map((group, index) => (
+            <Fragment key={group.id}>
+              {index > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+                {group.items}
+              </DropdownMenuGroup>
+            </Fragment>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

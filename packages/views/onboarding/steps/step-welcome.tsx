@@ -308,7 +308,7 @@ function MockActivityCard({
   return (
     <div
       className={cn(
-        "rounded-lg border bg-card px-4 py-3.5 shadow-surface",
+        "rounded-lg border bg-card px-4 py-3 shadow-surface",
         // Decorative hover: lift, straighten, deeper shadow. Cards aren't
         // clickable — this is ambient polish so the illustration feels like
         // real app UI rather than a flat screenshot.
@@ -329,7 +329,7 @@ function MockActivityCard({
         </span>
       </div>
 
-      <p className="mt-2.5 text-body leading-snug text-foreground">
+      <p className="mt-3 text-body leading-snug text-foreground">
         {content}
       </p>
 
@@ -376,7 +376,11 @@ function StatusFooter({
   return (
     <div className="mt-3 flex items-center gap-2 text-caption">
       <span
-        className={cn("flex items-center gap-1.5 font-medium", cfg.iconColor)}
+        className={cn(
+          "flex items-center gap-1.5 font-medium",
+          // The started mark is too light for text; the icon sets its own colour.
+          category === "started" ? "text-warning" : cfg.iconColor,
+        )}
       >
         <StatusIcon
           status={status}

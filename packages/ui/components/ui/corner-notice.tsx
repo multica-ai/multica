@@ -377,7 +377,7 @@ export function CornerNoticeCard({
   return (
     <div className={cn("mc-notice-card relative h-full", className)}>
       <CornerNoticePattern kind={pattern} />
-      <div className="mc-notice-body relative px-4 pt-3 pb-4">
+      <div className="mc-notice-body relative p-4">
         <div className="mb-2 flex min-h-6 items-center justify-between gap-2">
           {badge ? (
             <span
@@ -429,9 +429,9 @@ export function CornerNoticeCard({
         {children}
 
         {hasFooter && (
-          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center">{footerLeading}</div>
-            <div className="ml-auto flex items-center gap-1.5">{footerActions}</div>
+            <div className="ml-auto flex items-center gap-2">{footerActions}</div>
           </div>
         )}
       </div>

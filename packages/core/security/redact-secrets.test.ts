@@ -233,7 +233,7 @@ describe("redactSecrets", () => {
       "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
       "URL CREDENTIALS",
     ];
-    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", "[REDACTED_XAI_API_KEY]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
       expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });
@@ -311,5 +311,201 @@ describe("redactSecrets", () => {
     ]) {
       expect(redactSecrets(s)).toBe(s);
     }
+  });
+
+  describe("xAI API keys", () => {
+    const key = "xai-" + "aB3_dE6f".repeat(10);
+
+    it("redacts a key wherever it appears", () => {
+      for (const [input, want] of [
+        [`key is ${key} ok`, "key is [REDACTED_XAI_API_KEY] ok"],
+        [`{"XAI_API_KEY":"${key}"}`, '{"XAI_API_KEY":"[REDACTED_XAI_API_KEY]"}'],
+        [`https://example.com/v1?key=${key}&a=1`, "https://example.com/v1?key=[REDACTED_XAI_API_KEY]&a=1"],
+        [`XAI_API_KEY=${key}`, "XAI_API_KEY=[REDACTED_XAI_API_KEY]"],
+        [`Authorization: Bearer ${key}`, "Authorization: Bearer [REDACTED]"],
+        [String.raw`{"t":"line1\n${key}\t${key}"}`, String.raw`{"t":"line1\n[REDACTED_XAI_API_KEY]\t[REDACTED_XAI_API_KEY]"}`],
+      ] as const) {
+        expect(redactSecrets(input)).toBe(want);
+        expect(redactSecrets(want)).toBe(want);
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      expect(redactSecrets(`redis://app:pre-${key}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${key}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves xai- strings without the key shape alone", () => {
+      for (const s of [
+        key.slice(0, -1),
+        key + "0",
+        key + "_",
+        "X" + key,
+        "_" + key,
+        key.slice(0, 40) + "-" + key.slice(41),
+        "xai-grok-runtime",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
+  describe("DigitalOcean tokens", () => {
+    const hex64 = "0123456789abcdef".repeat(4);
+    const tokens = ["dop_v1_", "doo_v1_", "dor_v1_"].map((prefix) => prefix + hex64);
+
+    it("redacts personal access, OAuth access and OAuth refresh tokens wherever they appear", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_DIGITALOCEAN_TOKEN] leaked"],
+          [`{"DIGITALOCEAN_ACCESS_TOKEN":"${tok}"}`, '{"DIGITALOCEAN_ACCESS_TOKEN":"[REDACTED_DIGITALOCEAN_TOKEN]"}'],
+          [`DIGITALOCEAN_TOKEN=${tok}`, "DIGITALOCEAN_TOKEN=[REDACTED_DIGITALOCEAN_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_DIGITALOCEAN_TOKEN]\t[REDACTED_DIGITALOCEAN_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves do*_v1_ strings without the token shape alone", () => {
+      const tok = "dop_v1_" + hex64;
+      for (const s of [
+        tok.slice(0, -1),
+        tok + "0",
+        "dop_v1_" + hex64.toUpperCase(),
+        "dox_v1_" + hex64,
+        "dop_v2_" + hex64,
+        "X" + tok,
+        "_" + tok,
+        "dop_v1_short",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
+
+  describe("Shopify tokens", () => {
+    const hex32 = "0123456789abcdef".repeat(2);
+    const tokens = ["shpat_", "shpca_", "shppa_", "shpss_", "shpua_", "shprt_"].map((prefix) => prefix + hex32);
+    tokens.push("shpat_" + hex32.toUpperCase());
+
+    it("redacts access tokens and shared secrets wherever they appear", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_SHOPIFY_TOKEN] leaked"],
+          [`{"SHOPIFY_ACCESS_TOKEN":"${tok}"}`, '{"SHOPIFY_ACCESS_TOKEN":"[REDACTED_SHOPIFY_TOKEN]"}'],
+          [`SHOPIFY_TOKEN=${tok}`, "SHOPIFY_TOKEN=[REDACTED_SHOPIFY_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_SHOPIFY_TOKEN]\t[REDACTED_SHOPIFY_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("masks the refresh token next to the access token in an OAuth response", () => {
+      expect(
+        redactSecrets(`{"access_token":"shpat_${hex32}","expires_in":3600,"refresh_token":"shprt_${hex32}"}`),
+      ).toBe('{"access_token":"[REDACTED_SHOPIFY_TOKEN]","expires_in":3600,"refresh_token":"[REDACTED_SHOPIFY_TOKEN]"}');
+    });
+
+    it("leaves shp*_ strings without the token shape alone", () => {
+      const tok = "shpat_" + hex32;
+      for (const s of [
+        tok.slice(0, -1),
+        tok + "0",
+        "shpxx_" + hex32,
+        "shpat_ghijklmnopqrstuvwxyz0123456789ab",
+        "X" + tok,
+        "_" + tok,
+        "shpat_short",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
+  });
+
+  describe("Google OAuth access tokens", () => {
+    const tokens = [
+      "ya29.a0AfH6SMBx0123456789abcdef_XYZ-1234",
+      "ya29.c.b0AXv0zT0123456789abcdef_9876",
+      "ya29.a0AfH6SMBx0123456789abcdef-",
+      "ya29.a0AfH6SMBx0123456789abcdef_",
+    ];
+
+    it("masks bare tokens and common wrappers", () => {
+      for (const tok of tokens) {
+        for (const [input, want] of [
+          [`token ${tok} leaked`, "token [REDACTED_GOOGLE_OAUTH_TOKEN] leaked"],
+          [`{"GOOGLE_OAUTH_ACCESS_TOKEN":"${tok}"}`, '{"GOOGLE_OAUTH_ACCESS_TOKEN":"[REDACTED_GOOGLE_OAUTH_TOKEN]"}'],
+          [`GOOGLE_OAUTH_ACCESS_TOKEN=${tok}`, "GOOGLE_OAUTH_ACCESS_TOKEN=[REDACTED_GOOGLE_OAUTH_TOKEN]"],
+          [`Authorization: Bearer ${tok}`, "Authorization: Bearer [REDACTED]"],
+          [String.raw`{"t":"line1\n${tok}\t${tok}"}`, String.raw`{"t":"line1\n[REDACTED_GOOGLE_OAUTH_TOKEN]\t[REDACTED_GOOGLE_OAUTH_TOKEN]"}`],
+        ] as const) {
+          expect(redactSecrets(input)).toBe(want);
+          expect(redactSecrets(want)).toBe(want);
+        }
+      }
+    });
+
+    it("masks early and late Markdown-escaped underscores and hyphens", () => {
+      const earlyUnderscore = "ya29.a" + String.raw`\_` + "AfH6SMBx0123456789abcdefXY";
+      const lateUnderscore = "ya29.a0AfH6SMBx0123456789abcdef" + String.raw`\_` + "XYZ-1";
+      const earlyHyphen = "ya29.a" + String.raw`\-` + "AfH6SMBx0123456789abcdefXY";
+      const lateHyphen = "ya29.01234567890123456789" + String.raw`\-` + "XYZ1234";
+      for (const tok of [earlyUnderscore, lateUnderscore, earlyHyphen, lateHyphen]) {
+        expect(redactSecrets(`token ${tok} leaked`)).toBe("token [REDACTED_GOOGLE_OAUTH_TOKEN] leaked");
+      }
+    });
+
+    it("masks Markdown-escaped Bearer tokens", () => {
+      const escapedUnderscore = "ya29.01234567890123456789" + String.raw`\_` + "XYZ1234";
+      const escapedHyphen = "ya29.01234567890123456789" + String.raw`\-` + "XYZ1234";
+      for (const tok of [escapedUnderscore, escapedHyphen]) {
+        expect(redactSecrets(`Bearer ${tok}`)).toBe("Bearer [REDACTED]");
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      const tok = tokens[0];
+      expect(redactSecrets(`redis://app:pre-${tok}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${tok}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves short or malformed ya29. strings alone", () => {
+      const tok = "ya29.a0AfH6SMBx0123456789abcdef";
+      for (const s of [
+        "ya29.0123456789abcdef123",
+        "ya29..0123456789abcdef123456789",
+        "YA29.a0AfH6SMBx0123456789abcdef",
+        "X" + tok,
+        "_" + tok,
+        "ya29.example",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
   });
 });

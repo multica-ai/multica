@@ -202,7 +202,7 @@ export function useIssueFlatList({
     return {
       rows,
       total,
-      isTotalKnown: headTotal !== undefined,
+      isTotalKnown: headTotal !== undefined && !headResult?.isPlaceholderData,
       nextCursor,
       isLoading,
       isFetching,

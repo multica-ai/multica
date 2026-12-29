@@ -139,7 +139,7 @@ describe("AppearanceTab", () => {
     expect(await screen.findByText("Built in")).toBeInTheDocument();
     expect(screen.getByText("Installed")).toBeInTheDocument();
     const options = await screen.findAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["Default", "GitHubSomeone"]);
+    expect(options.map((o) => o.textContent)).toEqual(["Default", "GitHub"]);
     expect(options[1]!.querySelector("[data-theme-swatch]")).toHaveAttribute("data-swatch-mode", "dark");
     await user.click(options[1]!);
 
@@ -464,7 +464,7 @@ describe("AppearanceTab", () => {
       const user = userEvent.setup();
       useInstalledThemesStore.setState({
         themes: [{ ...PAPER, css: PAPER_CSS }],
-        folders: { paper: "paper" },
+        folders: { paper: "paper-dev" },
       });
       useThemeFolderStatus.setState({
         path: "/data/themes",
@@ -478,6 +478,8 @@ describe("AppearanceTab", () => {
 
       await user.click(themeSelect());
       expect(await screen.findByText("Themes folder")).toBeInTheDocument();
+      const options = await screen.findAllByRole("option");
+      expect(options.map((o) => o.textContent)).toEqual(["Default", "Paperpaper-dev"]);
       await user.keyboard("{Escape}");
 
       await user.click(screen.getByRole("button", { name: "Open themes folder" }));
@@ -562,5 +564,18 @@ describe("AppearanceTab", () => {
 
     expect(state().density).toBe("default");
     expect(reset).toBeDisabled();
+  });
+
+  it("lets font size rows wrap freely instead of capping the slider column to 56%", () => {
+    const { container } = render(<AppearanceTab />, { wrapper: Wrapper });
+    for (const anchor of ["font-size", "content-size"]) {
+      const row = container.querySelector<HTMLElement>(`[data-settings-anchor="${anchor}"]`);
+      expect(row).not.toBeNull();
+      expect(row).toHaveClass("flex-wrap");
+      const controlCol = row!.children[1] as HTMLElement;
+      expect(controlCol).toHaveClass("max-w-full");
+      expect(controlCol).not.toHaveClass("sm:max-w-[56%]");
+      expect(within(controlCol).getByText("14 px · Default")).toBeVisible();
+    }
   });
 });

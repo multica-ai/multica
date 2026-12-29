@@ -27,7 +27,7 @@ func isFailedOrCancelledTaskStatus(status string) bool {
 // be delivered to this task. Once a task is running/terminal (or already has a
 // DeliveredCommentIds receipt), any planned input missing from
 // DeliveredCommentIds was NOT delivered to this task.
-func taskUsesPlannedCoverage(t db.AgentTaskQueue) bool {
+func taskUsesPlannedCoverage(t db.ListIssueHandoffTasksRow) bool {
 	if t.Status == "queued" {
 		return true
 	}
@@ -92,7 +92,7 @@ func (s commentStamp) isAtOrAfterTime(ts string) bool {
 }
 
 type handoffTaskLink struct {
-	task        db.AgentTaskQueue
+	task        db.ListIssueHandoffTasksRow
 	kind        string // "trigger" | "delivered" | "coalesced" | "excluded" | "steer"
 	status      string // for "steer": "pending" | "delivering" | "delivered" | "failed"
 	deliveredAt string // for "steer" with status=="delivered"
@@ -111,14 +111,14 @@ type handoffTaskLink struct {
 //  2. It was genuinely handed off to another agent and carried forward —
 //     proven by either:
 //     - a downstream task for a DIFFERENT agent triggered by, coalesced/delivered
-//       with (`TriggerCommentID`, `DeliveredCommentIds`, `CoalescedCommentIds`),
-//       or successfully steered (`Supplements` status != "failed") by this
-//       comment that is currently active OR produced a visible comment AFTER
-//       this comment (and at/after `delivered_at` for steering); OR
+//     with (`TriggerCommentID`, `DeliveredCommentIds`, `CoalescedCommentIds`),
+//     or successfully steered (`Supplements` status != "failed") by this
+//     comment that is currently active OR produced a visible comment AFTER
+//     this comment (and at/after `delivered_at` for steering); OR
 //     - a non-human `squad_handoff` activity (`dispatch`/`member`/`leader`)
-//       when no downstream task/steer link exists, carried forward by a
-//       subsequent different-agent comment in the same thread/round before any
-//       human comment.
+//     when no downstream task/steer link exists, carried forward by a
+//     subsequent different-agent comment in the same thread/round before any
+//     human comment.
 //
 // Failed steers, steers delivered after the target's only reply, independent
 // parallel replies to the same human request, standalone reports without pickup,
@@ -126,7 +126,7 @@ type handoffTaskLink struct {
 // `handoff_foldable: false`.
 func annotateTimelineHandoffFoldable(
 	entries []TimelineEntry,
-	tasks []db.AgentTaskQueue,
+	tasks []db.ListIssueHandoffTasksRow,
 	settledCommentID string,
 ) {
 	// Entries may be ascending or descending; evaluate in chronological order.
@@ -140,7 +140,7 @@ func annotateTimelineHandoffFoldable(
 		}
 	}
 
-	taskByID := make(map[string]db.AgentTaskQueue, len(tasks))
+	taskByID := make(map[string]db.ListIssueHandoffTasksRow, len(tasks))
 	linksByComment := make(map[string][]handoffTaskLink)
 	for _, t := range tasks {
 		tid := uuidToString(t.ID)

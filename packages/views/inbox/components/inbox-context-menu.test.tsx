@@ -87,10 +87,12 @@ function wrap(ui: ReactNode) {
 function renderRow({
   entry = item(),
   view = "inbox" as const,
+  settled = false,
   actions = {},
 }: {
   entry?: InboxItem;
   view?: "inbox" | "archived";
+  settled?: boolean;
   actions?: Partial<InboxRowActions>;
 } = {}) {
   const rowActions: InboxRowActions = {
@@ -107,8 +109,8 @@ function renderRow({
           item={entry}
           view={view}
           isSelected={false}
+          settled={settled}
           onClick={vi.fn()}
-          onAction={vi.fn()}
         />
       </InboxContextMenuProvider>,
     ),
@@ -160,7 +162,7 @@ describe("inbox row context menu", () => {
     expect(onAction).toHaveBeenCalledWith("inbox-3");
   });
 
-  it("offers mark as done & archive on rows the page accepts", async () => {
+  it("offers mark as done & archive separated from pure notification triage", async () => {
     const onMarkDone = vi.fn();
     const { row } = renderRow({
       entry: item({ id: "inbox-5", issue_status: "in_review" }),
@@ -168,7 +170,17 @@ describe("inbox row context menu", () => {
     });
 
     fireEvent.contextMenu(row);
-    fireEvent.click(await screen.findByText("Mark as done & archive"));
+    const archiveItem = await screen.findByRole("menuitem", { name: "Archive" });
+    const markDoneItem = screen.getByRole("menuitem", { name: "Mark as done & archive" });
+    const separators = screen.getAllByRole("separator");
+    expect(
+      separators.some(
+        (sep) =>
+          Boolean(archiveItem.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          Boolean(sep.compareDocumentPosition(markDoneItem) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    ).toBe(true);
+    fireEvent.click(markDoneItem);
 
     expect(onMarkDone).toHaveBeenCalledWith("inbox-5");
   });
@@ -262,6 +274,57 @@ describe("inbox row context menu", () => {
 
     expect(screen.queryByText("Open in new tab")).toBeNull();
   });
+
+  it("keeps only Open in new tab in both right-click and touch menus on settled issue rows", async () => {
+    navigationAdapter.openInNewTab.mockClear();
+    const { row } = renderRow({
+      entry: item({ issue_id: "issue-settled", read: false }),
+      settled: true,
+      actions: {
+        onMarkDone: vi.fn(),
+        canMarkDone: () => true,
+        onUnsubscribeArchive: vi.fn(),
+        canUnsubscribe: () => true,
+      },
+    });
+
+    // Hover archive button is hidden, while touch menu button remains available.
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+
+    // Right-click menu keeps Open in new tab and hides live notification mutations.
+    fireEvent.contextMenu(row);
+    const openInNewTab = await screen.findByText("Open in new tab");
+    expect(screen.queryByText("Mark as read")).toBeNull();
+    expect(screen.queryByText("Mark as unread")).toBeNull();
+    expect(screen.queryByText("Mark as done & archive")).toBeNull();
+    expect(screen.queryByText("Archive")).toBeNull();
+    expect(screen.queryByText("Unsubscribe & archive")).toBeNull();
+    expect(screen.queryByText("Delete")).toBeNull();
+    fireEvent.click(openInNewTab);
+    expect(navigationAdapter.openInNewTab).toHaveBeenCalledWith(
+      "/acme/issues/issue-settled",
+      undefined,
+      { activate: true },
+    );
+
+    // Compact touch menu offers the exact same navigation-only action.
+    fireEvent.click(screen.getByRole("button", { name: "Notification actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Open in new tab" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  });
+
+  it("omits both context and touch menus on settled non-issue rows", () => {
+    const { row } = renderRow({
+      entry: item({ issue_id: null }),
+      settled: true,
+    });
+
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(screen.queryByRole("button", { name: "Notification actions" })).toBeNull();
+  });
 });
 
 // A touch pointer has neither hover nor right-click, so the row's compact menu
@@ -332,7 +395,6 @@ describe("inbox row compact menu", () => {
             view="inbox"
             isSelected={false}
             onClick={onClick}
-            onAction={vi.fn()}
           />
         </InboxContextMenuProvider>,
       ),

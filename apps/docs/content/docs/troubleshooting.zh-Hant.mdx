@@ -139,6 +139,8 @@ multica --debug login
 3. AI 代理是否還有可用併發額度；
 4. 守護程序是否還有全域性執行容量。
 
+底部狀態列只會提醒你有哪些執行正在等待你自己的離線機器。如果執行時屬於隊友，請聯絡對方讓機器重新上線。
+
 AI 代理預設最多同時執行 6 次執行，單個守護程序預設最多同時執行 20 次。達到上限時，新執行會留在佇列中，等已有執行結束後再開始。執行時離線時，執行也會繼續排隊。只有該執行時心跳缺席超過重連寬限期、且該執行自己也已等滿這麼久，執行才會失敗。所以排在忙碌執行時後面的長佇列不會因為等得久而被判失敗，指派給已經離線的機器時，也還有完整的一個寬限期可以把它喚醒。
 
 ```bash
@@ -182,6 +184,24 @@ multica issue runs <issue-id>
 如果只有一名 AI 代理需要透過網路代理連線，請在該 AI 代理的[環境變數](/agents-create#環境變數與憑據)中加入其工具所需的代理變數。例如，本機 HTTP 代理可使用 `HTTPS_PROXY=http://127.0.0.1:7897`，請換成實際的代理位址。如果 Multica 部署在本機，請將需要直接連線的主機加入 `NO_PROXY`，例如 `localhost,127.0.0.1,::1`。啟動一次新的執行以套用變更。
 
 這些設定只適用於該 AI 代理的工具程序，不適用於守護程序。如果守護程序需要透過網路代理連線 Multica 伺服器，或需要取得最新的模型清單（守護程序以自身的環境取得模型清單），請另外設定其啟動環境。開機自啟的守護程序請見[開機自啟](/daemon-runtimes#autostart)。
+
+</Accordion>
+<Accordion title="更新 CLI 時出現 permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+如果 `multica update`、**執行時**頁面上的**更新**或守護程序自動更新失敗，並提示 `create temp file: open /usr/local/bin/multica-update-…: permission denied`，表示目前使用者無法寫入 CLI 所在的目錄。更新會以執行 CLI 的使用者身分，在原目錄中替換 CLI。舊版安裝腳本會用 `sudo` 把 CLI 裝到 `/usr/local/bin`。
+
+**如果只有你在用這個 CLI**，把它移到你的家目錄。先等正在執行的任務結束，再執行：
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+把 `export` 這一行加到 `~/.bashrc` 或 `~/.zshrc`，新終端機才能找到 CLI。重新啟動時也會更新[登入時自動啟動](/daemon-runtimes#autostart)使用的路徑。如果使用命名 profile，請對每個 profile 執行 `multica daemon restart --profile <name>`。
+
+**如果多個帳號共用這個 CLI**，不要移動它，請管理員重新執行[安裝腳本](/cli)，腳本會用 `sudo` 在原位置升級。要停止反覆失敗的自動更新，每個帳號可以執行 `multica config set disable_auto_update true`，再執行 `multica daemon restart`。
 
 </Accordion>
 <Accordion title="升級 CLI 後 macOS 上的執行卡住" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
@@ -263,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**：郵件不會發出，驗證碼和邀請連結只寫入 backend 日誌；
+- **DEV mode**：郵件不會發出，驗證碼和邀請連結寫入 backend 日誌。擁有者和管理員也可以在設定 → 成員複製待接受的[邀請連結](/members-roles)。
 - **Resend**：確認 API key 有效，且發件地址的網域已經驗證；
 - **SMTP**：確認主機、埠、憑據和發件地址，並從錯誤日誌判斷失敗發生在連線、TLS、認證還是投遞階段。
 

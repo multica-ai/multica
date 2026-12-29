@@ -50,10 +50,20 @@ export interface AgentQuestionAnswerItem {
   other?: string;
 }
 
+/** A quoted passage and the member's Markdown note on it, sent with an answer. */
+export interface AgentQuestionAnnotation {
+  quote: string;
+  note: string;
+}
+
 /** Set on a member's answer to an agent question. */
 export interface AgentQuestionAnswer {
   question_comment_id: string;
   answers: AgentQuestionAnswerItem[];
+  /** The thread's quotes that were submitted with the card (MUL-12053). */
+  annotations?: AgentQuestionAnnotation[];
+  /** Optional card-level supplemental note submitted alongside the answers. */
+  note?: string;
 }
 
 /** Agent question fields shared by comments and timeline entries. Server-set only. */
@@ -161,6 +171,9 @@ export interface CommentTriggerOutcome {
   target_id: string;
   status: CommentTriggerStatus | string;
   reason_code: string;
+  // Set only when the comment named no one and the agent it would have started
+  // on its own refused the author. Older servers omit it and stay silent.
+  source?: "issue_assignee" | "thread_parent" | string;
 }
 
 export type CommentTriggerSource =

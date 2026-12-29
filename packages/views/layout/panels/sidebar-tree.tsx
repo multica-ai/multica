@@ -2,6 +2,8 @@
 
 import { forwardRef, memo, useLayoutEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useDraggable } from "@dnd-kit/core";
+import { CSS } from "@dnd-kit/utilities";
 import { Bell, ChevronDown, ChevronRight, ChevronUp, Clock3, Lock } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
@@ -25,7 +27,7 @@ import { StatusIcon } from "../../issues/components/status-icon";
 import { StatusPicker } from "../../issues/components/pickers/status-picker";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useIssueActions } from "../../issues/actions/use-issue-actions";
-import { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup } from "../../issues/surface/use-issue-agent-state";
+import { type IssueAgentState, type IssueWaitingWakeup, useIssueAgentState, useIssueWaitingWakeup } from "../../issues/surface/use-issue-agent-state";
 import { useWakeupText } from "../../issues/components/wakeup-presentation";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { DeferredPopup } from "../../common/deferred-popup";
@@ -39,6 +41,11 @@ import {
   usePanelDisclosureSettled,
   usePanelScrollRef,
 } from "../panel-nav";
+import { V1_UNREAD_DOT_SLOT_CLASS } from "../rail-styles";
+import {
+  sidebarIssueDragId,
+  type SidebarIssueDragData,
+} from "./sidebar-issue-drag";
 
 /** A working agent's issue title: dimmer at rest and a wider highlight than
  *  the default shimmer, so the sweep reads at sidebar size. */
@@ -329,6 +336,7 @@ export function SidebarIssueList({
   openIssueId = activeIssueId,
   ownsOpen,
   onCollapse,
+  issueDragEnabled = false,
 }: {
   id: string;
   wsId: string;
@@ -340,6 +348,10 @@ export function SidebarIssueList({
   openIssueId?: string | null;
   ownsOpen?: (issue: Issue) => boolean;
   onCollapse: () => void;
+  /** Rows become draggable so an issue can be dropped on another project's
+   *  row (or "No project") to move it there. Only the projects section's
+   *  DndContext can catch those drops. */
+  issueDragEnabled?: boolean;
 }) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
@@ -431,9 +443,10 @@ export function SidebarIssueList({
         </li>
       ) : (
         <>
-          {issues.map((issue) => (
-            <li key={issue.id}>
-              <SidebarIssueRow
+          {issues.map((issue) =>
+            issueDragEnabled ? (
+              <SidebarDraggableIssueRow
+                key={issue.id}
                 wsId={wsId}
                 issue={issue}
                 href={p.issueDetail(issueRouteRef(issue))}
@@ -444,8 +457,22 @@ export function SidebarIssueList({
                 statusLabel={statusLabel(issue.status)}
                 onKeyDown={onKeyDown}
               />
-            </li>
-          ))}
+            ) : (
+              <li key={issue.id}>
+                <SidebarIssueRow
+                  wsId={wsId}
+                  issue={issue}
+                  href={p.issueDetail(issueRouteRef(issue))}
+                  active={issue.id === activeIssueId}
+                  locating={locating && settled && issue.id === activeIssueId}
+                  statusColor={statusCatalog.colorOf(issue.status)}
+                  statusIcon={statusCatalog.iconOf(issue.status)}
+                  statusLabel={statusLabel(issue.status)}
+                  onKeyDown={onKeyDown}
+                />
+              </li>
+            ),
+          )}
           {total > listed.length ? (
             <li>
               <button
@@ -487,9 +514,8 @@ export function SidebarIssueList({
 
 export { type IssueAgentState, useIssueAgentState, useIssueWaitingWakeup };
 
-/** An issue waiting on an active one-shot continuation wakeup (e.g. waiting
- *  for CI) stays in a quiet working/waiting state instead of lighting the
- *  unread dot (MUL-10815). */
+/** What an issue waits for while no agent runs on it: an active one-shot
+ *  continuation wakeup (e.g. waiting for CI). Quieter than the unread dot. */
 export function IssueWaitingBadge({
   wsId,
   wakeup,
@@ -631,9 +657,8 @@ export function unreadIssueHref(href: string, unread: IssueUnread | null): strin
   return target ? `${href}#comment-${target}` : href;
 }
 
-/** An agent result the viewer has not seen yet. It takes the avatar's place
- *  once the run ends, so the two never show together. */
-export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
+/** An agent result the viewer has not seen yet. */
+function IssueUnreadDot({ unread, v1 }: { unread: IssueUnread; v1: boolean }) {
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
@@ -647,8 +672,12 @@ export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span role="img" aria-label={label} className="flex size-4 shrink-0 items-center justify-center">
-            <span className="size-2 rounded-full bg-brand" />
+          <span
+            role="img"
+            aria-label={label}
+            className={v1 ? cn(V1_UNREAD_DOT_SLOT_CLASS, "h-4") : "flex size-4 shrink-0 items-center justify-center"}
+          >
+            <span className={cn("rounded-full bg-brand", v1 ? "size-1.5" : "size-2")} />
           </span>
         }
       />
@@ -657,8 +686,78 @@ export function IssueUnreadDot({ unread }: { unread: IssueUnread }) {
   );
 }
 
+/** The right edge of an issue row: who works on the issue or else what it waits
+ *  for, then a dot for an unread result. One request can have its result while
+ *  another still runs or waits, so the dot never replaces them. */
+export function IssueRowSignals({
+  wsId,
+  agents,
+  waitingWakeup,
+  unread,
+  v1 = false,
+  className,
+}: {
+  wsId: string;
+  agents: IssueAgentState;
+  waitingWakeup: IssueWaitingWakeup | null;
+  unread: IssueUnread | null;
+  /** Sizes the dot to match the other rows of the Multica 1.0 sidebar. */
+  v1?: boolean;
+  className?: string;
+}) {
+  if (!agents && !waitingWakeup && !unread) return null;
+  return (
+    <span className={cn("flex shrink-0 items-center gap-1", className)}>
+      {agents ? (
+        <IssueAgentBadge agents={agents} />
+      ) : (
+        waitingWakeup && <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
+      )}
+      {unread && <IssueUnreadDot unread={unread} v1={v1} />}
+    </span>
+  );
+}
+
+/**
+ * An issue row the projects section can drag: the whole row picks the row up
+ * (a 5px press, the section's PointerSensor), while a plain click still
+ * opens the issue and the status icon stops the press from lifting the row.
+ * The drag data carries the issue so the section's drop handler can file it
+ * without a cache round-trip.
+ */
+export function SidebarDraggableIssueRow(props: {
+  wsId: string;
+  issue: Issue;
+  href: string;
+  active: boolean;
+  locating: boolean;
+  statusColor: string | null;
+  statusIcon: string | null;
+  statusLabel: string;
+  onKeyDown: (event: React.KeyboardEvent) => void;
+}) {
+  // The pointer listeners ride the li; useDraggable's attributes stay off —
+  // they make the row a focusable button around its link and status button
+  // while only a pointer sensor is registered, so keyboard focus would land
+  // on a control that can do nothing.
+  const { listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: sidebarIssueDragId(props.issue.id),
+    data: { issue: props.issue } satisfies SidebarIssueDragData,
+  });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform) }}
+      className={cn(isDragging && "opacity-30")}
+      {...listeners}
+    >
+      <SidebarIssueRow {...props} />
+    </li>
+  );
+}
+
 /** The title shimmers while an agent runs on the issue; queued agents show
- *  dimmed. Once the run ends, an unread result shows a dot and a brighter title. */
+ *  dimmed. An unread result brightens the title. */
 const SidebarIssueRow = memo(function SidebarIssueRow({
   wsId,
   issue,
@@ -682,9 +781,8 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
   onKeyDown: (event: React.KeyboardEvent) => void;
 }) {
   const agents = useIssueAgentState(wsId, issue.id);
-  const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
   const unread = useIssueUnread(wsId, issue.id);
-  const inFlight = Boolean(agents || waitingWakeup);
+  const waitingWakeup = useIssueWaitingWakeup(wsId, agents ? "" : issue.id);
   const rowRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!locating) return;
@@ -716,17 +814,18 @@ const SidebarIssueRow = memo(function SidebarIssueRow({
         >
           <ShimmerText
             active={!!agents?.running}
-            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, !inFlight && unread && "text-foreground")}
+            className={cn("min-w-0 flex-1 truncate", SIDEBAR_SHIMMER_CLASS, unread && "text-foreground")}
           >
             {issue.title}
           </ShimmerText>
-          {agents ? (
-            <IssueAgentBadge agents={agents} />
-          ) : waitingWakeup ? (
-            <IssueWaitingBadge wsId={wsId} wakeup={waitingWakeup} />
-          ) : (
-            unread && <IssueUnreadDot unread={unread} />
-          )}
+          {/* Above the link's stretched ::after, or their tooltips never open. */}
+          <IssueRowSignals
+            wsId={wsId}
+            agents={agents}
+            waitingWakeup={waitingWakeup}
+            unread={unread}
+            className="relative z-10"
+          />
         </AppLink>
       </div>
     </IssueActionsContextMenu>

@@ -404,6 +404,7 @@
   margin: 1rem 0;
   border: var(--table-border-width, 1px) solid var(--table-border-color, var(--border));
   border-radius: var(--table-radius, var(--radius));
+  corner-shape: var(--surface-corner-shape, round);
 }
 
 .rich-text-editor table {
@@ -726,6 +727,7 @@
   margin: 0.625rem 0;
   padding: 0.625rem 0.8125rem;
   border-radius: var(--radius);
+  corner-shape: var(--surface-corner-shape, round);
   border: 1px solid var(--surface-border);
   background: var(--muted);
 }

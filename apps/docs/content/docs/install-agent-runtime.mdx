@@ -68,7 +68,7 @@ Below the minimum version, the daemon does not register the corresponding runtim
 
 | Tool | Minimum version |
 | --- | --- |
-| Antigravity | 1.1.10 |
+| Antigravity | 1.1.15 |
 | Claude Code | 2.0.0 |
 | Codex | 0.100.0 |
 | Copilot | 1.0.0 |
@@ -117,9 +117,19 @@ If Droid is missing, install it on the daemon machine or set `MULTICA_DROID_PATH
 Verify the non-interactive path with `codearts run --model provider/model "Reply OK"`, not only the TUI. The current CodeArts CLI can let a custom provider work in the TUI while `run`, `models`, and `serve` still require [`CODEARTS_CLI_AK` / `CODEARTS_CLI_SK`](https://support.huaweicloud.com/usermanual-cli/codeartsagent_cli_0026.html). Multica can discover custom models from `~/.codeartsdoer/codearts_cli.json` or `.jsonc`, but agent runs use `codearts run` and therefore follow its authorization requirements.
 
 </Accordion>
+<Accordion title="Codex" id="codex">
+
+If you use Codex Desktop instead of installing a standalone `codex` CLI on `PATH`, the daemon discovers the bundled CLI automatically:
+
+- **macOS**: `/Applications` and `~/Applications` — `ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, `ChatGPT.app/Contents/Resources/codex`, and legacy `Codex.app/Contents/Resources/codex` (in that order).
+- **Windows**: the per-user copy under `%LOCALAPPDATA%\OpenAI\Codex\bin\<id>\codex.exe` (newest directory first), then the packaged MSIX executable under `%ProgramFiles%\WindowsApps\OpenAI.Codex_*\app\resources\codex.exe` (highest package version first).
+
+An explicit `MULTICA_CODEX_PATH` or a `codex` on `PATH` takes precedence over bundled Desktop locations.
+
+</Accordion>
 <Accordion title="DeepSeek Harness" id="deepseek-harness">
 
-Install Node.js 20+ and run `npm install -g @deepseek-ai/dsh`, then give it the Multica runtime profile — the bundle that implements the `--stdio` protocol Multica drives, and the reason a bare `dsh` is not usable on its own. Set `DEEPSEEK_API_KEY` (or store it in dsh's own settings) before starting the daemon.
+Get the DSH CLI from npm (install Node.js 20+ and run `npm install -g @deepseek-ai/dsh`) or from one of the desktop apps described below, which bundle it. If `dsh` is not on your terminal's `PATH`, replace it in the commands below with the absolute path of the app's launcher. Then give it the Multica runtime profile — the bundle that implements the `--stdio` protocol Multica drives, and the reason a bare `dsh` is not usable on its own. Set `DEEPSEEK_API_KEY` (or store it in dsh's own settings) before starting the daemon.
 
 **Installing the profile.** Set `MULTICA_DSH_PROFILE_BUNDLE` to the bundle to install and the daemon adds it for you, or add it yourself with `dsh plugin --profile multica add <bundle>`. `<bundle>` is anything `dsh plugin` accepts — an npm package name, a directory, or a packed tarball — and Multica's own bridge lives at [multica-ai/dsh-multica-runtime](https://github.com/multica-ai/dsh-multica-runtime). It is not on a public npm registry yet ([multica#6936](https://github.com/multica-ai/multica/issues/6936)), so today a self-hosted team builds it from that repository and points the variable at the build directory, or at the tarball `npm pack` produces — the latter if the machine running the daemon is not the machine that built it. A package name becomes the simplest option once the bridge is published.
 
@@ -129,7 +139,15 @@ Install Node.js 20+ and run `npm install -g @deepseek-ai/dsh`, then give it the 
 Prefer a bundle your own team publishes or builds: this value is installed into every daemon host's DSH home without further confirmation, so an unvetted third-party package is a supply-chain decision, not a convenience.
 </Callout>
 
-**DSH Desktop.** If you installed DeepSeek Harness Desktop instead of the npm package, the daemon also looks for the CLI shims that app generates, under its own per-user data directory — `~/Library/Application Support/DSH Desktop` on macOS, `%APPDATA%\DSH Desktop` on Windows. On Windows that is roaming application data, not the install directory: the app installs to Program Files or `%LOCALAPPDATA%\Programs`, but the CLI it drives lives beside its other per-user state. The version segment in those paths is a generated id, so the daemon enumerates them and prefers the newest. Nothing else is needed on `PATH` — a generated shim runs the Desktop app's own runtime by absolute path. If DSH Desktop is installed somewhere non-default, point `MULTICA_DSH_PATH` at the shim.
+**Official DeepSeek Harness Desktop.** On macOS, the daemon looks for the bundled CLI at `DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` in `/Applications` and `~/Applications`, so registering the `dsh` command in the app is optional. If you did not register it, use the quoted absolute path of that launcher to install, migrate, or probe the profile yourself. For example:
+
+```bash
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" --profile multica --probe
+```
+
+A `dsh` on `PATH` and the community app both take precedence over this launcher. To use it anyway, or if the app is installed elsewhere, set `MULTICA_DSH_PATH` to its absolute path.
+
+**Community DSH Desktop.** The daemon also looks for the CLI shims that this app generates, under its own per-user data directory — `~/Library/Application Support/DSH Desktop` on macOS, `%APPDATA%\DSH Desktop` on Windows. On Windows that is roaming application data, not the install directory: the app installs to Program Files or `%LOCALAPPDATA%\Programs`, but the CLI it drives lives beside its other per-user state. The version segment in those paths is a generated id, so the daemon enumerates them and prefers the newest. Nothing else is needed on `PATH` — a generated shim runs the Desktop app's own runtime by absolute path. If DSH Desktop is installed somewhere non-default, point `MULTICA_DSH_PATH` at the shim.
 
 **After upgrading DSH.** If the probe reports incompatible profile-local core packages, back up the manifest named in the daemon diagnostic. Review overrides for `@deepseek-ai/dsh-agent`, `@deepseek-ai/dsh-session`, `@deepseek-ai/dsh-tools`, and `@deepseek-ai/dsh-llm`: use the application-supplied core packages where possible, or align overrides with the installed DSH version. Keep required independent plugins and hooks; do not delete every dependency. Run `dsh --profile multica --probe` again after repairing the profile. Multica reports this confirmed compatibility refusal as requiring manual profile repair and does not overwrite the existing profile.
 
@@ -259,4 +277,4 @@ If the tool shows as online but runs still fail, open the issue's run record to 
 - [Daemon and runtimes](/daemon-runtimes) — online status, concurrency, and custom runtimes.
 - [AI coding tools comparison](/providers) — compare what each tool can do in Multica.
 
-ZCode Desktop on macOS is discovered from its application bundle and requires Node.js. On Linux, the daemon discovers ZCode Desktop through `zcode` on PATH or `/opt/ZCode/zcode` and runs its bundled CLI without opening a desktop window. No separate Node.js installation or manual environment configuration is needed on Linux. Enable a working API connection in the desktop app. Model and reasoning choices are supplied by ZCode itself; see [the runtime comparison](/providers#zcode).
+ZCode Desktop on macOS is discovered from its application bundle and requires Node.js. On Linux, the daemon discovers ZCode Desktop through `zcode` on PATH or `/opt/ZCode/zcode` and runs its bundled CLI without opening a desktop window. No separate Node.js installation or manual environment configuration is needed on Linux. On Windows, the daemon uses only `zcode` on PATH and does not look for ZCode Desktop. Enable a working API-key connection in ZCode; models from a ZCode account sign-in cannot run in Multica. Model and reasoning choices are supplied by ZCode itself; see [the runtime comparison](/providers#zcode).

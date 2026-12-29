@@ -110,7 +110,7 @@ function HandoffModeOption({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-3 px-3 py-2.5 text-left transition-colors",
+        "flex w-full items-start gap-3 p-3 text-left transition-colors",
         !disabled && "hover:bg-accent/50",
         disabled && "cursor-default",
       )}
@@ -155,11 +155,10 @@ export function SquadBriefsSection({
     briefs[0];
 
   return (
-    <ObjectSection
-      title={t(($) => $.handoff.brief_title)}
-      // The section's caption slot, used here for where the brief goes.
-      count={t(($) => $.handoff.brief_hint)}
-    >
+    <ObjectSection title={t(($) => $.handoff.brief_title)}>
+      <p className="text-caption text-muted-foreground">
+        {t(($) => $.handoff.brief_hint)}
+      </p>
       {isPending ? (
         <Skeleton className="h-40 w-full rounded-lg" />
       ) : selected ? (
@@ -175,7 +174,7 @@ export function SquadBriefsSection({
                   aria-selected={active}
                   onClick={() => setSelectedId(b.member_id)}
                   className={cn(
-                    "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-label transition-colors",
+                    "flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-label transition-colors",
                     active
                       ? "bg-background font-medium text-foreground shadow-surface"
                       : "text-muted-foreground hover:text-foreground",
@@ -189,7 +188,7 @@ export function SquadBriefsSection({
           </div>
           <pre
             role="tabpanel"
-            className="max-h-96 overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-caption text-foreground"
+            className="max-h-96 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-caption text-foreground"
           >
             {selected.brief}
           </pre>

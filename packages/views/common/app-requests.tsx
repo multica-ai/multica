@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
@@ -89,22 +89,32 @@ function useConnectReturn(resumes = true) {
 }
 
 /** Pending app confirmations of an issue, shown above its composer. The Inbox
- * passes the request it opened so that card scrolls into view; bumping
- * `highlightToken` replays it. */
+ * passes the request it opened so that card is marked and `onHighlight` lets the
+ * page scroll to it; bumping `highlightToken` replays both. */
 export function IssueAppRequests({
   issueId,
   highlightId,
   highlightToken,
+  onHighlight,
 }: {
   issueId: string;
   highlightId?: string;
   highlightToken?: number;
+  /** Must be stable: it runs again whenever it changes. */
+  onHighlight?: (requestId: string) => void;
 }) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
   const { data } = useQuery({ ...issueAppRequestsOptions(wsId, issueId), enabled });
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} highlightId={highlightId} highlightToken={highlightToken} />;
+  return (
+    <AppRequestList
+      requests={data ?? []}
+      highlightId={highlightId}
+      highlightToken={highlightToken}
+      onHighlight={onHighlight}
+    />
+  );
 }
 
 function ApprovalSettleMotion({
@@ -289,11 +299,13 @@ function AppRequestList({
   showDecided = false,
   highlightId,
   highlightToken,
+  onHighlight,
 }: {
   requests: AppRequest[];
   showDecided?: boolean;
   highlightId?: string;
   highlightToken?: number;
+  onHighlight?: (requestId: string) => void;
 }) {
   const { t } = useT("settings");
   const viewerId = useAuthStore((s) => s.user?.id);
@@ -346,6 +358,7 @@ function AppRequestList({
                     request={request}
                     isApprover={request.approver_user_id === viewerId}
                     highlightToken={request.id === highlightId ? (highlightToken ?? 0) : undefined}
+                    onHighlight={onHighlight}
                   />
                 </ApprovalSettleMotion>
               ))}
@@ -381,24 +394,25 @@ function AppRequestCard({
   request,
   isApprover,
   highlightToken,
+  onHighlight,
 }: {
   request: AppRequest;
   isApprover: boolean;
   highlightToken?: number;
+  onHighlight?: (requestId: string) => void;
 }) {
   const { t } = useT("settings");
   const { t: ta } = useT("agents");
   const locale = useLocale();
   const wsId = useWorkspaceId();
-  const ref = useRef<HTMLDivElement>(null);
   const [highlighted, setHighlighted] = useState(false);
   useEffect(() => {
     if (highlightToken === undefined) return;
-    ref.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    onHighlight?.(request.id);
     setHighlighted(true);
     const timer = setTimeout(() => setHighlighted(false), HIGHLIGHT_MS);
     return () => clearTimeout(timer);
-  }, [highlightToken]);
+  }, [highlightToken, onHighlight, request.id]);
   const { getActorName } = useActorName();
   const decide = useDecideAppRequest();
   const [editing, setEditing] = useState(false);
@@ -489,7 +503,6 @@ function AppRequestCard({
 
   return (
     <div
-      ref={ref}
       data-app-request={request.id}
       className={cn(
         "rounded-lg border border-brand/40 bg-brand/5 p-3 transition-shadow duration-260 ease-ui-out motion-reduce:transition-none",

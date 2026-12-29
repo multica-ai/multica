@@ -15,7 +15,7 @@ import { PluginKey } from "@tiptap/pm/state";
 import { closeHistory } from "@tiptap/pm/history";
 import { isImeComposing } from "@multica/core/utils";
 import { isSlashTriggerBoundaryAfter } from "@multica/core/markdown";
-import type { AgentSkillSummary } from "@multica/core/types";
+import type { AgentSkillRef } from "@multica/core/types";
 import { useT } from "../../i18n";
 import { matchesPinyin } from "./pinyin-match";
 import {
@@ -250,7 +250,7 @@ export interface BuiltinCommandSuggestionOptions {
    */
   getQuickActions?: () => { id: string; name: string; description?: string }[];
   /** Reads enabled skills for the draft's current target agents (consumed by the `$` skill picker). */
-  getSkills?: (editor: Editor) => AgentSkillSummary[];
+  getSkills?: (editor: Editor) => AgentSkillRef[];
   subscribeQuickActions?: (refresh: () => void) => () => void;
   /**
    * Builds draft text synchronously from the cached catalog. Returning ""

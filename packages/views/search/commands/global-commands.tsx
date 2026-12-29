@@ -120,12 +120,6 @@ export function useGlobalCommands(contexts: readonly CommandBarContext[]): Palet
             canUseFloatingChatSurface(chat.floatingChatEnabled, pathname, chatPath)
           ) {
             chat.setOpen(true);
-          } else if (v1Enabled) {
-            navigation.push(
-              chat.activeSessionId
-                ? `${chatPath}?session=${encodeURIComponent(chat.activeSessionId)}`
-                : `${chatPath}?new=1`,
-            );
           } else {
             navigation.push(chatPath);
           }

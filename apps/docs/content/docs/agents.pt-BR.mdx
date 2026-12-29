@@ -34,6 +34,8 @@ Trocar de modelo ou editar instruções não cria um novo agente, e tarefas, com
 
 Um runtime pode hospedar vários agentes, e um agente pode concluir muitas execuções ao longo do tempo. Quando o runtime está offline, a identidade e o histórico do agente permanecem, mas novas execuções aguardam até o runtime voltar.
 
+Execuções de acompanhamento na mesma tarefa tentam continuar a sessão anterior do agente. Para repetir uma execução sem essa sessão e saber quais arquivos a nova sessão consegue ler, consulte [Executar novamente com uma nova sessão](/tasks#fresh-rerun).
+
 ## Formas de participação de um agente
 
 - **Assumir uma tarefa** — defina o agente como responsável; ele começa assim que a execução entra na fila.
@@ -70,6 +72,7 @@ Tudo que vai além de executar o agente é dividido assim:
 | Ação | Quem pode |
 |---|---|
 | Ver na lista de agentes e nos seletores | O proprietário do agente, `owner` e `admin` do espaço de trabalho e membros autorizados pelo Acesso |
+| Ver o nome e o avatar nas tarefas, comentários, projetos e documentos em que ele participou | Todos que podem ver esse conteúdo |
 | Editar a configuração | O proprietário do agente e `owner` e `admin` do espaço de trabalho |
 | Alterar o Acesso | Apenas o proprietário do agente |
 | Alterar **Restringir detalhes de ferramentas** | O proprietário do agente e `owner` e `admin` do espaço de trabalho (apenas membros humanos) |
