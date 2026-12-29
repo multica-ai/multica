@@ -1587,6 +1587,9 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	} else {
+		if err := requireDaemonProfileUnlocked(profile); err != nil {
+			return err
+		}
 		// Nothing answers, but launchd may be between restart attempts of a
 		// job that keeps failing. Release it, or it would keep trying to
 		// start next to the daemon started below.
@@ -1604,6 +1607,31 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 		}
 	}
 	return runDaemonStart(cmd, args)
+}
+
+func daemonProfileLabel(profile string) string {
+	if profile != "" {
+		return fmt.Sprintf("Daemon [%s]", profile)
+	}
+	return "Daemon"
+}
+
+func daemonForceStopHint(profile string) string {
+	if profile != "" {
+		return "multica daemon stop --force --profile " + shellQuoteArg(profile)
+	}
+	return "multica daemon stop --force"
+}
+
+func requireDaemonProfileUnlocked(profile string) error {
+	stopped, err := daemonStopComplete(profile)
+	if err != nil {
+		return fmt.Errorf("check daemon profile lock: %w", err)
+	}
+	if !stopped {
+		return fmt.Errorf("%s is not responding to health checks and its profile lock is held. Try %s", daemonProfileLabel(profile), daemonForceStopHint(profile))
+	}
+	return nil
 }
 
 // --- daemon stop ---
@@ -1625,26 +1653,14 @@ func runDaemonStop(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if !daemonAlive(health) {
-		label := "Daemon"
-		if profile != "" {
-			label = fmt.Sprintf("Daemon [%s]", profile)
-		}
-		stopped, err := daemonStopComplete(profile)
-		if err != nil {
-			return fmt.Errorf("check daemon profile lock: %w", err)
-		}
-		if !stopped {
-			hint := "multica daemon stop --force"
-			if profile != "" {
-				hint += " --profile " + shellQuoteArg(profile)
-			}
-			return fmt.Errorf("%s is not responding to health checks and its profile lock is held. Try %s", label, hint)
+		if err := requireDaemonProfileUnlocked(profile); err != nil {
+			return err
 		}
 		// launchd may be between restart attempts of a job that keeps
 		// failing; release it so this stop holds. Only once the lock is free:
 		// releasing also signals a daemon that is still cleaning up.
 		preventSupervisorRestart(profile)
-		fmt.Fprintf(os.Stderr, "%s is not running.\n", label)
+		fmt.Fprintf(os.Stderr, "%s is not running.\n", daemonProfileLabel(profile))
 		return nil
 	}
 	// The PID to kill comes from whatever answered on this port, so verify it

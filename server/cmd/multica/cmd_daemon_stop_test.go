@@ -373,6 +373,13 @@ func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--force --profile "+profile) {
 		t.Fatalf("stop returned %v, want an unresponsive daemon diagnostic", err)
 	}
+	for _, fg := range []string{"false", "true"} {
+		cmd := newRestartTestCmd(t, profile)
+		_ = cmd.Flags().Set("foreground", fg)
+		if err := runDaemonRestart(cmd, nil); err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--force --profile "+profile) {
+			t.Fatalf("restart(foreground=%s) returned %v, want an unresponsive daemon diagnostic", fg, err)
+		}
+	}
 	// On macOS the release signals the daemon, so a refused stop must not do it.
 	if len(released) != 0 {
 		t.Fatalf("refused stop released supervisor for %q", released)
@@ -388,6 +395,10 @@ func TestDaemonStopReportsHeldLockWithoutHealth(t *testing.T) {
 	}
 	if len(released) != 1 || released[0] != profile {
 		t.Fatalf("stop with no lock holder released %q, want exactly [%q]", released, profile)
+	}
+	released = nil
+	if err := runDaemonRestart(newRestartTestCmd(t, profile), nil); err == nil || !strings.Contains(err.Error(), "not logged in") || len(released) != 1 || released[0] != profile {
+		t.Fatalf("restart with no lock holder = %v (released=%q), want start phase and supervisor release", err, released)
 	}
 }
 

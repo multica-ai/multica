@@ -74,20 +74,20 @@ func runDaemonGC(cmd *cobra.Command, _ []string) error {
 	// explicitly resolving to the same canonical path) and a live daemon is
 	// running for this profile, delegate to its /gc endpoint so in-memory task
 	// and localenv guards remain authoritative.
-	healthPort := resolveHealthPort(profile)
-	probeCtx, probeCancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-	health := checkDaemonHealthOnPort(probeCtx, healthPort)
-	probeCancel()
-	if daemonAlive(health) && daemonIdentityMismatch(health, profile, healthPort) == nil {
-		forwardToDaemon := rootOverride == ""
-		if !forwardToDaemon {
-			if targetRoot, err := resolveWorkspacesRootForProfile(profile, rootOverride); err == nil {
-				if daemonRoot, err := resolveWorkspacesRootForProfile(profile, ""); err == nil && samePath(targetRoot, daemonRoot) {
-					forwardToDaemon = true
-				}
+	targetsProfileRoot := rootOverride == ""
+	if !targetsProfileRoot {
+		if targetRoot, err := resolveWorkspacesRootForProfile(profile, rootOverride); err == nil {
+			if daemonRoot, err := resolveWorkspacesRootForProfile(profile, ""); err == nil && samePath(targetRoot, daemonRoot) {
+				targetsProfileRoot = true
 			}
 		}
-		if forwardToDaemon {
+	}
+	if targetsProfileRoot {
+		healthPort := resolveHealthPort(profile)
+		probeCtx, probeCancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+		health := checkDaemonHealthOnPort(probeCtx, healthPort)
+		probeCancel()
+		if daemonAlive(health) && daemonIdentityMismatch(health, profile, healthPort) == nil {
 			report, statusCode, err := requestDaemonGC(cmd.Context(), healthPort, opts)
 			if err == nil {
 				return renderDaemonGCReport(os.Stdout, report, output)
@@ -99,6 +99,19 @@ func runDaemonGC(cmd *cobra.Command, _ []string) error {
 				fmt.Fprintf(os.Stderr, "warning: running daemon does not support /gc; running read-only local dry-run preview\n")
 			} else {
 				return fmt.Errorf("daemon gc request failed: %w", err)
+			}
+		} else {
+			stopped, err := daemonStopComplete(profile)
+			if err != nil {
+				if !dryRun {
+					return fmt.Errorf("check daemon profile lock: %w", err)
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not check %s profile lock (%v); running read-only local dry-run preview\n", daemonProfileLabel(profile), err)
+			} else if !stopped {
+				if !dryRun {
+					return fmt.Errorf("%s is not responding to health checks and its profile lock is held; wait for it to exit, preview with --dry-run, or try %s", daemonProfileLabel(profile), daemonForceStopHint(profile))
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s is not responding to health checks and its profile lock is held; running read-only local dry-run preview\n", daemonProfileLabel(profile))
 			}
 		}
 	}

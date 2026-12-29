@@ -231,3 +231,75 @@ func TestDaemonGC_ForwardsToRunningDaemon(t *testing.T) {
 		t.Fatalf("expected explicit --workspaces-root matching daemon root to forward via /gc, got %+v", report2)
 	}
 }
+
+func TestDaemonGC_ProfileLockGuard(t *testing.T) {
+	runGC := func(t *testing.T, profile string, dryRun bool, root string) (string, string, error) {
+		var errBuf bytes.Buffer
+		cmd := daemonStatusCmdFor(t, profile, "json")
+		cmd.SetContext(t.Context())
+		cmd.SetErr(&errBuf)
+		cmd.Flags().Bool("dry-run", dryRun, "")
+		cmd.Flags().Bool("artifacts-only", true, "")
+		cmd.Flags().String("workspaces-root", root, "")
+		out, err := captureStdout(t, func() error { return runDaemonGC(cmd, nil) })
+		return out, errBuf.String(), err
+	}
+	assertDryRun := func(t *testing.T, profile, warn, artifact string) {
+		out, errOut, err := runGC(t, profile, true, "")
+		var r daemon.ManualGCReport
+		if _, statErr := os.Stat(artifact); err != nil || statErr != nil || !strings.Contains(errOut, warn) || json.Unmarshal([]byte(out), &r) != nil || !r.DryRun || r.TotalBytesReclaimed != 256 {
+			t.Fatalf("dry-run: err=%v, stat=%v, stderr=%q, stdout=%q", err, statErr, errOut, out)
+		}
+	}
+	setup := func(t *testing.T, profile string, health map[string]any) (string, string) {
+		clearDaemonTaskEnv(t)
+		t.Setenv("MULTICA_WORKSPACES_ROOT", "")
+		mkProfiles(t, profile)
+		serveHealthAs(t, profile, health)
+		root, _ := resolveWorkspacesRootForProfile(profile, "")
+		return root, filepath.Join(seedCLIGCTaskDir(t, root, "ws-cli", "task1111"), "workdir", "node_modules", "pkg.js")
+	}
+	for _, tc := range []struct {
+		name, profile string
+		health        map[string]any
+	}{
+		{"held_lock", "gc-no-health-test", map[string]any{"status": "stopped"}},
+		{"identity_mismatch", "gc-mismatch-test", map[string]any{"profile": "other-profile"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, artifact := setup(t, tc.profile, tc.health)
+			child, release := startStopLockHolder(t, tc.profile, false)
+			for _, arg := range []string{"", root} {
+				if _, _, err := runGC(t, tc.profile, false, arg); err == nil || !strings.Contains(err.Error(), "profile lock") || !strings.Contains(err.Error(), "--dry-run") || !strings.Contains(err.Error(), "--force --profile "+tc.profile) {
+					t.Fatalf("apply(root=%q) = %v, want profile-lock refusal", arg, err)
+				}
+			}
+			if tc.name == "held_lock" {
+				otherRoot := t.TempDir()
+				otherMod := filepath.Join(seedCLIGCTaskDir(t, otherRoot, "ws-cli", "task2222"), "workdir", "node_modules")
+				_, _, err := runGC(t, tc.profile, false, otherRoot)
+				if _, statErr := os.Stat(otherMod); err != nil || !os.IsNotExist(statErr) {
+					t.Fatalf("unrelated root apply: err=%v, stat=%v", err, statErr)
+				}
+			}
+			assertDryRun(t, tc.profile, "profile lock", artifact)
+			if err := os.WriteFile(release, nil, 0o600); err != nil || child.Wait() != nil {
+				t.Fatalf("release lock holder: %v", err)
+			}
+			_, _, err := runGC(t, tc.profile, false, "")
+			if _, statErr := os.Stat(artifact); err != nil || !os.IsNotExist(statErr) {
+				t.Fatalf("apply after release: err=%v, stat=%v", err, statErr)
+			}
+		})
+	}
+	t.Run("lock_probe_error", func(t *testing.T) {
+		_, artifact := setup(t, "gc-lock-err-test", map[string]any{"status": "stopped"})
+		if err := os.MkdirAll(filepath.Join(daemonDirForProfile("gc-lock-err-test"), "daemon.lock"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := runGC(t, "gc-lock-err-test", false, ""); err == nil || !strings.Contains(err.Error(), "check daemon profile lock") {
+			t.Fatalf("apply with lock error = %v, want check daemon profile lock", err)
+		}
+		assertDryRun(t, "gc-lock-err-test", "could not check", artifact)
+	})
+}
