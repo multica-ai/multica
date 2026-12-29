@@ -53,21 +53,21 @@ func (b *accountEmailOutbox) last(t *testing.T) service.OutboundEmail {
 	return b.sent[len(b.sent)-1]
 }
 
-// installAccountStates turns on the deleted-account check for the duration
+// installAccountStates turns on the account state check for the duration
 // of a test, backed by the test database.
 func installAccountStates(t *testing.T) {
 	t.Helper()
 	prev := auth.ActiveAccountStates()
-	auth.SetAccountStates(auth.NewAccountStates(nil, func(ctx context.Context, userID string) (bool, error) {
+	auth.SetAccountStates(auth.NewAccountStates(nil, func(ctx context.Context, userID string) (auth.AccountState, error) {
 		id, err := uuid.Parse(userID)
 		if err != nil {
-			return false, nil
+			return auth.AccountLive, nil
 		}
-		deletedAt, err := testHandler.Queries.GetUserDeletedAt(ctx, pgtype.UUID{Bytes: id, Valid: true})
+		row, err := testHandler.Queries.GetUserAccountState(ctx, pgtype.UUID{Bytes: id, Valid: true})
 		if isNotFound(err) {
-			return false, nil
+			return auth.AccountLive, nil
 		}
-		return deletedAt.Valid, err
+		return auth.AccountStateOf(row.DeletedAt.Valid, row.SuspendedAt.Valid), err
 	}))
 	t.Cleanup(func() { auth.SetAccountStates(prev) })
 }

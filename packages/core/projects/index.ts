@@ -35,6 +35,14 @@ export {
   type ProjectListFilters,
 } from "./stores/view-store";
 export {
+  PROJECTS_FEATURE_INTRO_STORAGE_KEY,
+  isStandaloneNewProjectWorkspace,
+  subscribeProjectsFeatureIntroStorage,
+  useProjectsFeatureIntroSeen,
+  useProjectsFeatureIntroStore,
+  type ProjectsFeatureIntroState,
+} from "./feature-intro-store";
+export {
   projectResourceKeys,
   projectResourcesOptions,
   useCreateProjectResource,
