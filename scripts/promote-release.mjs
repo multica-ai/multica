@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,10 @@ export const channels = [
 const macUpdateConfig = "Multica.app/Contents/Resources/app-update.yml";
 // A ZIP's file list is at its end; for the macOS app it takes about 85 KB.
 const zipTailBytes = 1024 * 1024;
+
+// Everything people download: CLI archives under both names, and the Desktop
+// packages with their blockmaps.
+const isDownload = (asset) => asset.state === "uploaded" && /^multica[-_]/.test(asset.name);
 
 function stableVersion(tag) {
   if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) {
@@ -117,17 +122,38 @@ export async function validateRelease(tag, release, assets, readMetadata, readZi
       }
     }
   }
-  if (!uploaded.has("checksums.txt")) problems.push("Missing checksums.txt");
+  for (const { name, digest } of assets.filter(isDownload)) {
+    if (!/^sha256:[a-f0-9]{64}$/.test(digest)) problems.push(`Missing SHA-256 digest for ${name}`);
+  }
   return problems;
+}
+
+// GoReleaser's checksums.txt predates the Desktop uploads and lists only the CLI
+// archives. Rebuild it from the digests GitHub computes for the uploaded files,
+// in the same format, because shipped CLI and Desktop clients parse it.
+function checksumManifest(assets) {
+  return assets.filter(isDownload)
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map(({ name, digest }) => `${digest.slice("sha256:".length)}  ${name}\n`)
+    .join("");
 }
 
 // All callers run in the workflow's single stable-channel concurrency group.
 // Missing uploads are a normal waiting state; malformed API/auth responses fail.
-export async function promoteRelease({ tag, getRelease, getAssets, readMetadata, readZipTail, getLatest, promote }) {
+export async function promoteRelease({ tag, getRelease, getAssets, readMetadata, readZipTail, uploadChecksums, getLatest, promote }) {
   stableVersion(tag);
   const release = await getRelease(tag);
-  const problems = await validateRelease(tag, release, await getAssets(release.id), readMetadata, readZipTail);
+  const assets = await getAssets(release.id);
+  const problems = await validateRelease(tag, release, assets, readMetadata, readZipTail);
   if (problems.length) return { status: "waiting", problems };
+  // Publish before promoting, so Latest never points at a CLI-only manifest. An
+  // absent manifest is not a blocker: replacing one deletes it first, and a retry
+  // after a failed upload has to be able to put it back.
+  const checksums = checksumManifest(assets);
+  const published = assets.find((asset) => asset.name === "checksums.txt");
+  if (published?.digest !== `sha256:${createHash("sha256").update(checksums).digest("hex")}`) {
+    await uploadChecksums(tag, checksums);
+  }
   // Read Latest immediately before writing it, inside the serialized job.
   const latest = await getLatest();
   if (!isNewer(tag, latest)) return { status: "skipped", latest };
@@ -156,6 +182,16 @@ export async function main() {
         "-H", `Range: bytes=${start}-${asset.size - 1}`], "buffer");
       if (tail.length !== asset.size - start) throw new Error(`Incomplete download of ${asset.name}`);
       return tail;
+    },
+    uploadChecksums: (tag, checksums) => {
+      const dir = mkdtempSync(join(tmpdir(), "promote-release-"));
+      try {
+        const path = join(dir, "checksums.txt");
+        writeFileSync(path, checksums);
+        gh(["release", "upload", tag, path, "--repo", repo, "--clobber"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
     getLatest: () => {
       try { return api("releases/latest").tag_name; }

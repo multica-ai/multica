@@ -21,6 +21,12 @@ describe("comment trigger outcomes", () => {
     expect(parsed.map((o) => o.target_id)).toEqual(["a1", "s1"]);
   });
 
+  it("keeps the source of a refused implicit route, and the entry when it is malformed", () => {
+    const outcome = { target_type: "agent", target_id: "a1", status: "blocked", reason_code: "invocation_not_allowed" };
+    const parsed = parseCommentTriggerOutcomes([{ ...outcome, source: "thread_parent" }, { ...outcome, source: 7 }]);
+    expect(parsed.map((o) => o.source)).toEqual(["thread_parent", undefined]);
+  });
+
   it("returns [] for a missing / non-array field (older server)", () => {
     expect(parseCommentTriggerOutcomes(undefined)).toEqual([]);
     expect(parseCommentTriggerOutcomes(null)).toEqual([]);

@@ -1801,6 +1801,7 @@ export const CommentTriggerOutcomeSchema = z.object({
   status: z.string().default(""),
   reason_code: z.string().default(""),
   task_id: z.uuid().optional().catch(undefined),
+  source: z.string().optional().catch(undefined),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({

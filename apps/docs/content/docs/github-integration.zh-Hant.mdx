@@ -167,7 +167,7 @@ Repository permissions：
 | Issues | 選用。授予 Read and write 後，使用**託管 Bot 身分**的 AI 代理可以在 GitHub issue 留言或將其關閉。只有安裝授予了該權限，AI 代理權杖才會包含它。 |
 | Checks | Read-only；用於顯示 CI 狀態。也會傳給**託管 Bot 身分**的 AI 代理權杖，讓 AI 代理讀取 check run |
 | Commit statuses | Read-only；用於彙總 legacy status 形式的 CI。也會傳給**託管 Bot 身分**的 AI 代理權杖 |
-| Actions | 可選，Read-only 或 Read and write；同一提交上，被同一工作流的新執行取代的已取消執行不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌；授予 Read and write 後，AI 代理還能重新執行或取消工作流執行 |
+| Actions | 可選，Read-only 或 Read and write；同一提交上，被同一工作流的新執行取代的已取消執行和失敗作業不再計入 CI 狀態。也讓**託管 Bot 身分**的 AI 代理能讀取工作流執行和日誌；授予 Read and write 後，AI 代理還能重新執行或取消工作流執行 |
 | Workflows | 推薦，Read and write；讓**託管 Bot 身分**的 AI 代理能夠建立或更新 `.github/workflows/` CI 工作流檔案。安裝授予後預設自動透傳給 AI 代理權杖 |
 
 訂閱以下事件：
@@ -175,7 +175,9 @@ Repository permissions：
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用於觸發 CI 與可合併性重新整理。
 
-僅取得 PR 快照時透過 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 權限；啟用**託管 Bot 身分**則需要 Contents 與 Pull requests 的寫入權限（Issues 寫入權限可選）。授予可選的 Actions 權限後，還會讀取該提交的工作流執行記錄；未授予時，即使同一工作流的新執行已通過，被取消的舊執行仍按失敗計算。由 webhook、CI 事件和定期掃描觸發的更新只讀取關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR，因此其他 PR 較多的安裝，其 API 速率限制消耗也會相應減少。
+僅取得 PR 快照時透過 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 權限；啟用**託管 Bot 身分**則需要 Contents 與 Pull requests 的寫入權限（Issues 寫入權限可選）。授予可選的 Actions 權限後，還會讀取該提交的工作流執行記錄；未授予時，即使同一工作流的新執行已通過，舊執行中的取消和失敗仍按失敗計算。由 webhook、CI 事件和定期掃描觸發的更新只讀取關聯到 Multica 任務、或有對話喚醒在等待其檢查結束的 PR，因此其他 PR 較多的安裝，其 API 速率限制消耗也會相應減少。
+
+授予 Actions 權限後，同一工作流針對同一事件和同一 PR 的新執行還在進行時，CI 狀態保持進行中；同名作業在新執行中通過後，先前的失敗不再計入。以下情況仍按失敗計算：新執行略過了該作業、同一次執行中有多個同名作業，或有其他開啟的 PR 使用同一個來源分支。
 
 <Callout type="warning">
 這裡需要的是 **Webhook secret**，不是 OAuth Client secret。兩邊填寫的 Webhook secret 不一致時，GitHub delivery 會返回 `401 invalid signature`。

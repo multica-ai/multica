@@ -53,7 +53,9 @@ func (h *Handler) noteCommentTriggerOutcomes(ctx context.Context, issue db.Issue
 	// Labels come only from the submitted text. Resolving a denied target's
 	// name or runtime here would reveal information the caller cannot access.
 	for _, outcome := range outcomes {
-		if outcome.Status != DispatchBlocked {
+		// Implicit routes have no mention in the text. Report the refusal to
+		// the author without posting a public notice on every reply.
+		if outcome.Status != DispatchBlocked || outcome.Source != "" {
 			continue
 		}
 		reason := message(outcome.ReasonCode)

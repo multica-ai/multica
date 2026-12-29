@@ -22,6 +22,7 @@ import (
 
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
 	"github.com/multica-ai/multica/server/pkg/redact"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 // codexBlockedArgs are flags hardcoded by the daemon that must not be
@@ -203,6 +204,13 @@ const CodexHandshakeTimeoutMarker = "codex app-server handshake timeout"
 // CodexGuardianRateLimitMarker identifies an in-turn approval retry loop that
 // the adapter stopped after repeated reviewer failures.
 const CodexGuardianRateLimitMarker = "codex Guardian approval rate-limit circuit open"
+
+// codexRoutingTimeoutError is how Codex reports that looking up the backend of
+// the signed-in ChatGPT workspace timed out. Codex does the lookup before each
+// model request and spends its own reconnects first, so a turn that ends on it
+// could not reach the provider. A failed remote compaction puts its own label
+// in front of the same sentence.
+const codexRoutingTimeoutError = "workspace routing discovery timed out"
 
 const codexGuardianRateLimitThreshold = 2
 const codexGuardianReviewDedupWindow = 32
@@ -1168,7 +1176,7 @@ func (b *codexBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 				// The stalled attempt already reached turn/started, so the prior
 				// thread may hold the submitted input or an unfinished turn.
 				// Resuming it again could duplicate that input; start a fresh
-				// thread instead and keep ResumeExpected so codexTurnInput
+				// thread instead and keep ResumeExpected so turnText
 				// prepends the caller's continuity notice about the lost
 				// context.
 				if attemptOpts.ResumeSessionID != "" {
@@ -1657,14 +1665,11 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 		// Whether that notice asks the agent to tell the USER is the caller's
 		// call, not ours: it depends on whether this surface's conversation is
 		// still readable, which this package cannot see (MUL-5722).
-		selectedPrompt := prompt
-		if opts.ResumeExpected && !resumed && opts.FreshFallbackPrompt != "" {
-			selectedPrompt = opts.FreshFallbackPrompt
-		}
-		turnPrompt := b.skillTurnPrompt(runCtx, c, selectedPrompt, opts)
+		prompt, opts.SkillInvocation = opts.promptForSession(prompt, resumed)
+		turnPrompt := b.skillTurnPrompt(runCtx, c, prompt, opts)
 		turnParams := map[string]any{
 			"threadId": threadID,
-			"input":    codexTurnInputWithFallback(turnPrompt, "", opts.ResumeExpected, resumed, opts.ResumeContinuityNotice),
+			"input":    opts.codexTurnInput(turnPrompt, resumed),
 		}
 		// Per-turn reasoning override. Mirrors the per-thread injection in
 		// startOrResumeThread; keeping both in sync is enforced by the
@@ -2070,7 +2075,18 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 
 		outputMu.Lock()
 		finalOutput := codexDeliverableOutput(output)
+		toolObserved := output.toolObserved
 		outputMu.Unlock()
+
+		// Tag the failure as retryable only when Codex itself ended the turn on
+		// a routing timeout and no tool or subagent started: resuming the
+		// session does not undo a call that already ran. A process exit is
+		// excluded because its error text carries unrelated stderr.
+		if finalStatus == "failed" && processExitErr == nil &&
+			strings.HasSuffix(finalError, codexRoutingTimeoutError) &&
+			!toolObserved && !c.hasUnfinishedBackgroundWork() {
+			finalError = taskfailure.CodexRoutingFailurePrefix + ": " + finalError
+		}
 
 		// Codex sometimes omits usage from JSON-RPC notifications, and can also
 		// omit the configured model when the agent relies on Codex's default.
@@ -2143,35 +2159,8 @@ func resolveCodexHandshakeTimeouts(opts ExecOptions) (time.Duration, time.Durati
 	return handshakeTimeout, threadHandshakeTimeout
 }
 
-// The continuity notice this backend prepends is supplied by the caller via
-// ExecOptions.ResumeContinuityNotice rather than written here. It used to be a
-// constant in this file that mirrored the daemon's, which meant two hand-kept
-// copies of the same paragraph and no way for this package to know which
-// surface it was running on — the wording is only correct if you know whether
-// the conversation is still readable (MUL-5722).
-
-// codexTurnInput builds the input content for the first turn/start. When a
-// resume was expected (resumeExpected) but the backend landed on a fresh thread
-// (!resumed), it prepends the caller's continuity notice so the run does not
-// silently continue as new. The notice is folded into the same text block as
-// the prompt to stay within the single-text-block turn input Codex accepts.
-//
-// An empty notice means the caller has already disclosed the loss in the prompt
-// itself, so this must add nothing — that is the whole guard against a turn
-// carrying the same paragraph twice.
-func codexTurnInput(prompt string, resumeExpected, resumed bool, notice string) []map[string]any {
-	return codexTurnInputWithFallback(prompt, "", resumeExpected, resumed, notice)
-}
-
-func codexTurnInputWithFallback(prompt, freshFallbackPrompt string, resumeExpected, resumed bool, notice string) []map[string]any {
-	text := prompt
-	if resumeExpected && !resumed {
-		if freshFallbackPrompt != "" {
-			text = freshFallbackPrompt
-		}
-		text = notice + text
-	}
-	return []map[string]any{{"type": "text", "text": text}}
+func (o *ExecOptions) codexTurnInput(prompt string, resumed bool) []map[string]any {
+	return []map[string]any{{"type": "text", "text": o.turnText(prompt, resumed)}}
 }
 
 // codexProjectDocMaxBytes replaces Codex's project_doc_max_bytes (32 KiB by
@@ -2194,7 +2183,7 @@ func codexThreadConfig() map[string]any {
 // transport/process failures fail fast because the app-server can no longer
 // answer a fresh start request. The returned threadID is what subsequent
 // turn/start calls must reference, and resumed indicates whether the prior
-// thread was picked up (only useful for logging).
+// thread was picked up so the caller can select the correct turn input.
 func (c *codexClient) startOrResumeThread(ctx context.Context, opts ExecOptions, logger *slog.Logger) (string, bool, error) {
 	if priorThreadID := opts.ResumeSessionID; priorThreadID != "" {
 		// thread/resume reuses the thread's persisted model and reasoning
@@ -2658,6 +2647,8 @@ type codexOutputSelection struct {
 	// startedToolCalls holds the call IDs whose start this turn observed, so
 	// their end can be told apart from an end that arrives without one.
 	startedToolCalls map[string]struct{}
+	// toolObserved is set by any tool call start or end in this turn.
+	toolObserved bool
 }
 
 func (s *codexOutputSelection) observeAgentMessage(text, phase string) {
@@ -2684,6 +2675,7 @@ func (s *codexOutputSelection) observeAgentMessage(text, phase string) {
 // The transcript is untouched: the text already reached the message channel,
 // and the clearing only affects what Result.Output may still adopt.
 func (s *codexOutputSelection) observeToolActivity(callID string, started bool) {
+	s.toolObserved = true
 	if started {
 		if callID != "" {
 			if s.startedToolCalls == nil {

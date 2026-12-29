@@ -152,14 +152,18 @@ func runAuthLogin(cmd *cobra.Command, args []string) error {
 //   - hosted / public app URL: browser and CLI are on the same machine,
 //     localhost works.
 //   - self-host, CLI on server box: same as above.
+//   - self-host, CLI on server box over SSH: the browser is on the user's
+//     own computer, where localhost is not the server. Use the server's LAN
+//     IP, which that browser already reaches to open the app, but only when
+//     the server allows private callbacks; the web app rejects them otherwise.
 //   - self-host, CLI on a different LAN box: the callback URL must point at
 //     the CLI's own LAN IP, not the server's.
 //   - routes through a virtual adapter: the detected address may not be a
 //     supported callback host; ask the user to supply --callback-host.
 //
-// detectOutbound is injected so tests can exercise the routing decisions
-// without real network calls.
-func resolveCallbackBinding(flagHost, serverURL, appURL string, detectOutbound func(string) net.IP) (callbackHost, bindAddr string, err error) {
+// allowsPrivateCallback and detectOutbound are injected so tests can exercise
+// the routing decisions without real network calls.
+func resolveCallbackBinding(flagHost, serverURL, appURL string, remoteSSH bool, allowsPrivateCallback func(string) bool, detectOutbound func(string) net.IP) (callbackHost, bindAddr string, err error) {
 	// Explicit flag always wins. Bind on all interfaces so the browser can
 	// reach us regardless of which interface the host name resolves to.
 	if h := strings.TrimSpace(flagHost); h != "" {
@@ -188,6 +192,9 @@ func resolveCallbackBinding(flagHost, serverURL, appURL string, detectOutbound f
 		return appIP.String(), "0.0.0.0", nil
 	}
 	if cliIP.Equal(appIP) {
+		if remoteSSH && allowsPrivateCallback(serverURL) {
+			return appIP.String(), "0.0.0.0", nil
+		}
 		return "localhost", "127.0.0.1", nil
 	}
 	if !isSupportedCallbackHost(cliIP.String()) {
@@ -207,6 +214,19 @@ func isSupportedCallbackHost(host string) bool {
 
 func callbackHostError(host string) error {
 	return fmt.Errorf("cannot use %q as the login callback host: the web app accepts loopback hosts (localhost, 127.0.0.1, [::1]) by default, or RFC 1918 IPv4 addresses when the server sets ALLOW_PRIVATE_CLI_CALLBACK=true. If the browser runs on this machine, retry with --callback-host 127.0.0.1; otherwise enable ALLOW_PRIVATE_CLI_CALLBACK=true on the server and use --callback-host <this-machine-LAN-IP>, or sign in with multica login --remote or multica login --token", host)
+}
+
+// serverAllowsPrivateCallback reports whether the server set
+// ALLOW_PRIVATE_CLI_CALLBACK=true. A failed lookup or a server that does not
+// report the setting counts as no, which keeps the loopback callback.
+func serverAllowsPrivateCallback(serverURL string) bool {
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+	var config struct {
+		AllowPrivateCLICallback bool `json:"allow_private_cli_callback"`
+	}
+	err := cli.NewAPIClient(serverURL, "", "").GetJSON(ctx, "/api/config", &config)
+	return err == nil && config.AllowPrivateCLICallback
 }
 
 // urlPrivateIP returns the hostname of rawURL parsed as an RFC 1918 IP, or
@@ -261,7 +281,8 @@ func runAuthLoginBrowser(cmd *cobra.Command) error {
 	appURL := resolveAppURL(cmd)
 
 	flagHost := callbackHostFlagValue(cmd)
-	callbackHost, bindAddr, err := resolveCallbackBinding(flagHost, serverURL, appURL, detectOutboundIP)
+	remoteSSH := runningInSSHSession()
+	callbackHost, bindAddr, err := resolveCallbackBinding(flagHost, serverURL, appURL, remoteSSH, serverAllowsPrivateCallback, detectOutboundIP)
 	if err != nil {
 		return err
 	}
@@ -322,7 +343,7 @@ func runAuthLoginBrowser(cmd *cobra.Command) error {
 	if err := openBrowser(loginURL); err != nil {
 		fmt.Fprintf(os.Stderr, "Could not open browser automatically.\n")
 	}
-	fmt.Fprint(os.Stderr, browserLoginInstructions(loginURL, callbackHost, port, runningInSSHSession()))
+	fmt.Fprint(os.Stderr, browserLoginInstructions(loginURL, callbackHost, port, remoteSSH))
 
 	// Wait for the JWT from the callback (timeout 5 minutes).
 	var jwtToken string
@@ -437,7 +458,7 @@ func browserLoginInstructions(loginURL, callbackHost string, port int, remoteSSH
 		fmt.Fprintf(&b, "\nRemote SSH session detected. Before opening that URL on your local computer, forward the callback port in another terminal:\n  ssh -L %d:127.0.0.1:%d <user>@<remote-host>\nThen open the URL above in your local browser.\nOr press Ctrl+C and run multica login --remote to sign in by pasting a code instead.\n", port, port)
 	}
 	if !callbackHostIsLoopback(callbackHost) {
-		fmt.Fprintf(&b, "\nThe browser will send your login to this machine's LAN address (%s). The web app accepts that only when the server sets ALLOW_PRIVATE_CLI_CALLBACK=true. If the browser says the callback address is not allowed, press Ctrl+C and either run multica login --callback-host 127.0.0.1 through an SSH port forward, or sign in with multica login --remote or multica login --token.\n", callbackHost)
+		fmt.Fprintf(&b, "\nThe browser will send your login to this machine's LAN address (%s). The web app accepts that only when the server sets ALLOW_PRIVATE_CLI_CALLBACK=true. If the browser cannot reach that address or says it is not allowed, press Ctrl+C and either run multica login --callback-host 127.0.0.1 through an SSH port forward, or sign in with multica login --remote or multica login --token.\n", callbackHost)
 	}
 	fmt.Fprintln(&b, "\nWaiting for authentication...")
 	return b.String()

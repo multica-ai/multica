@@ -445,7 +445,7 @@ describe("appendCreatedComment", () => {
     qc.setQueryData<TimelineEntry[]>(key, [earlier, inFlight("optimistic-1")]);
     useFailedCommentsStore
       .getState()
-      .markFailed("optimistic-1", { content: sent, error: "Send failed" });
+      .markFailed("optimistic-1", { content: sent, idempotencyKey: "key-1", error: "Send failed" });
 
     appendCreatedComment(qc, wsId, issueId, confirmed);
 

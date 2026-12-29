@@ -52,8 +52,8 @@ type RunOrigin int
 const (
 	// OriginDerived: the executor was worked out from the issue — its assignee
 	// on assign or status change, its squad's leader, the parent of a finished
-	// sub-issue, a retry of an earlier run. Refused in Triage and while the
-	// issue has unfinished blockers.
+	// sub-issue, a retry of any of those. Refused in Triage and while the issue
+	// has unfinished blockers.
 	OriginDerived RunOrigin = iota
 	// OriginNamed: a person or agent named this agent — an @mention, a reply
 	// to something it said, or a conversation continuation. Allowed in Triage
@@ -112,6 +112,18 @@ func guardIssueNotInTriage(ctx context.Context, q *db.Queries, issueID pgtype.UU
 	}
 
 	return nil
+}
+
+// guardAutoRetry is the queue door for an automatic retry of parent. Blockers
+// hold assignment-driven starts rather than comments, so a run that answers a
+// comment is retried past them just as it was admitted past them. Triage
+// refuses every automatic retry, including one of a named run.
+func guardAutoRetry(ctx context.Context, q *db.Queries, parent db.AgentTaskQueue) error {
+	origin := OriginDerived
+	if parent.TriggerCommentID.Valid {
+		origin = OriginCommentAssignee
+	}
+	return guardIssueNotInTriage(ctx, q, parent.IssueID, origin)
 }
 
 // TriageContextType marks a task as a Triage run in its context JSONB

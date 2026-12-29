@@ -172,6 +172,9 @@ export interface CommentTriggerOutcome {
   status: CommentTriggerStatus | string;
   reason_code: string;
   task_id?: string;
+  // Set only when the comment named no one and the agent it would have started
+  // on its own refused the author. Older servers omit it and stay silent.
+  source?: "issue_assignee" | "thread_parent" | string;
 }
 
 export type CommentTriggerSource =
