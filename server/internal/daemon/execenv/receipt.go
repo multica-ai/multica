@@ -88,11 +88,14 @@ func SkillDeliveryLocation(workDir, provider string) string {
 // SkillReceipt describes a complete materialized skill package. Available is
 // false if any declared file could not be read; no partial fingerprint is used.
 type SkillReceipt struct {
-	Name      string
-	Path      string
-	Bytes     int
-	SHA256    string
-	Available bool
+	SkillID      string
+	RevisionID   string
+	SkillVersion int32
+	Name         string
+	Path         string
+	Bytes        int
+	SHA256       string
+	Available    bool
 }
 
 // SkillReceipts snapshots the actual prepared files, including frontmatter
@@ -114,15 +117,20 @@ func (e *Environment) SkillReceipts(provider string, skills []SkillContextForEnv
 			Name: skill.Name,
 			Path: SkillDeliveryLocation(e.WorkDir, provider) + "/" + skill.Name + "/SKILL.md",
 		}
-		paths := map[string]struct{}{"SKILL.md": {}}
+		versioned := skill.ID != "" && skill.RevisionID != "" && skill.SkillVersion > 0
+		expected := map[string]string{"SKILL.md": ""}
+		if versioned {
+			// Compare against the same frontmatter rewrite used by the writer.
+			expected["SKILL.md"] = ensureSkillFrontmatter(skill.Content, skill.Name, skill.Description)
+		}
 		for _, f := range skill.Files {
 			if skillpkg.IsReservedContentPath(f.Path) {
 				continue
 			}
-			paths[filepath.ToSlash(filepath.Clean(f.Path))] = struct{}{}
+			expected[filepath.ToSlash(filepath.Clean(f.Path))] = f.Content
 		}
-		ordered := make([]string, 0, len(paths))
-		for path := range paths {
+		ordered := make([]string, 0, len(expected))
+		for path := range expected {
 			ordered = append(ordered, path)
 		}
 		sort.Strings(ordered)
@@ -133,6 +141,11 @@ func (e *Environment) SkillReceipts(provider string, skills []SkillContextForEnv
 			if err != nil {
 				available = false
 				break
+			}
+			// Keep the actual fingerprint even if a local edit broke the
+			// link between the prepared files and the saved snapshot.
+			if versioned && string(data) != expected[path] {
+				versioned = false
 			}
 			// Frame sorted relative paths and file lengths so changes to any
 			// file (or filename) affect the package hash unambiguously.
@@ -146,6 +159,9 @@ func (e *Environment) SkillReceipts(provider string, skills []SkillContextForEnv
 		}
 		if available {
 			r.Available = true
+			if versioned {
+				r.SkillID, r.RevisionID, r.SkillVersion = skill.ID, skill.RevisionID, skill.SkillVersion
+			}
 			r.SHA256 = hex.EncodeToString(hash.Sum(nil))[:12]
 		} else {
 			r.Bytes = 0

@@ -8,7 +8,7 @@ import (
 
 func TestSkillReceiptIncludesWrittenSupportingFiles(t *testing.T) {
 	env := &Environment{WorkDir: t.TempDir()}
-	skills := []SkillContextForEnv{{Name: "check", Content: "Check it.", Files: []SkillFileContextForEnv{
+	skills := []SkillContextForEnv{{ID: "skill", RevisionID: "saved", SkillVersion: 1, Name: "check", Content: "Check it.", Files: []SkillFileContextForEnv{
 		{Path: "b.md", Content: "two"},
 		{Path: "a.md", Content: "one"},
 		{Path: "./SKILL.md", Content: "duplicate primary content is not written"},
@@ -21,6 +21,9 @@ func TestSkillReceiptIncludesWrittenSupportingFiles(t *testing.T) {
 	primary, err := os.ReadFile(filepath.Join(dir, "check", "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if before.SkillID != "skill" || before.RevisionID != "saved" || before.SkillVersion != 1 {
+		t.Fatalf("missing source version: %+v", before)
 	}
 	if !before.Available || before.Bytes != len(primary)+6 || len(before.SHA256) != 12 {
 		t.Fatalf("receipt = %+v, primary bytes = %d", before, len(primary))
@@ -37,13 +40,16 @@ func TestSkillReceiptIncludesWrittenSupportingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := env.SkillReceipts("kiro", skills)[0]
+	if after.SkillID != "" || after.RevisionID != "" || after.SkillVersion != 0 {
+		t.Fatalf("changed file attributed to its original version: %+v", after)
+	}
 	if after.SHA256 == before.SHA256 || after.Bytes != before.Bytes {
 		t.Fatalf("supporting-file change: before=%+v after=%+v", before, after)
 	}
 	if err := os.Remove(filepath.Join(dir, "check", "a.md")); err != nil {
 		t.Fatal(err)
 	}
-	if missing := env.SkillReceipts("kiro", skills)[0]; missing.Available || missing.SHA256 != "" || missing.Bytes != 0 {
+	if missing := env.SkillReceipts("kiro", skills)[0]; missing.Available || missing.SHA256 != "" || missing.Bytes != 0 || missing.RevisionID != "" {
 		t.Fatalf("partial package got a fingerprint: %+v", missing)
 	}
 }

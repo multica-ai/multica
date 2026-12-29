@@ -100,3 +100,25 @@ func testSkillBundle() SkillData {
 	bundle.Files[0].SizeBytes = ref.Files[0].SizeBytes
 	return bundle
 }
+
+// Restoring A after A -> B reuses A's bytes under a new history ID.
+func TestSkillBundleCacheUsesClaimRevision(t *testing.T) {
+	cache := NewSkillBundleCache(t.TempDir())
+	bundle := testSkillBundle()
+	bundle.RevisionID, bundle.SkillVersion = "first", 1
+	if err := cache.Store("ws-1", bundle); err != nil {
+		t.Fatal(err)
+	}
+	ref := skillRefFromBundle(bundle)
+	ref.RevisionID, ref.SkillVersion = "restored", 3
+	got, ok := cache.Load("ws-1", ref)
+	if !ok || got.RevisionID != "restored" || got.SkillVersion != 3 || got.Content != bundle.Content {
+		t.Fatalf("restored claim: hit=%t bundle=%+v", ok, got)
+	}
+	// A server without version metadata must not inherit an earlier claim's ID.
+	ref.RevisionID, ref.SkillVersion = "", 0
+	got, ok = cache.Load("ws-1", ref)
+	if !ok || got.RevisionID != "" || got.SkillVersion != 0 {
+		t.Fatalf("legacy claim: hit=%t bundle=%+v", ok, got)
+	}
+}

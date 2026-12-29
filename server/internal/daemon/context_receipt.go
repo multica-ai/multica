@@ -79,6 +79,9 @@ type ContextReceipt struct {
 
 // ContextReceiptSource is one row of the receipt.
 type ContextReceiptSource struct {
+	SkillID         string `json:"skill_id,omitempty"`
+	RevisionID      string `json:"revision_id,omitempty"`
+	SkillVersion    int32  `json:"skill_version,omitempty"`
 	Kind            string `json:"kind"`
 	Name            string `json:"name,omitempty"`
 	Bytes           int    `json:"bytes"`
@@ -238,6 +241,7 @@ func buildContextReceipt(in contextReceiptInput) ContextReceipt {
 		if skill.Available {
 			// Materialization is confirmed, discovery has not been probed.
 			source.Delivery, source.Load = ReceiptDeliveryFile, ReceiptLoadUnverified
+			source.SkillID, source.RevisionID, source.SkillVersion = skill.SkillID, skill.RevisionID, skill.SkillVersion
 		}
 		r.Sources = append(r.Sources, source)
 	}

@@ -84,11 +84,9 @@ func (d *skillReadDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag
 func (d *skillReadDBTX) QueryRow(context.Context, string, ...any) pgx.Row { return noRow{} }
 
 func (d *skillReadDBTX) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
-	// Checked longest-name-first: the batch query's text also contains the
-	// per-skill query's name as a prefix.
 	switch {
-	case strings.Contains(sql, "ListSkillFilesBySkillIDs"):
-		if d.failQuery == "ListSkillFilesBySkillIDs" {
+	case strings.Contains(sql, "ListTaskSkillFilesAndVersions"):
+		if d.failQuery == "ListTaskSkillFilesAndVersions" {
 			return nil, errInjectedSkillRead
 		}
 		return &sliceRows{rows: d.files}, nil
@@ -105,7 +103,7 @@ func (d *skillReadDBTX) Query(_ context.Context, sql string, _ ...any) (pgx.Rows
 }
 
 // skillRow / skillFileRow build result rows in the column order the generated
-// ListAgentSkills / ListSkillFilesBySkillIDs scanners read.
+// ListAgentSkills / ListTaskSkillFilesAndVersions scanners read.
 func skillRow(id pgtype.UUID, name, description, content string) []any {
 	return []any{
 		id, testUUID(0xF0), name, description, content,
@@ -116,13 +114,13 @@ func skillRow(id pgtype.UUID, name, description, content string) []any {
 
 func skillFileRow(skillID pgtype.UUID, path, content string) []any {
 	return []any{
-		testUUID(0xF1), skillID, path, content,
-		pgtype.Timestamptz{}, pgtype.Timestamptz{},
+		skillID, int64(1), pgtype.UUID{}, int32(0),
+		pgtype.Text{String: path, Valid: true}, pgtype.Text{String: content, Valid: true},
 	}
 }
 
 // TestLoadAgentSkills_GroupsBatchedFilesBySkillID pins the batch assembly.
-// ListAgentSkills orders by name and ListSkillFilesBySkillIDs orders by
+// ListAgentSkills orders by name and ListTaskSkillFilesAndVersions orders by
 // skill_id, so the two result sets are in DIFFERENT orders — the fixture makes
 // them disagree deliberately. Grouping must be by skill_id; a positional zip
 // of the two would hand each skill another skill's files.
@@ -136,10 +134,11 @@ func TestLoadAgentSkills_GroupsBatchedFilesBySkillID(t *testing.T) {
 			skillRow(beta, "beta", "second", "beta body"),
 			skillRow(gamma, "gamma", "third", "gamma body"),
 		},
-		// ListSkillFilesBySkillIDs order: skill_id, path ASC. gamma has none.
+		// ListTaskSkillFilesAndVersions order: skill_id, path ASC. gamma has none.
 		files: [][]any{
 			skillFileRow(beta, "a.md", "beta a"),
 			skillFileRow(beta, "z.md", "beta z"),
+			{gamma, int64(1), pgtype.UUID{}, int32(0), pgtype.Text{}, pgtype.Text{}},
 			skillFileRow(alpha, "docs/one.md", "alpha one"),
 			skillFileRow(alpha, "docs/two.md", "alpha two"),
 		},
@@ -194,7 +193,7 @@ func TestLoadAgentSkills_ReportsReadFailures(t *testing.T) {
 		name      string
 		failQuery string
 	}{
-		{name: "batch file query fails", failQuery: "ListSkillFilesBySkillIDs"},
+		{name: "batch file query fails", failQuery: "ListTaskSkillFilesAndVersions"},
 		{name: "agent skill query fails", failQuery: "ListAgentSkills"},
 	}
 	for _, tc := range tests {
@@ -227,7 +226,7 @@ func TestLoadAgentSkills_ReportsReadFailures(t *testing.T) {
 func TestLoadAgentSkillBundles_FailsClosedOnReadFailure(t *testing.T) {
 	fake := &skillReadDBTX{
 		skills:    [][]any{skillRow(testUUID(1), "alpha", "first", "alpha body")},
-		failQuery: "ListSkillFilesBySkillIDs",
+		failQuery: "ListTaskSkillFilesAndVersions",
 	}
 	svc := &TaskService{Queries: db.New(fake)}
 

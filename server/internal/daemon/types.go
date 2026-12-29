@@ -334,6 +334,9 @@ type SkillData struct {
 	// selection. It is installed like any other skill but never listed in the
 	// runtime brief (MUL-5377); the per-turn prompt names it instead.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+	// The immutable workspace snapshot, independent of the content cache key.
+	RevisionID   string `json:"revision_id,omitempty"`
+	SkillVersion int32  `json:"skill_version,omitempty"`
 }
 
 // SkillFileData represents a supporting file within a skill.
@@ -356,6 +359,9 @@ type SkillRefData struct {
 	// Ephemeral has the same meaning as SkillData.Ephemeral. It belongs to
 	// this task's claim, never to the cached bundle, which other tasks share.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+	// The immutable workspace snapshot, independent of the content cache key.
+	RevisionID   string `json:"revision_id,omitempty"`
+	SkillVersion int32  `json:"skill_version,omitempty"`
 }
 
 type SkillFileRefData struct {

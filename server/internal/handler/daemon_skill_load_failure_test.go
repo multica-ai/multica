@@ -34,7 +34,7 @@ func (f skillFileBatchFailDBTX) Exec(ctx context.Context, sql string, args ...an
 }
 
 func (f skillFileBatchFailDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "ListSkillFilesBySkillIDs") {
+	if strings.Contains(sql, "ListTaskSkillFilesAndVersions") {
 		return nil, errInjectedSkillFileRead
 	}
 	return f.inner.Query(ctx, sql, args...)

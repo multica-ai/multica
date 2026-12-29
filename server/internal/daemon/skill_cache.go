@@ -45,6 +45,9 @@ func (c *SkillBundleCache) Load(workspaceID string, ref SkillRefData) (SkillData
 		_ = os.Remove(keyPath)
 		return SkillData{}, false
 	}
+	// Restores can reuse identical bytes. Only this claim can identify
+	// the version, including the absence of one on older servers.
+	bundle.RevisionID, bundle.SkillVersion = ref.RevisionID, ref.SkillVersion
 	return bundle, true
 }
 
@@ -66,6 +69,8 @@ func (c *SkillBundleCache) Store(workspaceID string, bundle SkillData) error {
 	}
 	defer os.RemoveAll(tmp)
 
+	// Keep task-specific history out of the shared content cache.
+	bundle.RevisionID, bundle.SkillVersion = "", 0
 	data, err := json.Marshal(bundle)
 	if err != nil {
 		return err

@@ -13543,6 +13543,9 @@ func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {
 		if s.Source == skillbundle.SourceBuiltin || (s.Source == "" && s.ID == "") {
 			result[i].BuiltinName = s.Name
 		}
+		if s.Source == skillbundle.SourceWorkspace || (s.Source == "" && s.ID != "") {
+			result[i].RevisionID, result[i].SkillVersion = s.RevisionID, s.SkillVersion
+		}
 		for _, f := range s.Files {
 			result[i].Files = append(result[i].Files, execenv.SkillFileContextForEnv{
 				Path:    f.Path,

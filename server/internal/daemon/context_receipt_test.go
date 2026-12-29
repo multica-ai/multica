@@ -281,9 +281,11 @@ func TestContextReceiptFailedBriefWrite(t *testing.T) {
 }
 
 func TestContextReceiptUsesMaterializedSkill(t *testing.T) {
-	taskCtx := execenv.TaskContextForEnv{AgentSkills: []execenv.SkillContextForEnv{{
-		Name: "Code Review", Content: "Be concise.",
-	}}}
+	skill := SkillData{
+		ID: "93b06fb1-ef6c-4330-92bb-b7278a563cd9", Name: "Code Review", Content: "Be concise.",
+		RevisionID: "9998879a-a02f-4472-b58b-4fd3c4c48b63", SkillVersion: 3,
+	}
+	taskCtx := execenv.TaskContextForEnv{AgentSkills: convertSkillsForEnv([]SkillData{skill})}
 	env, err := execenv.Prepare(execenv.PrepareParams{
 		WorkspacesRoot: t.TempDir(), WorkspaceID: "receipt-workspace",
 		TaskID: "receipt-task", Provider: "kiro", Task: taskCtx,
@@ -301,6 +303,9 @@ func TestContextReceiptUsesMaterializedSkill(t *testing.T) {
 	actual, err := os.ReadFile(filepath.Join(env.WorkDir, filepath.FromSlash(source.Path)))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if source.SkillID != skill.ID || source.RevisionID != skill.RevisionID || source.SkillVersion != 3 {
+		t.Fatalf("materialized skill lost its history: %+v", source)
 	}
 	if source.Bytes != len(actual) {
 		t.Errorf("receipt bytes = %d, materialized file bytes = %d", source.Bytes, len(actual))

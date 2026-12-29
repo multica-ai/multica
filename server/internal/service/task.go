@@ -8515,9 +8515,6 @@ func (s *TaskService) LoadAgentSkills(ctx context.Context, agentID pgtype.UUID) 
 	if err != nil {
 		return nil, fmt.Errorf("list agent skills: %w", err)
 	}
-	if len(skills) == 0 {
-		return nil, nil
-	}
 	return s.skillsWithFiles(ctx, skills)
 }
 
@@ -8527,31 +8524,59 @@ func (s *TaskService) LoadAgentSkills(ctx context.Context, agentID pgtype.UUID) 
 // scoped load so the two cannot drift on skill order, per-skill file order, or
 // the nil (not empty) file list of a skill that has none.
 func (s *TaskService) skillsWithFiles(ctx context.Context, skills []db.Skill) ([]AgentSkillData, error) {
+	if len(skills) == 0 {
+		return nil, nil
+	}
 	skillIDs := make([]pgtype.UUID, len(skills))
 	for i, sk := range skills {
 		skillIDs[i] = sk.ID
 	}
-	// Group by skill_id in a single linear pass — the query orders by
-	// skill_id, path.
-	files, err := s.Queries.ListSkillFilesBySkillIDs(ctx, skillIDs)
+	rows, err := s.Queries.ListTaskSkillFilesAndVersions(ctx, db.ListTaskSkillFilesAndVersionsParams{
+		SkillIds:    skillIDs,
+		WorkspaceID: skills[0].WorkspaceID,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list skill files for %d skills: %w", len(skills), err)
 	}
-	filesBySkill := make(map[string][]AgentSkillFileData, len(skills))
-	for _, f := range files {
-		id := util.UUIDToString(f.SkillID)
-		filesBySkill[id] = append(filesBySkill[id], AgentSkillFileData{Path: f.Path, Content: f.Content})
+
+	// The left join returns one row even for a skill without files.
+	type details struct {
+		snapshot *db.ListTaskSkillFilesAndVersionsRow
+		files    []AgentSkillFileData
+	}
+	byID := make(map[pgtype.UUID]*details, len(skills))
+	for i := range rows {
+		row := &rows[i]
+		d := byID[row.SkillID]
+		if d == nil {
+			d = &details{snapshot: row}
+			byID[row.SkillID] = d
+		}
+		if row.Path.Valid {
+			d.files = append(d.files, AgentSkillFileData{Path: row.Path.String, Content: row.Content.String})
+		}
 	}
 
-	result := make([]AgentSkillData, 0, len(skills))
-	for _, sk := range skills {
-		result = append(result, AgentSkillData{
+	result := make([]AgentSkillData, len(skills))
+	for i, sk := range skills {
+		d := byID[sk.ID]
+		if d == nil {
+			return nil, fmt.Errorf("skill %s disappeared while loading files", util.UUIDToString(sk.ID))
+		}
+		result[i] = AgentSkillData{
 			ID:          util.UUIDToString(sk.ID),
 			Name:        sk.Name,
 			Description: sk.Description,
 			Content:     sk.Content,
-			Files:       filesBySkill[util.UUIDToString(sk.ID)],
-		})
+			Files:       d.files,
+		}
+		// A content or file edit bumps the parent revision in the same
+		// transaction as history. Never label a split read with a newer
+		// snapshot. The write counter itself is not the history version.
+		if v := d.snapshot; v.RevisionID.Valid && v.Revision == sk.Revision {
+			result[i].RevisionID = util.UUIDToString(v.RevisionID)
+			result[i].SkillVersion = v.SkillVersion
+		}
 	}
 	return result, nil
 }
@@ -8733,14 +8758,16 @@ func BuildAgentSkillBundles(skills []AgentSkillData) ([]AgentSkillData, []AgentS
 			})
 		}
 		refs = append(refs, AgentSkillRefData{
-			ID:          skill.ID,
-			Source:      skill.Source,
-			Name:        skill.Name,
-			Description: skill.Description,
-			Hash:        manifest.Hash,
-			SizeBytes:   manifest.SizeBytes,
-			FileCount:   manifest.FileCount,
-			Files:       refFiles,
+			ID:           skill.ID,
+			RevisionID:   skill.RevisionID,
+			SkillVersion: skill.SkillVersion,
+			Source:       skill.Source,
+			Name:         skill.Name,
+			Description:  skill.Description,
+			Hash:         manifest.Hash,
+			SizeBytes:    manifest.SizeBytes,
+			FileCount:    manifest.FileCount,
+			Files:        refFiles,
 		})
 	}
 	return bundles, refs
@@ -8761,6 +8788,9 @@ type AgentSkillData struct {
 	// keeps it out of the runtime brief, whose bytes are the prompt-cache
 	// prefix (MUL-5377); the per-turn prompt names it instead.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+	// The immutable workspace snapshot, independent of the content cache key.
+	RevisionID   string `json:"revision_id,omitempty"`
+	SkillVersion int32  `json:"skill_version,omitempty"`
 }
 
 // AgentSkillFileData represents a supporting file within a skill.
@@ -8782,6 +8812,9 @@ type AgentSkillRefData struct {
 	Files       []AgentSkillFileRefData `json:"files,omitempty"`
 	// Ephemeral has the same meaning as AgentSkillData.Ephemeral.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+	// The immutable workspace snapshot, independent of the content cache key.
+	RevisionID   string `json:"revision_id,omitempty"`
+	SkillVersion int32  `json:"skill_version,omitempty"`
 }
 
 type AgentSkillFileRefData struct {
