@@ -370,7 +370,12 @@ func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspaces
 			if record.Cwd != "" {
 				foundCwd = true
 				if !checked[record.Cwd] {
-					if !filepath.IsAbs(record.Cwd) || encodeTranscriptCwd(filepath.Clean(record.Cwd)) != filepath.Base(dir) {
+					if !filepath.IsAbs(record.Cwd) {
+						return errors.New("transcript cwd does not match project directory")
+					}
+					cleanCwd := filepath.Clean(record.Cwd)
+					projectDir, ok := claudeMatchedProjectDir(cleanCwd, filepath.Base(dir))
+					if !ok {
 						return errors.New("transcript cwd does not match project directory")
 					}
 					cwd, err := util.ResolveSymlinksBestEffort(record.Cwd)
@@ -382,6 +387,18 @@ func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspaces
 					}
 					if err := claudeTaskRootIsGone(root, cwd); err != nil {
 						return err
+					}
+					if projectDir != cleanCwd {
+						resolvedProject, err := util.ResolveSymlinksBestEffort(projectDir)
+						if err != nil {
+							return err
+						}
+						if !isPathWithin(root, resolvedProject) {
+							return errors.New("transcript project directory outside workspaces")
+						}
+						if err := claudeTaskRootIsGone(root, resolvedProject); err != nil {
+							return err
+						}
 					}
 					checked[record.Cwd] = true
 				}
@@ -400,6 +417,24 @@ func claudeTranscriptDirectoryIsOwnedOrphan(ctx context.Context, dir, workspaces
 		return false, err
 	}
 	return err == nil && seenTranscript, nil
+}
+
+// claudeMatchedProjectDir returns cleanCwd or the nearest parent directory
+// whose encoded name equals projectDirName. Claude Code records the shell's
+// current working directory in each JSONL entry, so once an agent runs `cd`
+// into a checked-out repo subdirectory, later entries point beneath the project
+// folder while still belonging to the same task transcript.
+func claudeMatchedProjectDir(cleanCwd, projectDirName string) (string, bool) {
+	for p := cleanCwd; ; {
+		if encodeTranscriptCwd(p) == projectDirName {
+			return p, true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", false
+		}
+		p = parent
+	}
 }
 
 // claudeTaskRootIsGone proves that cwd (already resolved and within root)

@@ -435,3 +435,144 @@ func TestClaudeOrphanSessionsHandleTranscriptLinesOver1MiB(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeOrphanSessionsHandleSubdirectoryCwds(t *testing.T) {
+	largePayload := strings.Repeat("x", 1536<<10) // >1 MiB
+	for _, tc := range []struct {
+		name        string
+		projectCwd  func(root string) string
+		setup       func(t *testing.T, base, root, projectCwd string) []byte
+		wantRemoved int
+	}{
+		{
+			name: "subdir_of_removed_task_is_reclaimed",
+			projectCwd: func(root string) string {
+				return filepath.Join(root, "ws", "gone", "workdir")
+			},
+			setup: func(t *testing.T, _, _, projectCwd string) []byte {
+				return append(
+					transcriptOwnershipLine(t, projectCwd),
+					transcriptOwnershipLine(t, filepath.Join(projectCwd, "repo", "nested"))...,
+				)
+			},
+			wantRemoved: 1,
+		},
+		{
+			name: "subdir_of_removed_task_with_large_line_is_reclaimed",
+			projectCwd: func(root string) string {
+				return filepath.Join(root, "ws", "gone", "workdir")
+			},
+			setup: func(t *testing.T, _, _, projectCwd string) []byte {
+				first := transcriptOwnershipLine(t, projectCwd)
+				second, err := json.Marshal(map[string]string{
+					"type":    "tool_result",
+					"cwd":     filepath.Join(projectCwd, "repo"),
+					"content": largePayload,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return append(first, append(second, '\n')...)
+			},
+			wantRemoved: 1,
+		},
+		{
+			name: "subdir_of_colliding_path_outside_root_is_retained",
+			projectCwd: func(root string) string {
+				return filepath.Join(root, "ws", "gone", "workdir")
+			},
+			setup: func(t *testing.T, base, _, projectCwd string) []byte {
+				collidingParent := filepath.Join(base, "workspaces-ws", "gone", "workdir")
+				if encodeTranscriptCwd(collidingParent) != encodeTranscriptCwd(projectCwd) {
+					t.Fatal("fixture must collide")
+				}
+				return append(
+					transcriptOwnershipLine(t, projectCwd),
+					transcriptOwnershipLine(t, filepath.Join(collidingParent, "repo"))...,
+				)
+			},
+			wantRemoved: 0,
+		},
+		{
+			name: "subdir_of_existing_task_is_retained",
+			projectCwd: func(root string) string {
+				// Use a deeper path under the live task so collectLiveClaudeEncodedCwds
+				// does not pre-filter it and the ownership check itself must reject it.
+				return filepath.Join(root, "ws", "live", "workdir", "repo")
+			},
+			setup: func(t *testing.T, _, root, projectCwd string) []byte {
+				if err := os.MkdirAll(filepath.Join(root, "ws", "live"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				return append(
+					transcriptOwnershipLine(t, projectCwd),
+					transcriptOwnershipLine(t, filepath.Join(projectCwd, "pkg"))...,
+				)
+			},
+			wantRemoved: 0,
+		},
+		{
+			name: "unrelated_directory_is_retained",
+			projectCwd: func(root string) string {
+				return filepath.Join(root, "ws", "gone", "workdir")
+			},
+			setup: func(t *testing.T, base, _, projectCwd string) []byte {
+				return append(
+					transcriptOwnershipLine(t, projectCwd),
+					transcriptOwnershipLine(t, filepath.Join(base, "personal", "repo"))...,
+				)
+			},
+			wantRemoved: 0,
+		},
+		{
+			name: "workspace_level_project_dir_is_retained",
+			projectCwd: func(root string) string {
+				return filepath.Join(root, "ws")
+			},
+			setup: func(t *testing.T, _, root, _ string) []byte {
+				return transcriptOwnershipLine(t, filepath.Join(root, "ws", "gone", "workdir"))
+			},
+			wantRemoved: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			projectCwd := tc.projectCwd(root)
+			dir := filepath.Join(config, "projects", encodeTranscriptCwd(projectCwd))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "session.jsonl")
+			if err := os.WriteFile(file, tc.setup(t, base, root, projectCwd), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			aged := now.Add(-20 * 24 * time.Hour)
+			for _, p := range []string{file, dir} {
+				if err := os.Chtimes(p, aged, aged); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+			if count != tc.wantRemoved {
+				t.Fatalf("preview count = %d, want %d", count, tc.wantRemoved)
+			}
+			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+			if removed != tc.wantRemoved {
+				t.Fatalf("removed = %d, want %d", removed, tc.wantRemoved)
+			}
+			_, err := os.Stat(dir)
+			if tc.wantRemoved == 1 && !os.IsNotExist(err) {
+				t.Fatalf("eligible orphan retained: %v", err)
+			}
+			if tc.wantRemoved == 0 && err != nil {
+				t.Fatalf("unverified transcript removed: %v", err)
+			}
+		})
+	}
+}
