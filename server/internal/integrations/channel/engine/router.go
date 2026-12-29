@@ -391,11 +391,11 @@ func (r *Router) processClaimed(ctx context.Context, set ResolverSet, msg channe
 		}
 	}
 
-	// 4a. Instance access gate: enforce temporary account disables and
+	// 4a. Instance access gate: enforce account suspension and deletion and
 	//     ACCESS_ALLOWED_EMAILS before invoke permission, /help, /issue,
 	//     session creation, media resolution, or task enqueue.
 	if err := auth.CheckAccountAccess(ctx, util.UUIDToString(identity.UserID), ""); err != nil {
-		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrTemporarilyDisabledUser) {
+		if errors.Is(err, auth.ErrAccessNotAllowed) || errors.Is(err, auth.ErrAccountSuspended) || errors.Is(err, auth.ErrAccountDeleted) {
 			return r.drop(ctx, set, msg, inst.ID, DropReasonAccessNotAllowed), finalizeMark, nil
 		}
 		return Result{}, finalizeRelease, fmt.Errorf("check user access: %w", err)

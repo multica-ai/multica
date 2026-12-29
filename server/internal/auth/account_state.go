@@ -21,52 +21,89 @@ const (
 	AccountDeletedCode = "account_deleted"
 	// AccountDeletedBody is the JSON error body carrying both.
 	AccountDeletedBody = `{"error":"` + AccountDeletedError + `","code":"` + AccountDeletedCode + `"}`
+
+	// AccountSuspendedError is the client-facing message for a credential
+	// whose account an operator has suspended. The response is a 403.
+	AccountSuspendedError = "account disabled"
 )
 
-var ErrAccountDeleted = errors.New(AccountDeletedError)
+var (
+	ErrAccountDeleted   = errors.New(AccountDeletedError)
+	ErrAccountSuspended = errors.New(AccountSuspendedError)
+)
 
-// AccountDeletedLoader reports whether the account has been deleted. An
-// account that does not exist is not an error and reads as live, like every
-// other credential check that resolves a user id.
-type AccountDeletedLoader func(ctx context.Context, userID string) (bool, error)
+// AccountState is what the credential checks need to know about an account.
+// The values are also what the shared Redis entry holds.
+type AccountState string
 
 const (
-	accountStateKeyPrefix = "mul:auth:account_deleted:v1:"
-	accountStateLive      = "live"
-	accountStateDeleted   = "deleted"
+	AccountLive      AccountState = "live"
+	AccountSuspended AccountState = "suspended"
+	AccountDeleted   AccountState = "deleted"
+)
 
-	// accountLiveTTL bounds how long a "live" answer is reused before the
-	// database is asked again. A deletion overwrites the shared entry at
-	// once, so this only matters when that write fails.
-	accountLiveTTL = time.Minute
+// AccountStateOf derives the state from the account's timestamps. Deletion
+// wins: it is final, a suspension is not.
+func AccountStateOf(deleted, suspended bool) AccountState {
+	switch {
+	case deleted:
+		return AccountDeleted
+	case suspended:
+		return AccountSuspended
+	default:
+		return AccountLive
+	}
+}
+
+// AccountStateLoader reads the account's state from the database. An account
+// that does not exist is not an error and reads as live, like every other
+// credential check that resolves a user id.
+type AccountStateLoader func(ctx context.Context, userID string) (AccountState, error)
+
+const (
+	// The key predates suspension. Keeping it lets a deletion reach nodes of
+	// either version during a rolling deploy; an older node treats a value it
+	// does not know as a miss and asks the database.
+	accountStateKeyPrefix = "mul:auth:account_deleted:v1:"
+
+	// accountStateTTL bounds how long a live or suspended answer is reused
+	// before the database is asked again. Set overwrites the shared entry at
+	// once, so this only matters when that write fails or when the database
+	// was changed directly.
+	accountStateTTL = time.Minute
 	// accountDeletedTTL keeps the shared "deleted" entry for as long as any
 	// session token minted before the deletion can still be presented. When
 	// it expires the database answers the same.
 	accountDeletedTTL = 31 * 24 * time.Hour
 )
 
-// AccountStates answers "has this account been deleted?" for every
+// AccountStates answers "is this account deleted or suspended?" for every
 // authenticated request, so a session token or any other credential minted
-// before a deletion stops working everywhere at once.
+// before the change stops working everywhere at once.
 //
 // Deletion is final, so a "deleted" answer is kept in process for good. With
-// Redis, "live" answers are shared there: a miss fills the entry with SETNX
-// and a deletion overwrites it with SET, so a request that read the database
-// just before the deletion committed can never write its stale answer over
-// the new one. Without Redis (a single-node install) "live" answers are kept
-// in process for accountLiveTTL and a deletion on this process replaces them.
+// Redis, the other answers are shared there: a miss fills the entry with
+// SETNX and Set overwrites it with SET, so a request that read the database
+// just before a change committed can never write its stale answer over the
+// new one. Without Redis (a single-node install) they are kept in process for
+// accountStateTTL, and fill and Set follow the same rule there.
 //
 // A nil *AccountStates treats every account as live.
 type AccountStates struct {
 	rdb  redis.UniversalClient
-	load AccountDeletedLoader
+	load AccountStateLoader
 	now  func() time.Time
 
 	deleted sync.Map // userID -> struct{}
-	live    sync.Map // userID -> time.Time (expiry), only without Redis
+	recent  sync.Map // userID -> recentAccountState, only without Redis
 }
 
-func NewAccountStates(rdb redis.UniversalClient, load AccountDeletedLoader) *AccountStates {
+type recentAccountState struct {
+	state  AccountState
+	expiry time.Time
+}
+
+func NewAccountStates(rdb redis.UniversalClient, load AccountStateLoader) *AccountStates {
 	if load == nil {
 		return nil
 	}
@@ -75,74 +112,95 @@ func NewAccountStates(rdb redis.UniversalClient, load AccountDeletedLoader) *Acc
 
 func accountStateKey(userID string) string { return accountStateKeyPrefix + userID }
 
+func accountStateEntryTTL(state AccountState) time.Duration {
+	if state == AccountDeleted {
+		return accountDeletedTTL
+	}
+	return accountStateTTL
+}
+
 func normalizeAccountUserID(userID string) string {
 	return strings.ToLower(strings.TrimSpace(userID))
 }
 
-// IsDeleted reports whether the account has been deleted. An error means the
-// answer is unknown and the caller must refuse the request rather than guess.
-func (a *AccountStates) IsDeleted(ctx context.Context, userID string) (bool, error) {
+// Get returns the account's state. An error means the answer is unknown and
+// the caller must refuse the request rather than guess.
+func (a *AccountStates) Get(ctx context.Context, userID string) (AccountState, error) {
 	userID = normalizeAccountUserID(userID)
 	if a == nil || userID == "" {
-		return false, nil
+		return AccountLive, nil
 	}
 	if _, ok := a.deleted.Load(userID); ok {
-		return true, nil
+		return AccountDeleted, nil
 	}
+	var seen any // the in-process entry, if any; only without Redis
 	if a.rdb == nil {
-		if expiry, ok := a.live.Load(userID); ok && a.now().Before(expiry.(time.Time)) {
-			return false, nil
+		if v, ok := a.recent.Load(userID); ok {
+			if recent := v.(recentAccountState); a.now().Before(recent.expiry) {
+				return recent.state, nil
+			}
+			seen = v
 		}
 	} else {
 		v, err := a.rdb.Get(ctx, accountStateKey(userID)).Result()
-		switch {
-		case err == nil && v == accountStateDeleted:
+		switch state := AccountState(v); {
+		case err == nil && state == AccountDeleted:
 			a.deleted.Store(userID, struct{}{})
-			return true, nil
-		case err == nil && v == accountStateLive:
-			return false, nil
+			return state, nil
+		case err == nil && (state == AccountLive || state == AccountSuspended):
+			return state, nil
 		case err != nil && !errors.Is(err, redis.Nil):
 			slog.Warn("account_state: get failed; falling back to DB", "error", err)
 		}
 	}
 
-	deleted, err := a.load(ctx, userID)
+	state, err := a.load(ctx, userID)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	if deleted {
+	switch {
+	case state == AccountDeleted:
 		a.deleted.Store(userID, struct{}{})
 		if a.rdb != nil {
-			if err := a.rdb.Set(ctx, accountStateKey(userID), accountStateDeleted, accountDeletedTTL).Err(); err != nil {
-				slog.Warn("account_state: set deleted failed", "error", err)
-			}
+			err = a.rdb.Set(ctx, accountStateKey(userID), string(state), accountDeletedTTL).Err()
 		}
-		return true, nil
+	case a.rdb != nil:
+		err = a.rdb.SetNX(ctx, accountStateKey(userID), string(state), accountStateTTL).Err()
+	case seen != nil:
+		a.recent.CompareAndSwap(userID, seen, a.recentEntry(state))
+	default:
+		a.recent.LoadOrStore(userID, a.recentEntry(state))
 	}
-	if a.rdb == nil {
-		a.live.Store(userID, a.now().Add(accountLiveTTL))
-	} else if err := a.rdb.SetNX(ctx, accountStateKey(userID), accountStateLive, accountLiveTTL).Err(); err != nil {
+	if err != nil {
 		slog.Warn("account_state: fill failed", "error", err)
 	}
-	return false, nil
+	return state, nil
 }
 
-// MarkDeleted records a deletion that has just committed, so every node
-// refuses the account on its next request. Call it after the commit.
-func (a *AccountStates) MarkDeleted(ctx context.Context, userID string) {
+func (a *AccountStates) recentEntry(state AccountState) recentAccountState {
+	return recentAccountState{state: state, expiry: a.now().Add(accountStateTTL)}
+}
+
+// Set records a state that has just been committed, so every node applies it
+// to the account's next request. Call it after the commit.
+func (a *AccountStates) Set(ctx context.Context, userID string, state AccountState) {
 	userID = normalizeAccountUserID(userID)
 	if a == nil || userID == "" {
 		return
 	}
-	a.deleted.Store(userID, struct{}{})
-	a.live.Delete(userID)
+	if state == AccountDeleted {
+		a.deleted.Store(userID, struct{}{})
+	} else {
+		a.deleted.Delete(userID)
+	}
 	if a.rdb == nil {
+		a.recent.Store(userID, a.recentEntry(state))
 		return
 	}
-	if err := a.rdb.Set(ctx, accountStateKey(userID), accountStateDeleted, accountDeletedTTL).Err(); err != nil {
-		// The entry may still say "live"; drop it so other nodes go to the
-		// database, and let its short TTL cover a failed delete too.
-		slog.Warn("account_state: mark deleted failed; deleting", "error", err)
+	if err := a.rdb.Set(ctx, accountStateKey(userID), string(state), accountStateEntryTTL(state)).Err(); err != nil {
+		// The entry may still hold the previous state; drop it so other nodes
+		// go to the database, and let its short TTL cover a failed delete too.
+		slog.Warn("account_state: set failed; deleting", "state", state, "error", err)
 		_ = a.rdb.Del(ctx, accountStateKey(userID)).Err()
 	}
 }
@@ -160,15 +218,20 @@ func ActiveAccountStates() *AccountStates {
 	return activeAccountStates.Load()
 }
 
-// CheckAccountNotDeleted returns ErrAccountDeleted for a deleted account, a
-// lookup error when the state is unknown, or nil.
-func CheckAccountNotDeleted(ctx context.Context, userID string) error {
-	deleted, err := activeAccountStates.Load().IsDeleted(ctx, userID)
+// CheckAccountState returns ErrAccountDeleted or ErrAccountSuspended for an
+// account whose credentials are refused, a lookup error when the state is
+// unknown, or nil.
+func CheckAccountState(ctx context.Context, userID string) error {
+	state, err := activeAccountStates.Load().Get(ctx, userID)
 	if err != nil {
 		return err
 	}
-	if deleted {
+	switch state {
+	case AccountDeleted:
 		return ErrAccountDeleted
+	case AccountSuspended:
+		return ErrAccountSuspended
+	default:
+		return nil
 	}
-	return nil
 }
