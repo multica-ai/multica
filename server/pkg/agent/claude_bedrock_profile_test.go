@@ -193,3 +193,28 @@ func TestClaudeBedrockProfileIgnoresReplayedCommandModel(t *testing.T) {
 		t.Fatalf("usage with the current command's model = %#v, want %#v", got, want)
 	}
 }
+
+// A resumed session can first handle a notification left by the previous
+// process. That turn reports no command, so only this turn's own command start
+// separates its models from this turn's.
+func TestClaudeBedrockProfileIgnoresLeftoverNotificationModel(t *testing.T) {
+	t.Parallel()
+	messages := make(chan Message, 8)
+	turn := &claudeTurn{
+		backend:              &claudeBackend{},
+		commandUUID:          "current-prompt",
+		ownLifecycleReported: true,
+		msgCh:                messages,
+		coalescer:            newClaudeStreamCoalescer(messages, nil),
+		servedModels:         make(map[string]struct{}),
+	}
+	turn.handleMessage(claudeSDKMessage{Type: "assistant", Message: json.RawMessage(`{"model":"claude-haiku-4-5"}`)})
+	turn.handleMessage(claudeSDKMessage{Type: "command_lifecycle", CommandUUID: turn.commandUUID, State: "started"})
+	turn.handleMessage(claudeSDKMessage{Type: "assistant", Message: json.RawMessage(`{"model":"claude-opus-5"}`)})
+
+	got := resolveBedrockProfileUsage(map[string]TokenUsage{testOpusProfileARN: {InputTokens: 12}}, turn.servedModels)
+	want := map[string]TokenUsage{"claude-opus-5": {InputTokens: 12}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("usage = %#v, want %#v", got, want)
+	}
+}

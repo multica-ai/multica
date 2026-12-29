@@ -659,7 +659,7 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 	case "assistant":
 		t.assistantEventCount++
 		turn := t.backend.handleAssistantWithStream(msg, t.msgCh, t.usage, t.seenUsage, t.coalescer)
-		if turn.model != "" && (!t.otherCommandStarted || t.ownCommandStarted) {
+		if turn.model != "" {
 			t.servedModels[turn.model] = struct{}{}
 		}
 		t.toolUseCount += turn.toolUses
@@ -740,6 +740,8 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 			t.ownLifecycleReported = true
 		}
 		if msg.State == "started" && !t.ownCommandStarted {
+			// Models served before this turn's own command are not its own.
+			clear(t.servedModels)
 			if msg.CommandUUID == t.commandUUID {
 				t.ownCommandStarted = true
 				// Text streamed by an earlier command must not become this
@@ -748,7 +750,6 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 				t.lastAssistantText = ""
 			} else {
 				t.otherCommandStarted = true
-				clear(t.servedModels)
 			}
 		}
 		t.mu.Unlock()
