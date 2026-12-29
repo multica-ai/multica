@@ -35,6 +35,7 @@ UPDATE "user" SET
     name = COALESCE($2, name),
     avatar_url = COALESCE($3, avatar_url),
     language = COALESCE($4, language),
+    send_shortcut = COALESCE(sqlc.narg('send_shortcut'), send_shortcut),
     profile_description = COALESCE(sqlc.narg('profile_description'), profile_description),
     timezone = CASE
         WHEN sqlc.narg('timezone')::text IS NULL THEN timezone

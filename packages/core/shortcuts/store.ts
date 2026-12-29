@@ -1,9 +1,13 @@
 "use client";
 
+import { useMemo, useSyncExternalStore } from "react";
+import { useAuthStore } from "../auth";
+import type { User } from "../types";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { defaultStorage } from "../platform/storage";
 import {
+  createShortcutChord,
   FIXED_CONFLICT_SHORTCUTS,
   SHORTCUT_ACTIONS,
   SHORTCUT_ACTION_BY_ID,
@@ -169,12 +173,47 @@ export function resolveShortcut(
     : SHORTCUT_ACTION_BY_ID[actionId].defaultShortcut;
 }
 
+const enter = createShortcutChord("Enter");
+
+function accountSend() {
+  return useAuthStore.getState?.().user?.send_shortcut;
+}
+
+function subscribeToAccount(notify: () => void) {
+  return useAuthStore.subscribe?.(notify) ?? (() => {});
+}
+
+// Older servers omit the field. A null preference preserves pre-sync device
+// bindings without silently uploading a shared browser's choice on sign-in.
+function withAccountSend(local: ShortcutOverrides, preference: User["send_shortcut"]) {
+  if (preference == null) return local;
+  const overrides = { ...local };
+  if (preference === "mod_enter") delete overrides.send;
+  else overrides.send = effectiveShortcut("send", null, preference);
+  return overrides;
+}
+
+export function useShortcutOverrides(): ShortcutOverrides {
+  const local = useShortcutStore((state) => state.overrides);
+  const send = useSyncExternalStore(subscribeToAccount, accountSend, () => undefined);
+  return useMemo(() => withAccountSend(local, send), [local, send]);
+}
+
+function effectiveShortcut(actionId: ShortcutActionId, local: ShortcutChord | null, send: User["send_shortcut"]) {
+  if (actionId !== "send" || send == null) return local;
+  if (send === "disabled") return null;
+  return send === "enter" ? enter : SHORTCUT_ACTION_BY_ID.send.defaultShortcut;
+}
+
 export function useShortcut(actionId: ShortcutActionId): ShortcutChord | null {
-  return useShortcutStore((state) => resolveShortcut(state.overrides, actionId));
+  const local = useShortcutStore((state) => resolveShortcut(state.overrides, actionId));
+  const send = useSyncExternalStore(subscribeToAccount, accountSend, () => undefined);
+  return effectiveShortcut(actionId, local, send);
 }
 
 export function getShortcut(actionId: ShortcutActionId): ShortcutChord | null {
-  return resolveShortcut(useShortcutStore.getState().overrides, actionId);
+  const local = resolveShortcut(useShortcutStore.getState().overrides, actionId);
+  return actionId === "send" ? effectiveShortcut(actionId, local, accountSend()) : local;
 }
 
 /**

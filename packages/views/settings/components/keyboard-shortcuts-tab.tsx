@@ -1,6 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { api } from "@multica/core/api";
+import { useAuthStore } from "@multica/core/auth";
 import { Keyboard, RotateCcw, Search, X } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -29,6 +32,7 @@ import {
   shortcutFirstStep,
   shortcutFromEvent,
   SHORTCUT_ACTIONS,
+  useShortcutOverrides,
   useShortcutStore,
   type ShortcutActionDefinition,
   type ShortcutActionId,
@@ -64,10 +68,43 @@ export function KeyboardShortcutsTab() {
   const [pendingFirst, setPendingFirst] = useState<ShortcutChord | null>(null);
   const [captureError, setCaptureError] = useState<CaptureError>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
-  const overrides = useShortcutStore((state) => state.overrides);
-  const setShortcut = useShortcutStore((state) => state.setShortcut);
-  const resetShortcut = useShortcutStore((state) => state.resetShortcut);
+  const overrides = useShortcutOverrides();
+  const [saving, setSaving] = useState(false);
+  const setLocal = useShortcutStore((state) => state.setShortcut);
+  const resetLocal = useShortcutStore((state) => state.resetShortcut);
   const resetAll = useShortcutStore((state) => state.resetAll);
+
+  async function saveSend(shortcut: ShortcutChord | null, resetEverything = false) {
+    const user = useAuthStore.getState?.().user;
+    if (user?.send_shortcut === undefined) {
+      if (resetEverything) resetAll();
+      else setLocal("send", shortcut);
+      return;
+    }
+
+    const send = !shortcut ? "disabled" : shortcut.modifiers.primary ? "mod_enter" : "enter";
+    setSaving(true);
+    try {
+      const updated = await api.updateMe({ send_shortcut: send });
+      const auth = useAuthStore.getState();
+      if (auth.user?.id !== user.id) return;
+      if (updated.id !== user.id || updated.send_shortcut !== send) {
+        toast.error(t(($) => $.auto_save.failed));
+        return;
+      }
+      auth.setUser({ ...auth.user, send_shortcut: send });
+      if (resetEverything) resetAll();
+    } catch {
+      toast.error(t(($) => $.auto_save.failed));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function setShortcut(id: ShortcutActionId, shortcut: ShortcutChord | null) {
+    if (id === "send") void saveSend(shortcut);
+    else setLocal(id, shortcut);
+  }
 
   const visibleActions = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -165,14 +202,12 @@ export function KeyboardShortcutsTab() {
     <SettingsTab
       title={t(($) => $.shortcuts.title)}
       description={t(($) => $.shortcuts.description)}
-      scope="device"
-      showScopeBadge
       actions={
         <Button
           variant="ghost"
           size="sm"
           onClick={() => setResetConfirmOpen(true)}
-          disabled={Object.keys(overrides).length === 0}
+          disabled={saving || Object.keys(overrides).length === 0}
         >
           <RotateCcw className="size-3.5" />
           {t(($) => $.shortcuts.reset_all)}
@@ -206,6 +241,7 @@ export function KeyboardShortcutsTab() {
                 <ShortcutRow
                   key={action.id}
                   action={action}
+                  saving={saving && action.id === "send"}
                   shortcut={resolveShortcut(overrides, action.id)}
                   customized={Object.prototype.hasOwnProperty.call(
                     overrides,
@@ -226,7 +262,8 @@ export function KeyboardShortcutsTab() {
                     setCaptureError(null);
                   }}
                   onReset={() => {
-                    resetShortcut(action.id);
+                    if (action.id === "send") void saveSend(action.defaultShortcut);
+                    else resetLocal(action.id);
                     setCaptureError(null);
                   }}
                 />
@@ -275,7 +312,8 @@ export function KeyboardShortcutsTab() {
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                resetAll();
+                if ("send" in overrides) void saveSend(createShortcutChord("Enter", { primary: true }), true);
+                else resetAll();
                 stopRecording();
                 setResetConfirmOpen(false);
               }}
@@ -293,6 +331,7 @@ function ShortcutRow({
   action,
   shortcut,
   customized,
+  saving,
   recording,
   pendingFirst,
   error,
@@ -305,6 +344,7 @@ function ShortcutRow({
   action: ShortcutActionDefinition;
   shortcut: ShortcutChord | null;
   customized: boolean;
+  saving: boolean;
   recording: boolean;
   pendingFirst: ShortcutChord | null;
   error: CaptureError;
@@ -369,7 +409,7 @@ function ShortcutRow({
             variant="ghost"
             size="icon-sm"
             onClick={onReset}
-            disabled={!customized}
+            disabled={saving || !customized}
             label={t(($) => $.shortcuts.reset_action, { action: label })}
             className={cn(!customized && "invisible pointer-events-none")}
           >
@@ -380,7 +420,7 @@ function ShortcutRow({
             variant="ghost"
             size="icon-sm"
             onClick={onDisable}
-            disabled={shortcut === null}
+            disabled={saving || shortcut === null}
             label={t(($) => $.shortcuts.disable_action, { action: label })}
             className={cn(
               !customized &&
@@ -392,6 +432,7 @@ function ShortcutRow({
           </IconButton>
           <button
             type="button"
+            disabled={saving}
             onClick={onStartRecording}
             onKeyDown={recording ? onCapture : undefined}
             onBlur={onCancelRecording}
