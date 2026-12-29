@@ -174,18 +174,21 @@ func registerListeners(bus *events.Bus, b realtime.Broadcaster, audience ...priv
 		protocol.EventInvitationRevoked:   true,
 		protocol.EventIssueUnreadChanged:  true,
 		protocol.EventAccountDeleted:      true,
+		protocol.EventAccountSuspended:    true,
 	}
 
-	// account:deleted — closes every realtime connection of the deleted
-	// account on every node (the relay carries user-scope frames to all of
+	// account:deleted, account:suspended — close every realtime connection of
+	// the account on every node (the relay carries user-scope frames to all of
 	// them; see realtime.Hub.fanoutUser).
-	bus.Subscribe(protocol.EventAccountDeleted, func(e events.Event) {
-		if e.ActorID == "" {
-			return
-		}
-		realtime.M.RecordEvent(e.Type)
-		b.SendToUser(e.ActorID, realtime.AccountDeletedFrame(e.ActorID))
-	})
+	for _, eventType := range []string{protocol.EventAccountDeleted, protocol.EventAccountSuspended} {
+		bus.Subscribe(eventType, func(e events.Event) {
+			if e.ActorID == "" {
+				return
+			}
+			realtime.M.RecordEvent(e.Type)
+			b.SendToUser(e.ActorID, realtime.AccountEndedFrame(e.Type, e.ActorID))
+		})
+	}
 
 	// Helper: marshal event and send to a specific user.
 	sendToRecipient := func(b realtime.Broadcaster, e events.Event, recipientID string) {
