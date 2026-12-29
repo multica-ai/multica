@@ -77,11 +77,14 @@ func TestBuildSearchQuery_CommentAggregationInputExcludesLoweredContent(t *testi
 }
 
 type searchPlanNode struct {
-	NodeType    string           `json:"Node Type"`
-	SubplanName string           `json:"Subplan Name"`
-	Filter      string           `json:"Filter"`
-	Output      []string         `json:"Output"`
-	Plans       []searchPlanNode `json:"Plans"`
+	NodeType     string           `json:"Node Type"`
+	SubplanName  string           `json:"Subplan Name"`
+	RelationName string           `json:"Relation Name"`
+	IndexName    string           `json:"Index Name"`
+	ActualLoops  float64          `json:"Actual Loops"`
+	Filter       string           `json:"Filter"`
+	Output       []string         `json:"Output"`
+	Plans        []searchPlanNode `json:"Plans"`
 }
 
 func (n *searchPlanNode) find(match func(*searchPlanNode) bool) *searchPlanNode {

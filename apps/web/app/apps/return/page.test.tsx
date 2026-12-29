@@ -67,6 +67,7 @@ describe("AppConnectReturnPage", () => {
     Object.defineProperty(window, "location", {
       configurable: true,
       value: {
+        origin: "https://multica.ai",
         get href() {
           return "https://multica.ai/apps/return";
         },
@@ -115,5 +116,44 @@ describe("AppConnectReturnPage", () => {
       }),
     );
     expect(hrefSetter).toHaveBeenCalledWith(OPEN_DESKTOP_FALLBACK_URL);
+  });
+
+  it("hands a GitHub grant to Desktop and offers the same confirmation in the browser", async () => {
+    searchParamsState.params = new URLSearchParams({
+      github_grant: "payload.signature",
+      return_to: "/acme/settings?tab=code",
+    });
+
+    renderPage();
+
+    const confirmPath = "/acme/settings?tab=code&github_grant=payload.signature";
+    await waitFor(() => {
+      expect(hrefSetter).toHaveBeenCalledWith(
+        `multica://open/settings?url=${encodeURIComponent(`https://multica.ai${confirmPath}`)}`,
+      );
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: enAuth.web.desktop_handoff.continue_in_browser,
+      }),
+    );
+    expect(hrefSetter).toHaveBeenLastCalledWith(confirmPath);
+  });
+
+  it("ignores a GitHub grant without a safe return path", () => {
+    searchParamsState.params = new URLSearchParams({
+      github_grant: "payload.signature",
+      return_to: "//evil.example/acme/settings",
+    });
+
+    renderPage();
+
+    expect(hrefSetter).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", {
+        name: enAuth.web.desktop_handoff.continue_in_browser,
+      }),
+    ).toBeNull();
   });
 });

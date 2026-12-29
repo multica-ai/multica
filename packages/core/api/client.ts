@@ -40,9 +40,9 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
-import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
+import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, SystemWakeupInput, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
 import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, IssueWaitingSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
@@ -77,6 +77,7 @@ import type {
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   Agent,
+  AgentName,
   AgentDetail,
   MikaBootstrapResponse,
   CreateAgentRequest,
@@ -266,6 +267,7 @@ import type {
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
   GitHubConnectResponse,
+  GitHubInstallation,
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
@@ -380,6 +382,7 @@ import {
   AgentTaskPageSchema,
   AgentActivityBucketListSchema,
   WorkspaceWorkingAgentListSchema,
+  AgentNameListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -675,6 +678,7 @@ import {
   EMPTY_ISSUE_STATUS_ENTRY,
   EMPTY_RESOURCE_LABELS_RESPONSE,
   GitHubConnectResponseSchema,
+  GitHubInstallationSchema,
   ListGitHubInstallationsResponseSchema,
   ListGitHubRepositoriesResponseSchema,
   EMPTY_GITHUB_CONNECT_RESPONSE,
@@ -727,6 +731,7 @@ import {
   McpOAuthGrantListSchema,
   GithubStarCheckResponseSchema,
   GithubStarActionResponseSchema,
+  RecentDesktopClientsResponseSchema,
   type IssueView,
   type IssueViewPreference,
   type CreateIssueViewRequest,
@@ -789,6 +794,16 @@ export interface ClientRuntimeSnapshot {
 export interface ClientUsageRequest {
   install_id: string;
   runtime?: ClientRuntimeSnapshot;
+}
+
+export interface RecentDesktopClient {
+  os: string;
+  version: string;
+  last_active_at: string;
+}
+
+export interface RecentDesktopClientsResponse {
+  clients: RecentDesktopClient[];
 }
 
 export interface LoginResponse {
@@ -1558,7 +1573,7 @@ export class ApiClient {
       requestId: rid,
       method,
       path,
-      body: typeof init?.body === "string" ? init.body : null,
+      body: path !== "/api/me/browser-push" && typeof init?.body === "string" ? init.body : null,
     });
 
     const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
@@ -2492,7 +2507,7 @@ export class ApiClient {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/wakeups/${encodeURIComponent(wakeupId)}`, { method: "DELETE" });
   }
 
-  async updateIssueSystemWakeup(issueId: string, rule: SystemWakeup["rule"], input: { enabled?: boolean; instruction?: string }): Promise<void> {
+  async updateIssueSystemWakeup(issueId: string, rule: SystemWakeup["rule"], input: SystemWakeupInput): Promise<void> {
     await this.fetch(`/api/issues/${encodeURIComponent(issueId)}/system-wakeups/${encodeURIComponent(rule)}`, { method: "PUT", body: JSON.stringify(input) });
   }
 
@@ -2503,7 +2518,7 @@ export class ApiClient {
     return parsed;
   }
 
-  async updateWorkspaceSystemWakeup(rule: WorkspaceSystemWakeup["rule"], input: { enabled?: boolean; instruction?: string }): Promise<void> {
+  async updateWorkspaceSystemWakeup(rule: WorkspaceSystemWakeup["rule"], input: SystemWakeupInput): Promise<void> {
     await this.fetch(`/api/system-wakeups/${encodeURIComponent(rule)}`, { method: "PUT", body: JSON.stringify(input) });
   }
 
@@ -2674,6 +2689,16 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(data),
     });
+  }
+
+  async listRecentDesktopClients(): Promise<RecentDesktopClientsResponse> {
+    const raw = await this.fetch<unknown>("/api/me/desktop-clients");
+    return parseWithFallback<RecentDesktopClientsResponse>(
+      raw,
+      RecentDesktopClientsResponseSchema,
+      { clients: [] },
+      { endpoint: "GET /api/me/desktop-clients" },
+    );
   }
 
   async updateIssue(id: string, data: UpdateIssueRequest): Promise<Issue> {
@@ -3043,6 +3068,24 @@ export class ApiClient {
     if (params?.include_archived) search.set("include_archived", "true");
     return this.fetch(`/api/agents?${search}`, {
       headers: { "X-Client-Capabilities": AGENT_LIST_SUMMARY_CAPABILITY },
+    });
+  }
+
+  /**
+   * Agents `listAgents` leaves out for this caller but that appear in content
+   * they can read. For display only: they cannot be opened, assigned or
+   * mentioned. Null when the server predates the endpoint.
+   */
+  async listAgentNames(): Promise<AgentName[] | null> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/agent-names");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+    return parseWithFallback<AgentName[]>(raw, AgentNameListSchema, [], {
+      endpoint: "GET /api/agent-names",
     });
   }
 
@@ -3501,7 +3544,7 @@ export class ApiClient {
     return parseWithFallback<StorageCleanupPreview>(
       raw,
       StorageCleanupPreviewSchema,
-      { previewId: "", options: [] },
+      { previewId: "", options: [], unusedCheckFailed: false },
       { endpoint: "POST /api/workspaces/:id/storage-cleanup/preview" },
     );
   }
@@ -4617,6 +4660,24 @@ export class ApiClient {
 
   async archiveCompletedInbox(): Promise<{ count: number }> {
     return this.fetch("/api/inbox/archive-completed", { method: "POST" });
+  }
+
+  async browserPush(request: {
+    action: "check" | "subscribe" | "unsubscribe" | "focus" | "blur";
+    user_id: string;
+    subscription?: PushSubscriptionJSON;
+    application_key?: string;
+    tab?: string;
+    classic?: boolean;
+  }) {
+    const raw = await this.fetch<unknown>("/api/me/browser-push", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+    return parseWithFallback(
+      raw, z.object({ public_key: z.string(), active: z.boolean() }),
+      { public_key: "", active: false }, { endpoint: "POST /api/me/browser-push" },
+    );
   }
 
   // Notification preferences
@@ -6218,8 +6279,11 @@ export class ApiClient {
 
   // Workspace workflows (MUL-7420). Any workspace member may read and create
   // workflows; only the workflow owner and workspace admins may edit or delete.
-  async listIssueWorkflows(): Promise<ListIssueWorkflowsResponse> {
-    const raw = await this.fetch<unknown>(`/api/issue-workflows`);
+  async listIssueWorkflows(options: { workspaceId: string; signal?: AbortSignal }): Promise<ListIssueWorkflowsResponse> {
+    const raw = await this.fetch<unknown>(`/api/issue-workflows`, {
+      headers: workspaceHeader({ workspaceId: options.workspaceId }),
+      signal: options.signal,
+    });
     return parseWithFallback(raw, ListIssueWorkflowsResponseSchema, EMPTY_LIST_ISSUE_WORKFLOWS_RESPONSE, {
       endpoint: "GET /api/issue-workflows",
     });
@@ -7060,6 +7124,23 @@ export class ApiClient {
       EMPTY_GITHUB_CONNECT_RESPONSE,
       { endpoint: "GET /api/workspaces/:id/github/connect" },
     );
+  }
+
+  /**
+   * Connects the installation an admin confirmed. Returns null when the server
+   * saved it but answered in a shape this client does not know.
+   */
+  async bindGitHubInstallation(
+    workspaceId: string,
+    body: { grant: string; installation_id: number },
+  ): Promise<GitHubInstallation | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/github/installations`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback<GitHubInstallation | null>(raw, GitHubInstallationSchema, null, {
+      endpoint: "POST /api/workspaces/:id/github/installations",
+    });
   }
 
   async listGitHubInstallations(workspaceId: string): Promise<ListGitHubInstallationsResponse> {

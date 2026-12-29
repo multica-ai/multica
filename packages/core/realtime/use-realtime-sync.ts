@@ -98,12 +98,11 @@ import {
   onInboxInvalidate,
   onInboxIssueStatusChanged,
   onInboxIssueDeleted,
-  onInboxListsInvalidate,
   onInboxQuestionClosed,
   onInboxQuestionReopened,
-  onInboxSnoozedInvalidate,
   onInboxSummaryInvalidate,
   refreshInboxFromPrimary,
+  scheduleInboxRefresh,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
 import { isWorkspaceMulticaV1Enabled, useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
@@ -112,6 +111,7 @@ import {
   notificationPreferenceKeys,
 } from "../notification-preferences/queries";
 import { workspaceKeys, workspaceListOptions } from "../workspace/queries";
+import { patchAgentStatusFromEvent, showsUnnamedAgent } from "../workspace/ws-updaters";
 import { memberLimitKeys } from "../billing/member-limit";
 import { guestLimitKeys } from "../billing/guest-limit";
 import { isWorkspaceDeletePending } from "../workspace/pending-delete";
@@ -155,6 +155,7 @@ import type {
   IssueLabelsChangedPayload,
   IssueUnreadChangedPayload,
   IssueWakeupSummaryRow,
+  SystemWakeup,
   IssueMetadataChangedPayload,
   IssuePropertiesChangedPayload,
   InboxNewPayload,
@@ -870,6 +871,7 @@ function invalidateWorkspaceScopedQueries(qc: QueryClient): void {
     // the reconnect must be followed by a refetch, not joined.
     markForCoalescedRefresh(qc, wsId, [
       { queryKey: workspaceKeys.agents(wsId) },
+      { queryKey: workspaceKeys.agentNames(wsId) },
       { queryKey: runtimeKeys.all(wsId) },
     ]);
     // Every open tab reconnects, and these two stay mounted for the whole
@@ -1087,19 +1089,6 @@ export function useRealtimeSync(
     });
 
     const refreshMap: Record<string, () => void> = {
-      inbox: () => {
-        const wsId = getCurrentWsId();
-        // The snoozed list has its own refresh in onAny, for only the events
-        // that can change it (inboxEventChangesSnoozed).
-        if (wsId) void onInboxListsInvalidate(qc, wsId);
-        // inbox:read / inbox:archived / inbox:unarchived / batch events arrive
-        // here. They can originate from a workspace other than the active one
-        // (personal events fan out to all the user's connections), so always
-        // refresh the cross-workspace summary — its dot must clear when another
-        // workspace's items are read/archived, and light again when an unread
-        // item is restored from the archive.
-        void onInboxSummaryInvalidate(qc);
-      },
       // Agent and squad members-status queries refresh through the coalesced
       // refresh in onAny.
       member: () => {
@@ -1271,12 +1260,8 @@ export function useRealtimeSync(
         // markForCoalescedRefresh, narrowed to mutating task events.
         // Per-agent run history is refreshed in onAny, scoped to the run's agent.
         // Squad members-status refreshes through the coalesced refresh in onAny.
-        // Comment trigger previews answer "who would a send wake right
-        // now" — the pending-task dedup guard makes that answer
-        // queue-dependent, so any task lifecycle change must refresh an
-        // open composer's chips (e.g. an agent finishing its run becomes
-        // triggerable again mid-typing).
-        qc.invalidateQueries({ queryKey: issueKeys.commentTriggerPreviewAll() });
+        // Comment trigger previews are refreshed in onAny, scoped to the task's
+        // issue and coalesced through markForCoalescedRefresh.
         // Issue-trigger previews (assign/status/create/batch) are deliberately
         // NOT invalidated here. Unlike comment triggers, the assign source
         // (create / assignee change) cancels existing tasks before enqueuing, so
@@ -1452,6 +1437,10 @@ export function useRealtimeSync(
     ]);
 
     const unsubAny = ws.onAny((msg) => {
+      const currentWsId = getCurrentWsId();
+      if (currentWsId && showsUnnamedAgent(qc, currentWsId, msg.type, msg.payload)) {
+        markForCoalescedRefresh(qc, currentWsId, [{ queryKey: workspaceKeys.agentNames(currentWsId) }]);
+      }
       if (specificEvents.has(msg.type)) return;
       const prefix = msg.type.split(":")[0] ?? "";
       if (prefix === "task") {
@@ -1498,12 +1487,27 @@ export function useRealtimeSync(
             closeUsageWindow(issueId);
             refreshIssueRuns(issueId);
             // A child or blocker run starting/ending changes its parent or
-            // blocked issue's waiting signal (child_done / blockers_done).
+            // blocked issue's waiting signal (child_done / blockers_done), and
+            // which sub-issues a parent that waits for delivery still lacks.
             // The Automation page shows each rule's runs.
+            // Comment trigger previews answer "who would a send wake right
+            // now" — pending/active task checks are scoped to a single issue,
+            // so refresh only that issue's previews (falling back to all
+            // previews when a non-chat task event omits issue_id).
             if (wsId) {
               const filters: QueryFilters[] = [
                 { queryKey: ["issue-waiting-summaries", wsId] },
+                {
+                  queryKey: ["issue-system-wakeups", wsId],
+                  predicate: (query) =>
+                    (query.state.data as SystemWakeup[] | undefined)?.some((rule) => rule.timing === "delivered") ?? false,
+                },
                 { queryKey: ["workspace-wakeups", wsId] },
+                {
+                  queryKey: issueId
+                    ? issueKeys.commentTriggerPreview(issueId)
+                    : issueKeys.commentTriggerPreviewAll(),
+                },
               ];
               if (isTerminalTaskEvent) filters.push({ queryKey: ["issue-wakeup-summaries", wsId] });
               markForCoalescedRefresh(qc, wsId, filters);
@@ -1618,8 +1622,9 @@ export function useRealtimeSync(
       // The agent list (with the agent details under it) and the runtime
       // lists also stay mounted in every tab, and every runtime that goes
       // offline or comes back sends daemon:register to the whole workspace,
-      // so they take the same coalesced refresh. agent:* includes the
-      // agent:status sent whenever a run starts or ends.
+      // so they take the same coalesced refresh. Task-lifecycle `agent:status`
+      // events (status_only: true) only change status and updated_at, so patch
+      // cached rows in place instead of refetching the full list.
       if (
         prefix === "agent" ||
         prefix === "daemon" ||
@@ -1628,29 +1633,58 @@ export function useRealtimeSync(
       ) {
         const wsId = getCurrentWsId();
         if (wsId) {
-          // daemon:*: shared agents may carry a redacted runtime liveness
-          // projection, so the agent list refreshes even when the private
-          // runtime is absent from this member's runtime list.
-          // skill:updated / skill:deleted: agent lists and details embed
-          // skill summaries (description, restricted flag) used by the skills
-          // tab and duplication; an edit or a visibility change rewrites them.
-          const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
-          // A run only counts as active work, which an issue can be waiting
-          // for, while its runtime is online.
-          if (prefix === "daemon") {
-            filters.push({ queryKey: runtimeKeys.all(wsId) }, { queryKey: ["issue-waiting-summaries", wsId] });
+          if (
+            msg.type === "agent:status" &&
+            patchAgentStatusFromEvent(qc, wsId, msg.payload)
+          ) {
+            // Cached list and detail rows were updated in place.
+          } else {
+            // daemon:*: shared agents may carry a redacted runtime liveness
+            // projection, so the agent list refreshes even when the private
+            // runtime is absent from this member's runtime list.
+            // skill:updated / skill:deleted: agent lists and details embed
+            // skill summaries (description, restricted flag) used by the skills
+            // tab and duplication; an edit or a visibility change rewrites them.
+            const filters: QueryFilters[] = [{ queryKey: workspaceKeys.agents(wsId) }];
+            // An edited agent may have a new name, or have moved in or out of
+            // this member's list. A run status change does neither.
+            if (prefix === "agent" && (msg.payload as { status_only?: unknown } | undefined)?.status_only !== true) {
+              filters.push({ queryKey: workspaceKeys.agentNames(wsId) });
+            }
+            // A run only counts as active work, which an issue can be waiting
+            // for, while its runtime is online.
+            if (prefix === "daemon") {
+              filters.push({ queryKey: runtimeKeys.all(wsId) }, { queryKey: ["issue-waiting-summaries", wsId] });
+            }
+            // Comment trigger previews also depend on whether the mentioned
+            // agent is archived or has a runtime. Archiving or a runtime
+            // teardown cancels its tasks, but those events are scoped to chat
+            // sessions or other issues, so the per-issue task-event refresh
+            // cannot catch it. Ordinary agent:status (every run start/end) is
+            // excluded; only an explicit runtime_bound=false counts as unbound.
+            const agentPayload = (msg.payload as { agent?: { runtime_bound?: unknown } } | undefined)?.agent;
+            if (
+              msg.type === "agent:archived" ||
+              msg.type === "agent:restored" ||
+              (msg.type === "agent:status" && agentPayload?.runtime_bound === false)
+            ) {
+              filters.push({ queryKey: issueKeys.commentTriggerPreviewAll() });
+            }
+            markForCoalescedRefresh(qc, wsId, filters);
           }
-          markForCoalescedRefresh(qc, wsId, filters);
         }
       }
       if (prefix === "inbox") {
+        // inbox:read / inbox:archived / inbox:unarchived / batch events arrive
+        // here. They can originate from a workspace other than the active one
+        // (personal events fan out to all the user's connections), so this
+        // always refreshes the cross-workspace summary — its dot must clear
+        // when another workspace's items are read/archived, and light again
+        // when an unread item is restored from the archive.
         const wsId = getCurrentWsId();
-        if (wsId && inboxEventChangesSnoozed(qc, wsId, msg.type, msg.payload)) {
-          debouncedRefresh("inbox-snoozed", () => {
-            const currentWsId = getCurrentWsId();
-            if (currentWsId) void onInboxSnoozedInvalidate(qc, currentWsId);
-          });
-        }
+        scheduleInboxRefresh(qc, wsId, {
+          snoozed: !!wsId && inboxEventChangesSnoozed(qc, wsId, msg.type, msg.payload),
+        });
       }
       const refresh = refreshMap[prefix];
       if (refresh) debouncedRefresh(prefix, refresh);

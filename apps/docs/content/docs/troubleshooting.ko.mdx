@@ -139,7 +139,7 @@ Windows와 macOS에서는 CLI와 데몬이 `SSL_CERT_FILE`이 가리키는 CA �
 3. 에이전트에 사용 가능한 동시 실행 용량이 남아 있는지
 4. 데몬에 전체 실행 용량이 남아 있는지
 
-하단 표시줄에는 내 오프라인 머신에서 대기 중인 실행에 대해서만 알림이 표시됩니다. 팀원의 런타임이라면 해당 팀원에게 머신을 다시 온라인으로 전환해 달라고 요청하세요.
+하단 상태 표시줄에는 내 오프라인 머신에서 대기 중인 실행에 대해서만 알림이 표시됩니다. 팀원의 런타임이라면 해당 팀원에게 머신을 다시 온라인으로 전환해 달라고 요청하세요.
 
 에이전트 한 명은 기본적으로 실행을 최대 6개까지 동시에 처리하고 데몬 하나는 최대 20개까지 처리합니다. 상한에 도달하면 새 실행은 큐에 남아 기존 실행이 끝난 뒤 시작됩니다. 런타임이 오프라인이어도 실행은 계속 대기하며, 해당 런타임이 재연결 유예를 넘겨 하트비트를 멈추고 실행 자체도 그만큼 기다린 뒤에만 실패합니다. 바쁜 런타임 뒤의 긴 대기열이 기다렸다는 이유로 만료되지 않으며, 이미 오프라인인 기기에 배정한 경우에도 깨울 수 있는 유예가 온전히 한 번 남습니다.
 
@@ -184,6 +184,24 @@ Grok 같은 AI 코딩 도구가 터미널에서는 동작하지만 Multica Deskt
 특정 에이전트에만 프록시가 필요하면 해당 에이전트의 [환경 변수](/agents-create#환경-변수와-자격-증명)에 도구에 필요한 프록시 변수를 추가하세요. 로컬 HTTP 프록시라면 `HTTPS_PROXY=http://127.0.0.1:7897`과 같이 설정하고 실제 프록시 주소를 사용하세요. Multica를 로컬에서 호스팅한다면 직접 연결할 호스트를 `NO_PROXY`에 추가하세요. 예를 들어 `localhost,127.0.0.1,::1`을 사용할 수 있습니다. 새 실행을 시작하면 설정이 적용됩니다.
 
 이 설정은 해당 에이전트의 도구 프로세스에만 적용되고 데몬에는 적용되지 않습니다. 데몬이 Multica 서버에 연결할 때 프록시가 필요하거나 최신 모델 목록을 가져와야 한다면(데몬은 자신의 환경으로 모델 목록을 가져옵니다) 데몬의 시작 환경을 별도로 설정하세요. 로그인 시 자동으로 시작되는 데몬은 [로그인 시 자동 시작](/daemon-runtimes#autostart)을 참고하세요.
+
+</Accordion>
+<Accordion title="CLI 업데이트가 permission denied로 실패함" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+`multica update`, **런타임** 페이지의 **업데이트** 또는 데몬 자동 업데이트가 `create temp file: open /usr/local/bin/multica-update-…: permission denied` 오류로 실패하면, 현재 사용자가 CLI가 있는 디렉터리에 쓸 수 없는 상태입니다. 업데이트는 CLI를 실행하는 사용자의 권한으로 같은 디렉터리에 있는 CLI를 교체합니다. 이전 버전의 설치 스크립트는 `sudo`로 CLI를 `/usr/local/bin`에 설치했습니다.
+
+**이 CLI를 혼자 사용한다면** 홈 디렉터리로 옮기세요. 실행 중인 작업이 끝난 뒤 다음을 실행합니다.
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+새 터미널에서도 CLI를 찾을 수 있도록 `export` 줄을 `~/.bashrc` 또는 `~/.zshrc`에 추가하세요. 재시작하면 [로그인 시 자동 시작](/daemon-runtimes#autostart)에 쓰이는 경로도 업데이트됩니다. 이름 있는 프로필을 사용한다면 프로필마다 `multica daemon restart --profile <name>`을 실행하세요.
+
+**여러 계정이 이 CLI를 함께 사용한다면** 옮기지 말고 관리자가 [설치 스크립트](/cli)를 다시 실행하게 하세요. 스크립트가 `sudo`로 같은 위치에서 업그레이드합니다. 계속 실패하는 자동 업데이트를 멈추려면 각 계정에서 `multica config set disable_auto_update true`를 실행한 뒤 `multica daemon restart`를 실행하세요.
 
 </Accordion>
 <Accordion title="CLI 업그레이드 후 macOS에서 실행이 멈춤" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
@@ -265,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**: 이메일을 보내지 않고 인증 코드와 초대 링크를 backend 로그에만 기록합니다.
+- **DEV mode**: 이메일을 보내지 않고 인증 코드와 초대 링크를 backend 로그에 기록합니다. 소유자와 관리자는 설정 → 멤버에서도 대기 중인 [초대 링크](/members-roles)를 복사할 수 있습니다.
 - **Resend**: API key가 유효하고 발신 주소의 도메인이 인증되었는지 확인합니다.
 - **SMTP**: host, port, 자격 증명, 발신 주소를 확인하고 오류 로그에서 연결, TLS, 인증, 전달 중 어느 단계에서 실패했는지 판단합니다.
 

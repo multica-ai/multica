@@ -963,6 +963,7 @@ export const V1SidebarPrefsDocSchema = z.object({
   issuesCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingCollapsed: z.boolean().optional().catch(undefined),
   inboxWorkingOthersCollapsed: z.boolean().optional().catch(undefined),
+  inboxNotificationsCompact: z.boolean().optional().catch(undefined),
   inboxWorkingCompact: z.boolean().optional().catch(undefined),
   inboxWorkingScope: z.enum(["mine", "workspace"]).optional().catch(undefined),
   inboxWorkingShowInSidebar: z.boolean().optional().catch(undefined),
@@ -1794,6 +1795,7 @@ export const CommentTriggerOutcomeSchema = z.object({
   target_id: z.string(),
   status: z.string().default(""),
   reason_code: z.string().default(""),
+  source: z.string().optional().catch(undefined),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({
@@ -2937,6 +2939,16 @@ export const WorkspaceWorkingAgentSchema = z.object({
 
 export const WorkspaceWorkingAgentListSchema = z.array(WorkspaceWorkingAgentSchema);
 
+// Agents the caller meets in content but cannot list (`/api/agent-names` GET).
+// Also parsed by mobile.
+export const AgentNameListSchema = z.array(
+  z.object({
+    id: z.string(),
+    name: z.string(),
+    avatar_url: z.string().nullable().optional().transform((v) => v ?? null).catch(null),
+  }).loose(),
+);
+
 export const ReassignTaskResponseSchema = z.object({
   cancelled_task: AgentTaskSchema,
   task: AgentTaskSchema,
@@ -2964,7 +2976,7 @@ export const TaskMessagePayloadSchema = z.object({
   issue_id: z.string().default(""),
   chat_session_id: z.string().optional(),
   seq: z.number().default(0),
-  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error"]).catch("text"),
+  type: z.enum(["text", "thinking", "tool_use", "tool_result", "error", "notice"]).catch("text"),
   tool: z.string().optional(),
   content: z.string().optional(),
   input: z.record(z.string(), z.unknown()).optional(),
@@ -3537,6 +3549,8 @@ export const EMPTY_SQUAD_BRIEFS = { handoff_mode: "leader" as const, briefs: [] 
 //     so a future server-side rename of `status` must not knock this branch
 //     out. `.loose()` lets the field pass through unchanged for any other
 //     consumer.
+//   - The assignee only tells callers whose issue matched, so a missing or
+//     malformed one reads as unassigned rather than failing the body.
 
 export const DuplicateIssueErrorBodySchema = z.object({
   code: z.literal("active_duplicate_issue"),
@@ -3545,6 +3559,8 @@ export const DuplicateIssueErrorBodySchema = z.object({
     id: z.string(),
     identifier: z.string(),
     title: z.string(),
+    assignee_type: z.string().nullable().default(null).catch(null),
+    assignee_id: z.string().nullable().default(null).catch(null),
   }).loose(),
 }).loose();
 
@@ -3566,6 +3582,8 @@ export interface DuplicateIssueErrorBody {
     id: string;
     identifier: string;
     title: string;
+    assignee_type: string | null;
+    assignee_id: string | null;
   };
 }
 
@@ -5108,6 +5126,8 @@ const StorageCleanupOptionSchema = z
     older_than_days: z.number().int().nonnegative().catch(0).default(0),
     attachment_count: z.number().int().nonnegative().catch(0).default(0),
     issue_count: z.number().int().nonnegative().catch(0).default(0),
+    // Missing from servers that clean up closed issues only.
+    unused_count: z.number().int().nonnegative().catch(0).default(0),
     total_bytes: z.number().int().nonnegative().catch(0).default(0),
   })
   .loose()
@@ -5116,6 +5136,7 @@ const StorageCleanupOptionSchema = z
       olderThanDays: value.older_than_days,
       attachmentCount: value.attachment_count,
       issueCount: value.issue_count,
+      unusedCount: value.unused_count,
       totalBytes: value.total_bytes,
     }),
   );
@@ -5125,12 +5146,15 @@ export const StorageCleanupPreviewSchema = z
   .object({
     preview_id: z.string().catch("").default(""),
     options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+    // Missing from servers that clean up closed issues only.
+    unused_check_failed: z.boolean().catch(false).default(false),
   })
   .loose()
   .transform(
     (value): StorageCleanupPreview => ({
       previewId: value.preview_id,
       options: value.options,
+      unusedCheckFailed: value.unused_check_failed,
     }),
   );
 
@@ -5931,12 +5955,15 @@ export const EMPTY_JOIN_SHARE_LINK_RESPONSE: {
   workspace_slug: "",
 };
 
+// A server from before this setting omits it; an unknown value reads the same.
+const SubIssueWakeTimingSchema = z.enum(["closed", "delivered"]).optional().catch(undefined);
+
 export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("status"), value: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("assignee"), assignee_type: z.enum(["member", "agent", "squad"]), assignee_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("label"), label_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
-  z.object({ type: z.literal("children_done"), stage: z.number().int().nullish() }),
+  z.object({ type: z.literal("children_done"), stage: z.number().int().nullish(), timing: SubIssueWakeTimingSchema }),
   z.object({ type: z.literal("pull_request"), event: z.enum(["checks_finished", "merged", "conflicts"]) }),
   z.object({ type: z.literal("other_issue"), issue_id: z.string(), state: z.enum(["done", "ended", "in_review", "blocked"]), identifier: z.string().optional() }),
 ]);
@@ -5980,15 +6007,21 @@ export const SystemWakeupSchema = z.object({
   rule: z.literal("child_done"), enabled: z.boolean(), instruction: z.string().default(""),
   default_instruction: z.string().default(""), customized: z.boolean().default(false),
   paused_reason: z.enum(["max_fires", "loop", "rate"]).nullish().catch(null).transform((v) => v ?? null),
+  timing: SubIssueWakeTimingSchema,
   staged: z.boolean(), stage: z.number().int().nullable(), total: z.number().int().nonnegative(),
   remaining: z.number().int().nonnegative(), waiting: z.array(z.string()).default([]),
+  waiting_on: z.array(z.object({
+    identifier: z.string(), reason: z.enum(["running", "queued", "member", "wakeup", "sub_issues"]).or(z.literal("")).catch(""),
+  })).optional().catch(undefined),
+  undelivered: z.number().int().nonnegative().optional().catch(undefined),
+  not_started: z.number().int().nonnegative().optional().catch(undefined),
   target: z.object({ type: z.enum(["agent", "squad", "member"]), id: z.string(), name: z.string() }).nullable().catch(null),
   blocked: z.enum(["", "backlog", "member_assignee", "no_assignee"]).catch(""),
-  workspace_default: z.boolean().default(true),
+  workspace_default: z.boolean().default(true), workspace_timing: SubIssueWakeTimingSchema,
 });
 
 export const WorkspaceSystemWakeupSchema = z.object({
-  rule: z.literal("child_done"), enabled: z.boolean().default(true), instruction: z.string().default(""),
+  rule: z.literal("child_done"), enabled: z.boolean().default(true), timing: SubIssueWakeTimingSchema, instruction: z.string().default(""),
   builtin_instruction: z.string().default(""), customized: z.number().int().nonnegative().default(0),
 });
 
@@ -6428,3 +6461,13 @@ export const GithubStarCheckResponseSchema = z.object({
 export const GithubStarActionResponseSchema = z.object({
   ok: z.boolean().catch(false),
 });
+
+export const RecentDesktopClientSchema = z.object({
+  os: z.string(),
+  version: z.string(),
+  last_active_at: z.string(),
+}).loose();
+
+export const RecentDesktopClientsResponseSchema = z.object({
+  clients: z.array(RecentDesktopClientSchema).default([]),
+}).loose();

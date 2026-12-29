@@ -230,6 +230,12 @@ export interface IssueViewPreferenceChangedPayload {
 
 export interface AgentStatusPayload {
   agent: Agent;
+  /**
+   * Present and true on task-lifecycle status reconciliations where only
+   * `agent.status` and `agent.updated_at` changed. Clients can patch cached
+   * agent entries in place instead of refetching the workspace agent list.
+   */
+  status_only?: boolean;
 }
 
 export interface AgentCreatedPayload {
@@ -390,7 +396,8 @@ export interface TaskMessagePayload {
   issue_id: string;
   chat_session_id?: string;
   seq: number;
-  type: "text" | "thinking" | "tool_use" | "tool_result" | "error";
+  /** `notice` is the runtime or daemon talking to the reader, not the agent. */
+  type: "text" | "thinking" | "tool_use" | "tool_result" | "error" | "notice";
   tool?: string;
   content?: string;
   input?: Record<string, unknown>;

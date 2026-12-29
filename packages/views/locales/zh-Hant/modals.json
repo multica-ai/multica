@@ -198,6 +198,8 @@
     "lead_agent_offline_hint": "{{name}} 目前離線，建立後不會先開口，可以先留言。"
   },
   "create_issue": {
+    "add_title": "新增標題",
+    "tab_placeholder": "描述你想完成的任務...",
     "sr_dialog": "新建任務",
     "dialog_breadcrumb": "新建任務",
     "title_placeholder_auto": "標題（留空自動總結）",

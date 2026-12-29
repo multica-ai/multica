@@ -89,6 +89,8 @@ interface IssueSurfaceComponentProps extends IssueSurfaceProps {
   /** Skip mounting an inner IssuePeekHost so an enclosing host (such as
    *  ProjectWorkbench) owns in-place issue peek without context shadowing. */
   externalPeekHost?: boolean;
+  /** Fired when the surface's own IssuePeekHost opens a side peek. */
+  onPeekOpen?: () => void;
 }
 
 /** An explicit, caller-owned store bypasses saved views and persisted surfaces. */
@@ -121,6 +123,7 @@ export function IssueSurface({
   contentClassName,
   compact = false,
   externalPeekHost = false,
+  onPeekOpen,
 }: IssueSurfaceComponentProps & { overrideStore?: StoreApi<IssueViewState> }) {
   const wsId = useWorkspaceId();
   // Saved views exist on workspace / my / project surfaces only.
@@ -229,6 +232,7 @@ export function IssueSurface({
           contentClassName={contentClassName}
           compact={compact}
           externalPeekHost={externalPeekHost}
+          onPeekOpen={onPeekOpen}
         />
       </ViewBaselineProvider>
     </ViewStoreProvider>
@@ -276,6 +280,7 @@ function IssueSurfaceContent({
   contentClassName,
   compact = false,
   externalPeekHost = false,
+  onPeekOpen,
 }: Omit<IssueSurfaceComponentProps, "surfaceKey">) {
   const workspaceId = useWorkspaceId();
   // A guest (MUL-9420) cannot create issues anywhere, sub-issues included.
@@ -483,7 +488,7 @@ function IssueSurfaceContent({
         {/* Every view opens the side peek on Shift+Click. The host wraps the
             loading and empty states too, so a view switch that briefly shows
             a skeleton keeps the peek open. */}
-        {externalPeekHost ? surfaceBody : <IssuePeekHost>{surfaceBody}</IssuePeekHost>}
+        {externalPeekHost ? surfaceBody : <IssuePeekHost onPeekOpen={onPeekOpen}>{surfaceBody}</IssuePeekHost>}
         {shouldShowBatchToolbar && (
           <BatchActionToolbar
             compact={compact}

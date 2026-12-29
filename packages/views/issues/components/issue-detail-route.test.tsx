@@ -5,6 +5,10 @@ import type { ReactNode } from "react";
 import { setApiInstance } from "@multica/core/api";
 import { ApiError } from "@multica/core/api/client";
 import type { ApiClient } from "@multica/core/api/client";
+import {
+  isSameDesktopHandoffPathname,
+  resetCanonicalPathRewritesForTests,
+} from "@multica/core/desktop-handoff";
 import { inboxKeys } from "@multica/core/inbox/queries";
 import type { InboxItem } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -53,6 +57,7 @@ describe("useCanonicalIssueUrl", () => {
   beforeEach(() => {
     replace.mockClear();
     push.mockClear();
+    resetCanonicalPathRewritesForTests();
   });
 
   it("rewrites a UUID URL to the identifier once the issue resolves", () => {
@@ -68,6 +73,12 @@ describe("useCanonicalIssueUrl", () => {
     rerender({ identifier: "TRS-134" });
     expect(replace).toHaveBeenCalledWith("/acme/issues/TRS-134");
     expect(push).not.toHaveBeenCalled();
+    expect(
+      isSameDesktopHandoffPathname(
+        "/acme/issues/cb240efb-154c-42a8-ae92-42b02676feca",
+        "/acme/issues/TRS-134",
+      ),
+    ).toBe(true);
   });
 
   it("leaves an already-canonical URL alone", () => {

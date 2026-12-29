@@ -7,6 +7,7 @@ import {
   FileCode,
   FileSearch,
   Globe,
+  TriangleAlert,
 } from "@multica/ui/icons";
 import {
   Collapsible,
@@ -648,17 +649,21 @@ function ThinkingStepRow({
     );
   }
 
-  if (entry.kind === "narration") {
+  if (entry.kind === "narration" || entry.kind === "notice") {
     return (
       <li
         className={cn(
           "chat-think__item",
           isLiveArrival && "chat-think__item--live",
         )}
-        data-kind="narration"
+        data-kind={entry.kind}
       >
         <span className="grid h-5 w-4 place-items-center" aria-hidden="true">
-          <span className="chat-think__dot" />
+          {entry.kind === "notice" ? (
+            <TriangleAlert className="size-3.5 text-warning" />
+          ) : (
+            <span className="chat-think__dot" />
+          )}
         </span>
         <div className="min-w-0 text-caption text-muted-foreground">
           <IssuePeekAnchorScope scope={`step:${entry.seq}`}>

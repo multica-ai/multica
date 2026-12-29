@@ -18,15 +18,25 @@ import (
 // lineage read cannot drift from what they store.
 func TestWakeupRunRequester(t *testing.T) {
 	ctx := context.Background()
-	facts := func(t *testing.T, f principalFixture, task pgtype.UUID, throughWakeups bool) db.GetDelegatedSubscriptionFactsRow {
+	facts := func(t *testing.T, f principalFixture, task pgtype.UUID, throughAllWakeups bool) db.GetDelegatedSubscriptionFactsRow {
 		t.Helper()
 		row, err := f.q.GetDelegatedSubscriptionFacts(ctx, db.GetDelegatedSubscriptionFactsParams{
-			OriginTaskID: task, WorkspaceID: parseTestUUID(t, f.WorkspaceID), ThroughWakeups: throughWakeups,
+			OriginTaskID: task, WorkspaceID: parseTestUUID(t, f.WorkspaceID), ThroughAllWakeups: throughAllWakeups,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return row
+	}
+	// subscribes reports whether an issue the run files subscribes the member.
+	subscribes := func(t *testing.T, f principalFixture, task pgtype.UUID) bool {
+		t.Helper()
+		row := facts(t, f, task, false)
+		_, _, ok := attribution.DelegatedSubscriber(attribution.SubscriptionFacts{
+			CreatorType: "agent", OriginType: "agent_create",
+			OriginOriginator: row.OriginatorUserID, OriginRootSource: attribution.Source(row.RootSource.String),
+		})
+		return ok
 	}
 	check := func(t *testing.T, f principalFixture, task pgtype.UUID, want bool) {
 		t.Helper()
@@ -39,10 +49,6 @@ func TestWakeupRunRequester(t *testing.T) {
 		}); got != want {
 			t.Fatalf("asked for by a person = %t, want %t (facts %+v)", got, want, row)
 		}
-		// Auto-subscription does not look past a wakeup.
-		if row = facts(t, f, task, false); row.RootSource.String != string(attribution.SourceTriggerOwner) {
-			t.Fatalf("root without through_wakeups = %q, want trigger_owner", row.RootSource.String)
-		}
 	}
 
 	for _, tc := range []struct {
@@ -50,11 +56,16 @@ func TestWakeupRunRequester(t *testing.T) {
 		// source is the originator_source of the run that set the wakeup;
 		// empty when the member set it themselves.
 		source string
+		mode   string
 		want   bool
+		// wantSubscribed: only a one-shot wakeup set by a run a member started
+		// carries that member's subscription (MUL-11718).
+		wantSubscribed bool
 	}{
-		{"set by a member", "", true},
-		{"set by a run a member started", "direct_human", true},
-		{"set by an autopilot's run", "trigger_owner", false},
+		{"set by a member", "", "once", true, false},
+		{"set by a run a member started", "direct_human", "once", true, true},
+		{"set by an autopilot's run", "trigger_owner", "once", false, false},
+		{"recurring, set by a run a member started", "direct_human", "continuous", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, s, issue, agent := conditionFixture(t)
@@ -66,18 +77,39 @@ func TestWakeupRunRequester(t *testing.T) {
 				}))
 			}
 			w, err := s.Create(ctx, issue, parseTestUUID(t, f.UserID), source, WakeupInput{
-				AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Continue",
+				AgentID: agent, Kind: "event", Mode: tc.mode, EventTypes: []string{"comment.created"}, Instruction: "Continue",
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.Trigger(ctx, issue, w.ID, parseTestUUID(t, f.UserID)); err != nil {
-				t.Fatal(err)
+			fire := func() pgtype.UUID {
+				t.Helper()
+				last := w.LastTaskID
+				if err := s.Trigger(ctx, issue, w.ID, parseTestUUID(t, f.UserID)); err != nil {
+					t.Fatal(err)
+				}
+				if w, err = f.q.LocklessWakeup(ctx, w.ID); err != nil || !w.LastTaskID.Valid || w.LastTaskID == last {
+					t.Fatalf("the wakeup started no run: %+v %v", w, err)
+				}
+				return w.LastTaskID
 			}
-			if w, err = f.q.LocklessWakeup(ctx, w.ID); err != nil || !w.LastTaskID.Valid {
-				t.Fatalf("the wakeup started no run: %+v %v", w, err)
+			run := fire()
+			check(t, f, run, tc.want)
+			if got := subscribes(t, f, run); got != tc.wantSubscribed {
+				t.Fatalf("subscribes = %t, want %t", got, tc.wantSubscribed)
 			}
-			check(t, f, w.LastTaskID, tc.want)
+			// The run keeps the mode it was queued with when the rule changes.
+			f.Exec(t, "UPDATE issue_wakeup SET mode = CASE mode WHEN 'once' THEN 'continuous' ELSE 'once' END WHERE id=$1", w.ID)
+			if got := subscribes(t, f, run); got != tc.wantSubscribed {
+				t.Fatalf("subscribes after the rule was edited = %t, want %t", got, tc.wantSubscribed)
+			}
+			if tc.mode == "continuous" {
+				f.Exec(t, "UPDATE issue_wakeup SET mode='continuous' WHERE id=$1", w.ID)
+				f.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", run)
+				if subscribes(t, f, fire()) {
+					t.Fatal("a later fire of a recurring wakeup must not subscribe the member")
+				}
+			}
 		})
 	}
 
@@ -107,5 +139,8 @@ func TestWakeupRunRequester(t *testing.T) {
 			t.Fatalf("child_done run was not created: %v", err)
 		}
 		check(t, f, task, false)
+		if subscribes(t, f, task) {
+			t.Fatal("a platform rule on an autopilot's issue must not subscribe the member")
+		}
 	})
 }

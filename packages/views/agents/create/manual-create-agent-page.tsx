@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Sparkles } from "@multica/ui/icons";
+import { Loader2, PencilLine } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import {
@@ -271,7 +271,7 @@ export function ManualCreateAgentPage() {
                     {startingAi ? (
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
                     ) : (
-                      <Sparkles aria-hidden="true" className="size-3.5" />
+                      <PencilLine aria-hidden="true" className="size-3.5" />
                     )}
                     {t(($) => $.creation_studio.ask_ai)}
                   </Button>

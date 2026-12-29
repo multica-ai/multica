@@ -16,6 +16,8 @@ export type {
   SessionEndReason,
   ClientRuntimeSnapshot,
   ClientUsageRequest,
+  RecentDesktopClient,
+  RecentDesktopClientsResponse,
 } from "./client";
 export { parseWithFallback, setSchemaLogger } from "./schema";
 export type { ProjectChatActivity } from "./schemas";

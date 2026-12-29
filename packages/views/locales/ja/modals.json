@@ -198,6 +198,8 @@
     "lead_agent_offline_hint": "{{name}} はオフラインのため、先に話しかけません。メッセージを残せます。"
   },
   "create_issue": {
+    "add_title": "タイトルを追加",
+    "tab_placeholder": "完了したいタスクを説明してください...",
     "sr_dialog": "新規タスク",
     "dialog_breadcrumb": "新規タスク",
     "title_placeholder_auto": "タイトル（空欄の場合は自動要約）",

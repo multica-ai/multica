@@ -682,17 +682,14 @@ export interface StorageUsage {
   reached: boolean | null;
 }
 
-/**
- * What a storage cleanup would delete (MUL-11338): attachments uploaded
- * before `createdBefore` to issues that are done or closed. The cleanup is
- * run against this same `createdBefore`, so it deletes what was previewed.
- */
 /** What a cleanup of attachments older than `olderThanDays` would delete. */
 export interface StorageCleanupOption {
   olderThanDays: number;
   attachmentCount: number;
   /** How many done or closed issues those attachments belong to. */
   issueCount: number;
+  /** How many of those attachments belong to none: nothing uses them. */
+  unusedCount: number;
   totalBytes: number;
 }
 
@@ -703,6 +700,8 @@ export interface StorageCleanupOption {
 export interface StorageCleanupPreview {
   previewId: string;
   options: StorageCleanupOption[];
+  /** The server could not look for unused files, so none are counted. */
+  unusedCheckFailed: boolean;
 }
 
 /**

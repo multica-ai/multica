@@ -395,6 +395,20 @@ describe("Routines", () => {
     );
   });
 
+  it("surfaces skipped last run status on active routines without hover", async () => {
+    vi.mocked(api.listAutopilots).mockResolvedValue({
+      autopilots: [
+        routine("Skipped job", { last_run_status: "skipped" }),
+        routine("Failed job", { last_run_status: "failed" }),
+      ],
+      total: 2,
+    });
+    mount();
+
+    expect(await row("Skipped job")).toHaveTextContent("Skipped");
+    expect(await row("Failed job")).toHaveTextContent("Last run failed");
+  });
+
   it("offers a way out when the filters match nothing", async () => {
     vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
     useAutopilotsViewStore.setState({ filters: { ...EMPTY_AUTOPILOT_FILTERS, triggerKinds: ["webhook"] } });
@@ -543,7 +557,8 @@ describe("Default rules", () => {
     mount(FOLLOWUPS);
 
     await user.click(await screen.findByRole("button", { name: "Adjust default rules" }));
-    await user.click(await screen.findByRole("switch", { name: "When sub-issues finish" }));
+    await user.click(await screen.findByRole("combobox", { name: "Wake the parent's assignee" }));
+    await user.click(await screen.findByRole("option", { name: "Don't wake" }));
     expect(api.updateWorkspaceSystemWakeup).toHaveBeenCalledWith("child_done", { enabled: false });
   });
 
@@ -570,10 +585,7 @@ describe("Default rules", () => {
     mount(FOLLOWUPS);
 
     await user.click(await screen.findByRole("button", { name: "View default rules" }));
-    expect(await screen.findByRole("switch", { name: "When sub-issues finish" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(await screen.findByRole("combobox", { name: "Wake the parent's assignee" })).toBeDisabled();
   });
 });
 

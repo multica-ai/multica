@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,10 +9,12 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-redis/redis_rate/v10"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -62,6 +65,25 @@ const (
 	// workspace's Cloud policy when it is not cached. The fetch keeps going
 	// and fills the cache for later requests; this one is admitted.
 	apiRateLimitGateWait = 200 * time.Millisecond
+
+	// DefaultPATUnitBytes weights large PAT 2xx responses at
+	// ceil(uncompressed_bytes / 64 KiB) units against the caller's PAT bucket.
+	// Responses up to 64 KiB remain 1 unit and make no second Redis call.
+	// DefaultPATMaxExtraUnits bounds the extra units one single response can
+	// add; DefaultPATMaxDebtUnits is the minimum cumulative bucket debt ceiling
+	// across concurrent large responses so parallel in-flight downloads sum
+	// their unpaid costs while keeping Redis key TTL bounded.
+	DefaultPATUnitBytes     = 64 << 10
+	DefaultPATMaxExtraUnits = 64
+	DefaultPATMaxDebtUnits  = 4096
+
+	// DefaultPATHeavyCommentsPerHour bounds large (>= DefaultPATHeavyCommentBytes)
+	// GET /api/issues/{id}/comments responses per PAT caller and issue.
+	DefaultPATHeavyCommentsPerHour = 30
+	DefaultPATHeavyCommentsBurst   = 5
+	DefaultPATHeavyCommentBytes    = 64 << 10
+
+	heavyCommentsEndpointScope = "issue_comments_large_read"
 )
 
 // APIRateLimitConfig is the deployment's own configuration. Every limit is
@@ -72,12 +94,38 @@ const (
 type APIRateLimitConfig struct {
 	// Action applies to every limit here: observe admits a request past the
 	// limit and reports it, enforce refuses it. Empty or off disables them.
-	Action                 entitlement.Action
-	PATPerHour             int
+	Action     entitlement.Action
+	PATPerHour int
+	// PATUnitBytes weights large PAT responses at ceil(bytes / PATUnitBytes)
+	// units against the caller's PAT bucket. 0 leaves every request at 1 unit.
+	PATUnitBytes int
+	// PATHeavyCommentsPerHour limits large (>= PATHeavyCommentBytes) comment
+	// list responses per PAT user and issue. 0 disables this per-issue limit.
+	PATHeavyCommentsPerHour int
+	PATHeavyCommentsBurst   int
+	PATHeavyCommentBytes    int
+	// PATHeavyCommentsAction overrides Action for the per-issue heavy comment
+	// limit when non-empty (enforce, observe, or off).
+	PATHeavyCommentsAction entitlement.Action
 	SessionPerHour         int
 	TaskPerHour            int
 	UnauthenticatedPerHour int
 	TrustedProxies         []netip.Prefix
+}
+
+func (c APIRateLimitConfig) heavyCommentsAction() entitlement.Action {
+	if c.PATHeavyCommentsAction != "" {
+		return c.PATHeavyCommentsAction
+	}
+	return c.Action
+}
+
+func (c APIRateLimitConfig) heavyCommentsPerHour() int {
+	action := c.heavyCommentsAction()
+	if action != entitlement.ActionObserve && action != entitlement.ActionEnforce {
+		return 0
+	}
+	return c.PATHeavyCommentsPerHour
 }
 
 func (c APIRateLimitConfig) perHour(class APIRateLimitClass) int {
@@ -117,6 +165,7 @@ type APIRateLimitDeps struct {
 // REST API (MUL-11336). A nil *APIRateLimiter admits everything.
 type APIRateLimiter struct {
 	cfg         APIRateLimitConfig
+	rdb         redis.UniversalClient
 	limiter     *redis_rate.Limiter
 	queries     *db.Queries
 	memberships *auth.MembershipCache
@@ -128,7 +177,7 @@ type APIRateLimiter struct {
 // NewAPIRateLimiter returns nil, admitting everything, when there is no Redis
 // or nothing to limit.
 func NewAPIRateLimiter(cfg APIRateLimitConfig, deps APIRateLimitDeps) *APIRateLimiter {
-	configured := deps.Gates != nil
+	configured := deps.Gates != nil || cfg.heavyCommentsPerHour() > 0
 	for _, class := range []APIRateLimitClass{APIRateLimitPAT, APIRateLimitSession, APIRateLimitTask, APIRateLimitUnauthenticated} {
 		configured = configured || cfg.perHour(class) > 0
 	}
@@ -141,6 +190,7 @@ func NewAPIRateLimiter(cfg APIRateLimitConfig, deps APIRateLimitDeps) *APIRateLi
 	}
 	return &APIRateLimiter{
 		cfg:         cfg,
+		rdb:         deps.Redis,
 		limiter:     redis_rate.NewLimiter(deps.Redis),
 		queries:     deps.Queries,
 		memberships: auth.NewMembershipCache(deps.Redis),
@@ -157,8 +207,16 @@ type apiBucket struct {
 	key    string
 	userID string
 	limit  int
+	burst  int
 	period time.Duration
 	action entitlement.Action
+}
+
+func (b apiBucket) effectiveBurst() int {
+	if b.burst > 0 {
+		return b.burst
+	}
+	return b.limit
 }
 
 // Middleware counts every authenticated request. Mount it right after Auth:
@@ -171,8 +229,24 @@ func (l *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 		if aw, ok := w.(*authFailureWriter); ok {
 			w = aw.ResponseWriter
 		}
-		if b, ok := l.bucket(r); ok && !l.admit(w, r, b, requestHeaders) {
-			return
+		b, hasBucket := l.bucket(r)
+		if hasBucket {
+			proceed, withinLimit := l.admitWithOutcome(w, r, b, requestHeaders)
+			if !proceed {
+				return
+			}
+			if withinLimit && b.class == APIRateLimitPAT && l.cfg.PATUnitBytes > 0 {
+				cw := &patCostWriter{
+					ResponseWriter: w,
+					limiter:        l,
+					reqCtx:         r.Context(),
+					bucket:         b,
+					unitBytes:      l.cfg.PATUnitBytes,
+				}
+				next.ServeHTTP(cw, r)
+				cw.finish()
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -264,9 +338,14 @@ func (w *authFailureWriter) Write(p []byte) (int, error) {
 // admit counts the request in b and reports whether it may proceed. It writes
 // the rate limit headers, and the 429 when it refuses.
 func (l *APIRateLimiter) admit(w http.ResponseWriter, r *http.Request, b apiBucket, h rateLimitHeaders) bool {
+	proceed, _ := l.admitWithOutcome(w, r, b, h)
+	return proceed
+}
+
+func (l *APIRateLimiter) admitWithOutcome(w http.ResponseWriter, r *http.Request, b apiBucket, h rateLimitHeaders) (proceed bool, withinLimit bool) {
 	res, ok := l.allow(r.Context(), b)
 	if !ok {
-		return true
+		return true, false
 	}
 	w.Header().Set(h.limit, strconv.Itoa(b.limit))
 	w.Header().Set(h.remaining, strconv.Itoa(res.Remaining))
@@ -276,16 +355,16 @@ func (l *APIRateLimiter) admit(w http.ResponseWriter, r *http.Request, b apiBuck
 	}
 	if res.Allowed > 0 {
 		l.record(b, APIRateLimitAllow)
-		return true
+		return true, true
 	}
 	l.top.add(b)
 	if b.action != entitlement.ActionEnforce {
 		l.record(b, APIRateLimitWouldReject)
-		return true
+		return true, false
 	}
 	l.record(b, APIRateLimitReject)
 	writeAPIRateLimited(w, b, res.RetryAfter)
-	return false
+	return false, false
 }
 
 // allow takes one request from b. ok=false means Redis failed or was too slow
@@ -293,13 +372,540 @@ func (l *APIRateLimiter) admit(w http.ResponseWriter, r *http.Request, b apiBuck
 func (l *APIRateLimiter) allow(ctx context.Context, b apiBucket) (*redis_rate.Result, bool) {
 	ctx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
 	defer cancel()
-	res, err := l.limiter.Allow(ctx, b.key, redis_rate.Limit{Rate: b.limit, Burst: b.limit, Period: b.period})
+	res, err := l.limiter.Allow(ctx, b.key, redis_rate.Limit{Rate: b.limit, Burst: b.effectiveBurst(), Period: b.period})
 	if err != nil {
 		l.record(b, APIRateLimitFailOpen)
 		slog.Debug("api rate limit: redis unavailable; admitting request", "class", b.class, "error", err)
 		return nil, false
 	}
 	return res, true
+}
+
+// chargeGCRADebtScript advances a redis_rate GCRA key's theoretical arrival
+// time (tat) by extra units after an already-admitted large PAT response.
+// Unlike AllowAtMost — which clamps at 0 remaining and drops any unpaid
+// deficit when a bucket is near empty — advancing tat ensures subsequent
+// requests wait until the large response's full byte cost has refilled.
+var chargeGCRADebtScript = redis.NewScript(`
+redis.replicate_commands()
+
+local rate_limit_key = KEYS[1]
+local burst = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local period = tonumber(ARGV[3])
+local extra = tonumber(ARGV[4])
+local max_extra = tonumber(ARGV[5])
+local max_debt = tonumber(ARGV[6])
+
+if max_extra and extra > max_extra then
+  extra = max_extra
+end
+if extra < 0 then
+  extra = 0
+end
+
+local emission_interval = period / rate
+local burst_offset = emission_interval * burst
+local max_tat_lead = burst_offset + (emission_interval * max_debt)
+
+local jan_1_2017 = 1483228800
+local now_parts = redis.call("TIME")
+local now = (now_parts[1] - jan_1_2017) + (now_parts[2] / 1000000)
+
+local tat = redis.call("GET", rate_limit_key)
+if not tat then
+  tat = now
+else
+  tat = tonumber(tat)
+end
+tat = math.max(tat, now)
+
+local new_tat = tat + (emission_interval * extra)
+if new_tat - now > max_tat_lead then
+  new_tat = now + max_tat_lead
+end
+
+local reset_after = new_tat - now
+if reset_after > 0 then
+  redis.call("SET", rate_limit_key, new_tat, "EX", math.ceil(reset_after))
+end
+
+local allow_at = new_tat - burst_offset
+local diff = now - allow_at
+local remaining = math.floor(diff / emission_interval)
+if remaining < 0 then
+  remaining = 0
+end
+return {remaining, tostring(reset_after)}
+`)
+
+// drainExtra deducts extra units from b after a large 2xx PAT response,
+// recording unpaid units as GCRA debt so a near-empty bucket cannot serve a
+// stream of multi-megabyte responses at 1 refilled unit each. Per-response
+// extra is bounded by DefaultPATMaxExtraUnits while cumulative debt across
+// concurrent responses is bounded separately by maxDebt.
+func (l *APIRateLimiter) drainExtra(ctx context.Context, b apiBucket, extra int) (*redis_rate.Result, bool) {
+	if extra <= 0 || l.rdb == nil {
+		return nil, false
+	}
+	if extra > DefaultPATMaxExtraUnits {
+		extra = DefaultPATMaxExtraUnits
+	}
+	maxDebt := max(DefaultPATMaxDebtUnits, b.effectiveBurst()*2)
+	ctx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
+	defer cancel()
+	v, err := chargeGCRADebtScript.Run(
+		ctx,
+		l.rdb,
+		[]string{"rate:" + b.key},
+		b.effectiveBurst(),
+		b.limit,
+		b.period.Seconds(),
+		extra,
+		DefaultPATMaxExtraUnits,
+		maxDebt,
+	).Result()
+	if err != nil {
+		l.record(b, APIRateLimitFailOpen)
+		slog.Debug("api rate limit: redis unavailable during byte-cost deduction", "class", b.class, "error", err)
+		return nil, false
+	}
+	vals, okCast := v.([]any)
+	if !okCast || len(vals) < 2 {
+		return nil, false
+	}
+	remInt, _ := vals[0].(int64)
+	resetStr, _ := vals[1].(string)
+	resetSec, _ := strconv.ParseFloat(resetStr, 64)
+	var resetDur time.Duration
+	if resetSec > 0 {
+		resetDur = time.Duration(resetSec * float64(time.Second))
+	}
+	return &redis_rate.Result{
+		Allowed:    extra,
+		Remaining:  int(remInt),
+		ResetAfter: resetDur,
+	}, true
+}
+
+func patResponseUnits(bytes, unitBytes int) int {
+	if bytes <= unitBytes || unitBytes <= 0 {
+		return 1
+	}
+	extra := (bytes - 1) / unitBytes
+	if extra > DefaultPATMaxExtraUnits {
+		extra = DefaultPATMaxExtraUnits
+	}
+	return 1 + extra
+}
+
+type patCostWriter struct {
+	http.ResponseWriter
+	limiter     *APIRateLimiter
+	reqCtx      context.Context
+	bucket      apiBucket
+	unitBytes   int
+	wroteHeader bool
+	charged     bool
+	status      int
+	written     int
+}
+
+func (w *patCostWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *patCostWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *patCostWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.status = status
+	if status < 400 {
+		if cl, err := strconv.Atoi(w.Header().Get("Content-Length")); err == nil && cl >= 0 {
+			w.charged = true
+			cost := patResponseUnits(cl, w.unitBytes)
+			if extra := cost - 1; extra > 0 {
+				w.Header().Set("X-RateLimit-Requests-Cost", strconv.Itoa(cost))
+				if res, ok := w.limiter.drainExtra(context.WithoutCancel(w.reqCtx), w.bucket, extra); ok {
+					w.Header().Set(requestHeaders.remaining, strconv.Itoa(res.Remaining))
+					w.Header().Set(requestHeaders.reset, strconv.FormatInt(time.Now().Add(res.ResetAfter).UnixMilli(), 10))
+				}
+			}
+		}
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *patCostWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.written += n
+	return n, err
+}
+
+func (w *patCostWriter) finish() {
+	if !w.charged && (!w.wroteHeader || w.status < 400) && w.written > w.unitBytes {
+		w.charged = true
+		if extra := patResponseUnits(w.written, w.unitBytes) - 1; extra > 0 {
+			w.limiter.drainExtra(context.WithoutCancel(w.reqCtx), w.bucket, extra)
+		}
+	}
+}
+
+// peekGCRAScript inspects a redis_rate GCRA key without modifying it so a
+// caller already past its heavy-comment budget can be refused before running
+// database queries, while small (< 64 KiB) responses never create or advance
+// the key.
+var peekGCRAScript = redis.NewScript(`
+local rate_limit_key = KEYS[1]
+local burst = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local period = tonumber(ARGV[3])
+
+local tat = redis.call("GET", rate_limit_key)
+if not tat then
+  return {1, burst, "-1", "0"}
+end
+tat = tonumber(tat)
+
+local emission_interval = period / rate
+local burst_offset = emission_interval * burst
+local jan_1_2017 = 1483228800
+local now_parts = redis.call("TIME")
+local now = (now_parts[1] - jan_1_2017) + (now_parts[2] / 1000000)
+
+tat = math.max(tat, now)
+local new_tat = tat + emission_interval
+local allow_at = new_tat - burst_offset
+local diff = now - allow_at
+local remaining = diff / emission_interval
+
+if remaining < 0 then
+  local reset_after = tat - now
+  local retry_after = diff * -1
+  return {0, 0, tostring(retry_after), tostring(reset_after)}
+end
+return {1, math.floor(remaining), "-1", tostring(tat - now)}
+`)
+
+func (l *APIRateLimiter) peek(ctx context.Context, b apiBucket) (allowed bool, remaining int, retryAfter, resetAfter time.Duration, ok bool) {
+	if l.rdb == nil {
+		return true, b.effectiveBurst(), 0, 0, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, apiRateLimitTimeout)
+	defer cancel()
+	v, err := peekGCRAScript.Run(ctx, l.rdb, []string{"rate:" + b.key}, b.effectiveBurst(), b.limit, b.period.Seconds()).Result()
+	if err != nil {
+		l.record(b, APIRateLimitFailOpen)
+		slog.Debug("api rate limit: redis unavailable during peek; admitting request", "class", b.class, "error", err)
+		return true, 0, 0, 0, false
+	}
+	vals, okCast := v.([]any)
+	if !okCast || len(vals) < 4 {
+		return true, 0, 0, 0, false
+	}
+	allowInt, _ := vals[0].(int64)
+	remInt, _ := vals[1].(int64)
+	retryStr, _ := vals[2].(string)
+	resetStr, _ := vals[3].(string)
+	retrySec, _ := strconv.ParseFloat(retryStr, 64)
+	resetSec, _ := strconv.ParseFloat(resetStr, 64)
+	var retryDur, resetDur time.Duration
+	if retrySec > 0 {
+		retryDur = time.Duration(retrySec * float64(time.Second))
+	}
+	if resetSec > 0 {
+		resetDur = time.Duration(resetSec * float64(time.Second))
+	}
+	return allowInt > 0, int(remInt), retryDur, resetDur, true
+}
+
+type heavyCommentStateKey struct{}
+
+type heavyCommentState struct {
+	limiter          *APIRateLimiter
+	userID           string
+	fallbackIssueID  string
+	canonicalIssueID string
+	limit            int
+	burst            int
+	heavyBytes       int
+	action           entitlement.Action
+	precheckedUUID   bool
+}
+
+func (s *heavyCommentState) bucket() (apiBucket, bool) {
+	id := s.canonicalIssueID
+	if id == "" {
+		id = s.fallbackIssueID
+	}
+	if id == "" {
+		return apiBucket{}, false
+	}
+	return apiBucket{
+		class:  APIRateLimitPAT,
+		scope:  heavyCommentsEndpointScope,
+		key:    "mul:api:heavy_comments:pat:" + s.userID + ":" + id,
+		userID: s.userID,
+		limit:  s.limit,
+		burst:  s.burst,
+		period: time.Hour,
+		action: s.action,
+	}, true
+}
+
+// isBoundedCommentProjection reports whether the query uses one of the bounded
+// projections recommended in the 429 guidance (summary=true or --thread with
+// --tail <= 50). Those projections are exempt from the per-issue heavy-comment
+// bucket in both precheck and post-marshal charging (they still count normally
+// against the caller's global byte-weighted PAT allowance).
+func isBoundedCommentProjection(q url.Values) bool {
+	if q.Get("summary") == "true" {
+		return true
+	}
+	if q.Get("thread") != "" && q.Get("tail") != "" {
+		if tail, err := strconv.Atoi(q.Get("tail")); err == nil && tail >= 0 && tail <= 50 {
+			return true
+		}
+	}
+	return false
+}
+
+// AdmitCommentListFetch records the canonical resolved issue UUID on the
+// request's heavy-comment limiter state and, under enforce, refuses non-lightweight
+// PAT comment reads upfront once the caller has already exhausted their
+// per-issue heavy-response allowance (including when called via an issue key
+// like MUL-123 instead of the UUID).
+func AdmitCommentListFetch(w http.ResponseWriter, r *http.Request, canonicalIssueID string) bool {
+	state, _ := r.Context().Value(heavyCommentStateKey{}).(*heavyCommentState)
+	if state == nil {
+		return true
+	}
+	state.canonicalIssueID = strings.ToLower(strings.TrimSpace(canonicalIssueID))
+	if state.precheckedUUID && state.canonicalIssueID == state.fallbackIssueID {
+		return true
+	}
+	return state.precheck(w, r)
+}
+
+func (s *heavyCommentState) precheck(w http.ResponseWriter, r *http.Request) bool {
+	q := r.URL.Query()
+	if s.action != entitlement.ActionEnforce || q.Get("since") != "" || isBoundedCommentProjection(q) {
+		return true
+	}
+	b, ok := s.bucket()
+	if !ok {
+		return true
+	}
+	allowed, _, retryAfter, resetAfter, peekOK := s.limiter.peek(r.Context(), b)
+	if !peekOK || allowed {
+		return true
+	}
+	w.Header().Set(endpointHeaders.limit, strconv.Itoa(b.limit))
+	w.Header().Set(endpointHeaders.remaining, "0")
+	w.Header().Set(endpointHeaders.reset, strconv.FormatInt(time.Now().Add(resetAfter).UnixMilli(), 10))
+	w.Header().Set(endpointHeaders.name, b.scope)
+	s.limiter.top.add(b)
+	s.limiter.record(b, APIRateLimitReject)
+	writeAPIRateLimited(w, b, retryAfter)
+	return false
+}
+
+// HeavyCommentRead limits repeated large (>= 64 KiB) comment-list responses
+// from the same personal access token on the same issue. Small issues, summary
+// scans, short thread tails, small --since polls, web/Desktop sessions, and
+// agent task tokens are unaffected.
+func (l *APIRateLimiter) HeavyCommentRead(issueParam string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if l == nil {
+			return next
+		}
+		limit := l.cfg.heavyCommentsPerHour()
+		if limit <= 0 {
+			return next
+		}
+		action := l.cfg.heavyCommentsAction()
+		burst := l.cfg.PATHeavyCommentsBurst
+		if burst <= 0 {
+			burst = DefaultPATHeavyCommentsBurst
+		}
+		if burst > limit {
+			burst = limit
+		}
+		heavyBytes := l.cfg.PATHeavyCommentBytes
+		if heavyBytes <= 0 {
+			heavyBytes = DefaultPATHeavyCommentBytes
+		}
+
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			class, userID := requestClass(r)
+			if class != APIRateLimitPAT || userID == "" || isBoundedCommentProjection(r.URL.Query()) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rawParam := strings.TrimSpace(chi.URLParam(r, issueParam))
+			normalized := strings.ToLower(rawParam)
+			isUUID := false
+			if parsed, err := uuid.Parse(rawParam); err == nil {
+				normalized = parsed.String()
+				isUUID = true
+			}
+			state := &heavyCommentState{
+				limiter:         l,
+				userID:          userID,
+				fallbackIssueID: normalized,
+				limit:           limit,
+				burst:           burst,
+				heavyBytes:      heavyBytes,
+				action:          action,
+			}
+			r = r.WithContext(context.WithValue(r.Context(), heavyCommentStateKey{}, state))
+			if isUUID {
+				state.precheckedUUID = true
+				if !state.precheck(w, r) {
+					return
+				}
+			}
+
+			hw := &heavyCommentWriter{
+				ResponseWriter: w,
+				reqCtx:         r.Context(),
+				state:          state,
+			}
+			next.ServeHTTP(hw, r)
+			hw.finish()
+		})
+	}
+}
+
+type heavyCommentWriter struct {
+	http.ResponseWriter
+	reqCtx      context.Context
+	state       *heavyCommentState
+	wroteHeader bool
+	committed   bool
+	refused     bool
+	status      int
+	buf         bytes.Buffer
+}
+
+func (w *heavyCommentWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *heavyCommentWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.status = status
+	if status != http.StatusOK {
+		w.committed = true
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
+	if cl, err := strconv.Atoi(w.Header().Get("Content-Length")); err == nil {
+		if cl < w.state.heavyBytes {
+			w.committed = true
+			w.ResponseWriter.WriteHeader(http.StatusOK)
+			return
+		}
+		w.decideHeavyAndCommit()
+	}
+}
+
+func (w *heavyCommentWriter) decideHeavyAndCommit() {
+	if w.committed || w.refused {
+		return
+	}
+	b, ok := w.state.bucket()
+	if !ok {
+		w.committed = true
+		w.ResponseWriter.WriteHeader(http.StatusOK)
+		return
+	}
+	res, allowOK := w.state.limiter.allow(context.WithoutCancel(w.reqCtx), b)
+	if !allowOK {
+		w.committed = true
+		w.ResponseWriter.WriteHeader(http.StatusOK)
+		return
+	}
+	w.Header().Set(endpointHeaders.limit, strconv.Itoa(b.limit))
+	w.Header().Set(endpointHeaders.remaining, strconv.Itoa(res.Remaining))
+	w.Header().Set(endpointHeaders.reset, strconv.FormatInt(time.Now().Add(res.ResetAfter).UnixMilli(), 10))
+	w.Header().Set(endpointHeaders.name, b.scope)
+	if res.Allowed > 0 {
+		w.state.limiter.record(b, APIRateLimitAllow)
+		w.committed = true
+		w.ResponseWriter.WriteHeader(http.StatusOK)
+		return
+	}
+	w.state.limiter.top.add(b)
+	if b.action != entitlement.ActionEnforce {
+		w.state.limiter.record(b, APIRateLimitWouldReject)
+		w.committed = true
+		w.ResponseWriter.WriteHeader(http.StatusOK)
+		return
+	}
+	w.state.limiter.record(b, APIRateLimitReject)
+	w.refused = true
+	for _, h := range []string{"Content-Length", "X-Comments-Truncated", "X-Comments-Context-Incomplete", "X-Multica-Next-Before", "X-Multica-Next-Before-Id"} {
+		w.Header().Del(h)
+	}
+	writeAPIRateLimited(w.ResponseWriter, b, res.RetryAfter)
+}
+
+func (w *heavyCommentWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.refused {
+		return len(p), nil
+	}
+	if w.committed {
+		return w.ResponseWriter.Write(p)
+	}
+	_, _ = w.buf.Write(p)
+	if w.buf.Len() >= w.state.heavyBytes {
+		w.decideHeavyAndCommit()
+		if w.refused {
+			w.buf.Reset()
+			return len(p), nil
+		}
+		if w.committed && w.buf.Len() > 0 {
+			_, err := w.ResponseWriter.Write(w.buf.Bytes())
+			w.buf.Reset()
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(p), nil
+}
+
+func (w *heavyCommentWriter) finish() {
+	if w.refused || w.committed || !w.wroteHeader {
+		return
+	}
+	if w.buf.Len() >= w.state.heavyBytes {
+		w.decideHeavyAndCommit()
+		if w.refused {
+			w.buf.Reset()
+			return
+		}
+	} else {
+		w.committed = true
+		w.ResponseWriter.WriteHeader(w.status)
+	}
+	if w.buf.Len() > 0 {
+		_, _ = w.ResponseWriter.Write(w.buf.Bytes())
+		w.buf.Reset()
+	}
 }
 
 func (l *APIRateLimiter) record(b apiBucket, decision string) {
@@ -498,6 +1104,7 @@ func APIRateLimitHeaders() []string {
 	return []string{
 		"Retry-After",
 		requestHeaders.limit, requestHeaders.remaining, requestHeaders.reset,
+		"X-RateLimit-Requests-Cost",
 		endpointHeaders.limit, endpointHeaders.remaining, endpointHeaders.reset, endpointHeaders.name,
 	}
 }
@@ -511,6 +1118,9 @@ func writeAPIRateLimited(w http.ResponseWriter, b apiBucket, retryAfter time.Dur
 	switch {
 	case b.class == APIRateLimitUnauthenticated:
 		msg = fmt.Sprintf("Too many failed authentication attempts from this address. Retry in %d seconds.", secs)
+	case b.scope == heavyCommentsEndpointScope:
+		msg = fmt.Sprintf("Rate limit exceeded: large comment list responses on one issue are limited to %d per hour (burst %d) for personal access tokens. Retry in %d seconds. Fetch only new comments with `multica issue comment list <issue-id> --since <RFC3339>`, or scan threads with `--roots-only --summary` and `--thread <comment-id> --tail 30`; see %s",
+			b.limit, b.effectiveBurst(), secs, APIRateLimitDocsURL)
 	default:
 		msg = fmt.Sprintf("Rate limit exceeded: %s. Retry in %d seconds. Instead of polling, wait for changes with `multica issue wakeup` or the /ws event stream; see %s",
 			describeBucket(b), secs, APIRateLimitDocsURL)

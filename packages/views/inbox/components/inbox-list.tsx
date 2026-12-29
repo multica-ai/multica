@@ -81,15 +81,16 @@ const INBOX_ROW_ESTIMATED_HEIGHT = 58;
  */
 export function InboxList({
   items,
+  compact = false,
   section,
   view,
   selectedKey,
   keptRow,
+  openQuestions,
   onLoadMore,
   loadingMore = false,
   loadMoreError = false,
   onSelect,
-  onAction,
   emptyLabel,
   emptyAction,
   emptyContent,
@@ -99,16 +100,18 @@ export function InboxList({
   listRef,
 }: {
   items: InboxItem[];
+  compact?: boolean;
   section?: InboxListSection;
   view: InboxView;
   selectedKey: string;
   /** Open row kept in place after auto-archive/snooze/filter drop (`keepOpenInboxRow`). */
   keptRow?: InboxListKeptRow | null;
+  /** Open questions to mark a row with, by notification id (`v1OpenQuestionMarks`). */
+  openQuestions?: ReadonlyMap<string, number>;
   onLoadMore?: () => void;
   loadingMore?: boolean;
   loadMoreError?: boolean;
   onSelect: (item: InboxItem) => void;
-  onAction: (id: string) => void;
   emptyLabel?: string;
   emptyAction?: ReactNode;
   /** Optional custom empty state (e.g. centered caught-up state above a bottom-docked Working shelf). */
@@ -151,6 +154,7 @@ export function InboxList({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const plainRowRefs = useRef(new Map<string, HTMLDivElement>());
   const isArchivedView = view === "archived";
+  const estimatedHeight = compact ? 36 : INBOX_ROW_ESTIMATED_HEIGHT;
   const usePlainMotion =
     Boolean(liveMotion) &&
     !isArchivedView &&
@@ -315,13 +319,14 @@ export function InboxList({
                   }}
                 >
                   <InboxListItem
+                    compact={compact}
                     item={item}
                     view={view}
                     isSelected={rowKey === selectedKey}
                     kept={keptRow?.itemId === item.id ? keptRow.label : null}
                     settled={keptRow?.itemId === item.id && keptRow.settled}
+                    openQuestions={openQuestions?.get(item.id)}
                     onClick={() => selectItem(item)}
-                    onAction={() => onAction(item.id)}
                   />
                   <V1RowArrivalHighlight
                     arrival={liveMotion.arrivals.get(rowKey)}
@@ -379,13 +384,14 @@ export function InboxList({
     const row = (
       <div className="relative">
         <InboxListItem
+          compact={compact}
           item={item}
           view={view}
           isSelected={rowKey === selectedKey}
           kept={keptRow?.itemId === item.id ? keptRow.label : null}
           settled={keptRow?.itemId === item.id && keptRow.settled}
+          openQuestions={openQuestions?.get(item.id)}
           onClick={() => selectItem(item)}
-          onAction={() => onAction(item.id)}
         />
         {liveMotion && (
           <V1RowArrivalHighlight
@@ -422,7 +428,7 @@ export function InboxList({
             endReached={loadMore}
             computeItemKey={computeItemKey}
             initialItemCount={Math.min(items.length, VIRTUOSO_SEED_COUNT)}
-            defaultItemHeight={INBOX_ROW_ESTIMATED_HEIGHT}
+            defaultItemHeight={estimatedHeight}
             increaseViewportBy={{ top: 400, bottom: 400 }}
             itemContent={itemContent}
             components={{ Footer }}
@@ -432,7 +438,7 @@ export function InboxList({
             data={items}
             itemContent={itemContent}
             computeItemKey={computeItemKey}
-            estimatedItemHeight={INBOX_ROW_ESTIMATED_HEIGHT}
+            estimatedItemHeight={estimatedHeight}
           />
         )}
       </div>

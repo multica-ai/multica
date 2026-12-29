@@ -41,6 +41,8 @@ Vérifiez l'installation :
 multica version
 ```
 
+Sans Homebrew, une nouvelle installation va dans `/usr/local/bin` si votre utilisateur peut y écrire, sinon dans `~/.local/bin`. Le CLI peut ainsi se mettre à jour sans `sudo`. Si le terminal ne trouve pas `multica`, exécutez la commande `export PATH` affichée par le script ou ouvrez un nouveau terminal. Pour choisir un autre répertoire, définissez `MULTICA_BIN_DIR` pour le script, par exemple `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Relancer le script met le CLI à jour là où il se trouve déjà.
+
 ## Première connexion
 
 Choisissez le service auquel vous vous connectez :
@@ -237,6 +239,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` ne renvoie que les commentaires de premier niveau, chacun avec son nombre de réponses et l'heure de sa dernière activité.
+- Sans filtre de portée, `comment list` renvoie par défaut les 200 commentaires les plus récents (en préservant les parents nécessaires aux réponses et en affichant `--before` / `--before-id` sur stderr pour parcourir les commentaires plus anciens ; dédupliquez par `id` entre les pages) ; passez `--limit` (jusqu'à 2000) pour une fenêtre plus large.
 - `--summary` réduit chaque commentaire à un court aperçu.
 - `--compact` s'applique à la sortie JSON et retire les champs sans information (comme l'`issue_id` répété et les tableaux vides).
 - Avec `--compact`, la sortie JSON omet aussi `question` et `question_answer` mais conserve l’état de la carte. `question_open: true` indique une question en attente, `question_answer_comment_id` identifie la réponse et `question_dismissed: true` indique une fermeture sans réponse.
@@ -369,9 +372,12 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
+
+Si le point de contrôle d’état est indisponible alors qu’un processus local détient le verrou du profil, `daemon status` le signale. La sortie JSON ajoute `profile_lock_held: true` et conserve la valeur existante de `status` pour les scripts. Dans ce cas, `daemon stop` renvoie une erreur.
 
 ```bash
 multica daemon autostart enable
@@ -575,7 +581,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `pull-requests <id>` | Lister les PR associées | |
 | | `pull-requests link <id> <pr-url>` | Associer une PR synchronisée dont le titre et la branche ne contiennent pas la clé de la tâche | Rétablit aussi une PR retirée avec `unlink` |
 | | `pull-requests unlink <id> <pr>` | Retirer une PR associée sans qu'elle soit réassociée automatiquement | `<pr>` : URL, numéro ou id de la PR |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--limit`, `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`, `--before`, `--before-id` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
 | | `question ask <issue-id>` | Publier une carte de question dont dépend le prochain run de l'agent ; voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent) | `--file` (obligatoire ; questions en JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | Lister l'activité et les commentaires dans l'ordre chronologique | `--action` (répétable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gérer les réveils de tâche ; voir [Réveils de tâche](/issue-wakeups) | `create` / `update` : `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, conditions `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file` ; `checkin` : `--note` |
@@ -611,7 +617,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `history/restore <doc-id>` | Lister les versions ou en afficher une ; restaurer une version antérieure comme nouvelle version | `history` : `--version` ; `restore` : `--version`, `--base-revision` (tous deux obligatoires) |
 | | `comment list/add <doc-id>` | Lire les discussions d'un document et y répondre. Ouvrir, résoudre et supprimer une discussion reste réservé aux personnes. Pour un commentaire racine sur tout le document, la colonne `QUOTE` affiche `-` et `anchor_quote` est vide en JSON. | `list` : `--thread`, `--include-resolved` ; `add` : `--parent` (obligatoire), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Gérer les dossiers de documents ; `update` renomme | `list` : `--scope` (`workspace`, `private`, `all`) ; `create` : `--title`, `--parent`, `--visibility` (`workspace` ou `private`) ; `update` : `--title` ; `move` : `--parent` (ID de dossier ou `root`), `--visibility` (`workspace` ou `private`, humains uniquement) |
-| `agent` | `list/get/create/update/archive/restore` | Gérer les agents | `--name`, `--runtime-id` (obligatoire pour `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` uniquement), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (ancienne forme), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | Gérer les agents | `--name`, `--runtime-id` (obligatoire pour `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` uniquement), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (ancienne forme), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copier dans un nouvel agent ; l'original reste intact | `--name` (par défaut, le nom d'origine suivi de ` (copy)`), `--runtime-id` (copier vers un autre runtime exige aussi `--model`), `--no-skills` ; la configuration secrète comme `custom_env`, `mcp_config` et `runtime_config` n'est pas copiée — fournissez-la à nouveau avec les mêmes options que pour `create` |
 | | `tasks <id>` | Afficher les exécutions d'un agent | |
 | | `avatar <id>` | Envoyer un avatar | |
@@ -659,7 +665,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `disk-usage` | Afficher l'utilisation du disque local | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Libérer l'espace disque des espaces de travail et caches du daemon (indisponible dans une exécution gérée par le daemon) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` ou `json`) |
 | | `autostart enable/disable/status` | Enregistrer ou retirer le démarrage à l'ouverture de session pour le profil courant | `status` : `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | Consulter et gérer les runtimes | `usage` : `--days` (90 par défaut, 365 au maximum) ; `update` : `--target-version` (obligatoire), `--wait` ; `delete` : `--cascade` dissocie les agents, préserve leurs données et annule leurs exécutions. Cette option est indisponible pour les instances d’un profil personnalisé existant. |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | Consulter et gérer les runtimes | `usage` : `--days` (90 par défaut, 365 au maximum) ; `update` : `--target-version` (obligatoire), `--wait` ; `rename` : `--machine` (dans l'espace de travail courant, applique le nom uniquement à vos propres runtimes sur la même machine ; les propriétaires et administrateurs de l'espace de travail renomment tous les runtimes de cette machine) ; `concurrency <runtime-id> <limit\|none>` : définit (1 à 50) ou retire (`none`) un plafond de parallélisme partagé par tous les agents rattachés à ce runtime ; `delete` : `--cascade` dissocie les agents, préserve leurs données et annule leurs exécutions (cette option est indisponible pour les instances d’un profil personnalisé existant). |
 | | `profile list/create/update/delete` | Gérer les profils de runtime personnalisés | `create` : `--display-name`, `--command-name` (tous deux obligatoires), `--runtime-type` (ou l'ancien `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (tableau JSON) ; `update` : `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` les efface) |
 | | `profile set-path/unset-path <profile-id>` | Fixer le chemin d'un exécutable local (local uniquement, jamais envoyé au serveur) | `set-path` exige un chemin absolu avec `--path` |
 | `env` | `start <name>` / `stop <name>` / `list` | Démarrer, arrêter ou lister les environnements déclarés de cette tâche ; uniquement pendant l'exécution d'un agent. Voir [Environnements](/environments) | `start` : `--wait` (`true` par défaut) ; toutes : `--output` (`table` ou `json`) |
@@ -671,8 +677,8 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Vérifier l'état de l'authentification ; `logout` supprime seulement le jeton enregistré localement et ne le révoque pas côté serveur | |
 | `user` | `profile get/update` | Consulter ou mettre à jour le profil de l'utilisateur actuel | |
-| `login` | — | Se connecter via le navigateur et configurer automatiquement tous les espaces de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) ; `--remote` (se connecter en collant un code obtenu dans le navigateur d'un autre appareil) |
-| `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `--remote` ; `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Se connecter via le navigateur et configurer automatiquement tous les espaces de travail | `--token` (demande la saisie de façon interactive dans le terminal lorsque l'option est passée sans valeur) ; `--remote` (se connecter en collant un code obtenu dans le navigateur d'un autre appareil) ; `--callback-host` (remplacer l'hôte de rappel du navigateur : `localhost` ou `127.0.0.1` par défaut, ou une adresse IPv4 RFC 1918 si un serveur auto-hébergé active `ALLOW_PRIVATE_CLI_CALLBACK=true` ; en SSH sur ce serveur doté d'une URL d'application en IP privée, l'IPv4 LAN du serveur est choisie automatiquement) |
+| `setup` | `cloud` (par défaut), `self-host` | Enregistrer l'adresse du serveur, finaliser la connexion et démarrer le daemon | `--remote`, `--callback-host` ; `self-host` : `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Télécharger un fichier ou joindre un fichier local à une réponse dans le chat | `download` : `-o` / `--output-dir` ; `upload` : `--task` |
 | `config` | `show`, `set <key> <value>` | Consulter ou modifier la configuration locale du profil actuel | Priorité : options de ligne de commande > variables d'environnement > `config.json` > valeurs par défaut intégrées ; définissez une chaîne vide pour effacer une valeur |
 | `update` | — | Mettre à jour le CLI vers la dernière version | |

@@ -317,6 +317,12 @@ it("lists the sub-issue system rule with its source and turns it off per issue",
   await waitFor(() => expect(updateSystem).toHaveBeenCalledWith("parent", "child_done", { enabled: false }));
 });
 
+it("names a system rule that waits for delivery", async () => {
+  rows = [{ ...systemRow(), condition: { type: "children_done", timing: "delivered" } }];
+  mount();
+  expect(await screen.findByRole("row", { name: /Parent issue/ })).toHaveTextContent("When all sub-issues are delivered");
+});
+
 it("shows a system rule save failure after leaving the wakeup list", async () => {
   let rejectRequest!: (error: Error) => void;
   updateSystem.mockReset().mockReturnValueOnce(new Promise((_, reject) => { rejectRequest = reject; }));

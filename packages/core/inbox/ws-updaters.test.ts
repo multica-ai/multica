@@ -1,8 +1,9 @@
 // @vitest-environment node
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   cancelInboxLists,
+  INBOX_REFRESH_DEBOUNCE_MS,
   inboxEventChangesSnoozed,
   onInboxInvalidate,
   onInboxIssueDeleted,
@@ -13,6 +14,7 @@ import {
   onInboxQuestionReopened,
   onInboxSummaryInvalidate,
   patchInboxIssueProjection,
+  scheduleInboxRefresh,
 } from "./ws-updaters";
 import { isAnyInboxReadFresh, isInboxReadFresh } from "./freshness";
 import { inboxKeys } from "./queries";
@@ -229,6 +231,87 @@ describe("onInboxSummaryInvalidate", () => {
     // The list cache entry is untouched (different key); only the summary
     // query is marked stale.
     expect(qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.[0]?.id).toBe("i1");
+  });
+});
+
+describe("scheduleInboxRefresh (MUL-12320)", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** A client with every inbox query of both workspaces mounted. */
+  function mountClient() {
+    const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const requests: string[] = [];
+    const keys = {
+      list: inboxKeys.list(wsId),
+      snoozed: inboxKeys.snoozed(wsId),
+      otherList: inboxKeys.list("ws-2"),
+      otherSnoozed: inboxKeys.snoozed("ws-2"),
+      summary: inboxKeys.unreadSummary(),
+    };
+    for (const [name, queryKey] of Object.entries(keys)) {
+      qc.setQueryData(queryKey, []);
+      new QueryObserver(qc, {
+        queryKey,
+        queryFn: async () => {
+          requests.push(name);
+          return [];
+        },
+      }).subscribe(() => {});
+    }
+    return { qc, requests };
+  }
+  const elapse = () => vi.advanceTimersByTimeAsync(INBOX_REFRESH_DEBOUNCE_MS);
+
+  it.each([
+    ["after", [true, false]],
+    ["before", [false, true]],
+  ])("keeps the snoozed list when a request without it comes %s", async (_name, order) => {
+    const { qc, requests } = mountClient();
+    for (const snoozed of order) scheduleInboxRefresh(qc, wsId, { snoozed });
+    await elapse();
+    expect(requests.sort()).toEqual(["list", "snoozed", "summary"]);
+
+    // The next round starts over: the snoozed list is not carried into it.
+    requests.length = 0;
+    scheduleInboxRefresh(qc, wsId);
+    await elapse();
+    expect(requests.sort()).toEqual(["list", "summary"]);
+  });
+
+  it("refreshes each workspace it was asked for, and the summary once", async () => {
+    const { qc, requests } = mountClient();
+    scheduleInboxRefresh(qc, wsId, { snoozed: true });
+    scheduleInboxRefresh(qc, "ws-2");
+    await elapse();
+    expect(requests.sort()).toEqual(["list", "otherList", "snoozed", "summary"]);
+  });
+
+  it("refreshes only the summary without a workspace", async () => {
+    const { qc, requests } = mountClient();
+    scheduleInboxRefresh(qc, null);
+    await elapse();
+    expect(requests).toEqual(["summary"]);
+  });
+
+  it("keeps query clients apart", async () => {
+    const a = mountClient();
+    const b = mountClient();
+    scheduleInboxRefresh(a.qc, wsId, { snoozed: true });
+    scheduleInboxRefresh(b.qc, "ws-2");
+    await elapse();
+    expect(a.requests.sort()).toEqual(["list", "snoozed", "summary"]);
+    expect(b.requests.sort()).toEqual(["otherList", "summary"]);
+  });
+
+  it("marks what is due as stale before it refetches", () => {
+    const { qc, requests } = mountClient();
+    scheduleInboxRefresh(qc, wsId);
+    const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated;
+    expect(stale(inboxKeys.list(wsId))).toBe(true);
+    expect(stale(inboxKeys.unreadSummary())).toBe(true);
+    expect(stale(inboxKeys.snoozed(wsId))).toBe(false);
+    expect(requests).toEqual([]);
   });
 });
 

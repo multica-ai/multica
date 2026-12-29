@@ -236,7 +236,7 @@ export function RailWorkspaces({
           side={variant === "row" ? "bottom" : "right"}
           align="start"
           sideOffset={variant === "row" ? 6 : 10}
-          className="w-64"
+          className="w-auto min-w-64 max-w-[min(24rem,calc(100vw-1rem))]"
         >
           <DropdownMenuGroup className="max-h-80 overflow-y-auto">
             <DropdownMenuLabel className="text-caption text-muted-foreground">

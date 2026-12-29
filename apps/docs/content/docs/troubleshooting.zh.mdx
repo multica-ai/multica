@@ -139,7 +139,7 @@ multica --debug login
 3. 智能体是否还有可用并发额度；
 4. 守护进程是否还有全局执行容量。
 
-底栏只提醒你有哪些运行在等待你自己的离线机器。如果运行时属于队友，请联系对方让机器重新上线。
+底部状态栏只提醒你有哪些运行在等待你自己的离线机器。如果运行时属于队友，请联系对方让机器重新上线。
 
 智能体默认最多同时执行 6 次运行，单个守护进程默认最多同时执行 20 次。达到上限时，新运行会留在队列中，等已有执行结束后再开始。运行时离线时，运行也会继续排队。只有该运行时心跳缺席超过重连宽限期、且该运行自己也已等满这么久，运行才会失败。所以排在忙碌运行时后面的长队列不会因为等得久而被判失败，指派给已经离线的机器时，也还有完整的一个宽限期可以把它唤醒。
 
@@ -184,6 +184,24 @@ multica issue runs <issue-id>
 如果只有一个智能体需要代理，请在该智能体的[环境变量](/agents-create#环境变量与凭据)中添加它的工具所需的代理变量。例如，本地 HTTP 代理可设置为 `HTTPS_PROXY=http://127.0.0.1:7897`，请换成实际的代理地址。如果 Multica 部署在本机，可将需要直连的主机加入 `NO_PROXY`，例如 `localhost,127.0.0.1,::1`。开始一次新的运行，使修改生效。
 
 这些设置只作用于该智能体的工具进程，不作用于守护进程。如果守护进程需要通过代理连接 Multica 服务器，或需要获取最新的模型列表（守护进程用自己的环境获取模型列表），请单独配置它的启动环境。开机自启的守护进程见[开机自启](/daemon-runtimes#autostart)。
+
+</Accordion>
+<Accordion title="更新 CLI 时报 permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+如果 `multica update`、**运行时**页面上的**更新**或守护进程自动更新失败，并提示 `create temp file: open /usr/local/bin/multica-update-…: permission denied`，说明当前用户无法写入 CLI 所在的目录。更新会以运行 CLI 的用户身份，在原目录里替换 CLI。旧版安装脚本会用 `sudo` 把 CLI 装到 `/usr/local/bin`。
+
+**如果只有你在用这个 CLI**，把它移到你的主目录。先等正在执行的任务结束，再运行：
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+把 `export` 这一行加到 `~/.bashrc` 或 `~/.zshrc`，新终端才能找到 CLI。重启时也会更新[登录时自动启动](/daemon-runtimes#autostart)使用的路径。如果使用命名 profile，请对每个 profile 运行 `multica daemon restart --profile <name>`。
+
+**如果多个账户共用这个 CLI**，不要移动它，请管理员重新运行[安装脚本](/cli)，脚本会用 `sudo` 在原位置升级。要停止反复失败的自动更新，每个账户可以运行 `multica config set disable_auto_update true`，再运行 `multica daemon restart`。
 
 </Accordion>
 <Accordion title="升级 CLI 后 macOS 上的运行卡住" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
@@ -265,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode**：邮件不会发出，验证码和邀请链接只写入 backend 日志；
+- **DEV mode**：邮件不会发出，验证码和邀请链接写入 backend 日志。所有者和管理员也可以在设置 → 成员中复制待接受的[邀请链接](/members-roles)。
 - **Resend**：确认 API key 有效，且发件地址的域名已经验证；
 - **SMTP**：确认主机、端口、凭据和发件地址，并从错误日志判断失败发生在连接、TLS、认证还是投递阶段。
 

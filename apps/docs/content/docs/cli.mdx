@@ -41,6 +41,8 @@ Confirm the install:
 multica version
 ```
 
+Without Homebrew, a new install goes to `/usr/local/bin` if your user can write to it, and to `~/.local/bin` otherwise, so the CLI can update itself without `sudo`. If the terminal cannot find `multica`, run the `export PATH` command the script printed, or open a new terminal. To choose another directory, set `MULTICA_BIN_DIR` for the script, for example `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Running the script again upgrades the CLI where it already is.
+
 ## First connection
 
 Pick the service you are connecting to:
@@ -237,6 +239,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` returns only top-level comments, each with its reply count and last activity time.
+- Unscoped `comment list` reads return the newest 200 comments by default (preserving ancestor roots for replies and emitting `--before` / `--before-id` on stderr to page older comments; deduplicate by `id` across pages); pass `--limit` (up to 2000) when you need a wider window.
 - `--summary` clips each comment to a short preview.
 - `--compact` applies to JSON output and drops fields that carry no information (such as the echoed `issue_id` and empty arrays).
 - With `--compact`, JSON also omits `question` and `question_answer` but keeps the card’s state. Look for `question_open: true` on a pending question, `question_answer_comment_id` on an answered one, or `question_dismissed: true` on one closed without an answer.
@@ -384,9 +387,12 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
+
+If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts. In this case, `daemon stop` exits with an error.
 
 ```bash
 multica daemon autostart enable
@@ -590,7 +596,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `pull-requests <id>` | List linked PRs | |
 | | `pull-requests link <id> <pr-url>` | Link a synced PR whose title and branch lack the issue key | Also restores a PR removed with `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remove a linked PR and keep it removed | `<pr>` is the PR URL, its number, or its id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: pin or unpin comments on an issue |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--limit`, `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`, `--before`, `--before-id`; `pin` / `unpin`: pin or unpin comments on an issue |
 | | `question ask <issue-id>` | Post a question card an agent's next run is waiting on; see [Answer an agent's question](/comments#answer-an-agents-question) | `--file` (required; JSON questions), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | List activity records and comments in time order | `--action` (repeatable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
@@ -626,7 +632,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `history/restore <doc-id>` | List versions or show one; restore an earlier version as a new version | `history`: `--version`; `restore`: `--version`, `--base-revision` (both required) |
 | | `comment list/add <doc-id>` | Read a doc's discussions and reply in one. Starting, resolving, and deleting discussions are left to people. For a root comment on the whole doc, `QUOTE` shows `-` and `anchor_quote` is empty in JSON. | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (required), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Manage doc folders; `update` renames | `list`: `--scope` (`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility` (`workspace` or `private`); `update`: `--title`; `move`: `--parent` (folder ID or `root`), `--visibility` (`workspace` or `private`, human-only) |
-| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copy into a new agent; the original is untouched | `--name` (defaults to the original name plus ` (copy)`), `--runtime-id` (copying to another runtime also requires `--model`), `--no-skills`; secret configuration such as `custom_env`, `mcp_config`, and `runtime_config` is not copied — re-provide it with the same flags as `create` |
 | | `tasks <id>` | View an agent's runs | |
 | | `avatar <id>` | Upload an avatar | |
@@ -674,7 +680,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Reclaim disk space from daemon workspaces and repo caches (unavailable inside a daemon-managed task) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` or `json`) |
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `rename`: `--machine` (in the current workspace, applies the name to your own runtimes on the same machine; workspace owners and admins rename every runtime on it); `concurrency <runtime-id> <limit\|none>`: set (1–50) or clear (`none`) a runtime-wide concurrency cap across all agents bound to it; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs (`--cascade` is unavailable for instances of an existing custom profile). |
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | `set-path` requires `--path` with an absolute path |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
@@ -686,8 +692,8 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | --- | --- | --- | --- |
 | `auth` | `status` / `logout` | Check auth status; `logout` only deletes the locally saved token and does not revoke it on the server | |
 | `user` | `profile get/update` | View or update the current user's profile | |
-| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device) |
-| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
+| `login` | — | Sign in via the browser and configure all workspaces automatically | `--token` (prompts interactively in the terminal when passed without a value); `--remote` (sign in by pasting a code from a browser on another device); `--callback-host` (override the browser callback host: `localhost` or `127.0.0.1` by default, or an RFC 1918 IPv4 when a self-hosted server sets `ALLOW_PRIVATE_CLI_CALLBACK=true`; over SSH on that self-hosted server with a private-IP app URL, the server's LAN IPv4 is selected automatically) |
+| `setup` | `cloud` (default), `self-host` | Save the server address, complete sign-in, and start the daemon | `--remote`, `--callback-host`; `self-host`: `--server-url`, `--app-url`, `--port`, `--frontend-port` |
 | `attachment` | `download <attachment-id>`, `upload <path>` | Download a file or attach a local file to a chat reply | `download`: `-o` / `--output-dir`; `upload`: `--task` |
 | `config` | `show`, `set <key> <value>` | View or edit the current profile's local configuration | Precedence: command-line flags > environment variables > `config.json` > built-in defaults; set an empty string to clear a value |
 | `update` | — | Update the CLI to the latest version | |

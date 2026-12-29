@@ -45,7 +45,7 @@ function Workbench() {
   return (
     <ProjectWorkbench
       project={project}
-      initialRightTab={searchParams.get("tab") === "issues" ? "issues" : undefined}
+      openTasks={searchParams.get("tab") === "issues"}
       openConversation={searchParams.get("tab") === "chat"}
       onUpdate={vi.fn()}
       onStatusChange={vi.fn()}

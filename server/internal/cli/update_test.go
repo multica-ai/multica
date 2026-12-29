@@ -3,6 +3,9 @@ package cli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -300,5 +303,32 @@ func TestUpdateDownloadTimeoutOrDefault(t *testing.T) {
 				t.Fatalf("timeout = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCheckUpdateDirWritable(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkUpdateDirWritable(dir); err != nil {
+		t.Fatalf("writable directory: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("probe left files behind: entries=%v err=%v", entries, err)
+	}
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permission bits do not stop this user from writing")
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	err := checkUpdateDirWritable(dir)
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("error = %v, want os.ErrPermission", err)
+	}
+	for _, want := range []string{"cannot write to " + dir, updatePermissionDocsURL} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
 	}
 }

@@ -139,7 +139,7 @@ Ouvrez le **Journal d'exécution** de la tâche et vérifiez le statut actuel de
 3. L'agent dispose-t-il encore d'une marge de parallélisme ?
 4. Le daemon dispose-t-il encore d'une capacité d'exécution globale ?
 
-La barre inférieure vous avertit uniquement des exécutions en attente sur vos propres machines hors ligne. Si le runtime appartient à un collègue, demandez-lui de remettre sa machine en ligne.
+La barre d'état inférieure vous avertit uniquement des exécutions en attente sur vos propres machines hors ligne. Si le runtime appartient à un collègue, demandez-lui de remettre sa machine en ligne.
 
 Par défaut, un agent traite au plus 6 exécutions simultanément ; un même daemon en traite au plus 20. Une fois la limite atteinte, les nouvelles exécutions restent dans la file d'attente jusqu'à ce qu'une exécution active se termine. Les exécutions restent également en file d'attente tant que le runtime est hors ligne ; elles n'échouent qu'une fois que ce runtime a cessé d'envoyer des signaux de vie pendant plus longtemps que le délai de grâce de reconnexion et que l'exécution elle-même a attendu aussi longtemps. Ainsi, une longue file d'attente derrière un runtime occupé n'expire jamais du seul fait de l'attente, et assigner du travail à une machine déjà hors ligne laisse toujours un délai de grâce complet pour la remettre en service.
 
@@ -184,6 +184,24 @@ Si un outil de codage IA comme Grok fonctionne dans un terminal mais expire dans
 Pour un seul agent, ajoutez les variables de proxy requises par son outil dans [Variables d’environnement](/agents-create#variables-denvironnement-et-identifiants). Par exemple, pour un proxy HTTP local, utilisez `HTTPS_PROXY=http://127.0.0.1:7897` en remplaçant cette valeur par l’adresse réelle du proxy. Si Multica est hébergé sur votre machine, ajoutez à `NO_PROXY` les hôtes à joindre directement, par exemple `localhost,127.0.0.1,::1`. Lancez une nouvelle exécution pour appliquer les changements.
 
 Ces réglages s’appliquent uniquement au processus de l’outil de cet agent, pas au daemon. Si le daemon a besoin du proxy pour joindre le serveur Multica ou pour récupérer la liste à jour des modèles (il la récupère avec son propre environnement), configurez son environnement de lancement séparément. Pour un daemon lancé à l’ouverture de session, voir [Démarrage à l’ouverture de session](/daemon-runtimes#autostart).
+
+</Accordion>
+<Accordion title="La mise à jour du CLI échoue avec permission denied" id="cli-update-fails-with-permission-denied" value="cli-update-fails-with-permission-denied">
+
+Si `multica update`, **Mettre à jour** sur la page **Runtimes** ou la mise à jour automatique du daemon échoue avec `create temp file: open /usr/local/bin/multica-update-…: permission denied`, votre utilisateur ne peut pas écrire dans le répertoire où se trouve le CLI. Une mise à jour remplace le CLI dans son propre répertoire, avec les droits de l'utilisateur qui l'exécute. Les versions précédentes du script d'installation utilisaient `sudo` pour placer le CLI dans `/usr/local/bin`.
+
+**Si vous êtes seul à utiliser ce CLI**, déplacez-le dans votre répertoire personnel. Attendez la fin des tâches en cours, puis exécutez :
+
+```bash
+mkdir -p ~/.local/bin
+sudo mv "$(command -v multica)" ~/.local/bin/multica
+export PATH="$HOME/.local/bin:$PATH"
+multica daemon restart
+```
+
+Ajoutez la ligne `export` à `~/.bashrc` ou `~/.zshrc` pour que les nouveaux terminaux trouvent le CLI. Le redémarrage met aussi à jour le chemin utilisé par le [démarrage à l'ouverture de session](/daemon-runtimes#autostart). Si vous utilisez des profils nommés, exécutez `multica daemon restart --profile <name>` pour chacun d'eux.
+
+**Si plusieurs comptes partagent ce CLI**, laissez-le en place et demandez à un administrateur de relancer le [script d'installation](/cli). Le script met le CLI à jour au même endroit avec `sudo`. Pour arrêter les mises à jour automatiques qui échouent, chaque compte peut exécuter `multica config set disable_auto_update true`, puis `multica daemon restart`.
 
 </Accordion>
 <Accordion title="Les exécutions se bloquent sur macOS après une mise à jour du CLI" id="runs-hang-on-macos-after-a-cli-upgrade" value="runs-hang-on-macos-after-a-cli-upgrade">
@@ -265,7 +283,7 @@ docker compose -f docker-compose.selfhost.yml logs backend \
   | grep "EmailService:"
 ```
 
-- **DEV mode** : aucun e-mail n'est envoyé ; les codes de vérification et les liens d'invitation sont uniquement écrits dans le journal du backend.
+- **DEV mode** : aucun e-mail n'est envoyé ; les codes de vérification et les liens d'invitation sont écrits dans le journal du backend. Les propriétaires et administrateurs peuvent aussi copier le [lien d’invitation](/members-roles) dans Paramètres → Membres.
 - **Resend** : vérifiez que la clé d'API est valide et que le domaine de l'adresse de l'expéditeur est vérifié.
 - **SMTP** : vérifiez l'hôte, le port, les identifiants et l'adresse de l'expéditeur, et utilisez le journal d'erreurs pour déterminer si l'échec est survenu à l'étape de la connexion, de TLS, de l'authentification ou de la remise.
 

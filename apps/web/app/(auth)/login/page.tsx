@@ -27,6 +27,16 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Loader2 } from "@multica/ui/icons";
 import { CliCallbackError } from "@/features/auth/cli-callback-error";
 import { setLoggedInCookie } from "@/features/auth/auth-cookie";
+import { LoginDesktopHandoffCard } from "@/components/desktop-handoff-card";
+import { detectWebOS } from "@/platform/client-os";
+import {
+  buildDesktopDeepLinkUrl,
+  confirmDesktopInstallation,
+  isDesktopOS,
+  launchDesktopDeepLink,
+  parseDesktopHandoffTarget,
+  useDesktopHandoffNoticeStore,
+} from "@multica/core/desktop-handoff";
 import Link from "next/link";
 import {
   LoginPage,
@@ -128,8 +138,18 @@ function LoginPageContent() {
 
   const [desktopToken, setDesktopToken] = useState<string | null>(null);
   const [desktopError, setDesktopError] = useState("");
+  const [isDesktopBrowser, setIsDesktopBrowser] = useState(false);
   const desktopHandoffStartedRef = useRef(false);
   const hasOnboarded = useHasOnboarded();
+
+  useEffect(() => {
+    const os = detectWebOS();
+    const desktop = isDesktopOS(os);
+    setIsDesktopBrowser(desktop);
+    if (desktop && isDesktopHandoff) {
+      confirmDesktopInstallation({ os, source: "desktop_login" });
+    }
+  }, [isDesktopHandoff]);
 
   // Latched once auth has been observed settled as logged-out on this page.
   // Any `user` that appears afterwards came from the login form in this
@@ -203,6 +223,7 @@ function LoginPageContent() {
   ]);
 
   const handleSuccess = async () => {
+    useDesktopHandoffNoticeStore.getState().dismiss();
     if (isDesktopHandoff) {
       // The effect above hands the session over. Signing in again to the
       // account that was already here is the person choosing it.
@@ -335,36 +356,91 @@ function LoginPageContent() {
     );
   }
 
+  const nextDesktopTarget =
+    isDesktopBrowser && nextUrl ? parseDesktopHandoffTarget(nextUrl) : null;
+
+  const openNextTargetLabel = (() => {
+    if (!nextDesktopTarget) return null;
+    if (nextDesktopTarget.kind === "issue") {
+      return nextDesktopTarget.displayIdentifier
+        ? t(($) => $.web.open_in_desktop_target.issue_identifier, {
+            identifier: nextDesktopTarget.displayIdentifier,
+          })
+        : t(($) => $.web.open_in_desktop_target.issue);
+    }
+    if (nextDesktopTarget.kind === "chat") {
+      return t(($) => $.web.open_in_desktop_target.chat);
+    }
+    if (nextDesktopTarget.kind === "project") {
+      return t(($) => $.web.open_in_desktop_target.project);
+    }
+    return t(($) => $.web.open_in_desktop_target.doc);
+  })();
+
+  const handleOpenNextInDesktop = () => {
+    if (!nextDesktopTarget) return;
+    const deepLink = buildDesktopDeepLinkUrl(
+      nextDesktopTarget,
+      window.location.origin,
+    );
+    if (!deepLink) return;
+    const os = detectWebOS();
+    if (isDesktopOS(os)) {
+      confirmDesktopInstallation({
+        os,
+        kind: nextDesktopTarget.kind,
+        source: "open_click",
+      });
+    }
+    launchDesktopDeepLink(deepLink);
+  };
+
   return (
-    <LoginPage
-      onSuccess={handleSuccess}
-      google={
-        googleClientId
-          ? {
-              clientId: googleClientId,
-              redirectUri: `${window.location.origin}/auth/callback`,
-              statePayload: googleStatePayload,
-            }
-          : undefined
-      }
-      cliCallback={
-        cliCallbackRaw && isValidCliCallback
-          ? { url: cliCallbackRaw, state: cliState }
-          : undefined
-      }
-      onTokenObtained={setLoggedInCookie}
-      extra={
-        <span className="text-caption text-muted-foreground">
-          {t(($) => $.web.prefer_desktop)}{" "}
-          <Link
-            href="/download"
-            className="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70"
-          >
-            {t(($) => $.web.download)}
-          </Link>
-        </span>
-      }
-    />
+    <>
+      <LoginPage
+        onSuccess={handleSuccess}
+        google={
+          googleClientId
+            ? {
+                clientId: googleClientId,
+                redirectUri: `${window.location.origin}/auth/callback`,
+                statePayload: googleStatePayload,
+              }
+            : undefined
+        }
+        cliCallback={
+          cliCallbackRaw && isValidCliCallback
+            ? { url: cliCallbackRaw, state: cliState }
+            : undefined
+        }
+        onTokenObtained={setLoggedInCookie}
+        extra={
+          nextDesktopTarget && openNextTargetLabel ? (
+            <span className="text-caption text-muted-foreground">
+              {t(($) => $.web.have_desktop)}{" "}
+              <button
+                type="button"
+                onClick={handleOpenNextInDesktop}
+                className="cursor-pointer font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring rounded-xs"
+              >
+                {openNextTargetLabel}
+              </button>
+            </span>
+          ) : (
+            <span className="text-caption text-muted-foreground">
+              {t(($) => $.web.prefer_desktop)}{" "}
+              <Link
+                href="/download"
+                className="font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground/70"
+              >
+                {t(($) => $.web.download)}
+              </Link>
+            </span>
+          )
+        }
+      />
+      <LoginDesktopHandoffCard />
+    </>
   );
 }
 

@@ -36,7 +36,7 @@ import type {
 } from "@multica/core/types";
 import type { MenuPrimitives } from "../../common/menu-primitives";
 import { PropertyIcon } from "../../common/property-icon";
-import { ProjectIcon } from "../../projects/components/project-icon";
+import { ProjectMenuItems } from "../../projects/components/project-menu-items";
 import { useNavigation } from "../../navigation";
 import { SubmenuPanel } from "../actions/issue-actions-menu-items";
 import { useIssueStatusOptions } from "../utils/status-options";
@@ -468,13 +468,12 @@ function ProjectSub({
           <span className="text-muted-foreground">{tProjects(($) => $.picker.no_project)}</span>
           {current === null && <Check className="ml-auto size-3.5 text-muted-foreground" />}
         </P.Item>
-        {live.map((project) => (
-          <P.Item key={project.id} onClick={() => onUpdate({ project_id: project.id })}>
-            <ProjectIcon project={project} size="sm" />
-            <span className="max-w-56 truncate">{project.title}</span>
-            {current === project.id && <Check className="ml-auto size-3.5 text-muted-foreground" />}
-          </P.Item>
-        ))}
+        <ProjectMenuItems
+          Item={P.Item}
+          projects={live}
+          current={current}
+          onSelect={(id) => onUpdate({ project_id: id })}
+        />
       </P.SubContent>
     </P.Sub>
   );

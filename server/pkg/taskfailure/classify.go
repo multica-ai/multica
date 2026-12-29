@@ -1,6 +1,7 @@
 package taskfailure
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 )
@@ -68,10 +69,40 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // reason: content_filter" (GH #11978).
 var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
+// agentContentFilterPrefixes are errors our own ACP backends write when the
+// agent identified a provider content filter (GH #13909). A bare refusal counts
+// only for OpenCode, which returns it for nothing else. ACP lets an agent refuse
+// for any reason, and Kimi also does when a local hook blocks the prompt, so
+// Kimi counts only with the filter code from its session log. Installed daemons
+// already send the OpenCode text labelled agent_error.unknown, so changing it
+// would stop NormalizeDaemonReason from correcting them.
+var agentContentFilterPrefixes = []string{
+	"opencode stopped: the provider refused the request",
+	"kimi turn failed: [provider.filtered]",
+}
+
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
-	return providerContentFilterRe.MatchString(lower)
+	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
+}
+
+// Trae wraps both access denials and unrelated provider failures in the same
+// prompt error. Require an explicit denial in the RPC data's message.
+func isTraePromptResourceDenied(message string) bool {
+	const prefix = "traecli session/prompt failed: session/prompt: internal error (code=-32603, data="
+	if len(message) < len(prefix) || !strings.EqualFold(message[:len(prefix)], prefix) {
+		return false
+	}
+	data, ok := strings.CutSuffix(message[len(prefix):], ")")
+	if !ok {
+		return false
+	}
+	var payload struct {
+		Message string `json:"message"`
+	}
+	return json.Unmarshal([]byte(data), &payload) == nil &&
+		strings.Contains(strings.ToLower(payload.Message), "do not have permission to access this resource")
 }
 
 // quotaRejection403Witnesses name an exhausted quota or balance outright. Some
@@ -243,6 +274,9 @@ func Classify(rawError string) Reason {
 		// callers should never hand us empty input — if they do, the
 		// safest landing is the catchall.
 		return ReasonAgentUnknown
+	}
+	if isTraePromptResourceDenied(trimmed) {
+		return ReasonAgentProviderAuthOrAccess
 	}
 	lower := strings.ToLower(trimmed)
 	if reason := classifyTraePromptStreamFailure(lower); reason != "" {
@@ -454,6 +488,10 @@ func classifyAgentErrorText(lower string) Reason {
 		// error. Sitting in rule 7 keeps auth / quota / capacity and 5xx
 		// evidence ahead of it.
 		strings.HasPrefix(lower, AntigravityTransientFailurePrefix),
+		// The Codex adapter's tag for a routing timeout in a turn that started
+		// no tool. The bare Codex sentence stays unknown: without the tag
+		// nothing shows that replaying the turn is safe.
+		strings.HasPrefix(lower, CodexRoutingFailurePrefix),
 		containsAny(lower,
 			"stream disconnected",
 			opencodeStreamEndedPrefix,
@@ -542,10 +580,27 @@ func classifyAgentErrorText(lower string) Reason {
 		"initialize failed",
 	):
 		return ReasonAgentProcessFailure
+
+	// 14. ZCode account sign-in. Last on purpose: the hint only says that
+	//     ZCode's credential request was rejected earlier in the run, so any
+	//     rule above that recognizes the failure itself knows more.
+	case strings.Contains(lower, zcodeAccountSignInHintLower):
+		return ReasonAgentMissingConfig
 	}
 
 	return ReasonAgentUnknown
 }
+
+// ZcodeAccountSignInHint is the sentence the ZCode adapter (pkg/agent/zcode.go)
+// adds to a failure after it rejected ZCode's request to decrypt the stored
+// account credentials. Classify reads it back as missing_config, the reason
+// whose error text clients show without a hover. It is stored in the task's
+// error, so keep it clear of the phrases the other rules and the resume guards
+// match.
+const ZcodeAccountSignInHint = "Models from a ZCode account sign-in can't run in Multica. " +
+	"Use a model from an API-key connection instead: https://multica.ai/docs/providers#zcode"
+
+var zcodeAccountSignInHintLower = strings.ToLower(ZcodeAccountSignInHint)
 
 // providerUnconfiguredPhrase is the runtime's wording for "I resolved no LLM
 // provider at all" — structurally a configuration gap, not a rejected
@@ -855,6 +910,11 @@ func isAntigravityEligibilityEOF(lower string) bool {
 // verbatim.
 const AntigravityTransientFailurePrefix = "agy provider request failed mid-turn"
 
+// CodexRoutingFailurePrefix opens the error the Codex adapter reports when a
+// turn could not reach the provider and started no tool (pkg/agent/codex.go).
+// Lowercase for the same reason as AntigravityTransientFailurePrefix.
+const CodexRoutingFailurePrefix = "codex could not reach its provider before any tool ran"
+
 func isPiProviderNetworkError(lower string) bool {
 	for _, message := range []string{"connection error.", "request timed out."} {
 		if lower == message ||
@@ -978,6 +1038,9 @@ var legacyTokenRateLimitReasons = map[string]bool{
 // reporting.
 func NormalizeDaemonReason(reason, rawError string) Reason {
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
+	if reason == ReasonAgentProviderServerError.String() && isTraePromptResourceDenied(strings.TrimSpace(rawError)) {
+		return ReasonAgentProviderAuthOrAccess
+	}
 	// Older daemons treated the billing rejection as a rate limit because
 	// they only recognized the numeric status and the structured balance code.
 	if reason == ReasonAgentProviderCapacityOrRateLimit.String() &&

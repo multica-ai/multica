@@ -82,7 +82,7 @@ import {
   type BuiltinViewKey,
   type SidebarViewItem,
 } from "@multica/core/issue-views/sidebar-views";
-import { MULTICA_V1_FLAG } from "@multica/core/feature-flags";
+import { isProjectWorkbenchEnabled } from "@multica/core/feature-flags";
 import { issueViewTarget } from "@multica/core/issue-views/view-target";
 import { isIssueUuid } from "@multica/core/issues/canonical-id";
 import { issueDetailOptions } from "@multica/core/issues/queries";
@@ -480,7 +480,7 @@ function CustomIssueViewRow({
       </AppLink>
       {rowMenu.menu.point ? (
         <DropdownMenu open={rowMenu.menu.open} onOpenChange={rowMenu.onOpenChange}>
-          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-48">
+          <DropdownMenuContent align="start" anchor={rowMenu.anchor} className="w-auto min-w-48">
             <DropdownMenuItem onClick={onCopyLink}>
               <Link2 />
               {t(($) => $.panels.work.view_copy_link)}
@@ -982,7 +982,7 @@ function V1WorkspaceSidebarContent({
   const shell = useAppShell();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id ?? "";
-  const workbenchEnabled = workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
+  const workbenchEnabled = isProjectWorkbenchEnabled(workspace);
   const userId = useAuthStore((s) => s.user?.id);
   const { role, isLoading: roleLoading } = useCurrentMember(wsId);
   const guest = role === "guest";
@@ -1721,7 +1721,7 @@ function V1WorkspaceSidebarContent({
           </div>
           <SearchButton className={headerActionBtnClass} tooltipSide="bottom" />
           {!guest ? (
-            <NewIssueButton className={headerActionBtnClass} tooltipSide="bottom" />
+            <NewIssueButton className={headerActionBtnClass} tooltipSide="bottom" tourAnchor="new-issue" />
           ) : null}
           {showCollapseButton ? (
             <SidebarTrigger
@@ -1755,7 +1755,7 @@ function V1WorkspaceSidebarContent({
 
       {sidebarMenu.menu.point && sidebarMenuTarget ? (
         <DropdownMenu open={sidebarMenu.menu.open} onOpenChange={sidebarMenu.onOpenChange}>
-          <DropdownMenuContent align="start" anchor={sidebarMenu.anchor} className="w-52">
+          <DropdownMenuContent align="start" anchor={sidebarMenu.anchor} className="w-auto min-w-52 max-w-[min(24rem,calc(100vw-1rem))]">
             {sidebarMenuTarget.kind === "top" && sidebarMenuTarget.item !== "inbox" ? (
               <>
                 <DropdownMenuItem
@@ -1931,7 +1931,10 @@ function V1WorkspaceSidebarContent({
               <span aria-hidden="true" />
             )}
 
-            <div className="flex items-center gap-0.5">
+            <div
+              data-tour-anchor={"agents" satisfies TourAnchor}
+              className="flex items-center gap-0.5 rounded-md"
+            >
               {!guest && wsId ? (
                 // The quota button may be absent. Its siblings are
                 // positioned from that edge, so reveal the group together.
@@ -1942,7 +1945,6 @@ function V1WorkspaceSidebarContent({
                       aria-label={t(($) => $.nav.agents_and_squads)}
                       aria-current={onDirectory ? "page" : undefined}
                       data-slot="v1-directory-entry"
-                      data-tour-anchor={"agents" satisfies TourAnchor}
                       className={dockIconClass(onDirectory)}
                     >
                       <Users aria-hidden="true" className="size-[15px]" />
@@ -2572,63 +2574,67 @@ function V1CollapsedRailContent({
             <>
               {footerSlot}
 
-              {!guest && wsId ? (
-                // The quota button may be absent. Its siblings are
-                // positioned from that edge, so reveal the group together.
-                <div className="contents has-[[data-quota-pending]]:invisible">
-                  <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="right">
-                    <AppLink
-                      href={p.agents()}
-                      data-tour-anchor={"agents" satisfies TourAnchor}
-                      aria-label={t(($) => $.nav.agents_and_squads)}
-                      aria-current={onDirectory ? "page" : undefined}
-                      className={railItemClass(onDirectory)}
-                    >
-                      <Users aria-hidden="true" className="size-[16px]" />
-                    </AppLink>
-                  </TooltipHint>
-                  <TooltipHint label={t(($) => $.nav.runtimes)} side="right">
-                    <AppLink
-                      href={p.runtimes()}
-                      aria-label={t(($) => $.nav.runtimes)}
-                      aria-current={onRuntimes ? "page" : undefined}
-                      className={railItemClass(onRuntimes)}
-                    >
-                      <Monitor aria-hidden="true" className="size-[16px]" />
-                      {offlineRuns ? (
-                        <span
-                          aria-hidden="true"
-                          className={cn(V1_RAIL_DOT_CLASS, "bg-warning")}
-                        />
-                      ) : null}
-                    </AppLink>
-                  </TooltipHint>
-                  <TooltipHint label={t(($) => $.nav.usage)} side="right">
-                    <AppLink
-                      href={p.usage()}
-                      aria-label={t(($) => $.nav.usage)}
-                      aria-current={onUsage ? "page" : undefined}
-                      className={railItemClass(onUsage)}
-                    >
-                      <BarChart3 aria-hidden="true" className="size-[16px]" />
-                    </AppLink>
-                  </TooltipHint>
-                  <div>
-                    <RuntimeQuotaStatus wsId={wsId} variant="rail" pendingSlot={<span aria-hidden data-quota-pending />} />
+              <div
+                data-tour-anchor={"agents" satisfies TourAnchor}
+                className="flex flex-col items-center gap-1 rounded-nav-item"
+              >
+                {!guest && wsId ? (
+                  // The quota button may be absent. Its siblings are
+                  // positioned from that edge, so reveal the group together.
+                  <div className="contents has-[[data-quota-pending]]:invisible">
+                    <TooltipHint label={t(($) => $.nav.agents_and_squads)} side="right">
+                      <AppLink
+                        href={p.agents()}
+                        aria-label={t(($) => $.nav.agents_and_squads)}
+                        aria-current={onDirectory ? "page" : undefined}
+                        className={railItemClass(onDirectory)}
+                      >
+                        <Users aria-hidden="true" className="size-[16px]" />
+                      </AppLink>
+                    </TooltipHint>
+                    <TooltipHint label={t(($) => $.nav.runtimes)} side="right">
+                      <AppLink
+                        href={p.runtimes()}
+                        aria-label={t(($) => $.nav.runtimes)}
+                        aria-current={onRuntimes ? "page" : undefined}
+                        className={railItemClass(onRuntimes)}
+                      >
+                        <Monitor aria-hidden="true" className="size-[16px]" />
+                        {offlineRuns ? (
+                          <span
+                            aria-hidden="true"
+                            className={cn(V1_RAIL_DOT_CLASS, "bg-warning")}
+                          />
+                        ) : null}
+                      </AppLink>
+                    </TooltipHint>
+                    <TooltipHint label={t(($) => $.nav.usage)} side="right">
+                      <AppLink
+                        href={p.usage()}
+                        aria-label={t(($) => $.nav.usage)}
+                        aria-current={onUsage ? "page" : undefined}
+                        className={railItemClass(onUsage)}
+                      >
+                        <BarChart3 aria-hidden="true" className="size-[16px]" />
+                      </AppLink>
+                    </TooltipHint>
+                    <div>
+                      <RuntimeQuotaStatus wsId={wsId} variant="rail" pendingSlot={<span aria-hidden data-quota-pending />} />
+                    </div>
                   </div>
-                </div>
-              ) : null}
+                ) : null}
 
-              <TooltipHint label={t(($) => $.nav.settings)} side="right">
-                <AppLink
-                  href={p.settings()}
-                  aria-label={t(($) => $.nav.settings)}
-                  aria-current={inSettingsMode ? "page" : undefined}
-                  className={railItemClass(inSettingsMode)}
-                >
-                  <Settings aria-hidden="true" className="size-[16px]" />
-                </AppLink>
-              </TooltipHint>
+                <TooltipHint label={t(($) => $.nav.settings)} side="right">
+                  <AppLink
+                    href={p.settings()}
+                    aria-label={t(($) => $.nav.settings)}
+                    aria-current={inSettingsMode ? "page" : undefined}
+                    className={railItemClass(inSettingsMode)}
+                  >
+                    <Settings aria-hidden="true" className="size-[16px]" />
+                  </AppLink>
+                </TooltipHint>
+              </div>
 
               {userId ? (
                 <div>

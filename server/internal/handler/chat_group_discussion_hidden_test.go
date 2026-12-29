@@ -165,7 +165,7 @@ func TestGroupDiscussionCheckinDoesNotFallBackToPrivateChat(t *testing.T) {
 			"title": name, "lead_agent_id": lead,
 		}), testUserID)).Want(http.StatusCreated).JSON(&p)
 		cleanupCreatedProject(t, p.ID, p.ChatSessionID)
-		dbfx.Exec(t, "UPDATE project SET checkin_enabled=true,checkin_next_at=now(),description='changed',overview_updated_at=now() WHERE id=$1", p.ID)
+		dbfx.Exec(t, "UPDATE project SET checkin_enabled=true,checkin_next_at=now()-interval '1 minute',description='changed',overview_updated_at=now() WHERE id=$1", p.ID)
 		return p
 	}
 	channel, private := create("Shared schedule"), create("Private schedule")

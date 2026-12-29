@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Archive, ArchiveRestore, ExternalLink, Link2, Pencil, Star, Trash2, Type } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ExternalLink, Link2, Monitor, Pencil, Star, Trash2, Type } from "@multica/ui/icons";
 import { PinToggleIcon } from "@multica/ui/components/common/toggle-icons";
 import { copyText, copyTextAndHtml } from "@multica/ui/lib/clipboard";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -222,7 +222,7 @@ export function ProjectRowActions({
   const ProjectFolderItems = getProjectFoldersExtension()?.ProjectMenuItems;
   const wsPaths = useWorkspacePaths();
   const intentNavigate = useIntentNavigate();
-  const { getShareableUrl } = useNavigation();
+  const { getShareableUrl, openInDesktop } = useNavigation();
   const createPin = useCreatePin();
   const deletePin = useDeletePin();
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -286,6 +286,14 @@ export function ProjectRowActions({
           <ExternalLink className="size-3.5" />
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
+        {openInDesktop && (
+          <DropdownMenuItem
+            onClick={() => openInDesktop(wsPaths.projectDetail(project.id))}
+          >
+            <Monitor className="size-3.5" />
+            {tCommon(($) => $.navigation.open_in_desktop)}
+          </DropdownMenuItem>
+        )}
         {ProjectFolderItems && <ProjectFolderItems project={project} />}
         <DropdownMenuSeparator />
         {showV1SidebarToggle ? (

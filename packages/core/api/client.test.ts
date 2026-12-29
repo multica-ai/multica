@@ -2698,6 +2698,18 @@ describe("ApiClient explicit workspace targeting", () => {
     expect(slugHeaderOf(fetchMock)).toBe("proxima-centauri");
   });
 
+  // The cached list is kept per workspace, so a refetch after a switch must
+  // still ask for the workspace the list belongs to.
+  it("binds the workflow list to the given workspace id", async () => {
+    const fetchMock = stubOk({ workflows: [] });
+    const { signal } = new AbortController();
+    await new ApiClient("https://api.example.test").listIssueWorkflows({ workspaceId: "ws-source", signal });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit & { headers: Record<string, string> };
+    expect(init.headers["X-Workspace-ID"]).toBe("ws-source");
+    expect(init.headers["X-Workspace-Slug"]).toBe("");
+    expect(init.signal).toBe(signal);
+  });
+
   // A chat send that started in one workspace must land there even if the
   // user switches workspaces while the request is in flight.
   it("binds chat session creation and sends to the given workspace id", async () => {
@@ -4107,4 +4119,83 @@ describe("GitHub star daemon relay client validation", () => {
       status: "unavailable",
     });
   });
+});
+
+describe("listRecentDesktopClients schema validation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("parses valid desktop clients and ignores extra fields from newer servers", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          clients: [
+            {
+              os: "macos",
+              version: "0.18.0",
+              last_active_at: "2026-12-25T10:00:00Z",
+              arch: "arm64",
+            },
+          ],
+          extra_server_field: true,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    const res = await client.listRecentDesktopClients();
+    expect(res.clients).toHaveLength(1);
+    expect(res.clients[0]).toMatchObject({
+      os: "macos",
+      version: "0.18.0",
+      last_active_at: "2026-12-25T10:00:00Z",
+    });
+  });
+
+  it("falls back to an empty list via parseWithFallback on malformed responses", async () => {
+    const malformedPayloads: unknown[] = [
+      null,
+      { clients: "not-an-array" },
+      { clients: [{ os: 123, version: "0.18.0", last_active_at: "2026-12-25T10:00:00Z" }] },
+      { clients: [{ os: "macos" }] },
+    ];
+    const fetchMock = vi.fn();
+    for (const payload of malformedPayloads) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    // Missing `clients` field defaults to `[]` cleanly.
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = new ApiClient("https://api.example.test");
+    for (let i = 0; i < malformedPayloads.length + 1; i++) {
+      expect(await client.listRecentDesktopClients()).toEqual({ clients: [] });
+    }
+  });
+});
+
+it("keeps browser subscription secrets out of the request observer and fails closed on schema drift", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ active: "yes" })));
+  const onStart = vi.fn();
+  setApiRequestObserver({ onStart, onEnd: vi.fn() });
+  try {
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.browserPush({ action: "subscribe", user_id: "member",
+      subscription: { endpoint: "https://example.org/private" } }))
+      .resolves.toEqual({ public_key: "", active: false });
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ body: null }));
+  } finally {
+    setApiRequestObserver(null);
+  }
 });

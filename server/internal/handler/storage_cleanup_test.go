@@ -38,7 +38,9 @@ func (m *bulkMockStorage) DeleteObjects(ctx context.Context, keys []string) erro
 
 // cleanupFixture is a workspace of its own with an attachment of each kind the
 // cleanup must tell apart. Only the old attachments on done, cancelled and
-// custom closed issues, or on comments on them, qualify.
+// custom closed issues, or on comments on them, qualify. No URL here carries
+// its attachment's ID, so none counts as unused; storage_cleanup_unused_test.go
+// covers those.
 type cleanupFixture struct {
 	workspaceID string
 	doneIssue   string
@@ -112,7 +114,8 @@ func newCleanupFixture(t *testing.T) cleanupFixture {
 		attach("done-recent.png", 1000, recent, testutil.Cols{"issue_id": done}),
 		attach("open.png", 1000, old, testutil.Cols{"issue_id": open}),
 		attach("qa.png", 1000, old, testutil.Cols{"issue_id": customOpen}),
-		// A Docs image, an avatar or an unsent draft has no owner row.
+		// Nothing owns or mentions it, but its URL does not carry its ID, so
+		// that nothing uses it cannot be told.
 		f.draft,
 		// Mixed ownership: a file on a closed issue that is also bound to a
 		// chat, one whose comment sits on an open issue while its issue_id

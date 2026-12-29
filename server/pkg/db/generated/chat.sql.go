@@ -1828,29 +1828,6 @@ func (q *Queries) GetTaskChannelOrigin(ctx context.Context, id pgtype.UUID) (Get
 	return i, err
 }
 
-const getTaskContextTokenUsage = `-- name: GetTaskContextTokenUsage :one
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = $1
-`
-
-type GetTaskContextTokenUsageRow struct {
-	TotalInputTokens    int64 `json:"total_input_tokens"`
-	MaxModelInputTokens int64 `json:"max_model_input_tokens"`
-}
-
-// Aggregates reported input/cache tokens for a single completed task so the
-// idle rollover check can detect high context pressure on token-reporting
-// providers.
-func (q *Queries) GetTaskContextTokenUsage(ctx context.Context, taskID pgtype.UUID) (GetTaskContextTokenUsageRow, error) {
-	row := q.db.QueryRow(ctx, getTaskContextTokenUsage, taskID)
-	var i GetTaskContextTokenUsageRow
-	err := row.Scan(&i.TotalInputTokens, &i.MaxModelInputTokens)
-	return i, err
-}
-
 const getVisibleChatMessageInSession = `-- name: GetVisibleChatMessageInSession :one
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id, message.quoted_message_id
 FROM chat_message AS message
@@ -1880,12 +1857,11 @@ WHERE message.id = $1
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $2
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
@@ -1903,7 +1879,7 @@ WHERE message.id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 `
 
@@ -2594,12 +2570,11 @@ WHERE message.chat_session_id = $1
   AND message.message_kind != 'channel_command'
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         -- "Queued follow-up" is positional, not the row's transient status:
         -- the first pending task is the current turn even before claim.
         AND task.id <> (
@@ -2619,7 +2594,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at ASC, message.id ASC
 `
@@ -2635,6 +2610,10 @@ ORDER BY message.created_at ASC, message.id ASC
 // This is a presentation/visibility order, not a scheduling guarantee:
 // deferred rows are not claimable before promotion, so a queued row may be
 // claimed during the backoff and then becomes the visible claimed head.
+// The filter that hides queued follow-ups collects this session's hidden task
+// ids once, as an array. Written as EXISTS under NOT, PostgreSQL may instead
+// hash every queued task in the table on each read (MUL-12314). COALESCE keeps
+// user messages without a task visible.
 func (q *Queries) ListChatMessages(ctx context.Context, chatSessionID pgtype.UUID) ([]ChatMessage, error) {
 	rows, err := q.db.Query(ctx, listChatMessages, chatSessionID)
 	if err != nil {
@@ -2705,12 +2684,11 @@ WHERE message.chat_session_id = $1
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
@@ -2728,7 +2706,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at ASC, message.id ASC
 LIMIT $5
@@ -2821,12 +2799,11 @@ WHERE message.chat_session_id = $1
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
@@ -2844,7 +2821,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at DESC, message.id DESC
 LIMIT $5
@@ -2913,12 +2890,11 @@ SELECT message.id, message.chat_session_id, message.role, message.content, messa
 WHERE message.chat_session_id = $1
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
@@ -2936,7 +2912,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
 ORDER BY message.created_at ASC, message.id ASC
 `
@@ -3043,12 +3019,11 @@ WHERE message.chat_session_id = $1
   AND message.message_kind != 'channel_command'
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
@@ -3066,7 +3041,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
   -- An open upper bound keeps the cursor in the index condition even
   -- when PostgreSQL reuses a generic plan across pages.
@@ -4220,34 +4195,6 @@ func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (L
 	return i, err
 }
 
-const lockChatSessionsBySystemRuntimeAgents = `-- name: LockChatSessionsBySystemRuntimeAgents :many
-SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = $1 AND a.kind = 'system'
-ORDER BY cs.id
-FOR UPDATE OF cs
-`
-
-func (q *Queries) LockChatSessionsBySystemRuntimeAgents(ctx context.Context, runtimeID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, lockChatSessionsBySystemRuntimeAgents, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const lockChatSessionsByWorkspace = `-- name: LockChatSessionsByWorkspace :many
 SELECT id FROM chat_session
 WHERE workspace_id = $1
@@ -4275,6 +4222,45 @@ func (q *Queries) LockChatSessionsByWorkspace(ctx context.Context, workspaceID p
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockLateRuntimeTeardownChatSessions = `-- name: LockLateRuntimeTeardownChatSessions :exec
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY($1::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR UPDATE OF cs NOWAIT
+`
+
+// A session created before we locked its carrier may have been missed by
+// the first scan. Fail without waiting if a writer now holds that session.
+func (q *Queries) LockLateRuntimeTeardownChatSessions(ctx context.Context, runtimeIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockLateRuntimeTeardownChatSessions, runtimeIds)
+	return err
+}
+
+const lockRuntimeTeardownChatSessions = `-- name: LockRuntimeTeardownChatSessions :exec
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY($1::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR NO KEY UPDATE OF cs
+`
+
+// Serialize session writers without blocking task inserts that need KEY SHARE
+// on the session while holding an agent lock. User sessions can also reference
+// the runtime directly: its deletion detaches those references. The ARRAY
+// subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+// against agent here falls back to scanning both tables.
+func (q *Queries) LockRuntimeTeardownChatSessions(ctx context.Context, runtimeIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockRuntimeTeardownChatSessions, runtimeIds)
+	return err
 }
 
 const lockUserChatInputByTask = `-- name: LockUserChatInputByTask :many
@@ -4593,12 +4579,11 @@ WITH latest_visible AS (
           AND prior.id != claimed_input.id
           AND NOT (
             prior.role = 'user'
-            AND EXISTS (
-              SELECT 1
+            AND COALESCE(prior.task_id = ANY (ARRAY(
+              SELECT queued_task.id
               FROM agent_task_queue AS queued_task
-              WHERE queued_task.chat_session_id = prior.chat_session_id
+              WHERE queued_task.chat_session_id = claimed_input.chat_session_id
                 AND queued_task.status = 'queued'
-                AND queued_task.id = prior.task_id
                 AND queued_task.id <> (
                   SELECT head.id
                   FROM agent_task_queue AS head
@@ -4616,7 +4601,7 @@ WITH latest_visible AS (
                     head.id ASC
                   LIMIT 1
                 )
-            )
+            )), FALSE)
           )
         ORDER BY prior.created_at DESC, prior.id DESC
         LIMIT 1
@@ -4881,12 +4866,11 @@ WHERE message.chat_session_id = $1
   )
   AND NOT (
     message.role = 'user'
-    AND EXISTS (
-      SELECT 1
+    AND COALESCE(message.task_id = ANY (ARRAY(
+      SELECT task.id
       FROM agent_task_queue AS task
-      WHERE task.chat_session_id = message.chat_session_id
+      WHERE task.chat_session_id = $1
         AND task.status = 'queued'
-        AND task.id = message.task_id
         AND task.id <> (
           SELECT head.id
           FROM agent_task_queue AS head
@@ -4904,7 +4888,7 @@ WHERE message.chat_session_id = $1
             head.id ASC
           LIMIT 1
         )
-    )
+    )), FALSE)
   )
   AND (
     NOT $3::boolean

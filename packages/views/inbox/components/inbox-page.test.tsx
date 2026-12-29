@@ -273,8 +273,10 @@ vi.mock("./inbox-list", () => ({
     onSelect,
     emptyLabel,
     emptyAction,
+    openQuestions,
   }: {
     items: InboxItem[];
+    openQuestions?: ReadonlyMap<string, number>;
     view: string;
     onSelect: (item: InboxItem) => void;
     emptyLabel?: string;
@@ -282,7 +284,7 @@ vi.mock("./inbox-list", () => ({
   }) => (
     <div data-testid="list" data-view={view}>
       {items.map((i) => (
-        <button key={i.id} data-testid="row" onClick={() => onSelect(i)}>
+        <button key={i.id} data-testid="row" data-open-questions={openQuestions?.get(i.id)} onClick={() => onSelect(i)}>
           {i.id}
         </button>
       ))}
@@ -294,7 +296,6 @@ vi.mock("./inbox-list", () => ({
 vi.mock("./inbox-filter-menu", () => ({
   InboxFilterMenu: () => <button type="button">Filter inbox</button>,
 }));
-vi.mock("./inbox-list-item", () => ({ useTimeAgo: () => vi.fn() }));
 vi.mock("./inbox-filter-options", () => ({
   InboxFilterChipsBar: ({ filters }: { filters: { types: string[]; agent: string | null } }) => (
     <div data-testid="filter-chips" data-types={filters.types.join(",")} data-agent={filters.agent ?? ""} />
@@ -1804,18 +1805,51 @@ describe("InboxPage", () => {
     // With 0 personal working issues under default "mine" scope, Working shelf stays hidden.
     expect(screen.queryByText("Teammate running issue")).toBeNull();
 
-    // Opening the Inbox top-right ⋯ menu exposes the fallback Working view display toggles.
+    // Opening the Inbox top-right ⋯ menu groups compact toggles together and exposes Working view settings.
     const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
     expect(moreTrigger).not.toBeNull();
     fireEvent.click(moreTrigger);
-    const compactItem = document.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
-    const workspaceItem = document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
-    const sidebarCountItem = document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
+    const groups = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+    expect(groups[1]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+
+    const notifications = groups[0]?.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]');
+    const compactItem = groups[0]?.querySelector('[data-slot="v1-inbox-menu-working-compact"]');
+    const workspaceItem = groups[1]?.querySelector('[data-slot="v1-inbox-menu-working-workspace"]');
+    const sidebarCountItem = groups[1]?.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]');
+    expect(notifications?.getAttribute("aria-checked")).toBe("false");
     expect(compactItem?.getAttribute("aria-checked")).toBe("true");
     expect(workspaceItem?.getAttribute("aria-checked")).toBe("false");
     expect(sidebarCountItem?.getAttribute("aria-checked")).toBe("true");
 
     listData.tasks = [];
+  });
+
+  it("shows only the Compact view group in the Inbox more menu for guests", () => {
+    reset();
+    layout.width = DESKTOP;
+    permission.guest = true;
+
+    const { container } = render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+
+    const moreTrigger = container.querySelector('[data-trigger="dropdown-menu"]') as HTMLElement;
+    expect(moreTrigger).not.toBeNull();
+    fireEvent.click(moreTrigger);
+
+    const groups = Array.from(document.querySelectorAll('[data-slot="dropdown-menu-group"]'));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.querySelector('[data-slot="dropdown-menu-label"]')).not.toBeNull();
+    expect(groups[0]?.querySelector('[data-slot="v1-inbox-menu-notifications-compact"]')).not.toBeNull();
+    expect(groups[0]?.querySelector('[data-slot="v1-inbox-menu-working-compact"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-menu-working-workspace"]')).toBeNull();
+    expect(document.querySelector('[data-slot="v1-inbox-menu-working-sidebar"]')).toBeNull();
   });
 
   it("clears selection instead of jumping into Working when archiving the last Needs me row from the V1 list", () => {
@@ -2076,6 +2110,26 @@ describe("InboxPage", () => {
       listData.v1Prefs = undefined;
       listData.tasks = [];
     }
+  });
+
+  it("marks the reply with the question set aside, also when the filters leave the question out", () => {
+    reset();
+    layout.width = DESKTOP;
+    listData.active = [
+      item({ id: "reply", issue_id: "issue-a", type: "new_comment", read: false, created_at: "2026-12-28T05:30:00Z" }),
+      item({ id: "question", issue_id: "issue-a", type: "agent_question", severity: "action_required", read: true, created_at: "2026-12-28T05:10:00Z", settled_at: "2026-12-28T05:20:00Z" }),
+    ];
+    render(
+      <SidebarProvider>
+        <AppShellProvider v1Enabled>
+          <InboxPage />
+        </AppShellProvider>
+      </SidebarProvider>,
+    );
+    const shown = () => screen.getAllByTestId("row").map((row) => [row.textContent, row.dataset.openQuestions]);
+    expect(shown()).toEqual([["reply", "1"]]);
+    act(() => useInboxFilterStore.getState().toggleUnreadOnly("workspace-1"));
+    expect(shown()).toEqual([["reply", "1"]]);
   });
 
   it("lists a mention in Needs me and a finished result below it while other agents run, and counts only the mention", () => {

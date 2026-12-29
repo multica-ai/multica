@@ -1034,7 +1034,7 @@ LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.
 LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id=w.workspace_id
 LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
 LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id=w.workspace_id AND source.id=ANY($1::uuid[])
-LEFT JOIN agent_task_queue t ON t.id=w.last_task_id AND t.issue_id=w.issue_id AND t.agent_id=w.agent_id
+LEFT JOIN agent_task_queue t ON t.id=w.last_task_id AND t.issue_id IS NOT DISTINCT FROM w.issue_id AND t.agent_id IS NOT DISTINCT FROM w.agent_id
 WHERE w.workspace_id= $2 AND w.issue_id= $3 ORDER BY w.created_at,w.id
 `
 
@@ -1089,6 +1089,10 @@ type ListIssueWakeupsRow struct {
 	SourceAgentName pgtype.Text        `json:"source_agent_name"`
 }
 
+// The last task is looked up by primary key. IS NOT DISTINCT FROM keeps its
+// issue and agent checks from matching an index: with =, the planner can pick
+// (agent_id, issue_id) and read every task the agent ran on the issue. Both
+// wakeup columns are NOT NULL, so the rows are the same.
 func (q *Queries) ListIssueWakeups(ctx context.Context, arg ListIssueWakeupsParams) ([]ListIssueWakeupsRow, error) {
 	rows, err := q.db.Query(ctx, listIssueWakeups, arg.AgentIds, arg.WorkspaceID, arg.IssueID)
 	if err != nil {
@@ -1964,7 +1968,7 @@ func (q *Queries) LockIssueWakeup(ctx context.Context, id pgtype.UUID) (IssueWak
 }
 
 const lockWakeupIssue = `-- name: LockWakeupIssue :one
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue WHERE id= $1 FOR NO KEY UPDATE
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at FROM issue WHERE id= $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockWakeupIssue(ctx context.Context, id pgtype.UUID) (Issue, error) {
@@ -2003,6 +2007,7 @@ func (q *Queries) LockWakeupIssue(ctx context.Context, id pgtype.UUID) (Issue, e
 		&i.DuplicateOfIssueID,
 		&i.RequesterUserID,
 		&i.DescriptionRevision,
+		&i.StatusChangedAt,
 	)
 	return i, err
 }

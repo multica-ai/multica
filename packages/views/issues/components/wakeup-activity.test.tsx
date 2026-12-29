@@ -57,6 +57,13 @@ describe("wakeup timeline entries", () => {
     expect(read(entry("wakeup_triggered", { rule: "child_done", total: 3, target_type: "member", target_id: "u", outcome: "notified", reason: "invocation_not_allowed" }))).toBe(
       "3 个子任务已全部结束，未唤醒智能体，已通知 Jiayuan",
     );
+    const delivered = { rule: "child_done", timing: "delivered", target_type: "agent", target_id: "a", outcome: "woke" };
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 3, undelivered: 0 }))).toBe("3 个子任务已全部交付，唤醒了 Emacs");
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 3, undelivered: 1 }))).toBe(
+      "3 个子任务已停下，其中 1 个没有交付，唤醒了 Emacs",
+    );
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 1, undelivered: 0 }))).toBe("子任务已交付，唤醒了 Emacs");
+    expect(read(entry("wakeup_triggered", { ...delivered, total: 1, undelivered: 1 }))).toBe("子任务已停下，但没有交付，唤醒了 Emacs");
     expect(read(entry("wakeup_instruction_updated", { rule: "child_done" }, { actor_type: "member", actor_id: "u" }))).toBe(
       "修改了唤醒指令",
     );
