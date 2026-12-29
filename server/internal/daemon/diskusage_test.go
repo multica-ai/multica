@@ -797,6 +797,51 @@ func TestScanDiskUsage_ReportsRepoCacheSeparately(t *testing.T) {
 	}
 }
 
+func TestScanDiskUsage_RepoCacheWorktreeLinks(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "workspaces")
+	adminDir := filepath.Join(root, ".repos", "ws", "widgets.git", "worktrees", "checkout")
+	if err := os.MkdirAll(adminDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitFile := filepath.Join(tmp, "checkout", ".git")
+	writeFile(t, gitFile, 1)
+	rel, err := filepath.Rel(adminDir, gitFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, target string
+		wantCount    int
+	}{
+		{"relative", filepath.ToSlash(rel), 1},
+		{"absolute", filepath.ToSlash(gitFile), 1},
+		{"missing", filepath.ToSlash(rel) + ".missing", 0},
+		{"empty", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(tc.target+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			report, err := ScanDiskUsage(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.RepoCaches) != 1 {
+				t.Fatalf("got %d repo caches, want 1", len(report.RepoCaches))
+			}
+			cache := report.RepoCaches[0]
+			if cache.WorktreeCount != tc.wantCount || cache.SafeToRemove != (tc.wantCount == 0) {
+				t.Errorf("worktree_count=%d safe_to_remove=%t, want %d and %t",
+					cache.WorktreeCount, cache.SafeToRemove, tc.wantCount, tc.wantCount == 0)
+			}
+		})
+	}
+}
+
 // TestScanDiskUsage_SkipsDaemonInternalDotDirs keeps caches like .skill-cache
 // out of the per-workspace table, where they used to surface as bogus
 // workspace rows alongside the real ones.

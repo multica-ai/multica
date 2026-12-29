@@ -601,6 +601,10 @@ func countLinkedWorktreesInBareRepo(barePath string) int {
 		if raw, readErr := os.ReadFile(gitdirFile); readErr == nil {
 			target := strings.TrimSpace(string(raw))
 			if target != "" {
+				// With worktree.useRelativePaths, Git records the path relative to the registration directory.
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(gitdirFile), target)
+				}
 				if _, statErr := os.Lstat(target); statErr == nil {
 					count++
 				}
