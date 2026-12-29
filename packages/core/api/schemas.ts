@@ -5146,12 +5146,15 @@ export const StorageCleanupPreviewSchema = z
   .object({
     preview_id: z.string().catch("").default(""),
     options: z.array(StorageCleanupOptionSchema).catch([]).default([]),
+    // Missing from servers that clean up closed issues only.
+    unused_check_failed: z.boolean().catch(false).default(false),
   })
   .loose()
   .transform(
     (value): StorageCleanupPreview => ({
       previewId: value.preview_id,
       options: value.options,
+      unusedCheckFailed: value.unused_check_failed,
     }),
   );
 

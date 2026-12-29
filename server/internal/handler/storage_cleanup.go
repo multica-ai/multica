@@ -30,13 +30,13 @@ import (
 //
 // The preview pins what it shows. It lists every attachment that qualifies
 // for the youngest age asked about, stores their IDs with the issue_id and
-// comment_id each has, and reports per age what that set holds. The cleanup
-// deletes only pinned attachments, measured from the preview's own time, that
-// still have their pinned owner and still qualify. So it never deletes an
-// attachment the admin was not shown: an issue closed, a draft linked, or an
-// attachment moved to another issue after the preview is left alone, and one
-// whose issue was reopened, or that something started using, meanwhile is
-// skipped.
+// comment_id each has and why it qualified, and reports per age what that set
+// holds. The cleanup deletes only pinned attachments, measured from the
+// preview's own time, that still have their pinned owner and still qualify for
+// the pinned reason. So it never deletes an attachment the admin was not
+// shown: an issue closed, a draft linked, or an attachment moved to another
+// issue after the preview is left alone, and one whose issue was reopened, or
+// that something started using, meanwhile is skipped.
 //
 // Private projects are included on purpose. Deleting one attachment checks
 // that the caller can see it; this bulk action is a workspace-wide storage
@@ -65,8 +65,8 @@ const (
 
 // storageCleanupScanTimeout bounds the read of the workspace's text that tells
 // unused attachments from used ones. A workspace too large to read in this
-// time still gets its closed issues cleaned up. A var so tests can shorten it.
-var storageCleanupScanTimeout = 15 * time.Second
+// time still gets its closed issues cleaned up.
+const storageCleanupScanTimeout = 15 * time.Second
 
 // StorageCleanupPreviewRequest lists the ages, in days, to report on.
 type StorageCleanupPreviewRequest struct {
@@ -85,10 +85,14 @@ type StorageCleanupPreviewOption struct {
 }
 
 // StorageCleanupPreviewResponse names the pinned preview and reports each
-// age asked about, in the order asked.
+// age asked about, in the order asked. unused_check_failed says that unused
+// attachments could not be looked for, so an unused_count of 0 means unknown,
+// not none, and a cleanup of this preview deletes only those of done or closed
+// issues.
 type StorageCleanupPreviewResponse struct {
-	PreviewID string                        `json:"preview_id"`
-	Options   []StorageCleanupPreviewOption `json:"options"`
+	PreviewID         string                        `json:"preview_id"`
+	Options           []StorageCleanupPreviewOption `json:"options"`
+	UnusedCheckFailed bool                          `json:"unused_check_failed"`
 }
 
 // StorageCleanupRequest runs one age of a preview.
@@ -99,11 +103,11 @@ type StorageCleanupRequest struct {
 
 // StorageCleanupResponse reports one cleanup request. has_more asks the
 // client to call again: the request stopped at its time budget, failed after
-// some batches committed, or could not check for unused attachments.
-// remaining_count is how many attachments the previewed set still holds once
-// the request is done — rows another writer had locked, which this skipped
-// rather than waited for — so a cleanup that left some behind is reported as
-// partial, never as complete.
+// some batches committed, or could not check that the attachments pinned as
+// unused still are. remaining_count is how many attachments the previewed set
+// still holds once the request is done — rows another writer had locked, which
+// this skipped rather than waited for — so a cleanup that left some behind is
+// reported as partial, never as complete.
 type StorageCleanupResponse struct {
 	DeletedCount   int64 `json:"deleted_count"`
 	FreedBytes     int64 `json:"freed_bytes"`
@@ -132,6 +136,37 @@ func (h *Handler) listUnusedAttachments(ctx context.Context, workspaceID pgtype.
 	for i, a := range unbound {
 		ids[i] = a.ID
 	}
+	used, err := h.referencedAttachments(ctx, workspaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(unbound, func(a db.ListUnboundAttachmentsRow) bool { return used[a.ID] }), nil
+}
+
+// recheckUnusedAttachments returns the attachments a preview pinned as unused
+// that nothing has started mentioning since; the delete checks for itself that
+// they still have no owner. Any error means unknown, and the caller must keep
+// them all.
+func (h *Handler) recheckUnusedAttachments(ctx context.Context, workspaceID, previewID pgtype.UUID, createdBefore pgtype.Timestamptz) ([]pgtype.UUID, error) {
+	ctx, cancel := context.WithTimeout(ctx, storageCleanupScanTimeout)
+	defer cancel()
+	pinned, err := h.Queries.ListPinnedUnusedAttachments(ctx, db.ListPinnedUnusedAttachmentsParams{
+		WorkspaceID:   workspaceID,
+		PreviewID:     previewID,
+		CreatedBefore: createdBefore,
+	})
+	if err != nil || len(pinned) == 0 {
+		return nil, err
+	}
+	used, err := h.referencedAttachments(ctx, workspaceID, pinned)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pinned, func(id pgtype.UUID) bool { return used[id] }), nil
+}
+
+// referencedAttachments tells which of ids the workspace's text mentions.
+func (h *Handler) referencedAttachments(ctx context.Context, workspaceID pgtype.UUID, ids []pgtype.UUID) (map[pgtype.UUID]bool, error) {
 	referenced, err := h.Queries.ListReferencedAttachments(ctx, db.ListReferencedAttachmentsParams{
 		WorkspaceID:   workspaceID,
 		AttachmentIds: ids,
@@ -139,14 +174,11 @@ func (h *Handler) listUnusedAttachments(ctx context.Context, workspaceID pgtype.
 	if err != nil {
 		return nil, err
 	}
-	used := make(map[pgtype.UUID]struct{}, len(referenced))
+	used := make(map[pgtype.UUID]bool, len(referenced))
 	for _, id := range referenced {
-		used[id] = struct{}{}
+		used[id] = true
 	}
-	return slices.DeleteFunc(unbound, func(a db.ListUnboundAttachmentsRow) bool {
-		_, ok := used[a.ID]
-		return ok
-	}), nil
+	return used, nil
 }
 
 // PreviewStorageCleanup — POST /api/workspaces/{id}/storage-cleanup/preview
@@ -185,13 +217,14 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to read storage cleanup preview")
 		return
 	}
-	unused, err := h.listUnusedAttachments(r.Context(), workspaceID, createdBefore)
-	if err != nil {
-		// Not shown, so not pinned and not deleted.
-		slog.WarnContext(r.Context(), "storage cleanup: finding unused attachments failed", "workspace_id", wsID, "error", err)
+	unused, scanErr := h.listUnusedAttachments(r.Context(), workspaceID, createdBefore)
+	if scanErr != nil {
+		// Not shown, so not pinned and not deleted. The response says so.
+		slog.WarnContext(r.Context(), "storage cleanup: finding unused attachments failed", "workspace_id", wsID, "error", scanErr)
 	}
 	// An unused file on a closed issue is already a candidate. The others
-	// have no owner issue, which is how the figures below tell them apart.
+	// have no owner issue, which is how the pinned reason and the figures below
+	// tell them apart.
 	listed := make(map[pgtype.UUID]struct{}, len(candidates))
 	for _, c := range candidates {
 		listed[c.ID] = struct{}{}
@@ -222,8 +255,9 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 	}
 
 	out := StorageCleanupPreviewResponse{
-		PreviewID: uuidToString(previewID),
-		Options:   make([]StorageCleanupPreviewOption, len(req.OlderThanDays)),
+		PreviewID:         uuidToString(previewID),
+		Options:           make([]StorageCleanupPreviewOption, len(req.OlderThanDays)),
+		UnusedCheckFailed: scanErr != nil,
 	}
 	for i, days := range req.OlderThanDays {
 		cutoff := asOf.AddDate(0, 0, -days)
@@ -248,10 +282,10 @@ func (h *Handler) PreviewStorageCleanup(w http.ResponseWriter, r *http.Request) 
 }
 
 // saveStorageCleanupPreview pins a preview's attachments, each with the
-// issue_id and comment_id it has now. Both inserts take the workspace write
-// fence in one transaction, so a preview racing workspace deletion either
-// commits first and is deleted with the workspace, or writes nothing and
-// reports false.
+// issue_id and comment_id it has now and why it is listed. Both inserts take
+// the workspace write fence in one transaction, so a preview racing workspace
+// deletion either commits first and is deleted with the workspace, or writes
+// nothing and reports false.
 func (h *Handler) saveStorageCleanupPreview(ctx context.Context, workspaceID, previewID, createdBy pgtype.UUID, asOf time.Time, candidates []db.ListStorageCleanupCandidatesRow) (bool, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -275,11 +309,13 @@ func (h *Handler) saveStorageCleanupPreview(ctx context.Context, workspaceID, pr
 			AttachmentIds: make([]pgtype.UUID, len(candidates)),
 			IssueIds:      make([]pgtype.UUID, len(candidates)),
 			CommentIds:    make([]pgtype.UUID, len(candidates)),
+			Unused:        make([]bool, len(candidates)),
 		}
 		for i, c := range candidates {
 			pinned.AttachmentIds[i] = c.ID
 			pinned.IssueIds[i] = c.IssueID
 			pinned.CommentIds[i] = c.CommentID
+			pinned.Unused[i] = !c.OwnerIssueID.Valid
 		}
 		if err := qtx.AddStorageCleanupPreviewAttachments(ctx, pinned); err != nil {
 			return false, err
@@ -346,13 +382,9 @@ func (h *Handler) RunStorageCleanup(w http.ResponseWriter, r *http.Request) {
 	var out StorageCleanupResponse
 	// Checked again now: something may have started using a pinned file since
 	// the preview. If that cannot be told, those files stay.
-	unusedIDs := []pgtype.UUID{}
-	unused, scanErr := h.listUnusedAttachments(ctx, workspaceID, createdBefore)
+	unusedIDs, scanErr := h.recheckUnusedAttachments(ctx, workspaceID, previewID, createdBefore)
 	if scanErr != nil {
-		slog.WarnContext(ctx, "storage cleanup: finding unused attachments failed", "workspace_id", wsID, "error", scanErr)
-	}
-	for _, a := range unused {
-		unusedIDs = append(unusedIDs, a.ID)
+		slog.WarnContext(ctx, "storage cleanup: rechecking unused attachments failed", "workspace_id", wsID, "error", scanErr)
 	}
 	for {
 		rows, err := h.Queries.DeleteStorageCleanupBatch(ctx, db.DeleteStorageCleanupBatchParams{

@@ -53,6 +53,7 @@ describe("StorageCleanupDialog", () => {
         unusedCount: 0,
         totalBytes: BYTES_BY_DAYS[days] ?? 0,
       })),
+      unusedCheckFailed: false,
     }));
     apiMock.getStorageUsage.mockResolvedValue({
       action: "enforce",
@@ -117,6 +118,7 @@ describe("StorageCleanupDialog", () => {
     apiMock.previewStorageCleanup.mockResolvedValue({
       previewId: "preview-1",
       options: [option, { ...option, olderThanDays: 90, attachmentCount: 1, issueCount: 0, unusedCount: 1 }],
+      unusedCheckFailed: false,
     });
     const user = userEvent.setup();
     renderDialog();
@@ -135,6 +137,27 @@ describe("StorageCleanupDialog", () => {
     await user.click(await screen.findByRole("radio", { name: "180 days ago" }));
     expect(await screen.findByText("Nothing to delete in this range.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Free up space" })).toBeDisabled();
+  });
+
+  it("says when unused files could not be checked, and checks again", async () => {
+    const unchecked = await apiMock.previewStorageCleanup("ws-1", [7, 30, 90, 180]);
+    apiMock.previewStorageCleanup.mockResolvedValueOnce({ ...unchecked, unusedCheckFailed: true });
+    const user = userEvent.setup();
+    renderDialog();
+    const notice = "Couldn't check for files not in use, so they aren't included.";
+
+    // What was found can still be deleted.
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Free 1.5 GB" })).toBeEnabled();
+    // Finding none is not known, so an empty range does not claim it.
+    await user.click(screen.getByRole("radio", { name: "180 days ago" }));
+    expect(screen.getByText("No attachments from done or closed issues in this range.")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing to delete in this range.")).not.toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Nothing to delete in this range.")).toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
   });
 
   it("keeps the dialog open with an error when the cleanup fails", async () => {

@@ -12,11 +12,12 @@ import (
 )
 
 const addStorageCleanupPreviewAttachments = `-- name: AddStorageCleanupPreviewAttachments :exec
-INSERT INTO storage_cleanup_preview_attachment (workspace_id, preview_id, attachment_id, issue_id, comment_id)
+INSERT INTO storage_cleanup_preview_attachment (workspace_id, preview_id, attachment_id, issue_id, comment_id, unused)
 SELECT $1, $2,
        unnest($3::uuid[]),
        unnest($4::uuid[]),
-       unnest($5::uuid[])
+       unnest($5::uuid[]),
+       unnest($6::boolean[])
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 `
 
@@ -26,10 +27,12 @@ type AddStorageCleanupPreviewAttachmentsParams struct {
 	AttachmentIds []pgtype.UUID `json:"attachment_ids"`
 	IssueIds      []pgtype.UUID `json:"issue_ids"`
 	CommentIds    []pgtype.UUID `json:"comment_ids"`
+	Unused        []bool        `json:"unused"`
 }
 
-// The three arrays are parallel: one entry per attachment, with the issue_id
-// and comment_id it has now (NULL for none).
+// The arrays are parallel: one entry per attachment, with the issue_id and
+// comment_id it has now (NULL for none) and whether it is listed because
+// nothing uses it rather than for its closed issue.
 func (q *Queries) AddStorageCleanupPreviewAttachments(ctx context.Context, arg AddStorageCleanupPreviewAttachmentsParams) error {
 	_, err := q.db.Exec(ctx, addStorageCleanupPreviewAttachments,
 		arg.WorkspaceID,
@@ -37,6 +40,7 @@ func (q *Queries) AddStorageCleanupPreviewAttachments(ctx context.Context, arg A
 		arg.AttachmentIds,
 		arg.IssueIds,
 		arg.CommentIds,
+		arg.Unused,
 	)
 	return err
 }
@@ -145,7 +149,7 @@ func (q *Queries) BumpIssueRevisions(ctx context.Context, arg BumpIssueRevisions
 
 const countStorageCleanupRemaining = `-- name: CountStorageCleanupRemaining :one
 WITH pinned AS (
-  SELECT pa.attachment_id, pa.issue_id, pa.comment_id
+  SELECT pa.attachment_id, pa.issue_id, pa.comment_id, pa.unused
   FROM storage_cleanup_preview_attachment pa
   WHERE pa.workspace_id = $1 AND pa.preview_id = $4
 )
@@ -162,14 +166,14 @@ WHERE a.workspace_id = $1
   AND a.chat_message_id IS NULL
   AND (a.comment_id IS NULL OR c.id IS NOT NULL)
   AND (a.issue_id IS NULL OR c.id IS NULL OR c.issue_id = a.issue_id)
-  AND ((a.id IN (SELECT unnest($3::uuid[])) AND a.comment_id IS NULL AND a.task_id IS NULL) OR EXISTS (
+  AND ((pinned.unused AND a.id IN (SELECT unnest($3::uuid[])) AND a.comment_id IS NULL AND a.task_id IS NULL) OR (NOT pinned.unused AND EXISTS (
     SELECT 1
     FROM issue i
     LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
     WHERE i.id = COALESCE(c.issue_id, a.issue_id)
       AND i.workspace_id = $1
       AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
-  ))
+  )))
 `
 
 type CountStorageCleanupRemainingParams struct {
@@ -260,7 +264,7 @@ func (q *Queries) DeleteExpiredStorageCleanupPreviews(ctx context.Context, expir
 
 const deleteStorageCleanupBatch = `-- name: DeleteStorageCleanupBatch :many
 WITH pinned AS (
-  SELECT pa.attachment_id, pa.issue_id, pa.comment_id
+  SELECT pa.attachment_id, pa.issue_id, pa.comment_id, pa.unused
   FROM storage_cleanup_preview_attachment pa
   WHERE pa.workspace_id = $1 AND pa.preview_id = $2
 ), picked AS (
@@ -277,14 +281,14 @@ WITH pinned AS (
     AND a.chat_message_id IS NULL
     AND (a.comment_id IS NULL OR c.id IS NOT NULL)
     AND (a.issue_id IS NULL OR c.id IS NULL OR c.issue_id = a.issue_id)
-    AND ((a.id IN (SELECT unnest($4::uuid[])) AND a.comment_id IS NULL AND a.task_id IS NULL) OR EXISTS (
+    AND ((pinned.unused AND a.id IN (SELECT unnest($4::uuid[])) AND a.comment_id IS NULL AND a.task_id IS NULL) OR (NOT pinned.unused AND EXISTS (
       SELECT 1
       FROM issue i
       LEFT JOIN issue_status s ON s.workspace_id = i.workspace_id AND s.key = i.status
       WHERE i.id = COALESCE(c.issue_id, a.issue_id)
         AND i.workspace_id = $1
         AND (i.status IN ('done', 'cancelled') OR s.category IN ('done', 'closed'))
-    ))
+    )))
   LIMIT $5
   FOR UPDATE OF a SKIP LOCKED
 )
@@ -315,10 +319,11 @@ type DeleteStorageCleanupBatchRow struct {
 
 // Deletes up to batch_size attachments of the preview's pinned set that were
 // uploaded before created_before, still have the issue_id and comment_id
-// pinned with them, and still qualify now: one whose issue was reopened, or
-// that moved to another owner (even another closed issue), since the preview
-// stays. unused_ids are the attachments the caller has just found unused.
-// Nothing outside the pinned set is ever deleted.
+// pinned with them, and still qualify now the way they did then: one whose
+// issue was reopened, that something has started using, or that moved to
+// another owner (even another closed issue), since the preview stays.
+// unused_ids are the ones pinned as unused that the caller has just found
+// still unused. Nothing outside the pinned set is ever deleted.
 //
 // It locks only attachment rows, never their issue or comment, and SKIP
 // LOCKED means it never waits on one either: a row another writer holds is
@@ -374,6 +379,44 @@ func (q *Queries) GetStorageCleanupPreviewTime(ctx context.Context, arg GetStora
 	return created_at, err
 }
 
+const listPinnedUnusedAttachments = `-- name: ListPinnedUnusedAttachments :many
+SELECT a.id
+FROM storage_cleanup_preview_attachment pa
+JOIN attachment a ON a.id = pa.attachment_id AND a.workspace_id = pa.workspace_id
+WHERE pa.workspace_id = $1
+  AND pa.preview_id = $2
+  AND pa.unused
+  AND a.created_at < $3
+`
+
+type ListPinnedUnusedAttachmentsParams struct {
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	PreviewID     pgtype.UUID        `json:"preview_id"`
+	CreatedBefore pgtype.Timestamptz `json:"created_before"`
+}
+
+// The attachments a preview listed because nothing used them, for a run to ask
+// ListReferencedAttachments about again.
+func (q *Queries) ListPinnedUnusedAttachments(ctx context.Context, arg ListPinnedUnusedAttachmentsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listPinnedUnusedAttachments, arg.WorkspaceID, arg.PreviewID, arg.CreatedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReferencedAttachments = `-- name: ListReferencedAttachments :many
 WITH body AS (
   SELECT concat_ws(' ', issue.description, issue.properties, issue.metadata, issue.acceptance_criteria, issue.context_refs) AS content FROM issue WHERE issue.workspace_id = $2
@@ -399,6 +442,10 @@ WITH body AS (
   UNION ALL SELECT concat_ws(' ', issue_wakeup.instruction) FROM issue_wakeup WHERE issue_wakeup.workspace_id = $2
   UNION ALL SELECT concat_ws(' ', chat_wakeup.instruction, chat_wakeup.last_check_note) FROM chat_wakeup WHERE chat_wakeup.workspace_id = $2
   UNION ALL SELECT concat_ws(' ', app_action_request.summary, app_action_request.arguments, app_action_request.approved_arguments) FROM app_action_request WHERE app_action_request.workspace_id = $2
+  -- What a run was handed, until it ends: it reads this when it is claimed.
+  UNION ALL SELECT concat_ws(' ', agent_task_queue.handoff_note, agent_task_queue.context, agent_task_queue.trigger_summary, agent_task_queue.issue_snapshot, autopilot_run.trigger_payload) FROM agent_task_queue JOIN agent ta ON ta.id = agent_task_queue.agent_id LEFT JOIN autopilot_run ON autopilot_run.id = agent_task_queue.autopilot_run_id WHERE ta.workspace_id = $2 AND agent_task_queue.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
+  -- The request of a quick create that failed, which can be submitted again.
+  UNION ALL SELECT concat_ws(' ', inbox_item.details) FROM inbox_item WHERE inbox_item.workspace_id = $2 AND inbox_item.type IN ('quick_create_failed', 'quick_create_unconfirmed')
   UNION ALL SELECT concat_ws(' ', feedback.message, feedback.metadata) FROM feedback WHERE feedback.workspace_id = $2
   UNION ALL SELECT concat_ws(' ', workspace.avatar_url, workspace.description, workspace.context, workspace.settings) FROM workspace WHERE workspace.id = $2
   -- A person's avatar outlives their membership, so go by who uploaded it too.
@@ -409,7 +456,7 @@ WITH body AS (
 ), mentioned AS (
   SELECT DISTINCT lower(m.match[1])::uuid AS id
   FROM body
-  CROSS JOIN LATERAL regexp_matches(body.content, '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'gi') AS m(match)
+  CROSS JOIN LATERAL regexp_matches(body.content, '[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}', 'gi') AS m(match)
 )
 SELECT mentioned.id::uuid AS id FROM mentioned
 WHERE mentioned.id IN (SELECT unnest($1::uuid[]))
@@ -422,7 +469,8 @@ type ListReferencedAttachmentsParams struct {
 
 // Which of attachment_ids the workspace still mentions. Every form of link,
 // the download path, the stored address and an avatar URL, carries the
-// attachment's id, so any mention of the id counts, linked or not.
+// attachment's id, so any mention of the id counts, linked or not. The id may
+// be written without its hyphens, which the download path accepts too.
 //
 // One pass over the workspace's text, however many ids are asked about. The
 // ids are a subquery, which is hashed: "= ANY" of a parameter would compare
@@ -506,6 +554,9 @@ type ListStorageCleanupCandidatesRow struct {
 //     the ones to ask about and ListReferencedAttachments says which are in
 //     use; the handler passes the rest as unused_ids.
 //
+// The preview pins which of the two each attachment qualified by, and only that
+// one is asked again when it is deleted: a file shown as unused is not deleted
+// because its issue has closed since, when something may use it by now.
 // Everything that qualifies now, for a preview to pin, with the owner columns
 // it pins, and summarize.
 func (q *Queries) ListStorageCleanupCandidates(ctx context.Context, arg ListStorageCleanupCandidatesParams) ([]ListStorageCleanupCandidatesRow, error) {

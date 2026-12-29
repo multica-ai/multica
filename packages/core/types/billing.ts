@@ -700,6 +700,8 @@ export interface StorageCleanupOption {
 export interface StorageCleanupPreview {
   previewId: string;
   options: StorageCleanupOption[];
+  /** The server could not look for unused files, so none are counted. */
+  unusedCheckFailed: boolean;
 }
 
 /**
