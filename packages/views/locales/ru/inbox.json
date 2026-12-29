@@ -52,7 +52,6 @@
   "list": {
     "loading_selection": "Загрузка уведомления…",
     "empty": "Нет уведомлений",
-    "archive_tooltip": "Архивировать",
     "time": {
       "just_now": "только что",
       "minutes": "{{count}} мин",
@@ -63,7 +62,6 @@
     "waiting_title": "Ожидание",
     "snoozed_title": "Отложенные",
     "archived_empty": "Нет архивных уведомлений",
-    "unarchive_tooltip": "Восстановить из архива",
     "actions_aria": "Действия с уведомлением",
     "load_more": "Загрузить ещё",
     "loading_more": "Загрузка…",

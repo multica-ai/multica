@@ -91,7 +91,6 @@ export function InboxList({
   loadingMore = false,
   loadMoreError = false,
   onSelect,
-  onAction,
   emptyLabel,
   emptyAction,
   emptyContent,
@@ -113,7 +112,6 @@ export function InboxList({
   loadingMore?: boolean;
   loadMoreError?: boolean;
   onSelect: (item: InboxItem) => void;
-  onAction: (id: string) => void;
   emptyLabel?: string;
   emptyAction?: ReactNode;
   /** Optional custom empty state (e.g. centered caught-up state above a bottom-docked Working shelf). */
@@ -329,7 +327,6 @@ export function InboxList({
                     settled={keptRow?.itemId === item.id && keptRow.settled}
                     openQuestions={openQuestions?.get(item.id)}
                     onClick={() => selectItem(item)}
-                    onAction={() => onAction(item.id)}
                   />
                   <V1RowArrivalHighlight
                     arrival={liveMotion.arrivals.get(rowKey)}
@@ -395,7 +392,6 @@ export function InboxList({
           settled={keptRow?.itemId === item.id && keptRow.settled}
           openQuestions={openQuestions?.get(item.id)}
           onClick={() => selectItem(item)}
-          onAction={() => onAction(item.id)}
         />
         {liveMotion && (
           <V1RowArrivalHighlight
