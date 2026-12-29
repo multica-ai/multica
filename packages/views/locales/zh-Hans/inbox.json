@@ -46,7 +46,6 @@
   "list": {
     "loading_selection": "正在加载通知...",
     "empty": "暂无通知",
-    "archive_tooltip": "归档",
     "time": {
       "just_now": "刚刚",
       "minutes": "{{count}} 分钟",
@@ -57,7 +56,6 @@
     "waiting_title": "等待中",
     "snoozed_title": "已延后",
     "archived_empty": "暂无已归档通知",
-    "unarchive_tooltip": "取消归档",
     "actions_aria": "通知操作",
     "load_more": "加载更多",
     "loading_more": "加载中...",

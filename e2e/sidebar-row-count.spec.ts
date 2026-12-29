@@ -119,12 +119,9 @@ test("sidebar rows show their count again once the pointer leaves the opened row
     await expect.soft(unpin).toHaveCSS("opacity", "1");
 
     const inboxRow = inboxRowOf(page);
-    const archive = inboxRow.getByRole("button", { name: "Archive" });
     await openAndLeave(page, inboxRow.getByRole("link"));
-    await expect.soft(archive).toHaveCSS("opacity", "0");
-    await page.keyboard.press("Tab");
-    await expect(archive).toBeFocused();
-    await expect(archive).toHaveCSS("opacity", "1");
+    await expect(inboxRow.getByRole("button", { name: "Archive" })).toHaveCount(0);
+    await expect(inboxRow.getByRole("button", { name: "Snooze" })).toHaveCount(0);
   });
 });
 
@@ -132,7 +129,7 @@ test.describe("on a touch screen", () => {
   // A tablet: the sidebar stays open and nothing can hover.
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 1180, height: 820 } });
 
-  test("tapping a pinned or Inbox row brings up its button, which can then be tapped", async ({ page }) => {
+  test("tapping a pinned row brings up its button, while Inbox rows stay free of overlay buttons", async ({ page }) => {
     await openSeededSidebar(page, async () => {
       expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true);
 
@@ -148,10 +145,7 @@ test.describe("on a touch screen", () => {
       const inboxRow = inboxRowOf(page);
       await inboxRow.getByRole("link").tap();
       await expect(inboxRow.getByRole("link")).toHaveAttribute("aria-current", "page", { timeout: 30000 });
-      const archive = inboxRow.getByRole("button", { name: "Archive" });
-      await expect(archive).toHaveCSS("opacity", "1");
-      await archive.tap({ timeout: 5000 });
-      await expect(inboxRow).toHaveCount(0);
+      await expect(inboxRow.getByRole("button", { name: "Archive" })).toHaveCount(0);
     });
   });
 });
