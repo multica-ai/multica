@@ -64,39 +64,39 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         copy: {
           en: {
             title: "New project page: chat beside your issues",
-            body: "Open a project and choose an agent as your Lead Agent. Tell it what you want done; once you confirm its plan, it creates the issues and assigns them to agents.",
+            body: "On Multica Cloud, open a project and choose an agent as your Lead Agent. Tell it what you want done; once you confirm its plan, it creates the issues and assigns them to agents.",
           },
           "zh-Hans": {
             title: "新版项目页面：一边对话，一边看任务",
-            body: "打开一个项目，选一个智能体做你的 Lead Agent，告诉它要做什么。你确认方案后，它会创建任务并分给智能体。",
+            body: "在 Multica Cloud 打开一个项目，选一个智能体做你的 Lead Agent，告诉它要做什么。你确认方案后，它会创建任务并分给智能体。",
           },
           "zh-Hant": {
             title: "新版專案頁面：一邊對話，一邊看任務",
-            body: "開啟一個專案，選一個 AI 代理當你的 Lead Agent，告訴它要做什麼。你確認方案後，它會建立任務並分給 AI 代理。",
+            body: "在 Multica Cloud 開啟一個專案，選一個 AI 代理當你的 Lead Agent，告訴它要做什麼。你確認方案後，它會建立任務並分給 AI 代理。",
           },
           ja: {
             title: "新しいプロジェクト画面：チャットとタスクを並べて表示",
-            body: "プロジェクトを開き、エージェントを 1 つ選んで自分の Lead Agent にし、やりたいことを伝えます。進め方を確認すると、タスクを作成してエージェントに割り当てます。",
+            body: "Multica Cloud でプロジェクトを開き、エージェントを 1 つ選んで自分の Lead Agent にし、やりたいことを伝えます。進め方を確認すると、タスクを作成してエージェントに割り当てます。",
           },
           ko: {
             title: "새 프로젝트 페이지: 대화와 태스크를 한 화면에",
-            body: "프로젝트를 열고 에이전트 하나를 내 Lead Agent로 고른 뒤 할 일을 알려 주세요. 계획을 확인하면 태스크를 만들어 에이전트에게 배정합니다.",
+            body: "Multica Cloud에서 프로젝트를 열고 에이전트 하나를 내 Lead Agent로 고른 뒤 할 일을 알려 주세요. 계획을 확인하면 태스크를 만들어 에이전트에게 배정합니다.",
           },
           fr: {
             title: "Nouvelle page de projet : discussion et tâches côte à côte",
-            body: "Ouvrez un projet, choisissez un agent comme Lead Agent et dites-lui ce que vous voulez obtenir. Une fois son plan confirmé, il crée les tâches et les confie aux agents.",
+            body: "Sur Multica Cloud, ouvrez un projet, choisissez un agent comme Lead Agent et dites-lui ce que vous voulez obtenir. Une fois son plan confirmé, il crée les tâches et les confie aux agents.",
           },
           es: {
             title: "Nueva página de proyecto: chat y tareas, lado a lado",
-            body: "Abre un proyecto, elige un agente como tu Lead Agent y dile qué quieres conseguir. Cuando confirmas su plan, crea las tareas y las asigna a los agentes.",
+            body: "En Multica Cloud, abre un proyecto, elige un agente como tu Lead Agent y dile qué quieres conseguir. Cuando confirmas su plan, crea las tareas y las asigna a los agentes.",
           },
           ru: {
             title: "Новая страница проекта: чат и задачи на одном экране",
-            body: "Откройте проект, выберите агента своим Lead Agent и скажите, что нужно сделать. Когда вы подтвердите план, он создаст задачи и распределит их между агентами.",
+            body: "В Multica Cloud откройте проект, выберите агента своим Lead Agent и скажите, что нужно сделать. Когда вы подтвердите план, он создаст задачи и распределит их между агентами.",
           },
           "pt-BR": {
             title: "Nova página de projeto: conversa e tarefas lado a lado",
-            body: "Abra um projeto, escolha um agente como seu Lead Agent e diga o que você quer. Depois que você confirma o plano, ele cria as tarefas e as atribui aos agentes.",
+            body: "No Multica Cloud, abra um projeto, escolha um agente como seu Lead Agent e diga o que você quer. Depois que você confirma o plano, ele cria as tarefas e as atribui aos agentes.",
           },
         },
       },
@@ -108,39 +108,39 @@ export const WHATS_NEW_RELEASES: CompleteWhatsNewRelease[] = [
         copy: {
           en: {
             title: "Have your Lead Agent check in on a project",
-            body: "Click Check-in at the top of your project chat and turn on Project check-in. Your Lead Agent reviews the project as often as you choose and sends you a brief when there is something to say.",
+            body: "On Multica Cloud, click Check-in at the top of your project chat and turn on Project check-in. Your Lead Agent reviews the project as often as you choose and sends you a brief when there is something to say.",
           },
           "zh-Hans": {
             title: "让 Lead Agent 定期巡检项目",
-            body: "在项目对话顶部点击「巡检」，开启「项目巡检」。Lead Agent 会按你选的频率查看项目，有值得说的就给你发简报。",
+            body: "在 Multica Cloud 的项目对话顶部点击「巡检」，开启「项目巡检」。Lead Agent 会按你选的频率查看项目，有值得说的就给你发简报。",
           },
           "zh-Hant": {
             title: "讓 Lead Agent 定期巡檢專案",
-            body: "在專案對話頂端點選「巡檢」，開啟「專案巡檢」。Lead Agent 會依你選的頻率查看專案，有值得說的就給你發簡報。",
+            body: "在 Multica Cloud 的專案對話頂端點選「巡檢」，開啟「專案巡檢」。Lead Agent 會依你選的頻率查看專案，有值得說的就給你發簡報。",
           },
           ja: {
             title: "Lead Agent がプロジェクトを定期巡回",
-            body: "プロジェクトのチャット上部で「巡回」をクリックし、「プロジェクトの巡回」をオンにします。選んだ頻度で Lead Agent がプロジェクトを確認し、伝えることがあれば報告します。",
+            body: "Multica Cloud のプロジェクトのチャット上部で「巡回」をクリックし、「プロジェクトの巡回」をオンにします。選んだ頻度で Lead Agent がプロジェクトを確認し、伝えることがあれば報告します。",
           },
           ko: {
             title: "Lead Agent에게 프로젝트 점검 맡기기",
-            body: "프로젝트 대화 위쪽에서 '점검'을 누르고 '프로젝트 점검'을 켜세요. Lead Agent가 선택한 주기로 프로젝트를 살펴보고, 알릴 내용이 있으면 보고합니다.",
+            body: "Multica Cloud의 프로젝트 대화 위쪽에서 '점검'을 누르고 '프로젝트 점검'을 켜세요. Lead Agent가 선택한 주기로 프로젝트를 살펴보고, 알릴 내용이 있으면 보고합니다.",
           },
           fr: {
             title: "Demandez à votre Lead Agent des bilans réguliers",
-            body: "Cliquez sur Bilan en haut de la discussion du projet et activez Bilan du projet. Votre Lead Agent passe le projet en revue à la fréquence choisie et vous envoie un bilan s'il y a quelque chose à dire.",
+            body: "Sur Multica Cloud, cliquez sur Bilan en haut de la discussion du projet et activez Bilan du projet. Votre Lead Agent passe le projet en revue à la fréquence choisie et vous envoie un bilan s'il y a quelque chose à dire.",
           },
           es: {
             title: "Pide a tu Lead Agent que revise el proyecto",
-            body: "Haz clic en Revisión en la parte superior del chat del proyecto y activa Revisión del proyecto. Tu Lead Agent revisa el proyecto con la frecuencia que elijas y te envía un informe cuando hay algo que contar.",
+            body: "En Multica Cloud, haz clic en Revisión en la parte superior del chat del proyecto y activa Revisión del proyecto. Tu Lead Agent revisa el proyecto con la frecuencia que elijas y te envía un informe cuando hay algo que contar.",
           },
           ru: {
             title: "Поручите Lead Agent регулярный обзор проекта",
-            body: "Нажмите «Обзор» вверху чата проекта и включите «Обзор проекта». Lead Agent будет просматривать проект с выбранной частотой и присылать сводку, когда есть что сообщить.",
+            body: "В Multica Cloud нажмите «Обзор» вверху чата проекта и включите «Обзор проекта». Lead Agent будет просматривать проект с выбранной частотой и присылать сводку, когда есть что сообщить.",
           },
           "pt-BR": {
             title: "Peça ao seu Lead Agent para verificar o projeto",
-            body: "Clique em Verificação no topo da conversa do projeto e ative Verificação do projeto. O seu Lead Agent analisa o projeto na frequência que você escolher e envia um resumo quando há algo a dizer.",
+            body: "No Multica Cloud, clique em Verificação no topo da conversa do projeto e ative Verificação do projeto. O seu Lead Agent analisa o projeto na frequência que você escolher e envia um resumo quando há algo a dizer.",
           },
         },
       },

@@ -304,7 +304,7 @@ export function createZhDict(): LandingDict {
         title: "新版项目与专属 Lead Agent、分享链接自动过期、GitHub 连接由管理员确认、macOS 安装包瘦身",
         changes: [],
         features: [
-          "项目全面更新：告诉 Lead Agent 目标，它会拆分 Issue 并分给智能体。旧版桌面端需要升级。",
+          "Multica Cloud 的项目全面更新：告诉 Lead Agent 目标，它会拆分 Issue 并分给智能体。旧版桌面端需要升级。",
           "每位成员选择自己的 Lead Agent，对话和其中的文件仅自己可见，Issue 和概览由团队共享。",
           "对话旁边就是项目的概览、Issue 和活动，在同一页就能跟进进展。",
           "开启项目巡检后，Lead Agent 会定期查看项目，有值得说的就给你发简报。",

@@ -73,7 +73,7 @@ export function createKoDict(): LandingDict {
           title: "나만의 Lead Agent와 함께하는 새 프로젝트, 기한이 생긴 공유 링크, 관리자가 확인하는 GitHub 연결, 작아진 macOS 다운로드",
           changes: [],
           features: [
-            "프로젝트가 새로워졌습니다. Lead Agent에게 목표를 알려 주면 Issue로 나눠 에이전트에게 맡깁니다. 이전 데스크톱 앱은 업데이트하세요.",
+            "Multica Cloud의 프로젝트가 새로워졌습니다. Lead Agent에게 목표를 알려 주면 Issue로 나눠 에이전트에게 맡깁니다. 이전 데스크톱 앱은 업데이트하세요.",
             "멤버마다 자신의 Lead Agent를 고를 수 있습니다. 채팅과 그 파일은 본인만 볼 수 있고, Issue와 개요는 공유됩니다.",
             "채팅 옆에 프로젝트의 개요, Issue, 활동이 함께 보여 한곳에서 진행 상황을 확인할 수 있습니다.",
             "프로젝트 점검을 켜면 Lead Agent가 정기적으로 프로젝트를 살펴보고, 알릴 내용이 있으면 보고합니다.",
