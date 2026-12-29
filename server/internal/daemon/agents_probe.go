@@ -371,7 +371,7 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		agents["zcode"] = e
 	} else if strings.TrimSpace(os.Getenv("MULTICA_ZCODE_PATH")) == "" {
 		for _, candidate := range zcodeDesktopAppBundlePaths() {
-			if executableCandidate(candidate) {
+			if executableCandidate(candidate) && zcodeDesktopHasCLI(candidate) {
 				agents["zcode"] = AgentEntry{
 					Path: candidate, Command: "zcode",
 					Model: os.Getenv("MULTICA_ZCODE_MODEL"),
@@ -381,6 +381,17 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 		}
 	}
 	return agents
+}
+
+// zcodeDesktopHasCLI reports whether a default-folder candidate can run
+// headlessly. ZCode.exe alone is the GUI: a partial install without the bundled
+// CLI must neither be started nor hide a complete one in the next folder.
+func zcodeDesktopHasCLI(candidate string) bool {
+	if filepath.Base(candidate) != "ZCode.exe" {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(filepath.Dir(candidate), "resources", "glm", "zcode.cjs"))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // executableCandidate reports whether a Desktop-app bundle candidate can be
