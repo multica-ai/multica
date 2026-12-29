@@ -521,3 +521,44 @@ func TestRestartKeepsItsCheckoutReserved(t *testing.T) {
 		t.Fatalf("Restart = %+v, %v", restarted, err)
 	}
 }
+
+func TestManagerLoadReadOnly(t *testing.T) {
+	live, dead := shellCommand("exec sleep 30"), shellCommand("exit 0")
+	setProcessGroup(live)
+	setProcessGroup(dead)
+	if dead.Run() != nil || live.Start() != nil {
+		t.Fatal("start helper process groups failed")
+	}
+	t.Cleanup(func() { _ = signalGroup(live.Process.Pid, syscall.SIGKILL); _ = live.Wait() })
+	dir, lp := t.TempDir(), live.Process.Pid
+	_ = os.WriteFile(filepath.Join(dir, "reported.json"), []byte(`[]`), 0o600)
+	cases := map[string]string{
+		"live-run":   fmt.Sprintf(`{"id":"live-run","repo_root":%q,"pid":%d,"state":"running"}`, dir, lp),
+		"live-start": fmt.Sprintf(`{"id":"live-start","repo_root":%q,"pid":%d,"state":"starting"}`, dir, lp),
+		"dead":       fmt.Sprintf(`{"id":"dead","repo_root":%q,"pid":%d,"state":"running"}`, dir, dead.Process.Pid),
+		"mismatch":   fmt.Sprintf(`{"id":"other","repo_root":%q,"pid":%d,"state":"running"}`, dir, lp),
+		"ended":      fmt.Sprintf(`{"id":"ended","repo_root":%q,"pid":%d,"state":"running","ended_at":"2026-12-29T00:00:00Z"}`, dir, lp),
+		"stopped":    fmt.Sprintf(`{"id":"stopped","repo_root":%q,"pid":%d,"state":"stopped"}`, dir, lp),
+		"bad":        `{bad`,
+	}
+	for id, body := range cases {
+		p := filepath.Join(dir, id, stateFile)
+		if os.MkdirAll(filepath.Dir(p), 0o700) != nil || os.WriteFile(p, []byte(body), 0o600) != nil {
+			t.Fatalf("seed %s failed", id)
+		}
+	}
+	m := NewManager(dir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := m.LoadReadOnly(); err != nil || !m.HasActive() || len(m.Snapshot()) != 2 {
+		t.Fatalf("LoadReadOnly: err=%v active=%v snap=%+v", err, m.HasActive(), m.Snapshot())
+	}
+	for id, want := range cases {
+		if got, err := os.ReadFile(filepath.Join(dir, id, stateFile)); err != nil || string(got) != want {
+			t.Fatalf("%s modified: %v", id, err)
+		}
+	}
+	m.dir = filepath.Join(t.TempDir(), "missing")
+	f := filepath.Join(t.TempDir(), "f")
+	if m.LoadReadOnly() != nil || m.HasActive() || os.WriteFile(f, nil, 0o600) != nil || NewManager(f, m.logger).LoadReadOnly() == nil {
+		t.Fatal("missing dir must clear active envs; non-dir state path must error")
+	}
+}

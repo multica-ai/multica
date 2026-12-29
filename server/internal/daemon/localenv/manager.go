@@ -223,6 +223,32 @@ func (m *Manager) Load() error {
 	return nil
 }
 
+// LoadReadOnly loads live persisted environments without modifying state files or starting goroutines.
+func (m *Manager) LoadReadOnly() error {
+	dirs, err := os.ReadDir(m.dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	loaded := make(map[string]*entry)
+	for _, d := range dirs {
+		var rec record
+		if !d.IsDir() {
+			continue
+		}
+		if data, err := os.ReadFile(filepath.Join(m.dir, d.Name(), stateFile)); err != nil || json.Unmarshal(data, &rec) != nil || rec.ID != d.Name() {
+			continue
+		}
+		if rec.EndedAt != nil || (rec.State != StateStarting && rec.State != StateRunning) || !groupAlive(rec.PID) {
+			continue
+		}
+		loaded[rec.ID] = &entry{rec: rec}
+	}
+	m.mu.Lock()
+	m.envs = loaded
+	m.mu.Unlock()
+	return nil
+}
+
 // reapInherited collects the exit of an adopted start command. A daemon that
 // replaced itself in place is still its parent, and an unreaped process keeps
 // its group alive for groupAlive. Any other daemon is not the parent, and Wait
