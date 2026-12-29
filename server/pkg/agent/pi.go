@@ -505,16 +505,6 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		releasePiSessionFileLock(sessionLock)
 		sessionLock = nil
 	}
-	if label == "omp" && opts.ResumeSessionID != "" {
-		if err := verifyDaemonOmpResumeSession(sessionPath); err != nil {
-			releaseSession()
-			return piResumeFailureSession(Result{
-				Status:         "failed",
-				Error:          fmt.Sprintf("omp session file: %v", err),
-				ResumeRejected: true,
-			}), nil
-		}
-	}
 	if label == "pi" && b.cfg.BuiltinRuntime && opts.ResumeSessionID != "" && opts.RelocatePiSessionCwd {
 		replacementLock, err = relocatePiSessionCwd(sessionPath, opts.Cwd)
 		if err != nil {
