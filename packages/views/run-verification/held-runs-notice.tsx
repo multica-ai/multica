@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useChatStore } from "@multica/core/chat";
 import { useModalStore } from "@multica/core/modals";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
 import { runVerificationOptions } from "@multica/core/run-verification";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import { Button } from "@multica/ui/components/ui/button";
@@ -27,7 +28,8 @@ export function HeldRunsNotice() {
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
   const wsId = useCurrentWorkspace()?.id ?? "";
-  const { data } = useQuery(runVerificationOptions(wsId));
+  const { role } = useCurrentMember(wsId);
+  const { data } = useQuery(runVerificationOptions(wsId, role !== null && role !== "guest"));
   const [dismissed, setDismissed] = useState<readonly string[]>([]);
   const chatOpen = useChatStore((s) => s.isOpen);
   const floatingChatEnabled = useChatStore((s) => s.floatingChatEnabled);

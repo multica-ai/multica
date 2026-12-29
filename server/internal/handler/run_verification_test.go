@@ -380,10 +380,47 @@ func TestClaimGateChecksEveryRun(t *testing.T) {
 		retry["issue_id"] = dbfx.Issue(t, "late retry")
 		wantRefused(t, dbfx.Task(t, m.agentID, owner, retry))
 	})
+	t.Run("a retry after the window was shortened", func(t *testing.T) {
+		// Verified an hour ago for eight hours, on a machine that asks every
+		// 30 minutes now.
+		parent, grantID := released(t, nil)
+		dbfx.Exec(t, `UPDATE two_factor_grant SET created_at = now() - interval '1 hour', expires_at = now() + interval '7 hours' WHERE id = $1`, grantID)
+		wantClaimed(t, parent)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'failed', completed_at = now() WHERE id = $1`, parent)
+		wantRefused(t, dbfx.Task(t, m.agentID, owner, testutil.Cols{
+			"issue_id": dbfx.Issue(t, "shortened"), "context": getTask(t, parent).Context, "retry_of_task_id": parent,
+		}))
+	})
 	t.Run("feature off", func(t *testing.T) {
 		withFeatureFlag(t, testHandler, featureflags.TwoFactorRuns, false)
 		wantClaimed(t, dbfx.Task(t, m.agentID, owner, testutil.Cols{"issue_id": dbfx.Issue(t, "feature off")}))
 	})
+}
+
+// A chat app message with a file waits for the file first and is held after
+// that. The sender is told when they send it, not when the file is there.
+func TestARunWaitingForMediaAwaitsVerification(t *testing.T) {
+	m := newProtectedMachine(t)
+	awaits := func(t *testing.T, over testutil.Cols) bool {
+		t.Helper()
+		taskID := dbfx.Task(t, m.agentID, testutil.Cols{
+			"runtime_id": m.runtimeID, "originator_user_id": m.owner, "accountable_user_id": m.owner, "originator_source": "direct_human",
+			"chat_session_id": dbfx.ChatSession(t, m.agentID, testutil.Cols{"creator_id": m.owner}),
+			"status":          "deferred", "fire_at": testutil.Raw("now() + interval '1 minute'"),
+		}, over)
+		awaits, err := testHandler.TaskService.TaskAwaitsVerification(t.Context(), parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return awaits
+	}
+	if !awaits(t, nil) {
+		t.Fatal("a run waiting for media on a protected machine does not await verification")
+	}
+	elsewhere := dbfx.Runtime(t, "unprotected "+uuid.NewString()[:8], testutil.Cols{"owner_id": m.owner, "runtime_mode": "local"})
+	if awaits(t, testutil.Cols{"runtime_id": elsewhere}) {
+		t.Fatal("a run on another machine awaits verification")
+	}
 }
 
 // A daemon registers in every workspace its owner belongs to, so protection

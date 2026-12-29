@@ -64,7 +64,12 @@ export function HeldRunsModal({
     choices[run.task_id] ?? (openedFrom === undefined || openedFrom.includes(run.task_id));
   const checked = runs.filter(isChecked);
   const taskIds = checked.map((run) => run.task_id);
-  const verified = isVerifiedFor(query.data, checked.map((run) => run.runtime_id), Date.now());
+  // With nothing checked it speaks for the whole list, so the code input stays.
+  const verified = isVerifiedFor(
+    query.data,
+    (checked.length > 0 ? checked : runs).map((run) => run.runtime_id),
+    Date.now(),
+  );
 
   const factor = useSecondFactor((proof) => release.mutateAsync({ taskIds, proof }).then(onClose));
   const busy = release.isPending || factor.entry.busy;

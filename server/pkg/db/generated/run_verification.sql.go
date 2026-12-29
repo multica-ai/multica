@@ -217,7 +217,8 @@ SELECT p.owner_id, p.target_id, t.originator_user_id, t.status,
              AND (t.context->'two_factor_release'->>'at')::timestamptz > now() - interval '24 hours'
              AND (
                  t.context->'two_factor_release'->>'task_id' = t.id::text
-                 OR (t.retry_of_task_id IS NOT NULL AND g.expires_at > t.created_at)
+                 OR (t.retry_of_task_id IS NOT NULL
+                     AND LEAST(g.expires_at, g.created_at + make_interval(secs => p.window_seconds)) > t.created_at)
              )
        )::bool AS released
 FROM agent_task_queue t
@@ -241,7 +242,8 @@ type GetTaskVerificationRow struct {
 // behind others is not asked for twice, but not after the grant is revoked,
 // after the account's two-step verification was turned off or reset, or once
 // the release is a day old. An automatic retry inherits its parent's release
-// if the grant was still valid when the retry was created.
+// if the grant was still valid when the retry was created. As for a new run,
+// shortening the window shortens the grant.
 func (q *Queries) GetTaskVerification(ctx context.Context, taskID pgtype.UUID) (GetTaskVerificationRow, error) {
 	row := q.db.QueryRow(ctx, getTaskVerification, taskID)
 	var i GetTaskVerificationRow

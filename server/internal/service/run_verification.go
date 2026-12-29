@@ -146,16 +146,20 @@ func (s *TaskService) MergeVerification(ctx context.Context, attr attribution.Re
 	}
 }
 
-// TaskAwaitsVerification reports whether a run is held.
+// TaskAwaitsVerification reports whether a run is held, or will be once it has
+// the media of its channel message.
 func (s *TaskService) TaskAwaitsVerification(ctx context.Context, taskID pgtype.UUID) (bool, error) {
 	if !s.runVerificationEnabled(ctx) {
 		return false, nil
 	}
-	task, err := s.Queries.GetAgentTask(ctx, taskID)
-	if err != nil {
-		return false, fmt.Errorf("load task: %w", err)
+	state, err := s.Queries.GetTaskVerification(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	return TaskHeldForVerification(task), nil
+	if err != nil {
+		return false, fmt.Errorf("load task verification: %w", err)
+	}
+	return state.Status == "deferred" && state.OriginatorUserID.Valid && !state.Released, nil
 }
 
 // TaskHeldForVerification reads the marker HoldQueuedTaskForVerification sets.

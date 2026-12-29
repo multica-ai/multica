@@ -30,7 +30,7 @@ const CUSTOM = "custom";
 const MIN_MINUTES = 5;
 const MAX_MINUTES = 24 * 60;
 
-const ROW = "flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2.5";
+const ROW = "flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-3";
 
 /**
  * A machine's two-step verification: whether people verify before their runs

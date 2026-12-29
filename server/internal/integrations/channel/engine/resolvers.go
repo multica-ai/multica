@@ -499,8 +499,8 @@ type TaskEnqueuer interface {
 	// TaskAwaitsRuntime reports whether a queued run has to wait for its
 	// runtime to come back online.
 	TaskAwaitsRuntime(ctx context.Context, task db.AgentTaskQueue) (bool, error)
-	// TaskAwaitsVerification reports whether a run that was just queued is held
-	// for its person's two-step verification.
+	// TaskAwaitsVerification reports whether a run that was just queued cannot
+	// start before its person's two-step verification.
 	TaskAwaitsVerification(ctx context.Context, taskID pgtype.UUID) (bool, error)
 	// MemberMayInvokeAgent applies the invocation policy by agent id: the
 	// Router has the installation's agent id, not the loaded row.

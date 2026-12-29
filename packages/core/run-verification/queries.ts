@@ -9,12 +9,14 @@ export const runVerificationKeys = {
 /**
  * The protected machines in this workspace, and the viewer's own runs that
  * wait for their two-step verification. Task and daemon events refresh it.
+ * The server refuses it to guests, who never start runs: what they see too
+ * enables it only once the viewer's role is known.
  */
-export function runVerificationOptions(wsId: string) {
+export function runVerificationOptions(wsId: string, enabled = true) {
   return queryOptions({
     queryKey: runVerificationKeys.all(wsId),
     queryFn: () => api.getRunVerification(),
-    enabled: Boolean(wsId),
+    enabled: enabled && Boolean(wsId),
   });
 }
 

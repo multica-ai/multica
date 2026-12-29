@@ -9,11 +9,13 @@ import { ApiClient } from "@multica/core/api/client";
 import { useModalStore } from "@multica/core/modals";
 import { useSessionPromptStore } from "@multica/core/session-prompt";
 import type { AgentRuntime, HeldRun, RunVerification } from "@multica/core/types";
+import { memberListOptions } from "@multica/core/workspace/queries";
 import { signInForTest } from "../test/session";
 import { renderWithI18n } from "../test/i18n";
 import { RunVerificationSection } from "../runtimes/components/run-verification-section";
 import { HeldRunsModal } from "./held-runs-modal";
 import { HeldRunsNotice } from "./held-runs-notice";
+import { RunVerificationMark } from "./run-verification-mark";
 import { SecondFactorPromptHost } from "./second-factor-prompt";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
@@ -53,6 +55,9 @@ const run = (id: string, over: Partial<HeldRun> = {}): HeldRun => ({
 
 /** The server: what it holds, what it was sent, and one right code. */
 const server = {
+  role: "member",
+  /** How often it was asked what it holds. */
+  reads: 0,
   twoFactor: TOTP_ON as object,
   state: { available: true, machines: [], held_runs: [] } as RunVerification,
   requests: [] as { method: string; path: string; body: unknown; proof: { code: string } | null }[],
@@ -65,6 +70,8 @@ function respond(status: number, body?: unknown) {
 }
 
 beforeEach(() => {
+  server.role = "member";
+  server.reads = 0;
   server.twoFactor = TOTP_ON;
   server.state = { available: true, machines: [], held_runs: [] };
   server.requests = [];
@@ -72,7 +79,13 @@ beforeEach(() => {
     const { pathname } = new URL(url);
     const method = init.method ?? "GET";
     if (pathname === "/api/me/two-factor") return respond(200, server.twoFactor);
-    if (pathname === "/api/run-verification") return respond(200, server.state);
+    if (pathname === "/api/workspaces/workspace-1/members") {
+      return respond(200, [{ id: "member-1", workspace_id: "workspace-1", user_id: "user-1", role: server.role }]);
+    }
+    if (pathname === "/api/run-verification") {
+      server.reads += 1;
+      return respond(200, server.state);
+    }
     const header = (init.headers as Record<string, string>)["X-Second-Factor"];
     const proof = header ? JSON.parse(header) : null;
     server.requests.push({ method, path: pathname, body: init.body ? JSON.parse(init.body as string) : null, proof });
@@ -167,6 +180,15 @@ describe("the held runs dialog", () => {
     expect(server.requests).toMatchObject([{ body: { task_ids: ["2"] }, proof: { code: "123456" } }]);
   });
 
+  it("keeps the code input while no run is checked", async () => {
+    server.state = { available: true, machines: unverified, held_runs: [run("1"), run("2")] };
+    modal({ taskIds: ["2"] });
+    await screen.findByRole("textbox", { name: "Authenticator code" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "ACM-2 Title 2" }));
+    expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Authenticator code" })).toBeVisible();
+  });
+
   it("takes one click while an earlier verification still counts", async () => {
     server.state = { available: true, machines: verified, held_runs: [run("1"), run("2")] };
     const onClose = modal(null);
@@ -210,6 +232,21 @@ it("the corner notice opens the dialog, and returns only for a new held run", as
   server.state = { ...server.state, held_runs: [run("1"), run("2")] };
   await act(() => qc.invalidateQueries());
   await screen.findByRole("heading", { name: "2 runs are waiting for you" });
+});
+
+// The server refuses it to guests, and the notice is on every page.
+it.each([["member", 1], ["guest", 0]])("as a %s, asks what is held %i times", async (role, reads) => {
+  server.role = role;
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderWithI18n(
+    <QueryClientProvider client={qc}>
+      <HeldRunsNotice />
+      <RunVerificationMark runtimeId="runtime-1" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(qc.getQueryData(memberListOptions("workspace-1").queryKey)).toBeDefined());
+  await waitFor(() => expect(qc.isFetching()).toBe(0));
+  expect(server.reads).toBe(reads);
 });
 
 describe("the machine setting", () => {
