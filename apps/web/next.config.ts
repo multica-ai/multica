@@ -38,6 +38,23 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
       .filter(Boolean)
   : undefined;
 
+// First path segments that are proxied as a whole (see
+// config/runtime-urls.ts `runtimeRewriteDestination`): the API server and the
+// docs app set their own headers. `/oauth`, `/auth` and `/w` are not here
+// because they also hold pages of this app; a proxied path below them may get
+// these headers twice with the same value, which is harmless.
+const proxiedSegments = ["api", "v1", "ws", "collab", "health", "mcp", "docs", "\\.well-known"];
+
+// Whole segments only, so a workspace named /apiary still matches.
+const pageSource = `/((?!(?:${proxiedSegments.join("|")})(?:/|$)).*)`;
+
+const securityHeaders = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), geolocation=(), microphone=()" },
+];
+
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
   // Opt-in for CI jobs where `turbo typecheck` (TypeScript 7) already checks
@@ -49,6 +66,7 @@ const nextConfig: NextConfig = {
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.
   agentRules: false,
+  poweredByHeader: false,
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ee"],
   experimental: {
     // Workspace pages are client components over TanStack Query, so a route's
@@ -67,6 +85,9 @@ const nextConfig: NextConfig = {
       { pathname: "/images/**", search: "" },
       { pathname: "/usecases/**", search: "" },
     ],
+  },
+  async headers() {
+    return [{ source: pageSource, headers: securityHeaders }];
   },
   async redirects() {
     return [
