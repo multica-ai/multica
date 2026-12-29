@@ -33,7 +33,7 @@ Um trabalho que cabe em uma única tarefa não precisa de projeto.
 | **Nome, ícone e visão geral** | Objetivo, escopo e requisitos duradouros. A visão geral é a descrição do projeto e entra no contexto de toda execução de agente dentro dele. |
 | **Status** | `planned` (Planejado), `in_progress` (Em andamento), `paused` (Pausado), `completed` (Concluído) ou `cancelled` (Cancelado). |
 | **Prioridade** | `urgent` (Urgente), `high` (Alta), `medium` (Média), `low` (Baixa) ou `none` (Nenhuma). |
-| **Líder** | Um membro ou agente que toda a equipe vê como responsável pelo projeto. |
+| **Responsável** | Um membro ou agente que toda a equipe vê como responsável pelo projeto. Na criação, o campo se chama **Líder**. |
 | **Seu Lead Agent** | O agente com quem você conversa neste projeto. Cada membro escolhe o seu. |
 | **Acesso** | Todo o espaço de trabalho ou apenas membros do projeto. Consulte [Projetos privados](#private-projects). |
 | **Datas de início e entrega** | Período planejado do projeto. Na web e no Desktop, escolha o dia no calendário ou digite `in 2 weeks` acima dele, confira a prévia e pressione `Enter`. |
@@ -101,7 +101,7 @@ Quando aparecer uma linha **Verificação do projeto** na conversa, clique nela 
 
 ## Explorar projetos
 
-Abra **Todos os projetos** e use o menu de exibição para escolher **Tabela** ou **Quadro**. Ambos os layouts oferecem busca e filtros por status, prioridade e líder. Agrupe por status, prioridade, líder ou [pasta](#folders); a tabela também pode ficar sem agrupamento. No quadro, arrastar um projeto para outra coluna altera aquele campo.
+Abra **Todos os projetos** e use o menu de exibição para escolher **Tabela** ou **Quadro**. Ambos os layouts oferecem busca e filtros por status, prioridade e responsável. Agrupe por status, prioridade, responsável ou [pasta](#folders); a tabela também pode ficar sem agrupamento. No quadro, arrastar um projeto para outra coluna altera aquele campo.
 
 A tabela pode mostrar data de início, data de vencimento, progresso e última atividade. Ordene por esses campos ou por nome, status, prioridade ou data de criação. Layout, agrupamento, ordenação, colunas visíveis e filtros são salvos por usuário e por espaço de trabalho entre dispositivos; o texto de busca não é salvo.
 
@@ -140,7 +140,7 @@ Escolha o **Fluxo de trabalho** do projeto para definir as colunas do quadro e q
 
 ## Projetos privados [#private-projects]
 
-O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Somente membros do projeto**. Um projeto privado — junto com suas tarefas, comentários e anexos — só fica visível para quem está na lista de membros dele. Para todos os demais, ele não aparece em listas nem na busca, e um link direto abre como não encontrado.
+O **Acesso** de um projeto é **Todo o espaço de trabalho** ou **Apenas membros do projeto**. Um projeto privado — junto com suas tarefas, comentários e anexos — só fica visível para quem está na lista de membros dele. Para todos os demais, ele não aparece em listas nem na busca, e um link direto abre como não encontrado.
 
 <Callout type="info">
 **Multica Cloud**: projetos privados exigem o plano Business ou Scale. Sem um deles, os projetos privados existentes continuam funcionando e você pode remover membros ou mudar o acesso desses projetos para **Todo o espaço de trabalho**, mas não pode tornar um projeto privado nem adicionar membros à lista dele. Veja [Planos e faturamento](/billing#business-features).
@@ -168,8 +168,8 @@ O líder de um projeto privado pode ser um membro, um agente ou ninguém, como e
 
 ### Criar um projeto privado ou tornar um projeto privado
 
-- **Novo projeto**: na caixa de criação, abra **Acesso**, escolha **Somente membros do projeto** e adicione membros. Você sempre entra na lista, assim como qualquer pessoa definida como líder. Se o Lead Agent escolhido pertencer a alguém fora da lista, a caixa mostra o nome dessa pessoa para você adicioná-la ou escolher outro agente.
-- **Projeto existente**: clique em **Acesso** nas propriedades do projeto e escolha **Somente membros do projeto**. Tornar privado um projeto visível ao espaço de trabalho exige permissão de `owner` ou `admin`; quem faz a alteração entra na lista, junto com o líder caso este seja uma pessoa.
+- **Novo projeto**: na caixa de criação, abra **Acesso**, escolha **Apenas membros do projeto** e adicione membros. Você sempre entra na lista, assim como qualquer pessoa definida como líder. Se o Lead Agent escolhido pertencer a alguém fora da lista, a caixa mostra o nome dessa pessoa para você adicioná-la ou escolher outro agente.
+- **Projeto existente**: clique em **Acesso** nas propriedades do projeto e escolha **Apenas membros do projeto**. Tornar privado um projeto visível ao espaço de trabalho exige permissão de `owner` ou `admin`; quem faz a alteração entra na lista, junto com o líder caso este seja uma pessoa.
 - **CLI**: passe `--visibility private` para `project create` ou `project update`, usando `--member` (nome, e-mail ou ID de usuário; repetível) para a lista inicial. Gerencie a lista depois com `project member list|add|remove`.
 
 ```bash
