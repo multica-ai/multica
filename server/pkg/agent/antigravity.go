@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -607,12 +609,12 @@ var (
 
 // antigravityEnv returns env with agy's default guards applied:
 //   - AGY_CLI_DISABLE_AUTO_UPDATE=true unless env already sets a non-empty value.
-//   - On headless Linux hosts without an available org.freedesktop.secrets D-Bus
-//     service where the unified file token exists,
+//   - On Linux hosts where the unified file token exists and org.freedesktop.secrets
+//     is absent or has neither a "default" alias nor a "login" collection,
 //     AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true unless env already sets a non-empty
-//     value. Without SSH_*, agy 1.6.x otherwise fails D-Bus lookup and falls
-//     back to the legacy antigravity-oauth-token path instead of the unified
-//     file (google-antigravity/antigravity-cli#2802, #13615).
+//     value. Without SSH_*, agy 1.6.x otherwise fails keyring lookup/unlock and
+//     falls back to the legacy antigravity-oauth-token path instead of the
+//     unified file (google-antigravity/antigravity-cli#2802, #13615, #14008).
 func antigravityEnv(env []string) []string {
 	return antigravityEnvWith(antigravityGOOS, env, antigravitySecretServiceAvailable)
 }
@@ -706,48 +708,120 @@ func hasLinuxSessionBus(env []string) bool {
 	return false
 }
 
-// probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets is
-// currently owned or activatable on the user's D-Bus session bus. It returns
-// false only when no session bus is reachable or D-Bus confirms the service is
-// absent. Every inconclusive outcome (a probe timeout, a bus that answers one
-// query but not the next, neither busctl nor dbus-send installed) fails safe
-// to true: forcing file storage on a desktop host would bypass the keyring and
-// could run agy as whichever account the token file holds.
+// secretServiceLoginCollection is the collection zalando/go-keyring checks in
+// org.freedesktop.Secret.Service.Collections before falling back to the
+// "default" alias (/org/freedesktop/secrets/aliases/default).
+const secretServiceLoginCollection = "/org/freedesktop/secrets/collection/login"
+
+// probeLinuxSecretServiceAvailable reports whether org.freedesktop.secrets on
+// the user's D-Bus session bus has a target collection agy can attempt to use:
+// either a non-root "default" alias or a "login" collection. It returns false
+// only when no session bus is reachable, D-Bus confirms the service is absent,
+// or Secret Service confirms both ReadAlias("default") == "/" and Collections
+// does not contain /org/freedesktop/secrets/collection/login.
+//
+// It deliberately does not inspect the Locked property: password-less keyrings
+// in gnome-keyring report Locked=true until unlocked yet work transparently,
+// and a locked desktop keyring can still prompt on the display even when the
+// daemon process has no DISPLAY/WAYLAND_DISPLAY. Every inconclusive outcome (a
+// probe timeout, a bus that answers one query but not the next, unexpected
+// reply syntax, neither busctl nor dbus-send installed) fails safe to true:
+// forcing file storage on a desktop host would bypass the keyring and could
+// run agy as whichever account the token file holds.
 func probeLinuxSecretServiceAvailable(env []string) bool {
 	if !hasLinuxSessionBus(env) {
 		return false
 	}
 	if busctl, err := exec.LookPath("busctl"); err == nil {
-		owned, err := runSecretServiceProbe(env, busctl, "--user", "call",
-			"org.freedesktop.DBus", "/org/freedesktop/DBus",
-			"org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.secrets")
-		if err != nil {
-			return errors.Is(err, context.DeadlineExceeded)
-		}
-		if parseBusctlNameHasOwner(owned) {
-			return true
-		}
+		return probeLinuxSecretServiceWithBusctl(env, busctl)
+	}
+	if dbusSend, err := exec.LookPath("dbus-send"); err == nil {
+		return probeLinuxSecretServiceWithDbusSend(env, dbusSend)
+	}
+	return true
+}
+
+func probeLinuxSecretServiceWithBusctl(env []string, busctl string) bool {
+	owned, err := runSecretServiceProbe(env, busctl, "--user", "call",
+		"org.freedesktop.DBus", "/org/freedesktop/DBus",
+		"org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.secrets")
+	if err != nil {
+		return errors.Is(err, context.DeadlineExceeded)
+	}
+	if !parseBusctlNameHasOwner(owned) {
 		activatable, err := runSecretServiceProbe(env, busctl, "--user", "call",
 			"org.freedesktop.DBus", "/org/freedesktop/DBus",
 			"org.freedesktop.DBus", "ListActivatableNames")
-		return err != nil || parseBusctlListActivatableNames(activatable)
-	}
-	if dbusSend, err := exec.LookPath("dbus-send"); err == nil {
-		owned, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
-			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
-			"org.freedesktop.DBus.NameHasOwner", "string:org.freedesktop.secrets")
 		if err != nil {
-			return errors.Is(err, context.DeadlineExceeded)
-		}
-		if parseDbusSendNameHasOwner(owned) {
 			return true
 		}
+		if !parseBusctlListActivatableNames(activatable) {
+			return false
+		}
+	}
+	aliasOut, err := runSecretServiceProbe(env, busctl, "--user", "call",
+		"org.freedesktop.secrets", "/org/freedesktop/secrets",
+		"org.freedesktop.Secret.Service", "ReadAlias", "s", "default")
+	if err != nil {
+		return true
+	}
+	collectionPath, ok := parseBusctlReadAlias(aliasOut)
+	if !ok || collectionPath != "/" {
+		return true
+	}
+	collectionsOut, err := runSecretServiceProbe(env, busctl, "--user", "get-property",
+		"org.freedesktop.secrets", "/org/freedesktop/secrets",
+		"org.freedesktop.Secret.Service", "Collections")
+	if err != nil {
+		return true
+	}
+	collections, ok := parseBusctlCollections(collectionsOut)
+	if !ok {
+		return true
+	}
+	return slices.Contains(collections, secretServiceLoginCollection)
+}
+
+func probeLinuxSecretServiceWithDbusSend(env []string, dbusSend string) bool {
+	owned, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+		"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
+		"org.freedesktop.DBus.NameHasOwner", "string:org.freedesktop.secrets")
+	if err != nil {
+		return errors.Is(err, context.DeadlineExceeded)
+	}
+	if !parseDbusSendNameHasOwner(owned) {
 		activatable, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
 			"--dest=org.freedesktop.DBus", "/org/freedesktop/DBus",
 			"org.freedesktop.DBus.ListActivatableNames")
-		return err != nil || parseDbusSendListActivatableNames(activatable)
+		if err != nil {
+			return true
+		}
+		if !parseDbusSendListActivatableNames(activatable) {
+			return false
+		}
 	}
-	return true
+	aliasOut, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+		"--dest=org.freedesktop.secrets", "/org/freedesktop/secrets",
+		"org.freedesktop.Secret.Service.ReadAlias", "string:default")
+	if err != nil {
+		return true
+	}
+	collectionPath, ok := parseDbusSendReadAlias(aliasOut)
+	if !ok || collectionPath != "/" {
+		return true
+	}
+	collectionsOut, err := runSecretServiceProbe(env, dbusSend, "--session", "--print-reply",
+		"--dest=org.freedesktop.secrets", "/org/freedesktop/secrets",
+		"org.freedesktop.DBus.Properties.Get",
+		"string:org.freedesktop.Secret.Service", "string:Collections")
+	if err != nil {
+		return true
+	}
+	collections, ok := parseDbusSendCollections(collectionsOut)
+	if !ok {
+		return true
+	}
+	return slices.Contains(collections, secretServiceLoginCollection)
 }
 
 // runSecretServiceProbe returns the probe's stdout. A probe killed by the
@@ -774,12 +848,99 @@ func parseBusctlListActivatableNames(out string) bool {
 	return strings.Contains(out, `"org.freedesktop.secrets"`)
 }
 
+func parseBusctlReadAlias(out string) (string, bool) {
+	fields := strings.Fields(out)
+	if len(fields) != 2 || fields[0] != "o" {
+		return "", false
+	}
+	path, err := strconv.Unquote(fields[1])
+	if err != nil || !strings.HasPrefix(path, "/") {
+		return "", false
+	}
+	return path, true
+}
+
+func parseBusctlCollections(out string) ([]string, bool) {
+	fields := strings.Fields(out)
+	if len(fields) < 2 || fields[0] != "ao" {
+		return nil, false
+	}
+	count, err := strconv.Atoi(fields[1])
+	if err != nil || count < 0 || len(fields) != 2+count {
+		return nil, false
+	}
+	paths := make([]string, 0, count)
+	for _, token := range fields[2:] {
+		path, err := strconv.Unquote(token)
+		if err != nil || !strings.HasPrefix(path, "/") {
+			return nil, false
+		}
+		paths = append(paths, path)
+	}
+	return paths, true
+}
+
 func parseDbusSendNameHasOwner(out string) bool {
 	return strings.Contains(out, "boolean true")
 }
 
 func parseDbusSendListActivatableNames(out string) bool {
 	return strings.Contains(out, `"org.freedesktop.secrets"`)
+}
+
+func parseDbusSendReadAlias(out string) (string, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "object path ")
+		if !ok {
+			continue
+		}
+		path, err := strconv.Unquote(strings.TrimSpace(rest))
+		if err != nil || !strings.HasPrefix(path, "/") {
+			return "", false
+		}
+		return path, true
+	}
+	return "", false
+}
+
+func parseDbusSendCollections(out string) ([]string, bool) {
+	inArray := false
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !inArray {
+			if trimmed == "" || strings.HasPrefix(trimmed, "method return") {
+				continue
+			}
+			fields := strings.Fields(trimmed)
+			if len(fields) == 2 && fields[0] == "variant" && fields[1] == "array[]" {
+				return []string{}, true
+			}
+			if len(fields) == 3 && fields[0] == "variant" && fields[1] == "array" {
+				if fields[2] == "[]" {
+					return []string{}, true
+				}
+				if fields[2] == "[" {
+					inArray = true
+					continue
+				}
+			}
+			return nil, false
+		}
+		if trimmed == "]" {
+			return paths, true
+		}
+		rest, ok := strings.CutPrefix(trimmed, "object path ")
+		if !ok {
+			return nil, false
+		}
+		path, err := strconv.Unquote(strings.TrimSpace(rest))
+		if err != nil || !strings.HasPrefix(path, "/") {
+			return nil, false
+		}
+		paths = append(paths, path)
+	}
+	return nil, false
 }
 
 func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {

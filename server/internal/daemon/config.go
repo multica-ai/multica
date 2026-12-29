@@ -1002,8 +1002,9 @@ func agentExecutablePresent(path string) bool {
 
 // reresolveAgentCommand re-runs the startup resolution for a single agent
 // command name, returning the freshly resolved absolute path. It mirrors the
-// probe() order in LoadConfig: exec.LookPath (with the ~/.multica/hooks
-// exclusion preserved via resolveAgentExecutablePath) first, then the login
+// probe() order in LoadConfig: directories newly added to the Windows PATH are
+// adopted, then exec.LookPath runs (with the ~/.multica/hooks
+// exclusion preserved via resolveAgentExecutablePath), then the login
 // shell fallback for a bare command name a GUI-launched daemon can't see on
 // its own PATH. It is only called on the miss path — when a previously pinned
 // path has disappeared — so the login-shell cost is paid rarely, never on a
@@ -1012,6 +1013,7 @@ func reresolveAgentCommand(cmd string) (string, bool) {
 	if cmd == "" {
 		return "", false
 	}
+	adoptPersistedPath()
 	if path, err := resolveAgentExecutablePath(cmd); err == nil {
 		return path, true
 	}
@@ -1128,18 +1130,45 @@ var defaultAgentCommandNames = append([]string{
 
 // zcodeDesktopAppBundlePaths discovers the CLI in default Desktop installs.
 var zcodeDesktopAppBundlePaths = func() []string {
-	if runtime.GOOS == "linux" {
-		return []string{"/opt/ZCode/zcode"}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
 	}
-	if runtime.GOOS != "darwin" {
+	return zcodeDesktopBundlePathsFor(runtime.GOOS, os.Getenv, home)
+}
+
+// zcodeDesktopBundlePathsFor builds the candidate list for one platform. Like
+// codexDesktopBundlePathsFor, it takes goos/env/home so every layout is testable
+// from any host. On Windows the candidate is the Electron executable, which the
+// agent package runs headlessly against its bundled CLI: the per-user install
+// first, then the all-users one.
+func zcodeDesktopBundlePathsFor(goos string, env func(string) string, home string) []string {
+	switch goos {
+	case "linux":
+		return []string{"/opt/ZCode/zcode"}
+	case "darwin":
+		const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
+		paths := []string{filepath.Join("/Applications", bundle)}
+		if home != "" {
+			paths = append(paths, filepath.Join(home, "Applications", bundle))
+		}
+		return paths
+	case "windows":
+		var paths []string
+		localAppData := env("LOCALAPPDATA")
+		if localAppData == "" && home != "" {
+			localAppData = filepath.Join(home, "AppData", "Local")
+		}
+		if localAppData != "" {
+			paths = append(paths, filepath.Join(localAppData, "Programs", "ZCode", "ZCode.exe"))
+		}
+		for _, programFiles := range windowsProgramFilesDirs(env) {
+			paths = append(paths, filepath.Join(programFiles, "ZCode", "ZCode.exe"))
+		}
+		return paths
+	default:
 		return nil
 	}
-	const bundle = "ZCode.app/Contents/Resources/glm/zcode.cjs"
-	paths := []string{filepath.Join("/Applications", bundle)}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, "Applications", bundle))
-	}
-	return paths
 }
 
 // codexDesktopAppBundlePaths returns candidate locations for the Codex CLI

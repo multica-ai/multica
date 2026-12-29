@@ -108,5 +108,10 @@ export function useScrollFade(
   return {
     maskImage: gradient,
     WebkitMaskImage: gradient,
+    // Chromium 124-136 can paint the mask on a scroller as a solid black box
+    // instead of applying it. Containment avoids that; newer versions render
+    // the same with or without it. It also makes the scroller the containing
+    // block for `position: fixed` descendants, so portal those to the body.
+    contain: "layout",
   };
 }

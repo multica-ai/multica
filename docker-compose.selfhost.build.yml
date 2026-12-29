@@ -1,5 +1,8 @@
 # Development override: build the backend/web images from the current checkout
 # instead of pulling the official GHCR images.
+#
+# MULTICA_BUILD_* select package mirrors. They are prefixed so that a GOPROXY
+# exported for local Go work does not leak into the image build.
 
 services:
   backend:
@@ -11,6 +14,8 @@ services:
         VERSION: ${VERSION:-dev}
         COMMIT: ${COMMIT:-unknown}
         DATE: ${DATE:-unknown}
+        ALPINE_MIRROR: ${MULTICA_BUILD_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+        GOPROXY: ${MULTICA_BUILD_GOPROXY:-https://proxy.golang.org,direct}
 
   frontend:
     image: multica-web:dev
@@ -19,9 +24,14 @@ services:
       dockerfile: Dockerfile.web
       args:
         NEXT_PUBLIC_APP_VERSION: dev
+        ALPINE_MIRROR: ${MULTICA_BUILD_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+        NPM_REGISTRY: ${MULTICA_BUILD_NPM_REGISTRY:-https://registry.npmjs.org}
 
   collab:
     image: multica-collab:dev
     build:
       context: .
       dockerfile: Dockerfile.collab
+      args:
+        ALPINE_MIRROR: ${MULTICA_BUILD_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+        NPM_REGISTRY: ${MULTICA_BUILD_NPM_REGISTRY:-https://registry.npmjs.org}

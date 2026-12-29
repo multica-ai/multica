@@ -19,6 +19,7 @@
     "project": "Project check-in",
     "description": "Reviews the project and sends you a brief when there is something to say.",
     "settings": "Check-in settings",
+    "more_settings": "More check-in settings",
     "back": "Back",
     "off": "Off",
     "archived": "Project archived. No more check-ins.",

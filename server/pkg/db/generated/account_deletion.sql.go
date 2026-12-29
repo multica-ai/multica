@@ -603,7 +603,7 @@ func (q *Queries) ListCloudAgentConnectionWorkspacesByOwner(ctx context.Context,
 }
 
 const listOwnerSuccessorCandidates = `-- name: ListOwnerSuccessorCandidates :many
-SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+SELECT id, workspace_id, user_id, role, created_at, pinned_at, join_source, join_source_id, invited_by FROM member
 WHERE workspace_id = $1
   AND user_id <> $2
   AND role IN ('admin', 'member')
@@ -634,6 +634,9 @@ func (q *Queries) ListOwnerSuccessorCandidates(ctx context.Context, arg ListOwne
 			&i.Role,
 			&i.CreatedAt,
 			&i.PinnedAt,
+			&i.JoinSource,
+			&i.JoinSourceID,
+			&i.InvitedBy,
 		); err != nil {
 			return nil, err
 		}

@@ -13,8 +13,8 @@ import (
 // to spawn a ZCode run.
 //
 // ZCode ships as a Node bundle (zcode.cjs) inside the desktop app rather than
-// as a native binary. A .cjs/.mjs path runs under `node`; the Linux desktop
-// entry runs its companion script under Electron's bundled Node runtime.
+// as a native binary. A .cjs/.mjs path runs under `node`; the Linux and Windows
+// desktop entries run their companion script under Electron's bundled Node runtime.
 // Callers must validate the entry with requireNodeForZcodeScript and apply
 // zcodeRuntimeEnv for Electron. Shims and native builds pass through.
 func chooseZcodeInvocation(execName, lookedUp string, args []string, _ *slog.Logger) (string, []string) {
@@ -27,14 +27,14 @@ func chooseZcodeInvocation(execName, lookedUp string, args []string, _ *slog.Log
 	return execName, args
 }
 
-// zcodeDesktopScript recognizes the Linux desktop layout, including PATH
-// symlinks to its Electron entry point. Keep recognizing an incomplete bundle
-// so a missing CLI produces an error instead of launching the GUI.
+// zcodeDesktopScript recognizes the Linux and Windows desktop layouts, including
+// PATH symlinks to the Electron entry point. Keep recognizing an incomplete
+// bundle so a missing CLI produces an error instead of launching the GUI.
 func zcodeDesktopScript(executable string) (string, bool) {
 	if real, err := filepath.EvalSymlinks(executable); err == nil {
 		executable = real
 	}
-	if filepath.Base(executable) != "zcode" {
+	if base := filepath.Base(executable); base != "zcode" && !strings.EqualFold(base, "ZCode.exe") {
 		return "", false
 	}
 	resources := filepath.Join(filepath.Dir(executable), "resources")
@@ -49,8 +49,8 @@ func isNodeScriptPath(path string) bool {
 }
 
 // requireNodeForZcodeScript reports a clear error when a Desktop .cjs/.mjs
-// entry needs Node.js on PATH and none is resolvable, or a Linux Desktop entry
-// has no companion CLI. Linux Desktop uses Electron's own Node runtime.
+// entry needs Node.js on PATH and none is resolvable, or a Linux or Windows
+// Desktop entry has no companion CLI. Those use Electron's own Node runtime.
 func requireNodeForZcodeScript(lookedUp string) error {
 	if script, desktop := zcodeDesktopScript(lookedUp); desktop {
 		if info, err := os.Stat(script); err != nil || !info.Mode().IsRegular() {
