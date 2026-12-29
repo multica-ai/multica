@@ -457,6 +457,9 @@ func claudeMcpTransport(entry map[string]json.RawMessage) string {
 	_ = json.Unmarshal(entry["command"], &command)
 	_ = json.Unmarshal(entry["url"], &url)
 	hasCommand, hasURL := strings.TrimSpace(command) != "", strings.TrimSpace(url) != ""
+	if hasURL && hasNonEmptyJSONCommand(entry["command"]) {
+		return "" // Ambiguous: picking one could send the headers to an unused URL.
+	}
 
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "":

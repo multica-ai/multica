@@ -1654,7 +1654,9 @@ func TestClaudeReportsMCPStartupProblems(t *testing.T) {
 		{"name":"untyped","type":"url_missing_type","message":"private details"},
 		{"name":"alias","type":"unknown_type","message":"private details"},
 		{"name":"broken","type":"invalid_config","message":"private details"},
-		{"name":"api-key:example","type":"url_missing_type"}
+		{"name":"api-key:example","type":"url_missing_type"},
+		{"name":"https://example.org/mcp?sig=signature","type":"url_missing_type"},
+		{"name":"example.org/mcp?sig=signature","type":"unknown_type"}
 	]}`)
 	// A later turn of the same run reports the servers again; only the one whose
 	// status changed is news.
@@ -1691,10 +1693,12 @@ func TestClaudeReportsMCPStartupProblems(t *testing.T) {
 		"Warning: An MCP server failed to start.",
 		"Warning: An MCP server failed to start.",
 		"Warning: An MCP server requires authentication. Reconnect it before using its tools.",
-		`Warning: MCP server untyped was skipped because its configuration has a "url" but no "type". Set "type" to "http" or "sse".`,
-		`Warning: MCP server alias was skipped because Claude Code does not support its "type". Use "http", "sse", or "stdio".`,
+		`Warning: MCP server untyped was skipped because its configuration has a "url" but no "type".`,
+		`Warning: MCP server alias was skipped because Claude Code does not support its "type".`,
 		"Warning: MCP server broken was skipped because Claude Code rejected its configuration.",
-		`Warning: An MCP server was skipped because its configuration has a "url" but no "type". Set "type" to "http" or "sse".`,
+		`Warning: An MCP server was skipped because its configuration has a "url" but no "type".`,
+		`Warning: An MCP server was skipped because its configuration has a "url" but no "type".`,
+		`Warning: An MCP server was skipped because Claude Code does not support its "type".`,
 		"Warning: MCP server search requires authentication. Reconnect it before using its tools.",
 	}
 	if got := run(); !reflect.DeepEqual(got, want) {

@@ -1382,12 +1382,14 @@ func (b *claudeBackend) reportMCPStartup(ch chan<- Message, rawServers, rawError
 	}
 	_ = json.Unmarshal(rawErrors, &skipped)
 	for _, server := range skipped {
+		// State the reason without a fix: the entry may be one the user disabled,
+		// and Claude Code would start it once its type is valid.
 		problem := "was skipped because Claude Code rejected its configuration."
 		switch server.Type {
 		case "url_missing_type":
-			problem = `was skipped because its configuration has a "url" but no "type". Set "type" to "http" or "sse".`
+			problem = `was skipped because its configuration has a "url" but no "type".`
 		case "unknown_type":
-			problem = `was skipped because Claude Code does not support its "type". Use "http", "sse", or "stdio".`
+			problem = `was skipped because Claude Code does not support its "type".`
 		}
 		b.reportMCPProblem(ch, server.Name, server.Type, problem)
 	}
@@ -1398,9 +1400,10 @@ func (b *claudeBackend) reportMCPProblem(ch chan<- Message, server, code, proble
 	if _, reported := b.reportedMCPServers.LoadOrStore(server+"\x00"+code, struct{}{}); reported {
 		return
 	}
-	// A name that looks like it holds a credential is left out.
+	// A name that looks like it holds a credential is left out, and so is any
+	// link: its path or query can be the credential.
 	label := "An MCP server"
-	if name := strings.TrimSpace(server); name != "" && sanitizeAgentDiagnostic(name) == name && !urlUserinfoRe.MatchString(name) {
+	if name := strings.TrimSpace(server); name != "" && sanitizeAgentDiagnostic(name) == name && !strings.Contains(name, "://") && !strings.Contains(name, "?") {
 		label = "MCP server " + name
 	}
 	trySend(ch, Message{Type: MessageNotice, Content: "Warning: " + label + " " + problem})
