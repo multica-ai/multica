@@ -1377,6 +1377,9 @@ importers:
       dompurify:
         specifier: ^3.5.1
         version: 3.5.1
+      emf-converter:
+        specifier: ^5.1.3
+        version: 5.1.3
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
@@ -7659,6 +7662,15 @@ packages:
     resolution: {integrity: sha512-sO6zqWwYSTK+RQLwUicWGHFwnOsr32GdrWh1jgYkOR58bwXpQWXMagmEWDGUsKskXuYPbrQBJjrMRbn8HLv4mg==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
+
+  emf-converter@5.1.3:
+    resolution: {integrity: sha512-STTvZTOWTpitD2e4oXlpWf6mqL1x7ufWjpx/iVQ6ZfKDieHDPgk5K3oK7JlXRnO/PwehaCTskfm5oJ6GMU0Xrw==}
+    hasBin: true
+    peerDependencies:
+      '@napi-rs/canvas': ^1.0.9
+    peerDependenciesMeta:
+      '@napi-rs/canvas':
+        optional: true
 
   emoji-mart@5.6.0:
     resolution: {integrity: sha512-eJp3QRe79pjwa+duv+n7+5YsNhRcMl812EcFVwrnRvYKoNPoQb5qxU8DG6Bgwji0akHdp6D4Ln6tYLG58MFSow==}
@@ -19142,6 +19154,8 @@ snapshots:
       '@types/node': 24.19.2
     transitivePeerDependencies:
       - supports-color
+
+  emf-converter@5.1.3: {}
 
   emoji-mart@5.6.0: {}
 

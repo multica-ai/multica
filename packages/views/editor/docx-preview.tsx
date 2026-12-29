@@ -481,6 +481,111 @@ function numberFontCss(document: ParsedDocx): string {
     .join("\n");
 }
 
+const METAFILE_MIMES = new Set([
+  "image/x-emf",
+  "image/emf",
+  "image/x-wmf",
+  "image/wmf",
+  "image/x-emz",
+  "image/x-wmz",
+]);
+const METAFILE_TIMEOUT_MS = 5000;
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+function isMetafileBytes(bytes: Uint8Array): boolean {
+  if (
+    bytes.length >= 44 &&
+    bytes[0] === 1 &&
+    bytes[1] === 0 &&
+    bytes[2] === 0 &&
+    bytes[3] === 0 &&
+    bytes[40] === 0x20 &&
+    bytes[41] === 0x45 &&
+    bytes[42] === 0x4d &&
+    bytes[43] === 0x46
+  ) {
+    return true;
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0xd7 &&
+    bytes[1] === 0xcd &&
+    bytes[2] === 0xc6 &&
+    bytes[3] === 0x9a
+  ) {
+    return true;
+  }
+  if (
+    bytes.length >= 18 &&
+    (bytes[0] === 1 || bytes[0] === 2) &&
+    bytes[1] === 0 &&
+    bytes[4] === 0 &&
+    bytes[5] === 3
+  ) {
+    return true;
+  }
+  return bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+}
+
+function decodeImageDataUrl(src: string): { mime: string; bytes: Uint8Array } | null {
+  const match = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(src);
+  if (!match || !match[2]) return null;
+  try {
+    const binary = atob(match[3] ?? "");
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return { mime: (match[1] ?? "").toLowerCase(), bytes };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Word and WPS store diagrams, equations and legacy pictures as Windows
+ * metafiles (EMF/WMF), which browsers cannot decode. Replace those data URLs
+ * with an SVG rendering of the same drawing; other images stay untouched.
+ */
+async function convertMetafileImages(body: HTMLElement, signal: AbortSignal): Promise<void> {
+  const targets: { element: Element; attribute: string; bytes: Uint8Array }[] = [];
+  for (const element of body.querySelectorAll("img, image")) {
+    const attribute = element.namespaceURI === SVG_NAMESPACE ? "href" : "src";
+    const src =
+      element.getAttribute(attribute) ??
+      (attribute === "href" ? element.getAttribute("xlink:href") : null);
+    if (!src?.startsWith("data:")) continue;
+    const decoded = decodeImageDataUrl(src);
+    if (!decoded || !isMetafileBytes(decoded.bytes)) continue;
+    if (
+      !METAFILE_MIMES.has(decoded.mime) &&
+      decoded.mime !== "" &&
+      decoded.mime !== "application/octet-stream"
+    ) {
+      continue;
+    }
+    targets.push({ element, attribute, bytes: decoded.bytes });
+  }
+  if (targets.length === 0) return;
+
+  let convert: typeof import("emf-converter").convertMetafileToSvgDataUrl;
+  try {
+    ({ convertMetafileToSvgDataUrl: convert } = await import("emf-converter"));
+  } catch {
+    return;
+  }
+  for (const { element, attribute, bytes } of targets) {
+    if (signal.aborted) return;
+    try {
+      const converted = await convert(bytes, {
+        signal,
+        timeoutMs: METAFILE_TIMEOUT_MS,
+      });
+      if (converted && !signal.aborted) element.setAttribute(attribute, converted);
+    } catch {
+      // Keep the original image when a metafile is malformed or exceeds its budget.
+    }
+  }
+}
+
 function normalizePageBreaks(body: DocxNode | undefined) {
   if (!body?.children) return;
   // Word stores each section's start type at its end. Read backwards so we
@@ -558,6 +663,8 @@ async function renderDocxInto(doc: Document, data: ArrayBuffer, signal: AbortSig
   const numberFonts = doc.createElement("style");
   numberFonts.textContent = numberFontCss(parsed);
   styles.append(numberFonts);
+  await convertMetafileImages(body, signal);
+  if (signal.aborted) return;
   // Both measure text, so let the document's embedded fonts load first; asking
   // for the layout is what starts them.
   body.getBoundingClientRect();
