@@ -8,7 +8,7 @@
 SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
-       i.revision, i.duplicate_of_issue_id
+       i.revision, i.duplicate_of_issue_id, i.workflow_id
 FROM issue i
 WHERE i.workspace_id = $1
   AND (sqlc.narg('status')::text IS NULL OR i.status = sqlc.narg('status'))
@@ -196,11 +196,14 @@ INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
-    stage, properties, last_activity_at, id
+    stage, properties, last_activity_at, id, workflow_id
 )
 SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-    sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    -- The workflow the issue belongs to; NULL follows the project's default
+    -- binding (see 1065_issue_workflow_id).
+    sqlc.narg('workflow_id')::uuid
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND ($15::uuid IS NULL OR EXISTS (
     SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE
@@ -274,6 +277,19 @@ WITH wakeup_source AS MATERIALIZED (SELECT set_config('multica.source_task_id', 
         sqlc.narg('due_date')::date AS next_due_date,
         sqlc.narg('parent_issue_id')::uuid AS next_parent_issue_id,
         sqlc.narg('project_id')::uuid AS next_project_id,
+        -- Membership follows the workflow an issue belongs to (MUL-12100): an
+        -- explicit write sets it, a project move re-binds the issue to its new
+        -- project (NULL follows the new project's default binding, exactly the
+        -- pre-multi-workflow behavior of a move), and an ordinary write keeps
+        -- it. Only the project-move path may clear it; no API accepts an
+        -- otherwise arbitrary workflow change.
+        CASE
+            WHEN sqlc.narg('workflow_id')::uuid IS NOT NULL THEN sqlc.narg('workflow_id')::uuid
+            WHEN sqlc.narg('project_id')::uuid IS NOT NULL
+                 AND sqlc.narg('project_id')::uuid IS DISTINCT FROM i.project_id
+                THEN NULL::uuid
+            ELSE i.workflow_id
+        END AS next_workflow_id,
         sqlc.narg('stage')::integer AS next_stage,
         -- A supplied pointer marks the issue (the handler also sets cancelled).
         -- Otherwise a mark only survives a write that leaves an already
@@ -296,22 +312,22 @@ WITH wakeup_source AS MATERIALIZED (SELECT set_config('multica.source_task_id', 
         candidate.*,
         ROW(
             title, description, status, priority, assignee_type, assignee_id,
-            position, start_date, due_date, parent_issue_id, project_id, stage,
-            duplicate_of_issue_id
+            position, start_date, due_date, parent_issue_id, project_id,
+            workflow_id, stage, duplicate_of_issue_id
         ) IS DISTINCT FROM ROW(
             next_title, next_description, next_status, next_priority,
             next_assignee_type, next_assignee_id, next_position, next_start_date,
-            next_due_date, next_parent_issue_id, next_project_id, next_stage,
-            next_duplicate_of_issue_id
+            next_due_date, next_parent_issue_id, next_project_id,
+            next_workflow_id, next_stage, next_duplicate_of_issue_id
         ) AS did_change,
         ROW(
             title, description, status, priority, assignee_type, assignee_id,
-            start_date, due_date, parent_issue_id, project_id, stage,
-            duplicate_of_issue_id
+            start_date, due_date, parent_issue_id, project_id,
+            workflow_id, stage, duplicate_of_issue_id
         ) IS DISTINCT FROM ROW(
             next_title, next_description, next_status, next_priority,
             next_assignee_type, next_assignee_id, next_start_date, next_due_date,
-            next_parent_issue_id, next_project_id, next_stage,
+            next_parent_issue_id, next_project_id, next_workflow_id, next_stage,
             next_duplicate_of_issue_id
         ) AS did_activity
     FROM candidate
@@ -328,6 +344,7 @@ UPDATE issue AS i SET
     due_date = changed.next_due_date,
     parent_issue_id = changed.next_parent_issue_id,
     project_id = changed.next_project_id,
+    workflow_id = changed.next_workflow_id,
     stage = changed.next_stage,
     duplicate_of_issue_id = changed.next_duplicate_of_issue_id,
     revision = i.revision + changed.did_change::integer,
@@ -467,11 +484,15 @@ INSERT INTO issue (
     workspace_id, title, description, status, priority,
     assignee_type, assignee_id, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
-    origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id
+    origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id,
+    workflow_id
 )
 SELECT
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-    sqlc.narg('origin_type'), sqlc.narg('origin_id'), sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('requester_user_id')
+    sqlc.narg('origin_type'), sqlc.narg('origin_id'), sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('requester_user_id'),
+    -- The workflow the issue belongs to; NULL follows the project's default
+    -- binding (see 1065_issue_workflow_id).
+    sqlc.narg('workflow_id')::uuid
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
   AND ($15::uuid IS NULL OR EXISTS (
     SELECT 1 FROM project WHERE project.id = $15 AND project.workspace_id = $1 FOR KEY SHARE

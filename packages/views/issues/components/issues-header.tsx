@@ -1059,6 +1059,7 @@ export function IssueFilterMenu({
   hiddenFields,
   modifiedKeys,
   summaryTitle,
+  workflowStatusKeys = null,
 }: {
   trigger: React.ReactElement;
   align?: "start" | "end";
@@ -1074,6 +1075,11 @@ export function IssueFilterMenu({
   hiddenFields?: readonly NegatableFilterDimension[];
   /** Chip keys whose condition differs from the open saved view. */
   modifiedKeys?: ReadonlySet<string>;
+  /** The view's selected workflow's status keys (MUL-12100). Narrowing the
+   *  status dimension to the workflow's own steps; keys the user already
+   *  filtered for stay listed so an issue left on a dropped status remains
+   *  findable. Null — context unknown — offers the whole catalog. */
+  workflowStatusKeys?: ReadonlySet<string> | null;
   /** With active filters, hovering the trigger shows them as sentences under
    *  this title instead of `tooltip`. */
   summaryTitle?: string;
@@ -1144,6 +1150,12 @@ export function IssueFilterMenu({
   );
   const wsId = useWorkspaceId();
   const statusOptions = useStatusOptions(wsId);
+  const narrowedStatusOptions = useMemo(() => {
+    if (!workflowStatusKeys) return statusOptions;
+    return statusOptions.filter(
+      (option) => workflowStatusKeys.has(option.key) || statusFilters.includes(option.key),
+    );
+  }, [statusFilters, statusOptions, workflowStatusKeys]);
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
   const filterableProperties = useMemo(
     () =>
@@ -1288,7 +1300,7 @@ export function IssueFilterMenu({
                     already carries the category, and a heading per category
                     doubled the menu's height for no added information
                     (MUL-6243, MUL-6399). */}
-                {statusOptions.map((option) => {
+                {narrowedStatusOptions.map((option) => {
                   const checked = statusFilters.includes(option.key);
                   const count = counts.status.get(option.key) ?? 0;
                   const fixed = viewBaseline?.status.has(option.key) === true;

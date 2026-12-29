@@ -709,6 +709,34 @@ func ForProjectRow(ctx context.Context, q Querier, project db.Project) (*Definit
 	return &def, nil
 }
 
+// ForIssue loads the workflow an issue belongs to (MUL-12100): the workflow it
+// was created inside, or — for the legacy NULL rows and every issue created
+// outside a specific workflow view — its project's default workflow. The
+// returned project is the issue's own, so relative handlers keep resolving
+// against it. def is nil only for an issue outside any project.
+func ForIssue(ctx context.Context, q Querier, issue db.Issue) (*Definition, db.Project, error) {
+	if !issue.ProjectID.Valid {
+		return nil, db.Project{}, nil
+	}
+	if issue.WorkflowID.Valid {
+		row, err := q.GetIssueWorkflow(ctx, db.GetIssueWorkflowParams{ID: issue.WorkflowID, WorkspaceID: issue.WorkspaceID})
+		if err == nil {
+			project, perr := q.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: issue.ProjectID, WorkspaceID: issue.WorkspaceID})
+			if perr != nil {
+				return nil, db.Project{}, perr
+			}
+			def, derr := Decode(row)
+			return &def, project, derr
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, db.Project{}, err
+		}
+		// A dangling membership falls back to the project default, as a
+		// project's dangling alias does.
+	}
+	return ForProject(ctx, q, issue.WorkspaceID, issue.ProjectID)
+}
+
 // ResolveHandler turns a step's handler into a concrete assignee for one
 // issue. ok is false when the step does not hand off, or when a relative
 // handler (project lead, creator) has nobody to resolve to.

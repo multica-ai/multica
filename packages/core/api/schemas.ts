@@ -15,6 +15,7 @@ import type {
   IssueWorkflowDryRunResponse,
   IssueWorkflowHandlerType,
   ListIssueWorkflowsResponse,
+  ProjectWorkflowBindingsResponse,
   AgentBuilderRuntimeSwitch,
   AgentBuilderSession,
   AgentBuilderSessionSummary,
@@ -768,6 +769,17 @@ export const EMPTY_ISSUE_WORKFLOW: IssueWorkflow = {
   project_ids: [],
   created_at: "",
   updated_at: "",
+};
+
+// The project's ordered workflow bindings (MUL-12100); a lenient default
+// keeps a binding read from an older backend rendering an empty submenu
+// rather than failing the whole project page.
+export const ProjectWorkflowBindingsResponseSchema = z.object({
+  workflow_ids: z.array(z.string()).default([]).catch([]),
+}).loose();
+
+export const EMPTY_PROJECT_WORKFLOW_BINDINGS: ProjectWorkflowBindingsResponse = {
+  workflow_ids: [],
 };
 
 export const IssueWorkflowMappingPlanSchema = z.object({
@@ -2005,6 +2017,9 @@ export const IssueSchema = z.object({
     .optional()
     .catch(undefined),
   project_id: z.string().nullable(),
+  // Additive (MUL-12100); absent on older backends. Omitted/null means the
+  // issue follows its project's default workflow.
+  workflow_id: z.string().nullable().optional().catch(undefined),
   position: z.number(),
   // Older backends predate `stage`; default to null so a missing field parses
   // cleanly into the non-optional Issue.stage (number | null).

@@ -24,6 +24,8 @@ export type {
   IssueWorkflowMappingPlan,
   IssueWorkflowDryRunResponse,
   SetProjectWorkflowRequest,
+  ProjectWorkflowBindingsResponse,
+  SetProjectWorkflowBindingsRequest,
   IssueWorkflowStatusCount,
   WorkflowHandoffPreview,
   WorkflowHandoffRun,

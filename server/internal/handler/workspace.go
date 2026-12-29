@@ -1848,6 +1848,14 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 			},
 		},
 		{
+			// project_workflow references projects and workflows by value only,
+			// so its binding rows are swept with them. (MUL-12100)
+			name: "delete project workflow bindings",
+			run: func() error {
+				return qtx.DeleteProjectWorkflowsForWorkspace(ctx, wsID)
+			},
+		},
+		{
 			name: "delete docs",
 			run:  func() error { return qtx.DeleteWorkspaceDocs(ctx, wsID) },
 		},

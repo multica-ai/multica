@@ -95,7 +95,11 @@ type IssueResponse struct {
 	// an endpoint that skips the filler emits null rather than a bare pointer.
 	DuplicateOf *IssueRefResponse `json:"duplicate_of"`
 	ProjectID   *string           `json:"project_id"`
-	Position    float64           `json:"position"`
+	// WorkflowID is the workflow the issue belongs to (MUL-12100), omitted
+	// when it follows its project's default binding — the legacy shape every
+	// pre-multi-workflow client already understands.
+	WorkflowID *string `json:"workflow_id,omitempty"`
+	Position   float64 `json:"position"`
 	// Stage groups sub-issues under the same parent into ordered barrier
 	// groups (null = unstaged). See service/issue_wakeup_system.go for how a
 	// closed stage wakes the parent's assignee.
@@ -581,6 +585,7 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 		BlockedBy:           []IssueBlockerResponse{},
 		duplicateOfIssueID:  duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
 		ProjectID:           uuidToPtr(i.ProjectID),
+		WorkflowID:          uuidToPtr(i.WorkflowID),
 		Position:            i.Position,
 		Stage:               int4ToPtr(i.Stage),
 		StartDate:           dateToPtr(i.StartDate),
@@ -623,6 +628,7 @@ func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueRespons
 		BlockedBy:          []IssueBlockerResponse{},
 		duplicateOfIssueID: duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
 		ProjectID:          uuidToPtr(i.ProjectID),
+		WorkflowID:         uuidToPtr(i.WorkflowID),
 		Position:           i.Position,
 		Stage:              int4ToPtr(i.Stage),
 		StartDate:          dateToPtr(i.StartDate),
@@ -3510,9 +3516,15 @@ type CreateIssueRequest struct {
 	AssigneeID    *string  `json:"assignee_id"`
 	ParentIssueID *string  `json:"parent_issue_id"`
 	ProjectID     *string  `json:"project_id"`
-	Stage         *int32   `json:"stage,omitempty"`
-	StartDate     *string  `json:"start_date"`
-	DueDate       *string  `json:"due_date"`
+	// WorkflowID names the workflow the new issue is created inside
+	// (MUL-12100). It must be one of the target project's bindings; for an
+	// issue outside any project only the workspace Default row is accepted.
+	// Omitted or null follows the project's default workflow, which every
+	// entry point that does not offer a workflow picker keeps meaning.
+	WorkflowID  *string `json:"workflow_id,omitempty"`
+	Stage       *int32  `json:"stage,omitempty"`
+	StartDate   *string `json:"start_date"`
+	DueDate     *string `json:"due_date"`
 	AttachmentIDs []string `json:"attachment_ids,omitempty"`
 	// LabelIDs are issue-scoped labels to attach to the new issue in the same
 	// transaction as the create. Unknown or non-issue ids are rejected with
@@ -3828,6 +3840,43 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
 		return
 	}
+	// Workflow membership (MUL-12100): the caller may create the issue inside
+	// one of the target project's bindings, or — outside any project — the
+	// workspace Default row. The chosen workflow also governs the status
+	// check and the create-time handoff below.
+	var createWorkflowID pgtype.UUID
+	if req.WorkflowID != nil && *req.WorkflowID != "" {
+		id, ok := parseUUIDOrBadRequest(w, *req.WorkflowID, "workflow_id")
+		if !ok {
+			return
+		}
+		row, err := h.Queries.GetIssueWorkflow(r.Context(), db.GetIssueWorkflowParams{ID: id, WorkspaceID: wsUUID})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "workflow not found in this workspace")
+			return
+		}
+		if workflowProjectID.Valid {
+			if _, err := h.Queries.GetProjectWorkflowBinding(r.Context(), db.GetProjectWorkflowBindingParams{
+				WorkspaceID: wsUUID,
+				ProjectID:   workflowProjectID,
+				WorkflowID:  id,
+			}); err != nil {
+				writeError(w, http.StatusBadRequest, "workflow is not one of the project's workflows")
+				return
+			}
+		} else if !row.IsDefault {
+			writeError(w, http.StatusBadRequest, "only the Default workflow applies to issues outside a project")
+			return
+		}
+		def, err := issueworkflow.Decode(row)
+		if err != nil {
+			slog.Error("create issue: decode workflow", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to resolve project workflow")
+			return
+		}
+		createWorkflowID = id
+		createWorkflow = &def
+	}
 	// Outside any project the issue takes the Default's statuses. (MUL-8250)
 	if !workflowProjectID.Valid {
 		outside, err := issueworkflow.OutsideProject(r.Context(), h.Queries, wsUUID)
@@ -4012,6 +4061,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		CreatorID:              parseUUID(actualCreatorID),
 		ParentIssueID:          parentIssueID,
 		ProjectID:              projectID,
+		WorkflowID:             createWorkflowID,
 		StartDate:              startDate,
 		DueDate:                dueDate,
 		OriginType:             originType,

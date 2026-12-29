@@ -35,6 +35,7 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -356,6 +357,10 @@ export function IssueViewHeader({
     hiddenFields: base.kind === "project" ? PROJECT_HIDDEN_FIELDS : undefined,
     modifiedKeys,
     summaryTitle: activeViewName ?? baseName,
+    workflowStatusKeys: useMemo(() => {
+      const workflow = controller.workflowSwitch.selected;
+      return workflow ? new Set(workflow.steps.map((step) => step.status_key)) : null;
+    }, [controller.workflowSwitch.selected]),
     scopedIssues: controller.surfaceIssues,
     facetCountsExact: controller.facetCountsExact,
     tableFacetCounts: controller.tableFacetCounts,
@@ -493,6 +498,40 @@ export function IssueViewHeader({
                     )}
                   </>
                 )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
+          {controller.workflowSwitch.options.length >= 2 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 min-w-0 max-w-64 shrink gap-1.5 px-2 text-body font-medium text-foreground"
+                    aria-label={`${t(($) => $.workflows.switch_label)}: ${controller.workflowSwitch.selected?.name ?? ""}`}
+                  />
+                }
+              >
+                <ListTodo className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate">{controller.workflowSwitch.selected?.name}</span>
+                <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-auto min-w-52">
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{t(($) => $.workflows.switch_label)}</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value={controller.workflowSwitch.selected?.id ?? ""}
+                    onValueChange={(id) => controller.workflowSwitch.select(id)}
+                  >
+                    {controller.workflowSwitch.options.map((workflow) => (
+                      <DropdownMenuRadioItem key={workflow.id} value={workflow.id}>
+                        {workflow.name}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           )}

@@ -596,6 +596,7 @@
     "prop_start_date": "Date de début",
     "prop_due_date": "Date d'échéance",
     "prop_project": "Projet",
+    "prop_workflow": "Workflow",
     "prop_labels": "Étiquettes",
     "activity_section": "Activité",
     "subscribe": "S'abonner",
@@ -1923,6 +1924,15 @@
   },
   "workflows": {
     "default_name": "Default",
+    "switch_label": "Workflow",
+    "bindings": {
+      "title": "Workflows liés",
+      "move_up": "Monter",
+      "move_down": "Descendre",
+      "remove": "Retirer",
+      "add": "Ajouter un workflow",
+      "add_title": "Ajouter un workflow lié"
+    },
     "default_summary": "Tous les états, sans passage de relais",
     "hands_off_to": "Confiée à {{name}}",
     "not_in_workflow": "Absent du workflow {{name}}",

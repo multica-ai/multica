@@ -586,6 +586,7 @@
     "prop_start_date": "開始日期",
     "prop_due_date": "截止日期",
     "prop_project": "專案",
+    "prop_workflow": "工作流",
     "prop_labels": "標籤",
     "activity_section": "動態",
     "subscribe": "訂閱",
@@ -1838,6 +1839,15 @@
   },
   "workflows": {
     "default_name": "Default",
+    "switch_label": "工作流",
+    "bindings": {
+      "title": "已綁定工作流",
+      "move_up": "上移",
+      "move_down": "下移",
+      "remove": "移除",
+      "add": "新增工作流",
+      "add_title": "新增綁定工作流"
+    },
     "default_summary": "全部狀態，不自動交接",
     "hands_off_to": "交給 {{name}}",
     "not_in_workflow": "「{{name}}」裡沒有這個狀態",

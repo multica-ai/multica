@@ -118,6 +118,18 @@ export interface SetProjectWorkflowRequest {
   dry_run?: boolean;
 }
 
+/** The project's ordered workflow bindings (MUL-12100); the first entry is
+ *  the project's default workflow. */
+export interface ProjectWorkflowBindingsResponse {
+  workflow_ids: string[];
+}
+
+export interface SetProjectWorkflowBindingsRequest {
+  /** The project's whole binding list, in order; at least one entry, no
+   *  duplicates. Reordering alone moves nothing. */
+  workflow_ids: string[];
+}
+
 export interface IssueWorkflowDryRunResponse {
   dry_run: true;
   plan: IssueWorkflowMappingPlan;

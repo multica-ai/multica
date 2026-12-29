@@ -83,6 +83,7 @@ import { useRecordAssigneePick } from "../issues/components/pickers/assignee-pic
 import { ModelPicker } from "../agents/components/inspector/model-picker";
 import { maxSiblingStage } from "../issues/components/pickers/stage-picker";
 import { ProjectPicker } from "../projects/components/project-picker";
+import { WorkflowPicker } from "../issues/components/pickers/workflow-picker";
 import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useStatusLabel } from "../issues/utils/status-label";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
@@ -95,6 +96,9 @@ import {
   useProjectWorkflow,
   workflowAllowsStatus,
   workflowStep,
+  projectWorkflowBindingsOptions,
+  projectBoundWorkflows,
+  useIssueWorkflows,
 } from "@multica/core/issue-workflows";
 import { useModalStore } from "@multica/core/modals";
 import { projectListOptions } from "@multica/core/projects/queries";
@@ -409,6 +413,35 @@ export function CreateIssuePanel({
     }
     return draft.projectId;
   });
+  // The workflow a new issue belongs to (MUL-12100), seeded by the opening
+  // surface's selected workflow. Re-validated against whichever project the
+  // dialog ends up with: a workflow the project does not bind falls back to
+  // that project's default (its first binding).
+  const [workflowId, setWorkflowId] = useState<string | undefined>(
+    typeof data?.workflow_id === "string" && data.workflow_id ? data.workflow_id : undefined,
+  );
+  const { workflows: workspaceWorkflows } = useIssueWorkflows(wsId);
+  const { data: workflowBindingIds } = useQuery({
+    ...projectWorkflowBindingsOptions(wsId, projectId ?? ""),
+    enabled: !!projectId,
+  });
+  const projectWorkflowOptions = useMemo(
+    () => projectBoundWorkflows(workspaceWorkflows, workflowBindingIds),
+    [workspaceWorkflows, workflowBindingIds],
+  );
+  useEffect(() => {
+    if (!projectId) {
+      setWorkflowId(undefined);
+      return;
+    }
+    // Until the bindings answer, keep the seed; a wrong seed against a
+    // project that never binds it would fail the create.
+    if (workflowBindingIds === undefined) return;
+    setWorkflowId((current) => {
+      if (current && workflowBindingIds.includes(current)) return current;
+      return workflowBindingIds[0];
+    });
+  }, [projectId, workflowBindingIds]);
   const [parentChoice, setParentChoice] = useState<string | Issue | undefined>(
     (data?.parent_issue_id as string) || draft.parentIssueId,
   );
@@ -685,6 +718,7 @@ export function CreateIssuePanel({
           ...(Object.keys(propertyValues).length > 0 ? { properties: propertyValues } : {}),
           stage: parentIssueId && stage != null ? stage : undefined,
           project_id: projectId,
+          ...(projectId && workflowId ? { workflow_id: workflowId } : {}),
           ...(isParkedWithAgent ? { suppress_run: true } : {}),
         };
 
@@ -1315,6 +1349,16 @@ export function CreateIssuePanel({
               align="start"
               open={fieldPickerOpen === "project" ? true : undefined}
               onOpenChange={(open) => setFieldPickerOpen(open ? "project" : null)}
+            />
+          )}
+
+          {projectId && projectWorkflowOptions.length >= 2 && (
+            <WorkflowPicker
+              workflowId={workflowId ?? null}
+              options={projectWorkflowOptions}
+              onUpdate={(id) => setWorkflowId(id ?? undefined)}
+              triggerRender={<PillButton />}
+              tooltip={tIssues(($) => $.detail.prop_workflow)}
             />
           )}
 

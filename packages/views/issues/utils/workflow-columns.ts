@@ -1,5 +1,6 @@
-import { defaultWorkflow, useIssueWorkflows, useProjectWorkflow } from "@multica/core/issue-workflows";
+import { defaultWorkflow, resolveProjectWorkflow, useIssueWorkflows, useProjectWorkflow } from "@multica/core/issue-workflows";
 import type { IssueStatus, IssueWorkflow } from "@multica/core/types";
+import type { Issue, Project } from "@multica/core/types";
 
 /**
  * The status columns of a surface whose columns follow a workflow (MUL-7420):
@@ -36,4 +37,23 @@ export function useColumnWorkflow(
   if (hasStatusFilter) return { workflow: null };
   if (projectId) return { workflow: projectWorkflow };
   return { workflow: defaultWorkflow(workflows) };
+}
+
+/**
+ * Whether `issue` belongs to workflow `workflowId` (MUL-12100): created
+ * inside it, or — for the legacy NULL rows — following a project whose
+ * default resolves to it, or following no project's Default. The client-side
+ * twin of the server's table-query membership predicate, used by the surfaces
+ * that filter rows themselves (Gantt's scheduled window).
+ */
+export function issueBelongsToWorkflow(
+  issue: Pick<Issue, "workflow_id" | "project_id">,
+  workflowId: string,
+  workflows: readonly IssueWorkflow[],
+  projects: readonly Pick<Project, "id" | "workflow_id">[],
+): boolean {
+  if (issue.workflow_id) return issue.workflow_id === workflowId;
+  if (!issue.project_id) return defaultWorkflow(workflows)?.id === workflowId;
+  const project = projects.find((p) => p.id === issue.project_id);
+  return resolveProjectWorkflow(workflows, project)?.id === workflowId;
 }

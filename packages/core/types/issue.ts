@@ -253,6 +253,10 @@ export interface Issue {
    */
   duplicate_of?: IssueDuplicateOf | null;
   project_id: string | null;
+  /** The workflow the issue was created inside (MUL-12100); absent when
+   *  connected to an older backend, and null/omitted for default-following
+   *  issues, whose effective workflow resolves from their project. */
+  workflow_id?: string | null;
   position: number;
   // Ordered barrier group among sibling sub-issues (null = unstaged). The
   // parent assignee is woken when a stage closes while a later one waits;

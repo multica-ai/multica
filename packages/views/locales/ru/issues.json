@@ -610,6 +610,7 @@
     "prop_start_date": "Дата начала",
     "prop_due_date": "Срок выполнения",
     "prop_project": "Проект",
+    "prop_workflow": "Рабочий процесс",
     "prop_labels": "Метки",
     "activity_section": "Активность",
     "subscribe": "Подписаться",
@@ -2092,6 +2093,15 @@
   },
   "workflows": {
     "default_name": "По умолчанию",
+    "switch_label": "Рабочий процесс",
+    "bindings": {
+      "title": "Привязанные рабочие процессы",
+      "move_up": "Вверх",
+      "move_down": "Вниз",
+      "remove": "Убрать",
+      "add": "Добавить процесс",
+      "add_title": "Привязать процесс"
+    },
     "default_summary": "Все статусы, без передачи задач",
     "hands_off_to": "Передаёт задачу: {{name}}",
     "not_in_workflow": "Не входит в рабочий процесс «{{name}}»",

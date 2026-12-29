@@ -596,6 +596,7 @@
     "prop_start_date": "Data de início",
     "prop_due_date": "Data de vencimento",
     "prop_project": "Projeto",
+    "prop_workflow": "Fluxo de trabalho",
     "prop_labels": "Etiquetas",
     "activity_section": "Atividade",
     "subscribe": "Inscrever-se",
@@ -1923,6 +1924,15 @@
   },
   "workflows": {
     "default_name": "Padrão",
+    "switch_label": "Fluxo de trabalho",
+    "bindings": {
+      "title": "Fluxos de trabalho vinculados",
+      "move_up": "Mover para cima",
+      "move_down": "Mover para baixo",
+      "remove": "Remover",
+      "add": "Adicionar fluxo de trabalho",
+      "add_title": "Adicionar fluxo vinculado"
+    },
     "default_summary": "Todos os status, sem repasses",
     "hands_off_to": "Repassa para {{name}}",
     "not_in_workflow": "Não está no fluxo de trabalho {{name}}",

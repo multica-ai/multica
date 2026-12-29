@@ -64,9 +64,14 @@ WHERE workspace_id = sqlc.arg('workspace_id')::uuid
   AND steps @> jsonb_build_array(jsonb_build_object('handler', jsonb_build_object('type', 'squad', 'id', sqlc.arg('squad_id')::text)));
 
 -- name: ListProjectsUsingDefaultIssueWorkflow :many
+-- Projects whose default workflow is the Default row: no named workflow
+-- alias and no binding list at all.
 SELECT * FROM project
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
   AND workflow_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM project_workflow pw WHERE pw.project_id = project.id
+  )
 ORDER BY created_at, id;
 
 -- name: GetIssueWorkflow :one
@@ -117,28 +122,73 @@ WHERE workspace_id = sqlc.arg('workspace_id')::uuid
 ORDER BY lower(name);
 
 -- name: ListProjectsUsingIssueWorkflow :many
+-- Projects that use the workflow: the legacy single-workflow alias, or any
+-- binding entry. A project's list is ordered, so "using" never means
+-- "defaulting to".
 SELECT * FROM project
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
-  AND workflow_id = sqlc.arg('workflow_id')::uuid
+  AND (
+    workflow_id = sqlc.arg('workflow_id')::uuid
+    OR EXISTS (
+      SELECT 1 FROM project_workflow pw
+      WHERE pw.project_id = project.id
+        AND pw.workflow_id = sqlc.arg('workflow_id')::uuid
+    )
+  )
 ORDER BY created_at, id;
 
 -- name: CountProjectIssuesByStatus :many
--- Status census for a workflow switch or step removal, including terminal
--- issues: every issue of the project must end on a status its workflow lists.
+-- Status census of the issues that BELONG to workflow member_workflow_id in
+-- the given projects: issues created inside it, plus the legacy NULL rows
+-- whose project's default binding resolves to it. A default_workflow_id of
+-- NULL (the workspace has not stored its Default row yet) falls back to a
+-- sentinel no workflow matches, so unbound NULL issues are excluded rather
+-- than attributed to a workflow that has no row. Used to plan a workflow
+-- edit that removes statuses.
 SELECT status, COUNT(*)::bigint AS issue_count
 FROM issue
 WHERE workspace_id = sqlc.arg('workspace_id')::uuid
   AND project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND (
+    workflow_id = sqlc.arg('member_workflow_id')::uuid
+    OR (
+      workflow_id IS NULL
+      AND COALESCE(
+        (
+          SELECT pw.workflow_id FROM project_workflow pw
+          WHERE pw.project_id = issue.project_id
+          ORDER BY pw.position, pw.workflow_id
+          LIMIT 1
+        ),
+        (SELECT p.workflow_id FROM project p WHERE p.id = issue.project_id),
+        COALESCE(sqlc.narg('default_workflow_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+      ) = sqlc.arg('member_workflow_id')::uuid
+    )
+  )
+GROUP BY status
+ORDER BY status;
+
+-- name: CountProjectDefaultIssuesByStatus :many
+-- Status census of the project's NULL-workflow issues: the ones that follow
+-- the project's default workflow at read time. Used to plan the legacy
+-- workflow-switch alias, which moves only issues that follow the default and
+-- leaves every issue bound to another workflow alone.
+SELECT status, COUNT(*)::bigint AS issue_count
+FROM issue
+WHERE workspace_id = sqlc.arg('workspace_id')::uuid
+  AND project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND workflow_id IS NULL
 GROUP BY status
 ORDER BY status;
 
 -- name: RemapProjectIssueStatus :many
--- Moves every issue of the given projects from one status to another as part
--- of an administrative workflow change. Mirrors UpdateIssueStatus: the issue
--- is re-ranked to the top of its new column, the revision advances, and a
--- duplicate mark only survives cancelled -> cancelled (never the case here,
--- because from and to differ). It deliberately touches nothing else, so it
--- never hands an issue off or starts a run.
+-- Moves issues that BELONG to workflow member_workflow_id of the given
+-- projects from one status to another as part of an administrative workflow
+-- change. Mirrors UpdateIssueStatus: the issue is re-ranked to the top of its
+-- new column, the revision advances, and a duplicate mark only survives
+-- cancelled -> cancelled (never the case here, because from and to differ).
+-- It deliberately touches nothing else, so it never hands an issue off or
+-- starts a run. The membership predicate mirrors CountProjectIssuesByStatus.
 UPDATE issue AS i SET
     status = sqlc.arg('to_status')::text,
     duplicate_of_issue_id = NULL,
@@ -155,7 +205,54 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
   AND i.project_id = ANY(sqlc.arg('project_ids')::uuid[])
   AND i.status = sqlc.arg('from_status')::text
   AND i.status <> sqlc.arg('to_status')::text
+  AND (
+    i.workflow_id = sqlc.arg('member_workflow_id')::uuid
+    OR (
+      i.workflow_id IS NULL
+      AND COALESCE(
+        (
+          SELECT pw.workflow_id FROM project_workflow pw
+          WHERE pw.project_id = i.project_id
+          ORDER BY pw.position, pw.workflow_id
+          LIMIT 1
+        ),
+        (SELECT p.workflow_id FROM project p WHERE p.id = i.project_id),
+        COALESCE(sqlc.narg('default_workflow_id')::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+      ) = sqlc.arg('member_workflow_id')::uuid
+    )
+  )
 RETURNING i.*;
+
+-- name: RemapProjectDefaultIssueStatus :many
+-- Moves the project's NULL-workflow issues — the ones that follow its
+-- default workflow — from one status to another, as the legacy workflow
+-- switch alias does. Issues bound to another workflow keep theirs.
+UPDATE issue AS i SET
+    status = sqlc.arg('to_status')::text,
+    duplicate_of_issue_id = NULL,
+    position = (
+        SELECT COALESCE(MIN(target.position), 0) - 1
+        FROM issue AS target
+        WHERE target.workspace_id = i.workspace_id
+          AND target.status = sqlc.arg('to_status')::text
+    ),
+    revision = i.revision + 1,
+    last_activity_at = GREATEST(COALESCE(i.last_activity_at, i.updated_at), now()),
+    updated_at = now()
+WHERE i.workspace_id = sqlc.arg('workspace_id')::uuid
+  AND i.project_id = ANY(sqlc.arg('project_ids')::uuid[])
+  AND i.status = sqlc.arg('from_status')::text
+  AND i.status <> sqlc.arg('to_status')::text
+  AND i.workflow_id IS NULL
+RETURNING i.*;
+
+-- name: CountIssuesOnWorkflow :one
+-- Issues across the workspace that BELONG to the workflow (created inside
+-- it). Deleting a workflow also refuses while any of these remain, even
+-- where no project lists it as a binding anymore.
+SELECT COUNT(*)::bigint FROM issue
+WHERE workspace_id = sqlc.arg('workspace_id')::uuid
+  AND workflow_id = sqlc.arg('workflow_id')::uuid;
 
 -- name: LockProjectForWorkflowChange :one
 -- Serializes concurrent workflow switches of one project.

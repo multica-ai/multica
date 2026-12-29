@@ -1,7 +1,11 @@
 export {
   issueWorkflowKeys,
   issueWorkflowListOptions,
+  projectWorkflowBindingsOptions,
   resolveProjectWorkflow,
+  projectBoundWorkflows,
+  workspaceWorkflowOptions,
+  resolveSelectedWorkflow,
   issueStatusWorkflow,
   sharedWorkflowStatusKeys,
   defaultWorkflow,
@@ -21,7 +25,12 @@ export {
   workflowHandoffPreviewOptions,
   handoffStepCount,
 } from "./queries";
-export { useIssueWorkflows, useProjectWorkflow, useProjectWithWorkflow } from "./hooks";
+export {
+  useIssueWorkflows,
+  useProjectWorkflow,
+  useProjectWithWorkflow,
+  useProjectWorkflowBindings,
+} from "./hooks";
 export {
   useCreateIssueWorkflow,
   useUpdateIssueWorkflow,

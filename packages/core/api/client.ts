@@ -215,6 +215,8 @@ import type {
   IssueWorkflowWriteRequest,
   IssueWorkflowDryRunResponse,
   ListIssueWorkflowsResponse,
+  ProjectWorkflowBindingsResponse,
+  SetProjectWorkflowBindingsRequest,
   SetProjectWorkflowRequest,
   SetWorkflowHandoffRequest,
   WorkflowHandoffPreview,
@@ -642,9 +644,11 @@ import {
   ListIssueWorkflowsResponseSchema,
   IssueWorkflowSchema,
   IssueWorkflowDryRunResponseSchema,
+  ProjectWorkflowBindingsResponseSchema,
   EMPTY_LIST_ISSUE_WORKFLOWS_RESPONSE,
   EMPTY_ISSUE_WORKFLOW,
   EMPTY_ISSUE_WORKFLOW_DRY_RUN,
+  EMPTY_PROJECT_WORKFLOW_BINDINGS,
   WorkflowHandoffPreviewSchema,
   EMPTY_WORKFLOW_HANDOFF_PREVIEW,
   IssueWorkflowBriefPreviewSchema,
@@ -6389,6 +6393,28 @@ export class ApiClient {
     });
     return parseWithFallback(raw, IssueWorkflowDryRunResponseSchema, EMPTY_ISSUE_WORKFLOW_DRY_RUN, {
       endpoint: "POST /api/projects/{id}/workflow (dry run)",
+    });
+  }
+
+  /** The project's ordered workflow bindings (MUL-12100); the first entry is
+   *  its default workflow. Reads are open to anyone who can see the project. */
+  async listProjectWorkflowBindings(projectId: string): Promise<ProjectWorkflowBindingsResponse> {
+    const raw = await this.fetch<unknown>(`/api/projects/${projectId}/workflows`);
+    return parseWithFallback(raw, ProjectWorkflowBindingsResponseSchema, EMPTY_PROJECT_WORKFLOW_BINDINGS, {
+      endpoint: "GET /api/projects/{id}/workflows",
+    });
+  }
+
+  /**
+   * Replaces the project's whole binding list, in order; the first entry
+   * becomes the default. Fails with `workflow_in_use` when removing a
+   * workflow that still holds issues. Callers refetch the project and its
+   * issues, so the response is not read.
+   */
+  async setProjectWorkflowBindings(projectId: string, workflowIds: string[]): Promise<void> {
+    await this.fetch<unknown>(`/api/projects/${projectId}/workflows`, {
+      method: "PUT",
+      body: JSON.stringify({ workflow_ids: workflowIds } satisfies SetProjectWorkflowBindingsRequest),
     });
   }
 

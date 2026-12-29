@@ -14,6 +14,8 @@ import type { IssueWorkflow, IssueWorkflowStep, Project } from "../types";
 export const issueWorkflowKeys = {
   all: (wsId: string) => ["issue-workflows", wsId] as const,
   list: (wsId: string) => [...issueWorkflowKeys.all(wsId), "list"] as const,
+  projectBindings: (wsId: string, projectId: string) =>
+    [...issueWorkflowKeys.all(wsId), "project-bindings", projectId] as const,
   handoffPreview: (wsId: string, issueId: string, status: string, projectId = "") =>
     [...issueWorkflowKeys.all(wsId), "handoff-preview", issueId, status, projectId] as const,
 };
@@ -39,6 +41,20 @@ export function issueWorkflowListOptions(wsId: string) {
     select: (data) => data.workflows,
     // Workflows change only when an admin edits one; the
     // `issue_workflow:changed` event refreshes every client when that happens.
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** A project's ordered workflow bindings (MUL-12100). The server folds a
+ *  binding-less legacy project down to its alias, or the workspace Default,
+ *  so the list is never empty once loaded. */
+export function projectWorkflowBindingsOptions(wsId: string, projectId: string) {
+  return queryOptions({
+    queryKey: issueWorkflowKeys.projectBindings(wsId, projectId),
+    queryFn: () => api.listProjectWorkflowBindings(projectId),
+    select: (data) => data.workflow_ids,
+    // Same lifecycle as the workflow list: the `issue_workflow:changed` and
+    // project events refresh every client when bindings move.
     staleTime: 5 * 60_000,
   });
 }
@@ -130,6 +146,57 @@ export function resolveProjectWorkflow(
   if (!project || !workflows) return null;
   const named = project.workflow_id ? workflows.find((w) => w.id === project.workflow_id) : undefined;
   return named ?? defaultWorkflow(workflows);
+}
+
+/**
+ * A project's bound workflows, in binding order (MUL-12100). Binding ids the
+ * workspace list does not know yet — still loading, or a binding just removed
+ * elsewhere — are skipped rather than rendering holes.
+ */
+export function projectBoundWorkflows(
+  workflows: readonly IssueWorkflow[] | undefined,
+  bindingIds: readonly string[] | undefined,
+): IssueWorkflow[] {
+  if (!workflows || !bindingIds) return [];
+  const byId = new Map(workflows.map((w) => [w.id, w]));
+  return bindingIds.flatMap((id) => {
+    const workflow = byId.get(id);
+    return workflow ? [workflow] : [];
+  });
+}
+
+/**
+ * The workflow switch options of a cross-project context: every workspace
+ * workflow, Default included, in name order.
+ */
+export function workspaceWorkflowOptions(
+  workflows: readonly IssueWorkflow[] | undefined,
+): IssueWorkflow[] {
+  if (!workflows) return [];
+  return [...workflows].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The effective workflow a view narrows to (MUL-12100): the remembered
+ * selection while it is still an option, else the `fallback` (a project's
+ * first binding, or the workspace Default), else the first option. Null only
+ * when no option exists — workflows unknown or the workspace has none.
+ */
+export function resolveSelectedWorkflow(
+  options: readonly IssueWorkflow[],
+  storedId: string | null,
+  fallbackId: string | null,
+): IssueWorkflow | null {
+  if (options.length === 0) return null;
+  if (storedId) {
+    const stored = options.find((w) => w.id === storedId);
+    if (stored) return stored;
+  }
+  if (fallbackId) {
+    const fallback = options.find((w) => w.id === fallbackId);
+    if (fallback) return fallback;
+  }
+  return options[0] ?? null;
 }
 
 /**

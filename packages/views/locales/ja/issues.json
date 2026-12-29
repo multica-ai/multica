@@ -586,6 +586,7 @@
     "prop_start_date": "開始日",
     "prop_due_date": "期限",
     "prop_project": "プロジェクト",
+    "prop_workflow": "ワークフロー",
     "prop_labels": "ラベル",
     "activity_section": "アクティビティ",
     "subscribe": "購読",
@@ -1838,6 +1839,15 @@
   },
   "workflows": {
     "default_name": "Default",
+    "switch_label": "ワークフロー",
+    "bindings": {
+      "title": "バインド済みワークフロー",
+      "move_up": "上へ移動",
+      "move_down": "下へ移動",
+      "remove": "削除",
+      "add": "ワークフローを追加",
+      "add_title": "ワークフローをバインド"
+    },
     "default_summary": "すべてのステータス、引き継ぎなし",
     "hands_off_to": "{{name}} に引き継ぐ",
     "not_in_workflow": "「{{name}}」にこのステータスはありません",

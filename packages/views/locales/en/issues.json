@@ -596,6 +596,7 @@
     "prop_start_date": "Start date",
     "prop_due_date": "Due date",
     "prop_project": "Project",
+    "prop_workflow": "Workflow",
     "prop_labels": "Labels",
     "activity_section": "Activity",
     "subscribe": "Subscribe",
@@ -1923,6 +1924,15 @@
   },
   "workflows": {
     "default_name": "Default",
+    "switch_label": "Workflow",
+    "bindings": {
+      "title": "Bound workflows",
+      "move_up": "Move up",
+      "move_down": "Move down",
+      "remove": "Remove",
+      "add": "Add workflow",
+      "add_title": "Add a bound workflow"
+    },
     "default_summary": "Every status, no handoffs",
     "hands_off_to": "Hands off to {{name}}",
     "not_in_workflow": "Not in the {{name}} workflow",

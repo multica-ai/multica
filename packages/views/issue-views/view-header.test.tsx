@@ -18,6 +18,7 @@ const rename = vi.hoisted(() => vi.fn());
 const setVisibility = vi.hoisted(() => vi.fn());
 const save = vi.hoisted(() => vi.fn());
 const create = vi.hoisted(() => vi.fn());
+const selectWorkflow = vi.hoisted(() => vi.fn());
 const active = vi.hoisted(() => ({ view: null as IssueView | null }));
 const viewer = vi.hoisted(() => ({ guest: false, v1Enabled: false }));
 
@@ -77,6 +78,7 @@ const controller = {
   workingAgents: [],
   allowGantt: false,
   facetCountsExact: false,
+  workflowSwitch: { options: [], selected: null, select: vi.fn() },
   openCreateIssue: vi.fn(),
 } as unknown as IssueSurfaceController;
 
@@ -113,6 +115,7 @@ beforeEach(() => {
   setVisibility.mockClear();
   save.mockClear();
   create.mockClear();
+  selectWorkflow.mockClear();
   active.view = null;
   viewer.guest = false;
   viewer.v1Enabled = false;
@@ -164,6 +167,51 @@ describe("IssueViewHeader new issue button", () => {
     viewer.guest = true;
     renderHeader("my", "header-new-issue-guest", adapterFor("/acme/my-issues"));
     expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+  });
+});
+
+describe("IssueViewHeader workflow switch", () => {
+  const options = [
+    { id: "wf-default", name: "Default", steps: [{ status_key: "todo" }, { status_key: "done" }] },
+    { id: "wf-triage", name: "Bug Triage", steps: [{ status_key: "backlog" }, { status_key: "in_review" }] },
+  ];
+
+  function renderWithWorkflows(workflows: typeof options) {
+    const workflowController = {
+      ...controller,
+      workflowSwitch: {
+        options: workflows,
+        selected: workflows[0] ?? null,
+        storedId: workflows[0]?.id ?? null,
+        select: selectWorkflow,
+      },
+    } as unknown as IssueSurfaceController;
+    return renderWithI18n(
+      <NavigationProvider value={adapterFor("/acme/issues")}>
+        <ViewStoreProvider store={getIssueSurfaceViewStore("header-workflow-switch")}>
+          <IssueViewHeader controller={workflowController} base={{ kind: "workspace" }} />
+        </ViewStoreProvider>
+      </NavigationProvider>,
+    );
+  }
+
+  it("renders a standalone dropdown right after the title dropdown and selects a workflow", async () => {
+    const { container } = renderWithWorkflows(options as never);
+    const titleButton = screen.getByRole("button", { name: "All issues" });
+    const workflowButton = screen.getByRole("button", { name: "Workflow: Default" });
+    const buttons = Array.from(container.querySelectorAll<HTMLElement>("button"));
+    expect(buttons.indexOf(workflowButton)).toBe(buttons.indexOf(titleButton) + 1);
+
+    const user = userEvent.setup();
+    await user.click(workflowButton);
+    expect(await screen.findByRole("menuitemradio", { name: "Default" })).toHaveAttribute("aria-checked", "true");
+    await user.click(screen.getByRole("menuitemradio", { name: "Bug Triage" }));
+    expect(selectWorkflow).toHaveBeenCalledWith("wf-triage");
+  });
+
+  it("hides the dropdown when the context offers fewer than two workflows", () => {
+    renderWithWorkflows([options[0]] as never);
+    expect(screen.queryByRole("button", { name: /^Workflow:/ })).toBeNull();
   });
 });
 

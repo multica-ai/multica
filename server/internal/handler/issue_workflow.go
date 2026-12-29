@@ -187,12 +187,18 @@ func issueWorkflowToResponse(row db.IssueWorkflow, def issueworkflow.Definition,
 }
 
 // projectIDsByWorkflow groups the workspace's projects by the workflow row
-// they use, so a list response can say where each workflow applies. Projects
-// without a workflow, or pointing at a deleted one, count for Default.
-// Projects the caller may not see (visible returns false) are left out.
+// they use, so a list response can say where each workflow applies. A project
+// bound to several workflows counts for each of them; a project without
+// binding rows falls back to its alias, or to Default when it has none or
+// points at a deleted one. Projects the caller may not see (visible returns
+// false) are left out.
 func (h *Handler) projectIDsByWorkflow(ctx context.Context, wsUUID pgtype.UUID, rows []db.IssueWorkflow, visible func(db.Project) bool) (map[string][]string, error) {
 	// Archived projects still run on their workflow, so they count as users.
 	projects, err := h.Queries.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: wsUUID, IncludeArchived: true})
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := h.Queries.ListWorkspaceProjectWorkflowBindings(ctx, wsUUID)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +211,23 @@ func (h *Handler) projectIDsByWorkflow(ctx context.Context, wsUUID pgtype.UUID, 
 			defaultID = id
 		}
 	}
+	bound := map[string][]pgtype.UUID{}
+	for _, b := range bindings {
+		key := uuidToString(b.ProjectID)
+		bound[key] = append(bound[key], b.WorkflowID)
+	}
 	out := map[string][]string{}
 	for _, p := range projects {
 		if !visible(p) {
+			continue
+		}
+		if ids, ok := bound[uuidToString(p.ID)]; ok {
+			for _, wid := range ids {
+				key := uuidToString(wid)
+				if known[key] {
+					out[key] = append(out[key], uuidToString(p.ID))
+				}
+			}
 			continue
 		}
 		key := uuidToString(p.WorkflowID)
@@ -669,12 +689,44 @@ func writeMappingRequired(w http.ResponseWriter, plan workflowMappingPlan, msg s
 // remapIssues applies a validated mapping inside the caller's transaction.
 // An issue it moves into a done or closed status ends its wakeups, as any
 // status write does; the returned runs are for the caller's post-commit
-// broadcast.
-func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string) ([]db.Issue, []db.AgentTaskQueue, error) {
+// broadcast. memberWorkflowID is the workflow being edited; defaultWorkflowID
+// is the workspace Default row's id (NULL before it exists), which the
+// membership predicate needs to attribute the project's legacy NULL rows.
+func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string, memberWorkflowID, defaultWorkflowID pgtype.UUID) ([]db.Issue, []db.AgentTaskQueue, error) {
 	var changed []db.Issue
 	var cancelled []db.AgentTaskQueue
 	for _, req := range plan.Required {
 		rows, err := qtx.RemapProjectIssueStatus(ctx, db.RemapProjectIssueStatusParams{
+			WorkspaceID:       wsUUID,
+			ProjectIds:        projectIDs,
+			FromStatus:        req.StatusKey,
+			ToStatus:          mapping[req.StatusKey],
+			MemberWorkflowID:  memberWorkflowID,
+			DefaultWorkflowID: defaultWorkflowID,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, issue := range rows {
+			stopped, err := service.StopClosedIssueWakeups(ctx, qtx, issue)
+			if err != nil {
+				return nil, nil, err
+			}
+			cancelled = append(cancelled, stopped...)
+		}
+		changed = append(changed, rows...)
+	}
+	return changed, cancelled, nil
+}
+
+// remapDefaultIssues applies a validated mapping to the projects'
+// default-following (NULL-workflow) issues, as the legacy workflow switch
+// does. Issues explicitly bound to another workflow keep their statuses.
+func remapDefaultIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string) ([]db.Issue, []db.AgentTaskQueue, error) {
+	var changed []db.Issue
+	var cancelled []db.AgentTaskQueue
+	for _, req := range plan.Required {
+		rows, err := qtx.RemapProjectDefaultIssueStatus(ctx, db.RemapProjectDefaultIssueStatusParams{
 			WorkspaceID: wsUUID,
 			ProjectIds:  projectIDs,
 			FromStatus:  req.StatusKey,
@@ -801,9 +853,21 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	for i, p := range projects {
 		projectIDs[i] = p.ID
 	}
+	// The workspace Default row's id attributes the projects' legacy
+	// NULL-workflow rows to a workflow in the census below; a workspace that
+	// never stored one has no default-following members to attribute.
+	var defaultWorkflowID pgtype.UUID
+	if row, err := qtx.GetDefaultIssueWorkflow(ctx, wsUUID); err == nil {
+		defaultWorkflowID = row.ID
+	}
 	if !current.IsDefault && len(projectIDs) > 0 {
 		next := issueworkflow.Definition{ID: current.ID, Name: name, Steps: steps}
-		counts, err := qtx.CountProjectIssuesByStatus(ctx, db.CountProjectIssuesByStatusParams{WorkspaceID: wsUUID, ProjectIds: projectIDs})
+		counts, err := qtx.CountProjectIssuesByStatus(ctx, db.CountProjectIssuesByStatusParams{
+			WorkspaceID:       wsUUID,
+			ProjectIds:        projectIDs,
+			MemberWorkflowID:  current.ID,
+			DefaultWorkflowID: defaultWorkflowID,
+		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to save workflow")
 			return
@@ -844,7 +908,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
 	}
-	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
+	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping, current.ID, defaultWorkflowID)
 	if err != nil {
 		slog.Warn("UpdateIssueWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
@@ -914,6 +978,21 @@ func (h *Handler) DeleteIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 			"error":         fmt.Sprintf("%d project(s) still use this workflow; switch them to another workflow first", len(projects)),
 			"code":          "workflow_in_use",
 			"project_count": len(projects),
+		})
+		return
+	}
+	// Issues created inside the workflow also block the delete (MUL-12100):
+	// a workflow cannot vanish while any issue belongs to it.
+	members, err := qtx.CountIssuesOnWorkflow(ctx, db.CountIssuesOnWorkflowParams{WorkspaceID: wsUUID, WorkflowID: idUUID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete workflow")
+		return
+	}
+	if members > 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":       fmt.Sprintf("%d issue(s) still belong to this workflow; move or delete them before deleting it", members),
+			"code":        "workflow_in_use",
+			"issue_count": members,
 		})
 		return
 	}
@@ -995,6 +1074,12 @@ type SetProjectWorkflowRequest struct {
 // the new workflow does not list move to the statuses the caller maps them to,
 // in the same transaction. The move is administrative: it neither reassigns
 // issues nor starts runs.
+//
+// Multi-workflow compat (MUL-12100): this endpoint now sets the project's
+// DEFAULT binding — the chosen workflow moves to the front of the binding
+// list — and re-homes only the project's default-following (NULL-workflow)
+// issues, whose statuses it remaps onto the new default's steps. Issues
+// explicitly bound to another workflow keep their workflow and statuses.
 func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 	loaded, member, workspaceID, ok := h.loadProjectForWorkflowWrite(w, r)
 	if !ok {
@@ -1037,6 +1122,10 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
 	}
+	// Resolve the target as a binding: an explicit choice keeps its row id
+	// (the Default row binds like any workflow), while the null alias keeps
+	// meaning "the workspace Default workflow".
+	var bindingID pgtype.UUID
 	var target *issueworkflow.Definition
 	if targetID.Valid {
 		row, err := qtx.GetIssueWorkflow(ctx, db.GetIssueWorkflowParams{ID: targetID, WorkspaceID: wsUUID})
@@ -1049,11 +1138,55 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to read workflow")
 			return
 		}
-		if def.IsDefault {
-			// Choosing the Default row is the same as choosing Default.
-			targetID = pgtype.UUID{}
-		} else {
+		bindingID = row.ID
+		if !def.IsDefault {
 			target = &def
+		}
+	} else {
+		row, err := issueworkflow.EnsureDefault(ctx, qtx, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to change workflow")
+			return
+		}
+		bindingID = row.ID
+	}
+	current, err := qtx.ListProjectWorkflowBindings(ctx, db.ListProjectWorkflowBindingsParams{ProjectID: project.ID, WorkspaceID: wsUUID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to change workflow")
+		return
+	}
+	currentIDs := make([]pgtype.UUID, 0, len(current))
+	for _, b := range current {
+		currentIDs = append(currentIDs, b.WorkflowID)
+	}
+	if len(currentIDs) == 0 {
+		// A project that predates binding rows: its alias (or the workspace
+		// Default) is the entry it keeps behind the new default.
+		if project.WorkflowID.Valid {
+			currentIDs = append(currentIDs, project.WorkflowID)
+		} else if !bindingIDKnownAsDefault(ctx, qtx, wsUUID) {
+			row, err := issueworkflow.EnsureDefault(ctx, qtx, wsUUID)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to change workflow")
+				return
+			}
+			currentIDs = append(currentIDs, row.ID)
+		}
+	}
+	// The new binding list: the target first, the rest in their existing
+	// order. The list never shrinks, so no issue loses its workflow — except
+	// when the target IS the Default workflow: the legacy "switch back to
+	// Default" means leaving every named workflow, so the list collapses to
+	// the Default row alone and no project keeps counting as using one.
+	nextIDs := make([]pgtype.UUID, 0, len(currentIDs)+1)
+	if target == nil {
+		nextIDs = append(nextIDs, bindingID)
+	} else {
+		nextIDs = append(nextIDs, bindingID)
+		for _, id := range currentIDs {
+			if id != bindingID {
+				nextIDs = append(nextIDs, id)
+			}
 		}
 	}
 	catalog, err := h.workflowStatusCatalog(ctx, qtx, wsUUID)
@@ -1077,13 +1210,19 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		return target.Has(key)
 	}
-	counts, err := qtx.CountProjectIssuesByStatus(ctx, db.CountProjectIssuesByStatusParams{WorkspaceID: wsUUID, ProjectIds: []pgtype.UUID{project.ID}})
+	// Only the default-following (NULL-workflow) issues re-home onto the new
+	// default; every explicitly bound issue keeps its workflow.
+	counts, err := qtx.CountProjectDefaultIssuesByStatus(ctx, db.CountProjectDefaultIssuesByStatusParams{WorkspaceID: wsUUID, ProjectIds: []pgtype.UUID{project.ID}})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
 	}
+	countRows := make([]db.CountProjectIssuesByStatusRow, len(counts))
+	for i, c := range counts {
+		countRows[i] = db.CountProjectIssuesByStatusRow{Status: c.Status, IssueCount: c.IssueCount}
+	}
 	categoryOf := func(key string) string { return catalog[key].Category }
-	plan := mappingPlan(counts, allowed, func(key string) string {
+	plan := mappingPlan(countRows, allowed, func(key string) string {
 		if target == nil {
 			return issuestatus.Todo
 		}
@@ -1097,12 +1236,20 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeMappingRequired(w, plan, msg)
 		return
 	}
-	updated, err := qtx.SetProjectWorkflow(ctx, db.SetProjectWorkflowParams{ID: project.ID, WorkspaceID: wsUUID, WorkflowID: targetID})
+	alias := pgtype.UUID{}
+	if target != nil {
+		alias = bindingID
+	}
+	updated, err := qtx.SetProjectWorkflow(ctx, db.SetProjectWorkflowParams{ID: project.ID, WorkspaceID: wsUUID, WorkflowID: alias})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
 	}
-	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
+	if err := writeProjectWorkflowBindings(ctx, qtx, project.ID, wsUUID, nextIDs); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to change workflow")
+		return
+	}
+	changed, cancelledWakeups, err := remapDefaultIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
 	if err != nil {
 		slog.Warn("SetProjectWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
@@ -1119,7 +1266,35 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		"project":        resp,
 		"updated_issues": len(changed),
 		"plan":           plan,
+		"workflow_ids":   bindingsToResponse(nextIDs).WorkflowIDs,
 	})
+}
+
+// bindingIDKnownAsDefault reports whether the workspace has a stored Default
+// workflow row. Callers use it to avoid creating one just to list it as a
+// project's only non-target binding.
+func bindingIDKnownAsDefault(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID) bool {
+	_, err := qtx.GetDefaultIssueWorkflow(ctx, wsUUID)
+	return err == nil
+}
+
+// writeProjectWorkflowBindings replaces the project's binding list inside the
+// caller's transaction: the handlers re-insert the whole ordered list.
+func writeProjectWorkflowBindings(ctx context.Context, qtx *db.Queries, projectID, wsUUID pgtype.UUID, ids []pgtype.UUID) error {
+	if err := qtx.DeleteProjectWorkflowBindings(ctx, db.DeleteProjectWorkflowBindingsParams{ProjectID: projectID, WorkspaceID: wsUUID}); err != nil {
+		return err
+	}
+	for i, id := range ids {
+		if err := qtx.AddProjectWorkflowBinding(ctx, db.AddProjectWorkflowBindingParams{
+			WorkspaceID: wsUUID,
+			ProjectID:   projectID,
+			WorkflowID:  id,
+			Position:    int32(i),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetIssueWorkflowHandoffRequest is a column's handoff. CopyForProjectID,
@@ -1284,6 +1459,32 @@ func (h *Handler) saveHandoffOnProjectCopy(w http.ResponseWriter, r *http.Reques
 	}
 	updated, err := qtx.SetProjectWorkflow(ctx, db.SetProjectWorkflowParams{ID: project.ID, WorkspaceID: source.WorkspaceID, WorkflowID: row.ID})
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save handoff")
+		return
+	}
+	// The copy takes over the project's default workflow (MUL-12100): the
+	// binding list moves the copy to the front, dropping the copy from any
+	// later slot and keeping the source's other entries behind it. A project
+	// that predates binding rows contributes its alias, which the copy
+	// replaces wholesale.
+	current, err := qtx.ListProjectWorkflowBindings(ctx, db.ListProjectWorkflowBindingsParams{ProjectID: project.ID, WorkspaceID: source.WorkspaceID})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save handoff")
+		return
+	}
+	nextIDs := make([]pgtype.UUID, 0, len(current)+1)
+	nextIDs = append(nextIDs, row.ID)
+	for _, b := range current {
+		if b.WorkflowID != row.ID && b.WorkflowID != source.ID {
+			nextIDs = append(nextIDs, b.WorkflowID)
+		}
+	}
+	if len(current) == 0 && source.ID != row.ID {
+		// Legacy alias-only project: the source it pointed at becomes an
+		// entry behind the copy, exactly as the legacy switch leaves it.
+		nextIDs = append(nextIDs, source.ID)
+	}
+	if err := writeProjectWorkflowBindings(ctx, qtx, project.ID, source.WorkspaceID, nextIDs); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save handoff")
 		return
 	}

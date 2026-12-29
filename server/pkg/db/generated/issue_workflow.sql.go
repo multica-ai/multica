@@ -11,18 +11,101 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countIssuesOnWorkflow = `-- name: CountIssuesOnWorkflow :one
+SELECT COUNT(*)::bigint FROM issue
+WHERE workspace_id = $1::uuid
+  AND workflow_id = $2::uuid
+`
+
+type CountIssuesOnWorkflowParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	WorkflowID  pgtype.UUID `json:"workflow_id"`
+}
+
+// Issues across the workspace that BELONG to the workflow (created inside
+// it). Deleting a workflow also refuses while any of these remain, even
+// where no project lists it as a binding anymore.
+func (q *Queries) CountIssuesOnWorkflow(ctx context.Context, arg CountIssuesOnWorkflowParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countIssuesOnWorkflow, arg.WorkspaceID, arg.WorkflowID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countProjectDefaultIssuesByStatus = `-- name: CountProjectDefaultIssuesByStatus :many
+SELECT status, COUNT(*)::bigint AS issue_count
+FROM issue
+WHERE workspace_id = $1::uuid
+  AND project_id = ANY($2::uuid[])
+  AND workflow_id IS NULL
+GROUP BY status
+ORDER BY status
+`
+
+type CountProjectDefaultIssuesByStatusParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ProjectIds  []pgtype.UUID `json:"project_ids"`
+}
+
+type CountProjectDefaultIssuesByStatusRow struct {
+	Status     string `json:"status"`
+	IssueCount int64  `json:"issue_count"`
+}
+
+// Status census of the project's NULL-workflow issues: the ones that follow
+// the project's default workflow at read time. Used to plan the legacy
+// workflow-switch alias, which moves only issues that follow the default and
+// leaves every issue bound to another workflow alone.
+func (q *Queries) CountProjectDefaultIssuesByStatus(ctx context.Context, arg CountProjectDefaultIssuesByStatusParams) ([]CountProjectDefaultIssuesByStatusRow, error) {
+	rows, err := q.db.Query(ctx, countProjectDefaultIssuesByStatus, arg.WorkspaceID, arg.ProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountProjectDefaultIssuesByStatusRow{}
+	for rows.Next() {
+		var i CountProjectDefaultIssuesByStatusRow
+		if err := rows.Scan(&i.Status, &i.IssueCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countProjectIssuesByStatus = `-- name: CountProjectIssuesByStatus :many
 SELECT status, COUNT(*)::bigint AS issue_count
 FROM issue
 WHERE workspace_id = $1::uuid
   AND project_id = ANY($2::uuid[])
+  AND (
+    workflow_id = $3::uuid
+    OR (
+      workflow_id IS NULL
+      AND COALESCE(
+        (
+          SELECT pw.workflow_id FROM project_workflow pw
+          WHERE pw.project_id = issue.project_id
+          ORDER BY pw.position, pw.workflow_id
+          LIMIT 1
+        ),
+        (SELECT p.workflow_id FROM project p WHERE p.id = issue.project_id),
+        COALESCE($4::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+      ) = $3::uuid
+    )
+  )
 GROUP BY status
 ORDER BY status
 `
 
 type CountProjectIssuesByStatusParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	ProjectIds  []pgtype.UUID `json:"project_ids"`
+	WorkspaceID       pgtype.UUID   `json:"workspace_id"`
+	ProjectIds        []pgtype.UUID `json:"project_ids"`
+	MemberWorkflowID  pgtype.UUID   `json:"member_workflow_id"`
+	DefaultWorkflowID pgtype.UUID   `json:"default_workflow_id"`
 }
 
 type CountProjectIssuesByStatusRow struct {
@@ -30,10 +113,20 @@ type CountProjectIssuesByStatusRow struct {
 	IssueCount int64  `json:"issue_count"`
 }
 
-// Status census for a workflow switch or step removal, including terminal
-// issues: every issue of the project must end on a status its workflow lists.
+// Status census of the issues that BELONG to workflow member_workflow_id in
+// the given projects: issues created inside it, plus the legacy NULL rows
+// whose project's default binding resolves to it. A default_workflow_id of
+// NULL (the workspace has not stored its Default row yet) falls back to a
+// sentinel no workflow matches, so unbound NULL issues are excluded rather
+// than attributed to a workflow that has no row. Used to plan a workflow
+// edit that removes statuses.
 func (q *Queries) CountProjectIssuesByStatus(ctx context.Context, arg CountProjectIssuesByStatusParams) ([]CountProjectIssuesByStatusRow, error) {
-	rows, err := q.db.Query(ctx, countProjectIssuesByStatus, arg.WorkspaceID, arg.ProjectIds)
+	rows, err := q.db.Query(ctx, countProjectIssuesByStatus,
+		arg.WorkspaceID,
+		arg.ProjectIds,
+		arg.MemberWorkflowID,
+		arg.DefaultWorkflowID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -341,9 +434,14 @@ const listProjectsUsingDefaultIssueWorkflow = `-- name: ListProjectsUsingDefault
 SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
 WHERE workspace_id = $1::uuid
   AND workflow_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM project_workflow pw WHERE pw.project_id = project.id
+  )
 ORDER BY created_at, id
 `
 
+// Projects whose default workflow is the Default row: no named workflow
+// alias and no binding list at all.
 func (q *Queries) ListProjectsUsingDefaultIssueWorkflow(ctx context.Context, workspaceID pgtype.UUID) ([]Project, error) {
 	rows, err := q.db.Query(ctx, listProjectsUsingDefaultIssueWorkflow, workspaceID)
 	if err != nil {
@@ -410,7 +508,14 @@ func (q *Queries) ListProjectsUsingDefaultIssueWorkflow(ctx context.Context, wor
 const listProjectsUsingIssueWorkflow = `-- name: ListProjectsUsingIssueWorkflow :many
 SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
 WHERE workspace_id = $1::uuid
-  AND workflow_id = $2::uuid
+  AND (
+    workflow_id = $2::uuid
+    OR EXISTS (
+      SELECT 1 FROM project_workflow pw
+      WHERE pw.project_id = project.id
+        AND pw.workflow_id = $2::uuid
+    )
+  )
 ORDER BY created_at, id
 `
 
@@ -419,6 +524,9 @@ type ListProjectsUsingIssueWorkflowParams struct {
 	WorkflowID  pgtype.UUID `json:"workflow_id"`
 }
 
+// Projects that use the workflow: the legacy single-workflow alias, or any
+// binding entry. A project's list is ordered, so "using" never means
+// "defaulting to".
 func (q *Queries) ListProjectsUsingIssueWorkflow(ctx context.Context, arg ListProjectsUsingIssueWorkflowParams) ([]Project, error) {
 	rows, err := q.db.Query(ctx, listProjectsUsingIssueWorkflow, arg.WorkspaceID, arg.WorkflowID)
 	if err != nil {
@@ -545,7 +653,7 @@ func (q *Queries) LockProjectForWorkflowChange(ctx context.Context, arg LockProj
 	return i, err
 }
 
-const remapProjectIssueStatus = `-- name: RemapProjectIssueStatus :many
+const remapProjectDefaultIssueStatus = `-- name: RemapProjectDefaultIssueStatus :many
 UPDATE issue AS i SET
     status = $1::text,
     duplicate_of_issue_id = NULL,
@@ -562,24 +670,22 @@ WHERE i.workspace_id = $2::uuid
   AND i.project_id = ANY($3::uuid[])
   AND i.status = $4::text
   AND i.status <> $1::text
-RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at
+  AND i.workflow_id IS NULL
+RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.workflow_id
 `
 
-type RemapProjectIssueStatusParams struct {
+type RemapProjectDefaultIssueStatusParams struct {
 	ToStatus    string        `json:"to_status"`
 	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 	ProjectIds  []pgtype.UUID `json:"project_ids"`
 	FromStatus  string        `json:"from_status"`
 }
 
-// Moves every issue of the given projects from one status to another as part
-// of an administrative workflow change. Mirrors UpdateIssueStatus: the issue
-// is re-ranked to the top of its new column, the revision advances, and a
-// duplicate mark only survives cancelled -> cancelled (never the case here,
-// because from and to differ). It deliberately touches nothing else, so it
-// never hands an issue off or starts a run.
-func (q *Queries) RemapProjectIssueStatus(ctx context.Context, arg RemapProjectIssueStatusParams) ([]Issue, error) {
-	rows, err := q.db.Query(ctx, remapProjectIssueStatus,
+// Moves the project's NULL-workflow issues — the ones that follow its
+// default workflow — from one status to another, as the legacy workflow
+// switch alias does. Issues bound to another workflow keep theirs.
+func (q *Queries) RemapProjectDefaultIssueStatus(ctx context.Context, arg RemapProjectDefaultIssueStatusParams) ([]Issue, error) {
+	rows, err := q.db.Query(ctx, remapProjectDefaultIssueStatus,
 		arg.ToStatus,
 		arg.WorkspaceID,
 		arg.ProjectIds,
@@ -626,6 +732,121 @@ func (q *Queries) RemapProjectIssueStatus(ctx context.Context, arg RemapProjectI
 			&i.RequesterUserID,
 			&i.DescriptionRevision,
 			&i.StatusChangedAt,
+			&i.WorkflowID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const remapProjectIssueStatus = `-- name: RemapProjectIssueStatus :many
+UPDATE issue AS i SET
+    status = $1::text,
+    duplicate_of_issue_id = NULL,
+    position = (
+        SELECT COALESCE(MIN(target.position), 0) - 1
+        FROM issue AS target
+        WHERE target.workspace_id = i.workspace_id
+          AND target.status = $1::text
+    ),
+    revision = i.revision + 1,
+    last_activity_at = GREATEST(COALESCE(i.last_activity_at, i.updated_at), now()),
+    updated_at = now()
+WHERE i.workspace_id = $2::uuid
+  AND i.project_id = ANY($3::uuid[])
+  AND i.status = $4::text
+  AND i.status <> $1::text
+  AND (
+    i.workflow_id = $5::uuid
+    OR (
+      i.workflow_id IS NULL
+      AND COALESCE(
+        (
+          SELECT pw.workflow_id FROM project_workflow pw
+          WHERE pw.project_id = i.project_id
+          ORDER BY pw.position, pw.workflow_id
+          LIMIT 1
+        ),
+        (SELECT p.workflow_id FROM project p WHERE p.id = i.project_id),
+        COALESCE($6::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+      ) = $5::uuid
+    )
+  )
+RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, i.workflow_id
+`
+
+type RemapProjectIssueStatusParams struct {
+	ToStatus          string        `json:"to_status"`
+	WorkspaceID       pgtype.UUID   `json:"workspace_id"`
+	ProjectIds        []pgtype.UUID `json:"project_ids"`
+	FromStatus        string        `json:"from_status"`
+	MemberWorkflowID  pgtype.UUID   `json:"member_workflow_id"`
+	DefaultWorkflowID pgtype.UUID   `json:"default_workflow_id"`
+}
+
+// Moves issues that BELONG to workflow member_workflow_id of the given
+// projects from one status to another as part of an administrative workflow
+// change. Mirrors UpdateIssueStatus: the issue is re-ranked to the top of its
+// new column, the revision advances, and a duplicate mark only survives
+// cancelled -> cancelled (never the case here, because from and to differ).
+// It deliberately touches nothing else, so it never hands an issue off or
+// starts a run. The membership predicate mirrors CountProjectIssuesByStatus.
+func (q *Queries) RemapProjectIssueStatus(ctx context.Context, arg RemapProjectIssueStatusParams) ([]Issue, error) {
+	rows, err := q.db.Query(ctx, remapProjectIssueStatus,
+		arg.ToStatus,
+		arg.WorkspaceID,
+		arg.ProjectIds,
+		arg.FromStatus,
+		arg.MemberWorkflowID,
+		arg.DefaultWorkflowID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Issue{}
+	for rows.Next() {
+		var i Issue
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Title,
+			&i.Description,
+			&i.Status,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.CreatorType,
+			&i.CreatorID,
+			&i.ParentIssueID,
+			&i.AcceptanceCriteria,
+			&i.ContextRefs,
+			&i.Position,
+			&i.DueDate,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Number,
+			&i.ProjectID,
+			&i.OriginType,
+			&i.OriginID,
+			&i.FirstExecutedAt,
+			&i.StartDate,
+			&i.Metadata,
+			&i.Stage,
+			&i.Properties,
+			&i.Revision,
+			&i.LastActivityAt,
+			&i.TriageState,
+			&i.DuplicateOfIssueID,
+			&i.RequesterUserID,
+			&i.DescriptionRevision,
+			&i.StatusChangedAt,
+			&i.WorkflowID,
 		); err != nil {
 			return nil, err
 		}

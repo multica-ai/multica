@@ -4,7 +4,9 @@ import type { IssueWorkflow, IssueWorkflowStep } from "../types";
 import {
   issueStatusWorkflow,
   projectMoveMayHandOff,
+  projectBoundWorkflows,
   resolveProjectWorkflow,
+  resolveSelectedWorkflow,
   sharedWorkflowStatusKeys,
   stepHandsOff,
   statusAcceptsHandoff,
@@ -12,6 +14,7 @@ import {
   workflowMiddleKeys,
   workflowNextStatus,
   workflowStep,
+  workspaceWorkflowOptions,
 } from "./queries";
 
 const manual = (status_key: string): IssueWorkflowStep => ({ status_key, handler: { type: "none" }, instructions: "" });
@@ -167,5 +170,60 @@ describe("projectMoveMayHandOff", () => {
     const reviewing = { ...defaultWorkflow, steps: defaultWorkflow.steps.map((s) => (s.status_key === "in_review" ? lead : s)) };
     expect(projectMoveMayHandOff(reviewing, "drafting")).toBe(false);
     expect(projectMoveMayHandOff(reviewing, "in_review")).toBe(true);
+  });
+});
+
+describe("view workflow selection (MUL-12100)", () => {
+  const defaultWf = { ...defaultWorkflow, id: "wf-default", name: "Default" };
+  const contentWf = { ...defaultWorkflow, id: "wf-content", name: "Content", is_default: false };
+  const releaseWf = { ...defaultWorkflow, id: "wf-release", name: "Release", is_default: false };
+  const options = [contentWf, releaseWf, defaultWf];
+
+  it("keeps the remembered selection while it is still an option", () => {
+    expect(resolveSelectedWorkflow(options, "wf-release", "wf-content")?.id).toBe("wf-release");
+  });
+
+  it("falls back to the given default once the remembered one is gone", () => {
+    expect(resolveSelectedWorkflow(options, "wf-gone", "wf-content")?.id).toBe("wf-content");
+    expect(resolveSelectedWorkflow(options, null, "wf-release")?.id).toBe("wf-release");
+  });
+
+  it("settles on the first option without any valid reference", () => {
+    expect(resolveSelectedWorkflow(options, "wf-gone", "wf-gone")?.id).toBe("wf-content");
+    expect(resolveSelectedWorkflow(options, null, null)?.id).toBe("wf-content");
+  });
+
+  it("resolves to null while no option exists", () => {
+    expect(resolveSelectedWorkflow([], "wf-content", "wf-content")).toBeNull();
+  });
+});
+
+describe("project workflow bindings (MUL-12100)", () => {
+  const defaultWf = { ...defaultWorkflow, id: "wf-default", name: "Default" };
+  const contentWf = { ...defaultWorkflow, id: "wf-content", name: "Content", is_default: false };
+
+  it("orders a project's workflows by its binding list", () => {
+    expect(
+      projectBoundWorkflows([defaultWf, contentWf], ["wf-content", "wf-default"]).map((w) => w.id),
+    ).toEqual(["wf-content", "wf-default"]);
+  });
+
+  it("skips bindings the workspace list does not know yet", () => {
+    expect(projectBoundWorkflows([defaultWf], ["wf-content", "wf-default"]).map((w) => w.id)).toEqual(["wf-default"]);
+  });
+
+  it("is empty while either side is still loading", () => {
+    expect(projectBoundWorkflows(undefined, ["wf-default"])).toEqual([]);
+    expect(projectBoundWorkflows([defaultWf], undefined)).toEqual([]);
+  });
+
+  it("sorts workspace workflow options by name", () => {
+    const zebra = { ...defaultWorkflow, id: "wf-zebra", name: "Zebra", is_default: false };
+    expect(workspaceWorkflowOptions([zebra, defaultWf, contentWf]).map((w) => w.id)).toEqual([
+      "wf-content",
+      "wf-default",
+      "wf-zebra",
+    ]);
+    expect(workspaceWorkflowOptions(undefined)).toEqual([]);
   });
 });

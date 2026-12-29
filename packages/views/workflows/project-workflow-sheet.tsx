@@ -1,17 +1,29 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Settings, Workflow } from "@multica/ui/icons";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Plus,
+  Settings,
+  Trash2,
+  Workflow,
+} from "@multica/ui/icons";
+import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
+  issueWorkflowKeys,
   resolveProjectWorkflow,
   statusAcceptsHandoff,
   useIssueWorkflows,
+  useProjectWorkflowBindings,
 } from "@multica/core/issue-workflows";
+import { api, clientErrorMessage } from "@multica/core/api";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { projectListOptions } from "@multica/core/projects/queries";
+import { projectKeys, projectListOptions } from "@multica/core/projects/queries";
 import type { IssueWorkflow, Project } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -139,6 +151,7 @@ export function ProjectWorkflowSheet({
             )}
           </div>
         )}
+        <ProjectWorkflowBindings project={project} canManage={canManageProject} />
         <ol className="space-y-1.5">
           {workflow.steps.map((step) => (
             <FlowRow
@@ -156,6 +169,140 @@ export function ProjectWorkflowSheet({
         {dialog}
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * The project's ordered workflow bindings (MUL-12100), listed in binding
+ * order with the default first. Admins and the project's lead reorder, add
+ * and remove — including from an empty list, so a project that never bound
+ * a workflow can add its first one here; every other member reads the list.
+ * Each edit saves the whole list: the server refuses removing a workflow
+ * that still holds issues.
+ */
+function ProjectWorkflowBindings({ project, canManage }: { project: Project; canManage: boolean }) {
+  const { t } = useT("issues");
+  const wsId = useWorkspaceId();
+  const qc = useQueryClient();
+  const { workflows: workspaceWorkflows } = useIssueWorkflows(wsId);
+  const { workflows: bound, isLoaded } = useProjectWorkflowBindings(wsId, project.id);
+  const [saving, setSaving] = useState(false);
+
+  // Managers see the empty section too: a project that has never bound a
+  // workflow needs the add entry here, and its first binding becomes the
+  // default. Members with read access have nothing to list yet.
+  if (!isLoaded || (bound.length === 0 && !canManage)) return null;
+
+  const save = async (nextIds: string[]) => {
+    setSaving(true);
+    try {
+      await api.setProjectWorkflowBindings(project.id, nextIds);
+      // The binding write moves the default role, so every surface reading
+      // bindings, projects, or the issue rows they narrow refreshes at once.
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: issueWorkflowKeys.all(wsId) }),
+        qc.invalidateQueries({ queryKey: projectKeys.all(wsId) }),
+      ]);
+    } catch (err) {
+      toast.error(clientErrorMessage(err) ?? t(($) => $.workflows.project.error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const ids = bound.map((workflow) => workflow.id);
+  const reorder = (from: number, to: number) => {
+    if (to < 0 || to >= ids.length) return;
+    const next = [...ids];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved!);
+    void save(next);
+  };
+  const unbound = workspaceWorkflows.filter((workflow) => !ids.includes(workflow.id));
+
+  return (
+    <section aria-label={t(($) => $.workflows.bindings.title)} className="space-y-1.5">
+      <h3 className="text-caption font-medium text-muted-foreground">
+        {t(($) => $.workflows.bindings.title)}
+      </h3>
+      <ol className="space-y-1">
+        {bound.map((workflow, index) => (
+          <li
+            key={workflow.id}
+            className="flex items-center gap-2 rounded-lg border border-surface-border px-3 py-2"
+          >
+            <Workflow aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-body font-medium">{workflow.name}</span>
+            {index === 0 && (
+              <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">
+                {t(($) => $.workflows.project.default_badge)}
+              </span>
+            )}
+            {canManage && (
+              <span className="flex shrink-0 items-center gap-0.5">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={saving || index === 0}
+                  aria-label={t(($) => $.workflows.bindings.move_up)}
+                  onClick={() => reorder(index, index - 1)}
+                >
+                  <ChevronUp aria-hidden />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={saving || index === bound.length - 1}
+                  aria-label={t(($) => $.workflows.bindings.move_down)}
+                  onClick={() => reorder(index, index + 1)}
+                >
+                  <ChevronDown aria-hidden />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={saving || bound.length <= 1}
+                  aria-label={t(($) => $.workflows.bindings.remove)}
+                  onClick={() => void save(ids.filter((id) => id !== workflow.id))}
+                >
+                  <Trash2 aria-hidden />
+                </Button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {canManage && unbound.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            disabled={saving}
+            render={
+              <Button variant="outline" size="xs">
+                <Plus aria-hidden />
+                {t(($) => $.workflows.bindings.add)}
+              </Button>
+            }
+          />
+          <DropdownMenuContent align="start" className="w-64">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{t(($) => $.workflows.bindings.add_title)}</DropdownMenuLabel>
+              {unbound.map((workflow) => (
+                <DropdownMenuItem
+                  key={workflow.id}
+                  onClick={() => void save([...ids, workflow.id])}
+                >
+                  <Workflow className="size-3.5" />
+                  <span className="flex-1 truncate">{workflow.name}</span>
+                  <span className="ml-3 text-caption text-muted-foreground">
+                    {t(($) => $.workflows.settings.statuses, { count: workflow.steps.length })}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </section>
   );
 }
 

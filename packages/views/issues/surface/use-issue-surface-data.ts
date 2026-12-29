@@ -21,7 +21,8 @@ import {
   type AdvancedFilterGroup,
   type DueDateFilter,
 } from "@multica/core/issues/stores/filter-tree";
-import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
+import { issueBelongsToWorkflow, workflowColumns } from "../utils/workflow-columns";
+import { useIssueWorkflows } from "@multica/core/issue-workflows";
 import { issueBehavesAsAny, statusColumnKeys, visibleStatusKeys } from "@multica/core/issues";
 import type {
   IssueRelationFilter,
@@ -116,6 +117,7 @@ export function useIssueSurfaceData({
   flatListBranches,
   serverGroupBranches,
   ganttShowCompleted,
+  selectedWorkflowId,
   assigneeTypeFilter,
   statusFilters,
   hiddenStatusKeys,
@@ -156,6 +158,9 @@ export function useIssueSurfaceData({
   /** Gantt's "show completed" display toggle. The canvas hides done/cancelled
    *  rows without it, so the working scope has to honour it too. */
   ganttShowCompleted: boolean;
+  /** The view's selected workflow (MUL-12100); null while unknown, which
+   *  leaves the pre-selection behavior in place. */
+  selectedWorkflowId: string | null;
   assigneeTypeFilter: WorkspaceIssueActorKind;
   statusFilters: IssueStatus[];
   hiddenStatusKeys: IssueStatus[];
@@ -250,11 +255,31 @@ export function useIssueSurfaceData({
         ? serverGroupBranches.issues
         : EMPTY_ISSUES;
 
+  // The view's selected workflow (MUL-12100) drives the columns and the
+  // Gantt window's membership.
+  const { workflows: switchWorkflows } = useIssueWorkflows(wsId);
+  const selectedWorkflow = useMemo(
+    () =>
+      selectedWorkflowId
+        ? switchWorkflows.find((w) => w.id === selectedWorkflowId) ?? null
+        : null,
+    [selectedWorkflowId, switchWorkflows],
+  );
+
   // Status branches already reflect the visible category set chosen by the
   // controller. Cancelled is hidden for a new view, but remains a first-class
   // branch once the user restores it or selects it explicitly in a status
   // filter; no client-only exclusion happens here.
-  const ganttIssues = ganttIssuesQuery.data ?? EMPTY_ISSUES;
+  // The Gantt window is the one fetch the Table spec's `workflow_id` filter
+  // cannot narrow, so membership applies here against the same predicate the
+  // server uses (MUL-12100).
+  const ganttIssues = useMemo(() => {
+    const raw = ganttIssuesQuery.data ?? EMPTY_ISSUES;
+    if (!selectedWorkflowId) return raw;
+    return raw.filter((issue) =>
+      issueBelongsToWorkflow(issue, selectedWorkflowId, switchWorkflows, projects),
+    );
+  }, [ganttIssuesQuery.data, projects, selectedWorkflowId, switchWorkflows]);
   const surfaceIssues = usesGantt
     ? ganttIssues
     : usesTable
@@ -430,19 +455,17 @@ export function useIssueSurfaceData({
   );
 
   const catalog = useIssueStatuses(wsId);
-  // Columns follow the project's workflow, or Default outside a project.
-  // (MUL-7420)
+  // The view's selected workflow (MUL-12100) drives the columns: an explicit
+  // exact-key status filter overrides the columns, as it overrides hidden
+  // ones; Display's show/hide list always follows the selection.
   const statusNegated = negatedFilters.includes("status");
   const columnStatus = useMemo(
     () => statusColumnFilter(statusFilters, statusNegated, advancedFilter, hiddenStatusKeys),
     [advancedFilter, hiddenStatusKeys, statusFilters, statusNegated],
   );
-  const { workflow: projectWorkflow } = useColumnWorkflow(
-    wsId,
-    projectId,
-    columnStatus.statuses.length > 0 && !columnStatus.negated,
-  );
-  const { workflow: scopeWorkflow } = useColumnWorkflow(wsId, projectId, false);
+  const hasPositiveStatusFilter = columnStatus.statuses.length > 0 && !columnStatus.negated;
+  const projectWorkflow = hasPositiveStatusFilter ? null : selectedWorkflow;
+  const scopeWorkflow = selectedWorkflow;
 
   const visibleStatuses = useMemo<IssueStatus[]>(() => {
     // An explicit exact-key filter wins over hidden column preferences.

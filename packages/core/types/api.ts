@@ -33,6 +33,10 @@ export interface CreateIssueRequest {
   chat_session_model?: string;
   /** Ask the server to derive a concise title from `description` when `title` is empty. */
   auto_title?: boolean;
+  /** Bind the new issue to a project workflow at creation (MUL-12100).
+   *  Must be one of the project's bound workflows; omitted means the
+   *  project's default (first binding). Ignored without a project. */
+  workflow_id?: string;
 }
 
 export interface CreateCommentSubIssueManualRequest {
@@ -382,6 +386,9 @@ export interface IssueTableFilters {
    *  (`/api/issues/unread`). An explicit empty list matches nothing. */
   unread_issue_ids?: string[];
   include_sub_issues?: boolean;
+  /** Narrow to one workflow (MUL-12100): issues created inside it, plus
+   *  default-following issues whose project default resolves to it. */
+  workflow_id?: string;
 }
 
 export type IssueTableSortField =

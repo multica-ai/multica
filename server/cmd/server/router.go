@@ -2769,6 +2769,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/archive", h.ArchiveProject)
 					r.Post("/restore", h.RestoreProject)
 					r.Post("/workflow", h.SetProjectWorkflow)
+					// Ordered workflow bindings (MUL-12100). The legacy
+					// /workflow switch above stays as the default-workflow
+					// alias its existing callers use.
+					r.Get("/workflows", h.ListProjectWorkflowBindings)
+					r.Put("/workflows", h.SetProjectWorkflowBindings)
 					r.Get("/members", h.ListProjectMembers)
 					r.Post("/members", h.AddProjectMembers)
 					r.Delete("/members/{userId}", h.RemoveProjectMember)

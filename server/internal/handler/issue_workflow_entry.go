@@ -48,7 +48,20 @@ type workflowHandoff struct {
 // move the issue from the step it works on. It returns the handoff that write
 // triggers, or nil.
 func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
-	def, project, err := issueworkflow.ForProject(ctx, h.Queries, prev.WorkspaceID, params.ProjectID)
+	// The workflow the write validates against (MUL-12100): an issue that
+	// keeps its project answers to the workflow it belongs to — its own
+	// membership, else its project's default binding; a project move answers
+	// to the target project's default workflow, and the move clears the
+	// membership so the issue follows that default from then on.
+	projectMoving := params.ProjectID != prev.ProjectID
+	var def *issueworkflow.Definition
+	var project db.Project
+	var err error
+	if projectMoving {
+		def, project, err = issueworkflow.ForProject(ctx, h.Queries, prev.WorkspaceID, params.ProjectID)
+	} else {
+		def, project, err = issueworkflow.ForIssue(ctx, h.Queries, prev)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +78,8 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params 
 		}
 		return nil, issueworkflow.CheckStatusOutsideProject(outside, params.Status.String)
 	}
-	projectMoving := params.ProjectID != prev.ProjectID
+	// projectMoving was resolved above; the workflow it selected already
+	// accounts for the move.
 	if projectMoving && !statusExplicit && !def.IsDefault && !def.Has(prev.Status) {
 		target := issueworkflow.MoveTarget(*def, prev.Status, func(key string) string {
 			return issuestatus.Category(ctx, h.Queries, prev.WorkspaceID, key)
@@ -395,7 +409,7 @@ func (h *Handler) assigneeActiveRuns(ctx context.Context, issue db.Issue) []db.L
 // that does not advertise protocol.DaemonCapabilityWorkflowStatusMapV1; see
 // BriefInput.
 func (h *Handler) claimProjectWorkflow(ctx context.Context, issue db.Issue, task *db.AgentTaskQueue, legacyRuntimeRules, stepCommands bool) *TaskProjectWorkflowData {
-	def, project, err := issueworkflow.ForProject(ctx, h.Queries, issue.WorkspaceID, issue.ProjectID)
+	def, project, err := issueworkflow.ForIssue(ctx, h.Queries, issue)
 	if err != nil {
 		slog.Warn("task claim: failed to load project workflow for brief injection",
 			"issue_id", uuidToString(issue.ID), "error", err)

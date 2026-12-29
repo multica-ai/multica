@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -99,6 +100,10 @@ type issueTableFiltersRequest struct {
 	Creators          []issueTableActorRef `json:"creators,omitempty"`
 	ProjectIDs        []string             `json:"project_ids,omitempty"`
 	IncludeNoProject  bool                 `json:"include_no_project,omitempty"`
+	// WorkflowID narrows to the issues that BELONG to one workflow
+	// (MUL-12100): created inside it, or — the legacy NULL rows — following
+	// their project's default binding which resolves to it.
+	WorkflowID       string               `json:"workflow_id,omitempty"`
 	// ProjectStatuses filters on the parent project's lifecycle status
 	// (`validProjectStatuses`), independently of ProjectIDs.
 	ProjectStatuses []string `json:"project_statuses,omitempty"`
@@ -738,6 +743,34 @@ func (h *Handler) compileIssueTableQuery(w http.ResponseWriter, r *http.Request,
 			ors = append(ors, "i.project_id IS NULL")
 		}
 		appendFilter("project_ids", "("+strings.Join(ors, " OR ")+")")
+	}
+
+	// Workflow membership (MUL-12100): issues created inside the chosen
+	// workflow, plus the legacy NULL-workflow rows whose project's default
+	// binding resolves to it — the same membership predicate the workflow
+	// census and remap queries use. The workspace Default row's id attributes
+	// unbound projects' NULL rows; a project with neither a binding nor an
+	// alias can only match when the chosen workflow IS that Default.
+	if spec.Filters.WorkflowID != "" {
+		wfUUID, err := util.ParseUUID(spec.Filters.WorkflowID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid filters.workflow_id")
+			return issueTableSQL{}, false
+		}
+		defaultRow, err := issueworkflow.EnsureDefault(r.Context(), h.Queries, workspaceUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve the default workflow")
+			return issueTableSQL{}, false
+		}
+		wfRef := addArg(wfUUID)
+		defaultRef := addArg(defaultRow.ID)
+		where = append(where, fmt.Sprintf(
+			"(i.workflow_id = %[1]s OR (i.workflow_id IS NULL AND COALESCE(("+
+				"SELECT pw.workflow_id FROM project_workflow pw WHERE pw.project_id = i.project_id ORDER BY pw.position, pw.workflow_id LIMIT 1), "+
+				"(SELECT p.workflow_id FROM project p WHERE p.id = i.project_id), "+
+				"COALESCE(%[2]s::uuid, '00000000-0000-0000-0000-000000000000'::uuid)) = %[1]s))",
+			wfRef, defaultRef,
+		))
 	}
 
 	if len(spec.Filters.ProjectStatuses) > 0 {

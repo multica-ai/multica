@@ -121,7 +121,7 @@ func (h *Handler) normalizeAndValidateReplyActions(
 }
 
 func (h *Handler) checkReplyActionWorkflowStatus(w http.ResponseWriter, r *http.Request, issue db.Issue, statusKey string) bool {
-	def, _, err := issueworkflow.ForProject(r.Context(), h.Queries, issue.WorkspaceID, issue.ProjectID)
+	def, _, err := issueworkflow.ForIssue(r.Context(), h.Queries, issue)
 	if err != nil {
 		slog.Error("create comment: resolve project workflow for reply action", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to validate reply action status")

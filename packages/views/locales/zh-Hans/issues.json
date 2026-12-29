@@ -586,6 +586,7 @@
     "prop_start_date": "开始日期",
     "prop_due_date": "截止日期",
     "prop_project": "项目",
+    "prop_workflow": "工作流",
     "prop_labels": "标签",
     "activity_section": "动态",
     "subscribe": "订阅",
@@ -1838,6 +1839,15 @@
   },
   "workflows": {
     "default_name": "默认",
+    "switch_label": "工作流",
+    "bindings": {
+      "title": "已绑定工作流",
+      "move_up": "上移",
+      "move_down": "下移",
+      "remove": "移除",
+      "add": "添加工作流",
+      "add_title": "添加绑定工作流"
+    },
     "default_summary": "全部状态，不自动交接",
     "hands_off_to": "交给 {{name}}",
     "not_in_workflow": "\"{{name}}\"里没有这个状态",

@@ -411,6 +411,14 @@ export interface IssueViewState {
   tableCollapsedParents: string[];
   tableHierarchy: boolean;
   tableCalculation: TableCalculation;
+  /**
+   * The workflow a multi-workflow view narrows to (MUL-12100): its id, or
+   * null for the context's default (a project's first binding, else the
+   * workspace Default). Persisted per user per view; NOT part of a saved
+   * view's query, and never counted in the filter badge.
+   */
+  workflowId: string | null;
+  setWorkflowId: (workflowId: string | null) => void;
   setViewMode: (mode: ViewMode) => void;
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
@@ -518,6 +526,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   tableCollapsedParents: [],
   tableHierarchy: true,
   tableCalculation: "none",
+  workflowId: null,
 
   setViewMode: (mode) =>
     set((state) => ({
@@ -531,6 +540,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
       ),
     })),
   setGanttZoom: (zoom) => set({ ganttZoom: zoom }),
+  setWorkflowId: (workflowId) => set({ workflowId }),
   toggleGanttShowCompleted: () =>
     set((state) => ({ ganttShowCompleted: !state.ganttShowCompleted })),
   setGrouping: (grouping) =>
@@ -894,6 +904,7 @@ export const viewStorePersistOptions = (name: string) => ({
     tableCollapsedParents: state.tableCollapsedParents,
     tableHierarchy: state.tableHierarchy,
     tableCalculation: state.tableCalculation,
+    workflowId: state.workflowId,
   }),
   // Default Zustand merge is shallow, so a persisted `cardProperties` snapshot
   // saved before a new toggle was introduced wins entirely and the new key is

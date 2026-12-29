@@ -7,6 +7,7 @@ import { ProjectWorkflowSheet } from "./project-workflow-sheet";
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   permissions: { canCreateWorkflow: true, canEditWorkflow: false, canManageProject: true },
+  bindings: { workflows: [] as IssueWorkflow[], isLoaded: true },
 }));
 
 const releaseWorkflow = {
@@ -22,7 +23,10 @@ const releaseWorkflow = {
   updated_at: "",
 } as unknown as IssueWorkflow;
 
-vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: [] }) }));
+vi.mock("@tanstack/react-query", () => ({
+  useQuery: () => ({ data: [] }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
 vi.mock("@multica/core/api", () => ({ api: {}, clientErrorMessage: () => null }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 vi.mock("@multica/core/paths", () => ({ useWorkspacePaths: () => ({ settings: () => "/settings" }) }));
@@ -36,6 +40,8 @@ vi.mock("@multica/core/issue-workflows", () => ({
   statusAcceptsHandoff: () => true,
   handoffStepCount: () => 0,
   useSetProjectWorkflow: () => ({ isPending: false, mutateAsync: vi.fn() }),
+  useProjectWorkflowBindings: () => mocks.bindings,
+  issueWorkflowKeys: { all: (wsId: string) => ["issue-workflows", wsId] },
 }));
 vi.mock("../navigation", () => ({ useNavigation: () => ({ push: mocks.push }) }));
 vi.mock("./permissions", () => ({ useWorkflowPermissions: () => mocks.permissions }));
@@ -51,6 +57,7 @@ const project = { id: "project-1", title: "Launch", workflow_id: "wf-release" } 
 beforeEach(() => {
   mocks.push.mockReset();
   mocks.permissions = { canCreateWorkflow: true, canEditWorkflow: false, canManageProject: true };
+  mocks.bindings = { workflows: [releaseWorkflow], isLoaded: true };
 });
 afterEach(cleanup);
 
@@ -82,5 +89,21 @@ describe("ProjectWorkflowSheet", () => {
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(mocks.push).toHaveBeenCalledWith("/settings?tab=workflows");
+  });
+
+  it("keeps the add entry for managers when nothing is bound yet", () => {
+    mocks.bindings = { workflows: [], isLoaded: true };
+    renderWithI18n(<ProjectWorkflowSheet project={project} open onOpenChange={vi.fn()} />);
+
+    expect(screen.getByText("Bound workflows")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Add workflow/ })).toBeInTheDocument();
+  });
+
+  it("hides the empty binding list from members who cannot manage", () => {
+    mocks.bindings = { workflows: [], isLoaded: true };
+    mocks.permissions = { canCreateWorkflow: true, canEditWorkflow: false, canManageProject: false };
+    renderWithI18n(<ProjectWorkflowSheet project={project} open onOpenChange={vi.fn()} />);
+
+    expect(screen.queryByText("Bound workflows")).not.toBeInTheDocument();
   });
 });

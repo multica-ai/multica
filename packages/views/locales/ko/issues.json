@@ -586,6 +586,7 @@
     "prop_start_date": "시작일",
     "prop_due_date": "마감일",
     "prop_project": "프로젝트",
+    "prop_workflow": "워크플로",
     "prop_labels": "라벨",
     "activity_section": "활동",
     "subscribe": "구독",
@@ -1838,6 +1839,15 @@
   },
   "workflows": {
     "default_name": "Default",
+    "switch_label": "워크플로",
+    "bindings": {
+      "title": "바인딩된 워크플로",
+      "move_up": "위로 이동",
+      "move_down": "아래로 이동",
+      "remove": "제거",
+      "add": "워크플로 추가",
+      "add_title": "워크플로 바인딩"
+    },
     "default_summary": "모든 상태, 인계 없음",
     "hands_off_to": "{{name}}에게 인계",
     "not_in_workflow": "{{name}}에 이 상태가 없습니다",

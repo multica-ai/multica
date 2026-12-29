@@ -560,6 +560,7 @@
     "prop_start_date": "Fecha de inicio",
     "prop_due_date": "Fecha de entrega",
     "prop_project": "Proyecto",
+    "prop_workflow": "Flujo de trabajo",
     "prop_labels": "Etiquetas",
     "activity_section": "Actividad",
     "subscribe": "Suscribirse",
@@ -1916,6 +1917,15 @@
   },
   "workflows": {
     "default_name": "Predeterminado",
+    "switch_label": "Flujo de trabajo",
+    "bindings": {
+      "title": "Flujos de trabajo vinculados",
+      "move_up": "Subir",
+      "move_down": "Bajar",
+      "remove": "Quitar",
+      "add": "Añadir flujo de trabajo",
+      "add_title": "Añadir flujo vinculado"
+    },
     "default_summary": "Todos los estados, sin traspasos",
     "hands_off_to": "Traspasa a {{name}}",
     "not_in_workflow": "No forma parte del flujo de trabajo {{name}}",

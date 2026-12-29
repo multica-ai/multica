@@ -18,7 +18,7 @@ import { agentTaskSnapshotOptions, workspaceWorkingAgentsOptions } from "@multic
 import { deriveIssueSurfaceActivity } from "./activity";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
-import { useColumnWorkflow, workflowColumns } from "../utils/workflow-columns";
+import { workflowColumns } from "../utils/workflow-columns";
 import { orderStatusesForList, statusFilterColumns, visibleStatusKeys } from "@multica/core/issues";
 import { todayDateOnly } from "@multica/core/issues/date";
 import { useIssueUnreadIds } from "@multica/core/issues/unread";
@@ -79,6 +79,7 @@ import {
   type MoveIssueUpdates,
 } from "./use-issue-surface-actions";
 import { useIssueSurfaceData } from "./use-issue-surface-data";
+import { useWorkflowSwitch, type WorkflowSwitch } from "./use-workflow-switch";
 import {
   useIssueStatusBranches,
   type IssueStatusPageState,
@@ -109,6 +110,9 @@ export interface IssueSurfaceController {
   scopeKey: string;
   projectId?: string;
   createDefaults: IssueCreateDefaults;
+  /** The view's workflow switch (MUL-12100): options, effective selection
+   *  and setter. The header renders it in the title dropdown. */
+  workflowSwitch: WorkflowSwitch;
   viewMode: IssueSurfaceMode;
   allowGantt: boolean;
   surfaceIssues: Issue[];
@@ -328,11 +332,19 @@ export function useIssueSurfaceController({
     () => statusColumnFilter(statusFilters, statusNegated, advancedFilter, hiddenStatusKeys),
     [advancedFilter, hiddenStatusKeys, statusFilters, statusNegated],
   );
-  const { workflow: projectWorkflow } = useColumnWorkflow(
-    wsId,
-    projectId,
-    columnStatus.statuses.length > 0 && !columnStatus.negated,
-  );
+  // The workflow switch (MUL-12100): a project surface offers the project's
+  // bindings in order, every other surface the whole workspace. The choice
+  // persists per user per view and drives the columns, the status option
+  // lists, and the `workflow_id` row filter.
+  const storedWorkflowId = useViewStore((s) => s.workflowId);
+  const setWorkflowId = useViewStore((s) => s.setWorkflowId);
+  const workflowSwitch = useWorkflowSwitch(wsId, projectId, storedWorkflowId, setWorkflowId);
+  const selectedWorkflow = workflowSwitch.selected;
+  const selectedWorkflowId = selectedWorkflow?.id ?? null;
+  const hasPositiveStatusFilter = columnStatus.statuses.length > 0 && !columnStatus.negated;
+  // Columns follow the selected workflow; an explicit exact-key status filter
+  // overrides the columns, as it overrides hidden ones.
+  const columnWorkflow = hasPositiveStatusFilter ? null : selectedWorkflow;
   const advancedTableFilter = useMemo(
     () => advancedFilterToTableQuery(advancedFilter),
     [advancedFilter],
@@ -403,8 +415,15 @@ export function useIssueSurfaceController({
   }, [allowedModes, fallbackMode, setViewMode, viewMode]);
 
   const resolvedCreateDefaults = useMemo(
-    () => ({ ...queryPlan.createDefaults, ...createDefaults }),
-    [createDefaults, queryPlan.createDefaults],
+    () => ({
+      ...queryPlan.createDefaults,
+      ...createDefaults,
+      // A new issue belongs to the view's selected workflow (MUL-12100).
+      // The create dialog still checks it against the project the user picks
+      // there and falls back to that project's default.
+      ...(selectedWorkflowId ? { workflow_id: selectedWorkflowId } : {}),
+    }),
+    [createDefaults, queryPlan.createDefaults, selectedWorkflowId],
   );
 
   // A preset resolves against the viewer's current day, so its range moves
@@ -514,9 +533,9 @@ export function useIssueSurfaceController({
           catalog,
           columnStatus.negated,
         ),
-        projectWorkflow,
+        columnWorkflow,
       ),
-    [catalog, columnStatus, projectWorkflow],
+    [catalog, columnStatus, columnWorkflow],
   );
 
   const serverStatuses = useMemo<IssueStatus[]>(
@@ -715,6 +734,9 @@ export function useIssueSurfaceController({
           ? { unread_issue_ids: [...unreadIssueIDs].sort() }
           : {}),
         include_sub_issues: showSubIssues,
+        // Narrow to the view's selected workflow (MUL-12100): members of it,
+        // plus the NULL rows whose project default resolves to it.
+        ...(selectedWorkflowId ? { workflow_id: selectedWorkflowId } : {}),
       },
       ...(debouncedActiveSearch ? { search: debouncedActiveSearch } : {}),
       sort: {
@@ -740,6 +762,7 @@ export function useIssueSurfaceController({
     projectStatusFilters,
     relationFilters,
     scope,
+    selectedWorkflowId,
     showSubIssues,
     sort.sort_by,
     sort.sort_direction,
@@ -984,6 +1007,7 @@ export function useIssueSurfaceController({
         dateParams,
         debouncedActiveSearch,
         flatVisibleStatuses,
+        selectedWorkflowId,
       ]),
     [
       advancedTableFilter,
@@ -1004,6 +1028,7 @@ export function useIssueSurfaceController({
       priorityFilters,
       projectStatusFilters,
       relationFilters,
+      selectedWorkflowId,
       showSubIssues,
       statusFilters,
       today,
@@ -1026,6 +1051,7 @@ export function useIssueSurfaceController({
     flatListBranches,
     serverGroupBranches,
     ganttShowCompleted,
+    selectedWorkflowId,
     assigneeTypeFilter: effectiveActorKind,
     statusFilters,
     hiddenStatusKeys,
@@ -1164,6 +1190,7 @@ export function useIssueSurfaceController({
     scopeKey,
     projectId,
     createDefaults: resolvedCreateDefaults,
+    workflowSwitch,
     viewMode: effectiveViewMode,
     allowGantt: allowedModes.has("gantt") && !!projectId,
     ...surfaceData,

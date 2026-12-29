@@ -72,6 +72,11 @@ type IssueCreateParams struct {
 	CreatorID     pgtype.UUID
 	ParentIssueID pgtype.UUID
 	ProjectID     pgtype.UUID
+	// WorkflowID is the workflow membership the new issue is created inside
+	// (MUL-12100); the caller has already validated it against the project's
+	// bindings. NULL follows the project's default workflow, which every
+	// entry point that does not offer a workflow picker keeps meaning.
+	WorkflowID    pgtype.UUID
 	StartDate     pgtype.Date
 	DueDate       pgtype.Date
 	OriginType    pgtype.Text
@@ -477,6 +482,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 			RequesterUserID: requester,
 			Stage:           p.Stage,
 			Properties:      properties,
+			WorkflowID:      p.WorkflowID,
 		})
 	} else {
 		issue, err = qtx.CreateIssue(ctx, db.CreateIssueParams{
@@ -498,6 +504,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 			ProjectID:     projectID,
 			Stage:         p.Stage,
 			Properties:    properties,
+			WorkflowID:    p.WorkflowID,
 		})
 	}
 	if err != nil {
@@ -960,9 +967,23 @@ func classifyOrigin(issue db.Issue, opts IssueCreateOpts) (source, taskID, autop
 }
 
 // createWorkflow resolves the workflow whose statuses a new issue may take:
-// its own project's, its parent's project's when it names none, or the
-// stored Default when neither has a project.
+// the workflow the caller picked (validated against the project's bindings),
+// its own project's default when it names none, its parent's project's when
+// it names no project, or the stored Default when neither has a project.
 func (s *IssueService) createWorkflow(ctx context.Context, qtx *db.Queries, p IssueCreateParams) (*issueworkflow.Definition, error) {
+	if p.WorkflowID.Valid {
+		row, err := qtx.GetIssueWorkflow(ctx, db.GetIssueWorkflowParams{ID: p.WorkflowID, WorkspaceID: p.WorkspaceID})
+		if err != nil {
+			// The handler validated the binding; a workflow deleted between
+			// the check and the create falls back to the project default.
+			return nil, nil
+		}
+		def, err := issueworkflow.Decode(row)
+		if err != nil {
+			return nil, err
+		}
+		return &def, nil
+	}
 	projectID := p.ProjectID
 	if !projectID.Valid && p.ParentIssueID.Valid {
 		parent, err := qtx.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: p.ParentIssueID, WorkspaceID: p.WorkspaceID})

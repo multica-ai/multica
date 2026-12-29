@@ -1,0 +1,15 @@
+-- Issues record the workflow they belong to (MUL-12100).
+--
+-- A project may bind several workflows, and a new issue created inside one of
+-- them stays in it: issue.workflow_id names that workflow. The column is
+-- nullable on purpose: an issue without one belongs to its project's default
+-- workflow — the first project_workflow binding, else project.workflow_id,
+-- else the workspace Default — which is every issue that existed before this
+-- column and every issue created outside a specific workflow view. Resolving
+-- NULL at read time keeps those issues exactly where they are today (zero
+-- backfill), while the column fixes membership for anything created after a
+-- project grew a second workflow.
+--
+-- Membership is written once at creation and never edited: there is no API
+-- that changes it, so an issue cannot move between workflows.
+ALTER TABLE issue ADD COLUMN IF NOT EXISTS workflow_id UUID;
