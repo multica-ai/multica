@@ -546,6 +546,10 @@ export type ContextReceiptLoad =
 export interface ContextReceiptSource {
   kind: string;
   name?: string;
+  /** The saved workspace skill delivered to this run, when identifiable. */
+  skill_id?: string;
+  revision_id?: string;
+  skill_version?: number;
   bytes: number;
   sha256?: string;
   delivery: string;

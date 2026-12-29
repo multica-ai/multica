@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { TaskContextReceiptResponseSchema } from "./schemas";
 
@@ -34,5 +35,24 @@ describe("TaskContextReceiptResponseSchema", () => {
     expect(parsed.receipt?.mcp_servers).toEqual([]);
     expect(parsed.receipt?.sources).toEqual([]);
     expect(parsed.receipt?.resumed_session).toBe(false);
+  });
+
+  it("keeps a delivered skill even when its optional version metadata is invalid", () => {
+    const source = { kind: "skill", name: "review", bytes: 42, delivery: "file", load: "unverified" };
+    const version = {
+      skill_id: "b7d2b177-138a-4cf8-a8e7-c55aab14bf1d",
+      revision_id: "4cbf2e60-d095-4251-8d2a-eb18409ec683",
+      skill_version: 3,
+    };
+    const { receipt } = TaskContextReceiptResponseSchema.parse({
+      receipt: { sources: [
+        { ...source, ...version },
+        source,
+        { ...source, skill_id: "../other", revision_id: 42, skill_version: "3" },
+        { ...source, skill_version: 0 },
+        { ...source, skill_version: 1.5 },
+      ] },
+    });
+    expect(receipt?.sources).toEqual([{ ...source, ...version }, source, source, source, source]);
   });
 });
