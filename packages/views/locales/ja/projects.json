@@ -450,6 +450,9 @@
     "close": "閉じる",
     "sr_description": "Lead Agent とのチャットとチーム共有タスクを備えた新しい Multica Projects の紹介。",
     "confirm": "わかりました",
+    "explore_cta": "プロジェクトを見る",
+    "create_cta": "プロジェクトを作成",
+    "later": "あとで",
     "preview": {
       "chat_title": "チャット",
       "user_message": "公式サイトを中国語と英語のバイリンガルにして。",

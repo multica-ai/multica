@@ -459,6 +459,9 @@
     "close": "Close",
     "sr_description": "Overview of the updated Multica Projects experience with a Lead Agent chat and shared issues.",
     "confirm": "Got it",
+    "explore_cta": "Explore Projects",
+    "create_cta": "Create a project",
+    "later": "Maybe later",
     "preview": {
       "chat_title": "Chat",
       "user_message": "Make the website bilingual in Chinese and English.",
