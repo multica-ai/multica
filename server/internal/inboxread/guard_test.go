@@ -12,6 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type testTx struct{ pgx.Tx }
@@ -466,9 +469,8 @@ func TestAdmitQueuesOnceForSeveralRuns(t *testing.T) {
 	})
 }
 
-// A summary waiting for a permit has read nothing yet, so later callers share
-// it, and it never reaches the database once every caller has left.
-func TestQueuedSummaryIsSharedAndAbandoned(t *testing.T) {
+// A summary waiting for a permit has read nothing yet, so later callers share it.
+func TestQueuedSummaryIsShared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := New(Config{Concurrency: 1})
 		starter := &testStarter{}
@@ -483,16 +485,9 @@ func TestQueuedSummaryIsSharedAndAbandoned(t *testing.T) {
 		for range 3 {
 			go func() { _, err := g.Summary(t.Context(), "stays", query); shared <- err }()
 		}
-		ctx, cancel := context.WithCancel(t.Context())
-		left := make(chan error, 1)
-		go func() { _, err := g.Summary(ctx, "leaves", query); left <- err }()
 		synctest.Wait()
 		if n := g.PendingSummaryCallers("stays"); n != 3 {
 			t.Fatalf("pending callers = %d, want 3", n)
-		}
-		cancel()
-		if err := <-left; !errors.Is(err, context.Canceled) || len(g.summaryWaiters) != 3 {
-			t.Fatalf("left = %v, waiters = %d", err, len(g.summaryWaiters))
 		}
 		release()
 		for range 3 {
@@ -503,6 +498,82 @@ func TestQueuedSummaryIsSharedAndAbandoned(t *testing.T) {
 		synctest.Wait()
 		if n := starter.calls.Load(); n != 1 {
 			t.Fatalf("transactions = %d, want one shared read", n)
+		}
+		if len(g.active)+len(g.queued)+len(g.summaryWaiters)+len(g.summaryCalls) != 0 {
+			t.Fatal("capacity leaked")
+		}
+	})
+}
+
+// Summaries whose callers all left while waiting must not keep other reads out
+// of the queue, reach the database, or count as rejected.
+func TestAbandonedSummaryLeavesQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const users = 10
+		g := New(Config{Concurrency: 1, QueueLimit: users})
+		g.Metrics = metrics.NewInboxReadMetrics()
+		registry := prometheus.NewRegistry()
+		registry.MustRegister(g.Metrics.Collectors()...)
+		starter := &testStarter{}
+		gate := make(chan struct{})
+		query := func(ctx context.Context) (any, error) {
+			return "count", g.Run(ctx, "summary", starter, func(context.Context, pgx.Tx) error { <-gate; return nil })
+		}
+		// abandon joins one caller per user, waits until all of them wait, and
+		// cancels them together.
+		abandon := func(names ...string) {
+			t.Helper()
+			ctx, cancel := context.WithCancel(t.Context())
+			left := make(chan error, len(names))
+			for _, name := range names {
+				go func() { _, err := g.Summary(ctx, name, query); left <- err }()
+			}
+			synctest.Wait()
+			cancel()
+			for range names {
+				if err := <-left; !errors.Is(err, context.Canceled) {
+					t.Fatalf("abandoned summary = %v", err)
+				}
+			}
+		}
+		results := make(chan error, 2+users)
+		go func() { _, err := g.Summary(t.Context(), "running", query); results <- err }()
+		synctest.Wait()
+
+		// The follow-up of a running summary never enters the queue.
+		abandon("running")
+		if g.summaryCalls["running"].next != nil {
+			t.Fatal("abandoned follow-up is still scheduled")
+		}
+		names := make([]string, users)
+		for i := range names {
+			names[i] = string(rune('a' + i))
+		}
+		abandon(names...)
+		// Users who come straight back start over instead of joining a canceled read.
+		for _, name := range names[1:] {
+			go func() { _, err := g.Summary(t.Context(), name, query); results <- err }()
+		}
+		synctest.Wait()
+		if len(g.queued) != users-1 || len(g.summaryWaiters) != users {
+			t.Fatalf("queued = %d, waiters = %d; want only live callers", len(g.queued), len(g.summaryWaiters))
+		}
+		go func() {
+			results <- g.Run(t.Context(), "list", starter, func(context.Context, pgx.Tx) error { return nil })
+		}()
+		synctest.Wait()
+		close(gate)
+		for range 1 + users {
+			if err := <-results; err != nil {
+				t.Fatalf("live read = %v", err)
+			}
+		}
+		synctest.Wait()
+		if n := starter.calls.Load(); n != 1+users {
+			t.Fatalf("transactions = %d, want %d", n, 1+users)
+		}
+		if n, err := testutil.GatherAndCount(registry, "multica_inbox_read_rejected_total"); err != nil || n != 0 {
+			t.Fatalf("rejections = %d, %v", n, err)
 		}
 		if len(g.active)+len(g.queued)+len(g.summaryWaiters)+len(g.summaryCalls) != 0 {
 			t.Fatal("capacity leaked")

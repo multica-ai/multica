@@ -23,9 +23,10 @@ var ErrBusy = errors.New("inbox read capacity unavailable")
 
 const (
 	// Queued reads hold no database connection, so a burst such as clients
-	// reconnecting together waits its turn instead of failing. The wait stays
-	// below the API's 10s shutdown drain and the 30s timeout of the CLI and
-	// mobile clients.
+	// reconnecting together waits its turn instead of failing. The whole
+	// request must fit the 30s timeout of the CLI and mobile clients. Keep the
+	// wait short of the API's 10s shutdown drain too: a read that waits this
+	// long and then runs slow SQL can already outlast it.
 	defaultQueueLimit = 1000
 	defaultQueueWait  = 8 * time.Second
 	// queryHeadroom lets the server-side statement timeout fire first.
@@ -86,8 +87,19 @@ type summaryQueue struct {
 	next    *summaryGeneration
 }
 
+// joinable returns the generation a new caller can share: one whose SQL has not
+// begun and that still has callers. An abandoned current generation is already
+// canceled, so its user's next caller starts another.
+func (q *summaryQueue) joinable() *summaryGeneration {
+	if !q.current.started && q.current.callers > 0 {
+		return q.current
+	}
+	return q.next
+}
+
 type summaryGeneration struct {
 	ctx     context.Context
+	cancel  context.CancelFunc // leaves the queue once every caller has left
 	query   func(context.Context) (any, error)
 	started bool // holds a permit, so its SQL may have begun; protected by summaryMu
 	callers int  // callers waiting on this generation; protected by summaryMu
@@ -260,8 +272,8 @@ func (g *Guard) run(ctx context.Context, operation string, starter TxStarter, qu
 // whose independent budget begins after the current generation finishes.
 // Successful earlier callers never wait for a later refresh. A caller canceled
 // while its generation is queued leaves at once, and a generation everyone left
-// runs no SQL. After that, canceled callers retain their admission slot until
-// the generation completes, bounding retained work.
+// gives up its queue place and runs no SQL. After that, canceled callers retain
+// their admission slot until the generation completes, bounding retained work.
 func (g *Guard) Summary(ctx context.Context, userID string, query func(context.Context) (any, error)) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -280,13 +292,9 @@ func (g *Guard) Summary(ctx context.Context, userID string, query func(context.C
 		queue = &summaryQueue{current: generation}
 		g.summaryCalls[userID] = queue
 		go g.runSummary(userID, queue)
-	} else if !queue.current.started {
-		generation = queue.current
-	} else {
-		if queue.next == nil {
-			queue.next = newSummaryGeneration(ctx, query)
-		}
-		generation = queue.next
+	} else if generation = queue.joinable(); generation == nil {
+		generation = newSummaryGeneration(ctx, query)
+		queue.next = generation
 	}
 	generation.callers++
 	g.summaryMu.Unlock()
@@ -299,9 +307,14 @@ func (g *Guard) Summary(ctx context.Context, userID string, query func(context.C
 		defer g.summaryMu.Unlock()
 		if generation.started {
 			go func() { <-generation.done; <-g.summaryWaiters }()
-		} else {
-			generation.callers--
-			<-g.summaryWaiters
+			return nil, ctx.Err()
+		}
+		<-g.summaryWaiters
+		if generation.callers--; generation.callers == 0 {
+			if queue.next == generation {
+				queue.next = nil
+			}
+			generation.cancel()
 		}
 		return nil, ctx.Err()
 	}
@@ -314,26 +327,24 @@ func (g *Guard) Summary(ctx context.Context, userID string, query func(context.C
 func (g *Guard) PendingSummaryCallers(userID string) int {
 	g.summaryMu.Lock()
 	defer g.summaryMu.Unlock()
-	queue := g.summaryCalls[userID]
-	switch {
-	case queue == nil:
-		return 0
-	case !queue.current.started:
-		return queue.current.callers
-	case queue.next != nil:
-		return queue.next.callers
+	if queue := g.summaryCalls[userID]; queue != nil {
+		if generation := queue.joinable(); generation != nil {
+			return generation.callers
+		}
 	}
 	return 0
 }
 
 func newSummaryGeneration(ctx context.Context, query func(context.Context) (any, error)) *summaryGeneration {
-	return &summaryGeneration{ctx: context.WithoutCancel(ctx), query: query, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	return &summaryGeneration{ctx: ctx, cancel: cancel, query: query, done: make(chan struct{})}
 }
 
 func (g *Guard) runSummary(userID string, queue *summaryQueue) {
 	for {
 		generation := queue.current
 		value, err := g.runGeneration(generation)
+		generation.cancel()
 
 		g.summaryMu.Lock()
 		generation.value, generation.err = value, err
@@ -356,10 +367,9 @@ func (g *Guard) runGeneration(generation *summaryGeneration) (value any, err err
 	err = g.Admit(ctx, "summary", func(ctx context.Context) error {
 		g.summaryMu.Lock()
 		generation.started = true
-		abandoned := generation.callers == 0
 		g.summaryMu.Unlock()
-		if abandoned {
-			return context.Canceled
+		if err := ctx.Err(); err != nil {
+			return err // Everyone left as the permit arrived.
 		}
 		if value, err = generation.query(ctx); err == nil {
 			err = ctx.Err()
