@@ -1496,6 +1496,62 @@ func TestLoadConfig_UsesNestedChatGPTCodexCLIPath(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_PrefersProductionCodexCLIAppBundlePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Codex Desktop app bundle fallback is macOS-only")
+	}
+
+	writeCLI := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatalf("write fake CLI: %v", err)
+		}
+	}
+
+	home := t.TempDir()
+	nestedHome := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex")
+	olderHome := filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "bin", "codex")
+	writeCLI(t, nestedHome)
+	writeCLI(t, olderHome)
+
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "fish"))
+	t.Setenv("MULTICA_DAEMON_ID", "11111111-1111-1111-1111-111111111111")
+	pinNonCodexAgentsToMissingPaths(t)
+
+	// Use only the per-user candidates, never an installed CLI.
+	oldPaths := codexDesktopAppBundlePaths
+	codexDesktopAppBundlePaths = func() []string {
+		var paths []string
+		for _, path := range codexDesktopBundlePathsFor("darwin", envFrom(nil), home) {
+			if strings.HasPrefix(path, home+string(filepath.Separator)) {
+				paths = append(paths, path)
+			}
+		}
+		return paths
+	}
+	t.Cleanup(func() { codexDesktopAppBundlePaths = oldPaths })
+
+	cfg, err := LoadConfig(Overrides{
+		ServerURL:      "http://localhost:0",
+		WorkspacesRoot: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	got, ok := cfg.Agents["codex"]
+	if !ok {
+		t.Fatalf("expected codex agent from CodexCLI.app bundle, got %#v", cfg.Agents)
+	}
+	if got.Path != nestedHome {
+		t.Fatalf("codex path = %q, want CodexCLI.app bundle %q", got.Path, nestedHome)
+	}
+}
+
 // A bundled CLI that exists but cannot be spawned must stay unregistered:
 // registering it would advertise a healthy runtime whose every task fails.
 func TestProbeAgentCLIsIgnoresNonExecutableCodexBundle(t *testing.T) {

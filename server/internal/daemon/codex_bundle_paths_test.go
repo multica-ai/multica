@@ -46,9 +46,11 @@ func TestCodexDesktopBundlePathsFor_LinuxIsEmpty(t *testing.T) {
 func TestCodexDesktopBundlePathsFor_DarwinKeepsHistoricalOrder(t *testing.T) {
 	got := codexDesktopBundlePathsFor("darwin", envFrom(nil), "/Users/jane")
 	wantSuffixes := []string{
+		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 		"/Applications/ChatGPT.app/Contents/Resources/codex",
 		"/Applications/Codex.app/Contents/Resources/codex",
+		"/Users/jane/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
 		"/Users/jane/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
 		"/Users/jane/Applications/ChatGPT.app/Contents/Resources/codex",
 		"/Users/jane/Applications/Codex.app/Contents/Resources/codex",
