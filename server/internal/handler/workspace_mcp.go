@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // mcpServerContainers are the two top-level keys an mcp_config document may
@@ -159,6 +160,10 @@ func parseMcpDocument(raw json.RawMessage) (map[string]json.RawMessage, map[stri
 // are runtime-specific and carry secrets we do not want to inspect or echo
 // back in an error.
 func validateWorkspaceMcpServerEntry(raw json.RawMessage) error {
+	return validateMcpServerEntry(raw)
+}
+
+func validateMcpServerEntry(raw json.RawMessage) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return errors.New("config must be a JSON object")
@@ -171,6 +176,61 @@ func validateWorkspaceMcpServerEntry(raw json.RawMessage) error {
 	}
 	if len(entry) == 0 {
 		return errors.New("config must not be empty")
+	}
+
+	urlRaw, hasURL := entry["url"]
+	_, hasCommand := entry["command"]
+	if hasURL && hasCommand {
+		return errors.New(`MCP server config cannot set both "url" and "command"`)
+	}
+	if !hasURL {
+		return nil
+	}
+
+	var serverURL string
+	if err := json.Unmarshal(urlRaw, &serverURL); err != nil || strings.TrimSpace(serverURL) == "" {
+		return errors.New(`MCP server "url" must be a non-empty string`)
+	}
+	typeRaw, hasType := entry["type"]
+	if !hasType {
+		return errors.New(`remote MCP server config must set "type" explicitly (for example "http" or "sse")`)
+	}
+	var transport string
+	if err := json.Unmarshal(typeRaw, &transport); err != nil || strings.TrimSpace(transport) == "" {
+		return errors.New(`remote MCP server config must set "type" to a non-empty string (for example "http" or "sse")`)
+	}
+	switch strings.ToLower(strings.TrimSpace(transport)) {
+	case "stdio", "local":
+		return errors.New(`MCP server config with "url" cannot use stdio type; use "http" or "sse"`)
+	case "https", "http://", "https://", "http:", "https:":
+		return errors.New(`"type" is the MCP transport, not the URL scheme; use "http" for HTTP/HTTPS or "sse" for SSE`)
+	}
+	return nil
+}
+
+func validateAgentMcpConfig(raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &doc); err != nil || doc == nil {
+		return errors.New("mcp_config must be a JSON object")
+	}
+	for _, container := range mcpServerContainers {
+		serversRaw, ok := doc[container]
+		if !ok || !hasManagedJSON(serversRaw) {
+			continue
+		}
+		var servers map[string]json.RawMessage
+		if err := json.Unmarshal(serversRaw, &servers); err != nil || servers == nil {
+			return fmt.Errorf("%s must be a JSON object", container)
+		}
+		for name, entry := range servers {
+			if err := validateMcpServerEntry(entry); err != nil {
+				return fmt.Errorf("%s.%s: %w", container, name, err)
+			}
+		}
 	}
 	return nil
 }

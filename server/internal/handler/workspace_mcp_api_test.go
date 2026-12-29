@@ -13,7 +13,7 @@ import (
 
 const workspaceMcpTestSecret = "sk-live-workspace-should-never-be-echoed"
 
-var workspaceMcpTestEntry = `{"url":"https://linear.example","headers":{"Authorization":"Bearer ` + workspaceMcpTestSecret + `"}}`
+var workspaceMcpTestEntry = `{"type":"http","url":"https://linear.example","headers":{"Authorization":"Bearer ` + workspaceMcpTestSecret + `"}}`
 
 // createWorkspaceMcpServerForTest seeds one library entry and removes it (plus
 // any bindings) afterwards, so these tests can share the fixture workspace.
@@ -201,6 +201,7 @@ func TestCreateWorkspaceMcpServer_RejectsBadInput(t *testing.T) {
 	for _, body := range []map[string]any{
 		{"name": "", "config": map[string]any{"url": "https://mcp.example"}},
 		{"name": "has space", "config": map[string]any{"url": "https://mcp.example"}},
+		{"name": "remote-missing-type", "config": map[string]any{"url": "https://mcp.example"}},
 		{"name": "ok", "config": map[string]any{}},
 		{"name": "ok", "config": "not-an-object"},
 		{"name": "ok"},
@@ -220,7 +221,7 @@ func TestCreateWorkspaceMcpServer_RejectsDuplicateName(t *testing.T) {
 
 	code, _, raw := createWorkspaceMcpServerViaAPI(t, map[string]any{
 		"name":   "linear",
-		"config": map[string]any{"url": "https://other.example"},
+		"config": map[string]any{"type": "http", "url": "https://other.example"},
 	}, nil)
 	if code != http.StatusConflict {
 		t.Fatalf("expected 409 for a duplicate name, got %d: %s", code, raw)
@@ -238,7 +239,7 @@ func TestCreateWorkspaceMcpServer_DeniesAgentActor(t *testing.T) {
 
 	code, _, raw := createWorkspaceMcpServerViaAPI(t, map[string]any{
 		"name":   "linear",
-		"config": map[string]any{"url": "https://mcp.example"},
+		"config": map[string]any{"type": "http", "url": "https://mcp.example"},
 	}, func(req *http.Request) {
 		req.Header.Set("X-Actor-Source", "task_token")
 		req.Header.Set("X-Agent-ID", caller)

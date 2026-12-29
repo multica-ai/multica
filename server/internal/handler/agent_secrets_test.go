@@ -81,7 +81,7 @@ func TestAgentSecrets_CreateAndUpdateStoreOnlyCiphertext(t *testing.T) {
 		"runtime_id":  testRuntimeID,
 		"custom_env":  map[string]string{"API_KEY": envSecret},
 		"custom_args": []string{"--api-key=" + argSecret, "--verbose"},
-		"mcp_config":  map[string]any{"mcpServers": map[string]any{"x": map[string]any{"url": "https://mcp.example/" + mcpSecret}}},
+		"mcp_config":  map[string]any{"mcpServers": map[string]any{"x": map[string]any{"type": "http", "url": "https://mcp.example/" + mcpSecret}}},
 	}))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("CreateAgent: %d %s", w.Code, w.Body.String())

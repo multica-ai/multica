@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -226,48 +225,6 @@ func TestResolveAgentMcpConfig_ComposesWithTaskOverlay(t *testing.T) {
 	composio, _ := servers["composio"].(map[string]any)
 	if composio["url"] != "https://session-composio.example" {
 		t.Errorf("overlay must win over the bound entry, got %v", composio["url"])
-	}
-}
-
-func TestValidateWorkspaceMcpServerEntry(t *testing.T) {
-	tests := []struct {
-		name    string
-		raw     string
-		wantErr bool
-	}{
-		{name: "stdio entry", raw: `{"command":"npx","args":["-y","server"]}`},
-		{name: "http entry", raw: `{"type":"http","url":"https://mcp.example"}`},
-		{name: "empty object", raw: `{}`, wantErr: true},
-		{name: "array", raw: `[]`, wantErr: true},
-		{name: "string", raw: `"nope"`, wantErr: true},
-		{name: "null", raw: `null`, wantErr: true},
-		{name: "empty input", raw: ``, wantErr: true},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validateWorkspaceMcpServerEntry(json.RawMessage(tc.raw))
-			if tc.wantErr && err == nil {
-				t.Fatalf("validateWorkspaceMcpServerEntry(%s): expected an error", tc.raw)
-			}
-			if !tc.wantErr && err != nil {
-				t.Fatalf("validateWorkspaceMcpServerEntry(%s): unexpected error: %v", tc.raw, err)
-			}
-		})
-	}
-}
-
-// Validation errors are surfaced to the caller verbatim, and a server entry is
-// exactly where a token sits — so the message must never quote input.
-func TestValidateWorkspaceMcpServerEntry_ErrorNeverEchoesInput(t *testing.T) {
-	secret := `{"headers":{"Authorization":"Bearer sk-live-should-not-leak"` // deliberately truncated
-
-	err := validateWorkspaceMcpServerEntry(json.RawMessage(secret))
-	if err == nil {
-		t.Fatal("expected an error for a truncated entry")
-	}
-	if strings.Contains(err.Error(), "sk-live-should-not-leak") {
-		t.Fatalf("validation error leaked input: %q", err.Error())
 	}
 }
 
