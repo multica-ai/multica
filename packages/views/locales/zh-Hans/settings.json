@@ -1426,7 +1426,8 @@
       "incomplete_callback": "GitHub 返回的连接信息不完整。请从设置 → 代码重新连接。",
       "bad_workspace": "找不到此次连接的工作区。请打开目标工作区，从设置 → 代码重试。",
       "verification_failed": "无法验证你对 GitHub 安装的管理权限。请重新连接；若仍失败，请联系 Multica 运维人员检查 GitHub App 配置。",
-      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。"
+      "persist_failed": "无法保存 GitHub 连接。请从设置 → 代码重试；若仍失败，请联系 Multica 运维人员。",
+      "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
     "permissions_update_needed": "待更新权限",
@@ -1443,7 +1444,12 @@
       "statuses": "Commit statuses 只读"
     },
     "connect_existing": "绑定已有安装",
-    "install_new": "安装到其他账号或组织"
+    "install_new": "安装到其他账号或组织",
+    "connect_confirm_title": "把 GitHub 账号 {{login}} 连接到 {{workspace}}？",
+    "connect_choose_title": "选择要连接到 {{workspace}} 的 GitHub 账号",
+    "connect_confirm_description": "连接后，此工作区的智能体可以使用该 GitHub App 安装有权访问的仓库。",
+    "connect_confirm_action": "连接",
+    "connect_confirming": "连接中..."
   },
   "vcs": {
     "section_title": "自托管 Git",

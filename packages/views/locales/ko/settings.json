@@ -1426,7 +1426,8 @@
       "incomplete_callback": "GitHub 연결 응답이 불완전합니다. 설정 → 코드에서 다시 연결하세요.",
       "bad_workspace": "연결할 워크스페이스를 찾을 수 없습니다. 대상 워크스페이스를 열고 설정 → 코드에서 다시 시도하세요.",
       "verification_failed": "GitHub 설치 관리 권한을 확인하지 못했습니다. 다시 연결하고 반복되면 Multica 운영자에게 GitHub App 설정 확인을 요청하세요.",
-      "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요."
+      "persist_failed": "GitHub 연결을 저장하지 못했습니다. 설정 → 코드에서 다시 시도하고 반복되면 Multica 운영자에게 문의하세요.",
+      "admin_required": "워크스페이스 소유자나 관리자만 GitHub를 연결할 수 있습니다. 설정 → 코드에서 연결해 달라고 요청하세요."
     },
     "feature_co_author_bot_description": "관리형 Bot 모드에서는 이 스위치가 비관리 저장소(미연결 저장소 또는 자체 호스팅 Git)에만 적용됩니다. 연결된 GitHub 저장소에서는 설정 → 프로필에 등록된 트리거 사용자의 신원이 독립적으로 적용됩니다.",
     "permissions_update_needed": "권한 업데이트 필요",
@@ -1443,7 +1444,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "기존 설치 연결",
-    "install_new": "다른 계정 또는 조직에 설치"
+    "install_new": "다른 계정 또는 조직에 설치",
+    "connect_confirm_title": "GitHub 계정 {{login}}을(를) {{workspace}}에 연결할까요?",
+    "connect_choose_title": "{{workspace}}에 연결할 GitHub 계정 선택",
+    "connect_confirm_description": "연결하면 이 워크스페이스의 에이전트가 이 GitHub App 설치에서 접근할 수 있는 저장소를 사용할 수 있습니다.",
+    "connect_confirm_action": "연결",
+    "connect_confirming": "연결 중..."
   },
   "vcs": {
     "section_title": "셀프 호스팅 Git",

@@ -1436,7 +1436,8 @@
       "incomplete_callback": "GitHub a renvoyé une réponse de connexion incomplète. Recommencez depuis Paramètres → Code.",
       "bad_workspace": "L’espace de travail de cette connexion est introuvable. Ouvrez l’espace souhaité et réessayez depuis Paramètres → Code.",
       "verification_failed": "Impossible de vérifier votre accès à l’installation GitHub. Réessayez ; si cela se répète, demandez à votre opérateur Multica de vérifier la configuration de la GitHub App.",
-      "persist_failed": "Impossible d’enregistrer la connexion GitHub. Réessayez depuis Paramètres → Code ; si cela se répète, contactez votre opérateur Multica."
+      "persist_failed": "Impossible d’enregistrer la connexion GitHub. Réessayez depuis Paramètres → Code ; si cela se répète, contactez votre opérateur Multica.",
+      "admin_required": "Seul un propriétaire ou un administrateur de l'espace de travail peut connecter GitHub. Demandez-lui de lancer la connexion depuis Paramètres → Code."
     },
     "feature_co_author_bot_description": "En mode Bot géré, ce réglage s'applique uniquement aux dépôts non gérés (non connectés ou Git auto-hébergé). Les dépôts GitHub connectés attribuent indépendamment le déclencheur depuis Paramètres → Profil.",
     "permissions_update_needed": "Mise à jour des permissions requise",
@@ -1453,7 +1454,12 @@
       "statuses": "Commit statuses"
     },
     "connect_existing": "Connecter une installation existante",
-    "install_new": "Installer sur un autre compte ou une autre organisation"
+    "install_new": "Installer sur un autre compte ou une autre organisation",
+    "connect_confirm_title": "Connecter le compte GitHub {{login}} à {{workspace}} ?",
+    "connect_choose_title": "Choisissez un compte GitHub pour {{workspace}}",
+    "connect_confirm_description": "Les agents de cet espace de travail pourront alors utiliser les dépôts accessibles à cette installation de la GitHub App.",
+    "connect_confirm_action": "Connecter",
+    "connect_confirming": "Connexion…"
   },
   "vcs": {
     "section_title": "Git auto-hébergé",

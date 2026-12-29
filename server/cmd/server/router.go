@@ -2272,6 +2272,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
 					r.Get("/github/connect", h.GitHubConnect)
+					r.Post("/github/installations", h.BindGitHubInstallation)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
 					// VCS connect / disconnect / webhook regeneration (admin-only).
@@ -2907,6 +2908,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Agents
 			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
+			// Names of agents the caller cannot list but meets in content. Not
+			// under /api/agents/{id}, where an older server reads it as an id.
+			r.Get("/api/agent-names", h.ListAgentNames)
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.Post("/", h.CreateAgent)

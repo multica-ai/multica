@@ -176,6 +176,8 @@ SELECT
         JOIN comment c ON c.id = s.comment_id AND c.workspace_id = s.workspace_id
         WHERE s.workspace_id = @workspace_id AND s.comment_id = @comment_id AND t.agent_id = @agent_id
           AND (c.author_type <> 'agent' OR s.status = 'delivered')
+          -- A confirmed miss is what this obligation was accepted for.
+          AND s.failure_reason IS DISTINCT FROM 'turn_missed'
     ) AS settled,
     EXISTS (
         SELECT 1 FROM runs t
