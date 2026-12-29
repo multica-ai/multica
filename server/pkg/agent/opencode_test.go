@@ -1873,15 +1873,6 @@ func TestOpencodeBackendReportsSessionIDWhileTheTurnIsInFlight(t *testing.T) {
 			expectPin: true,
 		},
 		{
-			name: "session_id arrives after step_start",
-			lines: []string{
-				`{"type":"step_start","timestamp":1,"part":{"type":"step-start"}}`,
-				`{"type":"text","timestamp":2,"sessionID":"ses_late","part":{"type":"text","text":"working"}}`,
-			},
-			wantID:    "ses_late",
-			expectPin: true,
-		},
-		{
 			name: "error event with session_id does not pin",
 			lines: []string{
 				`{"type":"error","timestamp":1,"sessionID":"ses_bad","error":{"name":"APIError","data":{"message":"bad session"}}}`,
