@@ -86,6 +86,21 @@ it("types after the saved draft when the focus request comes with the switch", a
   expect(composer.element.textContent).toBe("saved draft!");
 });
 
+it("types after the saved draft on returning to it from a chat that took no focus", async () => {
+  const composer = await mountComposer({ A: "saved draft", B: "" });
+  composer.requestFocus(1);
+
+  // An archived chat, Back or a link shows B without a focus request.
+  act(() => { useChatStore.getState().setActiveSession("B"); });
+  await waitFor(() => expect(composer.element.textContent).toBe(""));
+  act(() => { useChatStore.getState().setActiveSession("A"); });
+  await waitFor(() => expect(composer.element).toHaveTextContent("saved draft"));
+  composer.requestFocus(2);
+
+  composer.type("!");
+  expect(composer.element.textContent).toBe("saved draft!");
+});
+
 it("keeps the caret where it was when the same draft is focused again", async () => {
   const composer = await mountComposer({ A: "saved draft", B: "" });
   composer.requestFocus(1);
