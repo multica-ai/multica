@@ -106,3 +106,32 @@ func TestCodexMcpLoginWindowsCommandRestoresCodexHome(t *testing.T) {
 		t.Fatalf("command = %s\nwant      %s", got, want)
 	}
 }
+
+func TestMutedCodexMcpLoginNotice(t *testing.T) {
+	login := writeCodexLoginTask(t, "[mcp_servers.canva]\nurl = \"https://mcp.canva.com/mcp\"\n")
+	login.Muted = true
+	if got := login.notice("canva"); got != "" {
+		t.Fatalf("notice = %q, want none", got)
+	}
+	// The login is still prepared, so running the command later works.
+	data, err := os.ReadFile(filepath.Join(login.AuthHome, "config.toml"))
+	if err != nil || !strings.Contains(string(data), "https://mcp.canva.com/mcp") {
+		t.Fatalf("shared login config = %q, err = %v", data, err)
+	}
+
+	login.AuthHome = ""
+	if got := login.notice("canva"); !strings.Contains(got, "could not set up a login") {
+		t.Fatalf("notice = %q, want the setup error", got)
+	}
+}
+
+func TestMutedMcpLoginNoticesPrompt(t *testing.T) {
+	task := Task{ChatSessionID: "chat", ChatMessage: "hello"}
+	const want = "MCP login notices are muted in this chat."
+	if out := BuildPrompt(task, "codex"); strings.Contains(out, want) {
+		t.Fatalf("default prompt mentions muted notices:\n%s", out)
+	}
+	if out := BuildPrompt(task, "codex", WithMutedMcpLoginNotices()); !strings.Contains(out, want) {
+		t.Fatalf("muted prompt does not tell the agent:\n%s", out)
+	}
+}

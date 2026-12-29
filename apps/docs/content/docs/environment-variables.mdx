@@ -323,6 +323,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_CODEX_MEMORY` | off | Set to `1`, `true`, `yes`, or `on` to keep Codex native memory in daemon-managed Codex runs; it is turned off per run by default. See [Codex native memory and subagents](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | off | Same values; keeps Codex native subagents. The run counts as finished when the parent thread finishes, so results subagents have not handed back are lost |
 | `MULTICA_CODEX_INHERIT_USER_HOOKS` | off | Set `1`, `true`, `yes`, or `on` to [inherit Codex user hooks](/daemon-runtimes#codex-hooks). Set `0` to disable them even if `codex_inherit_user_hooks` is enabled in the profile. Restart the daemon to apply changes. There is no `daemon start` flag for this setting. |
+| `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES` | on | Set `0`, `false`, `no`, or `off` to keep [Codex MCP login](/daemon-runtimes#codex-mcp-login) commands out of chat. Issue runs still show them. Restart the daemon to apply changes. |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Grace period after cancellation for Codex app-server to acknowledge `turn/interrupt` and emit `turn/completed`, preserving final token usage before forced process cleanup. On unusually slow hosts, tune this from the interrupt latency recorded in daemon logs |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Whether to check for and apply CLI updates automatically |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Update check interval |

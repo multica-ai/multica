@@ -1936,6 +1936,20 @@ func TestApplyOpenclawOverride_CLITimeout(t *testing.T) {
 	})
 }
 
+func TestLoadConfig_MuteCodexMcpChatLoginNotices(t *testing.T) {
+	stageFakeAgent(t)
+	for env, want := range map[string]bool{"": false, "1": false, "typo": false, "0": true, "off": true} {
+		t.Setenv("MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES", env)
+		cfg, err := LoadConfig(Overrides{ServerURL: "http://localhost:8080", WorkspacesRoot: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.MuteCodexMcpChatLoginNotices != want {
+			t.Errorf("env=%q: muted = %v, want %v", env, cfg.MuteCodexMcpChatLoginNotices, want)
+		}
+	}
+}
+
 func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {
 	stageFakeAgent(t)
 	for _, tc := range []struct {

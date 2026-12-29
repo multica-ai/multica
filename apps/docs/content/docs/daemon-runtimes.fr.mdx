@@ -217,6 +217,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécution en cours ne la prend pas en compte. Ajoutez `--no-browser` sur un ordinateur sans navigateur. Pour vous déconnecter, lancez la même commande avec `logout` au lieu de `login`. Sous Windows, `mcp_oauth_credentials_store = "keyring"` dans votre configuration Codex empêche les exécutions de partager une connexion ; supprimez ce réglage ou choisissez `"auto"`.
 
+Pour ne plus voir cette commande se répéter dans le chat, définissez `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES=0` pour le daemon et redémarrez-le. Les exécutions d'issues affichent toujours la commande, le journal du daemon enregistre toujours chaque serveur indisponible, et l'agent vous prévient quand votre demande en nécessite un.
+
 ## Nettoyage et conservation [#cleanup]
 
 Le daemon fait un premier nettoyage environ 30 secondes après son démarrage, puis toutes les 2 heures. Les répertoires utilisés par une exécution en cours ne sont jamais nettoyés. `multica daemon disk-usage` affiche l'occupation par espace de travail ou par exécution. Les durées ci-dessous sont les valeurs par défaut ; les variables `MULTICA_GC_*` correspondantes figurent dans [Variables d'environnement](/environment-variables#gc).

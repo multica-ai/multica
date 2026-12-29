@@ -217,6 +217,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 ログインはエージェントの次の実行から有効になり、現在の実行には反映されません。ブラウザーのないコンピューターでは `--no-browser` を付けてください。ログアウトするには、同じコマンドの `login` を `logout` に置き換えます。Windows では、Codex の設定で `mcp_oauth_credentials_store = "keyring"` を指定していると実行がログインを共有できません。この設定を削除するか、`"auto"` に変更してください。
 
+チャットでこのコマンドを繰り返し表示したくない場合は、デーモンに `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES=0` を設定して再起動します。イシューの実行には引き続きコマンドが表示され、利用できないサーバーはデーモンのログに記録されます。依頼にそのサーバーが必要な場合は、エージェントが知らせます。
+
 ## クリーンアップと保持 [#cleanup]
 
 デーモンは起動の約 30 秒後に最初のクリーンアップを行い、その後は 2 時間ごとに行います。実行中の実行が使っているディレクトリは削除されません。`multica daemon disk-usage` でワークスペースごと、実行ごとの使用量を確認できます。以下の期間はデフォルト値で、対応する `MULTICA_GC_*` 変数は[環境変数](/environment-variables#gc)にあります。

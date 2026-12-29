@@ -323,6 +323,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_CODEX_MEMORY` | オフ | `1`、`true`、`yes`、`on` のいずれかにすると、デーモンが管理する Codex の実行で Codex ネイティブのメモリを残します。既定では実行ごとにオフになります。[Codex のネイティブメモリとサブエージェント](/daemon-runtimes#codex-memory)を参照 |
 | `MULTICA_CODEX_MULTI_AGENT` | オフ | 値は同上。Codex ネイティブのサブエージェントを残します。親スレッドが終わった時点で実行は終了扱いになり、サブエージェントがまだ返していない結果は失われます |
 | `MULTICA_CODEX_INHERIT_USER_HOOKS` | オフ | `1`、`true`、`yes`、`on` のいずれかで [Codex のユーザーフックを継承](/daemon-runtimes#codex-hooks)します。`0` にするとプロファイルの `codex_inherit_user_hooks` が有効でも継承しません。変更後はデーモンを再起動してください。`daemon start` に対応するフラグはありません。 |
+| `MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES` | オン | `0`、`false`、`no`、`off` のいずれかにすると、チャットに [Codex の MCP ログイン](/daemon-runtimes#codex-mcp-login)コマンドを表示しません。イシューの実行には引き続き表示されます。変更後はデーモンを再起動してください。 |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | キャンセル後に Codex app-server が `turn/interrupt` を確認し `turn/completed` を送信するまでの猶予時間。プロセスを強制終了する前に最終トークン使用量を保持します。特に遅いホストでは daemon ログに記録された割り込み遅延を基に調整できます |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud は `true`、セルフホストは `false` | CLI の更新を自動でチェックして適用するか |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 更新チェックの間隔 |

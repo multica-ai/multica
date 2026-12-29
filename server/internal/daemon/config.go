@@ -198,6 +198,9 @@ type Config struct {
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
 	CodexHooksEnvOverride           bool
+	// MuteCodexMcpChatLoginNotices keeps Codex MCP login commands out of chat
+	// (MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES=0). Issue runs still show them.
+	MuteCodexMcpChatLoginNotices bool
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -790,6 +793,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		MaxConcurrentTasks:              maxConcurrentTasks,
 		CodexInheritUserHooks:           inheritHooks,
 		CodexHooksEnvOverride:           hooksOverride,
+		MuteCodexMcpChatLoginNotices:    !boolFromEnv("MULTICA_CODEX_MCP_CHAT_LOGIN_NOTICES", true),
 		PollInterval:                    pollInterval,
 		WSClaimPollInterval:             wsClaimPollInterval,
 		HeartbeatInterval:               heartbeatInterval,
