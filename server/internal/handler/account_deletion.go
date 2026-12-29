@@ -418,8 +418,7 @@ type revokedInvitation struct {
 // side effects that follow its commit.
 type accountDeletionCommit struct {
 	deletion              db.AccountDeletion
-	patHashes             []string
-	daemonTokenHashes     []string
+	credentials           revokedCredentials
 	revokedInvitations    []revokedInvitation
 	deletedWorkspaceNames []string
 	// Every workspace the account belonged to when the deletion committed.
@@ -738,29 +737,10 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		}
 		return out, err
 	}
-	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteMCPOAuthDataByUser(ctx, userID); err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteCLILoginCodesByUser(ctx, userID); err != nil {
+	if out.credentials, err = revokeAccountCredentials(ctx, qtx, userID); err != nil {
 		return out, err
 	}
 	if err := qtx.DeleteMCPCallLogsByUser(ctx, userID); err != nil {
-		return out, err
-	}
-	if err := qtx.DeleteTaskTokensByUser(ctx, userID); err != nil {
-		return out, err
-	}
-	if out.daemonTokenHashes, err = qtx.DeleteDaemonTokensByOwner(ctx, userID); err != nil {
-		return out, err
-	}
-	if _, err := qtx.StopCloudAgentConnectionsByOwner(ctx, userID); err != nil {
-		return out, err
-	}
-	// Chat app messages authenticate by these bindings, not by a token.
-	if err := qtx.DeleteChatAppBindingsByUser(ctx, userID); err != nil {
 		return out, err
 	}
 	if err := qtx.DeleteVerificationCodesByEmail(ctx, email); err != nil {
@@ -787,18 +767,58 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	return out, nil
 }
 
+// revokedCredentials are the hashes of deleted tokens the auth caches may
+// still hold.
+type revokedCredentials struct {
+	patHashes         []string
+	daemonTokenHashes []string
+}
+
+// revokeAccountCredentials deletes everything an account can authenticate
+// with short of its sign-in methods, in the caller's transaction. Session
+// tokens are stateless; the account state refuses those. Once the transaction
+// commits, pass the result to forgetRevokedCredentials.
+func revokeAccountCredentials(ctx context.Context, qtx *db.Queries, userID pgtype.UUID) (revokedCredentials, error) {
+	var out revokedCredentials
+	var err error
+	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteMCPOAuthDataByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteCLILoginCodesByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if err := qtx.DeleteTaskTokensByUser(ctx, userID); err != nil {
+		return out, err
+	}
+	if out.daemonTokenHashes, err = qtx.DeleteDaemonTokensByOwner(ctx, userID); err != nil {
+		return out, err
+	}
+	if _, err := qtx.StopCloudAgentConnectionsByOwner(ctx, userID); err != nil {
+		return out, err
+	}
+	// Chat app messages authenticate by these bindings, not by a token.
+	return out, qtx.DeleteChatAppBindingsByUser(ctx, userID)
+}
+
+func (h *Handler) forgetRevokedCredentials(ctx context.Context, revoked revokedCredentials) {
+	for _, hash := range revoked.patHashes {
+		h.PATCache.Invalidate(ctx, hash)
+	}
+	for _, hash := range revoked.daemonTokenHashes {
+		h.DaemonTokenCache.Invalidate(ctx, hash)
+	}
+}
+
 // afterAccountDeletionCommit makes the committed deletion take effect
 // everywhere at once: every node refuses the account's session tokens, the
 // token caches drop the revoked tokens, and every realtime connection of the
 // account closes.
 func (h *Handler) afterAccountDeletionCommit(ctx context.Context, userID string, commit accountDeletionCommit) {
-	auth.ActiveAccountStates().MarkDeleted(ctx, userID)
-	for _, hash := range commit.patHashes {
-		h.PATCache.Invalidate(ctx, hash)
-	}
-	for _, hash := range commit.daemonTokenHashes {
-		h.DaemonTokenCache.Invalidate(ctx, hash)
-	}
+	auth.ActiveAccountStates().Set(ctx, userID, auth.AccountDeleted)
+	h.forgetRevokedCredentials(ctx, commit.credentials)
 	// workspace_ids lets the live-editing service drop the account's editors
 	// in each workspace now rather than when the cleanup removes the
 	// memberships (cmd/server/collab_listeners.go).

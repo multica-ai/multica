@@ -2399,6 +2399,7 @@ type StorageCleanupPreviewAttachment struct {
 	AttachmentID pgtype.UUID `json:"attachment_id"`
 	IssueID      pgtype.UUID `json:"issue_id"`
 	CommentID    pgtype.UUID `json:"comment_id"`
+	Unused       bool        `json:"unused"`
 }
 
 type SysCronExecution struct {
@@ -2580,6 +2581,9 @@ type User struct {
 	GitName               pgtype.Text        `json:"git_name"`
 	GitEmail              pgtype.Text        `json:"git_email"`
 	LayoutTourSeenAt      pgtype.Timestamptz `json:"layout_tour_seen_at"`
+	SuspendedAt           pgtype.Timestamptz `json:"suspended_at"`
+	SuspendedBy           pgtype.Text        `json:"suspended_by"`
+	SuspendedReason       pgtype.Text        `json:"suspended_reason"`
 }
 
 type UserComposioConnection struct {
@@ -2868,7 +2872,7 @@ type WorkspaceObjectPurge struct {
 type WorkspaceShareLink struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Code        string             `json:"code"`
+	Code        pgtype.Text        `json:"code"`
 	CreatedBy   pgtype.UUID        `json:"created_by"`
 	Role        string             `json:"role"`
 	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
@@ -2876,4 +2880,8 @@ type WorkspaceShareLink struct {
 	UseCount    int32              `json:"use_count"`
 	IsActive    bool               `json:"is_active"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	// Hex SHA-256 of the invite code; joins and previews look links up by it.
+	CodeHash pgtype.Text `json:"code_hash"`
+	// AES-256-GCM sealed invite code (agentsecret v1). Authoritative when non-NULL; code then holds NULL.
+	CodeSealed []byte `json:"code_sealed"`
 }

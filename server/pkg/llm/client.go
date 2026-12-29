@@ -50,12 +50,16 @@
 //     longer than 2000) plus an optional read-only source-context excerpt (up
 //     to 800 runes) when creating a sub-issue from a comment with an empty
 //     title. Attachment/signed URLs are stripped before sending.
-//   - Project chat rolling summary —
-//     server/internal/service/chat_rolling_summary.go. Incrementally folds
-//     settled conversation messages (each capped at 1500 runes, up to 80 per
-//     pass) plus the prior rolling summary into a compact summary (capped at
-//     3500 runes) used across session rollovers and manual context compaction.
-//     Attachments are never included.
+//   - Project chat fallback summary —
+//     server/internal/service/chat_rolling_summary.go. Pre-warms in the
+//     background on cold-start triggers (context overflow / resume-unsafe
+//     failure, Lead swap, isolated check-in, or uncovered cold-start handoff
+//     gap) and runs synchronously on explicit manual context compaction,
+//     folding settled messages older than the recent verbatim window (each
+//     capped at 1500 runes, up to 80 per batch) plus any prior summary into a
+//     compact summary (capped at 3500 runes). Attachment contents and URLs are
+//     never sent; only attachment filenames and MIME types are included as
+//     metadata.
 //
 // Request shape beyond the prompts is deployment-controlled and lives in
 // Config: MaxRetries (transport budget) and DisableThinking, which appends

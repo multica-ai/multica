@@ -665,7 +665,7 @@ func (h *Hub) Broadcast(message []byte) {
 // fanoutUser delivers a message to all clients in the user scope, optionally
 // excluding clients in excludeWorkspace and deduping against eventID.
 func (h *Hub) fanoutUser(userID string, message []byte, excludeWorkspace, eventID string) {
-	if isAccountDeletedFrame(userID, message) {
+	if isAccountEndedFrame(userID, message) {
 		h.DisconnectUser(userID, message)
 		return
 	}
@@ -776,11 +776,8 @@ func authenticateToken(tokenStr, workspaceID string, pr PATResolver, ctx context
 		if !ok {
 			return "", `{"error":"invalid token"}`
 		}
-		if msg := accountDeletedMessage(ctx, uid); msg != "" {
+		if msg := accountRefusedMessage(ctx, uid); msg != "" {
 			return "", msg
-		}
-		if auth.IsTemporarilyDisabledUserID(uid) {
-			return "", wsAccountDisabledMessage
 		}
 		if msg := accessDeniedMessage(ctx, uid, ""); msg != "" {
 			return "", msg
@@ -808,11 +805,8 @@ func authenticateToken(tokenStr, workspaceID string, pr PATResolver, ctx context
 		return "", `{"error":"invalid claims"}`
 	}
 	email, _ := claims["email"].(string)
-	if msg := accountDeletedMessage(ctx, uid); msg != "" {
+	if msg := accountRefusedMessage(ctx, uid); msg != "" {
 		return "", msg
-	}
-	if auth.IsTemporarilyDisabledUser(uid, email) {
-		return "", wsAccountDisabledMessage
 	}
 	if msg := accessDeniedMessage(ctx, uid, email); msg != "" {
 		return "", msg
@@ -821,19 +815,21 @@ func authenticateToken(tokenStr, workspaceID string, pr PATResolver, ctx context
 }
 
 const (
-	wsAccountDisabledMessage   = `{"error":"account disabled"}`
+	wsAccountSuspendedMessage  = `{"error":"` + auth.AccountSuspendedError + `"}`
 	wsAccessCheckFailedMessage = `{"error":"failed to verify account access"}`
 )
 
-// accountDeletedMessage refuses a WebSocket caller whose account has been
-// deleted (MUL-10578).
-func accountDeletedMessage(ctx context.Context, userID string) string {
-	err := auth.CheckAccountNotDeleted(ctx, userID)
+// accountRefusedMessage refuses a WebSocket caller whose account has been
+// deleted (MUL-10578) or suspended.
+func accountRefusedMessage(ctx context.Context, userID string) string {
+	err := auth.CheckAccountState(ctx, userID)
 	switch {
 	case err == nil:
 		return ""
 	case errors.Is(err, auth.ErrAccountDeleted):
 		return auth.AccountDeletedBody
+	case errors.Is(err, auth.ErrAccountSuspended):
+		return wsAccountSuspendedMessage
 	default:
 		slog.Error("realtime: account state check failed", "user_id", userID, "error", err)
 		return wsAccessCheckFailedMessage
@@ -859,7 +855,7 @@ func accessDeniedMessage(ctx context.Context, userID, email string) string {
 // is 403, a failed access check is retryable 503, anything else is 401.
 func handshakeAuthStatus(errMsg string) int {
 	switch errMsg {
-	case wsAccountDisabledMessage, auth.AccessNotAllowedBody:
+	case wsAccountSuspendedMessage, auth.AccessNotAllowedBody:
 		return http.StatusForbidden
 	case wsAccessCheckFailedMessage:
 		return http.StatusServiceUnavailable

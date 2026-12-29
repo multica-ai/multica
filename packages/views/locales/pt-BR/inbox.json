@@ -48,7 +48,6 @@
   "list": {
     "loading_selection": "Carregando notificação...",
     "empty": "Nenhuma notificação",
-    "archive_tooltip": "Arquivar",
     "time": {
       "just_now": "agora mesmo",
       "minutes": "{{count}} min",
@@ -59,7 +58,6 @@
     "waiting_title": "Aguardando",
     "snoozed_title": "Adiados",
     "archived_empty": "Nenhuma notificação arquivada",
-    "unarchive_tooltip": "Desarquivar",
     "actions_aria": "Ações da notificação",
     "load_more": "Carregar mais",
     "loading_more": "Carregando...",

@@ -26,7 +26,7 @@ These have sensible defaults and only need to be set when tuning a large or cons
 | `DATABASE_REPLICA_MAX_CONNS` | Maximum replica connections per pod. This budget is independent of `DATABASE_MAX_CONNS`. | `10` |
 | `DATABASE_REPLICA_MIN_CONNS` | Warm replica connections per pod. | `0` |
 
-Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes replica-routed reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Only read paths that explicitly opt into eventual-consistency routing use the replica; all other reads stay on primary. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
+Budget the sum of primary and replica pool limits across every API pod against the PostgreSQL cluster connection ceiling, plus one connection per pod when data key encryption (`MULTICA_DATA_KEY_KMS_KEY_ID`) is enabled. The replica pool defaults to a five-minute connection lifetime (overridable with the `pool_max_conn_lifetime` URL parameter) so read-only validation is refreshed after promotion. Replica configuration is non-critical: invalid configuration or runtime connection failure makes replica-routed reads fall back to primary, with a short passive circuit preventing every request from paying the connection timeout. Only read paths that explicitly opt into eventual-consistency routing use the replica; all other reads stay on primary. Replica reads have no application-enforced staleness bound; monitor replication lag in the database layer and keep consistency-sensitive reads on primary.
 
 ### Email (Required for Authentication)
 
@@ -236,6 +236,8 @@ Leave `COOKIE_DOMAIN` empty when the browser uses the app host for both the UI a
 | `FRONTEND_PORT` | `3000` | Frontend port. Host port in Compose; the container always listens on `3000` internally. |
 | `CORS_ALLOWED_ORIGINS` | Value of `FRONTEND_ORIGIN` | Comma-separated list of allowed origins. Governs **both** the HTTP CORS allowlist **and** the WebSocket `Origin` check. A browser origin that isn't listed here (and isn't `localhost`) has its real-time WebSocket upgrade rejected with `403`, so live updates stop working until a manual refresh. |
 | `ALLOW_PRIVATE_CLI_CALLBACK` | `false` | Set to `true` on self-hosted LAN deployments to allow strictly parsed RFC 1918 IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) as browser CLI login callback hosts in addition to loopback (`localhost`, `127.0.0.1`, `[::1]`). Read by the web UI from `/api/config` at runtime (backend restart required, no web rebuild). |
+| `WEB_PUSH_PRIVATE_KEY` | empty (off) | Optional raw base64url P-256 EC private key (API only) for Web Push browser notifications after the page closes; the server derives the public key. Keep the same key across API replicas of one deployment; see [Browser notifications](#browser-notifications). |
+| `WEB_PUSH_CONTACT` | empty (off) | Monitored administrator email address (plain address without `mailto:`) paired with `WEB_PUSH_PRIVATE_KEY`. Both must be valid or browser push stays disabled; see [Browser notifications](#browser-notifications). |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
 
 > **Which source wins depends on the entry point**, and only the alias order above
@@ -398,7 +400,8 @@ Things to know:
 
 Agent environment variables, custom launch arguments and MCP server configs
 often hold API keys. By default they are stored as plain JSON and the backend
-logs a warning at startup.
+logs a warning at startup. The codes of general invite links are stored in
+plaintext by default too, and encrypted along with these settings.
 
 To store them encrypted (AES-256-GCM), the backend needs AWS KMS: data keys
 live in the `data_encryption_key` table wrapped by a KMS key, and the backend

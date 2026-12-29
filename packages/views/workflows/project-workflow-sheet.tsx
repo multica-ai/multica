@@ -209,7 +209,7 @@ function FlowRow({
             <span className="truncate">{label}</span>
           </span>
         ) : (
-          <span className="text-caption text-muted-foreground">
+          <span className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">
             {accepts ? t(($) => $.workflows.handler.none) : t(($) => $.workflows.flow.no_handoff_here)}
           </span>
         )}

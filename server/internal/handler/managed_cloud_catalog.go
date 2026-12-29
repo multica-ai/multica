@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -241,10 +243,31 @@ func (h *Handler) storedManagedCloudOverrides(agent db.Agent) (managedCloudOverr
 	}, nil
 }
 
+// Missing runtimes have no provider. Use transaction-bound queries when a transaction is open.
+func lookupAgentRuntimeProvider(ctx context.Context, q *db.Queries, agent db.Agent) (string, error) {
+	rt, err := q.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{
+		ID:          agent.RuntimeID,
+		WorkspaceID: agent.WorkspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return rt.Provider, nil
+}
+
 // Refuse local settings the selected remote runtime cannot apply.
 func (h *Handler) rejectManagedCloudOverrides(w http.ResponseWriter, r *http.Request, agent db.Agent, o managedCloudOverrides) bool {
-	provider, ok := h.resolveAgentProvider(r, agent.WorkspaceID, agent.RuntimeID)
-	if !ok || !isManagedCloudProvider(provider) {
+	provider, err := lookupAgentRuntimeProvider(r.Context(), h.Queries, agent)
+	if err != nil {
+		slog.Error("resolve agent runtime failed",
+			append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve agent runtime")
+		return true
+	}
+	if !isManagedCloudProvider(provider) {
 		return false
 	}
 	if err := o.validate(provider); err != nil {

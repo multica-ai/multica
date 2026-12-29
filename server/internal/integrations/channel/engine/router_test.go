@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -846,10 +847,11 @@ func TestRouter_AccessAllowlist_RefusesUnlistedSenderBeforeAnythingIsStored(t *t
 	}
 }
 
-func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
-	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+func TestRouter_SuspendedSender_Drops(t *testing.T) {
+	const suspended = "8a1f0c52-0000-4000-8000-000000000001"
+	testutil.SetAccountState(t, suspended, auth.AccountSuspended)
 	h := newHarness(t)
-	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f")}
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, suspended)}
 
 	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -858,13 +860,13 @@ func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
 		t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
 	}
 	if h.dedup.marks() != 1 {
-		t.Fatalf("disabled sender drop must mark dedup, got %d", h.dedup.marks())
+		t.Fatalf("suspended sender drop must mark dedup, got %d", h.dedup.marks())
 	}
 	h.binder.mu.Lock()
 	ensures := h.binder.ensureCalls
 	h.binder.mu.Unlock()
 	if ensures != 0 || h.issues.called || h.media.calls() != 0 {
-		t.Fatal("disabled sender must not create session, issue, or resolve media")
+		t.Fatal("suspended sender must not create session, issue, or resolve media")
 	}
 }
 

@@ -7757,7 +7757,10 @@ WITH visible_issue AS NOT MATERIALIZED (
     WHERE c.workspace_id = $1
       AND c.author_type = 'agent' AND c.author_id = ANY($4::uuid[])
     UNION
-    SELECT t.agent_id FROM agent_task_queue t JOIN visible_doc d ON d.id = t.doc_id
+    SELECT t.agent_id FROM visible_doc d
+    CROSS JOIN LATERAL (
+        SELECT q.agent_id FROM agent_task_queue q WHERE q.doc_id = d.id OFFSET 0
+    ) t
     WHERE t.agent_id = ANY($4::uuid[])
 )
 SELECT a.id, a.name, a.avatar_url
@@ -7787,6 +7790,10 @@ type ListMetAgentNamesRow struct {
 //
 // Each source is its own set, never a per-agent EXISTS: under OR the planner
 // turns those into whole-table scans of comment, one per agent.
+//
+// Doc runs are looked up one visible doc at a time. As a plain join the planner
+// can merge the docs with the doc runs of every workspace; OFFSET 0 changes no
+// result and keeps the lookup from being flattened back into that join.
 func (q *Queries) ListMetAgentNames(ctx context.Context, arg ListMetAgentNamesParams) ([]ListMetAgentNamesRow, error) {
 	rows, err := q.db.Query(ctx, listMetAgentNames,
 		arg.WorkspaceID,
@@ -7955,17 +7962,60 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
+WITH open_signal AS MATERIALIZED (
+    SELECT signal.id, signal.source_task_id,
+           source_issue.id AS issue_id,
+           source_issue.workspace_id,
+           source_issue.assignee_type,
+           source_issue.assignee_id
+    FROM comment signal
+    JOIN issue source_issue
+      ON source_issue.id = signal.issue_id
+     AND source_issue.workspace_id = signal.workspace_id
+    LEFT JOIN issue_status source_status
+      ON source_status.workspace_id = source_issue.workspace_id
+     AND source_status.key = source_issue.status
+    WHERE signal.author_type = 'system'
+      AND signal.type = 'progress_update'
+      AND signal.source_task_id IS NOT NULL
+      AND signal.recovery_settled_at IS NULL
+      -- A deleted recovery signal is withdrawn, even when replies keep its row.
+      AND signal.deleted_at IS NULL
+      -- Implied by the CASE below, but needs no issue_status row, so the
+      -- built-in closed statuses skip that lookup too.
+      AND source_issue.status NOT IN ('done', 'cancelled')
+      -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
+      -- for open, non-parked work, and toggling parks_agent off must never
+      -- retroactively sweep pre-existing signals that were created while parked.
+      AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
+      AND (
+          source_status.parks_agent_disabled_at IS NULL
+          OR signal.created_at > source_status.parks_agent_disabled_at
+      )
+      -- A coordinator waiting in Triage is the entry's proposed owner, not its
+      -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
+      -- a status, so it is a predicate of its own rather than a CASE arm.
+      AND source_issue.triage_state IS NULL
+      AND CASE
+          WHEN source_issue.status IN ('backlog', 'todo') THEN 'unstarted'
+          WHEN source_issue.status IN ('in_progress', 'in_review', 'blocked') THEN 'started'
+          WHEN source_issue.status = 'done' THEN 'done'
+          WHEN source_issue.status = 'cancelled' THEN 'closed'
+          ELSE source_status.category
+      END IN ('unstarted', 'started')
+)
 SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
-FROM comment recovery
-JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
-JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
-JOIN issue source_issue ON source_issue.id = source.issue_id
+FROM open_signal
+JOIN agent_task_queue failed ON failed.id = open_signal.source_task_id
+JOIN agent_task_queue source
+  ON source.id = failed.delegated_from_task_id
+ AND source.issue_id = open_signal.issue_id
 LEFT JOIN squad direct_squad
   ON NOT source.is_leader_task
- AND failed.issue_id = source_issue.id
- AND source_issue.assignee_type = 'squad'
- AND direct_squad.id = source_issue.assignee_id
- AND direct_squad.workspace_id = source_issue.workspace_id
+ AND failed.issue_id = open_signal.issue_id
+ AND open_signal.assignee_type = 'squad'
+ AND direct_squad.id = open_signal.assignee_id
+ AND direct_squad.workspace_id = open_signal.workspace_id
  AND direct_squad.archived_at IS NULL
  AND direct_squad.handoff_mode = 'direct'
  AND direct_squad.leader_id <> source.agent_id
@@ -7978,18 +8028,8 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_id = source.agent_id
  )
 JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
-LEFT JOIN issue_status source_status
-  ON source_status.workspace_id = source_issue.workspace_id
- AND source_status.key = source_issue.status
-WHERE recovery.author_type = 'system'
-  AND recovery.type = 'progress_update'
-  AND recovery.source_task_id IS NOT NULL
-  AND recovery.recovery_settled_at IS NULL
-  -- A deleted recovery signal is withdrawn, even when replies keep its row.
-  AND recovery.deleted_at IS NULL
-  AND recovery.issue_id = source_issue.id
-  AND recovery.workspace_id = source_issue.workspace_id
-  AND failed.status = 'failed'
+JOIN comment recovery ON recovery.id = open_signal.id
+WHERE failed.status = 'failed'
   AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
   AND failed.trigger_evidence_kind IS DISTINCT FROM 'delegated_failure'
@@ -7997,28 +8037,9 @@ WHERE recovery.author_type = 'system'
   AND source.issue_id IS NOT NULL
   AND source.agent_id <> failed.agent_id
   AND source_agent.id <> failed.agent_id
-  -- Match canDispatchDelegatedFailureRecovery: lifecycle permits recovery only
-  -- for open, non-parked work, and toggling parks_agent off must never
-  -- retroactively sweep pre-existing signals that were created while parked.
-  AND NOT COALESCE(source_status.parks_agent, source_issue.status = 'backlog')
-  AND (
-      source_status.parks_agent_disabled_at IS NULL
-      OR recovery.created_at > source_status.parks_agent_disabled_at
-  )
-  -- A coordinator waiting in Triage is the entry's proposed owner, not its
-  -- owner, so a worker failure must not wake it (MUL-7189 §2.3). Triage is not
-  -- a status, so it is a predicate of its own rather than a CASE arm.
-  AND source_issue.triage_state IS NULL
-  AND CASE
-      WHEN source_issue.status IN ('backlog', 'todo') THEN 'unstarted'
-      WHEN source_issue.status IN ('in_progress', 'in_review', 'blocked') THEN 'started'
-      WHEN source_issue.status = 'done' THEN 'done'
-      WHEN source_issue.status = 'cancelled' THEN 'closed'
-      ELSE source_status.category
-  END IN ('unstarted', 'started')
   AND source_agent.archived_at IS NULL
   AND source_agent.runtime_id IS NOT NULL
-  AND source_agent.workspace_id = source_issue.workspace_id
+  AND source_agent.workspace_id = open_signal.workspace_id
   AND NOT EXISTS (
       SELECT 1
       FROM agent_task_queue retry
@@ -8028,7 +8049,7 @@ WHERE recovery.author_type = 'system'
   AND NOT EXISTS (
       SELECT 1
       FROM agent_task_queue covering
-      WHERE covering.issue_id = source_issue.id
+      WHERE covering.issue_id = open_signal.issue_id
         AND covering.agent_id = source_agent.id
         AND (
             recovery.id = ANY(covering.delivered_comment_ids)
@@ -8066,6 +8087,12 @@ LIMIT $1
 // of idx_comment_delegated_failure_unsettled matches the first four conditions,
 // narrowing the scan to unsettled signals. Reversible eligibility must still
 // be checked before LIMIT so paused signals cannot starve executable ones.
+//
+// A closed issue keeps its signals unsettled, so most of what the index returns
+// is waiting on an issue that may never reopen. open_signal decides that from
+// the issue and its status alone, and is MATERIALIZED so the planner cannot
+// move the task lookups ahead of it: it estimates one row at every step, which
+// leaves the join order arbitrary.
 // A member turn on a direct-handoff squad's own issue recovers to the squad
 // leader, not to the member that handed the work over. Must match
 // squadDirectHandoffLeader, which picks the same target at dispatch.
