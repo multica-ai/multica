@@ -8,8 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Kbd } from "@multica/ui/components/ui/kbd";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { cn } from "@multica/ui/lib/utils";
-import { ApiError } from "@multica/core/api";
-import { isMissingRouteError } from "@multica/core/api/errors";
+import { ApiError, isMissingRouteError } from "@multica/core/api/errors";
 import { issueKeys, issueTimelineOptions } from "@multica/core/issues/queries";
 import { useAnswerCommentQuestion, useDismissCommentQuestion, usePendingQuestionRequest } from "@multica/core/issues/mutations";
 import {
