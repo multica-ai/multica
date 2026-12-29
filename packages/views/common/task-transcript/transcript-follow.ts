@@ -121,6 +121,23 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
 
   const withinCarry = (amount: number) => amount <= motionCarry + roundingSlack(motionCarry);
 
+  const resumeFollowing = () => {
+    following = true;
+    awayBudget = 0;
+    towardBudget = 0;
+    awayTaken = 0;
+    motionDirection = 0;
+    motionSource = null;
+    motionCarry = 0;
+  };
+
+  // After a corrective pin, cumulative travel can release follow without
+  // leaving the edge zone. No edge transition will fire on the way back.
+  // Only confirmed reader motion counts here, never the pin itself.
+  const checkReaderReturn = (distance: number) => {
+    if (distance <= SCROLL_ROUNDING_PX) resumeFollowing();
+  };
+
   const pinVerdict = (distance: number): boolean =>
     following && !mouseHeld && !scrollbarDrag && !touchHeld && distance > 0;
 
@@ -180,14 +197,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
     onAtEdgeChange(atEdge: boolean) {
       // Arriving while still following is the pin bringing the reader back,
       // not the reader returning: keep what they have taken (see header).
-      if (!active || !atEdge || following) return;
-      following = true;
-      awayBudget = 0;
-      towardBudget = 0;
-      awayTaken = 0;
-      motionDirection = 0;
-      motionSource = null;
-      motionCarry = 0;
+      if (active && atEdge && !following) resumeFollowing();
     },
     onScroll(distance: number): boolean {
       if (!active) return false;
@@ -197,6 +207,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
       // user's displacement, so the plain threshold applies.
       if (scrollbarDrag) {
         if (distance > FOLLOW_EDGE_THRESHOLD) following = false;
+        else if (moved < 0) checkReaderReturn(distance);
         return false;
       }
       // Motion already confirmed in this direction continues without a new
@@ -228,15 +239,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
           if (motionSource !== "touch") motionCarry = Math.max(0, motionCarry + moved);
           awayTaken = Math.max(0, awayTaken + moved);
           lastMotionAt = now();
-          if (distance === 0) {
-            following = true;
-            awayBudget = 0;
-            towardBudget = 0;
-            awayTaken = 0;
-            motionDirection = 0;
-            motionSource = null;
-            motionCarry = 0;
-          }
+          checkReaderReturn(distance);
           return false;
         }
       }
@@ -264,13 +267,7 @@ export function createLiveEndFollow(now: () => number = () => Date.now()): LiveE
           motionSource = touchHeld ? "touch" : "input";
           motionCarry = towardBudget;
           lastMotionAt = now();
-          if (distance === 0) {
-            following = true;
-            awayBudget = 0;
-            towardBudget = 0;
-            awayTaken = 0;
-            motionDirection = 0;
-          }
+          checkReaderReturn(distance);
           return false;
         }
       }

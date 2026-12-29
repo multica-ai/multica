@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -93,6 +94,46 @@ func TestInboxReadsFromConfiguredReplica(t *testing.T) {
 			t.Fatalf("rows = %d, replica transactions = %d; want 2 rows read in one replica transaction", rows, replica.begins.Load())
 		}
 	})
+}
+
+func TestInboxFreshReadsBypassReplica(t *testing.T) {
+	for _, endpoint := range replicaInboxReads {
+		t.Run(endpoint.name, func(t *testing.T) {
+			workspaceID := limitInboxWorkspace(t, "Inbox fresh "+endpoint.name)
+			seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+			if endpoint.archived {
+				dbfx.Exec(t, `UPDATE inbox_item SET archived = true WHERE workspace_id = $1`, workspaceID)
+			}
+			replica := &beginCountingPool{Pool: testPool}
+			h := *testHandler
+			h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+			serve := func(w http.ResponseWriter, r *http.Request) { endpoint.handler(&h, w, r) }
+			res := testutil.Call(t, inboxWorkspaceHandler(serve), inboxRequest(http.MethodGet, endpoint.path+"?fresh=1", workspaceID)).Want(http.StatusOK)
+
+			var rows int
+			switch {
+			case endpoint.summary:
+				var summary []InboxWorkspaceUnreadResponse
+				res.JSON(&summary)
+				for _, row := range summary {
+					if row.WorkspaceID == workspaceID {
+						rows = int(row.Count)
+					}
+				}
+			case endpoint.archived:
+				var page archivedInboxPageResponse
+				res.JSON(&page)
+				rows = len(page.Items)
+			default:
+				var items []InboxItemResponse
+				res.JSON(&items)
+				rows = len(items)
+			}
+			if rows != 2 || replica.begins.Load() != 0 {
+				t.Fatalf("rows = %d, replica transactions = %d; want 2 rows read from primary (0 replica tx)", rows, replica.begins.Load())
+			}
+		})
+	}
 }
 
 func TestInboxReadsFallBackToPrimaryWhenReplicaIsUnreachable(t *testing.T) {
@@ -199,25 +240,31 @@ func TestAllInboxReadHandlersShareCapacity(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	for _, endpoint := range []struct {
-		path    string
-		handler http.HandlerFunc
-	}{
-		{"/api/inbox", h.ListInbox},
-		{"/api/inbox/unread-count", h.CountUnreadInbox},
-		{"/api/inbox/unread-summary", h.UnreadInboxSummary},
-		{"/api/inbox/snoozed", h.ListSnoozedInbox},
-		{"/api/inbox/archived", h.ListArchivedInbox},
-		{"/api/inbox/archived/page", h.ListArchivedInboxPage},
-		{"/api/inbox/archived/facets", h.GetArchivedInboxFacets},
-	} {
-		t.Run(endpoint.path, func(t *testing.T) {
-			rec := testutil.Call(t, inboxWorkspaceHandler(endpoint.handler), inboxRequest(http.MethodGet, endpoint.path, testWorkspaceID)).Want(http.StatusServiceUnavailable)
-			if rec.Header().Get("Retry-After") != "1" {
-				t.Fatal("missing Retry-After")
-			}
-		})
-	}
+	// Each refused read waits out the guard's queue; wait them out together.
+	// The group returns only after every endpoint has answered, before the
+	// deferred release of the held permit.
+	t.Run("endpoints", func(t *testing.T) {
+		for _, endpoint := range []struct {
+			path    string
+			handler http.HandlerFunc
+		}{
+			{"/api/inbox", h.ListInbox},
+			{"/api/inbox/unread-count", h.CountUnreadInbox},
+			{"/api/inbox/unread-summary", h.UnreadInboxSummary},
+			{"/api/inbox/snoozed", h.ListSnoozedInbox},
+			{"/api/inbox/archived", h.ListArchivedInbox},
+			{"/api/inbox/archived/page", h.ListArchivedInboxPage},
+			{"/api/inbox/archived/facets", h.GetArchivedInboxFacets},
+		} {
+			t.Run(endpoint.path, func(t *testing.T) {
+				t.Parallel()
+				rec := testutil.Call(t, inboxWorkspaceHandler(endpoint.handler), inboxRequest(http.MethodGet, endpoint.path, testWorkspaceID)).Want(http.StatusServiceUnavailable)
+				if rec.Header().Get("Retry-After") != "1" {
+					t.Fatal("missing Retry-After")
+				}
+			})
+		}
+	})
 }
 
 func TestInboxReadErrorContract(t *testing.T) {
@@ -269,6 +316,25 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		pools[instance] = pool
 		guards[instance] = inboxread.New(inboxread.Config{Concurrency: 2})
 	}
+	// Slow reads wait on an advisory lock this test holds until the control
+	// reads finish, so they stay in flight for the whole control window
+	// however long a loaded runner takes.
+	lockKey := rand.Int64()
+	holder, err := testPool.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(context.Background(), "SELECT pg_advisory_lock($1)", lockKey); err != nil {
+		holder.Release()
+		t.Fatal(err)
+	}
+	releaseSlowReads := sync.OnceFunc(func() {
+		if _, err := holder.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", lockKey); err != nil {
+			t.Errorf("release slow reads: %v", err)
+		}
+		holder.Release()
+	})
+	t.Cleanup(releaseSlowReads)
 	for instance := range instances {
 		for range requestsPerInstance {
 			go func() {
@@ -284,7 +350,7 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 					case started <- struct{}{}:
 					default:
 					}
-					_, err := tx.Exec(ctx, "SELECT pg_sleep(2)")
+					_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared($1)", lockKey)
 					return err
 				})
 				if err == nil {
@@ -326,6 +392,7 @@ func TestInboxReadThreeInstancesBoundSlowSQL(t *testing.T) {
 		})
 	}
 	controls.Wait()
+	releaseSlowReads()
 	for range instances {
 		if err := <-controlResults; err != nil {
 			t.Errorf("unrelated database read failed: %v", err)

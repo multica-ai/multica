@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,14 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMain(m *testing.M) {
+	// Provider tests talk to httptest servers on loopback. The production
+	// client refuses that address (GH #9439), so the package-level client is
+	// swapped for the duration of this test binary only.
+	httpClient = &http.Client{Timeout: instanceRequestTimeout}
+	os.Exit(m.Run())
+}
 
 func TestRegistry(t *testing.T) {
 	for _, k := range []string{"forgejo", "gitea", "gitlab"} {
@@ -441,6 +450,29 @@ func TestGitlabPullRequestStats(t *testing.T) {
 	got, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group/sub", "repo", 7, "tok")
 	if err != nil || got != (PullRequestStats{Additions: 26, Deletions: 2, ChangedFiles: 3}) {
 		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+
+// A stalled stats lookup gives up at its own cap, well before the shared HTTP
+// client's timeout, even when the caller has no deadline.
+func TestGitlabPullRequestStatsTimesOut(t *testing.T) {
+	previous := gitlabStatsTimeout
+	gitlabStatsTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { gitlabStatsTimeout = previous })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read the body first: the server only notices the client giving up
+		// once the request body is consumed.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	started := time.Now()
+	_, err := (gitlabProvider{}).PullRequestStats(context.Background(), srv.URL, "group", "repo", 7, "tok")
+	if err == nil {
+		t.Fatal("stalled lookup returned no error")
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("stalled lookup ignored its cap: %s", elapsed)
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // Scan install creates and binds a bot, so it is gated where the manual install
@@ -26,7 +28,7 @@ func TestWecomScanInstallIsForWorkspaceAdmins(t *testing.T) {
 		t.Fatalf("create member: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, memberID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, memberID)
 	})
 	if _, err := testPool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`,
 		testWorkspaceID, memberID); err != nil {
@@ -41,7 +43,7 @@ func TestWecomScanInstallIsForWorkspaceAdmins(t *testing.T) {
 		t.Fatalf("create the member's agent: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM agent WHERE id = $1`, agentID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteAgentByID, agentID)
 	})
 	var sessionID string
 	if err := testPool.QueryRow(ctx, `

@@ -270,8 +270,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			// descendant may ignore stdin EOF, so waiting first can deadlock every
 			// early-return path, including a rejected session resume.
 			cancel()
-			_ = cmd.Wait()
-			releaseProcessGroup(cmd)
+			_ = waitOwnedProcessTree(cmd)
 		}()
 
 		startTime := time.Now()
@@ -297,7 +296,8 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			return
 		}
 
-		mcpServers = filterACPMcpServersByCapability(
+		var mcpDropNotice string
+		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(
 			mcpServers,
 			extractACPMcpCapabilities(initResult),
 			"mcode",
@@ -390,6 +390,9 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// effort option depends on the model, so the switch response is what
 		// describes the session from here on.
 		stateIsCurrent := true
+		// Token usage is keyed by the model the session reports, not the
+		// configured one: a foreign id is ignored and MCode may fall back.
+		sessionModel, _ := acpConfigOptionCurrentValue(sessionOptions, "model")
 		if opts.Model != "" && !looksLikeMcodeModelID(opts.Model) {
 			// A model id from another runtime was never a choice for MCode — an
 			// agent moved here, or a stale manual entry — so the session keeps
@@ -419,6 +422,11 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 			} else {
 				stateIsCurrent = false
 			}
+			// MCode accepted the switch; prefer the model it echoes back.
+			sessionModel = opts.Model
+			if current, ok := acpConfigOptionCurrentValue(switched, "model"); ok {
+				sessionModel = current
+			}
 		}
 		applyACPEffortOption(runCtx, c.request, "mcode", b.cfg.Logger,
 			sessionID, sessionOptions, opts.ThinkingLevel, stateIsCurrent)
@@ -429,7 +437,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": prompt},
+				{"type": "text", "text": prompt + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {
@@ -476,7 +484,7 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		finalStatus, finalError = failACPRunOnStopReason("mcode", finalStatus, finalError, promptStopReason)
 		var usage map[string]TokenUsage
 		if accumulated := c.accumulatedUsage(); acpUsagePresent(accumulated) {
-			usage = map[string]TokenUsage{"unknown": accumulated}
+			usage = map[string]TokenUsage{mcodeUsageModel(sessionModel): accumulated}
 		}
 		resCh <- Result{
 			Status:         finalStatus,
@@ -502,6 +510,29 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 // belongs to another runtime.
 func looksLikeMcodeModelID(model string) bool {
 	return strings.HasPrefix(model, "m:")
+}
+
+// mcodeUsageModel turns a MCode model config value
+// (`m:<provider>:<model>:v:<variant>`) into the model name token usage is
+// recorded under, e.g. `MiniMax-M4`, so the price tables can resolve it. A
+// value that does not have that shape stays "unknown" rather than guessing.
+func mcodeUsageModel(configValue string) string {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(configValue), "m:")
+	if !ok {
+		return "unknown"
+	}
+	_, rest, ok = strings.Cut(rest, ":")
+	if !ok {
+		return "unknown"
+	}
+	i := strings.LastIndex(rest, ":v:")
+	if i < 0 {
+		return "unknown"
+	}
+	if model := strings.TrimSpace(rest[:i]); model != "" {
+		return model
+	}
+	return "unknown"
 }
 
 func mcodeLoadSessionSupported(result json.RawMessage) bool {

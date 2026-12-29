@@ -133,6 +133,9 @@ type record struct {
 type entry struct {
 	rec      record
 	stopping bool
+	// restarting keeps the checkout in place while Restart has stopped this
+	// environment and not started its successor yet.
+	restarting bool
 	// leaderDone is closed once the start command's own process has exited.
 	// It is nil for an environment adopted after a daemon restart, whose
 	// liveness is checked on its process group instead.
@@ -143,23 +146,31 @@ func (e *entry) live() bool { return e.rec.EndedAt == nil }
 
 // Manager owns the environments this daemon started.
 type Manager struct {
+	// PublicHost is the host readers are given in place of localhost, as
+	// ParsePublicHost returns it. Set it before the first Start.
+	PublicHost string
+
 	dir    string
 	logger *slog.Logger
 	now    func() time.Time
 	client *http.Client
 
-	mu          sync.Mutex
-	envs        map[string]*entry
+	mu   sync.Mutex
+	envs map[string]*entry
+	// removing holds the checkouts being removed; nothing may start in them.
+	removing    map[string]bool
 	lastLogSwep time.Time
 }
 
 func NewManager(dir string, logger *slog.Logger) *Manager {
 	return &Manager{
-		dir:    dir,
-		logger: logger,
-		now:    time.Now,
-		client: &http.Client{Timeout: 2 * time.Second},
-		envs:   make(map[string]*entry),
+		PublicHost: DefaultHost,
+		dir:        dir,
+		logger:     logger,
+		now:        time.Now,
+		client:     &http.Client{Timeout: 2 * time.Second},
+		envs:       make(map[string]*entry),
+		removing:   make(map[string]bool),
 	}
 }
 
@@ -201,11 +212,25 @@ func (m *Manager) Load() error {
 		}
 	}
 	for _, e := range m.envs {
-		if e.live() && e.rec.State == StateStarting {
+		if !e.live() {
+			continue
+		}
+		go reapInherited(e.rec.PID)
+		if e.rec.State == StateStarting {
 			go m.probe(e)
 		}
 	}
 	return nil
+}
+
+// reapInherited collects the exit of an adopted start command. A daemon that
+// replaced itself in place is still its parent, and an unreaped process keeps
+// its group alive for groupAlive. Any other daemon is not the parent, and Wait
+// returns at once.
+func reapInherited(pid int) {
+	if p, err := os.FindProcess(pid); err == nil {
+		_, _ = p.Wait()
+	}
 }
 
 // Start starts the named environment from the repository config found at or
@@ -239,6 +264,11 @@ func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, erro
 			return m.viewLocked(e), nil
 		}
 	}
+	for removing := range m.removing {
+		if within(cfg.RepoRoot, removing) {
+			return Environment{}, ErrGone
+		}
+	}
 	port, err := m.allocatePortLocked()
 	if err != nil {
 		return Environment{}, err
@@ -259,13 +289,14 @@ func (m *Manager) Start(task Task, dir, name, pathEnv string) (Environment, erro
 	rec := record{
 		ID: id, TaskID: task.TaskID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
 		Name: name, Label: def.Label, RepoRoot: cfg.RepoRoot,
-		URL: expandPort(def.URL, port), Ready: expandPort(def.Ready, port), Stop: def.Stop,
+		URL:   publicURL(expandVars(def.URL, port, m.PublicHost), m.PublicHost),
+		Ready: expandVars(def.Ready, port, m.PublicHost), Stop: def.Stop,
 		Port: port, Path: pathEnv, State: StateStarting,
 		StartedAt: now, ExpiresAt: now.Add(def.TTL),
 	}
 	cmd := shellCommand(def.Start)
 	cmd.Dir = cfg.RepoRoot
-	cmd.Env = childEnv(pathEnv, port, name)
+	cmd.Env = childEnv(pathEnv, port, name, m.PublicHost)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	setProcessGroup(cmd)
@@ -354,6 +385,46 @@ func (m *Manager) Snapshot() []Environment {
 	}
 	sortEnvironments(out)
 	return out
+}
+
+// ReserveRemoval asks to remove the checkout at dir. It reports false while an
+// environment runs from inside it or is being restarted there. Otherwise no
+// environment can start in it until release is called.
+func (m *Manager) ReserveRemoval(dir string) (release func(), ok bool) {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.removing[dir] {
+		return nil, false
+	}
+	for _, e := range m.envs {
+		if (e.live() || e.restarting) && within(e.rec.RepoRoot, dir) {
+			return nil, false
+		}
+	}
+	m.removing[dir] = true
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		delete(m.removing, dir)
+	}, true
+}
+
+// HasActive never holds up a health probe behind a start or stop. While
+// the manager is changing, callers cannot safely assume it is idle.
+func (m *Manager) HasActive() bool {
+	if !m.mu.TryLock() {
+		return true
+	}
+	defer m.mu.Unlock()
+	for _, e := range m.envs {
+		if e.live() {
+			return true
+		}
+	}
+	return false
 }
 
 // Tick expires environments past their TTL, notices adopted ones that died,
@@ -510,7 +581,7 @@ func (m *Manager) stop(e *entry, detail string) {
 		ctx, cancel := context.WithTimeout(context.Background(), stopCmdTimeout)
 		cmd := shellCommand(rec.Stop)
 		cmd.Dir = rec.RepoRoot
-		cmd.Env = childEnv(rec.Path, rec.Port, rec.Name)
+		cmd.Env = childEnv(rec.Path, rec.Port, rec.Name, m.PublicHost)
 		setProcessGroup(cmd)
 		if out, err := runWithContext(ctx, cmd); err != nil {
 			m.logger.Warn("environment stop command failed", "name", rec.Name, "id", rec.ID, "error", err, "output", strings.TrimSpace(string(out)))
@@ -675,8 +746,8 @@ func portFree(port int) bool {
 
 // childEnv is the daemon's environment without the Multica identity a task
 // carries, plus the caller's PATH so the repository's toolchain resolves.
-func childEnv(pathEnv string, port int, name string) []string {
-	env := make([]string, 0, len(os.Environ())+3)
+func childEnv(pathEnv string, port int, name, host string) []string {
+	env := make([]string, 0, len(os.Environ())+4)
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(key, "MULTICA_") || (pathEnv != "" && key == "PATH") {
@@ -687,7 +758,7 @@ func childEnv(pathEnv string, port int, name string) []string {
 	if pathEnv != "" {
 		env = append(env, "PATH="+pathEnv)
 	}
-	return append(env, fmt.Sprintf("MULTICA_PORT=%d", port), "MULTICA_ENVIRONMENT="+name)
+	return append(env, fmt.Sprintf("MULTICA_PORT=%d", port), "MULTICA_ENVIRONMENT="+name, "MULTICA_HOST="+host)
 }
 
 // exitDetail says how the start command ended and nothing it printed: the

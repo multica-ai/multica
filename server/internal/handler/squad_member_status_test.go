@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestDeriveSquadMemberStatus(t *testing.T) {
@@ -84,7 +86,7 @@ func TestListSquadMemberStatusRetainsWaiterIssueWithoutWorkingStatus(t *testing.
 		t.Fatalf("insert local-directory waiter: %v", err)
 	}
 	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM agent_task_queue WHERE id = $1`, taskID)
+		testPool.Exec(context.Background(), testutil.DeleteTaskByID, taskID)
 	})
 
 	rows, err := testHandler.Queries.ListSquadMemberStatusRows(ctx, parseUUID(squadID))

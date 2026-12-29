@@ -40,11 +40,17 @@ function mockApi({
   } as unknown as ApiClient);
 }
 
+function testQueryClient() {
+  const qc = createQueryClient();
+  qc.setDefaultOptions({ queries: { ...qc.getDefaultOptions().queries, retryDelay: 0 } });
+  return qc;
+}
+
 function setup(options: Parameters<typeof mockApi>[0] = {}) {
   mockApi(options);
   const onConfirm = vi.fn();
   const onToggleRead = vi.fn();
-  const qc = createQueryClient();
+  const qc = testQueryClient();
   renderWithI18n(
     <QueryClientProvider client={qc}>
       <InboxMoreMenu issueId={ISSUE_ID} userId="me" read onToggleRead={onToggleRead} onUnsubscribe={onConfirm} />
@@ -74,6 +80,46 @@ describe("InboxMoreMenu", () => {
     const { onConfirm } = setup();
     fireEvent.click(await directItem());
     expect(onConfirm).toHaveBeenCalledWith("issue");
+  });
+
+  it("does not refetch children or flash the scope group when opening the menu after initial load (MUL-11438)", async () => {
+    const listChildIssues = vi.fn(async () => ({ issues: [] }));
+    const { qc } = setup({ extra: { listChildIssues } });
+    await waitFor(() => expect(listChildIssues).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+
+    openMenu();
+    // Direct item is present synchronously on the first frame — no scope group flash.
+    expect(screen.getByRole("menuitem", { name: /^Unsubscribe & archive/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "This issue only" })).toBeNull();
+    expect(listChildIssues).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers the sub-issue count on menu reopen after a failed background refresh (MUL-11438)", async () => {
+    const child = { id: "c1", workspace_id: "ws-1", parent_issue_id: ISSUE_ID, status: "todo" } as Issue;
+    let phase: "initial" | "outage" | "recovered" = "initial";
+    const listChildIssues = vi.fn(async () => {
+      if (phase === "initial") return { issues: [] };
+      if (phase === "outage") throw new Error("503 Service Unavailable");
+      return { issues: [child] };
+    });
+    const { qc } = setup({ extra: { listChildIssues } });
+    await waitFor(() => expect(listChildIssues).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+
+    // A background refresh (and its automatic retries) all fail with 503.
+    phase = "outage";
+    await act(async () => {
+      await qc.invalidateQueries({ queryKey: issueKeys.children("ws-1", ISSUE_ID) });
+    });
+    await waitFor(() => expect(qc.getQueryState(issueKeys.children("ws-1", ISSUE_ID))?.status).toBe("error"));
+    const callsAfterOutage = listChildIssues.mock.calls.length;
+
+    // Once the service recovers, opening the menu triggers a retry and shows the updated sub-issue count.
+    phase = "recovered";
+    openMenu();
+    expect(await screen.findByText("This issue and its 1 sub-issue")).toBeInTheDocument();
+    expect(listChildIssues.mock.calls.length).toBeGreaterThan(callsAfterOutage);
   });
 
   it("runs on Shift+E", async () => {
@@ -197,7 +243,7 @@ describe("InboxSettledMoreMenu", () => {
   function render(extra: Record<string, unknown>, children: Partial<Issue>[] = []) {
     mockApi({ children, extra });
     return renderWithI18n(
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={testQueryClient()}>
         <InboxSettledMoreMenu issueId={ISSUE_ID} />
       </QueryClientProvider>,
     );
@@ -215,7 +261,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue", req.call);
     unmount();
     await req.resolve();
-    expect(toast.success).toHaveBeenCalledWith("Unsubscribed", expect.any(Object));
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed");
   });
 
   it("still reports a failed unsubscribe after moving on", async () => {
@@ -234,7 +280,7 @@ describe("InboxSettledMoreMenu", () => {
     await pick("Unsubscribe from this issue and its sub-issues", ok.call);
     first.unmount();
     await ok.resolve();
-    expect(toast.success).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Unsubscribed with sub-issues");
 
     const fail = pending();
     const second = render({ unsubscribeFromIssueSubtree: fail.call }, [{ id: "c1" }]);

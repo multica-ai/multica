@@ -251,21 +251,33 @@ export type HomeDict = {
   };
 };
 
-export type PricingPlanId = "free" | "pro" | "business" | "enterprise";
+export type CardPricingPlanId = "free" | "pro" | "business" | "scale";
+export type PricingPlanId = CardPricingPlanId | "enterprise";
 
 /** A comparison-table cell: included, not included, or a value. */
 export type PricingCell = boolean | string;
 
 /**
  * Copy for the pricing page. Prices stay in USD and are filled in by the page:
- * `{price}` is a formatted amount and `{date}` the launch offer's last day.
+ * `{price}` is a formatted amount, `{count}` a team size, `{unit}` a per-seat
+ * rate, and `{date}` the launch offer's last day.
  */
 export type PricingDict = {
   eyebrow: string;
   title: string;
-  lead: string;
   launchOffer: { badge: string; text: string };
   billing: { label: string; yearly: string; monthly: string; save: string };
+  teamSize: {
+    label: string;
+    inputLabel: string;
+    decrease: string;
+    increase: string;
+    membersUnit: string;
+    totalCadence: string;
+    unitBreakdown: string;
+    overFreeLimit: string;
+    scaleCheaperHint: string;
+  };
   recommended: string;
   included: string;
   notIncluded: string;
@@ -273,7 +285,7 @@ export type PricingDict = {
   monthlyNote: string;
   firstYear: string;
   plans: Record<
-    PricingPlanId,
+    CardPricingPlanId,
     {
       name: string;
       audience: string;
@@ -285,14 +297,24 @@ export type PricingDict = {
       features: { label: string }[];
     }
   >;
-  customPrice: string;
+  enterprise: {
+    name: string;
+    title: string;
+    badge: string;
+    body: string;
+    cta: string;
+  };
   selfHost: { title: string; body: string; contactSales: string; licensing: string };
   compare: {
     title: string;
     lead: string;
     groups: {
       title: string;
-      rows: { label: string; hint?: string; cells: [PricingCell, PricingCell, PricingCell, PricingCell] }[];
+      rows: {
+        label: string;
+        hint?: string;
+        cells: [PricingCell, PricingCell, PricingCell, PricingCell, PricingCell];
+      }[];
     }[];
   };
   faq: { title: string; items: { question: string; answer: string }[] };

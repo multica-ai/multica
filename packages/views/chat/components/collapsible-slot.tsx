@@ -22,10 +22,15 @@ function CollapsibleSlotInner({
       animate={{
         opacity: 1,
         height: "auto",
+        transition: { duration: UI_MOTION_DURATION.standard, ease: UI_EASE_OUT },
         transitionEnd: { overflow: "visible" },
       }}
-      exit={{ opacity: 0, height: 0, overflow: "hidden" }}
-      transition={{ duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT }}
+      exit={{
+        opacity: 0,
+        height: 0,
+        overflow: "hidden",
+        transition: { duration: UI_MOTION_DURATION.fast, ease: UI_EASE_OUT },
+      }}
       className={cn("shrink-0", !isPresent && "pointer-events-none")}
     >
       {children}

@@ -45,6 +45,7 @@
     "copy_image_failed": "画像をコピーできませんでした",
     "canvas_label": "画像キャンバス。ドラッグで移動、スクロールで拡大縮小、ダブルクリックで実際のサイズに切り替えできます。",
     "unavailable": "この画像は利用できなくなったためスキップされました。",
+    "load_failed": "画像を読み込めませんでした",
     "resize_left": "左端から画像サイズを変更",
     "resize_right": "右端から画像サイズを変更",
     "caption_placeholder": "キャプションを追加...",
@@ -58,6 +59,14 @@
     "zoom_actual": "実際のサイズ"
   },
   "attachment": {
+    "properties_and_files": "プロパティと成果物",
+    "back_to": "{{name}} に戻る",
+    "write_reply": "返信を書く",
+    "hide_reply": "入力欄を閉じる",
+    "comment_on": "{{name}} にコメント",
+    "message_to": "{{name}} にメッセージを送信",
+    "back_to_split": "分割表示に戻る",
+    "resize_preview": "プレビューの幅を調整",
     "download_failed": "ダウンロードリンクを取得できませんでした。しばらくしてからもう一度お試しください。",
     "preparing_download": "ファイルを準備中…",
     "download_ready": "{{filename}} の準備ができました",
@@ -100,7 +109,20 @@
     "table_columns_other": "{{count}} 列",
     "address": "アドレス",
     "address_hint": "?パラメータ",
-    "reload": "再読み込み"
+    "reload": "再読み込み",
+    "view_diff": "差分",
+    "view_notebook": "ノートブック",
+    "spreadsheet_sheets": "シート",
+    "spreadsheet_truncated": "先頭 {{max}} 行を表示",
+    "docx_frame_title": "Word ドキュメントのプレビュー",
+    "archive_empty": "このアーカイブは空です。",
+    "archive_filter": "ファイルを絞り込み...",
+    "archive_no_matches": "一致するファイルがありません",
+    "archive_select_file": "プレビューするファイルを選択",
+    "archive_truncated": "省略あり",
+    "archive_files_other": "{{count}} 件のファイル",
+    "diff_files_other": "{{count}} 件の変更ファイル",
+    "notebook_cells_other": "{{count}} 個のセル"
   },
   "link_hover": {
     "copy_link": "リンクをコピー",
@@ -110,6 +132,8 @@
   },
   "mention": {
     "group_users": "メンバー",
+    "group_agents": "エージェント",
+    "group_recent_mentions": "最近",
     "group_issues": "タスク",
     "group_projects": "プロジェクト",
     "group_docs": "ドキュメント",
@@ -121,7 +145,14 @@
     "group_current": "現在のページ",
     "group_recent": "最近見た項目",
     "group_search": "検索結果",
-    "group_cancelled": "キャンセル済み"
+    "group_cancelled": "キャンセル済み",
+    "tab_all": "すべて",
+    "tab_people": "メンバー",
+    "tab_objects": "タスク・ドキュメント",
+    "doc_badge": "ドキュメント",
+    "private_doc": "非公開ドキュメント",
+    "project_badge": "プロジェクト",
+    "search_objects_hint": "入力してタスク・プロジェクト・ドキュメントを検索"
   },
   "code_block": {
     "html_preview": "HTML プレビュー",
@@ -140,7 +171,10 @@
     "view": "表示",
     "copy_source": "ソースをコピー",
     "show_all": "すべて表示",
+    "show_less": "折りたたむ",
     "rendering": "レンダリング中...",
+    "generating_html": "HTML プレビューを生成中...",
+    "generating_mermaid": "Mermaid 図を生成中...",
     "error_html": "プレビューでスクリプトエラーが発生しました",
     "error_mermaid": "この図を描画できませんでした",
     "error_at_line": "{{message}}（{{line}} 行目）",
@@ -184,7 +218,9 @@
     "no_results": "一致するスキルなし",
     "commands": {
       "note": "メモを追加 — エージェントをトリガーしません"
-    }
+    },
+    "group_quick_actions": "クイックアクション",
+    "group_commands": "コマンド"
   },
   "table": {
     "reset_widths": "列幅をリセット",
@@ -311,5 +347,10 @@
     "created_from_doc": "ドキュメント {{doc}} から作成。",
     "create_failed": "タスクの作成に失敗しました。もう一度お試しください。",
     "create_failed_with_reason": "タスクの作成に失敗しました: {{reason}}"
+  },
+  "skill_picker": {
+    "group_enabled": "エージェントで有効",
+    "group_workspace": "ワークスペース skill（双方に権限がある場合のみ今回適用）",
+    "group_workspace_reference": "ワークスペース skill（参照のみ）"
   }
 }

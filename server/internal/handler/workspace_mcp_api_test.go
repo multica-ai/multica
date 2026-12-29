@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 const workspaceMcpTestSecret = "sk-live-workspace-should-never-be-echoed"
@@ -404,7 +406,7 @@ func TestAddAgentMcpServer_RejectsServerFromAnotherWorkspace(t *testing.T) {
 	`).Scan(&otherWorkspaceID); err != nil {
 		t.Fatalf("create other workspace: %v", err)
 	}
-	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM workspace WHERE id = $1`, otherWorkspaceID) })
+	t.Cleanup(func() { testPool.Exec(context.Background(), testutil.DeleteWorkspaceByID, otherWorkspaceID) })
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO workspace_mcp_server (workspace_id, name, config)
 		VALUES ($1, 'foreign', '{"url":"https://foreign.example"}')

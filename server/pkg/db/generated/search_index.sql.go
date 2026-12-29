@@ -95,25 +95,48 @@ SELECT c.entity_type, c.entity_id, c.change_xid::text AS change_xid,
                SELECT octet_length(p.title) + COALESCE(octet_length(p.description), 0)
                FROM project p WHERE p.id = c.entity_id AND p.workspace_id = c.workspace_id)
        END, 0)::bigint AS stored_bytes
-FROM search_index_change c
-WHERE c.workspace_id = $1
-  AND c.change_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
-  AND c.change_xid < pg_snapshot_xmax(($3::text)::pg_snapshot)
-  AND NOT pg_visible_in_snapshot(c.change_xid, ($2::text)::pg_snapshot)
-  AND pg_visible_in_snapshot(c.change_xid, ($3::text)::pg_snapshot)
-  AND (c.change_xid, c.entity_type, c.entity_id)
-      > (($4::text)::xid8, $5::text, $6::uuid)
+FROM (
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = $1
+       AND sic.change_xid = ($2::text)::xid8
+       AND (sic.entity_type, sic.entity_id) > ($3::text, $4::uuid)
+       AND NOT pg_visible_in_snapshot(($2::text)::xid8, ($5::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(($2::text)::xid8, ($6::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT $7)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = $1
+       AND sic.change_xid > ($2::text)::xid8
+       AND sic.change_xid >= pg_snapshot_xmax(($5::text)::pg_snapshot)
+       AND sic.change_xid < pg_snapshot_xmax(($6::text)::pg_snapshot)
+       AND pg_visible_in_snapshot(sic.change_xid, ($6::text)::pg_snapshot)
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT $7)
+    UNION ALL
+    (SELECT sic.workspace_id, sic.entity_type, sic.entity_id, sic.change_xid
+     FROM search_index_change sic
+     WHERE sic.workspace_id = $1
+       AND sic.change_xid = ANY(ARRAY(
+           SELECT xip.x FROM pg_snapshot_xip(($5::text)::pg_snapshot) AS xip(x)
+           WHERE xip.x > ($2::text)::xid8
+             AND pg_visible_in_snapshot(xip.x, ($6::text)::pg_snapshot)))
+     ORDER BY sic.change_xid, sic.entity_type, sic.entity_id
+     LIMIT $7)
+) c
 ORDER BY c.change_xid, c.entity_type, c.entity_id
 LIMIT $7
 `
 
 type ListSearchIndexChangesParams struct {
 	WorkspaceID    pgtype.UUID `json:"workspace_id"`
-	SinceSnapshot  string      `json:"since_snapshot"`
-	TargetSnapshot string      `json:"target_snapshot"`
 	AfterXid       string      `json:"after_xid"`
 	AfterType      string      `json:"after_type"`
 	AfterID        pgtype.UUID `json:"after_id"`
+	SinceSnapshot  string      `json:"since_snapshot"`
+	TargetSnapshot string      `json:"target_snapshot"`
 	PageLimit      int32       `json:"page_limit"`
 }
 
@@ -127,6 +150,21 @@ type ListSearchIndexChangesRow struct {
 // Changes committed in the target snapshot but not in the since snapshot, in
 // keyset order. An entity rewritten after the target snapshot carries a newer
 // xid, drops out of this range, and is returned by the next catch-up instead.
+//
+// An xid is missing from the since snapshot exactly when it is at or above the
+// snapshot's xmax or is one of its in-progress xids (pg_snapshot_xip, always
+// below xmax). The query reads three disjoint parts, each a direct index seek:
+// the rest of the keyset's own xid, later xids from xmax up, and later
+// in-progress xids. A catch-up so skips [xmin, xmax), which the caller has
+// already consumed and which spans every xid assigned while the oldest open
+// transaction ran, and a page that ends inside one xid's changes resumes
+// where it stopped.
+//
+// No part compares (change_xid, entity_type, entity_id) as one row: btree
+// would start the scan at that row's bound rather than at the change_xid
+// bound, and a first page, whose keyset starts at zero, would walk every
+// change the workspace has ever logged.
+//
 // stored_bytes sizes the entity's text so the caller can cut the page before
 // reading any body: octet_length reads the stored length without
 // decompressing TOAST, and jsonb columns count their stored size. A deleted
@@ -134,11 +172,11 @@ type ListSearchIndexChangesRow struct {
 func (q *Queries) ListSearchIndexChanges(ctx context.Context, arg ListSearchIndexChangesParams) ([]ListSearchIndexChangesRow, error) {
 	rows, err := q.db.Query(ctx, listSearchIndexChanges,
 		arg.WorkspaceID,
-		arg.SinceSnapshot,
-		arg.TargetSnapshot,
 		arg.AfterXid,
 		arg.AfterType,
 		arg.AfterID,
+		arg.SinceSnapshot,
+		arg.TargetSnapshot,
 		arg.PageLimit,
 	)
 	if err != nil {
@@ -323,7 +361,7 @@ func (q *Queries) ListSearchIndexIssueSizes(ctx context.Context, arg ListSearchI
 }
 
 const listSearchIndexIssuesByIDs = `-- name: ListSearchIndexIssuesByIDs :many
-SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision, status_changed_at FROM issue
 WHERE workspace_id = $1 AND id = ANY($2::uuid[])
 `
 
@@ -374,6 +412,7 @@ func (q *Queries) ListSearchIndexIssuesByIDs(ctx context.Context, arg ListSearch
 			&i.DuplicateOfIssueID,
 			&i.RequesterUserID,
 			&i.DescriptionRevision,
+			&i.StatusChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -386,7 +425,7 @@ func (q *Queries) ListSearchIndexIssuesByIDs(ctx context.Context, arg ListSearch
 }
 
 const listSearchIndexProjects = `-- name: ListSearchIndexProjects :many
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
 WHERE workspace_id = $1
 ORDER BY id
 `
@@ -422,6 +461,27 @@ func (q *Queries) ListSearchIndexProjects(ctx context.Context, workspaceID pgtyp
 			&i.ArchivedByType,
 			&i.ArchivedByID,
 			&i.FolderID,
+			&i.LeadAgentID,
+			&i.ChatSessionID,
+			&i.DescriptionRevision,
+			&i.OverviewUpdatedAt,
+			&i.ResourcesUpdatedAt,
+			&i.CheckinEnabled,
+			&i.CheckinIntervalSeconds,
+			&i.CheckinPausedReason,
+			&i.CheckinLastCheckedAt,
+			&i.CheckinLastOutcome,
+			&i.CheckinLastNote,
+			&i.CheckinLastTaskID,
+			&i.CheckinLastSilentTaskID,
+			&i.CheckinNextAt,
+			&i.CheckinLastActivityAt,
+			&i.CheckinLastOverviewHash,
+			&i.CheckinLastResourcesHash,
+			&i.CheckinQuietHours,
+			&i.CheckinInstructions,
+			&i.CheckinDailyTime,
+			&i.ChannelCheckinUserID,
 		); err != nil {
 			return nil, err
 		}
@@ -434,7 +494,7 @@ func (q *Queries) ListSearchIndexProjects(ctx context.Context, workspaceID pgtyp
 }
 
 const listSearchIndexProjectsByIDs = `-- name: ListSearchIndexProjectsByIDs :many
-SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id FROM project
+SELECT id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id FROM project
 WHERE workspace_id = $1 AND id = ANY($2::uuid[])
 `
 
@@ -474,6 +534,27 @@ func (q *Queries) ListSearchIndexProjectsByIDs(ctx context.Context, arg ListSear
 			&i.ArchivedByType,
 			&i.ArchivedByID,
 			&i.FolderID,
+			&i.LeadAgentID,
+			&i.ChatSessionID,
+			&i.DescriptionRevision,
+			&i.OverviewUpdatedAt,
+			&i.ResourcesUpdatedAt,
+			&i.CheckinEnabled,
+			&i.CheckinIntervalSeconds,
+			&i.CheckinPausedReason,
+			&i.CheckinLastCheckedAt,
+			&i.CheckinLastOutcome,
+			&i.CheckinLastNote,
+			&i.CheckinLastTaskID,
+			&i.CheckinLastSilentTaskID,
+			&i.CheckinNextAt,
+			&i.CheckinLastActivityAt,
+			&i.CheckinLastOverviewHash,
+			&i.CheckinLastResourcesHash,
+			&i.CheckinQuietHours,
+			&i.CheckinInstructions,
+			&i.CheckinDailyTime,
+			&i.ChannelCheckinUserID,
 		); err != nil {
 			return nil, err
 		}
@@ -590,7 +671,9 @@ WITH doomed AS (
     RETURNING c.change_xid
 ), marked AS (
     INSERT INTO search_index_prune_mark (singleton, pruned_through_xid)
-    SELECT TRUE, deleted.change_xid FROM deleted ORDER BY deleted.change_xid DESC LIMIT 1
+    SELECT TRUE, deleted.change_xid FROM deleted
+    WHERE deleted.change_xid < pg_snapshot_xmax(pg_current_snapshot())
+    ORDER BY deleted.change_xid DESC LIMIT 1
     ON CONFLICT (singleton) DO UPDATE
         SET pruned_through_xid = GREATEST(search_index_prune_mark.pruned_through_xid, EXCLUDED.pruned_through_xid)
     RETURNING 1
@@ -604,12 +687,38 @@ type PruneSearchIndexChangesParams struct {
 }
 
 // Deletes one bounded batch of rows older than the cutoff and raises the prune
-// mark to the highest xid removed, in the same statement.
+// mark to the highest xid removed, in the same statement. A row whose xid is
+// at or above the current snapshot's xmax came over in a logical dump (see
+// SearchIndexCursorExpired): every snapshot this database issues already
+// includes its change, so removing it raises nothing. Raising the mark to it
+// would expire every cursor until this database's xids pass it.
 func (q *Queries) PruneSearchIndexChanges(ctx context.Context, arg PruneSearchIndexChangesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, pruneSearchIndexChanges, arg.Cutoff, arg.BatchSize)
 	var deleted_count int64
 	err := row.Scan(&deleted_count)
 	return deleted_count, err
+}
+
+const resetSearchIndexPruneMarkAhead = `-- name: ResetSearchIndexPruneMarkAhead :execrows
+UPDATE search_index_prune_mark
+SET pruned_through_xid = (pg_snapshot_xmin(pg_current_snapshot())::text::numeric - 1)::text::xid8
+WHERE singleton
+  AND pruned_through_xid >= pg_snapshot_xmax(pg_current_snapshot())
+`
+
+// Resets a prune mark at or above the current snapshot's xmax, which came
+// over in a logical dump (see SearchIndexCursorExpired). While it stood,
+// GREATEST kept it over every xid this database pruned, so which ones is
+// unknown. They all committed before the oldest transaction still running,
+// so the mark becomes the xid just below the current snapshot's xmin: every
+// cursor issued before that transaction began rebuilds once, a cursor issued
+// now does not, and pruning is recorded again.
+func (q *Queries) ResetSearchIndexPruneMarkAhead(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, resetSearchIndexPruneMarkAhead)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const searchAccessChangedAfter = `-- name: SearchAccessChangedAfter :one
@@ -618,6 +727,10 @@ SELECT EXISTS (
     WHERE workspace_id = $1
       AND user_id = $2
       AND NOT pg_visible_in_snapshot(changed_xid, ($3::text)::pg_snapshot)
+      -- A marker at or above the current snapshot's xmax came over in a
+      -- logical dump (see SearchIndexCursorExpired); every snapshot this
+      -- database issues already reflects the change it records.
+      AND changed_xid < pg_snapshot_xmax(pg_current_snapshot())
 )::bool AS changed
 `
 
@@ -636,20 +749,44 @@ func (q *Queries) SearchAccessChangedAfter(ctx context.Context, arg SearchAccess
 	return changed, err
 }
 
-const searchIndexSinceIsPruned = `-- name: SearchIndexSinceIsPruned :one
-SELECT EXISTS (
-    SELECT 1 FROM search_index_prune_mark
-    WHERE singleton
-      AND pruned_through_xid >= pg_snapshot_xmin(($1::text)::pg_snapshot)
-) AS pruned
+const searchIndexCursorExpired = `-- name: SearchIndexCursorExpired :one
+SELECT (
+    pg_snapshot_xmax(($1::text)::pg_snapshot) > pg_snapshot_xmax(pg_current_snapshot())
+    OR EXISTS (
+        SELECT 1 FROM search_index_prune_mark
+        WHERE singleton
+          AND pruned_through_xid >= pg_snapshot_xmin(($2::text)::pg_snapshot)
+          AND pruned_through_xid < pg_snapshot_xmax(pg_current_snapshot())
+    )
+)::bool AS expired
 `
 
-// True when retention pruning may have removed a change the client has not
-// seen yet: a pruned xid at or above the snapshot's xmin could be one it has
-// not consumed.
-func (q *Queries) SearchIndexSinceIsPruned(ctx context.Context, sinceSnapshot string) (bool, error) {
-	row := q.db.QueryRow(ctx, searchIndexSinceIsPruned, sinceSnapshot)
-	var pruned bool
-	err := row.Scan(&pruned)
-	return pruned, err
+type SearchIndexCursorExpiredParams struct {
+	NewestSnapshot string `json:"newest_snapshot"`
+	SinceSnapshot  string `json:"since_snapshot"`
+}
+
+// True when the client must rebuild instead of catching up from the cursor.
+//
+// Retention pruning may have removed a change the client has not seen yet: a
+// pruned xid at or above the since snapshot's xmin could be one it has not
+// consumed.
+//
+// Or the cursor is ahead of this database: its newest snapshot (the target
+// while a catch-up spans pages, else since) has an xmax above the current
+// one, which only grows on one database. Such a cursor was issued under
+// transaction ids this database does not share: before a logical dump was
+// restored into it, or on a timeline that a point-in-time recovery or a
+// failover dropped. Its xids say nothing about this database's changes.
+//
+// Every stored xid that a committed write left here is below the current
+// snapshot's xmax, so a prune mark at or above it came over in a logical
+// dump from a database further along in xids. It is ignored rather than
+// rejecting every cursor this database issues; the prune job resets it
+// (ResetSearchIndexPruneMarkAhead).
+func (q *Queries) SearchIndexCursorExpired(ctx context.Context, arg SearchIndexCursorExpiredParams) (bool, error) {
+	row := q.db.QueryRow(ctx, searchIndexCursorExpired, arg.NewestSnapshot, arg.SinceSnapshot)
+	var expired bool
+	err := row.Scan(&expired)
+	return expired, err
 }

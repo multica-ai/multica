@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -145,6 +146,79 @@ func TestCLILoginCode_RequiresMatchingVerifier(t *testing.T) {
 	}
 }
 
+// After a successful login, reopening the sign-in link must not mint a code
+// that looks valid but that no CLI can redeem: the link is used up until the
+// retention passes, and its other unredeemed codes are gone.
+func TestCLILoginCode_LinkIsUsedUpAfterLogin(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no database connection")
+	}
+	cleanupCLILoginCodes(t)
+	ctx := context.Background()
+	verifier, challenge := newTestPKCEPair(t)
+	_, otherChallenge := newTestPKCEPair(t)
+
+	redeemed := mintCLILoginCode(t, challenge)
+	sibling := mintCLILoginCode(t, challenge)
+	if w := exchangeCLILoginCode(redeemed.Code, verifier); w.Code != http.StatusOK {
+		t.Fatalf("exchange status = %d, want 200 (body: %s)", w.Code, w.Body.String())
+	}
+
+	// The link's other code was dropped with the login.
+	var siblingRows int
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM cli_login_code WHERE code_hash = $1`, auth.HashToken(sibling.Code)).Scan(&siblingRows); err != nil {
+		t.Fatalf("count sibling code: %v", err)
+	}
+	if siblingRows != 0 {
+		t.Fatalf("unredeemed code of a used link still stored")
+	}
+
+	countForChallenge := func() int {
+		var n int
+		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM cli_login_code WHERE code_challenge = $1`, challenge).Scan(&n); err != nil {
+			t.Fatalf("count codes: %v", err)
+		}
+		return n
+	}
+	w := httptest.NewRecorder()
+	testHandler.CreateCLILoginCode(w, newRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": challenge}))
+	if w.Code != http.StatusGone {
+		t.Fatalf("mint on a used link status = %d, want 410 (body: %s)", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), `"code"`) {
+		t.Fatalf("mint on a used link returned a code: %s", w.Body.String())
+	}
+	if n := countForChallenge(); n != 1 {
+		t.Fatalf("rows for the used link = %d, want only the marker", n)
+	}
+	// Other links are unaffected.
+	mintCLILoginCode(t, otherChallenge)
+
+	// The marker is not redeemable, not even by the query servers ran before
+	// the marker existed (it deleted any unexpired matching row), so a
+	// rolling deploy or a rollback cannot reopen the code.
+	err := testPool.QueryRow(ctx,
+		`DELETE FROM cli_login_code WHERE code_hash = $1 AND code_challenge = $2 AND expires_at > now() RETURNING user_id`,
+		auth.HashToken(redeemed.Code), challenge,
+	).Scan(new(any))
+	if !isNotFound(err) {
+		t.Fatalf("previous redeem query on the marker: err = %v, want no rows", err)
+	}
+
+	// Once the retention passes, the sweep drops the marker and the link
+	// mints again.
+	if _, err := testPool.Exec(ctx,
+		`UPDATE cli_login_code SET consumed_at = now() - make_interval(secs => $2) WHERE code_challenge = $1`,
+		challenge, (cliLoginLinkUsedRetention + time.Minute).Seconds(),
+	); err != nil {
+		t.Fatalf("age marker: %v", err)
+	}
+	mintCLILoginCode(t, challenge)
+	if n := countForChallenge(); n != 1 {
+		t.Fatalf("rows for the link after retention = %d, want only the new code", n)
+	}
+}
+
 func TestCLILoginCode_ExpiredCodeIsRejected(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("no database connection")
@@ -160,6 +234,57 @@ func TestCLILoginCode_ExpiredCodeIsRejected(t *testing.T) {
 	}
 	if w := exchangeCLILoginCode(minted.Code, verifier); w.Code != http.StatusBadRequest {
 		t.Fatalf("expired exchange status = %d, want 400 (body: %s)", w.Code, w.Body.String())
+	}
+}
+
+// The sweep deletes unredeemed and redeemed rows in separate statements (each
+// on its own partial index); together they must still remove exactly the
+// expired codes and the markers past their retention.
+func TestDeleteExpiredCLILoginCodes_RemovesOnlyExpiredRows(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("no database connection")
+	}
+	cleanupCLILoginCodes(t)
+	ctx := context.Background()
+	retention := cliLoginLinkUsedRetention.Seconds()
+	_, challenge := newTestPKCEPair(t)
+
+	rows := map[string]struct {
+		expiresIn  string
+		consumedAt *string
+		kept       bool
+	}{
+		"expired code":        {expiresIn: "-1 minute", kept: false},
+		"live code":           {expiresIn: "5 minutes", kept: true},
+		"recent marker":       {expiresIn: "-1 hour", consumedAt: ptr("1 hour"), kept: true},
+		"marker past its use": {expiresIn: "-25 hours", consumedAt: ptr("25 hours"), kept: false},
+	}
+	for name, row := range rows {
+		var consumedAt any
+		if row.consumedAt != nil {
+			consumedAt = *row.consumedAt
+		}
+		if _, err := testPool.Exec(ctx, `
+			INSERT INTO cli_login_code (code_hash, user_id, code_challenge, expires_at, consumed_at)
+			VALUES ($1, $2, $3, now() + $4::interval, now() - $5::interval)`,
+			auth.HashToken(challenge+name), parseUUID(testUserID), challenge, row.expiresIn, consumedAt,
+		); err != nil {
+			t.Fatalf("insert %s: %v", name, err)
+		}
+	}
+
+	if err := testHandler.Queries.DeleteExpiredCLILoginCodes(ctx, retention); err != nil {
+		t.Fatalf("DeleteExpiredCLILoginCodes: %v", err)
+	}
+
+	for name, row := range rows {
+		var n int
+		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM cli_login_code WHERE code_hash = $1`, auth.HashToken(challenge+name)).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", name, err)
+		}
+		if kept := n == 1; kept != row.kept {
+			t.Errorf("%s kept = %v, want %v", name, kept, row.kept)
+		}
 	}
 }
 

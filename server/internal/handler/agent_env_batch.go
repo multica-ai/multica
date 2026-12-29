@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -363,7 +362,7 @@ func (h *Handler) batchUpdateOneAgentEnv(r *http.Request, wsUUID pgtype.UUID, me
 		return fail("commit failed", err)
 	}
 
-	h.broadcastAgentEnvChange(ctx, updated, member)
+	h.broadcastAgentEnvChange(r, updated, member)
 	return result
 }
 
@@ -403,9 +402,9 @@ func (h *Handler) finishBatchEnvPlan(r *http.Request, agent db.Agent, plan batch
 // "N variables configured" count. The payload is the redacted agent resource;
 // no env value is sent. A failure here only delays that refresh — the change
 // itself is committed — so it is logged, not returned.
-func (h *Handler) broadcastAgentEnvChange(ctx context.Context, updated db.Agent, member db.Member) {
+func (h *Handler) broadcastAgentEnvChange(r *http.Request, updated db.Agent, member db.Member) {
 	resp := h.agentToResponse(updated)
-	if err := h.attachAgentSkills(ctx, &resp, updated.ID); err != nil {
+	if err := h.attachAgentSkills(r, &resp, updated.ID); err != nil {
 		slog.Warn("batch agent env: load skills for broadcast failed",
 			"error", err, "agent_id", uuidToString(updated.ID))
 		return

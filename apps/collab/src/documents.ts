@@ -7,16 +7,15 @@ import { applyTextEdits, type EditFailure, type TextEdit } from "./edits";
 import { keepLiveBlocks, mergeDocuments, type MergeConflict } from "./merge";
 import type { Actor } from "./ticket";
 
-/** Close code telling a client its local copy belongs to a document the
- *  server has since rebuilt from Markdown: it must start over from the
- *  server's copy, because merging the two histories would duplicate every
- *  block. */
+/** The local copy is obsolete after an epoch change or a flushed handoff
+ *  to the API. Clients must start fresh instead of resubmitting it. */
 export const RESET_CLOSE_CODE = 4409;
+export const DOCUMENT_RESET = { code: RESET_CLOSE_CODE, reason: "document-reset" } as const;
 /** Close reason for a connection that must join again with a fresh ticket.
  *  The client does; the API only mints one for someone still allowed in. */
 export const REAUTHENTICATE_REASON = "reauthenticate";
 export const REAUTHENTICATE_CLOSE_CODE = 4401;
-/** Refusal reason for joining a document that grew past what the API stores,
+/** Refusal reason for joining a document that grew past the live limit,
  *  or a doc the API keeps out of live editing for its length. The client
  *  stays out and its page saves without live editing, where the API says
  *  whether the doc is too large. */
@@ -25,11 +24,8 @@ export const TOO_LARGE_REASON = "content-too-large";
  *  last stored. */
 export const OVERSIZED_REFUSE_MS = 10 * 60_000;
 const EPOCH_KEY = "epoch";
-/** The API refuses to store a doc or an issue description longer than this
- *  many characters (fieldlimit.DocContentMaxChars, IssueDescriptionMaxChars),
- *  unless it is no longer than the stored one: an issue description from
- *  before the limit can still be cut down. A doc from before it that is
- *  longer never loads here: the API writes it directly. */
+/** Shared live conversion budget (fieldlimit.DocLiveMaxChars and
+ *  IssueDescriptionMaxChars). Larger docs are saved through the API. */
 export const MAX_CONTENT_CHARS = 65_536;
 const META_MAP = "meta";
 /** A saved Yjs state keeps the id of everything ever typed, so it outgrows
@@ -75,7 +71,7 @@ interface DocState {
    *  document. A load from it would insert that text again as new Yjs items,
    *  repeating it for every client that still holds this document. */
   stateBehind: boolean;
-  /** Editors typed this copy past what the API stores. Writes on top of it
+  /** Editors typed this copy past the live limit. Writes on top of it
    *  are refused until it unloads; the next load reads the stored doc. */
   oversized: boolean;
   /** Serializes persistence and server-side writes per document. */
@@ -110,6 +106,7 @@ export type WriteResult =
   | { status: "stale"; revision: number; content: string }
   | { status: "edit_failed"; revision: number; content: string; failure: EditFailure }
   | { status: "too_large"; revision: number }
+  | { status: "solo" }
   | { status: "gone" };
 
 class GoneError extends Error {}
@@ -122,10 +119,12 @@ interface Logger {
 export class DocumentStore {
   private readonly states = new Map<string, DocState>();
   private readonly agentPresence = new Map<string, NodeJS.Timeout>();
-  /** Documents that grew past what the API stores, until live joins are
+  /** Documents that grew past the live limit, until live joins are
    *  allowed again (ms): a returning editor's copy may still hold the text.
    *  Writes through the API are not held up once the document unloads. */
   private readonly oversized = new Map<string, number>();
+  // Block even direct connections while the API commits the first solo write.
+  private readonly detaching = new Map<string, NodeJS.Timeout>();
   hocuspocus!: Hocuspocus;
 
   constructor(
@@ -146,11 +145,12 @@ export class DocumentStore {
   async load(name: string): Promise<Uint8Array> {
     const parsed = parseDocumentName(name);
     if (!parsed) throw new Error(`unknown document ${name}`);
+    if (this.detaching.has(name)) throw Object.assign(new Error("leaving live editing"), { reason: TOO_LARGE_REASON });
     let stored;
     try {
       stored = await this.api.load(parsed.type, parsed.id);
     } catch (error) {
-      // A doc over the length limit, saved before the limit existed. Its
+      // A doc over the live limit cannot be loaded here. Its
       // writes go straight to the API, so no live copy may exist.
       if (error instanceof ApiError && error.status === 413) {
         this.log.info("refused to load a document over the length limit", { [parsed.type]: parsed.id });
@@ -226,7 +226,7 @@ export class DocumentStore {
 
   noteChange(name: string, actor: Actor | undefined) {
     const state = this.states.get(name);
-    if (!state || !actor) return;
+    if (!state || state.oversized || !actor) return;
     state.contributors.set(`${actor.type}:${actor.id}`, actor);
     state.loadedRaw = null;
     state.dirty = true;
@@ -248,8 +248,14 @@ export class DocumentStore {
     return this.states.has(name);
   }
 
-  /** Joins are refused: the document grew past what the API stores. */
+  /** A join that started before a flushed handoff must discard its stale copy. */
+  isDetaching(name: string): boolean {
+    return this.detaching.has(name);
+  }
+
+  /** Joins are refused: the document grew past the live limit. */
   isOversized(name: string, now = Date.now()): boolean {
+    if (this.detaching.has(name)) return true;
     const until = this.oversized.get(name);
     if (until === undefined) return false;
     if (now < until) return true;
@@ -274,6 +280,42 @@ export class DocumentStore {
     return { loaded: true, revision };
   }
 
+  /** Drain the live queue before the API takes the row lock. Do not open
+   *  a cold document just to close it. A join already loading must finish
+   *  first so it cannot publish a stale copy after this acknowledgement. */
+  async detach(name: string): Promise<void> {
+    const loading = this.hocuspocus.loadingDocuments.get(name);
+    const document = loading ? await loading : this.hocuspocus.documents.get(name);
+    const block = () => {
+      clearTimeout(this.detaching.get(name));
+      // The API bounds the direct transaction within this window. After
+      // it commits, the load endpoint itself refuses the long document.
+      this.detaching.set(name, setTimeout(() => this.detaching.delete(name), 30_000).unref());
+    };
+    if (!document) {
+      block();
+      return;
+    }
+    await this.exclusive(name, async () => {
+      const state = this.states.get(name);
+      if (!state) throw new GoneError(name);
+      if (!state.oversized) {
+        await this.persist(name, document, {});
+        // A user typed while the store was in flight. Leave their session
+        // intact and let the API retry rather than dropping that edit.
+        if (state.dirty) throw new Error("document changed while leaving live editing");
+      }
+      block();
+      // persist can itself refuse an oversized draft. Those clients have
+      // already been asked to carry unsaved text into solo editing.
+      if (state.oversized) return;
+      state.oversized = true;
+      // Reauth would let older clients save the flushed copy against the
+      // revision of the incoming API write, silently undoing that write.
+      this.closeEditors(document, DOCUMENT_RESET);
+    });
+  }
+
   /** Whole-document write: three-way merged into the live document. */
   write(name: string, req: WriteRequest): Promise<WriteResult> {
     return this.withDocument(name, req.actor, async (document, state) => {
@@ -282,6 +324,9 @@ export class DocumentStore {
       }
       let merged = false;
       if (req.content !== undefined) {
+        if (state.type === "doc" && (overLiveLimit(req.content) || overLiveLimit(req.base_content ?? ""))) {
+          return { status: "solo" };
+        }
         const current = this.codec.ydocToJSON(document);
         const incoming = this.codec.parse(req.content);
         let next = incoming;
@@ -301,7 +346,7 @@ export class DocumentStore {
             merged = true;
           }
         }
-        if (tooLarge(state, this.codec.serialize(next))) return { status: "too_large", revision: state.revision };
+        if (tooLarge(state, this.codec.serialize(next))) return overLimitResult(state);
         this.applyParsed(document, next, serverOrigin(req.actor));
       }
       return this.commit(name, document, state, req, merged);
@@ -324,8 +369,9 @@ export class DocumentStore {
         const { ok: _ok, ...failure } = result;
         return { status: "edit_failed", revision: state.revision, content: current, failure };
       }
+      if (state.type === "doc" && overLiveLimit(result.text)) return { status: "solo" };
       const next = this.codec.parse(result.text);
-      if (tooLarge(state, this.codec.serialize(next))) return { status: "too_large", revision: state.revision };
+      if (tooLarge(state, this.codec.serialize(next))) return overLimitResult(state);
       this.applyParsed(document, next, serverOrigin(req.actor));
       return this.commit(name, document, state, req, false);
     });
@@ -369,6 +415,7 @@ export class DocumentStore {
     actor: Actor,
     fn: (document: Document, state: DocState) => Promise<WriteResult>,
   ): Promise<WriteResult> {
+    if (this.detaching.has(name)) return { status: "solo" };
     let connection;
     try {
       connection = await this.hocuspocus.openDirectConnection(name, { actor });
@@ -380,9 +427,10 @@ export class DocumentStore {
       const document = connection.document!;
       return await this.exclusive(name, async () => {
         const state = this.states.get(name)!;
+        if (this.detaching.has(name)) return { status: "solo" };
         await this.persist(name, document, {});
         // What editors typed cannot be stored, so neither can a write on top.
-        if (state.oversized) return { status: "too_large", revision: state.revision };
+        if (state.oversized) return overLimitResult(state);
         return fn(document, state);
       });
     } catch (error) {
@@ -458,6 +506,7 @@ export class DocumentStore {
       throw new GoneError(name);
     }
     if (result.status === "conflict") {
+      if (state.type === "doc" && overLiveLimit(result.content)) return this.refuseOversized(name, document, state);
       // The stored doc moved without this service (an older API instance
       // during a deploy, or a write while the service was down). Fold that
       // change into the live document and try again.
@@ -482,25 +531,23 @@ export class DocumentStore {
     return result.revision;
   }
 
-  /** Editors typed a document past what the API stores. Retrying every
-   *  debounce would resend it forever, and a failing store keeps the
-   *  document in memory, so the live session ends instead: editors are sent
-   *  out and refused back in for a while (their pages then save without live
-   *  editing and hear from the API that it is too large), and the unsaved
-   *  text goes with the document when it unloads. */
+  /** End a session that cannot persist its current text. Clients keep
+   *  their edits and switch to API saves, subject to the storage limit. */
   private refuseOversized(name: string, document: Document, state: DocState): number {
     state.dirty = false;
     state.oversized = true;
     state.contributors = new Map();
     this.oversized.set(name, Date.now() + OVERSIZED_REFUSE_MS);
-    this.log.warn("live document too large to store; closing its connections", {
+    this.log.warn("document exceeds the live limit, closing its connections", {
       [state.type]: state.id,
       revision: state.revision,
     });
-    for (const connection of document.getConnections()) {
-      connection.close({ code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
-    }
+    this.closeEditors(document, { code: REAUTHENTICATE_CLOSE_CODE, reason: REAUTHENTICATE_REASON });
     return state.revision;
+  }
+
+  private closeEditors(document: Document, event: { code: number; reason: string }) {
+    for (const connection of document.getConnections()) connection.close(event);
   }
 
   /** Folds a change stored without this service into the live document.
@@ -544,13 +591,21 @@ export class DocumentStore {
   }
 }
 
-/** Whether the API would refuse to store `markdown` as this document. */
-export function tooLarge(state: { persisted: string }, markdown: string): boolean {
+function overLimitResult(state: DocState): WriteResult {
+  return state.type === "doc" ? { status: "solo" } : { status: "too_large", revision: state.revision };
+}
+
+function overLiveLimit(text: string): boolean {
+  return text.length > MAX_CONTENT_CHARS && codePoints(text) > MAX_CONTENT_CHARS;
+}
+
+/** Live docs cannot grow past the limit. Older issue descriptions may shrink. */
+export function tooLarge(state: { persisted: string; type?: DocumentType }, markdown: string): boolean {
   // UTF-16 length is at least the character count, so this skips the count
   // for nearly every write.
   if (markdown.length <= MAX_CONTENT_CHARS) return false;
   const chars = codePoints(markdown);
-  return chars > MAX_CONTENT_CHARS && chars > codePoints(state.persisted);
+  return chars > MAX_CONTENT_CHARS && (state.type === "doc" || chars > codePoints(state.persisted));
 }
 
 /** The most UTF-8 an edit of `text` may build before its result is measured:

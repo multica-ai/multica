@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -152,6 +153,8 @@ func TestIssueWakeupPRConflictsIndexMigrationAndPlans(t *testing.T) {
 	assertIndexValidity(t, pool, schema, indexName, true)
 }
 
+var positionalParam = regexp.MustCompile(`\$[0-9]`)
+
 // readGitHubSnapshotQuery returns one named query from github_snapshot.sql with
 // comments stripped and sqlc parameters replaced by literals.
 func readGitHubSnapshotQuery(t *testing.T, name, kind string, args *strings.Replacer) string {
@@ -175,7 +178,7 @@ func readGitHubSnapshotQuery(t *testing.T, name, kind string, args *strings.Repl
 		t.Fatalf("missing query terminator for %s", name)
 	}
 	query = args.Replace(query)
-	if strings.Contains(query, "sqlc.") || strings.Contains(query, "$") {
+	if strings.Contains(query, "sqlc.") || positionalParam.MatchString(query) {
 		t.Fatalf("unreplaced parameter in %s:\n%s", name, query)
 	}
 	return query

@@ -46,3 +46,21 @@ WHERE workspace_id = @workspace_id
   AND period_start = @period_start
   AND period_end = @period_end
   AND limit_value <> @limit_value;
+
+-- name: ClaimEntitlementLimitRejectionNotice :one
+-- Marks a limit as notified on the period's record and returns a row only to
+-- the one caller that should send the notice: the first rejection of the
+-- period, or with per_limit the first at a limit not yet notified in it. Run
+-- it in the transaction that writes the Inbox items, so a failed delivery
+-- leaves the limit unmarked for the next rejection. The rejection is recorded
+-- first; without that record nothing is claimed.
+UPDATE entitlement_limit_overage
+SET rejection_notified_limits = array_append(rejection_notified_limits, @limit_value::bigint),
+    updated_at = now()
+WHERE workspace_id = @workspace_id
+  AND gate = @gate
+  AND period_start = @period_start
+  AND period_end = @period_end
+  AND (cardinality(rejection_notified_limits) = 0
+       OR (@per_limit::bool AND NOT (@limit_value::bigint = ANY (rejection_notified_limits))))
+RETURNING workspace_id;

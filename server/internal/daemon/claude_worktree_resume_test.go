@@ -185,6 +185,11 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 	if _, err := os.Stat(first.WorkDir); !os.IsNotExist(err) {
 		t.Fatalf("prior worktree was not removed: %v", err)
 	}
+	// Remove the prior env root so the second turn falls back to a fresh
+	// worktree path and exercises cross-worktree transcript migration.
+	if err := os.RemoveAll(first.EnvRoot); err != nil {
+		t.Fatalf("remove prior env root: %v", err)
+	}
 	src := filepath.Join(configDir, "projects", encodeTranscriptCwd(first.WorkDir), first.SessionID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(src), 0o700); err != nil {
 		t.Fatal(err)

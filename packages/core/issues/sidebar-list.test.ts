@@ -238,6 +238,28 @@ describe("builtinSidebarRequest", () => {
     const none = { ...DEFAULT_SIDEBAR_ISSUE_SETTINGS, hiddenStatuses: STATUSES.map((s) => s.key) };
     expect(builtinSidebarRequest("all_issues", none, STATUSES)).toBeNull();
   });
+
+  it("keeps Working unfiltered by sidebar hidden statuses and sub-issue preference, while preserving sort", () => {
+    const defaultHidden = builtinSidebarRequest("working", DEFAULT_SIDEBAR_ISSUE_SETTINGS, STATUSES, ["i2", "i1"]);
+    expect(defaultHidden?.table).toEqual({
+      scope: { kind: "workspace" },
+      filters: { working_issue_ids: ["i1", "i2"], include_sub_issues: true },
+      sort: { field: "updated_at", direction: "desc" },
+    });
+
+    const restricted: SidebarIssueSettings = {
+      sortBy: "priority",
+      sortDirection: "asc",
+      hiddenStatuses: STATUSES.map((s) => s.key),
+      assignee: "me",
+      showSubIssues: false,
+    };
+    expect(builtinSidebarRequest("working", restricted, STATUSES, ["i1"])?.table).toEqual({
+      scope: { kind: "workspace" },
+      filters: { working_issue_ids: ["i1"], include_sub_issues: true },
+      sort: { field: "priority", direction: "asc" },
+    });
+  });
 });
 
 describe("sidebarProjects", () => {

@@ -729,7 +729,7 @@ func TestCreateInvitation_RouteRequiresAdminRole(t *testing.T) {
 	clearInvitationsForTestWorkspace(t)
 	ctx := context.Background()
 	const memberEmail = "invitation-route-member@multica.ai"
-	_, _ = testPool.Exec(ctx, `DELETE FROM "user" WHERE email = $1`, memberEmail)
+	_, _ = testPool.Exec(ctx, testutil.DeleteUserByEmail, memberEmail)
 	var memberUserID string
 	if err := testPool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Invitation Route Member', $1) RETURNING id`, memberEmail).Scan(&memberUserID); err != nil {
 		t.Fatalf("create member user: %v", err)
@@ -739,7 +739,7 @@ func TestCreateInvitation_RouteRequiresAdminRole(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, memberUserID)
-		_, _ = testPool.Exec(context.Background(), `DELETE FROM "user" WHERE id = $1`, memberUserID)
+		_, _ = testPool.Exec(context.Background(), testutil.DeleteUserByID, memberUserID)
 	})
 
 	router := chi.NewRouter()

@@ -20,7 +20,7 @@ WHERE id = $2
     whats_new_seen_version IS NULL
     OR string_to_array(whats_new_seen_version, '.')::int[] < string_to_array($1::text, '.')::int[]
   )
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type AdvanceWhatsNewSeenVersionParams struct {
@@ -60,6 +60,7 @@ func (q *Queries) AdvanceWhatsNewSeenVersion(ctx context.Context, arg AdvanceWha
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -72,29 +73,21 @@ UPDATE "user" SET
 WHERE id = $1
   AND star_prompt_starred_at IS NULL
   AND star_prompt_shown_count < $2::int
-  AND created_at <= $3::timestamptz
-  AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $4::timestamptz)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+  AND (star_prompt_last_shown_at IS NULL OR star_prompt_last_shown_at <= $3::timestamptz)
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type ClaimStarPromptShowingParams struct {
-	ID            pgtype.UUID        `json:"id"`
-	MaxShowings   int32              `json:"max_showings"`
-	CreatedBefore pgtype.Timestamptz `json:"created_before"`
-	ShownBefore   pgtype.Timestamptz `json:"shown_before"`
+	ID          pgtype.UUID        `json:"id"`
+	MaxShowings int32              `json:"max_showings"`
+	ShownBefore pgtype.Timestamptz `json:"shown_before"`
 }
 
 // Grants one showing of the star prompt, atomically, so two tabs or devices
 // reacting to the same moment cannot both show it. No row comes back when the
-// user already starred, used up the showings, is inside the cooldown, or has
-// an account newer than the cutoff.
+// user already starred, used up the showings, or is inside the cooldown.
 func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromptShowingParams) (User, error) {
-	row := q.db.QueryRow(ctx, claimStarPromptShowing,
-		arg.ID,
-		arg.MaxShowings,
-		arg.CreatedBefore,
-		arg.ShownBefore,
-	)
+	row := q.db.QueryRow(ctx, claimStarPromptShowing, arg.ID, arg.MaxShowings, arg.ShownBefore)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -120,6 +113,7 @@ func (q *Queries) ClaimStarPromptShowing(ctx context.Context, arg ClaimStarPromp
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -132,7 +126,7 @@ UPDATE "user" SET
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (User, error) {
@@ -162,6 +156,7 @@ func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -170,7 +165,7 @@ func (q *Queries) ClearUserGitHubIdentity(ctx context.Context, id pgtype.UUID) (
 const createUser = `-- name: CreateUser :one
 INSERT INTO "user" (name, email, avatar_url)
 VALUES ($1, $2, $3)
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type CreateUserParams struct {
@@ -206,13 +201,61 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
+		&i.SendShortcut,
+	)
+	return i, err
+}
+
+const dismissStarPrompt = `-- name: DismissStarPrompt :one
+UPDATE "user" SET
+    star_prompt_shown_count = GREATEST(star_prompt_shown_count, $1::int),
+    star_prompt_last_shown_at = COALESCE(star_prompt_last_shown_at, now())
+WHERE id = $2
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
+`
+
+type DismissStarPromptParams struct {
+	MaxShowings int32       `json:"max_showings"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+// Retires the prompt permanently without recording a confirmed GitHub star.
+func (q *Queries) DismissStarPrompt(ctx context.Context, arg DismissStarPromptParams) (User, error) {
+	row := q.db.QueryRow(ctx, dismissStarPrompt, arg.MaxShowings, arg.ID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut FROM "user"
 WHERE id = $1
 `
 
@@ -243,13 +286,14 @@ func (q *Queries) GetUser(ctx context.Context, id pgtype.UUID) (User, error) {
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut FROM "user"
 WHERE email = $1
 `
 
@@ -280,6 +324,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -355,7 +400,7 @@ WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type JoinCloudWaitlistParams struct {
@@ -394,13 +439,14 @@ func (q *Queries) JoinCloudWaitlist(ctx context.Context, arg JoinCloudWaitlistPa
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
 }
 
 const lockUserForDeletion = `-- name: LockUserForDeletion :one
-SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut FROM "user"
+SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut FROM "user"
 WHERE id = $1
 FOR UPDATE
 `
@@ -433,6 +479,48 @@ func (q *Queries) LockUserForDeletion(ctx context.Context, id pgtype.UUID) (User
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
+		&i.SendShortcut,
+	)
+	return i, err
+}
+
+const markLayoutTourSeen = `-- name: MarkLayoutTourSeen :one
+UPDATE "user" SET
+    layout_tour_seen_at = COALESCE(layout_tour_seen_at, now()),
+    updated_at = now()
+WHERE id = $1
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
+`
+
+func (q *Queries) MarkLayoutTourSeen(ctx context.Context, id pgtype.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, markLayoutTourSeen, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Email,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.OnboardedAt,
+		&i.OnboardingQuestionnaire,
+		&i.CloudWaitlistEmail,
+		&i.CloudWaitlistReason,
+		&i.StarterContentState,
+		&i.Language,
+		&i.ProfileDescription,
+		&i.Timezone,
+		&i.WhatsNewSeenVersion,
+		&i.StarPromptShownCount,
+		&i.StarPromptLastShownAt,
+		&i.StarPromptStarredAt,
+		&i.DeletedAt,
+		&i.GithubUserID,
+		&i.GithubLogin,
+		&i.GitName,
+		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -442,10 +530,10 @@ const markStarPromptStarred = `-- name: MarkStarPromptStarred :one
 UPDATE "user" SET
     star_prompt_starred_at = COALESCE(star_prompt_starred_at, now())
 WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
-// Keeps the first click time; repeating the call is a no-op.
+// Keeps the first confirmed star time; repeating the call is a no-op.
 func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, markStarPromptStarred, id)
 	var i User
@@ -473,6 +561,7 @@ func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (Us
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -480,14 +569,25 @@ func (q *Queries) MarkStarPromptStarred(ctx context.Context, id pgtype.UUID) (Us
 
 const markUserOnboarded = `-- name: MarkUserOnboarded :one
 UPDATE "user" SET
+    layout_tour_seen_at = CASE
+        WHEN $1::boolean THEN COALESCE(layout_tour_seen_at, now())
+        ELSE layout_tour_seen_at
+    END,
     onboarded_at = COALESCE(onboarded_at, now()),
     updated_at = now()
-WHERE id = $1
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+WHERE id = $2
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
-func (q *Queries) MarkUserOnboarded(ctx context.Context, id pgtype.UUID) (User, error) {
-	row := q.db.QueryRow(ctx, markUserOnboarded, id)
+type MarkUserOnboardedParams struct {
+	LearnedNewLayout bool        `json:"learned_new_layout"`
+	ID               pgtype.UUID `json:"id"`
+}
+
+// learned_new_layout: onboarding just introduced the new layout, so the tour
+// made for people who knew the old one is not due any more.
+func (q *Queries) MarkUserOnboarded(ctx context.Context, arg MarkUserOnboardedParams) (User, error) {
+	row := q.db.QueryRow(ctx, markUserOnboarded, arg.LearnedNewLayout, arg.ID)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -513,6 +613,7 @@ func (q *Queries) MarkUserOnboarded(ctx context.Context, id pgtype.UUID) (User, 
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -526,7 +627,7 @@ WHERE id = $2
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type PatchUserOnboardingParams struct {
@@ -565,6 +666,7 @@ func (q *Queries) PatchUserOnboarding(ctx context.Context, arg PatchUserOnboardi
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -584,6 +686,7 @@ UPDATE "user" SET
     timezone = NULL,
     starter_content_state = NULL,
     whats_new_seen_version = NULL,
+    layout_tour_seen_at = NULL,
     github_user_id = NULL,
     github_login = NULL,
     git_name = NULL,
@@ -591,7 +694,7 @@ UPDATE "user" SET
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 // Turns a live account into a tombstone: the id stays so authored content
@@ -624,6 +727,7 @@ func (q *Queries) TombstoneUser(ctx context.Context, id pgtype.UUID) (User, erro
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -656,7 +760,7 @@ WHERE id = $1
   -- A tombstone takes no personal data, even from a request that was
   -- already in flight when the account was deleted.
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type UpdateUserParams struct {
@@ -720,6 +824,7 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err
@@ -732,7 +837,7 @@ UPDATE "user" SET
     updated_at = now()
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, send_shortcut
+RETURNING id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at, github_user_id, github_login, git_name, git_email, layout_tour_seen_at, send_shortcut
 `
 
 type UpdateUserGitHubIdentityParams struct {
@@ -768,6 +873,7 @@ func (q *Queries) UpdateUserGitHubIdentity(ctx context.Context, arg UpdateUserGi
 		&i.GithubLogin,
 		&i.GitName,
 		&i.GitEmail,
+		&i.LayoutTourSeenAt,
 		&i.SendShortcut,
 	)
 	return i, err

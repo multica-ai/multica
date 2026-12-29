@@ -161,7 +161,7 @@ export function DingTalkBotGroups({
       {entries.map(({ group, bot }) => (
         <div
           key={group.conversation_id}
-          className="group space-y-1.5 border-t py-2.5"
+          className="group space-y-1.5 border-t py-2"
           data-testid="dingtalk-group-item"
         >
           <div className="flex min-w-0 items-baseline justify-between gap-3">

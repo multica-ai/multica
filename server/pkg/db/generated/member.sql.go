@@ -48,6 +48,25 @@ func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) (Mem
 	return i, err
 }
 
+const deleteLegacyLarkUserBindingsByMember = `-- name: DeleteLegacyLarkUserBindingsByMember :exec
+DELETE FROM lark_user_binding
+WHERE multica_user_id = $1 AND workspace_id = $2
+`
+
+type DeleteLegacyLarkUserBindingsByMemberParams struct {
+	UserID      pgtype.UUID `json:"user_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,
+// multica_user_id) key to member (MUL-11572). Nothing has written the table
+// since migration 124 moved the data to channel_user_binding, so no write can
+// race this; it only holds rows from before it.
+func (q *Queries) DeleteLegacyLarkUserBindingsByMember(ctx context.Context, arg DeleteLegacyLarkUserBindingsByMemberParams) error {
+	_, err := q.db.Exec(ctx, deleteLegacyLarkUserBindingsByMember, arg.UserID, arg.WorkspaceID)
+	return err
+}
+
 const deleteMember = `-- name: DeleteMember :exec
 DELETE FROM member WHERE id = $1
 `

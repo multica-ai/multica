@@ -42,8 +42,10 @@ import {
 } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { useT } from "../../i18n";
+import enSettings from "../../locales/en/settings.json";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import {
+  SETTINGS_SEARCH_INPUT_CLASS,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -112,7 +114,8 @@ export function KeyboardShortcutsTab() {
       const description = t(
         ($) => $.shortcuts.actions[action.id].description,
       );
-      return `${label} ${description}`
+      const enAction = enSettings.shortcuts.actions[action.id];
+      return `${label} ${description} ${enAction.label} ${enAction.description}`
         .toLocaleLowerCase()
         .includes(needle);
     });
@@ -199,20 +202,9 @@ export function KeyboardShortcutsTab() {
     <SettingsTab
       title={t(($) => $.shortcuts.title)}
       description={t(($) => $.shortcuts.description)}
-    >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative min-w-0 flex-1 sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t(($) => $.shortcuts.search_placeholder)}
-            aria-label={t(($) => $.shortcuts.search_placeholder)}
-            className="pl-8"
-          />
-        </div>
+      actions={
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
           onClick={() => setResetConfirmOpen(true)}
           disabled={saving || Object.keys(overrides).length === 0}
@@ -220,6 +212,17 @@ export function KeyboardShortcutsTab() {
           <RotateCcw className="size-3.5" />
           {t(($) => $.shortcuts.reset_all)}
         </Button>
+      }
+    >
+      <div className="relative w-full sm:max-w-xs">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t(($) => $.shortcuts.search_placeholder)}
+          aria-label={t(($) => $.shortcuts.search_placeholder)}
+          className={cn("h-8 pl-8", SETTINGS_SEARCH_INPUT_CLASS)}
+        />
       </div>
 
       {groups.map((category) => {
@@ -353,17 +356,11 @@ function ShortcutRow({
 }) {
   const { t } = useT("settings");
   const label = t(($) => $.shortcuts.actions[action.id].label);
-  // Keep descriptions in the search index, but only show non-obvious behavior.
+  // Keep all descriptions in the search index, but only render descriptions
+  // whose behavior isn't obvious from the shortcut label alone.
   const description = [
-    "openSearch",
-    "toggleRightSidebar",
-    "archiveInboxItem",
+    "cyclePageWidth",
     "unsubscribeArchiveInboxItem",
-    "snoozeInboxItem",
-    "markInboxUnread",
-    "nextInboxItem",
-    "prevInboxItem",
-    "undoInboxAction",
     "runIssueQuickAction",
     "replyToIssue",
     "send",
@@ -390,6 +387,7 @@ function ShortcutRow({
 
   return (
     <SettingsRow
+      className="group/shortcut"
       label={label}
       description={
         action.id === "send" && isPlainShortcut(shortcut, "Enter") ? (
@@ -405,7 +403,33 @@ function ShortcutRow({
       size="select-wide"
     >
       <div className="flex flex-col items-stretch gap-1.5 sm:items-end">
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="flex items-center justify-end gap-1">
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onReset}
+            disabled={saving || !customized}
+            label={t(($) => $.shortcuts.reset_action, { action: label })}
+            className={cn(!customized && "invisible pointer-events-none")}
+          >
+            <RotateCcw className="size-3.5" />
+          </IconButton>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onDisable}
+            disabled={saving || shortcut === null}
+            label={t(($) => $.shortcuts.disable_action, { action: label })}
+            className={cn(
+              !customized &&
+                !recording &&
+                "opacity-0 transition-opacity duration-100 ease-ui-out group-hover/shortcut:opacity-100 group-focus-within/shortcut:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none",
+            )}
+          >
+            <X className="size-3.5" />
+          </IconButton>
           <button
             type="button"
             disabled={saving}
@@ -439,26 +463,6 @@ function ShortcutRow({
               </span>
             )}
           </button>
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onReset}
-            disabled={saving || !customized}
-            label={t(($) => $.shortcuts.reset_action, { action: label })}
-          >
-            <RotateCcw className="size-3.5" />
-          </IconButton>
-          <IconButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onDisable}
-            disabled={saving || shortcut === null}
-            label={t(($) => $.shortcuts.disable_action, { action: label })}
-          >
-            <X className="size-3.5" />
-          </IconButton>
         </div>
         {errorText ? (
           <span role="alert" className="max-w-72 text-right text-caption text-destructive">

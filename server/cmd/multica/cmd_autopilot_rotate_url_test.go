@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +23,9 @@ const (
 	rotateURLAutopilotID = "11111111-1111-4111-8111-111111111111"
 	rotateURLTriggerID   = "22222222-2222-4222-8222-222222222222"
 	rotateURLWorkspace   = "33333333-3333-4333-8333-333333333333"
+	// The parent and the helper share this grace, so the slow-confirmation
+	// wait still outlasts any context the child derived before its prompt.
+	rotateURLAPIGrace = 500 * time.Millisecond
 )
 
 // The subprocess runs the registered Cobra command and main's error/exit handling.
@@ -32,6 +36,7 @@ func TestAutopilotRotateURLCLIHelper(t *testing.T) {
 	}
 	t.Setenv("MULTICA_TOKEN", "mat_rotate-url-test")
 	t.Setenv("MULTICA_HTTP_TIMEOUT", "1s")
+	cli.SetAPIContextGraceForTest(rotateURLAPIGrace)
 	for i, arg := range os.Args {
 		if arg == "--" {
 			os.Args = append([]string{"multica"}, os.Args[i+1:]...)
@@ -44,6 +49,7 @@ func TestAutopilotRotateURLCLIHelper(t *testing.T) {
 
 func TestAutopilotRotateURLCLI(t *testing.T) {
 	t.Setenv("MULTICA_HTTP_TIMEOUT", "1s")
+	t.Cleanup(cli.SetAPIContextGraceForTest(rotateURLAPIGrace))
 	for _, tc := range []struct {
 		name       string
 		answer     string
@@ -72,6 +78,7 @@ func TestAutopilotRotateURLCLI(t *testing.T) {
 			var mu sync.Mutex
 			var requests []string
 			writes := 0
+			release := make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				requests = append(requests, r.Method+" "+r.URL.Path)
@@ -109,9 +116,12 @@ func TestAutopilotRotateURLCLI(t *testing.T) {
 					case "JSON":
 						fmt.Fprint(w, "{")
 					case "timeout":
+						// Consume the body so the server notices the client
+						// hanging up; release covers shutdown either way.
+						_, _ = io.Copy(io.Discard, r.Body)
 						select {
 						case <-r.Context().Done():
-						case <-time.After(4 * time.Second):
+						case <-release:
 						}
 					default:
 						fmt.Fprintf(w, `{"id":%q,"webhook_url":"https://example.invalid/synthetic-webhook"}`, rotateURLTriggerID)
@@ -122,6 +132,7 @@ func TestAutopilotRotateURLCLI(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
+			defer close(release)
 
 			autopilot, trigger := rotateURLAutopilotID, rotateURLTriggerID
 			if tc.prefix {

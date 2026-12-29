@@ -159,7 +159,7 @@ request is ambiguous, ask before acting.
 <Steps>
 <Step>
 
-点击应用导航栏顶部的 **新建任务**（快捷键 `C`）。默认的 **通过智能体创建** 模式不需要手写标题：在 **创建者** 里选择 **Engineer**，直接把需求写进输入框（底部随时可以 **切换为手动创建**）：
+点击应用导航栏顶部的 **新建任务**（快捷键 `C`）。在顶部的 **指派给** 中选择 **Engineer**，标题可以留空由系统自动总结，直接把需求写进正文：
 
 ```text
 Work in the personal-website repository registered in this workspace.
@@ -192,14 +192,14 @@ Open a pull request when it is ready.
 
 这条需求包含三类关键信息：明确约束（基于指定模板起步）、具体内容清单、以及有意识的留白（版式与字体交给 Engineer 决策）。写清意图与边界，把实现交给智能体。
 
-![新建任务对话框的智能体模式，创建者已选 Engineer](/images/docs/tutorial-new-issue-agent-mode.webp)
+![新建任务对话框，已指派给 Engineer](/images/docs/tutorial-new-issue-agent-mode.webp)
 
 </Step>
 <Step>
 
 提交后，Multica 自动生成标题并创建 `SITE-1`，把负责人设为 **Engineer** 并立刻开始执行，任务状态变为 **进行中**。任务右侧栏集中展示了 **属性**、**唤醒**、**Pull requests**、**环境** 和 **执行日志**。
 
-执行期间，可以通过顶部标题旁的 **Engineer is working** 徽章或右侧的 **执行日志** 随时查看进展。如果中途发现智能体跑偏了，也不必中断重来——直接在评论框发送纠正并选择 **加入当前运行**，即可在下一步安全边界[给运行中的智能体插话纠偏](/mentioning-agents#给正在运行的智能体插话)。
+执行期间，可以通过顶部标题旁的 **Engineer is working** 徽章或右侧的 **执行日志** 随时查看进展。如果中途发现智能体跑偏了，也不必中断重来——在评论框写下修正，选中**插话到当前运行**再发送，即可在当前步骤结束后[给运行中的智能体插话纠偏](/mentioning-agents#给正在运行的智能体插话)。
 
 ![SITE-1 执行中，显示工作状态徽章和右侧执行日志](/images/docs/tutorial-issue-engineer-working.webp)
 
@@ -382,7 +382,7 @@ Skill 遵循开放的 Agent Skills 规范：以一份 `SKILL.md` 为核心，可
 
 现在把一件完整需求交给 **Website Team**：把个人作品集改造成可复用模板——将个人姓名替换为占位身份 `Alex Rivera`，邮箱替换为 `hello@example.com`，保持原有排版、字体与画廊结构不变。
 
-按 `C` 打开 **新建任务**，保持 **通过智能体创建** 模式，在 **创建者** 中选择 **Website Team**，输入需求提交。小队和个人、单个智能体一样，可以出现在任何负责人位置。
+按 `C` 打开 **新建任务**，在顶部 **指派给** 中选择 **Website Team**，输入需求提交。小队和个人、单个智能体一样，可以出现在任何负责人位置。
 
 Multica 创建 `SITE-2` 并分配给 **Website Team**。接下来整条链路完全由 **Lead** 自动串联：
 
@@ -428,7 +428,7 @@ Multica 立刻创建出 `SITE-3` 并唤醒 **Reviewer** 开始只读巡检。此
 
 ## 多人协作
 
-到目前为止，工作区里的人类成员只有你一个。点击 **团队** 面板顶部的 **邀请成员** 图标，或打开 **设置 → 成员**，即可通过邮箱邀请协作者。支持选择 **成员**、**管理员**，或仅限特定共享项目的免费 **访客（Guest）** 角色：
+到目前为止，工作区里的人类成员只有你一个。点击 **团队** 面板顶部的 **邀请成员** 图标，或打开 **设置 → 成员**，即可通过邮箱邀请协作者。支持选择 **成员**、**管理员**，或仅限特定共享项目的 **访客（Guest）** 角色（在 Multica Cloud 上，访客需要 Business 或 Scale 套餐，不占席位，见[套餐与计费](/billing)）：
 
 ![设置 -> 成员中的邀请成员弹窗，支持成员、管理员与访客角色](/images/docs/tutorial-invite-member.webp)
 

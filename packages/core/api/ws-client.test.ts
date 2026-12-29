@@ -750,3 +750,195 @@ describe("WSClient liveness heartbeat and recovery probes", () => {
     ws.disconnect();
   });
 });
+
+// The server sends an issue run's task:message frames only to clients that
+// asked for them by URL and subscribe to the run (MUL-11279).
+describe("WSClient task subscriptions", () => {
+  class OpenableFakeWebSocket extends FakeWebSocket {
+    static OPEN = 1;
+    constructor(url: string) {
+      super(url);
+      this.readyState = OpenableFakeWebSocket.OPEN;
+    }
+    override close() {
+      this.readyState = 3;
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.lastUrl = null;
+    FakeWebSocket.lastInstance = null;
+    vi.stubGlobal("WebSocket", OpenableFakeWebSocket as unknown as typeof WebSocket);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function authenticate(ws: WSClient) {
+    ws.setAuth("tok", "acme");
+    ws.connect();
+    const sock = FakeWebSocket.lastInstance!;
+    sock.onopen?.();
+    sock.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    return sock;
+  }
+
+  function scopeFrames(sock: FakeWebSocket) {
+    return sock.sent
+      .map((frame) => JSON.parse(frame) as { type: string; payload?: { scope?: string; id?: string } })
+      .filter((frame) => frame.type === "subscribe" || frame.type === "unsubscribe")
+      .map((frame) => `${frame.type}:${frame.payload?.scope}:${frame.payload?.id}`);
+  }
+
+  function serverSends(sock: FakeWebSocket, type: string, payload: object) {
+    sock.onmessage?.({ data: JSON.stringify({ type, payload }) });
+  }
+
+  it("asks for subscribed delivery on the upgrade URL", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    ws.setAuth("tok", "acme");
+    ws.connect();
+    expect(new URL(FakeWebSocket.lastUrl!).searchParams.get("task_messages")).toBe("subscribed");
+    ws.disconnect();
+  });
+
+  it("subscribes once per run, unsubscribes after the last release, and acks each holder", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const onAny = vi.fn();
+    ws.onAny(onAny);
+    const sock = authenticate(ws);
+
+    const first = vi.fn();
+    const second = vi.fn();
+    const releaseFirst = ws.subscribeTask("task-1", first);
+    const releaseSecond = ws.subscribeTask("task-1", second);
+    expect(scopeFrames(sock)).toEqual(["subscribe:task:task-1"]);
+
+    serverSends(sock, "subscribe_ack", { scope: "task", id: "task-1" });
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+    // Protocol replies are not business events.
+    expect(onAny).not.toHaveBeenCalled();
+
+    releaseFirst();
+    releaseFirst();
+    expect(scopeFrames(sock)).toEqual(["subscribe:task:task-1"]);
+    releaseSecond();
+    expect(scopeFrames(sock)).toEqual(["subscribe:task:task-1", "unsubscribe:task:task-1"]);
+    ws.disconnect();
+  });
+
+  it("waits for authentication and asks again on every new connection", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    ws.setAuth("tok", "acme");
+    ws.connect();
+    const first = FakeWebSocket.lastInstance!;
+    first.onopen?.();
+    ws.subscribeTask("task-1");
+    // Before auth_ack the server would read this frame as the auth frame.
+    expect(scopeFrames(first)).toEqual([]);
+    first.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(scopeFrames(first)).toEqual(["subscribe:task:task-1"]);
+
+    first.onclose?.();
+    vi.advanceTimersByTime(30_000);
+    const second = FakeWebSocket.lastInstance!;
+    expect(second).not.toBe(first);
+    second.onopen?.();
+    second.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    expect(scopeFrames(second)).toEqual(["subscribe:task:task-1"]);
+    ws.disconnect();
+  });
+
+  it("drops every run while the page is hidden and takes them back when it shows", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const sock = authenticate(ws);
+    const onSubscribed = vi.fn();
+    ws.subscribeTask("task-1", onSubscribed);
+
+    ws.setTaskSubscriptionsPaused(true);
+    const releaseHidden = ws.subscribeTask("task-2");
+    releaseHidden();
+    expect(scopeFrames(sock)).toEqual(["subscribe:task:task-1", "unsubscribe:task:task-1"]);
+
+    ws.setTaskSubscriptionsPaused(false);
+    expect(scopeFrames(sock).at(-1)).toBe("subscribe:task:task-1");
+    serverSends(sock, "subscribe_ack", { scope: "task", id: "task-1" });
+    expect(onSubscribed).toHaveBeenCalledTimes(1);
+    ws.disconnect();
+  });
+
+  it("keeps one pending retry per run and drops it once superseded", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const sock = authenticate(ws);
+    ws.subscribeTask("task-1");
+    ws.subscribeTask("task-2");
+    const releaseThird = ws.subscribeTask("task-3");
+    const lookupFailed = (id: string) =>
+      serverSends(sock, "subscribe_error", { scope: "task", id, error: "lookup_failed" });
+
+    lookupFailed("task-1");
+    lookupFailed("task-1");
+    lookupFailed("task-2");
+    serverSends(sock, "subscribe_ack", { scope: "task", id: "task-2" });
+    lookupFailed("task-3");
+    releaseThird();
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(sock)).toEqual([
+      "subscribe:task:task-1",
+      "subscribe:task:task-2",
+      "subscribe:task:task-3",
+      "unsubscribe:task:task-3",
+      "subscribe:task:task-1",
+    ]);
+
+    // A reconnect asks again for every run, which replaces a pending retry.
+    lookupFailed("task-1");
+    sock.onclose?.();
+    vi.advanceTimersByTime(2_000);
+    const next = FakeWebSocket.lastInstance!;
+    next.onopen?.();
+    next.onmessage?.({ data: JSON.stringify({ type: "auth_ack" }) });
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(next)).toEqual(["subscribe:task:task-1", "subscribe:task:task-2"]);
+    ws.disconnect();
+  });
+
+  it("probe({ force: true }) redials a stalled initial connecting socket, while non-forced probe() leaves it alone", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    ws.setAuth("tok", "acme");
+    ws.connect();
+    const initial = FakeWebSocket.lastInstance!;
+    const closeSpy = vi.spyOn(initial, "close");
+    expect(ws.getStatus()).toBe("connecting");
+
+    ws.probe();
+    expect(FakeWebSocket.lastInstance).toBe(initial);
+
+    ws.probe({ force: true });
+    expect(FakeWebSocket.lastInstance).not.toBe(initial);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(ws.getStatus()).toBe("connecting");
+    ws.disconnect();
+  });
+
+  it("retries a subscription whose lookup failed, but not one that was refused", () => {
+    const ws = new WSClient("ws://example.test/ws");
+    const sock = authenticate(ws);
+    ws.subscribeTask("task-1");
+    ws.subscribeTask("task-2");
+
+    serverSends(sock, "subscribe_error", { scope: "task", id: "task-1", error: "lookup_failed" });
+    serverSends(sock, "subscribe_error", { scope: "task", id: "task-2", error: "forbidden" });
+    vi.advanceTimersByTime(5_000);
+    expect(scopeFrames(sock)).toEqual([
+      "subscribe:task:task-1",
+      "subscribe:task:task-2",
+      "subscribe:task:task-1",
+    ]);
+    ws.disconnect();
+  });
+});

@@ -23,6 +23,29 @@ func (q *Queries) ClearTaskProcessCleanupPending(ctx context.Context, id pgtype.
 	return err
 }
 
+const confirmTaskProcessCleanup = `-- name: ConfirmTaskProcessCleanup :execrows
+UPDATE agent_task_queue
+SET result = (result - 'process_cleanup_pending') || '{"process_cleanup_confirmed":true}'::jsonb
+WHERE id = $1
+  AND result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+  AND result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+  AND ((status = 'failed' AND failure_reason = 'cleanup_unconfirmed')
+    OR (status = 'cancelled' AND result->>'process_cleanup_pending' = 'true'))
+`
+
+// The daemon that ran a Pi/omp task later verified that every process the run
+// left behind has exited. The run keeps its terminal status and failure; only
+// its fence lifts. A cancelled run still awaiting its acknowledgement stops
+// holding new work too, and keeps the marker if a late acknowledgement later
+// turns it into a cleanup failure. Replays match no row.
+func (q *Queries) ConfirmTaskProcessCleanup(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, confirmTaskProcessCleanup, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const failCancelledTaskProcessCleanup = `-- name: FailCancelledTaskProcessCleanup :one
 UPDATE agent_task_queue
 SET status = 'failed',
@@ -242,6 +265,160 @@ func (q *Queries) MarkPiTaskProcessCleanupPending(ctx context.Context, id pgtype
 	return err
 }
 
+const markTaskProcessCleanupCheck = `-- name: MarkTaskProcessCleanupCheck :exec
+UPDATE agent_task_queue
+SET result = result || jsonb_build_object('process_cleanup_check_until', now() + interval '30 minutes')
+WHERE id = $1
+  AND status = 'failed'
+  AND failure_reason = 'cleanup_unconfirmed'
+  AND result->>'process_cleanup_capability' = 'pi-process-cleanup-v1'
+  AND result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+`
+
+// The daemon that ran this Pi/omp task keeps checking whether the processes
+// it left behind exit, and confirms through ConfirmTaskProcessCleanup. Until
+// then later work of the agent waits instead of failing. The window matches
+// the daemon's (processCleanupWatchWindow) and is measured from this write.
+func (q *Queries) MarkTaskProcessCleanupCheck(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, markTaskProcessCleanupCheck, id)
+	return err
+}
+
+const requeueTaskForProcessCleanup = `-- name: RequeueTaskForProcessCleanup :one
+WITH enqueue_agent AS MATERIALIZED (
+    SELECT a.id, a.runtime_id FROM agent a
+    WHERE a.id = (SELECT agent_id FROM agent_task_queue WHERE id = $1)
+      AND lock_task_owner_rows(a.id, NULL, NULL)
+    FOR KEY SHARE OF a
+)
+UPDATE agent_task_queue AS task
+SET status = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
+                      SELECT 1 FROM agent_task_queue occupant
+                      WHERE occupant.issue_id = task.issue_id
+                        AND occupant.agent_id = task.agent_id
+                        AND occupant.comment_thread_id IS NOT DISTINCT FROM task.comment_thread_id
+                        AND occupant.id <> task.id
+                        AND (occupant.status IN ('queued', 'dispatched')
+                          OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
+                  THEN 'deferred' ELSE 'queued' END,
+    -- Same condition as status: a deferred row is due at once.
+    fire_at = CASE WHEN task.status = 'waiting_local_directory' AND EXISTS (
+                      SELECT 1 FROM agent_task_queue occupant
+                      WHERE occupant.issue_id = task.issue_id
+                        AND occupant.agent_id = task.agent_id
+                        AND occupant.comment_thread_id IS NOT DISTINCT FROM task.comment_thread_id
+                        AND occupant.id <> task.id
+                        AND (occupant.status IN ('queued', 'dispatched')
+                          OR (occupant.status = 'deferred' AND occupant.context->>'channel_issue_media_pending' = 'true')))
+                   THEN now() ELSE task.fire_at END,
+    runtime_id = COALESCE(enqueue_agent.runtime_id, task.runtime_id),
+    dispatched_at = NULL,
+    first_dispatched_at = NULL,
+    prepare_lease_expires_at = NULL,
+    wait_reason = NULL,
+    context = task.context - 'channel_issue_media_pending',
+    delivered_comment_ids = '{}'
+FROM enqueue_agent
+WHERE task.id = $1
+  AND task.agent_id = enqueue_agent.id
+  AND task.runtime_id = $2
+  AND task.status IN ('dispatched', 'waiting_local_directory')
+  AND task.started_at IS NULL
+  AND task.dispatched_at = $3
+  AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(enqueue_agent.runtime_id, task.runtime_id))
+RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at
+`
+
+type RequeueTaskForProcessCleanupParams struct {
+	TaskID       pgtype.UUID        `json:"task_id"`
+	RuntimeID    pgtype.UUID        `json:"runtime_id"`
+	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
+}
+
+// Returns an exact, never-started claim that an earlier run's process cleanup
+// holds (TaskWaitingForProcessCleanup, TaskHeldByProcessCleanupCheck) to the
+// queue. Same agent-first lock order, binding follow-up and dispatched_at CAS
+// as RequeueAgentTaskAfterClaimFailure, but it also takes a task parked for
+// its local directory. Such a task gave up its (issue, agent, thread) pending
+// slot; when a newer task took that slot it is deferred instead, and deferred
+// promotion queues it once the slot frees. A claimed task's channel media is
+// already bound, so its media-pending marker is dropped: left in place it
+// would keep the deferred row in the pending-slot index.
+func (q *Queries) RequeueTaskForProcessCleanup(ctx context.Context, arg RequeueTaskForProcessCleanupParams) (AgentTaskQueue, error) {
+	row := q.db.QueryRow(ctx, requeueTaskForProcessCleanup, arg.TaskID, arg.RuntimeID, arg.DispatchedAt)
+	var i AgentTaskQueue
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.IssueID,
+		&i.Status,
+		&i.Priority,
+		&i.DispatchedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Result,
+		&i.Error,
+		&i.CreatedAt,
+		&i.Context,
+		&i.RuntimeID,
+		&i.SessionID,
+		&i.WorkDir,
+		&i.TriggerCommentID,
+		&i.ChatSessionID,
+		&i.AutopilotRunID,
+		&i.Attempt,
+		&i.MaxAttempts,
+		&i.ParentTaskID,
+		&i.FailureReason,
+		&i.TriggerSummary,
+		&i.ForceFreshSession,
+		&i.IsLeaderTask,
+		&i.WaitReason,
+		&i.InitiatorUserID,
+		&i.HandoffNote,
+		&i.PrepareLeaseExpiresAt,
+		&i.SquadID,
+		&i.RuntimeMcpOverlay,
+		&i.EscalationForTaskID,
+		&i.FireAt,
+		&i.OriginatorUserID,
+		&i.RuntimeConnectedApps,
+		&i.CoalescedCommentIds,
+		&i.DeliveredCommentIds,
+		&i.ChatInputTaskID,
+		&i.ChatFinalizeDeferredAt,
+		&i.OriginatorSource,
+		&i.DelegatedFromTaskID,
+		&i.RetryOfTaskID,
+		&i.RerunOfTaskID,
+		&i.RuleVersionID,
+		&i.TriggerEvidenceKind,
+		&i.TriggerEvidenceRefID,
+		&i.AccountableUserID,
+		&i.SessionRolloutMissing,
+		&i.RetiredSessionID,
+		&i.QuickActionsDisabled,
+		&i.RegenerateQuickActionsFor,
+		&i.BranchName,
+		&i.DurableWorkDir,
+		&i.ChannelContextRevision,
+		&i.CommentThreadID,
+		&i.CancelledByType,
+		&i.CancelledByID,
+		&i.CancelledByName,
+		&i.IssueSnapshot,
+		&i.WorkflowStep,
+		&i.UsageSquadID,
+		&i.DocID,
+		&i.DocThreadID,
+		&i.DocCommentID,
+		&i.TranscriptPurgedAt,
+		&i.TranscriptPurgedBy,
+		&i.FirstDispatchedAt,
+	)
+	return i, err
+}
+
 const taskBlockedByProcessCleanup = `-- name: TaskBlockedByProcessCleanup :one
 SELECT EXISTS (
     SELECT 1
@@ -258,6 +435,8 @@ SELECT EXISTS (
           AND (unsafe.failure_reason = 'cleanup_unconfirmed'
             OR (unsafe.status = 'cancelled' AND unsafe.result->>'process_cleanup_pending' = 'true'
                 AND unsafe.completed_at <= now() - interval '30 seconds'))
+          AND unsafe.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+          AND ((unsafe.result->>'process_cleanup_check_until')::timestamptz > now()) IS NOT TRUE
         ORDER BY unsafe.completed_at DESC, unsafe.id DESC
         LIMIT 1
     ) unsafe ON true
@@ -278,9 +457,51 @@ SELECT EXISTS (
 // A cleanup failure fences this agent on this runtime, including already queued
 // work and future scheduled runs. Only a NEW explicit manual rerun can cross
 // the fence; its successful completion allows later automated work again.
-// Existing failure and result fields are the durable safety markers.
+// Existing failure and result fields are the durable safety markers. A run
+// whose leftover processes the daemon later verified as exited no longer
+// fences (process_cleanup_confirmed). A run its daemon is still checking
+// (process_cleanup_check_until in the future) holds later work instead; see
+// TaskHeldByProcessCleanupCheck. Every other unsafe run fences.
 func (q *Queries) TaskBlockedByProcessCleanup(ctx context.Context, taskID pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, taskBlockedByProcessCleanup, taskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const taskHeldByProcessCleanupCheck = `-- name: TaskHeldByProcessCleanupCheck :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue candidate
+    JOIN agent_task_queue checking
+      ON checking.agent_id = candidate.agent_id
+     AND checking.runtime_id = candidate.runtime_id
+    WHERE candidate.id = $1
+      AND candidate.status IN ('queued', 'dispatched', 'waiting_local_directory')
+      AND checking.failure_reason = 'cleanup_unconfirmed'
+      AND checking.status = 'failed'
+      AND checking.result->>'process_cleanup_confirmed' IS DISTINCT FROM 'true'
+      AND (checking.result->>'process_cleanup_check_until')::timestamptz > now()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue manual
+          WHERE manual.agent_id = candidate.agent_id
+            AND manual.runtime_id = candidate.runtime_id
+            AND manual.rerun_of_task_id IS NOT NULL
+            AND manual.retry_of_task_id IS NULL
+            AND manual.created_at > checking.completed_at
+            AND (manual.id = candidate.id OR manual.status = 'completed')
+      )
+)
+`
+
+// An earlier run of this agent on this runtime failed with cleanup_unconfirmed
+// and its daemon is still checking whether the leftover processes exit. Later
+// automatic work waits in the queue until the daemon confirms the exit or the
+// check window ends; then TaskBlockedByProcessCleanup decides as usual. The
+// manual crossing matches TaskBlockedByProcessCleanup. Keep the predicate in
+// sync with the copy in ClaimAgentTask.
+func (q *Queries) TaskHeldByProcessCleanupCheck(ctx context.Context, taskID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHeldByProcessCleanupCheck, taskID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

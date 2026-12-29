@@ -106,12 +106,14 @@ html[lang="zh-TW"] {
     --backdrop-frame-fill: color-mix(in oklab, var(--app-shell) var(--frame-glass-opacity, var(--glass-opacity, 100%)), transparent);
     --backdrop-page-fill: color-mix(in oklab, var(--page-canvas) var(--glass-opacity, 100%), transparent);
     --backdrop-background-fill: color-mix(in oklab, var(--background) var(--glass-opacity, 100%), transparent);
+    --backdrop-sidebar-fill: color-mix(in oklab, var(--sidebar) var(--glass-opacity, 100%), transparent);
 }
 
 :root[data-backdrop] [data-slot="sidebar-wrapper"] {
     --app-shell: var(--backdrop-frame-fill);
     --page-canvas: var(--backdrop-page-fill);
     --background: var(--backdrop-background-fill);
+    --sidebar: var(--backdrop-sidebar-fill);
 }
 
 /* The blur sits on a layer under the page's content rather than on the page,

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, RuntimeDevice } from "../types";
+import type { AgentDetail, RuntimeDevice } from "../types";
 import {
   applyDraftModelChange,
   applyDraftRuntimeChange,
   buildCreateAgentRequest,
   buildDuplicateDraft,
+  restrictedSkillsLeftOut,
   buildInvocationTargets,
   deriveDuplicateAccess,
   isDraftDescriptionWithinLimit,
@@ -48,7 +49,7 @@ const OTHER_RUNTIME: RuntimeDevice = {
   name: "Spare laptop",
 } as RuntimeDevice;
 
-const sourceAgent = (overrides: Partial<Agent> = {}): Agent =>
+const sourceAgent = (overrides: Partial<AgentDetail> = {}): AgentDetail =>
   ({
     id: "agent-1",
     workspace_id: "ws-1",
@@ -75,7 +76,7 @@ const sourceAgent = (overrides: Partial<Agent> = {}): Agent =>
     archived_at: null,
     archived_by: null,
     ...overrides,
-  }) as Agent;
+  }) as AgentDetail;
 
 describe("duplicate access", () => {
   it("preserves scoped member and team grants when duplicating an agent", () => {
@@ -297,6 +298,26 @@ describe("agent draft execution overrides", () => {
       serviceTier: "priority",
     });
     expect([...duplicate.skillIds]).toEqual(["skill-1"]);
+  });
+
+  it("leaves restricted skills out of a duplicate and counts them", () => {
+    const source = {
+      ...sourceAgent(),
+      skills: [
+        { id: "skill-1", name: "review", description: "" },
+        { id: "skill-2", name: "pricing", description: "", restricted: true },
+      ],
+    };
+    const duplicate = buildDuplicateDraft(source, {
+      runtimes: [CODEX_RUNTIME],
+      currentUserId: "user-1",
+      fallbackRuntimeId: "runtime-1",
+      nameSuffix: " copy",
+    });
+
+    expect([...duplicate.skillIds]).toEqual(["skill-1"]);
+    expect(restrictedSkillsLeftOut(source)).toBe(1);
+    expect(restrictedSkillsLeftOut(sourceAgent())).toBe(0);
   });
 
   it("drops the execution config when the duplicate falls back to another runtime", () => {

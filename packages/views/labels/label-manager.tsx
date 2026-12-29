@@ -49,6 +49,7 @@ import {
   CatalogRows,
   CatalogTable,
 } from "../settings/components/catalog-table";
+import { SETTINGS_SEARCH_INPUT_CLASS } from "../settings/components/settings-layout";
 import { useLocale, useT } from "../i18n";
 import { paletteColor } from "@multica/core/appearance";
 
@@ -99,22 +100,20 @@ export function LabelManager({ scope }: { scope: LabelScope }) {
     );
   }, [labels, query]);
 
-  const scopeLabel = t(($) => $.labels.scopes[resourceType]);
-
   return (
     <>
       <div className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative w-full sm:max-w-sm">
+          <div className="relative w-full sm:max-w-xs">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={t(($) => $.labels.search_placeholder)}
-              className="pl-9"
+              className={cn("pl-9", SETTINGS_SEARCH_INPUT_CLASS)}
             />
           </div>
-          <Button className="gap-2" onClick={() => setCreateOpen(true)}>
+          <Button size="sm" className="shrink-0 gap-1.5 whitespace-nowrap" onClick={() => setCreateOpen(true)}>
             <Plus className="size-4" />
             {t(($) => $.labels.new_label)}
           </Button>
@@ -138,7 +137,7 @@ export function LabelManager({ scope }: { scope: LabelScope }) {
               <p className="mt-3 text-body font-medium">
                 {query
                   ? t(($) => $.labels.no_results)
-                  : t(($) => $.labels.empty, { scope: scopeLabel })}
+                  : t(($) => $.labels.empty)}
               </p>
             </div>
           ) : (
@@ -344,7 +343,7 @@ function LabelEditorDialog({
                 <button
                   type="button"
                   aria-label={t(($) => $.labels.editor.color)}
-                  className="flex h-9 items-center gap-2.5 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
+                  className="flex h-9 items-center gap-2 rounded-md border border-surface-border px-2.5 transition-colors hover:bg-surface-hover"
                 >
                   <span
                     className="size-5 rounded-full"

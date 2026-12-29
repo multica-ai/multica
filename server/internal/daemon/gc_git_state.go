@@ -55,64 +55,256 @@ type workdirCheckoutInfo struct {
 	State checkoutGitState
 }
 
-// inspectTaskWorkdirCheckouts scans direct child directories under
-// `<taskDir>/workdir` and classifies each Git checkout. Any non-dot entry that
-// is not a Git checkout sets hasNonCheckoutContent so whole-directory cleanup
-// never discards standalone files placed directly in workdir/.
+// maxNestedGitScanEntries bounds the filesystem entries one discovery walk
+// may visit while looking for repositories that a containing `git status`
+// cannot describe. Running out fails closed: the directory is kept.
+const maxNestedGitScanEntries = 100_000
+
+var errNestedGitScanLimit = errors.New("nested git scan entry limit reached")
+
+// regenerableCacheDirs are dependency and build caches that a checkout's
+// ignored-directory search does not descend into. Package managers and build
+// tools recreate them, and they are the largest trees in a typical checkout
+// (a JavaScript monorepo's node_modules alone can exceed 150k entries).
+var regenerableCacheDirs = buildPatternSet(DefaultGCArtifactPatterns)
+
+// wrapperCacheDirs are the caches skipped while searching non-Git workdir
+// directories. Without a .gitignore to confirm it, a generic name such as
+// build or out may hold a task's checkouts, so like artifact cleanup this
+// search only skips unambiguous cache names.
+var wrapperCacheDirs = func() map[string]struct{} {
+	dirs := buildPatternSet(DefaultGCArtifactPatterns)
+	for name := range ambiguousArtifactPatterns {
+		delete(dirs, name)
+	}
+	return dirs
+}()
+
+// taskWorkdirRepos is the result of one discovery pass over <taskDir>/workdir.
+type taskWorkdirRepos struct {
+	// checkouts are the workdir/<name> repositories GC may reclaim one by one.
+	checkouts []workdirCheckoutInfo
+	// others are a repository at workdir itself and repositories beneath
+	// non-Git directories. Only whole-task removal has to account for them.
+	others []workdirCheckoutInfo
+	// hasNonCheckoutContent is set by any non-dot workdir entry that is not a
+	// checkout, so whole-directory cleanup never discards standalone files
+	// placed directly in workdir/.
+	hasNonCheckoutContent bool
+	// incomplete means discovery stopped early (entry limit, unreadable entry,
+	// cancellation), so a repository may be missing from the lists above.
+	incomplete bool
+}
+
+// allCleanAndPushed reports whether removing the whole workdir loses no Git
+// work: discovery finished and every repository it found is clean and pushed.
+func (r taskWorkdirRepos) allCleanAndPushed() bool {
+	if r.incomplete {
+		return false
+	}
+	for _, list := range [][]workdirCheckoutInfo{r.checkouts, r.others} {
+		for _, c := range list {
+			if !c.State.isCleanAndPushed() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// inspectTaskWorkdirCheckouts classifies the workdir/<name> checkouts that GC
+// may reclaim individually.
 func inspectTaskWorkdirCheckouts(ctx context.Context, taskDir string) (checkouts []workdirCheckoutInfo, hasNonCheckoutContent bool) {
-	if ctx.Err() != nil || taskDir == "" {
-		return nil, false
+	r := scanTaskWorkdir(ctx, taskDir, false)
+	return r.checkouts, r.hasNonCheckoutContent
+}
+
+// inspectTaskWorkdir is the single discovery pass behind removing a whole task
+// directory. Besides the workdir/<name> checkouts it inspects a repository at
+// workdir itself and repositories beneath wrapper or hidden directories.
+func inspectTaskWorkdir(ctx context.Context, taskDir string) taskWorkdirRepos {
+	return scanTaskWorkdir(ctx, taskDir, true)
+}
+
+func scanTaskWorkdir(ctx context.Context, taskDir string, wholeTask bool) (r taskWorkdirRepos) {
+	if ctx.Err() != nil {
+		r.incomplete = true
+		return r
+	}
+	if taskDir == "" {
+		return r
 	}
 	workdirPath := filepath.Join(taskDir, "workdir")
 	wdInfo, err := os.Lstat(workdirPath)
 	if err != nil || wdInfo.Mode()&linkedDirModes != 0 || !wdInfo.IsDir() {
-		return nil, false
+		// A missing workdir holds nothing, and removing a link never touches
+		// its target.
+		r.incomplete = err != nil && !errors.Is(err, os.ErrNotExist)
+		return r
+	}
+	// A repository at workdir itself accounts for everything below it; its
+	// submodules and nested repositories are not separate checkouts.
+	if _, err := os.Lstat(filepath.Join(workdirPath, ".git")); err == nil {
+		if wholeTask {
+			r.others = append(r.others, workdirCheckoutInfo{Path: workdirPath, State: inspectCheckoutGitState(ctx, workdirPath)})
+		}
+		r.hasNonCheckoutContent = true
+		return r
+	} else if !errors.Is(err, os.ErrNotExist) {
+		r.hasNonCheckoutContent = true
+		r.incomplete = true
+		return r
 	}
 	entries, err := os.ReadDir(workdirPath)
 	if err != nil {
-		return nil, false
+		r.incomplete = true
+		return r
 	}
+	budget := maxNestedGitScanEntries
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			return checkouts, true
+			r.hasNonCheckoutContent = true
+			r.incomplete = true
+			return r
 		}
 		name := entry.Name()
 		entryPath := filepath.Join(workdirPath, name)
 		info, statErr := os.Lstat(entryPath)
-		if statErr != nil {
-			if !strings.HasPrefix(name, ".") {
-				hasNonCheckoutContent = true
-			}
-			continue
-		}
-		if info.Mode()&linkedDirModes != 0 {
-			if !strings.HasPrefix(name, ".") {
-				hasNonCheckoutContent = true
-			}
-			continue
-		}
-		if info.IsDir() {
+		if statErr == nil && info.Mode()&linkedDirModes == 0 && info.IsDir() {
 			if _, gitErr := os.Lstat(filepath.Join(entryPath, ".git")); gitErr == nil {
-				state := inspectCheckoutGitState(ctx, entryPath)
-				checkouts = append(checkouts, workdirCheckoutInfo{
-					Path:  entryPath,
-					State: state,
-				})
+				r.checkouts = append(r.checkouts, workdirCheckoutInfo{Path: entryPath, State: inspectCheckoutGitState(ctx, entryPath)})
 				continue
 			}
+			if wholeTask {
+				repos, ok := findGitRepos(ctx, entryPath, &budget, wrapperCacheDirs)
+				r.incomplete = r.incomplete || !ok
+				for _, repo := range repos {
+					r.others = append(r.others, workdirCheckoutInfo{Path: repo, State: inspectCheckoutGitState(ctx, repo)})
+				}
+			}
 		}
+		r.incomplete = r.incomplete || (wholeTask && statErr != nil)
 		if !strings.HasPrefix(name, ".") {
-			hasNonCheckoutContent = true
+			r.hasNonCheckoutContent = true
 		}
 	}
-	return checkouts, hasNonCheckoutContent
+	return r
+}
+
+// findGitRepos walks root for directories holding Git metadata (a `.git`
+// directory or file) and returns them without descending into them; each is
+// inspected as a repository of its own. Linked directories are not followed:
+// removal deletes a link, never its target. Directories named in skipDirs are
+// not searched below their own top level. ok is false when the walk did not
+// finish (entry budget spent, unreadable directory, cancellation), so callers
+// fail closed.
+func findGitRepos(ctx context.Context, root string, budget *int, skipDirs map[string]struct{}) (repos []string, ok bool) {
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		*budget--
+		if *budget < 0 {
+			return errNestedGitScanLimit
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&linkedDirModes != 0 {
+			return filepath.SkipDir
+		}
+		if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+			repos = append(repos, path)
+			return filepath.SkipDir
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if _, skip := skipDirs[entry.Name()]; skip {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return repos, err == nil
+}
+
+// nestedGitRepos lists the repositories inside repoDir that its own `git
+// status` does not fully describe: initialized submodules and embedded
+// repositories (gitlinks, mode 160000), whose stash and unpushed commits the
+// parent cannot see, and repositories under directories the checkout ignores.
+// A repository anywhere else is untracked content and already makes the
+// parent dirty.
+func nestedGitRepos(ctx context.Context, repoDir string, ignoredDirs []string, budget *int) ([]string, bool) {
+	out, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, false
+	}
+	var repos []string
+	for _, record := range strings.Split(out, "\x00") {
+		meta, rel, found := strings.Cut(record, "\t")
+		if !found || !strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		dir := filepath.Join(repoDir, filepath.FromSlash(rel))
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			repos = append(repos, dir)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, false
+		}
+	}
+	for _, rel := range ignoredDirs {
+		found, ok := findGitRepos(ctx, filepath.Join(repoDir, filepath.FromSlash(rel)), budget, regenerableCacheDirs)
+		if !ok {
+			return nil, false
+		}
+		repos = append(repos, found...)
+	}
+	return repos, true
 }
 
 // inspectCheckoutGitState determines whether repoDir is clean, unchanged,
 // merged into the remote default branch, pushed to another remote branch, or
-// holding local uncommitted/unpushed work. Any Git failure, lockfile, or
-// ambiguous ref state returns checkoutStateUnknown (fail-closed).
+// holding local uncommitted/unpushed work. Repositories nested inside it
+// (submodules, repositories in ignored directories) count as part of it. Any
+// Git failure, lockfile, ambiguous ref state, or unfinished nested search
+// returns checkoutStateUnknown (fail-closed).
 func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitState {
+	budget := maxNestedGitScanEntries
+	return inspectRepoGitState(ctx, filepath.Clean(repoDir), &budget)
+}
+
+// inspectRepoGitState classifies repoDir itself first and searches inside it
+// only when that is clean and pushed, so a known dirty or unpushed state is
+// never replaced by a nested result and needs no extra scan. budget is shared
+// by every nested search below the checkout being classified.
+func inspectRepoGitState(ctx context.Context, repoDir string, budget *int) checkoutGitState {
+	var ignoredDirs []string
+	state := inspectOwnGitState(ctx, repoDir, &ignoredDirs)
+	if !state.isCleanAndPushed() {
+		return state
+	}
+	nested, ok := nestedGitRepos(ctx, repoDir, ignoredDirs, budget)
+	if !ok {
+		return checkoutStateUnknown
+	}
+	for _, dir := range nested {
+		if nestedState := inspectRepoGitState(ctx, dir, budget); !nestedState.isCleanAndPushed() {
+			return nestedState
+		}
+	}
+	return state
+}
+
+// inspectOwnGitState classifies repoDir without looking into nested
+// repositories, and appends the directories its status reports as ignored to
+// ignoredDirs.
+func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]string) checkoutGitState {
 	if ctx.Err() != nil {
 		return checkoutStateUnknown
 	}
@@ -124,26 +316,40 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 	if err != nil || gitMetaInfo.Mode()&linkedDirModes != 0 {
 		return checkoutStateUnknown
 	}
-	isIsolated := gitMetaInfo.IsDir()
 
-	gitDirRaw, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-dir")
-	if err != nil || gitDirRaw == "" {
+	gitDirsRaw, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-dir", "--git-common-dir")
+	gitDir, commonDir, found := strings.Cut(gitDirsRaw, "\n")
+	gitDir, commonDir = strings.TrimSpace(gitDir), strings.TrimSpace(commonDir)
+	if err != nil || !found || gitDir == "" || commonDir == "" {
 		return checkoutStateUnknown
 	}
-	gitDir := gitDirRaw
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(repoDir, gitDir)
-	}
+	gitDir = absGitPath(repoDir, gitDir)
+	// A linked worktree shares refs and stash with its main repository. Any
+	// other repository, including a submodule whose metadata lives under the
+	// parent's .git/modules, loses them together with this directory.
+	isIsolated := gitMetaInfo.IsDir() || gitDir == absGitPath(repoDir, commonDir)
 	if checkoutHasActiveOperationOrLock(gitDir) {
 		return checkoutStateUnknown
 	}
 
-	statusOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "status", "--porcelain=v1", "--untracked-files=normal")
+	// --ignore-submodules=none overrides a repository's own submodule ignore
+	// settings. Ignored directories are listed (not descended into) so nested
+	// repositories hidden from this status can be searched afterwards.
+	statusOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
 	if err != nil {
 		return checkoutStateUnknown
 	}
-	if strings.TrimSpace(statusOut) != "" {
-		return checkoutStateDirty
+	for _, record := range strings.Split(statusOut, "\x00") {
+		if record == "" {
+			continue
+		}
+		rel, ignored := strings.CutPrefix(record, "!! ")
+		if !ignored {
+			return checkoutStateDirty
+		}
+		if strings.HasSuffix(rel, "/") {
+			*ignoredDirs = append(*ignoredDirs, rel)
+		}
 	}
 
 	if isIsolated {
@@ -197,6 +403,13 @@ func inspectCheckoutGitState(ctx context.Context, repoDir string) checkoutGitSta
 	}
 
 	return classifyAheadCheckoutPushState(ctx, repoDir, branch)
+}
+
+func absGitPath(repoDir, gitPath string) string {
+	if !filepath.IsAbs(gitPath) {
+		gitPath = filepath.Join(repoDir, gitPath)
+	}
+	return filepath.Clean(gitPath)
 }
 
 func checkoutHasActiveOperationOrLock(gitDir string) bool {

@@ -46,7 +46,7 @@ func newPrivateRunFixture(t *testing.T, inProject bool) privateRunFixture {
 	issue := f.Issue(t, "pp-run secret issue", testutil.Cols{"project_id": project, "creator_id": member})
 	f.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id IN (SELECT id FROM issue_wakeup WHERE issue_id=$1)", issue)
-	f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
+	f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1"), issue)
 	f.Cleanup(t, "DELETE FROM activity_log WHERE issue_id=$1", issue)
 	return privateRunFixture{principalFixture: f, member: member, agent: agent, project: project, issue: parseTestUUID(t, issue)}
 }
@@ -201,6 +201,7 @@ func TestChildDoneWakeupPrivateProjectNeedsTheAgentOwner(t *testing.T) {
 			// The parent's creator is in the project, so the agent's owner
 			// is the only principal the project can stop.
 			f.addToProject(t, f.UserID)
+			f.allowMember(t, f.agent, f.UserID)
 			f.Exec(t, "UPDATE issue SET status='in_progress',assignee_type='agent',assignee_id=$2,creator_id=$3 WHERE id=$1", f.issue, f.agent, f.UserID)
 			child := f.Issue(t, "pp-run child", testutil.Cols{"parent_issue_id": f.issue, "project_id": f.project, "status": "in_progress"})
 			f.Cleanup(t, "DELETE FROM issue_child_event WHERE parent_id=$1", f.issue)
