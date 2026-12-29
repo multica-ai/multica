@@ -496,7 +496,7 @@ export function CodeTab() {
         </SettingsCard>
       </SettingsSection>
 
-      <RepositoriesSection connection={githubConnection} />
+      <RepositoriesSection key={wsId} connection={githubConnection} vcsAvailable={vcsAvailable} />
 
       <SettingsSection
         title={t(($) => $.code.pr_linking_title)}

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   FolderGit2,
+  GitBranch,
   LoaderCircle,
   MoreHorizontal,
   Pencil,
@@ -63,9 +64,10 @@ import {
   githubInstallationRepositoriesOptions,
   githubInstallationsOptions,
 } from "@multica/core/github";
+import { vcsConnectionsOptions, vcsRepositoriesOptions } from "@multica/core/vcs";
 import { api } from "@multica/core/api";
 import type {
-  GitHubRepository,
+  VCSRepository,
   Workspace,
   WorkspaceRepo,
 } from "@multica/core/types";
@@ -73,6 +75,7 @@ import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsSection } from "./settings-layout";
 import type { useConnectGitHub } from "./use-connect-github";
+import { VCS_PROVIDER_LABELS } from "./code-host";
 import { GitHubMark } from "./github-mark";
 
 const EMPTY_REPOSITORIES: WorkspaceRepo[] = [];
@@ -120,6 +123,8 @@ export function repositoryIdentity(rawURL: string): string | null {
   return `${host.toLowerCase()}/${normalizedPath}`;
 }
 
+type PickerSource = "github" | { connectionId: string };
+
 interface RepositoryDraft {
   /**
    * Stored URL of the repository being edited, or null when adding. The server
@@ -135,7 +140,13 @@ interface RepositoryDraft {
  * and editing happen in a dialog that saves on confirm, so a half-typed URL
  * is never persisted and every change is one deliberate request.
  */
-export function RepositoriesSection({ connection }: { connection: ReturnType<typeof useConnectGitHub> }) {
+export function RepositoriesSection({
+  connection,
+  vcsAvailable = false,
+}: {
+  connection: ReturnType<typeof useConnectGitHub>;
+  vcsAvailable?: boolean;
+}) {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
   const wsId = useWorkspaceId();
@@ -157,12 +168,34 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
   const [preselectInstallationID, setPreselectInstallationID] = useState("");
   const preselectedRepositoryIDs = useRef(new Set<number>());
   const handledCallback = useRef("");
-  const [githubPickerOpen, setGitHubPickerOpen] = useState(false);
+  const [picker, setPicker] = useState<PickerSource | null>(null);
+  const githubPickerOpen = picker === "github";
   const [selectedInstallationID, setSelectedInstallationID] = useState("");
   const [selectedRepositories, setSelectedRepositories] = useState<
-    Map<number, GitHubRepository>
+    Map<number, VCSRepository>
   >(new Map());
   const [repositorySearch, setRepositorySearch] = useState("");
+
+  // Repository IDs are unique within one host, not across connections.
+  const openPicker = useCallback((source: PickerSource) => {
+    setSelectedRepositories(new Map());
+    setRepositorySearch("");
+    setPicker(source);
+  }, []);
+
+  const { data: vcsData } = useQuery({
+    ...vcsConnectionsOptions(wsId),
+    enabled: !!wsId && vcsAvailable && canManageWorkspace,
+  });
+  const vcsConnections =
+    vcsAvailable && canManageWorkspace && vcsData?.available !== false &&
+    vcsData?.configured && vcsData.can_manage
+      ? vcsData.connections.filter((item) => item.repository_browse_configured)
+      : [];
+  const selectedVCS = picker && picker !== "github"
+    ? vcsConnections.find((item) => item.id === picker.connectionId)
+    : undefined;
+  const vcsRepositoriesQuery = useInfiniteQuery(vcsRepositoriesOptions(wsId, selectedVCS?.id ?? ""));
 
   const {
     data: githubData,
@@ -188,13 +221,15 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       githubBrowseConfigured &&
       !!selectedInstallationID,
   });
-  const githubRepositories = useMemo(
-    () =>
-      githubRepositoriesQuery.data?.pages.flatMap(
-        (page) => page.repositories,
-      ) ?? [],
-    [githubRepositoriesQuery.data?.pages],
-  );
+  const repositoriesQuery = selectedVCS ? vcsRepositoriesQuery : githubRepositoriesQuery;
+  const loadedRepositories = useMemo(() => {
+    // New repositories can shift a page boundary between requests.
+    const byId = new Map<number, VCSRepository>();
+    for (const page of repositoriesQuery.data?.pages ?? []) {
+      for (const repo of page.repositories) byId.set(repo.id, repo);
+    }
+    return [...byId.values()];
+  }, [repositoriesQuery.data?.pages]);
   const existingRepositoryIdentities = useMemo(
     () =>
       new Set(
@@ -204,13 +239,13 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       ),
     [repositories],
   );
-  const filteredGitHubRepositories = useMemo(() => {
+  const filteredRepositories = useMemo(() => {
     const search = repositorySearch.trim().toLowerCase();
-    if (!search) return githubRepositories;
-    return githubRepositories.filter((repository) =>
+    if (!search) return loadedRepositories;
+    return loadedRepositories.filter((repository) =>
       repository.full_name.toLowerCase().includes(search),
     );
-  }, [githubRepositories, repositorySearch]);
+  }, [loadedRepositories, repositorySearch]);
 
   useEffect(() => {
     if (
@@ -274,7 +309,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         setSelectedInstallationID(installationID);
         setPreselectInstallationID(installationID);
         preselectedRepositoryIDs.current.clear();
-        setGitHubPickerOpen(true);
+        openPicker("github");
       }
     } else if (githubInstallations.length > 0) {
       toast.error(t(($) => $.repositories.github_browse_not_configured));
@@ -293,6 +328,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
     githubInstallationsFetching,
     githubInstallationsPending,
     navigation,
+    openPicker,
     t,
   ]);
 
@@ -304,12 +340,12 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       setSelectedInstallationID(installationID);
       setPreselectInstallationID(installationID);
       preselectedRepositoryIDs.current.clear();
-      setGitHubPickerOpen(true);
+      openPicker("github");
     } else {
       toast.error(t(($) => $.repositories.github_browse_not_configured));
     }
     resetConnection();
-  }, [connectedInstallationID, resetConnection, canManageGitHub, githubInstallations, githubInstallationsPending, githubInstallationsFetching, githubBrowseConfigured, t]);
+  }, [connectedInstallationID, resetConnection, canManageGitHub, githubInstallations, githubInstallationsPending, githubInstallationsFetching, githubBrowseConfigured, openPicker, t]);
 
   const preselectingRepositories = githubPickerOpen &&
     selectedInstallationID === preselectInstallationID &&
@@ -331,7 +367,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
   useEffect(() => {
     if (!githubPickerOpen || selectedInstallationID !== preselectInstallationID ||
       githubRepositoriesQuery.data?.pages[0]?.repository_selection !== "selected") return;
-    const additions = githubRepositories.filter((repository) => {
+    const additions = loadedRepositories.filter((repository) => {
       if (preselectedRepositoryIDs.current.has(repository.id)) return false;
       preselectedRepositoryIDs.current.add(repository.id);
       const identity = repositoryIdentity(repository.clone_url);
@@ -343,7 +379,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
         ...additions.map((repository) => [repository.id, repository] as const),
       ]));
     }
-  }, [githubPickerOpen, selectedInstallationID, preselectInstallationID, githubRepositoriesQuery.data, githubRepositories, existingRepositoryIdentities]);
+  }, [githubPickerOpen, selectedInstallationID, preselectInstallationID, githubRepositoriesQuery.data, loadedRepositories, existingRepositoryIdentities]);
 
   const persist = async (next: WorkspaceRepo[]) => {
     if (!workspace) return false;
@@ -406,19 +442,19 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
     setSelectedInstallationID(
       selectedInstallationID || githubInstallations[0]?.id || "",
     );
-    setGitHubPickerOpen(true);
+    openPicker("github");
   };
 
-  const closeGitHubPicker = () => {
-    setGitHubPickerOpen(false);
+  const closePicker = () => {
+    setPicker(null);
     setPreselectInstallationID("");
     preselectedRepositoryIDs.current.clear();
     setSelectedRepositories(new Map());
     setRepositorySearch("");
   };
 
-  const toggleGitHubRepository = (
-    repository: GitHubRepository,
+  const toggleRepository = (
+    repository: VCSRepository,
     checked: boolean,
   ) => {
     setSelectedRepositories((current) => {
@@ -429,7 +465,7 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
     });
   };
 
-  const importGitHubRepositories = async () => {
+  const importRepositories = async () => {
     const additions: WorkspaceRepo[] = [];
     const known = new Set(existingRepositoryIdentities);
     for (const repository of selectedRepositories.values()) {
@@ -444,10 +480,10 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       });
     }
     if (additions.length === 0) {
-      closeGitHubPicker();
+      closePicker();
       return;
     }
-    if (await persist([...repositories, ...additions])) closeGitHubPicker();
+    if (await persist([...repositories, ...additions])) closePicker();
   };
 
   if (!workspace) return null;
@@ -491,6 +527,20 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                   </DropdownMenuItem>
                 </>
               ) : null}
+              {vcsConnections.map((item) => (
+                <DropdownMenuItem
+                  key={item.id}
+                  onClick={() => openPicker({ connectionId: item.id })}
+                >
+                  <GitBranch />
+                  <span className="flex min-w-0 flex-col">
+                    <span>{t(($) => $.repositories.choose_from_vcs, { host: VCS_PROVIDER_LABELS[item.provider] })}</span>
+                    <span className="max-w-64 truncate text-caption text-muted-foreground" title={item.instance_url}>
+                      {item.instance_url}
+                    </span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
               <DropdownMenuItem
                 onClick={() => setDraft({ editingURL: null, url: "", description: "" })}
               >
@@ -666,23 +716,31 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
       </Dialog>
 
       <Dialog
-        open={githubPickerOpen}
+        open={githubPickerOpen || !!selectedVCS}
         onOpenChange={(open) => {
-          if (!open && !saving) closeGitHubPicker();
+          if (!open && !saving) closePicker();
         }}
       >
         <DialogContent className="flex max-h-[85%] flex-col gap-0 p-0 sm:max-w-2xl">
           <DialogHeader className="border-b px-6 py-5">
-            <DialogTitle>
-              {t(($) => $.repositories.github_picker_title)}
+            <DialogTitle className="wrap-anywhere">
+              {selectedVCS
+                ? t(($) => $.repositories.vcs_picker_title, { host: `${VCS_PROVIDER_LABELS[selectedVCS.provider]} · ${selectedVCS.instance_url}` })
+                : t(($) => $.repositories.github_picker_title)}
             </DialogTitle>
             <DialogDescription>
-              {t(($) => $.repositories.github_picker_description)}
+              {selectedVCS
+                ? t(($) => $.repositories.vcs_picker_description)
+                : t(($) => $.repositories.github_picker_description)}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 px-6 py-4">
-            {githubInstallations.length > 1 ? (
+            {selectedVCS ? (
+              <p className="truncate text-caption text-muted-foreground">
+                {t(($) => $.vcs.connected_as, { login: selectedVCS.account_login })}
+              </p>
+            ) : githubInstallations.length > 1 ? (
               <Select
                 items={githubInstallations.map((installation) => ({
                   value: installation.id,
@@ -735,24 +793,29 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto border-y">
-            {githubRepositoriesQuery.isPending ? (
+            {repositoriesQuery.isPending ? (
               <div className="flex items-center justify-center gap-2 px-6 py-12 text-body text-muted-foreground">
                 <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                 {t(($) => $.repositories.github_loading)}
               </div>
-            ) : githubRepositoriesQuery.isError ? (
+            ) : repositoriesQuery.isError && !repositoriesQuery.isFetchNextPageError ? (
               <div className="px-6 py-12 text-center text-body text-muted-foreground">
-                {t(($) => $.repositories.github_load_failed)}
+                {selectedVCS
+                  ? t(($) => $.repositories.vcs_load_failed)
+                  : t(($) => $.repositories.github_load_failed)}
+                <Button variant="link" size="sm" onClick={() => void repositoriesQuery.refetch()}>
+                  {t(($) => $.repositories.retry)}
+                </Button>
               </div>
-            ) : filteredGitHubRepositories.length === 0 ? (
+            ) : filteredRepositories.length === 0 ? (
               <div className="px-6 py-12 text-center text-body text-muted-foreground">
                 {repositorySearch
                   ? t(($) => $.repositories.github_no_search_results)
-                  : t(($) => $.repositories.github_empty)}
+                  : selectedVCS ? t(($) => $.repositories.vcs_empty) : t(($) => $.repositories.github_empty)}
               </div>
             ) : (
               <div className="divide-y">
-                {filteredGitHubRepositories.map((repository) => {
+                {filteredRepositories.map((repository) => {
                   const identity = repositoryIdentity(repository.clone_url);
                   const alreadyAdded =
                     !!identity && existingRepositoryIdentities.has(identity);
@@ -760,18 +823,18 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                   return (
                     <label
                       key={repository.id}
-                      htmlFor={`github-repository-${repository.id}`}
+                      htmlFor={`repository-${repository.id}`}
                       className="flex items-start gap-3 px-6 py-3"
                     >
                       <Checkbox
-                        id={`github-repository-${repository.id}`}
+                        id={`repository-${repository.id}`}
                         checked={
                           alreadyAdded ||
                           selectedRepositories.has(repository.id)
                         }
                         disabled={disabled}
                         onCheckedChange={(checked) =>
-                          toggleGitHubRepository(
+                          toggleRepository(
                             repository,
                             checked === true,
                           )
@@ -811,17 +874,19 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
               </div>
             )}
 
-            {githubRepositoriesQuery.hasNextPage ? (
+            {repositoriesQuery.hasNextPage ? (
               <div className="flex justify-center border-t p-3">
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => githubRepositoriesQuery.fetchNextPage()}
-                  disabled={githubRepositoriesQuery.isFetchingNextPage}
+                  onClick={() => repositoriesQuery.fetchNextPage()}
+                  disabled={repositoriesQuery.isFetchingNextPage}
                 >
-                  {githubRepositoriesQuery.isFetchingNextPage
+                  {repositoriesQuery.isFetchingNextPage
                     ? t(($) => $.repositories.github_loading)
-                    : t(($) => $.repositories.github_load_more)}
+                    : repositoriesQuery.isFetchNextPageError
+                      ? t(($) => $.repositories.retry)
+                      : t(($) => $.repositories.github_load_more)}
                 </Button>
               </div>
             ) : null}
@@ -833,12 +898,12 @@ export function RepositoriesSection({ connection }: { connection: ReturnType<typ
                 count: selectedRepositories.size,
               })}
             </p>
-            <Button variant="ghost" onClick={closeGitHubPicker} disabled={saving}>
+            <Button variant="ghost" onClick={closePicker} disabled={saving}>
               {t(($) => $.repositories.github_cancel)}
             </Button>
             <Button
-              onClick={() => void importGitHubRepositories()}
-              disabled={selectedRepositories.size === 0 || saving || (preselectingRepositories && (githubRepositoriesQuery.hasNextPage || githubRepositoriesQuery.isFetchingNextPage))}
+              onClick={() => void importRepositories()}
+              disabled={selectedRepositories.size === 0 || saving || (preselectingRepositories && (repositoriesQuery.hasNextPage || repositoriesQuery.isFetchingNextPage))}
               aria-busy={saving || undefined}
             >
               {t(($) => $.repositories.github_import, { count: selectedRepositories.size })}

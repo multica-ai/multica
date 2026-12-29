@@ -73,6 +73,12 @@ If **Connect** reports that the provider's certificate "is signed by a certifica
 
 Multica has no option to skip certificate verification, because the connect request carries your access token. If the message says the certificate does not match the host name, or failed verification (for example, it has expired), fix the certificate itself; trusting the CA does not help.
 
+## Add repositories from Gitea or Forgejo
+
+Workspace owners and admins can open **Settings → Code → Repositories → Add repository** and choose a connected Gitea or Forgejo instance. The list shows repositories the connection’s token can read. Search filters the pages already loaded. Use **Load more** to see more repositories and keep your selections.
+
+Select the repositories and confirm once. Archived repositories and those already in the workspace are unavailable for selection. The workspace can see the added URLs and descriptions, including those of private repositories. Runtimes still need their own Git credentials. Register webhooks separately to mirror pull requests.
+
 ## Register the webhook
 
 Register it on the repository, or on the organisation or group to cover every repository.

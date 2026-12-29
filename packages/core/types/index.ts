@@ -319,6 +319,8 @@ export type {
 export type {
   VCSProvider,
   VCSConnection,
+  VCSRepository,
+  ListVCSRepositoriesResponse,
   ListVCSConnectionsResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,

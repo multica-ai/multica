@@ -73,6 +73,12 @@ Si **Connecter** indique que le certificat du fournisseur « is signed by a cert
 
 Multica ne propose pas d'option pour ignorer la vérification du certificat, car la requête de connexion transporte votre jeton d'accès. Si le message indique que le certificat ne correspond pas au nom d'hôte, ou que sa vérification a échoué (par exemple, il a expiré), corrigez le certificat lui-même ; faire confiance à la CA n'y changera rien.
 
+## Ajouter des dépôts depuis Gitea ou Forgejo
+
+Les propriétaires et les administrateurs de l’espace de travail peuvent ouvrir **Paramètres → Code → Dépôts → Ajouter un dépôt** et choisir une instance Gitea ou Forgejo connectée. La liste affiche les dépôts que le jeton de connexion permet de lire. La recherche porte sur les pages déjà chargées. Cliquez sur **Charger plus** pour parcourir la suite sans perdre votre sélection.
+
+Sélectionnez les dépôts et confirmez en une fois. Les dépôts archivés ou déjà ajoutés ne peuvent pas être sélectionnés. Tous les membres de l’espace de travail voient les URL et les descriptions des dépôts ajoutés, y compris les dépôts privés. Les environnements d’exécution ont toujours besoin de leurs propres identifiants Git. Enregistrez les webhooks séparément pour synchroniser les pull requests.
+
 ## Enregistrer le webhook
 
 Enregistrez-le sur le dépôt, ou sur l'organisation ou le groupe pour couvrir tous les dépôts.

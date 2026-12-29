@@ -73,6 +73,12 @@ Se **Conectar** informar que o certificado do provedor "is signed by a certifica
 
 O Multica não oferece opção para ignorar a verificação de certificado, porque a solicitação de conexão carrega seu token de acesso. Se a mensagem informar que o certificado não corresponde ao nome do host ou falhou na verificação (por exemplo, expirou), corrija o próprio certificado; confiar na CA não resolve.
 
+## Adicionar repositórios do Gitea ou Forgejo
+
+Proprietários e administradores do espaço de trabalho podem abrir **Configurações → Código → Repositórios → Adicionar repositório** e escolher uma instância conectada do Gitea ou Forgejo. A lista mostra os repositórios que o token da conexão permite ler. A busca filtra apenas as páginas já carregadas. Clique em **Carregar mais** para ver outros repositórios sem perder a seleção.
+
+Selecione os repositórios e confirme de uma só vez. Repositórios arquivados ou já adicionados não podem ser selecionados. Os membros do espaço de trabalho veem as URLs e descrições dos repositórios adicionados, inclusive dos privados. Os ambientes de execução ainda precisam das próprias credenciais do Git. Registre os webhooks separadamente para sincronizar os pull requests.
+
 ## Registrar o webhook
 
 Registre o webhook no repositório, ou na organização ou grupo para cobrir todos os repositórios.
