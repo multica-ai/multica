@@ -1181,7 +1181,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(Boolean(screen.queryByTestId("project-guest-chat-note"))).toBe(role === "guest");
   });
 
-  it("renders ProjectWorkbench and verifies ?chat= deep link when only new_project is enabled, then falls back cleanly when turned off", async () => {
+  it("renders ProjectWorkbench and verifies ?chat= deep link in the classic layout, and keeps the classic page on a server without the workbench", async () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { new_project: true, multica_v1: false } },
     ]);
@@ -1199,7 +1199,7 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(await screen.findByTestId("project-workbench")).toHaveAttribute("data-open-conversation", "true");
     view.unmount();
 
-    // Turning new_project back off falls back to classic tabs on a normal route.
+    // A server without the workbench gets the classic tabs on a normal route.
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { new_project: false, multica_v1: false } },
     ]);

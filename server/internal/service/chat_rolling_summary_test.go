@@ -98,7 +98,7 @@ func newRollingSummaryFixture(t *testing.T, llmStub *stubRollingSummaryLLM) *rol
 			Queries:        db.New(pool),
 			TxStarter:      pool,
 			Bus:            bus,
-			FeatureFlags:   projectWorkbenchFlags(ws),
+			FeatureFlags:   multicaV1Flags(ws),
 			RollingSummary: llmStub,
 		},
 		fx:       fx,

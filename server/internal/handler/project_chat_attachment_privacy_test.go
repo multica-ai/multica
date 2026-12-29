@@ -32,15 +32,15 @@ import (
 //     (text, binary zip, large PNG with thumbnail).
 //   - Before send (selected unsent draft), after composer removal (unsent),
 //     after send failure/cancellation & retry, and after normal send:
-//       * Uploader B (while holding project access) can read/download/preview.
-//       * Same-project member A gets 404 across every attachment endpoint and
-//         cannot delete B's draft even as workspace admin/owner.
-//       * Non-project workspace member C gets 404 across every endpoint.
-//       * Neither A, B, nor C can link the draft to a shared issue, comment,
-//         another chat session, or publish it as an avatar.
+//   - Uploader B (while holding project access) can read/download/preview.
+//   - Same-project member A gets 404 across every attachment endpoint and
+//     cannot delete B's draft even as workspace admin/owner.
+//   - Non-project workspace member C gets 404 across every endpoint.
+//   - Neither A, B, nor C can link the draft to a shared issue, comment,
+//     another chat session, or publish it as an avatar.
 //   - After B loses access to the private project:
-//       * B immediately gets 404 on every endpoint for unsent, removed, and
-//         sent attachments, and cannot upload new drafts to that chat.
+//   - B immediately gets 404 on every endpoint for unsent, removed, and
+//     sent attachments, and cannot upload new drafts to that chat.
 //   - Ordinary chat uploads and shared issue/comment attachments remain intact.
 func TestProjectChatAttachmentPrivacy_DraftRemovedSentFailedAndRevoked(t *testing.T) {
 	if testHandler == nil {
@@ -48,24 +48,23 @@ func TestProjectChatAttachmentPrivacy_DraftRemovedSentFailedAndRevoked(t *testin
 	}
 
 	modes := []struct {
-		name       string
-		newProject bool
-		multicaV1  bool
+		name      string
+		multicaV1 bool
 	}{
-		{name: "new_project_only", newProject: true, multicaV1: false},
-		{name: "multica_v1", newProject: false, multicaV1: true},
+		{name: "default", multicaV1: false},
+		{name: "multica_v1", multicaV1: true},
 	}
 
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
-			runProjectChatAttachmentPrivacyMatrix(t, mode.newProject, mode.multicaV1)
+			runProjectChatAttachmentPrivacyMatrix(t, mode.multicaV1)
 		})
 	}
 }
 
-func runProjectChatAttachmentPrivacyMatrix(t *testing.T, newProject, multicaV1 bool) {
+func runProjectChatAttachmentPrivacyMatrix(t *testing.T, multicaV1 bool) {
 	t.Helper()
-	h, _, _ := newWorkspaceFlagHandler(t, newProject, multicaV1)
+	h, _ := newWorkbenchHandler(t, multicaV1)
 	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 	t.Setenv("LOCAL_UPLOAD_BASE_URL", "")
 	h.Storage = storage.NewLocalStorageFromEnv()
@@ -436,7 +435,9 @@ func runProjectChatAttachmentPrivacyMatrix(t *testing.T, newProject, multicaV1 b
 	if err := json.Unmarshal(agentUpRec.Body.Bytes(), &agentAtt); err != nil {
 		t.Fatalf("decode agent upload: %v", err)
 	}
-	t.Cleanup(func() { _, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, agentAtt.ID) })
+	t.Cleanup(func() {
+		_, _ = testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, agentAtt.ID)
+	})
 	if code := callAsTask(sameSessionTaskID, agentAtt.ID); code != http.StatusOK {
 		t.Fatalf("producing task reading its own in-progress artifact got %d, want 200", code)
 	}
@@ -511,7 +512,7 @@ func runProjectChatAttachmentPrivacyMatrix(t *testing.T, newProject, multicaV1 b
 	orphanAtt := dbfx.Insert(t, "attachment", testutil.Cols{
 		"workspace_id": testWorkspaceID, "uploader_type": "member", "uploader_id": testUserID,
 		"chat_session_id": "01900000-0000-7000-8000-000000000099",
-		"filename": "orphan.txt", "url": "/uploads/orphan.txt", "content_type": "text/plain", "size_bytes": 1,
+		"filename":        "orphan.txt", "url": "/uploads/orphan.txt", "content_type": "text/plain", "size_bytes": 1,
 	})
 	assertAccess("missing-chat-session-fails-closed", orphanAtt, testUserID, http.StatusNotFound, "", false, false, false)
 
@@ -626,7 +627,7 @@ func TestUploadFile_RejectsArchivedProjectChat(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	h, _, _ := newWorkspaceFlagHandler(t, true, false)
+	h, _ := newWorkbenchHandler(t, false)
 	t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 	h.Storage = storage.NewLocalStorageFromEnv()
 
@@ -766,7 +767,7 @@ func TestProjectChatAttachment_CloudModesUseRevocableProxyLinks(t *testing.T) {
 
 	for _, cm := range cloudModes {
 		t.Run(cm.name, func(t *testing.T) {
-			h, _, _ := newWorkspaceFlagHandler(t, true, false)
+			h, _ := newWorkbenchHandler(t, false)
 			cloudStore := &fakeCloudStorage{cdnDomain: cm.cdnDomain, objects: map[string][]byte{}}
 			h.Storage = cloudStore
 			h.cfg.PublicURL = "https://app.example.test"

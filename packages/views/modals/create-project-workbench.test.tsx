@@ -800,7 +800,7 @@ describe("CreateProjectModal workbench flow", () => {
     expect(mocks.push).toHaveBeenCalledWith("/test-workspace/projects/p-new");
   });
 
-  it("shows the Lead Agent picker when only new_project is enabled (multica_v1 off) and hides it when both are off", async () => {
+  it("shows the Lead Agent picker in the classic layout and hides it on a server without the workbench", async () => {
     const user = userEvent.setup();
     workspaceFlags.current = { new_project: true, multica_v1: false };
     try {

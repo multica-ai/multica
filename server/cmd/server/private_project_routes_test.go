@@ -653,17 +653,17 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	}
 }
 
-// When multica_v1 is disabled for a workspace, POST /api/projects/{id}/description/edits
-// must fail closed with 403 feature_disabled identically for insiders, outsiders, and
-// nonexistent project IDs (no existence oracle and no workbench writes when flag is off).
-func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProject(t *testing.T) {
+// With no feature flag set, POST /api/projects/{id}/description/edits works for a
+// member of a private project, and answers an outsider exactly as it answers for a
+// project that does not exist.
+func TestEditProjectDescription_WithoutFlagsKeepsPrivateProjectHidden(t *testing.T) {
 	fx := dbfx.New(testPool, testWorkspaceID, testUserID)
-	fx.WorkspaceID = fx.Workspace(t, "Disabled flag project routes", "disabled-flag-routes-"+uuid.NewString())
+	fx.WorkspaceID = fx.Workspace(t, "No-flag project routes", "no-flag-routes-"+uuid.NewString())
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	newAdmin := func(name string) (string, string) {
-		email := "disabled-flag-" + uuid.NewString() + "@example.test"
+		email := "no-flag-" + uuid.NewString() + "@example.test"
 		id := fx.User(t, name, email)
 		fx.Member(t, fx.WorkspaceID, id, "admin")
 		token, err := generateTestJWT(id, email, name)
@@ -672,10 +672,10 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 		}
 		return id, token
 	}
-	insiderID, insiderToken := newAdmin("Disabled flag insider")
-	_, outsiderToken := newAdmin("Disabled flag outsider")
+	insiderID, insiderToken := newAdmin("No-flag insider")
+	_, outsiderToken := newAdmin("No-flag outsider")
 
-	projectID := fx.Project(t, "Flag-gated private project", dbfx.Cols{
+	projectID := fx.Project(t, "Private project", dbfx.Cols{
 		"visibility":  projectaccess.VisibilityPrivate,
 		"description": "Original private overview",
 	})
@@ -695,20 +695,15 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 		return routeAnswer{rec.Code, rec.Body.String()}
 	}
 
-	missingID := uuid.NewString()
-	insiderResp := callEdit(insiderToken, projectID)
 	outsiderResp := callEdit(outsiderToken, projectID)
-	missingResp := callEdit(outsiderToken, missingID)
-	for label, resp := range map[string]routeAnswer{
-		"insider":  insiderResp,
-		"outsider": outsiderResp,
-		"missing":  missingResp,
-	} {
-		if resp.status != http.StatusForbidden || !strings.Contains(resp.body, "feature_disabled") {
-			t.Fatalf("%s edit when flag disabled = %s, want 403 feature_disabled", label, resp)
-		}
+	missingResp := callEdit(outsiderToken, uuid.NewString())
+	if outsiderResp.status != http.StatusNotFound || outsiderResp != missingResp {
+		t.Fatalf("outsider edit = %s, want the same 404 as a missing project (%s)", outsiderResp, missingResp)
 	}
-	if outsiderResp != missingResp {
-		t.Fatalf("flag-disabled outsider response %s != missing response %s", outsiderResp, missingResp)
+	if n := fx.Count(t, `SELECT count(*) FROM project WHERE id = $1 AND description = 'Original private overview'`, projectID); n != 1 {
+		t.Fatal("an outsider changed a private project's description")
+	}
+	if insiderResp := callEdit(insiderToken, projectID); insiderResp.status != http.StatusOK {
+		t.Fatalf("insider edit = %s, want 200", insiderResp)
 	}
 }

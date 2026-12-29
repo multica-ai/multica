@@ -73,8 +73,8 @@ export function useWorkspaceFeatureEnabled(key: string, defaultValue = false): b
 }
 
 /**
- * Evaluates whether the new Projects workbench is enabled for the active
- * workspace (`new_project` standalone OR `multica_v1` full rollout).
+ * Whether the active workspace shows the Projects workbench: false for guests
+ * and against servers that predate it. See `isProjectWorkbenchEnabled`.
  */
 export function useProjectWorkbenchEnabled(): boolean {
   return isProjectWorkbenchEnabled(useCurrentWorkspace());

@@ -7503,8 +7503,7 @@ func (s *TaskService) terminateTasksInTx(ctx context.Context, fail func(*db.Quer
 
 // chatSessionAllowsAgentRetry reports whether a failed chat task may schedule
 // an automatic retry under task.AgentID. When a Project Lead swap, Lead clear,
-// session archive, or workbench flag disable moved the session away from
-// task.AgentID, retrying on the old Lead would strand the task at claim time
+// or session archive moved the session away from task.AgentID, retrying on the old Lead would strand the task at claim time
 // and swallow undelivered supplements via RetainChatTaskSupplementsForRetry.
 func (s *TaskService) chatSessionAllowsAgentRetry(ctx context.Context, q *db.Queries, task db.AgentTaskQueue) (bool, error) {
 	if !task.ChatSessionID.Valid {
@@ -9263,7 +9262,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 // recover as badges through the same query, never as replayed notifications.
 func (s *TaskService) publishProjectChatActivity(ctx context.Context, cs db.ChatSession, messageID pgtype.UUID) {
 	ws, owner := util.UUIDToString(cs.WorkspaceID), privateChatOwner(cs)
-	if owner == "" || !featureflags.ProjectWorkbenchEnabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: ws, UserID: owner}), s.FeatureFlags) {
+	if owner == "" {
 		return
 	}
 	rows, err := s.Queries.ListProjectChatActivity(ctx, db.ListProjectChatActivityParams{WorkspaceID: cs.WorkspaceID, CreatorID: cs.CreatorID, TargetSession: cs.ID})

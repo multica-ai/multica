@@ -22,27 +22,24 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-func projectWorkbenchFlags(workspaceIDs ...string) *featureflag.Service {
+func multicaV1Flags(workspaceIDs ...string) *featureflag.Service {
 	p := featureflag.NewStaticProvider()
-	if len(workspaceIDs) > 0 {
-		p.Set(featureflags.MulticaV1, featureflag.Rule{
-			Default: false,
-			AllowBy: "workspace_id",
-			Allow:   workspaceIDs,
-		})
-	}
+	p.Set(featureflags.MulticaV1, featureflag.Rule{
+		Default: false,
+		AllowBy: "workspace_id",
+		Allow:   workspaceIDs,
+	})
 	return featureflag.NewService(p)
 }
 
 // TestProjectCheckin_TracksResourcesOverviewOfflineAndOrdinaryChat verifies
-// Must-fix #1 (plus flag & private-scope checks from #3/#4):
+// Must-fix #1 (plus private-scope checks from #3/#4):
 //   - No-change tick skips with skipped_no_change (no SQL error on project_resource)
 //   - Overview edits trigger a project_checkin message even if an ordinary chat
 //     message was posted afterwards (ordinary chat never swallows pending changes)
 //   - Resource create, update, and delete each trigger check-in
 //   - Offline skip preserves checkin_last_checked_at & hashes so returning online
 //     still catches the earlier change
-//   - Workspace flag disabled skips check-in
 //   - Private project where Lead owner lacks membership skips before reading data
 func TestProjectCheckin_TracksResourcesOverviewOfflineAndOrdinaryChat(t *testing.T) {
 	ctx := context.Background()
@@ -88,9 +85,8 @@ func TestProjectCheckin_TracksResourcesOverviewOfflineAndOrdinaryChat(t *testing
 		    checkin_last_resources_hash = ''
 		WHERE id = $1`, projectID, agent, sessionID, baseTime)
 
-	flags := projectWorkbenchFlags(ws)
-	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: flags}
-	svc := &ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags}
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
+	svc := &ProjectCheckinService{Tasks: taskSvc}
 
 	resetDue := func() {
 		t.Helper()
@@ -270,32 +266,17 @@ func TestProjectCheckin_TracksResourcesOverviewOfflineAndOrdinaryChat(t *testing
 		t.Fatalf("post-offline outcome = %q, want triggered", p.CheckinLastOutcome.String)
 	}
 
-	// 5. Workspace rollout flag disabled -> Tick skips without enqueuing.
+	// 5. Private project where Lead Agent's owner is NOT a member -> skipped_permission_denied,
+	// even with an Overview edit waiting.
 	clearPendingTasks()
 	if _, err := q.UpdateProjectDescription(ctx, db.UpdateProjectDescriptionParams{
 		ID:          util.MustParseUUID(projectID),
 		WorkspaceID: util.MustParseUUID(ws),
-		Description: pgtype.Text{String: "Edited while flag off", Valid: true},
+		Description: pgtype.Text{String: "Edited before the Lead lost access", Valid: true},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	tasksBefore := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
-	disabledFlags := projectWorkbenchFlags() // disabled for all workspaces
-	disabledSvc := &ProjectCheckinService{
-		Tasks:        &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: disabledFlags},
-		FeatureFlags: disabledFlags,
-	}
-	resetDue()
-	if err := disabledSvc.Tick(ctx); err != nil {
-		t.Fatalf("Tick (flag off): %v", err)
-	}
-	tasksAfter := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, sessionID)
-	if tasksAfter != tasksBefore {
-		t.Fatalf("flag-off check-in enqueued %d new tasks, want 0", tasksAfter-tasksBefore)
-	}
-
-	// 6. Private project where Lead Agent's owner is NOT a member -> skipped_permission_denied.
-	clearPendingTasks()
 	otherOwner := fx.User(t, "Outsider Owner", "outsider-"+suffix+"@example.test")
 	fx.Member(t, ws, otherOwner, "member")
 	rt2 := fx.Runtime(t, "Outsider Runtime", testutil.Cols{"owner_id": otherOwner, "status": "online"})
@@ -324,7 +305,7 @@ func TestProjectCheckin_TracksResourcesOverviewOfflineAndOrdinaryChat(t *testing
 	if p.CheckinLastOutcome.String != "paused_permission" || p.CheckinEnabled {
 		t.Fatalf("private-project denied = outcome:%q enabled:%v, want paused_permission / false", p.CheckinLastOutcome.String, p.CheckinEnabled)
 	}
-	if n := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, sessionID); n != tasksAfter {
+	if n := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE chat_session_id = $1`, sessionID); n != tasksBefore {
 		t.Fatalf("private-project denied check-in still enqueued a task")
 	}
 }
@@ -416,8 +397,7 @@ func TestLeadSwap_IsolatesLateCompletionAndReauthorizesWakeups(t *testing.T) {
 	// Swap session to Lead B with B's own resume session and work_dir.
 	fx.Exec(t, `UPDATE chat_session SET agent_id = $2, session_id = 'sess-b-active', work_dir = '/work/b-active' WHERE id = $1`, sessionID, agentB)
 
-	flags := projectWorkbenchFlags(ws)
-	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: flags}
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	wakeupSvc := &ChatWakeupService{Tasks: taskSvc}
 
 	// 1. Reauthorize wakeups after Lead swap.
@@ -542,8 +522,7 @@ func TestChatWakeup_PrivateProjectProgressAndClaimGuards(t *testing.T) {
 		"expires_at":      time.Now().Add(time.Hour),
 	})
 
-	flags := projectWorkbenchFlags(ws)
-	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: flags}
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
 	wakeupSvc := &ChatWakeupService{Tasks: taskSvc}
 
 	// While viewer is a member, progress returns the watched issue.
@@ -607,7 +586,6 @@ func TestChatWakeup_PrivateProjectProgressAndClaimGuards(t *testing.T) {
 // TestAutopilotChatTurn_SettlementAndTargetGuards verifies Must-fix #4 and #5:
 //   - chat_turn task carries autopilot_run_id and settles autopilot_run across all 4
 //     terminal paths: completed, silent empty-text completion, failed, cancelled.
-//   - Workspace flag disabled skips dispatch cleanly.
 //   - Ordinary non-project chat session target is rejected.
 //   - Unauthorized actual Lead Agent is rejected without falling back to session.creator_id.
 func TestAutopilotChatTurn_SettlementAndTargetGuards(t *testing.T) {
@@ -615,11 +593,9 @@ func TestAutopilotChatTurn_SettlementAndTargetGuards(t *testing.T) {
 	fx, owner := newPrincipalFixture(t)
 	teammate := fx.member(t, "chat-turn-mate")
 
-	flags := projectWorkbenchFlags(fx.WorkspaceID)
 	bus := events.New()
 	fx.svc.Bus = bus
 	fx.svc.TaskSvc.Bus = bus
-	fx.svc.TaskSvc.FeatureFlags = flags
 	q := fx.q
 
 	// Mirror cmd/server/autopilot_listeners.go so real task terminal events
@@ -737,153 +713,13 @@ func TestAutopilotChatTurn_SettlementAndTargetGuards(t *testing.T) {
 	}
 	fx.Exec(t, `UPDATE autopilot SET target_chat_session_id = $2 WHERE id = $1`, apID, mainChatID)
 
-	// 6. Workspace flag off -> skipped.
-	fx.svc.TaskSvc.FeatureFlags = projectWorkbenchFlags()
-	runOff := fx.dispatch(t, apID, triggerID)
-	if runOff.Status != "skipped" {
-		t.Fatalf("flag-off chat_turn status = %q, want skipped", runOff.Status)
-	}
-	fx.svc.TaskSvc.FeatureFlags = flags
-
-	// 7. Actual Lead swapped to a private agent owned by teammate -> owner cannot invoke -> skipped.
+	// 6. Actual Lead swapped to a private agent owned by teammate -> owner cannot invoke -> skipped.
 	teammateAgent := fx.privateAgentOwnedBy(t, teammate, "chat-turn-priv")
 	fx.Exec(t, `UPDATE project SET lead_agent_id = $2 WHERE id = $1`, projectID, teammateAgent)
 	fx.Exec(t, `UPDATE chat_session SET agent_id = $2 WHERE id = $1`, mainChatID, teammateAgent)
 	runPriv := fx.dispatch(t, apID, triggerID)
 	if runPriv.Status != "skipped" {
 		t.Fatalf("unauthorized actual Lead status = %q, want skipped", runPriv.Status)
-	}
-}
-
-// TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat verifies
-// Round-2 Must-fix #2:
-//   - Turning multica_v1 off blocks due Tick, WakeNow, and CheckClaim
-//     for wakeups on a Project main chat (no early return bypassing the flag).
-//   - Ordinary non-project Agent Chat wakeups continue to fire, WakeNow, and
-//     pass CheckClaim normally when multica_v1 is off.
-func TestProjectWakeup_FeatureFlagOffBlocksProjectMainPreservesOrdinaryChat(t *testing.T) {
-	ctx := context.Background()
-	pool := sharedTestPool(t)
-	q := db.New(pool)
-	fx := testutil.New(pool, "", "")
-	suffix := fmt.Sprint(time.Now().UnixNano())
-
-	owner := fx.User(t, "Flag Wakeup Owner", "flag-wk-"+suffix+"@example.test")
-	ws := fx.Workspace(t, "Flag Wakeup WS", "flag-wk-"+suffix, testutil.Cols{"issue_prefix": "FW"})
-	fx.UserID, fx.WorkspaceID = owner, ws
-	fx.Member(t, ws, owner, "owner")
-	rt := fx.Runtime(t, "Flag Wakeup RT", testutil.Cols{"owner_id": owner, "status": "online"})
-	agent := fx.Agent(t, "Flag Wakeup Lead", rt, testutil.Cols{"owner_id": owner})
-
-	projectID := fx.Project(t, "Flag Wakeup Project")
-	projSessionID := fx.ChatSession(t, agent, testutil.Cols{
-		"creator_id":      owner,
-		"project_id":      projectID,
-		"is_project_main": true,
-	})
-	fx.Exec(t, `UPDATE project SET lead_agent_id = $2, chat_session_id = $3 WHERE id = $1`, projectID, agent, projSessionID)
-
-	ordinarySessionID := fx.ChatSession(t, agent, testutil.Cols{
-		"creator_id":      owner,
-		"is_project_main": false,
-	})
-	t.Cleanup(func() {
-		pool.Exec(ctx, `DELETE FROM chat_wakeup WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
-		pool.Exec(ctx, `DELETE FROM chat_message WHERE chat_session_id IN ($1, $2)`, projSessionID, ordinarySessionID)
-		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id IN ($1, $2)`), projSessionID, ordinarySessionID)
-	})
-
-	dueAt := time.Now().UTC().Add(-time.Minute)
-	projWakeupID := fx.Insert(t, "chat_wakeup", testutil.Cols{
-		"id":              uuid.NewString(),
-		"workspace_id":    ws,
-		"chat_session_id": projSessionID,
-		"agent_id":        agent,
-		"requester_id":    owner,
-		"title":           "Project wakeup due",
-		"instruction":     "Report project status",
-		"kind":            "at",
-		"fire_at":         dueAt,
-		"next_eval_at":    dueAt,
-		"expires_at":      dueAt,
-	})
-	ordinaryWakeupID := fx.Insert(t, "chat_wakeup", testutil.Cols{
-		"id":              uuid.NewString(),
-		"workspace_id":    ws,
-		"chat_session_id": ordinarySessionID,
-		"agent_id":        agent,
-		"requester_id":    owner,
-		"title":           "Ordinary chat wakeup due",
-		"instruction":     "Report ordinary chat status",
-		"kind":            "at",
-		"fire_at":         dueAt,
-		"next_eval_at":    dueAt,
-		"expires_at":      dueAt,
-	})
-
-	// Seed pre-existing queued wakeup tasks to test CheckClaim directly too.
-	projQueuedTaskID := fx.Task(t, agent, testutil.Cols{"runtime_id": rt, "chat_session_id": projSessionID, "status": "queued"})
-	fx.Exec(t, `UPDATE agent_task_queue SET chat_input_task_id = id WHERE id = $1`, projQueuedTaskID)
-	fx.Insert(t, "chat_message", testutil.Cols{
-		"chat_session_id": projSessionID,
-		"role":            "user",
-		"content":         "Queued project wakeup",
-		"task_id":         projQueuedTaskID,
-		"message_kind":    protocol.ChatMessageKindWakeup,
-		"wakeup_id":       projWakeupID,
-	})
-
-	// Turn multica_v1 OFF for this workspace.
-	disabledFlags := projectWorkbenchFlags()
-	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: disabledFlags}
-	wkSvc := &ChatWakeupService{Tasks: taskSvc}
-
-	// 1. Due process() on project main wakeup -> defers without firing or enqueuing.
-	if _, err := wkSvc.process(ctx, util.MustParseUUID(projWakeupID)); err != nil {
-		t.Fatalf("process(project wakeup, flag off): %v", err)
-	}
-	pw, err := q.GetChatWakeup(ctx, util.MustParseUUID(projWakeupID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pw.Status != "active" || pw.LastTaskID.Valid {
-		t.Fatalf("flag-off project wakeup fired: status=%q last_task_id.Valid=%v", pw.Status, pw.LastTaskID.Valid)
-	}
-	if !pw.NextEvalAt.Time.After(time.Now()) {
-		t.Fatalf("flag-off project wakeup did not defer next_eval_at: %v", pw.NextEvalAt.Time)
-	}
-
-	// 2. WakeNow() on project main wakeup -> ErrChatWakeupFeatureDisabled.
-	if _, err := wkSvc.WakeNow(ctx, util.MustParseUUID(projSessionID), util.MustParseUUID(projWakeupID), util.MustParseUUID(owner)); !errors.Is(err, ErrChatWakeupFeatureDisabled) {
-		t.Fatalf("WakeNow(project wakeup, flag off) = %v, want ErrChatWakeupFeatureDisabled", err)
-	}
-
-	// 3. CheckClaim() on queued project main wakeup task -> ErrChatWakeupClaimForbidden.
-	projTask, err := q.GetAgentTask(ctx, util.MustParseUUID(projQueuedTaskID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := wkSvc.CheckClaim(ctx, projTask); !errors.Is(err, ErrChatWakeupClaimForbidden) {
-		t.Fatalf("CheckClaim(project wakeup, flag off) = %v, want ErrChatWakeupClaimForbidden", err)
-	}
-
-	// 4. Ordinary Agent Chat wakeup still fires AND passes CheckClaim with flag off.
-	if _, err := wkSvc.process(ctx, util.MustParseUUID(ordinaryWakeupID)); err != nil {
-		t.Fatalf("process(ordinary wakeup, flag off): %v", err)
-	}
-	ow, err := q.GetChatWakeup(ctx, util.MustParseUUID(ordinaryWakeupID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ow.Status != "fired" || !ow.LastTaskID.Valid {
-		t.Fatalf("ordinary chat wakeup should still fire with workbench flag off: status=%q last_task_id.Valid=%v", ow.Status, ow.LastTaskID.Valid)
-	}
-	ordTask, err := q.GetAgentTask(ctx, ow.LastTaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := wkSvc.CheckClaim(ctx, ordTask); err != nil {
-		t.Fatalf("CheckClaim(ordinary wakeup, flag off) = %v, want nil", err)
 	}
 }
 
@@ -923,9 +759,8 @@ func TestProjectCheckin_ConcurrentWithSendDirectChatMessageNoDeadlock(t *testing
 		pool.Exec(ctx, testutil.DeleteTasksWhere(`chat_session_id = $1`), sessionID)
 	})
 
-	flags := projectWorkbenchFlags(ws)
-	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New(), FeatureFlags: flags}
-	checkinSvc := &ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags}
+	taskSvc := &TaskService{Queries: q, TxStarter: pool, Bus: events.New()}
+	checkinSvc := &ProjectCheckinService{Tasks: taskSvc}
 
 	sess, err := q.GetChatSession(ctx, util.MustParseUUID(sessionID))
 	if err != nil {

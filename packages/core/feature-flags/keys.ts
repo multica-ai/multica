@@ -20,16 +20,17 @@ export const SKILL_MEMBER_ACCESS_FLAG = "skill_member_access";
 // capabilities (layout, inbox, automation, tour, and Project workbench),
 // evaluated on the server and returned on Workspace.feature_flags.
 export const MULTICA_V1_FLAG = "multica_v1";
-// Standalone Projects workbench rollout (MUL-12443): workspace-scoped flag
-// enabling only the new Projects workbench while preserving classic layout,
-// inbox, automation, onboarding, and ordinary chat. Evaluated on the server
-// and returned on Workspace.feature_flags independently of `multica_v1`.
+// Projects workbench support. Not a rollout: every server that has the
+// workbench publishes this as true on Workspace.feature_flags, whatever
+// `multica_v1` says. A missing or false key means a server that predates it
+// (or still gates it), or a guest, who gets no workspace flags. Both keep the
+// classic project page.
 export const NEW_PROJECT_FLAG = "new_project";
 
 /**
- * Shared client check for whether the new Projects workbench capability is
- * enabled for a workspace (`new_project` standalone OR `multica_v1` full
- * rollout). Never folds into `multica_v1` layout checks.
+ * Whether to show the Projects workbench for a workspace. `multica_v1` also
+ * counts, for servers that turned the workbench on through it before
+ * `new_project` existed. Never folds into `multica_v1` layout checks.
  */
 export function isProjectWorkbenchEnabled(
   workspace?: { feature_flags?: Record<string, boolean> | null } | null,

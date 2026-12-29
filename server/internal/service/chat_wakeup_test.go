@@ -1150,7 +1150,7 @@ func TestChatWakeupTurnInput_FeatureFlagIsolation(t *testing.T) {
 	}
 
 	// With Multica 1.0 flag ON for this workspace, turnInput injects both.
-	f.svc.Tasks.FeatureFlags = projectWorkbenchFlags(util.UUIDToString(w.WorkspaceID))
+	f.svc.Tasks.FeatureFlags = multicaV1Flags(util.UUIDToString(w.WorkspaceID))
 	v1CondPrompt := f.svc.turnInput(ctx, w, ChatWakeupReasonCondition, nil, false)
 	if !strings.Contains(v1CondPrompt, "Self-handled signals") || !strings.Contains(v1CondPrompt, "--silent") {
 		t.Fatalf("V1 condition prompt missing self-handled or silent hint:\n%s", v1CondPrompt)

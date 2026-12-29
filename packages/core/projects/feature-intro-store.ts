@@ -25,10 +25,9 @@ function useOptionalAuthUserId(): string | null {
 }
 
 /**
- * Per-user local seen marker for the standalone `new_project` feature intro
- * modal. Keyed by `userId` so accounts sharing a browser or Desktop profile
- * remain isolated, and synchronized across same-origin tabs via `storage`
- * events.
+ * Per-user local seen marker for the Projects workbench intro modal. Keyed by
+ * `userId` so accounts sharing a browser or Desktop profile remain isolated,
+ * and synchronized across same-origin tabs via `storage` events.
  *
  * Scope: current browser / Desktop profile per user (across workspaces on that
  * device). Does not sync across separate browsers or devices without a
@@ -38,7 +37,7 @@ export const PROJECTS_FEATURE_INTRO_STORAGE_KEY =
   "multica_projects_feature_intro_seen";
 
 export interface ProjectsFeatureIntroState {
-  /** Map of user IDs that have dismissed the standalone Projects intro modal. */
+  /** Map of user IDs that have dismissed the Projects intro modal. */
   seenByUserId: Record<string, true>;
   markSeen: (userId: string) => void;
 }
@@ -124,8 +123,8 @@ export function subscribeProjectsFeatureIntroStorage(): () => void {
 }
 
 /**
- * True only when a workspace enables standalone `new_project` without
- * `multica_v1`. Workspaces with `multica_v1` keep the existing 1.0 tour so
+ * True when a workspace has the Projects workbench (`new_project`) in the
+ * classic layout. Workspaces with `multica_v1` keep the existing 1.0 tour so
  * members never see duplicate project introductions.
  */
 export function isStandaloneNewProjectWorkspace(

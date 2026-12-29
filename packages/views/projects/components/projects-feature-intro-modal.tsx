@@ -116,12 +116,12 @@ interface ProjectsFeatureIntroModalProps {
 }
 
 /**
- * One-time feature introduction modal for standalone `new_project` workspaces.
+ * One-time introduction to the Projects workbench in the classic layout.
  *
  * Shows once per member (per browser/Desktop profile) when entering a
  * workspace with `new_project=true` and `multica_v1=false`. Never opens for
- * guests, when `new_project` is off, or when `multica_v1` is on (which keeps
- * the existing 1.0 layout tour). Coordinates with `useSessionPromptStore` and
+ * guests, against a server without the workbench, or when `multica_v1` is on
+ * (which keeps the existing 1.0 layout tour). Coordinates with `useSessionPromptStore` and
  * `useModalStore` so two dialogs never stack.
  */
 export function ProjectsFeatureIntroModal({
