@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -162,11 +163,12 @@ func TestServerHealthReadinessCachesResult(t *testing.T) {
 }
 
 // A restart that fails to bind leaves the previous instance serving the port,
-// and every /health probe still returns 200. The process identity below is what
-// lets a caller tell "my build answered" from "something answered".
-func TestServerHealthLiveHandlerReportsProcessIdentity(t *testing.T) {
+// and every /health probe still returns 200. started_at is what lets a caller
+// tell "my build answered" from "something answered": local tooling compares it
+// against its own launch time.
+func TestServerHealthLiveHandlerReportsStartedAt(t *testing.T) {
 	startedAt := time.Date(2026, 8, 20, 10, 30, 0, 0, time.UTC)
-	h := &serverHealth{startedAt: startedAt, pid: 4242}
+	h := &serverHealth{startedAt: startedAt}
 
 	rec := httptest.NewRecorder()
 	h.liveHandler(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -181,11 +183,59 @@ func TestServerHealthLiveHandlerReportsProcessIdentity(t *testing.T) {
 	if body.Status != "ok" {
 		t.Fatalf("status = %q, want ok", body.Status)
 	}
-	if body.PID != 4242 {
-		t.Fatalf("pid = %d, want 4242", body.PID)
+	if body.StartedAt != "2026-08-20T10:30:00Z" {
+		t.Fatalf("started_at = %q, want 2026-08-20T10:30:00Z", body.StartedAt)
+	}
+}
+
+// A request through a proxy on the same machine arrives from loopback too; its
+// forwarding header is what tells it apart.
+func TestServerHealthLiveHandlerProxiedOmitsProcessAndBuildIdentity(t *testing.T) {
+	h := &serverHealth{startedAt: time.Date(2026, 8, 20, 10, 30, 0, 0, time.UTC), pid: 4242}
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	rec := httptest.NewRecorder()
+	h.liveHandler(rec, req)
+
+	var body liveResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /health: %v", err)
+	}
+	if body.Status != "ok" || body.StartedAt == "" {
+		t.Fatalf("proxied response lost liveness fields: %s", rec.Body.String())
+	}
+	raw := rec.Body.String()
+	for _, field := range []string{`"pid"`, `"commit"`} {
+		if strings.Contains(raw, field) {
+			t.Fatalf("/health must not expose %s to proxied callers; got: %s", field, raw)
+		}
+	}
+}
+
+// scripts/dev-env.sh checks pid and commit to know that the server it started
+// is the one answering.
+func TestServerHealthLiveHandlerLoopbackIncludesProcessAndBuildIdentity(t *testing.T) {
+	h := &serverHealth{startedAt: time.Date(2026, 8, 20, 10, 30, 0, 0, time.UTC), pid: 4242}
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	h.liveHandler(rec, req)
+
+	var body liveResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /health: %v", err)
+	}
+	if body.Status != "ok" {
+		t.Fatalf("status = %q, want ok", body.Status)
 	}
 	if body.StartedAt != "2026-08-20T10:30:00Z" {
 		t.Fatalf("started_at = %q, want 2026-08-20T10:30:00Z", body.StartedAt)
+	}
+	if body.PID != 4242 {
+		t.Fatalf("pid = %d, want 4242", body.PID)
 	}
 	if body.Commit != commit {
 		t.Fatalf("commit = %q, want %q", body.Commit, commit)
@@ -197,7 +247,7 @@ func TestServerHealthLiveHandlerReportsProcessIdentity(t *testing.T) {
 // not be rendered as year 0001, which a caller would read as "started before
 // my launch" and report as a stale instance.
 func TestServerHealthLiveHandlerOmitsZeroStartedAt(t *testing.T) {
-	h := &serverHealth{pid: 7}
+	h := &serverHealth{}
 
 	rec := httptest.NewRecorder()
 	h.liveHandler(rec, httptest.NewRequest(http.MethodGet, "/health", nil))

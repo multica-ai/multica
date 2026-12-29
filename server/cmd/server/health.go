@@ -82,10 +82,16 @@ func newServerHealth(pool *pgxpool.Pool) *serverHealth {
 	}
 }
 
-func (h *serverHealth) liveHandler(w http.ResponseWriter, _ *http.Request) {
-	resp := liveResponse{Status: "ok", PID: h.pid, Commit: commit}
+func (h *serverHealth) liveHandler(w http.ResponseWriter, r *http.Request) {
+	resp := liveResponse{Status: "ok"}
 	if !h.startedAt.IsZero() {
 		resp.StartedAt = h.startedAt.Format(time.RFC3339)
+	}
+	// Only local tooling needs these. A request that came through a proxy on
+	// this machine carries forwarding headers and does not count as local.
+	if isDirectLoopbackRequest(r) {
+		resp.PID = h.pid
+		resp.Commit = commit
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

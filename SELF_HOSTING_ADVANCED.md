@@ -948,7 +948,7 @@ The backend exposes public health endpoints:
 
 ```text
 GET /health
-→ {"status":"ok","pid":1234,"commit":"unknown","started_at":"2026-01-01T00:00:00Z"}
+→ {"status":"ok","started_at":"2026-01-01T00:00:00Z"}
 
 GET /readyz
 → {"status":"ok","checks":{"db":"ok","migrations":"ok"}}
@@ -957,9 +957,10 @@ GET /healthz
 → same response as /readyz
 ```
 
-Use `/health` for liveness. The process ID, build commit and start time in the
-example identify the responding process. Use `/readyz` (or its alias `/healthz`)
-for readiness. On HTTP 503, a failed database check reports `db` as `error`
+Use `/health` for liveness. The start time identifies the responding process. A
+request sent from the server's own machine, not through a proxy, also gets its
+process ID (`pid`) and build commit (`commit`). Use `/readyz` (or its alias
+`/healthz`) for readiness. On HTTP 503, a failed database check reports `db` as `error`
 and `migrations` as `unknown`. A missing migration reports `migrations` as
 `out_of_date`. The server caches readiness results for three seconds.
 
