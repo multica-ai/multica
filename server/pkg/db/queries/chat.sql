@@ -108,7 +108,8 @@ WHERE id = sqlc.arg('id')
 -- Returns settled visible conversation messages strictly after the rolling
 -- summary cursor (or from the start when cursor_at is NULL), oldest-first,
 -- excluding synthetic context-compaction divider notices.
-SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at,
+       m.task_id, m.failure_reason
 FROM chat_message m
 WHERE m.chat_session_id = sqlc.arg('chat_session_id')
   AND m.message_kind IN ('message', 'project_notice')
@@ -243,7 +244,8 @@ SELECT EXISTS (
 -- without completing) has not been processed yet and must NOT be injected into
 -- an earlier turn such as kickoff or a hot-swapped Lead's first reply — unless
 -- it is a mid-turn supplement already acknowledged ('delivered') by a prior Lead.
-SELECT m.id, m.role, m.content, m.message_kind, m.created_at
+SELECT m.id, m.role, m.content, m.message_kind, m.created_at,
+       m.task_id, m.failure_reason
 FROM chat_message m
 WHERE m.chat_session_id = $1
   AND m.message_kind IN ('message', 'project_notice')
@@ -1555,6 +1557,8 @@ SELECT
   message.content,
   message.message_kind,
   message.created_at,
+  message.task_id,
+  message.failure_reason,
   (
     message.role = 'assistant'
     AND (

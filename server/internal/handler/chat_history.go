@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -159,7 +160,7 @@ func (h *Handler) chatMessageHistory(r *http.Request, scope chatHistoryScope) (c
 		out = append(out, channel.HistoryMessage{
 			ID:     uuidToString(m.ID),
 			Role:   role,
-			Text:   m.Content,
+			Text:   service.ChatTextForModel(m.Content, m.TaskID, m.FailureReason),
 			Author: transcriptAuthor(role),
 			TS:     m.CreatedAt.Time.UTC().Format(time.RFC3339Nano),
 		})
@@ -303,7 +304,7 @@ func chatMessageToHistoryMessage(m db.ChatMessage, maxRunes int) (channel.Histor
 	if m.Role == "assistant" {
 		role = channel.HistoryRoleAssistant
 	}
-	text, cut := capHistoryTextRunes(m.Content, maxRunes)
+	text, cut := capHistoryTextRunes(service.ChatTextForModel(m.Content, m.TaskID, m.FailureReason), maxRunes)
 	return channel.HistoryMessage{
 		ID:     uuidToString(m.ID),
 		Role:   role,
@@ -452,7 +453,7 @@ func (h *Handler) SearchChatHistory(w http.ResponseWriter, r *http.Request) {
 	matches := make([]ChatHistorySearchMatch, 0, len(rows))
 	usedRunes := 0
 	for _, row := range rows {
-		snippet := extractSearchSnippet(row.Content, tokens, chatSearchSnippetMaxRunes)
+		snippet := extractSearchSnippet(service.ChatTextForModel(row.Content, row.TaskID, row.FailureReason), tokens, chatSearchSnippetMaxRunes)
 		cost := utf8.RuneCountInString(snippet)
 		if len(matches) > 0 && usedRunes+cost > chatSearchTotalMaxRunes {
 			truncated = true

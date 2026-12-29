@@ -243,7 +243,8 @@ func TestDelegatedFailureRecoveryClaimDynamicPromptAndListFiltering(t *testing.T
 	}
 	if !strings.Contains(claimed.Task.TriggerCommentContent, "Resume coordination:") ||
 		!strings.Contains(claimed.Task.TriggerCommentContent, failedTaskID) ||
-		!strings.Contains(claimed.Task.TriggerCommentContent, "[REDACTED API KEY]") ||
+		strings.Contains(claimed.Task.TriggerCommentContent, "NOT_FOUND") ||
+		strings.Contains(claimed.Task.TriggerCommentContent, "REDACTED") ||
 		strings.Contains(claimed.Task.TriggerCommentContent, secret) {
 		t.Fatalf("claim dynamic recovery prompt unexpected: %q", claimed.Task.TriggerCommentContent)
 	}

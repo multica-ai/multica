@@ -258,6 +258,19 @@ func TestRenderChatQuoteIsInert(t *testing.T) {
 	}
 }
 
+func TestRenderChatQuoteOmitsPrecedingRunError(t *testing.T) {
+	original := db.ChatMessage{ID: parseUUID(uuid.NewString()), Role: "user", Content: "try again"}
+	failed := db.ChatMessage{
+		ID: parseUUID(uuid.NewString()), Role: "assistant", TaskID: parseUUID(uuid.NewString()),
+		Content:       "403 rejected value",
+		FailureReason: pgtype.Text{String: "agent_error.provider_auth_or_access", Valid: true},
+	}
+	text := renderChatQuote(original, nil, &failed)
+	if strings.Contains(text, "rejected value") || !strings.Contains(text, "agent_error.provider_auth_or_access") {
+		t.Fatalf("quote = %q, want the failure notice without the run error", text)
+	}
+}
+
 func TestCapQuotedTextKeepsBothEnds(t *testing.T) {
 	long := "开头" + strings.Repeat("中", quotedMessageHeadRunes+quotedMessageTailRunes) + "结论"
 	got := capQuotedText(long, "message-1")
