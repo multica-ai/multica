@@ -172,16 +172,6 @@ WHERE m.chat_session_id = sqlc.arg('chat_session_id')
     )
   );
 
--- name: GetTaskContextTokenUsage :one
--- Aggregates reported input/cache tokens for a single completed task so the
--- idle rollover check can detect high context pressure on token-reporting
--- providers.
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = sqlc.arg('task_id');
-
 -- name: ListIsolatedCheckinMessagesSinceLastMainTask :many
 -- Finds visible assistant updates posted by isolated scheduled Project
 -- check-ins AFTER the last completed non-isolated task on this session. When

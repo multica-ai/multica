@@ -450,6 +450,9 @@
     "close": "关闭",
     "sr_description": "介绍新版 Multica Projects 的项目主管对话与团队共享任务功能。",
     "confirm": "知道了",
+    "explore_cta": "查看项目",
+    "create_cta": "新建项目",
+    "later": "稍后再说",
     "preview": {
       "chat_title": "对话",
       "user_message": "把官网做成中英双语。",
