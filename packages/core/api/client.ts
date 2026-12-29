@@ -11,6 +11,7 @@ import type {
   TwoFactorTotpSetup,
   TwoFactorVerification,
 } from "../types/two-factor";
+import type { RunVerification } from "../types/run-verification";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -450,6 +451,9 @@ import {
   TwoFactorStatusSchema,
   TwoFactorTotpSetupSchema,
   TWO_FACTOR_TURNED_OFF,
+  isSecondFactorRequiredBody,
+  RUN_VERIFICATION_UNAVAILABLE,
+  RunVerificationSchema,
   TWO_FACTOR_UNAVAILABLE,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
@@ -841,7 +845,7 @@ function parseRuntimeUpdate(raw: unknown, endpoint: string): RuntimeUpdate {
   return parsed;
 }
 
-export { ApiError, errorCode } from "./errors";
+export { ApiError, errorCode, SecondFactorCancelledError } from "./errors";
 
 /** A `Retry-After` value in milliseconds, or undefined when absent or unreadable. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -1092,6 +1096,23 @@ const CSRF_REJECTED_ERROR = "CSRF validation failed";
 const CSRF_HEADER = "X-CSRF-Token";
 const CSRF_COOKIE = "multica_csrf";
 const SESSION_CSRF_COOKIE = "multica_csrf_session";
+
+// Carries a second step on a request that asks for one. Sent only after the
+// server answered `second_factor_required`, so an older server never sees it.
+const SECOND_FACTOR_HEADER = "X-Second-Factor";
+
+function secondFactorHeader(proof: TwoFactorVerification): Record<string, string> {
+  return { [SECOND_FACTOR_HEADER]: JSON.stringify(proof) };
+}
+
+/**
+ * Asks the person for a second step and hands each answer to `attempt`, which
+ * sends the refused request again with it. `attempt` rejects like the request
+ * would, so a wrong code can be asked for again. Reject when they give up.
+ */
+export type SecondFactorPrompt = <T>(
+  attempt: (proof: TwoFactorVerification) => Promise<T>,
+) => Promise<T>;
 
 // The body that authorizes adding a two-step verification method: the
 // emailed code while it is off, a second step while it is on.
@@ -1389,6 +1410,7 @@ export class ApiClient {
   private token: string | null = null;
   private logger: Logger;
   private options: ApiClientOptions;
+  private secondFactorPrompt: SecondFactorPrompt | null = null;
 
   constructor(baseUrl: string, options?: ApiClientOptions) {
     this.baseUrl = baseUrl;
@@ -1398,6 +1420,17 @@ export class ApiClient {
 
   getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  /**
+   * Installs the dialog that answers `second_factor_required`. Without one the
+   * refusal reaches the caller like any other. Returns the uninstall.
+   */
+  setSecondFactorPrompt(prompt: SecondFactorPrompt): () => void {
+    this.secondFactorPrompt = prompt;
+    return () => {
+      if (this.secondFactorPrompt === prompt) this.secondFactorPrompt = null;
+    };
   }
 
   setToken(token: string | null) {
@@ -1629,9 +1662,22 @@ export class ApiClient {
       else if (res.status === 403 && isAccessNotAllowedBody(body)) {
         this.handleUnauthorized(credentialUsed, ACCESS_NOT_ALLOWED_CODE);
       }
-      const logLevel = res.status === 404 ? "warn" : "error";
+      const headers = init?.headers as Record<string, string> | undefined;
+      const prompt =
+        res.status === 403 &&
+        !headers?.[SECOND_FACTOR_HEADER] &&
+        isSecondFactorRequiredBody(body) &&
+        isReplayableBody(init?.body)
+          ? this.secondFactorPrompt
+          : null;
+      const logLevel = res.status === 404 || prompt ? "warn" : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
       observer?.onEnd({ requestId: rid, status: res.status, error: message });
+      if (prompt) {
+        return prompt((proof) =>
+          this.fetchRaw(path, { ...init, headers: { ...headers, ...secondFactorHeader(proof) } }),
+        );
+      }
       throw new ApiError(message, res.status, res.statusText, body, parseRetryAfter(res.headers.get("Retry-After")));
     }
 
@@ -1981,6 +2027,44 @@ export class ApiClient {
     await this.fetch<unknown>("/api/me/deletion", {
       method: "POST",
       body: JSON.stringify(data),
+    });
+  }
+
+  /**
+   * The protected machines in this workspace and the caller's own held runs
+   * (MUL-12583). A server without the feature answers 404.
+   */
+  async getRunVerification(): Promise<RunVerification> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/run-verification");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return RUN_VERIFICATION_UNAVAILABLE;
+      throw err;
+    }
+    return parseWithFallback(raw, RunVerificationSchema, RUN_VERIFICATION_UNAVAILABLE, {
+      endpoint: "GET /api/run-verification",
+    });
+  }
+
+  /** Sets how long one verification lasts on a machine; null turns it off. */
+  async setRunVerification(runtimeId: string, windowSeconds: number | null): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/run-verification`, {
+      method: "PUT",
+      body: JSON.stringify({ window_seconds: windowSeconds }),
+    });
+  }
+
+  async endRunVerification(runtimeId: string): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/run-verification/grant`, { method: "DELETE" });
+  }
+
+  /** Starts the caller's held runs. `proof` verifies for their machines too. */
+  async releaseHeldRuns(taskIds: string[], proof?: TwoFactorVerification): Promise<void> {
+    await this.fetch<unknown>("/api/run-verification/release", {
+      method: "POST",
+      body: JSON.stringify({ task_ids: taskIds }),
+      ...(proof ? { headers: secondFactorHeader(proof) } : {}),
     });
   }
 
