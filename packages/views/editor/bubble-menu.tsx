@@ -3,11 +3,10 @@
 /**
  * EditorBubbleMenu — floating formatting toolbar for text selection.
  *
- * Positioned with @floating-ui/dom (computePosition + autoUpdate) and
- * portaled to document.body via createPortal. This escapes ALL overflow
- * containers in the ancestor chain (Card overflow:hidden, scrollable
- * containers, etc.) while autoUpdate monitors every ancestor scroll
- * container to keep the menu anchored to the selection.
+ * Positioned with @floating-ui/dom (computePosition + autoUpdate) as a
+ * `position: fixed` element rendered next to the editor, or in ContentEditor's
+ * `bubbleMenuContainer`. autoUpdate monitors every ancestor scroll container
+ * to keep the menu anchored to the selection.
  *
  * Key design decisions:
  * - contextElement on the virtual reference tells Floating UI where to
@@ -15,7 +14,7 @@
  *   nested scroll container clipping.
  * - visibility:hidden (not display:none) keeps the element measurable
  *   so computePosition can size it correctly on first show.
- * - onMouseDown preventDefault on the portal root prevents all clicks
+ * - onMouseDown preventDefault on the menu root prevents all clicks
  *   inside the menu from stealing focus from the editor.
  */
 
@@ -479,7 +478,7 @@ function CreateSubIssueButton({
   );
 }
 
-// Main Bubble Menu — @floating-ui/dom + portal to body
+// Main Bubble Menu — @floating-ui/dom
 
 function EditorBubbleMenu({
   editor,

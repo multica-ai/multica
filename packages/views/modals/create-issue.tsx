@@ -326,6 +326,7 @@ export function CreateIssuePanel({
 
   const descriptionScroll = useRef<HTMLDivElement>(null);
   const descriptionFade = useScrollFade(descriptionScroll, 24);
+  const [toolbarContainer, setToolbarContainer] = useState<HTMLElement | null>(null);
   const fieldScroll = useRef<HTMLDivElement>(null);
   const fieldFade = useScrollFade(fieldScroll, 16, "horizontal");
 
@@ -1185,6 +1186,7 @@ export function CreateIssuePanel({
           flushPendingOnUnmount={!!tab}
           debounceMs={150}
           attachments={draftAttachments}
+          bubbleMenuContainer={toolbarContainer}
         />
         {descDragOver && <FileDropOverlay />}
       </div>
@@ -1223,6 +1225,7 @@ export function CreateIssuePanel({
           onExpandedChange={onSourceContextExpandedChange}
         />
       )}
+      <div ref={setToolbarContainer} className="contents" />
     </>
   );
 
