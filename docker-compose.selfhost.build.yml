@@ -1,5 +1,8 @@
 # Development override: build the backend/web images from the current checkout
 # instead of pulling the official GHCR images.
+#
+# Build args without a value come from the environment or .env. When unset, the
+# Dockerfile default applies.
 
 services:
   backend:
@@ -11,6 +14,8 @@ services:
         VERSION: ${VERSION:-dev}
         COMMIT: ${COMMIT:-unknown}
         DATE: ${DATE:-unknown}
+        ALPINE_MIRROR:
+        GOPROXY:
 
   frontend:
     image: multica-web:dev
@@ -19,9 +24,14 @@ services:
       dockerfile: Dockerfile.web
       args:
         NEXT_PUBLIC_APP_VERSION: dev
+        ALPINE_MIRROR:
+        NPM_REGISTRY:
 
   collab:
     image: multica-collab:dev
     build:
       context: .
       dockerfile: Dockerfile.collab
+      args:
+        ALPINE_MIRROR:
+        NPM_REGISTRY:
