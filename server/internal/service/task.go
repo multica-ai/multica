@@ -3190,11 +3190,12 @@ func (s *TaskService) OpenMikaOnboardingChat(ctx context.Context, session db.Cha
 	return &out, nil
 }
 
-// CancelUnclaimedAssignmentTasks cancels one agent's runs on an issue that no
-// daemon has claimed yet and that answer no comment or wakeup, because the
-// issue left the state they were queued for (MUL-10519). Claimed and running
-// work is left alone. Returns the cancelled rows.
-func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueID, agentID pgtype.UUID, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+// CancelUnclaimedAssignmentTasks cancels the runs prev's assignee, an agent or
+// a squad, holds on the issue that no daemon has claimed yet and that answer no
+// comment or wakeup, because the issue left the state they were queued for
+// (MUL-10519). Claimed and running work is left alone. Returns the cancelled
+// rows.
+func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, prev db.Issue, actor TaskCancellationActor) ([]db.AgentTaskQueue, error) {
 	var cancelled []db.AgentTaskQueue
 	// Same shape as CancelTasksForIssue: the settlement commits with the cancel.
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
@@ -3203,8 +3204,9 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 			CancelledByType: pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
 			CancelledByID:   actor.ID,
 			CancelledByName: pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
-			IssueID:         issueID,
-			AgentID:         agentID,
+			IssueID:         prev.ID,
+			AssigneeType:    prev.AssigneeType.String,
+			AssigneeID:      prev.AssigneeID,
 		})
 		if err != nil {
 			return err
@@ -3220,7 +3222,9 @@ func (s *TaskService) CancelUnclaimedAssignmentTasks(ctx context.Context, issueI
 		s.captureTaskCancelled(ctx, t)
 		s.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, t)
 	}
-	s.ReconcileAgentStatus(ctx, agentID)
+	for _, agentID := range distinctAgentIDs(cancelled) {
+		s.ReconcileAgentStatus(ctx, agentID)
+	}
 	s.notifyTasksFinished(cancelled)
 	return cancelled, nil
 }
