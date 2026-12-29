@@ -395,20 +395,51 @@ func TestShareLink_CodeWithoutHashJoinsBeforeAndAfterEncrypt(t *testing.T) {
 	}
 }
 
-// Whoever created it, a link the removed person has seen must not let them
-// back in.
-func TestDeleteMember_DeactivatesShareLinks(t *testing.T) {
-	clearShareLinksForTestWorkspace(t)
-	link := createTestShareLink(t, testWorkspaceID, "admin", 0, 0)
-	userID := createTestUserAndMember(t, "admin")
-	var memberID string
-	dbfx.QueryRow(t, `SELECT id FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, userID).Scan(&memberID)
+// A link someone was removed or demoted with must not let them back in,
+// whoever created it. A member leaving on their own keeps it for the others.
+func TestShareLink_AfterItsHolderLosesMembership(t *testing.T) {
+	memberRequest := func(method, memberID, asUserID string) *http.Request {
+		req := newRequest(method, "/api/workspaces/"+testWorkspaceID+"/members/"+memberID, nil)
+		req.Header.Set("X-User-ID", asUserID)
+		return withURLParams(req, "id", testWorkspaceID, "memberId", memberID)
+	}
+	for _, tc := range []struct {
+		name      string
+		end       func(t *testing.T, userID, memberID string) *testutil.Response
+		wantAlive bool
+	}{
+		{"removed by someone else", func(t *testing.T, _, memberID string) *testutil.Response {
+			return testutil.Call(t, testHandler.DeleteMember, memberRequest("DELETE", memberID, testUserID))
+		}, false},
+		{"made a guest", func(t *testing.T, _, memberID string) *testutil.Response {
+			project := dbfx.Project(t, "Share link guest project")
+			return setMemberRole(t, testWorkspaceID, memberID, UpdateMemberRequest{Role: "guest", ProjectIDs: []string{project}})
+		}, false},
+		{"left", func(t *testing.T, userID, memberID string) *testutil.Response {
+			return testutil.Call(t, testHandler.LeaveWorkspace, memberRequest("POST", memberID, userID))
+		}, true},
+		{"removed themselves", func(t *testing.T, userID, memberID string) *testutil.Response {
+			return testutil.Call(t, testHandler.DeleteMember, memberRequest("DELETE", memberID, userID))
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearShareLinksForTestWorkspace(t)
+			link := createTestShareLink(t, testWorkspaceID, "admin", 0, 0)
+			userID := createTestUserAndMember(t, "admin")
+			var memberID string
+			dbfx.QueryRow(t, `SELECT id FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, userID).Scan(&memberID)
 
-	req := newRequest("DELETE", "/api/workspaces/"+testWorkspaceID+"/members/"+memberID, nil)
-	req = withURLParams(req, "id", testWorkspaceID, "memberId", memberID)
-	testutil.Call(t, testHandler.DeleteMember, req).Want(http.StatusNoContent)
+			if res := tc.end(t, userID, memberID); res.Code >= 300 {
+				t.Fatalf("end membership: %d %s", res.Code, res.Body.String())
+			}
 
-	joinWorkspaceByLink(t, link.Code.String, userID).Want(http.StatusNotFound)
+			want := http.StatusNotFound
+			if tc.wantAlive {
+				want = http.StatusOK
+			}
+			joinWorkspaceByLink(t, link.Code.String, createTestUserAndMember(t, "")).Want(want)
+		})
+	}
 }
 
 // An admin whose create request is in flight while they are removed ends up

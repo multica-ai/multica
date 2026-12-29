@@ -272,8 +272,12 @@ func (h *Handler) GetShareLinkInfo(w http.ResponseWriter, r *http.Request) {
 	row, err := h.Queries.GetShareLinkInfoByCode(r.Context(), db.GetShareLinkInfoByCodeParams{
 		CodeHash: auth.HashToken(code), Code: code,
 	})
-	if err != nil {
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load share link")
 		return
 	}
 
@@ -314,8 +318,12 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	linkPreview, err := h.Queries.GetActiveShareLinkByCode(r.Context(), db.GetActiveShareLinkByCodeParams{
 		CodeHash: auth.HashToken(code), Code: code,
 	})
-	if err != nil {
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
 		return
 	}
 	if _, memberErr := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
@@ -380,8 +388,12 @@ func (h *Handler) JoinByShareLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	link, err := qtx.ClaimShareLinkByID(r.Context(), linkPreview.ID)
-	if err != nil {
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "share link not found or expired")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to join workspace")
 		return
 	}
 
