@@ -1250,7 +1250,10 @@ const InboxRow = memo(function InboxRow({
             onMarkUnread={settled ? undefined : onMarkUnread}
             onArchive={settled ? undefined : onArchive}
             snoozeOpen={snoozeOpen}
-            onSnoozeOpenChange={setSnoozeOpen}
+            onSnoozeOpenChange={(open) => {
+              setSnoozeOpen(open);
+              if (!open) setCardOpen(false);
+            }}
             onSnooze={
               item.issue_id && !settled
                 ? (until) => {

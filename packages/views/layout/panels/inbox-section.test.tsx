@@ -955,6 +955,20 @@ describe("InboxSection", () => {
     expect(state.snooze).toHaveBeenCalledWith({ id: "n1", until: expect.any(Date) });
   });
 
+  it("closes the hover preview card when cancelling its snooze menu with Escape", async () => {
+    state.snooze.mockClear();
+    renderSection([item({ id: "n1", issue_id: "issue-a", body: "Needs follow-up" })]);
+    const trigger = rows()[0]!.firstElementChild!;
+    fireEvent.mouseEnter(trigger);
+    const card = await screen.findByText("Needs follow-up", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
+    fireEvent.click(within(card.closest<HTMLElement>("[data-inbox-card]")!).getByRole("button", { name: "Snooze" }));
+    const snoozeMenu = await screen.findByRole("menu");
+    fireEvent.keyDown(snoozeMenu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await waitFor(() => expect(document.querySelector("[data-inbox-card]")).toBeNull());
+    expect(state.snooze).not.toHaveBeenCalled();
+  });
+
   it("puts the snoozed issues in a tab of their own, with their count, each opening on the Inbox page without inline hover buttons", async () => {
     const until = "2099-01-01T09:00:00Z";
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
