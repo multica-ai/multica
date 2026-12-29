@@ -7493,14 +7493,6 @@ type ActiveRunSummary struct {
 //     asked.
 //   - scope=subtree — full execution history for this issue and all descendants.
 //     Unlike family, it never includes ancestors or siblings and is not capped.
-//
-// view selects a response projection without changing the row set:
-//
-//   - view=timeline — keep only the inline reply comment in result and drop
-//     handoff notes; the timeline never renders provider output.
-//   - view=history — omit every run's final output and the columns only claim
-//     or transcript paths read. Run lists that open transcripts separately use
-//     this so opening a long issue does not load stored results it discards.
 func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	issueID := chi.URLParam(r, "id")
 	issue, ok := h.loadIssueForUser(w, r, issueID)
@@ -7509,8 +7501,8 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := r.URL.Query().Get("view")
-	if view != "" && view != "timeline" && view != "history" {
-		writeError(w, http.StatusBadRequest, "view must be 'timeline' or 'history' when specified")
+	if view != "" && view != "timeline" {
+		writeError(w, http.StatusBadRequest, "view must be 'timeline' when specified")
 		return
 	}
 
@@ -7613,40 +7605,18 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else if scope == "subtree" {
-		if view == "history" {
-			rows, queryErr := h.Queries.ListTasksByIssueSubtreeHistory(r.Context(), db.ListTasksByIssueSubtreeHistoryParams{
-				RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID, ActiveOnly: activeOnly,
-			})
-			err = queryErr
-			for _, row := range rows {
-				tasks = append(tasks, historyTaskFromSubtreeRow(row))
-				labels[uuidToString(row.IssueID)] = issueLabel{
-					identifier: service.IssueIdentifier(row.IssuePrefix, row.IssueNumber), title: row.IssueTitle,
-				}
-			}
-		} else {
-			rows, queryErr := h.Queries.ListTasksByIssueSubtree(r.Context(), db.ListTasksByIssueSubtreeParams{
-				RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID, ActiveOnly: activeOnly,
-			})
-			err = queryErr
-			for _, row := range rows {
-				tasks = append(tasks, row.AgentTaskQueue)
-				labels[uuidToString(row.AgentTaskQueue.IssueID)] = issueLabel{
-					identifier: service.IssueIdentifier(row.IssuePrefix, row.IssueNumber), title: row.IssueTitle,
-				}
+		rows, queryErr := h.Queries.ListTasksByIssueSubtree(r.Context(), db.ListTasksByIssueSubtreeParams{
+			RootIssueID: issue.ID, WorkspaceID: issue.WorkspaceID, ActiveOnly: activeOnly,
+		})
+		err = queryErr
+		for _, row := range rows {
+			tasks = append(tasks, row.AgentTaskQueue)
+			labels[uuidToString(row.AgentTaskQueue.IssueID)] = issueLabel{
+				identifier: service.IssueIdentifier(row.IssuePrefix, row.IssueNumber), title: row.IssueTitle,
 			}
 		}
 	} else if activeOnly {
-		if view == "history" {
-			rows, queryErr := h.Queries.ListActiveTasksByIssueHistory(r.Context(), issue.ID)
-			err = queryErr
-			tasks = make([]db.AgentTaskQueue, len(rows))
-			for i, row := range rows {
-				tasks[i] = db.AgentTaskQueue(row)
-			}
-		} else {
-			tasks, err = h.Queries.ListActiveTasksByIssue(r.Context(), issue.ID)
-		}
+		tasks, err = h.Queries.ListActiveTasksByIssue(r.Context(), issue.ID)
 	} else {
 		// The full run history backs the issue timeline and execution log,
 		// which refetch it after every task event, so it reads the replica when
@@ -7654,25 +7624,10 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		// replays the change that prompted it shows the previous run state
 		// until the next task event refetches it. Authorization and the
 		// per-task supplements below still read primary.
-		if view == "history" {
-			tasks, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
-				func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
-					rows, queryErr := q.ListTasksByIssueHistory(ctx, issue.ID)
-					if queryErr != nil {
-						return nil, queryErr
-					}
-					out := make([]db.AgentTaskQueue, len(rows))
-					for i, row := range rows {
-						out[i] = db.AgentTaskQueue(row)
-					}
-					return out, nil
-				})
-		} else {
-			tasks, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
-				func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
-					return q.ListTasksByIssue(ctx, issue.ID)
-				})
-		}
+		tasks, err = dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessIssueTaskRuns, dbreader.EventualConsistency,
+			func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+				return q.ListTasksByIssue(ctx, issue.ID)
+			})
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list tasks")

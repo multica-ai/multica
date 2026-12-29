@@ -147,7 +147,7 @@ function IssueRunsDialogContent({
   const includeChildren = pickedScope ?? includeDescendants;
   const scopeLabelId = useId();
   const { data: tasks = [], isPending, isError, refetch } = useQuery(
-    issueTasksOptions(issueId, includeChildren, "history"),
+    issueTasksOptions(issueId, includeChildren),
   );
   // `estimateCost` reads custom rates imperatively out of the Zustand store,
   // so nothing re-renders this dialog when the user saves a new rate. Subscribe

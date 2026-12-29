@@ -232,7 +232,7 @@ func TestPrivateProjectSubtreeRunsAreRedacted(t *testing.T) {
 		"result":       testutil.Raw(`'{"output":"private subtree result","comment":"private inline result"}'::jsonb`),
 		"handoff_note": "private handoff",
 	})
-	for _, view := range []string{"", "&view=timeline", "&view=history"} {
+	for _, view := range []string{"", "&view=timeline"} {
 		for _, userID := range []string{f.outsider, f.insider, testUserID} {
 			req := withURLParam(asUser(newRequest(http.MethodGet, "/api/issues/"+f.publicIssue+"/task-runs?scope=subtree"+view, nil), userID), "id", f.publicIssue)
 			var runs []AgentTaskResponse
@@ -245,11 +245,8 @@ func TestPrivateProjectSubtreeRunsAreRedacted(t *testing.T) {
 				if !run.Restricted || run.IssueID != "" || run.IssueTitle != "" || run.IssueIdentifier != "" || run.Result != nil || run.HandoffNote != "" {
 					t.Fatalf("private descendant run exposed to outsider: %+v", run)
 				}
-			} else {
-				wantResult := view != "&view=history"
-				if run.Restricted || run.IssueID != f.secretIssue || run.IssueTitle == "" || (run.Result != nil) != wantResult {
-					t.Fatalf("authorized viewer lost descendant run content for %q: %+v", view, run)
-				}
+			} else if run.Restricted || run.IssueID != f.secretIssue || run.IssueTitle == "" || run.Result == nil {
+				t.Fatalf("authorized viewer lost descendant run content: %+v", run)
 			}
 		}
 	}
