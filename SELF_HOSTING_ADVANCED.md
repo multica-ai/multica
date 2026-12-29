@@ -400,7 +400,8 @@ Things to know:
 
 Agent environment variables, custom launch arguments and MCP server configs
 often hold API keys. By default they are stored as plain JSON and the backend
-logs a warning at startup.
+logs a warning at startup. The codes of general invite links are stored in
+plaintext by default too, and encrypted along with these settings.
 
 To store them encrypted (AES-256-GCM), the backend needs AWS KMS: data keys
 live in the `data_encryption_key` table wrapped by a KMS key, and the backend

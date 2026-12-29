@@ -130,6 +130,7 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	dbfx.Insert(t, "pinned_item", testutil.Cols{
 		"workspace_id": shared, "user_id": userID, "item_type": "issue", "item_id": sharedIssue, "position": 1,
 	})
+	sharedLink := createTestShareLink(t, shared, "member", 0, 0)
 	pat := "mul_" + uuid.NewString()
 	dbfx.Insert(t, "personal_access_token", testutil.Cols{
 		"user_id": userID, "name": "deletion test", "token_hash": auth.HashToken(pat), "token_prefix": pat[:12],
@@ -266,6 +267,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, shared, otherOwner); n != 1 {
 		t.Fatal("the shared workspace keeps its other owner")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_share_link WHERE id = $1 AND is_active`, sharedLink.ID); n != 1 {
+		t.Fatal("the shared workspace keeps its invite link")
 	}
 
 	// Rerunning finds nothing to do.
