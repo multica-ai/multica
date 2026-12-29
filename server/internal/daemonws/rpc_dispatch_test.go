@@ -229,3 +229,55 @@ func TestRPCDispatch_ServerTimeoutCancelsHandler(t *testing.T) {
 		t.Fatal("handler context was not cancelled at the server-side TimeoutMs deadline")
 	}
 }
+
+// TestRPCDispatch_HandlerPanicReturnsError pins that a panicking handler is
+// treated like one that returned an error: the daemon gets a 500 and can fall
+// back to HTTP, cleanup still runs after that response, and the slot is freed.
+func TestRPCDispatch_HandlerPanicReturnsError(t *testing.T) {
+	hub := NewHub()
+	cleaned := make(chan string, 1)
+	hub.SetRPCHandler(func(ctx context.Context, _ ClientIdentity, method string, _ json.RawMessage) (int, json.RawMessage, error) {
+		if method == "panic" {
+			AfterRPCResponse(ctx, func() { cleaned <- method })
+			panic("boom")
+		}
+		return http.StatusOK, json.RawMessage(`{"ok":true}`), nil
+	})
+	conn := dialRPCTestConn(t, hub, ClientIdentity{DaemonID: "daemon-1", RuntimeIDs: []string{"rt-1"}})
+
+	// One more panic than there are slots: a leaked slot would turn into a 429.
+	for i := 0; i <= maxInFlightRPCPerClient; i++ {
+		resp := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-panic", Method: "panic"})
+		if resp.RequestID != "req-panic" || resp.Status != http.StatusInternalServerError || resp.Error != "internal error" {
+			t.Fatalf("panic %d: resp = %+v, want req-panic/500/internal error", i, resp)
+		}
+		waitForSignal(t, cleaned, "cleanup after the handler panic")
+	}
+	resp := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: "req-after", Method: "tasks.claim"})
+	if resp.RequestID != "req-after" || resp.Status != http.StatusOK {
+		t.Fatalf("resp after panics = %+v, want req-after/200", resp)
+	}
+}
+
+// TestRPCDispatch_CleanupPanicContained pins that a panic in the cleanup phase
+// neither crashes the process nor adds a second response for a request that was
+// already answered.
+func TestRPCDispatch_CleanupPanicContained(t *testing.T) {
+	hub := NewHub()
+	hub.SetRPCHandler(func(ctx context.Context, _ ClientIdentity, method string, _ json.RawMessage) (int, json.RawMessage, error) {
+		if method == "panic" {
+			AfterRPCResponse(ctx, func() { panic("boom") })
+		}
+		return http.StatusOK, json.RawMessage(`{"ok":true}`), nil
+	})
+	conn := dialRPCTestConn(t, hub, ClientIdentity{DaemonID: "daemon-1", RuntimeIDs: []string{"rt-1"}})
+
+	for i := 0; i <= maxInFlightRPCPerClient; i++ {
+		for _, method := range []string{"panic", "tasks.claim"} {
+			resp := sendRPCRequest(t, conn, protocol.RPCRequestPayload{RequestID: method, Method: method})
+			if resp.RequestID != method || resp.Status != http.StatusOK {
+				t.Fatalf("round %d: resp = %+v, want %s/200", i, resp, method)
+			}
+		}
+	}
+}

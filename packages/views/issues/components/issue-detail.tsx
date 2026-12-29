@@ -2943,6 +2943,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // expanding a folded top-level handoff group so the jump runs once `items`
   // commits the ungrouped row.
   const [pendingCommentJumpId, setPendingCommentJumpId] = useState<string | null>(null);
+  // A reply or run jump waiting for its row to land (see the effect below
+  // `jumpToRun`). `rowId` is the timeline item that holds the target.
+  const [pendingTimelineJump, setPendingTimelineJump] = useState<{
+    issueId: string;
+    rowId: string;
+    flashId: string;
+    taskId?: string;
+  } | null>(null);
   const jumpToThread = useCallback(
     (threadId: string) => {
       if (expandHandoffGroupFor(threadId)) {
@@ -2953,6 +2961,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       // Virtuoso mount it. Offset leaves a small top gap.
       const index = items.findIndex((it) => it.id === threadId);
       if (index < 0) return;
+      setPendingTimelineJump(null);
       virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
       flashJumpTarget(threadId);
     },
@@ -2961,9 +2970,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Minimap / quote / activity jump to a reply. A reply's anchor exists only
   // while its thread is open and its handoff group is expanded, so first undo
   // whatever hides it — the reader's own collapse, a root/reply resolution, or
-  // an agent handoff fold bar — then mount the thread and let the effect below
-  // align the reply once its row lands.
-  const [pendingReplyJump, setPendingReplyJump] = useState<{ replyId: string; rootId: string } | null>(null);
+  // an agent handoff fold bar — then let the shared landing below mount the
+  // thread and align the reply.
   const jumpToReply = useCallback(
     (replyId: string) => {
       const rootId = replyToRoot.get(replyId);
@@ -2986,52 +2994,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         setPendingCommentJumpId(replyId);
         return;
       }
-      virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      setPendingReplyJump({ replyId, rootId });
+      setPendingTimelineJump({ issueId: id, rowId: rootId, flashId: replyId });
     },
     [id, items, ungroupedItems, replyToRoot, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
   );
-  // Land the pending reply once its row is in the DOM. The expansion commits
-  // on the next render and Virtuoso mounts the thread a frame or two later, so
-  // wait by frame (~1s cap), then re-align until async layout (markdown, code
-  // highlight, images) settles. Drive scrollTop directly — never native
-  // scrollIntoView (#3929) — and clear any sticky thread bar pinned at the top
-  // of the viewport so it cannot cover the reply's header.
-  useEffect(() => {
-    const container = scrollContainerEl;
-    if (!pendingReplyJump || !container) return;
-    const { replyId, rootId } = pendingReplyJump;
-    let rafId = 0;
-    let frames = 0;
-    let last = -1;
-    const align = () => {
-      const el = document.getElementById(`comment-${replyId}`);
-      if (!el) {
-        if (++frames < 60) rafId = requestAnimationFrame(align);
-        else setPendingReplyJump(null);
-        return;
-      }
-      const stickyBar = document
-        .getElementById(`comment-${rootId}`)
-        ?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
-      const c = container.getBoundingClientRect();
-      const e = el.getBoundingClientRect();
-      const target = Math.max(
-        0,
-        container.scrollTop + (e.top - c.top) - 16 - (stickyBar?.offsetHeight ?? 0),
-      );
-      container.scrollTop = target;
-      if (Math.abs(target - last) > 1 && ++frames < 90) {
-        last = target;
-        rafId = requestAnimationFrame(align);
-        return;
-      }
-      flashJumpTarget(replyId);
-      setPendingReplyJump(null);
-    };
-    rafId = requestAnimationFrame(align);
-    return () => cancelAnimationFrame(rafId);
-  }, [pendingReplyJump, scrollContainerEl, flashJumpTarget]);
   const jumpToMinimapTarget = useCallback(
     (commentId: string) =>
       replyToRoot.has(commentId) ? jumpToReply(commentId) : jumpToThread(commentId),
@@ -3228,30 +3194,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     : t(($) => $.timeline.jump_to_latest);
   // Header chip jump to a run's block. A run is either its own top-level row,
   // a quiet run inside a process group, or a slot inside the thread it answers,
-  // so find that row in `allItems`, undo whatever hides or folds it, scroll the
-  // row into place (deferring when a filter switch must commit first), then let
-  // the effect below align the block itself once it mounts.
-  const [pendingRunJump, setPendingRunJump] = useState<{
-    taskId: string;
-    rootId: string;
-    flashId: string;
-    scrollItemId?: string;
-  } | null>(null);
+  // so find that row in `allItems`, undo whatever hides or folds it, then let
+  // the effect below land on the block once those changes commit.
   const jumpToRun = useCallback(
     (taskId: string) => {
       const groupId = processRowByTask.get(taskId);
       if (groupId) {
         expandActivityBlock(groupId);
-        if (effectiveTimelineFilter === "comments") {
-          setTimelineFilter("all");
-          setPendingRunJump({ taskId, rootId: taskId, flashId: taskId, scrollItemId: groupId });
-          return;
-        }
-        const groupIndex = items.findIndex((it) => it.id === groupId);
-        if (groupIndex >= 0) {
-          virtuosoRef.current?.scrollToIndex({ index: groupIndex, align: "start", offset: -16 });
-        }
-        setPendingRunJump({ taskId, rootId: taskId, flashId: taskId });
+        if (effectiveTimelineFilter === "comments") setTimelineFilter("all");
+        setPendingTimelineJump({ issueId: id, rowId: groupId, flashId: taskId, taskId });
         return;
       }
 
@@ -3281,66 +3232,45 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         toggleResolvedExpand(root.id, true);
       }
       const flashId = run.hasReply && run.commentId ? run.commentId : taskId;
-      const expandedTop = expandHandoffGroupFor(rootItem.id);
+      expandHandoffGroupFor(rootItem.id);
       if (run.hasReply && run.commentId) expandHandoffGroupFor(run.commentId);
-      if (effectiveTimelineFilter === "activity") {
-        setTimelineFilter("all");
-        setPendingRunJump({ taskId, rootId: rootItem.id, flashId, scrollItemId: rootItem.id });
-        return;
-      }
-      const index = items.findIndex((it) => it.id === rootItem.id);
-      if (expandedTop || index < 0) {
-        setPendingRunJump({ taskId, rootId: rootItem.id, flashId, scrollItemId: rootItem.id });
-        return;
-      }
-      virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
-      setPendingRunJump({ taskId, rootId: rootItem.id, flashId });
+      if (effectiveTimelineFilter === "activity") setTimelineFilter("all");
+      setPendingTimelineJump({ issueId: id, rowId: rootItem.id, flashId, taskId });
     },
-    [id, items, ungroupedItems, commentRuns, processRowByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
+    [id, ungroupedItems, commentRuns, processRowByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
   );
-  // Same frame-by-frame landing as a reply jump. A run that has replied may
-  // only show as a log button in its comment's header, so align that comment.
+  // Look the row up after the expansion or filter switch commits: either can
+  // insert rows and move it.
+  const pendingJumpIndex = pendingTimelineJump
+    ? items.findIndex((item) => item.id === pendingTimelineJump.rowId)
+    : -1;
   useEffect(() => {
     const container = scrollContainerEl;
-    if (!pendingRunJump || !container) return;
-    const { taskId, rootId, flashId, scrollItemId } = pendingRunJump;
-    if (scrollItemId) {
-      const idx = items.findIndex((it) => it.id === scrollItemId);
-      if (idx < 0) return;
-      virtuosoRef.current?.scrollToIndex({ index: idx, align: "start", offset: -16 });
+    if (!pendingTimelineJump || pendingTimelineJump.issueId !== id || !container) return;
+    const clearJump = () => setPendingTimelineJump(null);
+    // The row left the list before the jump landed: a run that finished
+    // quietly folded away. End the jump here, or it would fire whenever that
+    // row comes back.
+    if (pendingJumpIndex < 0) {
+      clearJump();
+      return;
     }
-    let rafId = 0;
-    let frames = 0;
-    let last = -1;
-    const align = () => {
-      const el = container.querySelector<HTMLElement>(`[data-run-slot-id="${taskId}"]`)
-        ?? container.querySelector<HTMLElement>(`[data-run-id="${taskId}"]`)?.closest<HTMLElement>("[id^='comment-']");
-      if (!el) {
-        if (++frames < 60) rafId = requestAnimationFrame(align);
-        else setPendingRunJump(null);
-        return;
-      }
-      const stickyBar = document
-        .getElementById(`comment-${rootId}`)
-        ?.querySelector<HTMLElement>("[data-thread-sticky-bar]");
-      const c = container.getBoundingClientRect();
-      const e = el.getBoundingClientRect();
-      const target = Math.max(
-        0,
-        container.scrollTop + (e.top - c.top) - 16 - (stickyBar && !el.contains(stickyBar) ? stickyBar.offsetHeight : 0),
-      );
-      container.scrollTop = target;
-      if (Math.abs(target - last) > 1 && ++frames < 90) {
-        last = target;
-        rafId = requestAnimationFrame(align);
-        return;
-      }
-      flashJumpTarget(flashId);
-      setPendingRunJump(null);
-    };
-    rafId = requestAnimationFrame(align);
-    return () => cancelAnimationFrame(rafId);
-  }, [pendingRunJump, items, scrollContainerEl, flashJumpTarget]);
+    const { taskId, flashId } = pendingTimelineJump;
+    if (!timelineSized) {
+      const list = virtualTimelineRef.current;
+      return list ? revealTimelineList(container, list, clearJump) : undefined;
+    }
+    return scrollToTimelineComment({
+      container, virtualizer: virtuosoRef.current, index: pendingJumpIndex, commentId: flashId, align: "start",
+      // A run normally has its own slot. One that has replied may only show as
+      // a log button in its comment's header, so accept that comment too.
+      selector: taskId ? `[data-run-slot-id="${taskId}"], [id="comment-${flashId}"]` : undefined,
+      // Nearby placeholders can mount in later observer deliveries.
+      settleMs: 150,
+      onMounted: () => flashJumpTarget(flashId),
+      onComplete: clearJump,
+    });
+  }, [id, pendingTimelineJump, pendingJumpIndex, scrollContainerEl, timelineSized, flashJumpTarget]);
 
   const {
     reactions: issueReactions,

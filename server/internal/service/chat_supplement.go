@@ -50,15 +50,18 @@ type RestoredChatDraft struct {
 
 // ChatSupplementSettlement holds post-commit side effects produced while
 // settling undelivered chat supplements: queued follow-up turns to broadcast
-// and/or restored draft rows to announce via chat:cancel_finalized.
+// and/or restored draft rows to announce via chat:cancel_finalized. A completed
+// issue run adds the comments it handed off to the agent's next run.
 type ChatSupplementSettlement struct {
 	QueuedTasks    []db.AgentTaskQueue
 	RestoredDrafts []RestoredChatDraft
+	MissedSteers   []db.HandOffMissedSteersRow
 }
 
 func (c *ChatSupplementSettlement) append(other ChatSupplementSettlement) {
 	c.QueuedTasks = append(c.QueuedTasks, other.QueuedTasks...)
 	c.RestoredDrafts = append(c.RestoredDrafts, other.RestoredDrafts...)
+	c.MissedSteers = append(c.MissedSteers, other.MissedSteers...)
 }
 
 // CreateReauthorizedChatSupplementTaskTx creates a freshly authorized queued
@@ -459,6 +462,13 @@ func handoffOrRestoreChatSupplementsTx(
 }
 
 func (s *TaskService) PublishChatSupplementSettlement(ctx context.Context, settlement ChatSupplementSettlement) {
+	// Before the run's own terminal event: a client that still holds the
+	// receipt offers to resend the comment as soon as it sees the run end.
+	if s.PublishCommentReceipts != nil {
+		for _, missed := range settlement.MissedSteers {
+			s.PublishCommentReceipts(ctx, missed.WorkspaceID, missed.CommentID)
+		}
+	}
 	s.publishRequeuedChatTasks(ctx, settlement.QueuedTasks)
 	for _, dr := range settlement.RestoredDrafts {
 		s.broadcastRestoredChatDraft(ctx, dr)

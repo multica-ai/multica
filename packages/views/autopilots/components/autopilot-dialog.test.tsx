@@ -40,6 +40,10 @@ vi.mock("@multica/core/workspace/queries", () => ({
       },
     ],
   }),
+  agentNameListOptions: (wsId: string) => ({
+    queryKey: ["agent-names", wsId],
+    queryFn: async () => [],
+  }),
   squadListOptions: (wsId: string) => ({
     queryKey: ["squads", wsId],
     queryFn: async () => [],
