@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/agentinvoke"
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
@@ -8223,18 +8222,6 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, nil
 		}
 
-		// The coordinator acts for the failed run's human, whose invoke permission
-		// may have been withdrawn since the handoff. Like the project check below,
-		// a refusal leaves the signal pending for a later sweep.
-		originator, accountable := delegatedFailureRecoveryAttribution(target)
-		if !agentinvoke.Allowed(ctx, s.Queries, target.agent, "system", "", util.UUIDToString(originator), util.UUIDToString(target.issue.WorkspaceID)) {
-			slog.Debug("delegated failure recovery held: coordinator may not be invoked",
-				"failed_task_id", util.UUIDToString(target.failed.ID),
-				"coordinator_agent_id", util.UUIDToString(target.agent.ID),
-			)
-			return delegatedFailureRecoveryCovered, nil
-		}
-
 		if merged, err := s.Queries.MergeDelegatedFailureCommentIntoPendingTask(ctx, db.MergeDelegatedFailureCommentIntoPendingTaskParams{
 			CommentID:      target.comment.ID,
 			TriggerSummary: s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
@@ -8251,6 +8238,7 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 			return delegatedFailureRecoveryCovered, fmt.Errorf("merge recovery into pending task: %w", err)
 		}
 
+		originator, accountable := delegatedFailureRecoveryAttribution(target)
 		source := attribution.SourceDelegation
 		if !originator.Valid && !accountable.Valid {
 			source = attribution.SourceUnattributed
