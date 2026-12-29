@@ -16,22 +16,13 @@ import posthog from "posthog-js";
 import { redactExceptionProperties } from "./redact-exception";
 import { shouldDropException } from "./exception-dedupe";
 import { isBenignException } from "./benign-exceptions";
+export {
+  captureSignupSource,
+  getSignupSourcePayload,
+  SIGNUP_SOURCE_COOKIE,
+} from "./signup-source";
 
 export const EVENT_SCHEMA_VERSION = 2;
-
-const SIGNUP_SOURCE_COOKIE = "multica_signup_source";
-// Per-value cap keeps a long utm_content from blowing the budget. We drop
-// the entire cookie if the JSON still exceeds the overall limit — partial
-// JSON is worse than no attribution because PostHog can't parse it.
-const SIGNUP_SOURCE_VALUE_MAX_LEN = 96;
-const SIGNUP_SOURCE_MAX_LEN = 512;
-const UTM_KEYS = [
-  "utm_source",
-  "utm_medium",
-  "utm_campaign",
-  "utm_content",
-  "utm_term",
-] as const;
 
 let initialized = false;
 // auth-initializer fetches /api/config and /api/me in parallel — on a
@@ -65,6 +56,11 @@ let superProperties: Record<string, unknown> = {};
 export interface AnalyticsConfig {
   key: string;
   host: string;
+  /**
+   * Optional PostHog UI host (e.g. `https://us.posthog.com`) when `host` is a
+   * first-party reverse proxy path like `/api/relay`.
+   */
+  uiHost?: string;
   /**
    * Client app version — attached to every event as an `app_version`
    * super-property. Web injects the build-time tag / sha; desktop reads from
@@ -112,6 +108,7 @@ export function initAnalytics(config: AnalyticsConfig | null | undefined): boole
 
   posthog.init(config.key, {
     api_host: config.host || "https://us.i.posthog.com",
+    ...(config.uiHost ? { ui_host: config.uiHost } : {}),
     // person_profiles=identified_only keeps anonymous drive-by traffic off
     // the billed events until they actually identify, which aligns with how
     // our funnel is set up: signup is the first real funnel step.
@@ -381,71 +378,4 @@ function normalizeEnvironment(value: string | undefined): string {
     default:
       return "dev";
   }
-}
-
-/**
- * On the very first anonymous page load in a browser session, read UTM +
- * referrer and stash them in a cookie that the backend reads during signup.
- *
- * Never use raw `document.referrer` as attribution — it can leak OAuth
- * callback URLs with `code` / `state` in the query string. We keep only the
- * referrer's origin (scheme + host), which is what a funnel actually needs.
- *
- * This cookie is what `signup_source` in the backend's signup event reads
- * from; both fields are intentionally opaque JSON so the schema can evolve
- * without a backend deploy.
- */
-export function captureSignupSource(): void {
-  if (typeof window === "undefined" || typeof document === "undefined") return;
-  if (readCookie(SIGNUP_SOURCE_COOKIE)) return;
-
-  const source: Record<string, string> = {};
-  const cap = (v: string) =>
-    v.length > SIGNUP_SOURCE_VALUE_MAX_LEN ? v.slice(0, SIGNUP_SOURCE_VALUE_MAX_LEN) : v;
-
-  try {
-    const params = new URLSearchParams(window.location.search);
-    for (const key of UTM_KEYS) {
-      const v = params.get(key);
-      if (v) source[key] = cap(v);
-    }
-  } catch {
-    // URL APIs unavailable — skip silently.
-  }
-
-  const refOrigin = safeReferrerOrigin(document.referrer);
-  if (refOrigin) source.referrer_origin = cap(refOrigin);
-
-  if (Object.keys(source).length === 0) return;
-
-  const payload = JSON.stringify(source);
-  // Drop rather than mid-JSON truncate — a half-string would fail to parse
-  // on the backend and the attribution would be worse than missing.
-  if (payload.length > SIGNUP_SOURCE_MAX_LEN) return;
-
-  // 30-day expiry covers the typical signup consideration window. Lax is
-  // the right default — the cookie is only consumed by same-origin auth.
-  const maxAge = 60 * 60 * 24 * 30;
-  document.cookie = `${SIGNUP_SOURCE_COOKIE}=${encodeURIComponent(payload)}; path=/; max-age=${maxAge}; samesite=lax`;
-}
-
-function safeReferrerOrigin(referrer: string): string {
-  if (!referrer) return "";
-  try {
-    const url = new URL(referrer);
-    if (url.origin === window.location.origin) return "";
-    return url.origin;
-  } catch {
-    return "";
-  }
-}
-
-function readCookie(name: string): string {
-  if (typeof document === "undefined") return "";
-  const prefix = `${name}=`;
-  const parts = document.cookie ? document.cookie.split("; ") : [];
-  for (const part of parts) {
-    if (part.startsWith(prefix)) return decodeURIComponent(part.slice(prefix.length));
-  }
-  return "";
 }

@@ -65,6 +65,22 @@ describe("initAnalytics super-properties", () => {
     });
   });
 
+  it("passes ui_host when configured alongside a first-party proxy host", async () => {
+    const { analytics, posthog } = await loadModule();
+    analytics.initAnalytics({
+      key: "k",
+      host: "/api/relay",
+      uiHost: "https://us.i.posthog.com",
+    });
+    expect(posthog.init).toHaveBeenCalledWith(
+      "k",
+      expect.objectContaining({
+        api_host: "/api/relay",
+        ui_host: "https://us.i.posthog.com",
+      }),
+    );
+  });
+
   it("detects desktop when window.electron is present", async () => {
     vi.stubGlobal("window", { electron: {} });
     const { analytics, posthog } = await loadModule();

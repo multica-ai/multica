@@ -12,6 +12,7 @@ import { i18n, type Lang } from "@/lib/i18n";
 import { uiTranslations, localeLabels } from "@/lib/translations";
 import { DocsSettings } from "@/components/docs-settings";
 import { DocsSearchDialog } from "@/components/search-dialog";
+import { SignupSourceCapture } from "@/components/signup-source-capture";
 
 // Inter (Latin UI face) is exposed under `--font-inter`. The full `--font-sans`
 // stack — Inter + the per-locale CJK fallback chain, including the Japanese-first
@@ -87,6 +88,7 @@ export default async function Layout({
       )}
     >
       <body className="font-sans">
+        <SignupSourceCapture />
         <RootProvider
           i18n={{
             locale: lang,

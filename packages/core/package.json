@@ -221,6 +221,7 @@
     "./shortcuts": "./shortcuts/index.ts",
     "./voice": "./voice/index.ts",
     "./analytics": "./analytics/index.ts",
+    "./analytics/signup-source": "./analytics/signup-source.ts",
     "./diagnostics": "./diagnostics/index.ts",
     "./dev-actions": "./dev-actions/index.ts",
     "./client-usage": "./client-usage/index.ts",
