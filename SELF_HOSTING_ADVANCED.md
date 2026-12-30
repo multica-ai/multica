@@ -140,6 +140,14 @@ Word (`.docx`), Excel (`.xls`, `.xlsx`), and supported archives have a
 `16MiB` preview limit. A value below `2MiB` lowers both limits to that
 value. Restart the API to apply changes.
 
+With either storage backend, a file larger than 1 MiB is kept in the backend's
+temporary directory (`/tmp`, or `TMPDIR` when set) while it is being uploaded,
+and deleted when the request ends. The directory must be writable, with room for
+the uploads you expect at the same time; otherwise uploads fail with HTTP 500.
+If you run the container with a read-only root filesystem, mount a volume there.
+Prefer a disk-backed volume: files on a memory-backed one (`tmpfs`) count toward
+the container's memory limit.
+
 #### Moving existing local attachments to object storage
 
 Setting `S3_BUCKET` selects the object-storage backend; it does not copy files
@@ -177,11 +185,6 @@ Next Proxy's body-buffer limit does not truncate uploads, including requests
 without `Content-Length`. If you deploy your own reverse proxy or ingress,
 allow request bodies of at least **101 MiB** there too. The upload limit is fixed;
 no upload-size environment variable is supported.
-
-While it receives a file larger than 1 MiB, the backend keeps it in the system
-temporary directory (`/tmp`, or `TMPDIR` when set) and deletes it when the
-request ends. If you run the container with a read-only root filesystem, mount a
-writable volume there, with room for the uploads you expect at the same time.
 
 #### S3 / CloudFront
 
