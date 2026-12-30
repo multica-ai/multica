@@ -12,11 +12,7 @@ import { parseNotebook } from "./utils/parse-notebook";
 import { buildSampleBiff8Xls, buildSparseTwoSheetXls } from "./utils/parse-xls.test";
 import * as spreadsheetBudget from "./utils/spreadsheet-budget";
 import * as zipBudget from "./utils/zip-budget";
-
-const mockConvertMetafile = vi.hoisted(() => vi.fn());
-vi.mock("emf-converter", () => ({
-  convertMetafileToSvgDataUrl: mockConvertMetafile,
-}));
+import { METAFILE_MAX_ENTRY_BYTES } from "./utils/metafile";
 
 vi.mock("../i18n", () => ({
   useT: () => ({
@@ -264,6 +260,40 @@ function buildMinimalEmf(): Uint8Array {
   return bytes;
 }
 
+function buildMinimalWmf(version = 0x0300, placeable = false): Uint8Array {
+  const headerSize = 18;
+  const rectSize = 14;
+  const eofSize = 6;
+  const placeableSize = placeable ? 22 : 0;
+  const bytes = new Uint8Array(placeableSize + headerSize + rectSize + eofSize);
+  const view = new DataView(bytes.buffer);
+  if (placeable) {
+    view.setUint32(0, 0x9ac6cdd7, true);
+    view.setInt16(6, 0, true);
+    view.setInt16(8, 0, true);
+    view.setInt16(10, 100, true);
+    view.setInt16(12, 50, true);
+    view.setUint16(14, 1440, true);
+  }
+  const offset = placeableSize;
+  view.setUint16(offset, 1, true); // memory metafile
+  view.setUint16(offset + 2, 9, true); // header size in words
+  view.setUint16(offset + 4, version, true);
+  view.setUint32(offset + 6, (headerSize + rectSize + eofSize) / 2, true);
+  view.setUint32(offset + 12, 7, true); // max record in words
+  const record = offset + headerSize;
+  view.setUint32(record, 7, true);
+  view.setUint16(record + 4, 0x041b, true); // META_RECTANGLE
+  view.setInt16(record + 6, 50, true);
+  view.setInt16(record + 8, 100, true);
+  view.setInt16(record + 10, 0, true);
+  view.setInt16(record + 12, 0, true);
+  const eof = record + rectSize;
+  view.setUint32(eof, 3, true);
+  view.setUint16(eof + 4, 0, true);
+  return bytes;
+}
+
 function docxImageDrawing(relId: string, cx = 914400, cy = 457200): string {
   return (
     `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/>` +
@@ -310,7 +340,6 @@ function wrapQuery(ui: React.ReactElement) {
 describe("new attachment preview renderers (MUL-11302)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    mockConvertMetafile.mockReset();
     document.addEventListener("load", emulateSrcdoc, true);
   });
 
@@ -560,12 +589,70 @@ describe("new attachment preview renderers (MUL-11302)", () => {
 
   describe("DocxPreview metafile images", () => {
     const imageRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+    const converted = "data:image/svg+xml;base64,PHN2Zy8+";
     const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+
+    class FakeMetafileWorker {
+      static instances: FakeMetafileWorker[] = [];
+      static respond: (request: { id: number; bytes: Uint8Array; maxBytes: number }) => unknown = (
+        request,
+      ) => ({
+        id: request.id,
+        ok: true,
+        svg: converted,
+        inflatedBytes: request.bytes.byteLength,
+      });
+      requests: { id: number; bytes: Uint8Array; maxBytes: number }[] = [];
+      terminated = false;
+      private messageListeners: ((event: MessageEvent) => void)[] = [];
+      private errorListeners: ((event: Event) => void)[] = [];
+
+      constructor() {
+        FakeMetafileWorker.instances.push(this);
+      }
+
+      addEventListener(type: string, listener: (event: never) => void) {
+        if (type === "message") this.messageListeners.push(listener as (event: MessageEvent) => void);
+        if (type === "error") this.errorListeners.push(listener as (event: Event) => void);
+      }
+
+      postMessage(request: { id: number; bytes: Uint8Array; maxBytes: number }) {
+        this.requests.push(request);
+        const response = FakeMetafileWorker.respond(request);
+        if (response === undefined) return;
+        queueMicrotask(() => {
+          if (!this.terminated) {
+            for (const listener of this.messageListeners) listener({ data: response } as MessageEvent);
+          }
+        });
+      }
+
+      terminate() {
+        this.terminated = true;
+      }
+
+      fail() {
+        for (const listener of this.errorListeners) listener(new Event("error"));
+      }
+    }
+
+    beforeEach(() => {
+      FakeMetafileWorker.instances = [];
+      FakeMetafileWorker.respond = (request) => ({
+        id: request.id,
+        ok: true,
+        svg: converted,
+        inflatedBytes: request.bytes.byteLength,
+      });
+      vi.stubGlobal("Worker", FakeMetafileWorker);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
 
     it("converts embedded EMF images and leaves browser-supported images unchanged", async () => {
       const emf = buildMinimalEmf();
-      const converted = "data:image/svg+xml;base64,PHN2Zy8+";
-      mockConvertMetafile.mockResolvedValue(converted);
       const data = buildDocx({
         body: docxImageDrawing("rEmf") + docxImageDrawing("rPng"),
         documentRels:
@@ -584,15 +671,18 @@ describe("new attachment preview renderers (MUL-11302)", () => {
         converted,
         expect.stringMatching(/^data:image\/png;base64,/),
       ]);
-      expect(mockConvertMetafile).toHaveBeenCalledTimes(1);
-      expect(new Uint8Array(mockConvertMetafile.mock.calls[0]![0] as Uint8Array)).toEqual(emf);
-      expect(mockConvertMetafile.mock.calls[0]![1]).toMatchObject({ timeoutMs: 5000 });
+      const worker = FakeMetafileWorker.instances[0]!;
+      expect(worker.requests).toHaveLength(1);
+      expect(worker.requests[0]!.bytes).toEqual(emf);
+      expect(worker.requests[0]!.maxBytes).toBe(METAFILE_MAX_ENTRY_BYTES);
+      expect(worker.terminated).toBe(true);
     });
 
-    it("converts embedded WMF images", async () => {
-      const converted = "data:image/svg+xml;base64,PHN2Zy8+";
-      mockConvertMetafile.mockResolvedValue(converted);
-      const wmf = new Uint8Array([0xd7, 0xcd, 0xc6, 0x9a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    it.each([
+      [0x0100, false],
+      [0x0300, true],
+    ])("converts embedded WMF images (version 0x%s, placeable %s)", async (version, placeable) => {
+      const wmf = buildMinimalWmf(version, placeable);
       const data = buildDocx({
         body: docxImageDrawing("rWmf"),
         documentRels: `<Relationship Id="rWmf" Type="${imageRel}" Target="media/image1.wmf"/>`,
@@ -602,13 +692,12 @@ describe("new attachment preview renderers (MUL-11302)", () => {
 
       const doc = await renderedDocxFrame();
       expect(doc.querySelector("img")?.getAttribute("src")).toBe(converted);
-      expect(mockConvertMetafile).toHaveBeenCalledTimes(1);
-      expect(new Uint8Array(mockConvertMetafile.mock.calls[0]![0] as Uint8Array)).toEqual(wmf);
+      const worker = FakeMetafileWorker.instances[0]!;
+      expect(worker.requests).toHaveLength(1);
+      expect(worker.requests[0]!.bytes).toEqual(wmf);
     });
 
     it("recognizes a metafile whose content type is generic", async () => {
-      const converted = "data:image/svg+xml;base64,PHN2Zy8+";
-      mockConvertMetafile.mockResolvedValue(converted);
       const data = buildDocx({
         body: docxImageDrawing("rEmf") + docxImageDrawing("rPng"),
         documentRels:
@@ -627,11 +716,11 @@ describe("new attachment preview renderers (MUL-11302)", () => {
         converted,
         expect.stringMatching(/^data:application\/octet-stream;base64,/),
       ]);
-      expect(mockConvertMetafile).toHaveBeenCalledTimes(1);
+      expect(FakeMetafileWorker.instances[0]!.requests).toHaveLength(1);
     });
 
     it("keeps the original image when conversion fails", async () => {
-      mockConvertMetafile.mockRejectedValueOnce(new Error("bad metafile"));
+      FakeMetafileWorker.respond = (request) => ({ id: request.id, ok: false, reason: "error" });
       const data = buildDocx({
         body: docxImageDrawing("rEmf"),
         documentRels: `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>`,
@@ -641,6 +730,28 @@ describe("new attachment preview renderers (MUL-11302)", () => {
 
       const doc = await renderedDocxFrame();
       expect(doc.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/x-emf;base64,/);
+    });
+
+    it("terminates the worker when the preview switches files", async () => {
+      FakeMetafileWorker.respond = () => undefined;
+      const first = buildDocx({
+        body: docxImageDrawing("rEmf"),
+        documentRels: `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>`,
+        files: { "word/media/image1.emf": buildMinimalEmf() },
+      });
+      const second = buildDocx({
+        body: docxImageDrawing("rEmf"),
+        documentRels: `<Relationship Id="rEmf" Type="${imageRel}" Target="media/image1.emf"/>`,
+        files: { "word/media/image1.emf": buildMinimalEmf() },
+      });
+      const preview = (bytes: ArrayBuffer) => (
+        <DocxPreview data={bytes} onBackdropClick={() => {}} onErrorFallback={() => <div>err</div>} />
+      );
+      const { rerender } = render(preview(first));
+      await waitFor(() => expect(FakeMetafileWorker.instances[0]?.requests).toHaveLength(1));
+      rerender(preview(second));
+      await waitFor(() => expect(FakeMetafileWorker.instances[0]?.terminated).toBe(true));
+      await waitFor(() => expect(FakeMetafileWorker.instances[1]?.requests).toHaveLength(1));
     });
   });
 
