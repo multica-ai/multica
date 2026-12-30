@@ -518,20 +518,8 @@ func notifyIssueAndParentSubscribers(
 		return notified
 	}
 
-	// A user who explicitly unsubscribed from the child must not receive the
-	// child's status transition through their parent subscription. The tombstone
-	// is retained by the unsubscribe path precisely so this distinction survives
-	// auto-subscribe attempts.
-	optedOutMemberIDs, err := queries.ListIssueSubscriberOptOutMemberIDs(ctx, parseUUID(issueID))
-	if err != nil {
-		slog.Warn("failed to list child subscriber opt-outs", "issue_id", issueID, "error", err)
-		// Preserve the existing parent-bubble behavior if the auxiliary lookup
-		// fails; an opt-out can only be enforced when its tombstone is readable.
-		optedOutMemberIDs = nil
-	}
-
 	// Merge already-notified IDs into exclude set for parent subscribers.
-	parentExclude := make(map[string]bool, len(exclude)+len(notified)+len(tierSuppressed)+len(optedOutMemberIDs))
+	parentExclude := make(map[string]bool, len(exclude)+len(notified)+len(tierSuppressed))
 	for id := range exclude {
 		parentExclude[id] = true
 	}
@@ -547,9 +535,6 @@ func notifyIssueAndParentSubscribers(
 	// human is watching (MUL-5483).
 	for id := range tierSuppressed {
 		parentExclude[id] = true
-	}
-	for _, memberID := range optedOutMemberIDs {
-		parentExclude[util.UUIDToString(memberID)] = true
 	}
 
 	// Query subscribers from the parent issue, but the inbox item still
@@ -708,7 +693,18 @@ func notifyIssueSubscribers(
 		statusIsHandoff = true
 	}
 
-	subs, err := queries.ListIssueSubscribers(ctx, parseUUID(subscriberIssueID))
+	var subs []db.IssueSubscriber
+	if subscriberIssueID != targetIssueID {
+		// Bubbling a sub-issue event to parent subscribers: exclude anyone who
+		// explicitly opted out of the child so unsubscribing from the child
+		// keeps it quiet even while still watching the parent.
+		subs, err = queries.ListParentSubscribersForChild(ctx, db.ListParentSubscribersForChildParams{
+			ParentIssueID: parseUUID(subscriberIssueID),
+			ChildIssueID:  parseUUID(targetIssueID),
+		})
+	} else {
+		subs, err = queries.ListIssueSubscribers(ctx, parseUUID(subscriberIssueID))
+	}
 	if err != nil {
 		slog.Error("failed to list subscribers for notification",
 			"issue_id", subscriberIssueID, "error", err)

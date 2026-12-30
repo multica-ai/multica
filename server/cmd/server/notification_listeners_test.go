@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -1215,6 +1217,179 @@ func TestNotification_ParentBubble_ChildOptOut(t *testing.T) {
 	}
 	if items := inboxItemsForRecipient(t, queries, normalID); len(items) != 1 || items[0].Type != "status_changed" {
 		t.Fatalf("expected other parent watcher to receive child status update, got %#v", items)
+	}
+}
+
+// TestNotification_ParentBubble_ParentOnlyWatcherUnsubscribeAndUndo verifies
+// the full flow for a member who watches only the parent issue (no direct child
+// or project subscription): unsubscribing from the child via the HTTP endpoint
+// writes a synthetic issue-scoped tombstone that silences bubbled updates, and
+// undoing removes that tombstone so bubbling resumes with no direct child
+// subscription left behind.
+func TestNotification_ParentBubble_ParentOnlyWatcherUnsubscribeAndUndo(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+	h := handler.New(queries, testPool, nil, bus, nil, nil, nil, nil, handler.Config{})
+
+	watcherEmail := "notif-parent-only-watcher-undo@multica.ai"
+	watcherID := createNotificationMember(t, watcherEmail)
+	t.Cleanup(func() { cleanupTestUser(t, watcherEmail) })
+	enableStatusChanges(t, watcherID)
+
+	otherEmail := "notif-parent-only-other@multica.ai"
+	otherID := createNotificationMember(t, otherEmail)
+	t.Cleanup(func() { cleanupTestUser(t, otherEmail) })
+	enableStatusChanges(t, otherID)
+
+	parentID := createTestIssue(t, testWorkspaceID, testUserID)
+	childID := createTestSubIssue(t, testWorkspaceID, testUserID, parentID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, parentID)
+		cleanupInboxForIssue(t, childID)
+		cleanupTestIssue(t, childID)
+		cleanupTestIssue(t, parentID)
+	})
+
+	// Subscribe both members to the parent only (neither has a row on childID).
+	addTestSubscriber(t, parentID, "member", watcherID, "manual")
+	addTestSubscriber(t, parentID, "member", otherID, "manual")
+
+	callEndpoint := func(fn http.HandlerFunc, issueID, path, userID string) *testutil.Response {
+		t.Helper()
+		req := testutil.WithURLParams(testutil.JSONRequest(http.MethodPost, path, nil), "id", issueID)
+		req.Header.Set("X-User-ID", userID)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		return testutil.Call(t, fn, req)
+	}
+	publishChildStatus := func(prev, next string) {
+		bus.Publish(events.Event{
+			Type:        protocol.EventIssueUpdated,
+			WorkspaceID: testWorkspaceID,
+			ActorType:   "member",
+			ActorID:     testUserID,
+			Payload: map[string]any{
+				"issue": handler.IssueResponse{
+					ID:          childID,
+					WorkspaceID: testWorkspaceID,
+					Title:       "parent-only child opt-out",
+					Status:      next,
+					Priority:    "medium",
+					CreatorType: "member",
+					CreatorID:   testUserID,
+				},
+				"status_changed": true,
+				"prev_status":    prev,
+			},
+		})
+	}
+
+	// 1. Unsubscribe from the child via the endpoint.
+	callEndpoint(h.UnsubscribeFromIssue, childID, "/api/issues/"+childID+"/unsubscribe", watcherID).Want(http.StatusOK)
+
+	// 2. Child status change stays quiet for watcherID, while bubbling to otherID.
+	publishChildStatus("in_progress", "in_review")
+	if items := inboxItemsForRecipient(t, queries, watcherID); len(items) != 0 {
+		t.Fatalf("expected parent-only watcher to stay quiet after unsubscribing from child, got %d items", len(items))
+	}
+	if items := inboxItemsForRecipient(t, queries, otherID); len(items) != 1 || items[0].Type != "status_changed" {
+		t.Fatalf("expected other parent watcher to receive child status update, got %#v", items)
+	}
+
+	// 3. Undo removes the synthetic tombstone and leaves no direct child row.
+	var undoBody map[string]any
+	callEndpoint(h.UndoUnsubscribeFromIssue, childID, "/api/issues/"+childID+"/unsubscribe/undo", watcherID).Want(http.StatusOK).JSON(&undoBody)
+	if undoBody["subscribed"] != false || undoBody["reason"] != "" {
+		t.Fatalf("unexpected undo response %v, want subscribed=false and empty reason", undoBody)
+	}
+	var childRows int
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT count(*) FROM issue_subscriber WHERE issue_id = $1 AND user_type = 'member' AND user_id = $2`,
+		childID, watcherID).Scan(&childRows); err != nil {
+		t.Fatalf("count child subscriber rows: %v", err)
+	}
+	if childRows != 0 {
+		t.Fatalf("expected 0 direct child subscriber rows after undo, got %d", childRows)
+	}
+
+	// 4. Subsequent child status change bubbles to watcherID again.
+	publishChildStatus("in_review", "blocked")
+	items := inboxItemsForRecipient(t, queries, watcherID)
+	if len(items) != 1 || items[0].Type != "status_changed" || util.UUIDToString(items[0].IssueID) != childID {
+		t.Fatalf("expected child status update to bubble again after undo, got %#v", items)
+	}
+}
+
+// TestNotification_ParentBubble_LeaveTreeThenResubscribeParentOnly verifies
+// that after leaving a parent and its sub-issues, re-subscribing to the parent
+// alone keeps the opted-out sub-issue quiet until the member subscribes to the
+// sub-issue again.
+func TestNotification_ParentBubble_LeaveTreeThenResubscribeParentOnly(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newNotificationBus(t, queries)
+	h := handler.New(queries, testPool, nil, bus, nil, nil, nil, nil, handler.Config{})
+
+	memberEmail := "notif-leave-tree-resub-parent@multica.ai"
+	memberID := createNotificationMember(t, memberEmail)
+	t.Cleanup(func() { cleanupTestUser(t, memberEmail) })
+	enableStatusChanges(t, memberID)
+
+	parentID := createTestIssue(t, testWorkspaceID, testUserID)
+	childID := createTestSubIssue(t, testWorkspaceID, testUserID, parentID)
+	t.Cleanup(func() {
+		cleanupInboxForIssue(t, parentID)
+		cleanupInboxForIssue(t, childID)
+		cleanupTestIssue(t, childID)
+		cleanupTestIssue(t, parentID)
+	})
+
+	addTestSubscriber(t, parentID, "member", memberID, "manual")
+	addTestSubscriber(t, childID, "member", memberID, "manual")
+
+	callEndpoint := func(fn http.HandlerFunc, issueID, path string) {
+		t.Helper()
+		req := testutil.WithURLParams(testutil.JSONRequest(http.MethodPost, path, nil), "id", issueID)
+		req.Header.Set("X-User-ID", memberID)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		testutil.Call(t, fn, req).Want(http.StatusOK)
+	}
+	publishChildStatus := func(prev, next string) {
+		bus.Publish(events.Event{
+			Type:        protocol.EventIssueUpdated,
+			WorkspaceID: testWorkspaceID,
+			ActorType:   "member",
+			ActorID:     testUserID,
+			Payload: map[string]any{
+				"issue": handler.IssueResponse{
+					ID:          childID,
+					WorkspaceID: testWorkspaceID,
+					Title:       "leave tree then resubscribe parent",
+					Status:      next,
+					Priority:    "medium",
+					CreatorType: "member",
+					CreatorID:   testUserID,
+				},
+				"status_changed": true,
+				"prev_status":    prev,
+			},
+		})
+	}
+
+	// 1. Leave the whole tree (parent + child), then re-subscribe to parent only.
+	callEndpoint(h.UnsubscribeFromIssueSubtree, parentID, "/api/issues/"+parentID+"/unsubscribe/subtree")
+	callEndpoint(h.SubscribeToIssue, parentID, "/api/issues/"+parentID+"/subscribe")
+
+	// 2. Child remains opted out and does not bubble through the parent.
+	publishChildStatus("in_progress", "in_review")
+	if items := inboxItemsForRecipient(t, queries, memberID); len(items) != 0 {
+		t.Fatalf("expected opted-out child to stay quiet after re-subscribing to parent only, got %d items", len(items))
+	}
+
+	// 3. Subscribing to the child again clears its opt-out and resumes delivery.
+	callEndpoint(h.SubscribeToIssue, childID, "/api/issues/"+childID+"/subscribe")
+	publishChildStatus("in_review", "blocked")
+	items := inboxItemsForRecipient(t, queries, memberID)
+	if len(items) != 1 || items[0].Type != "status_changed" || util.UUIDToString(items[0].IssueID) != childID {
+		t.Fatalf("expected child notifications to resume after subscribing to child again, got %#v", items)
 	}
 }
 

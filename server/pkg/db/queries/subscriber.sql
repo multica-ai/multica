@@ -171,11 +171,14 @@ DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL, reason = EXCLUDED.re
 -- unsubscribed_at). scope='issue' keeps the opt-out from reaching descendants:
 -- future children of this issue are still allowed to subscribe the user.
 --
--- A member watching the issue's project has no row to retire, yet still hears
--- about the issue, so the opt-out is inserted for them. An existing tombstone
--- is left as it is: a 'subtree' opt-out must not be narrowed to 'issue'.
--- Members with neither a row nor a project subscription get nothing, so
--- leaving an issue you never watched does not block later auto-subscribes.
+-- A member watching the issue's project or its direct parent has no row on
+-- this issue to retire, yet still hears about it, so an issue-scoped opt-out
+-- is inserted for them with created_at = unsubscribed_at (so
+-- UndoIssueUnsubscribe removes the synthetic row instead of creating a direct
+-- child subscription). An existing tombstone is left as it is: a 'subtree'
+-- opt-out must not be narrowed to 'issue'. Members with neither a row, a
+-- project subscription, nor an active direct-parent subscription get nothing,
+-- so leaving an issue you never watched does not block later auto-subscribes.
 WITH retired AS (
     UPDATE issue_subscriber
     SET unsubscribed_at = now(), opt_out_scope = 'issue'
@@ -185,14 +188,26 @@ WITH retired AS (
       AND issue_subscriber.unsubscribed_at IS NULL
     RETURNING issue_subscriber.issue_id
 )
-INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
-SELECT i.id, 'member', ps.user_id, 'manual', now(), 'issue'
+INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, created_at, unsubscribed_at, opt_out_scope)
+SELECT i.id, 'member', sqlc.arg(user_id), 'manual', now(), now(), 'issue'
 FROM issue i
-JOIN project_subscriber ps
-  ON ps.project_id = i.project_id AND ps.workspace_id = i.workspace_id
 WHERE i.id = sqlc.arg(issue_id)
   AND sqlc.arg(user_type)::text = 'member'
-  AND ps.user_id = sqlc.arg(user_id)
+  AND (
+      EXISTS (
+          SELECT 1 FROM project_subscriber ps
+          WHERE ps.project_id = i.project_id
+            AND ps.workspace_id = i.workspace_id
+            AND ps.user_id = sqlc.arg(user_id)
+      )
+      OR EXISTS (
+          SELECT 1 FROM issue_subscriber parent_sub
+          WHERE parent_sub.issue_id = i.parent_issue_id
+            AND parent_sub.user_type = 'member'
+            AND parent_sub.user_id = sqlc.arg(user_id)
+            AND parent_sub.unsubscribed_at IS NULL
+      )
+  )
   AND NOT EXISTS (SELECT 1 FROM retired)
   AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = sqlc.arg(issue_id) FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO NOTHING;
@@ -204,11 +219,11 @@ ON CONFLICT (issue_id, user_type, user_id) DO NOTHING;
 --
 --   * a retired row keeps its reason (creator, commenter, delegated, ...), so
 --     it is reactivated as it stands;
---   * a tombstone the opt-out itself inserted for a project watcher has no
---     subscription behind it, so it is deleted and the project covers the
---     issue again. RemoveIssueSubscriber writes such a row in one statement,
---     which is why its created_at equals its unsubscribed_at; a retired row
---     was created before it was retired.
+--   * a tombstone the opt-out itself inserted for a project or direct-parent
+--     watcher has no direct subscription behind it, so it is deleted and the
+--     project or parent covers the issue again. RemoveIssueSubscriber writes
+--     such a row in one statement with created_at = unsubscribed_at; a retired
+--     row was created before it was retired.
 --
 -- Subtree opt-outs are not undone here: they cover descendants and future
 -- children, which one issue's row cannot restore.
@@ -315,11 +330,20 @@ SELECT * FROM issue_subscriber
 WHERE issue_id = $1 AND unsubscribed_at IS NULL
 ORDER BY created_at;
 
--- name: ListIssueSubscriberOptOutMemberIDs :many
-SELECT user_id FROM issue_subscriber
-WHERE issue_id = $1
-  AND user_type = 'member'
-  AND unsubscribed_at IS NOT NULL;
+-- name: ListParentSubscribersForChild :many
+-- Active subscribers of parent_issue_id, excluding anyone who explicitly opted
+-- out of child_issue_id (either 'issue' or 'subtree' scope).
+SELECT s.* FROM issue_subscriber s
+WHERE s.issue_id = sqlc.arg(parent_issue_id)
+  AND s.unsubscribed_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_subscriber opt
+      WHERE opt.issue_id = sqlc.arg(child_issue_id)
+        AND opt.user_type = s.user_type
+        AND opt.user_id = s.user_id
+        AND opt.unsubscribed_at IS NOT NULL
+  )
+ORDER BY s.created_at;
 
 -- name: ListSubscribedIssueIDs :many
 -- Every issue in the workspace the member actively subscribes to; opt-out

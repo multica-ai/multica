@@ -101,6 +101,71 @@ func TestUndoUnsubscribeRestoresTheSubscription(t *testing.T) {
 		}
 	})
 
+	t.Run("parent watcher", func(t *testing.T) {
+		var child IssueResponse
+		createReq := asUser(newRequest(http.MethodPost, "/api/issues", map[string]any{
+			"title":           "child for parent-watcher undo",
+			"parent_issue_id": f.secretIssue,
+		}), testUserID)
+		testutil.Call(t, testHandler.CreateIssue, createReq).Want(http.StatusCreated).JSON(&child)
+		t.Cleanup(func() {
+			testPool.Exec(context.Background(), `DELETE FROM issue_subscriber WHERE issue_id = $1`, child.ID)
+			testPool.Exec(context.Background(), `DELETE FROM issue WHERE id = $1`, child.ID)
+		})
+
+		// Ensure testUserID watches only the parent (no project subscription, no
+		// direct row on the child).
+		testPool.Exec(ctx, `DELETE FROM project_subscriber WHERE project_id = $1 AND user_id = $2`, f.projectID, testUserID)
+		testPool.Exec(ctx, `DELETE FROM issue_subscriber WHERE issue_id = $1 AND user_id = $2`, child.ID, testUserID)
+		testPool.Exec(ctx, `
+			INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason)
+			VALUES ($1, 'member', $2, 'manual')
+			ON CONFLICT (issue_id, user_type, user_id) DO UPDATE SET unsubscribed_at = NULL, opt_out_scope = NULL
+		`, f.secretIssue, testUserID)
+
+		childPath := "/api/issues/" + child.ID
+		callChild := func(h http.HandlerFunc, path, userID string) *testutil.Response {
+			t.Helper()
+			req := withURLParam(asUser(newRequest(http.MethodPost, path, nil), userID), "id", child.ID)
+			return testutil.Call(t, h, req)
+		}
+
+		callChild(testHandler.UnsubscribeFromIssue, childPath+"/unsubscribe", testUserID).Want(http.StatusOK)
+
+		var scope string
+		var synthetic bool
+		if err := testPool.QueryRow(ctx, `
+			SELECT opt_out_scope, created_at = unsubscribed_at
+			FROM issue_subscriber
+			WHERE issue_id = $1 AND user_type = 'member' AND user_id = $2 AND unsubscribed_at IS NOT NULL
+		`, child.ID, testUserID).Scan(&scope, &synthetic); err != nil {
+			t.Fatalf("expected synthetic opt-out tombstone on child for parent-only watcher: %v", err)
+		}
+		if scope != "issue" || !synthetic {
+			t.Fatalf("tombstone scope=%q synthetic=%v, want issue and created_at=unsubscribed_at", scope, synthetic)
+		}
+
+		var undoBody map[string]any
+		callChild(testHandler.UndoUnsubscribeFromIssue, childPath+"/unsubscribe/undo", testUserID).Want(http.StatusOK).JSON(&undoBody)
+		if undoBody["subscribed"] != false || undoBody["reason"] != "" {
+			t.Fatalf("undo answered %v, want subscribed=false and empty reason", undoBody)
+		}
+
+		var childRows int
+		if err := testPool.QueryRow(ctx, `
+			SELECT count(*) FROM issue_subscriber
+			WHERE issue_id = $1 AND user_type = 'member' AND user_id = $2
+		`, child.ID, testUserID).Scan(&childRows); err != nil {
+			t.Fatal(err)
+		}
+		if childRows != 0 {
+			t.Fatalf("undo left %d issue_subscriber rows on child; want 0", childRows)
+		}
+
+		// A second undo has nothing left to revert.
+		callChild(testHandler.UndoUnsubscribeFromIssue, childPath+"/unsubscribe/undo", testUserID).Want(http.StatusConflict)
+	})
+
 	t.Run("nothing to undo", func(t *testing.T) {
 		undo(f.insider, http.StatusConflict)
 	})

@@ -350,33 +350,6 @@ func (q *Queries) IsIssueSubscriber(ctx context.Context, arg IsIssueSubscriberPa
 	return subscribed, err
 }
 
-const listIssueSubscriberOptOutMemberIDs = `-- name: ListIssueSubscriberOptOutMemberIDs :many
-SELECT user_id FROM issue_subscriber
-WHERE issue_id = $1
-  AND user_type = 'member'
-  AND unsubscribed_at IS NOT NULL
-`
-
-func (q *Queries) ListIssueSubscriberOptOutMemberIDs(ctx context.Context, issueID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listIssueSubscriberOptOutMemberIDs, issueID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var user_id pgtype.UUID
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listIssueSubscribers = `-- name: ListIssueSubscribers :many
 SELECT issue_id, user_type, user_id, reason, created_at, unsubscribed_at, opt_out_scope FROM issue_subscriber
 WHERE issue_id = $1 AND unsubscribed_at IS NULL
@@ -385,6 +358,55 @@ ORDER BY created_at
 
 func (q *Queries) ListIssueSubscribers(ctx context.Context, issueID pgtype.UUID) ([]IssueSubscriber, error) {
 	rows, err := q.db.Query(ctx, listIssueSubscribers, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueSubscriber{}
+	for rows.Next() {
+		var i IssueSubscriber
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.UserType,
+			&i.UserID,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.UnsubscribedAt,
+			&i.OptOutScope,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listParentSubscribersForChild = `-- name: ListParentSubscribersForChild :many
+SELECT s.issue_id, s.user_type, s.user_id, s.reason, s.created_at, s.unsubscribed_at, s.opt_out_scope FROM issue_subscriber s
+WHERE s.issue_id = $1
+  AND s.unsubscribed_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_subscriber opt
+      WHERE opt.issue_id = $2
+        AND opt.user_type = s.user_type
+        AND opt.user_id = s.user_id
+        AND opt.unsubscribed_at IS NOT NULL
+  )
+ORDER BY s.created_at
+`
+
+type ListParentSubscribersForChildParams struct {
+	ParentIssueID pgtype.UUID `json:"parent_issue_id"`
+	ChildIssueID  pgtype.UUID `json:"child_issue_id"`
+}
+
+// Active subscribers of parent_issue_id, excluding anyone who explicitly opted
+// out of child_issue_id (either 'issue' or 'subtree' scope).
+func (q *Queries) ListParentSubscribersForChild(ctx context.Context, arg ListParentSubscribersForChildParams) ([]IssueSubscriber, error) {
+	rows, err := q.db.Query(ctx, listParentSubscribersForChild, arg.ParentIssueID, arg.ChildIssueID)
 	if err != nil {
 		return nil, err
 	}
@@ -529,29 +551,41 @@ const removeIssueSubscriber = `-- name: RemoveIssueSubscriber :exec
 WITH retired AS (
     UPDATE issue_subscriber
     SET unsubscribed_at = now(), opt_out_scope = 'issue'
-    WHERE issue_subscriber.issue_id = $1
-      AND issue_subscriber.user_type = $2
-      AND issue_subscriber.user_id = $3
+    WHERE issue_subscriber.issue_id = $2
+      AND issue_subscriber.user_type = $3
+      AND issue_subscriber.user_id = $1
       AND issue_subscriber.unsubscribed_at IS NULL
     RETURNING issue_subscriber.issue_id
 )
-INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, unsubscribed_at, opt_out_scope)
-SELECT i.id, 'member', ps.user_id, 'manual', now(), 'issue'
+INSERT INTO issue_subscriber (issue_id, user_type, user_id, reason, created_at, unsubscribed_at, opt_out_scope)
+SELECT i.id, 'member', $1, 'manual', now(), now(), 'issue'
 FROM issue i
-JOIN project_subscriber ps
-  ON ps.project_id = i.project_id AND ps.workspace_id = i.workspace_id
-WHERE i.id = $1
-  AND $2::text = 'member'
-  AND ps.user_id = $3
+WHERE i.id = $2
+  AND $3::text = 'member'
+  AND (
+      EXISTS (
+          SELECT 1 FROM project_subscriber ps
+          WHERE ps.project_id = i.project_id
+            AND ps.workspace_id = i.workspace_id
+            AND ps.user_id = $1
+      )
+      OR EXISTS (
+          SELECT 1 FROM issue_subscriber parent_sub
+          WHERE parent_sub.issue_id = i.parent_issue_id
+            AND parent_sub.user_type = 'member'
+            AND parent_sub.user_id = $1
+            AND parent_sub.unsubscribed_at IS NULL
+      )
+  )
   AND NOT EXISTS (SELECT 1 FROM retired)
-  AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM issue locked WHERE locked.id = $2 FOR KEY SHARE)
 ON CONFLICT (issue_id, user_type, user_id) DO NOTHING
 `
 
 type RemoveIssueSubscriberParams struct {
+	UserID   pgtype.UUID `json:"user_id"`
 	IssueID  pgtype.UUID `json:"issue_id"`
 	UserType string      `json:"user_type"`
-	UserID   pgtype.UUID `json:"user_id"`
 }
 
 // Leave THIS issue only. Tombstone rather than delete, so auto-subscribe rules
@@ -559,13 +593,16 @@ type RemoveIssueSubscriberParams struct {
 // unsubscribed_at). scope='issue' keeps the opt-out from reaching descendants:
 // future children of this issue are still allowed to subscribe the user.
 //
-// A member watching the issue's project has no row to retire, yet still hears
-// about the issue, so the opt-out is inserted for them. An existing tombstone
-// is left as it is: a 'subtree' opt-out must not be narrowed to 'issue'.
-// Members with neither a row nor a project subscription get nothing, so
-// leaving an issue you never watched does not block later auto-subscribes.
+// A member watching the issue's project or its direct parent has no row on
+// this issue to retire, yet still hears about it, so an issue-scoped opt-out
+// is inserted for them with created_at = unsubscribed_at (so
+// UndoIssueUnsubscribe removes the synthetic row instead of creating a direct
+// child subscription). An existing tombstone is left as it is: a 'subtree'
+// opt-out must not be narrowed to 'issue'. Members with neither a row, a
+// project subscription, nor an active direct-parent subscription get nothing,
+// so leaving an issue you never watched does not block later auto-subscribes.
 func (q *Queries) RemoveIssueSubscriber(ctx context.Context, arg RemoveIssueSubscriberParams) error {
-	_, err := q.db.Exec(ctx, removeIssueSubscriber, arg.IssueID, arg.UserType, arg.UserID)
+	_, err := q.db.Exec(ctx, removeIssueSubscriber, arg.UserID, arg.IssueID, arg.UserType)
 	return err
 }
 
@@ -645,11 +682,11 @@ type UndoIssueUnsubscribeRow struct {
 //
 //   - a retired row keeps its reason (creator, commenter, delegated, ...), so
 //     it is reactivated as it stands;
-//   - a tombstone the opt-out itself inserted for a project watcher has no
-//     subscription behind it, so it is deleted and the project covers the
-//     issue again. RemoveIssueSubscriber writes such a row in one statement,
-//     which is why its created_at equals its unsubscribed_at; a retired row
-//     was created before it was retired.
+//   - a tombstone the opt-out itself inserted for a project or direct-parent
+//     watcher has no direct subscription behind it, so it is deleted and the
+//     project or parent covers the issue again. RemoveIssueSubscriber writes
+//     such a row in one statement with created_at = unsubscribed_at; a retired
+//     row was created before it was retired.
 //
 // Subtree opt-outs are not undone here: they cover descendants and future
 // children, which one issue's row cannot restore.
