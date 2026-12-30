@@ -991,6 +991,40 @@ describe("ApiClient schema fallback", () => {
     });
   });
 
+  describe("linked chat accounts", () => {
+    const client = new ApiClient("https://api.example.test");
+
+    it("keeps a link's preview readable when optional fields are missing", async () => {
+      stubFetchJson({ channel_user_id: "T-1", workspace_name: "Acme", extra: true });
+      await expect(client.previewChannelBinding("wecom", "tok")).resolves.toMatchObject({
+        channel_user_id: "T-1",
+        channel_user_name: "",
+        workspace_name: "Acme",
+        agent_name: "",
+      });
+    });
+
+    it("falls back safely on malformed responses", async () => {
+      stubFetchJson({ channel_user_id: 1 });
+      await expect(client.previewChannelBinding("slack", "tok")).resolves.toEqual({
+        channel_user_id: "",
+        channel_user_name: "",
+        workspace_name: "",
+        agent_name: "",
+      });
+      stubFetchJson({ bindings: "none" });
+      await expect(client.listMyChannelBindings()).resolves.toEqual({ bindings: [] });
+    });
+
+    it("keeps an account on a platform this client does not know", async () => {
+      stubFetchJson({ bindings: [{ id: "b1", channel_type: "matrix", channel_user_id: "@ada" }] });
+      const { bindings } = await client.listMyChannelBindings();
+      expect(bindings).toMatchObject([
+        { id: "b1", channel_type: "matrix", channel_user_id: "@ada", agent_name: "", bound_at: "" },
+      ]);
+    });
+  });
+
   describe("listDingTalkGroups", () => {
     it("preserves bot activity metadata for each group relationship", async () => {
       stubFetchJson({
