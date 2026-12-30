@@ -201,7 +201,7 @@ function BindBody({ platform, token }: { platform: ChannelBindingPlatform; token
 /** Names wrap instead of truncating: they are what the user is confirming. */
 function DetailRow({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-6 py-2.5">
+    <div className="flex items-start justify-between gap-6 py-2">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-right break-words">{children}</dd>
     </div>

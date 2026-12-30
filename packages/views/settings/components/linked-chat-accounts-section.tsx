@@ -63,7 +63,7 @@ export function LinkedChatAccountsSection() {
       {data ? (
         <SettingsCard>
           {data.bindings.length === 0 ? (
-            <p className="px-4 py-3.5 text-body text-muted-foreground">
+            <p className="flex min-h-14 items-center px-4 py-3 text-body text-muted-foreground">
               {t(($) => $.account.linked_chats.empty)}
             </p>
           ) : (
