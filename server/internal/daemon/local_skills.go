@@ -708,9 +708,21 @@ func loadRuntimeLocalSkillBundle(provider, skillKey string) (*runtimeLocalSkillB
 			if !strings.HasPrefix(key, root.keyPrefix) {
 				continue
 			}
-			rootKey = strings.TrimPrefix(key, root.keyPrefix)
+			// Re-normalize after stripping the plugin prefix: keys such as
+			// "<plugin>:../sibling", "<plugin>:..", or "<plugin>:" pass the
+			// initial normalizeLocalSkillKey because "<plugin>:.." looks like a
+			// single path segment until the prefix is removed.
+			normalizedRootKey, keyErr := normalizeLocalSkillKey(strings.TrimPrefix(key, root.keyPrefix))
+			if keyErr != nil {
+				return nil, true, fmt.Errorf("invalid skill key")
+			}
+			rootKey = normalizedRootKey
 		}
 		skillDir := filepath.Join(root.path, filepath.FromSlash(rootKey))
+		rel, relErr := filepath.Rel(root.path, skillDir)
+		if relErr != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, true, fmt.Errorf("invalid skill key")
+		}
 		info, err := os.Stat(skillDir)
 		if err != nil {
 			// IsNotExist => this root simply lacks the skill, try the next.

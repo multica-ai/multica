@@ -255,6 +255,48 @@ func TestListRuntimeLocalSkills_ClaudeEnabledPlugin(t *testing.T) {
 	}
 }
 
+func TestLoadRuntimeLocalSkillBundle_ClaudePluginRejectsPrefixTraversal(t *testing.T) {
+	home := t.TempDir()
+	redirectTestHome(t, home)
+	installPath := writeTestClaudePlugin(t, home, "paper-desktop@paper", "paper-desktop", true)
+
+	// Place SKILL.md files outside <installPath>/skills and at <installPath>/skills itself.
+	writeTestLocalSkill(t, installPath, "sibling-secret", map[string]string{
+		"SKILL.md": "---\nname: Secret Sibling\n---\nsecret sibling content\n",
+	})
+	if err := os.WriteFile(filepath.Join(installPath, "SKILL.md"), []byte("---\nname: Plugin Root\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skillsRoot := filepath.Join(installPath, "skills")
+	if err := os.MkdirAll(skillsRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillsRoot, "SKILL.md"), []byte("---\nname: Skills Root\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, key := range []string{
+		"paper-desktop:../sibling-secret",
+		"paper-desktop:..",
+		"paper-desktop:.",
+		"paper-desktop:",
+		"paper-desktop:/etc/passwd",
+	} {
+		t.Run(key, func(t *testing.T) {
+			bundle, supported, err := loadRuntimeLocalSkillBundle("claude", key)
+			if !supported {
+				t.Fatal("claude should be supported")
+			}
+			if err == nil {
+				t.Fatalf("loadRuntimeLocalSkillBundle(%q) unexpectedly succeeded: %#v", key, bundle)
+			}
+			if bundle != nil {
+				t.Fatalf("expected nil bundle for %q, got %#v", key, bundle)
+			}
+		})
+	}
+}
+
 func TestListRuntimeLocalSkills_ClaudeDisabledPluginIsHidden(t *testing.T) {
 	home := t.TempDir()
 	redirectTestHome(t, home)
