@@ -78,18 +78,18 @@ function CommentMcpBadgeInner({
   return (
     <Tooltip>
       <TooltipTrigger render={trigger} />
-      <TooltipContent side="top" className="max-w-72">
-        <div className="flex items-center gap-1.5 font-medium">
+      <TooltipContent side="top" className="max-w-72 flex-col items-start gap-0">
+        <div className="flex max-w-full items-center gap-1.5 font-medium">
           <Plug className="size-3 shrink-0" aria-hidden="true" />
           <span>{t(($) => $.comment.mcp_source.tooltip_title)}</span>
         </div>
         {clientLabel ? (
-          <div className="mt-0.5 text-micro opacity-80">
+          <div className="mt-0.5 max-w-full text-micro opacity-80">
             {t(($) => $.comment.mcp_source.tooltip_client, { client: clientLabel })}
           </div>
         ) : null}
         {logsHref ? (
-          <div className="mt-1 inline-flex items-center gap-0.5 text-micro opacity-90">
+          <div className="mt-1 inline-flex max-w-full items-center gap-0.5 text-micro opacity-90">
             <span>{t(($) => $.comment.mcp_source.tooltip_view_log)}</span>
             <ArrowUpRight className="size-3 shrink-0" aria-hidden="true" />
           </div>

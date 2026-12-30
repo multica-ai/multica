@@ -609,11 +609,11 @@ function TaskTitle({ task, title }: { task: AgentTask; title: string }) {
       <TooltipTrigger
         render={<span className="min-w-0 truncate text-body">{title}</span>}
       />
-      <TooltipContent className="max-w-md">
-        <div className="text-micro font-medium uppercase tracking-wider text-muted-foreground">
+      <TooltipContent className="max-w-[min(28rem,calc(100vw_-_1rem))] flex-col items-start gap-0">
+        <div className="max-w-full text-micro font-medium uppercase tracking-wider text-muted-foreground">
           {t(($) => $.tab_body.activity.triggered_by)}
         </div>
-        <div className="mt-0.5 whitespace-pre-wrap text-caption">
+        <div className="mt-0.5 max-w-full whitespace-pre-wrap text-caption">
           {task.trigger_summary}
         </div>
       </TooltipContent>

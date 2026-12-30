@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { TooltipProvider } from "@multica/ui/components/ui/tooltip";
 import { VirtuosoMockContext } from "react-virtuoso";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
@@ -94,12 +95,14 @@ function renderTab(performance = false, onViewAll = vi.fn()) {
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <NavigationProvider value={navigation}>
         <QueryClientProvider client={queryClient}>
-          <WorkspaceSlugProvider slug="acme">
-            {performance && <AgentPerformanceSummary agent={baseAgent} />}
-            <VirtuosoMockContext.Provider value={{ viewportHeight: 1600, itemHeight: 40 }}>
-              <WorkSections onViewAll={onViewAll} />
-            </VirtuosoMockContext.Provider>
-          </WorkspaceSlugProvider>
+          <TooltipProvider delay={0}>
+            <WorkspaceSlugProvider slug="acme">
+              {performance && <AgentPerformanceSummary agent={baseAgent} />}
+              <VirtuosoMockContext.Provider value={{ viewportHeight: 1600, itemHeight: 40 }}>
+                <WorkSections onViewAll={onViewAll} />
+              </VirtuosoMockContext.Provider>
+            </WorkspaceSlugProvider>
+          </TooltipProvider>
         </QueryClientProvider>
       </NavigationProvider>
     </I18nProvider>,
@@ -383,5 +386,42 @@ describe("AgentWorkSections failure label", () => {
     expect(label).toHaveClass("min-w-0", "truncate");
     expect(label).not.toHaveClass("shrink-0");
     expect(await screen.findByText("Issue issue-1")).toBeInTheDocument();
+  });
+});
+
+describe("AgentWorkSections trigger summary tooltip", () => {
+  it("stacks the triggered-by label and summary vertically", async () => {
+    const task: AgentTask = {
+      ...historyTask(0),
+      issue_id: "issue-1",
+      trigger_summary: "Assigned by Alice to investigate tooltip wrapping",
+    } as AgentTask;
+    agentTasksRef.current = () => Promise.resolve({ tasks: [task], nextCursor: null });
+    renderTab();
+
+    const trigger = await screen.findByText("Issue issue-1");
+    await act(async () => {
+      fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+      fireEvent.mouseEnter(trigger);
+      fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+      fireEvent.mouseMove(trigger);
+    });
+
+    const popup = document.querySelector("[data-slot='tooltip-content']") as HTMLElement | null;
+    expect(popup).not.toBeNull();
+    expect(popup).toHaveClass(
+      "flex-col",
+      "items-start",
+      "gap-0",
+      "wrap-anywhere",
+      "max-w-[min(28rem,calc(100vw_-_1rem))]",
+    );
+    const rows = Array.from(popup!.children).filter((el) => el.tagName === "DIV");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toHaveClass("max-w-full");
+    }
+    expect(rows[0]).toHaveTextContent("Triggered by");
+    expect(rows[1]).toHaveTextContent("Assigned by Alice to investigate tooltip wrapping");
   });
 });
