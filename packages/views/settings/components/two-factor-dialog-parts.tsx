@@ -27,6 +27,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@multica/ui/components/ui
 import { Download, Loader2 } from "@multica/ui/icons";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { cn } from "@multica/ui/lib/utils";
 import {
   TWO_FACTOR_METHOD_ICONS,
   TwoFactorCodeEntry,
@@ -62,11 +63,20 @@ export const SPINNER = (
 export function TwoFactorDialogShell({
   open,
   onOpenChange,
+  className,
+  ownCloseButton = false,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  children: (dialog: { setLocked: (locked: boolean) => void; close: () => void }) => ReactNode;
+  className?: string;
+  /** The content draws the close button itself; see `locked` for when to. */
+  ownCloseButton?: boolean;
+  children: (dialog: {
+    setLocked: (locked: boolean) => void;
+    locked: boolean;
+    close: () => void;
+  }) => ReactNode;
 }) {
   const [locked, setLocked] = useState(false);
   // A step that wants focus takes it. Otherwise it stays on the dialog: on the
@@ -83,10 +93,10 @@ export function TwoFactorDialogShell({
       <DialogContent
         ref={popupRef}
         initialFocus={popupRef}
-        className="sm:max-w-md"
-        showCloseButton={!locked}
+        className={cn("sm:max-w-md", className)}
+        showCloseButton={!ownCloseButton && !locked}
       >
-        {children({ setLocked, close: () => onOpenChange(false) })}
+        {children({ setLocked, locked, close: () => onOpenChange(false) })}
       </DialogContent>
     </Dialog>
   );
@@ -295,27 +305,18 @@ export function ProofInstruction({ method }: { method: TwoFactorMethod }) {
  * went wrong, and the other methods. It lines up with the dialog's title, and
  * the dialog's own button submits it.
  */
-export function ProofFields({
-  entry,
-  instruction = true,
-}: {
-  entry: TwoFactorProofEntry;
-  /** Off where the dialog's description already is the instruction. */
-  instruction?: boolean;
-}) {
+export function ProofFields({ entry }: { entry: TwoFactorProofEntry }) {
   const { method } = entry;
   if (method === null) return null;
   const Icon = TWO_FACTOR_METHOD_ICONS[method];
   return (
     <div className="flex w-full flex-col gap-3">
-      {instruction ? (
-        <p className="flex gap-3 text-body text-pretty text-muted-foreground">
-          <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0">
-            <ProofInstruction method={method} />
-          </span>
-        </p>
-      ) : null}
+      <p className="flex gap-3 text-body text-pretty text-muted-foreground">
+        <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0">
+          <ProofInstruction method={method} />
+        </span>
+      </p>
       {method === "passkey" ? null : (
         <div className={method === "totp" ? "self-start" : undefined}>
           <TwoFactorCodeEntry
