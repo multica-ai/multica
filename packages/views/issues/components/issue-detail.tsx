@@ -285,7 +285,10 @@ import { IssueTitle } from "./issue-title";
 import { AboveComposer, IssueUnsavedBar } from "./issue-unsaved-bar";
 import { useLiveDescriptionBackup } from "./use-live-description-backup";
 import { useT } from "../../i18n";
-import { useIssueDetailScrollRestore } from "../hooks/use-issue-detail-scroll-restore";
+import {
+  hasSavedIssueDetailScrollPosition,
+  useIssueDetailScrollRestore,
+} from "../hooks/use-issue-detail-scroll-restore";
 import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { captureCommentViewportAnchor, restoreCommentViewportAnchor, type CommentViewportAnchor } from "../utils/comment-viewport-anchor";
 import { revealPostedComment } from "../utils/reveal-posted-comment";
@@ -2735,6 +2738,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     nearTopOnly: isMobile,
     tailPending: timelineTailPending,
   });
+  const cancelJumpToLatest = jumpToLatest.cancel;
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
   const newComments = useNewCommentsWhileAway(normalizedTimeline, {
@@ -2895,6 +2899,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (index < 0) return;
 
     activeRevealRef.current?.stop();
+    cancelJumpToLatest();
     const request = pendingReveal;
     const findByCommentId = (commentId: string): HTMLElement | null => {
       const serverId = resolvedServerCommentId(commentId);
@@ -2923,7 +2928,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     if (!completed) {
       activeRevealRef.current = { request, stop };
     }
-  }, [pendingReveal, id, items]);
+  }, [pendingReveal, id, items, cancelJumpToLatest]);
   const jumpFlashTimerRef = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -2953,6 +2958,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } | null>(null);
   const jumpToThread = useCallback(
     (threadId: string) => {
+      cancelJumpToLatest();
       if (expandHandoffGroupFor(threadId)) {
         setPendingCommentJumpId(threadId);
         return;
@@ -2965,7 +2971,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       virtuosoRef.current?.scrollToIndex({ index, align: "start", offset: -16 });
       flashJumpTarget(threadId);
     },
-    [items, flashJumpTarget, expandHandoffGroupFor],
+    [cancelJumpToLatest, items, flashJumpTarget, expandHandoffGroupFor],
   );
   // Minimap / quote / activity jump to a reply. A reply's anchor exists only
   // while its thread is open and its handoff group is expanded, so first undo
@@ -2974,6 +2980,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // thread and align the reply.
   const jumpToReply = useCallback(
     (replyId: string) => {
+      cancelJumpToLatest();
       const rootId = replyToRoot.get(replyId);
       if (!rootId) return;
       const rootItem = ungroupedItems.find((it) => it.id === rootId);
@@ -2996,7 +3003,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
       setPendingTimelineJump({ issueId: id, rowId: rootId, flashId: replyId });
     },
-    [id, items, ungroupedItems, replyToRoot, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
+    [cancelJumpToLatest, id, items, ungroupedItems, replyToRoot, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
   );
   const jumpToMinimapTarget = useCallback(
     (commentId: string) =>
@@ -3008,6 +3015,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // obscuring layers and land via `jumpToMinimapTarget` instead of dropping the click.
   const jumpToComment = useCallback(
     (commentId: string) => {
+      cancelJumpToLatest();
       const expanded = expandHandoffGroupFor(commentId);
       const el = !expanded ? document.getElementById(`comment-${commentId}`) : null;
       const container = scrollContainerEl;
@@ -3020,7 +3028,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container.scrollTop = Math.max(0, container.scrollTop + (e.top - c.top) - 16);
       flashJumpTarget(commentId);
     },
-    [scrollContainerEl, flashJumpTarget, expandHandoffGroupFor, jumpToMinimapTarget],
+    [cancelJumpToLatest, scrollContainerEl, flashJumpTarget, expandHandoffGroupFor, jumpToMinimapTarget],
   );
   useEffect(() => {
     if (!pendingCommentJumpId || effectiveTimelineFilter === "activity") return;
@@ -3043,6 +3051,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   } | null>(null);
   const jumpToOpenQuestion = useCallback(
     (commentId: string) => {
+      cancelJumpToLatest();
       const rootId = replyToRoot.get(commentId) ?? commentId;
       const isReply = rootId !== commentId;
       const collapse = useCommentCollapseStore.getState();
@@ -3073,6 +3082,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       setPendingQuestionJump({ commentId, rootId, token: ++questionJumpTokenRef.current });
     },
     [
+      cancelJumpToLatest,
       id,
       ungroupedItems,
       replyToRoot,
@@ -3083,7 +3093,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       expandHandoffGroupFor,
     ],
   );
-  const cancelJumpToLatest = jumpToLatest.cancel;
   const handleJumpToOpenQuestion = useCallback(
     (commentId: string) => {
       cancelJumpToLatest();
@@ -3153,6 +3162,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // itself. A reply's folds are opened by jumpToReply.
   const jumpToPinnedComment = useCallback(
     (commentId: string) => {
+      cancelJumpToLatest();
       const expandedTopHandoff = expandHandoffGroupFor(commentId);
       if (!replyToRoot.has(commentId)) {
         const item = ungroupedItems.find((it) => it.id === commentId);
@@ -3169,7 +3179,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       }
       jumpToMinimapTarget(commentId);
     },
-    [id, ungroupedItems, effectiveTimelineFilter, replyToRoot, expandedResolved, toggleResolvedExpand, expandHandoffGroupFor, jumpToMinimapTarget],
+    [cancelJumpToLatest, id, ungroupedItems, effectiveTimelineFilter, replyToRoot, expandedResolved, toggleResolvedExpand, expandHandoffGroupFor, jumpToMinimapTarget],
   );
   // With comments that arrived while the reader was away, land on the first
   // of them so they read in order; otherwise go to the very end.
@@ -3198,6 +3208,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // the effect below land on the block once those changes commit.
   const jumpToRun = useCallback(
     (taskId: string) => {
+      cancelJumpToLatest();
       const groupId = processRowByTask.get(taskId);
       if (groupId) {
         expandActivityBlock(groupId);
@@ -3237,7 +3248,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (effectiveTimelineFilter === "activity") setTimelineFilter("all");
       setPendingTimelineJump({ issueId: id, rowId: rootItem.id, flashId, taskId });
     },
-    [id, ungroupedItems, commentRuns, processRowByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
+    [cancelJumpToLatest, id, ungroupedItems, commentRuns, processRowByTask, effectiveTimelineFilter, expandActivityBlock, expandedResolved, timelineView.threadReplies, toggleResolvedExpand, expandHandoffGroupFor],
   );
   // Look the row up after the expansion or filter switch commits: either can
   // insert rows and move it.
@@ -3652,6 +3663,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useEffect(() => {
     const container = scrollContainerEl;
     if (!findReveal || !container) return;
+    cancelJumpToLatest();
     const index = items.findIndex(
       (it) =>
         it.id === findReveal.unit.itemId ||
@@ -3674,7 +3686,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container, virtualizer: virtuosoRef.current, index, commentId: findReveal.unit.anchorId,
       onComplete: finish,
     });
-  }, [findReveal, items, scrollContainerEl, expandHandoffGroupFor]);
+  }, [findReveal, items, scrollContainerEl, expandHandoffGroupFor, cancelJumpToLatest]);
 
   const descEditorRef = useRef<ContentEditorRef>(null);
   const descSave = useIssueTextSave(id, "description", issue);
@@ -3758,6 +3770,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const locateOrigin = useCallback(
     (origin: DeliverableOrigin) => {
       if (origin.kind === "description") {
+        cancelJumpToLatest();
         scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
@@ -3769,7 +3782,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
       }));
     },
-    [scrollContainerEl, id, linkedCommentId, linkedRequestToken],
+    [cancelJumpToLatest, scrollContainerEl, id, linkedCommentId, linkedRequestToken],
   );
 
   // Identifier form, like the issue's own copy link: a pasted link should say
@@ -4043,19 +4056,136 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
 
   useRightSidebarShortcut(rightSidebarShortcutTargetRef, handleToggleSidebar);
 
+  const scrollRestoreKey = `${wsId}:${id}`;
   useIssueDetailScrollRestore({
-    restoreKey: `${wsId}:${id}`,
+    restoreKey: scrollRestoreKey,
     scrollContainerEl,
     ready: !!issue && !loading && !timelineLoading,
     // Comment landings and semantic reading anchors own their scroll. Pixel
     // restoration still covers positions outside the discussion (description,
     // sub-issues) and adapters without a saved timeline anchor.
-    // A peek always opens at the top: it is a glance, not a place to return to.
+    // A peek does not inherit or save the full page's scroll position: it is
+    // a glance, not a place to return to.
     disabled: isPeek || pendingHighlight || !!readingAnchor,
     // The tab memento's offset, when the platform serves one. It must win
     // over this hook's module-level map — see the parameter doc.
     overrideTop: restoredScrollTop,
   });
+
+  // On a plain open (no deep link, inbox highlight, app request landing, or
+  // restored visit position), land at the bottom once after the timeline loads
+  // so the latest comment and composer are immediately in view. Short pages
+  // that fit within one viewport skip the jump completely to avoid jitter, and
+  // any reader input before or during the settle window takes over immediately.
+  const plainOpenKey = `${wsId}:${scrollContainerKey}`;
+  const plainOpenVisitRef = useRef<{ key: string; hadSavedPosition: boolean } | null>(null);
+  if (plainOpenVisitRef.current?.key !== plainOpenKey) {
+    plainOpenVisitRef.current = {
+      key: plainOpenKey,
+      hadSavedPosition: !isPeek && hasSavedIssueDetailScrollPosition(scrollRestoreKey),
+    };
+  }
+  const plainOpenExcluded =
+    plainOpenVisitRef.current.hadSavedPosition ||
+    restoredScrollTop !== undefined ||
+    !!readingAnchor ||
+    landingAtMount ||
+    pendingHighlight ||
+    highlightRequestPending ||
+    !!highlightAppRequestId ||
+    !!appRequestLanding;
+  const plainOpenSettledKeyRef = useRef<string | null>(null);
+  const prevPlainOpenKeyRef = useRef(plainOpenKey);
+  const plainOpenDataReady = !!issue && !loading && timelineReady && !resolvingSubIssues;
+  const plainOpenTimelineReady =
+    items.length === 0 || timelineMeasured || !!timelineError || timelineTailPending;
+
+  useLayoutEffect(() => {
+    if (prevPlainOpenKeyRef.current !== plainOpenKey) {
+      prevPlainOpenKeyRef.current = plainOpenKey;
+      cancelJumpToLatest();
+    }
+  }, [plainOpenKey, cancelJumpToLatest]);
+
+  useLayoutEffect(() => {
+    if (
+      plainOpenExcluded ||
+      !!highlightCommentId ||
+      !!highlightAppRequestId ||
+      !!appRequestLanding
+    ) {
+      plainOpenSettledKeyRef.current = plainOpenKey;
+      cancelJumpToLatest();
+    }
+  }, [
+    plainOpenKey,
+    plainOpenExcluded,
+    highlightCommentId,
+    highlightAppRequestId,
+    highlightRequestToken,
+    appRequestLanding,
+    cancelJumpToLatest,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!scrollContainerEl || plainOpenExcluded) return;
+    if (plainOpenSettledKeyRef.current === plainOpenKey) return;
+    const isReady =
+      plainOpenDataReady &&
+      scrollContainerEl.clientHeight > 0 &&
+      (plainOpenTimelineReady ||
+        scrollContainerEl.scrollHeight - scrollContainerEl.clientHeight > 1);
+    if (isReady) return;
+    return listenForUserScroll(scrollContainerEl, () => {
+      plainOpenSettledKeyRef.current = plainOpenKey;
+    });
+  }, [
+    scrollContainerEl,
+    plainOpenKey,
+    plainOpenExcluded,
+    plainOpenDataReady,
+    plainOpenTimelineReady,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!scrollContainerEl || !plainOpenDataReady || plainOpenExcluded) return;
+    if (plainOpenSettledKeyRef.current === plainOpenKey) return;
+
+    const tryJump = (): boolean => {
+      if (plainOpenSettledKeyRef.current === plainOpenKey) return true;
+      if (scrollContainerEl.clientHeight <= 0) return false;
+      const hasOverflow =
+        scrollContainerEl.scrollHeight - scrollContainerEl.clientHeight > 1;
+      if (!plainOpenTimelineReady && !hasOverflow) return false;
+
+      plainOpenSettledKeyRef.current = plainOpenKey;
+      if (scrollContainerEl.scrollTop > 1) return true;
+      if (hasOverflow || timelineTailPending) {
+        jumpLatest();
+      }
+      return true;
+    };
+
+    if (tryJump()) return;
+    if (typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      if (tryJump()) observer.disconnect();
+    });
+    observer.observe(scrollContainerEl);
+    for (const child of Array.from(scrollContainerEl.children)) {
+      observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [
+    scrollContainerEl,
+    plainOpenKey,
+    plainOpenDataReady,
+    plainOpenTimelineReady,
+    plainOpenExcluded,
+    timelineTailPending,
+    jumpLatest,
+  ]);
 
   const issueClosed = !!issue && ["done", "closed"].includes(resolveStatusCategory(issue.status));
   const sidebarAddables = useIssueSidebarAddables({
