@@ -6,5 +6,8 @@
   "exports": {
     "./web-storage": "./web-storage.ts",
     "./react-console-guard": "./react-console-guard.ts"
+  },
+  "devDependencies": {
+    "vitest": "catalog:"
   }
 }
