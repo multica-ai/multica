@@ -107,4 +107,28 @@ describe("ThinkingPicker", () => {
     fireEvent.click(screen.getByRole("button"));
     expect(screen.queryByRole("button", { name: "Follow CLI config" })).toBeNull();
   });
+
+  it("shows inherited model level when empty and restores it via clear action", () => {
+    const { rerender, onChange } = renderPicker({
+      value: "",
+      inheritedLevelLabel: "High",
+    });
+    expect(screen.getAllByText("High (from model)").length).toBeGreaterThan(0);
+
+    rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <ThinkingPicker
+          value="low"
+          levels={CODEX_LEVELS}
+          canEdit
+          inheritedLevelLabel="High"
+          onChange={onChange}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getAllByText("Low").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button", { name: "Restore model level High" }));
+    expect(onChange).toHaveBeenCalledWith("");
+  });
 });
