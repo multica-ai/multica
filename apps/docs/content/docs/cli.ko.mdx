@@ -303,6 +303,8 @@ multica chat wakeup list
 
 조건은 `--until-issue`와 `--state` 또는 `--status`, `--until-children-done`과 선택 사항인 `--stage`, `--until-pr`, `--until-run`, `--until-reply`와 선택 사항인 `--from <user-id>`를 지원합니다. PR 조건은 이 워크스페이스에 미러링된 GitHub PR을 `owner/repo#N[:merged|closed|checks]` 형식으로 지정합니다. `checks`는 현재 head의 검사가 성공 또는 실패로 끝날 때까지 기다립니다. `checks` 조건은 서버가 GitHub에서 CI 상태를 읽을 수 있을 때만 만들 수 있습니다. 자체 호스팅 서버에는 `GITHUB_APP_ID`와 `GITHUB_APP_PRIVATE_KEY`가 필요합니다([GitHub 연동](/github-integration) 참고). 생성 시 이미 끝난 검사 결과는 기준으로 기록되며 그 결과만으로 에이전트를 즉시 깨우지는 않습니다.
 
+`--until-issues MUL-123,MUL-124 --state ready`로 태스크 1~50개를 추적할 수 있습니다. 기본적으로 첫 번째 차단 상태(`blocked` 또는 `awaiting_decision`)가 감지되면 대기가 끝납니다. `--continue-on-blocked`를 추가하면 새로 차단된 태스크마다 한 번씩 알리고 원래 기한을 유지한 채 모든 태스크가 목표 상태에 도달할 때까지 기다립니다. 최종 보고만 필요하면 `--wake-on-blocked=false`를 사용하세요.
+
 `list`, `get <id>`로 조회하고 `cancel <id>`로 취소하세요. 주기적 확인 실행에서는 `checkin <id> --note "..."`으로 답변 없이 상황을 기록할 수 있습니다. 목표를 달성하면 `finish <id>`로 확인을 끝냅니다. 기한에 도달한 마지막 실행은 반드시 보고해야 하며 조용히 체크인할 수 없습니다.
 
 ## 에이전트와 스킬
@@ -639,7 +641,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | `chat` | `history` | 현재 채팅의 최근 메시지 읽기 | `--limit`, `--before`, `--around`, `--window` |
 | | `thread [id]` | 현재 Slack 채널의 스레드 읽기 | `--limit`, `--before` |
 | | `search <query>` | [현재 채팅에 저장된 메시지 검색](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--wake-on-blocked`, `--continue-on-blocked`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | 읽음으로 표시하지 않고 [알림 목록 보기](/inbox). `--archived` 또는 `--snoozed`는 해당 목록을 보여 줌 | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` 또는 `json`); `--archived`는 모든 페이지를 읽음 |
 | | `count` | 이 워크스페이스와 소속된 각 워크스페이스의 읽지 않은 알림 수. 에이전트 실행에서는 해당 워크스페이스만 | `--output` |
 | | `read [<id>...]` | 알림을 읽음으로 표시(각 알림의 태스크 전체에 적용). 또는 한 태스크의 모든 알림, 또는 전체 | `--issue`, `--all` (`--yes` 필요) |

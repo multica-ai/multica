@@ -53,7 +53,8 @@ func newChatWakeupCommand() *cobra.Command {
 		f.String("instruction-file", "", "Read the instruction from a UTF-8 file")
 		f.String("until-issue", "", "Condition: issue ISSUE reaches --state (or --status)")
 		f.String("until-issues", "", "Condition: comma-separated issues (IDs or identifiers, up to 50) all reach --state (or --status)")
-		f.Bool("wake-on-blocked", true, "With --until-issues: wake early if any watched issue enters blocked or awaiting_decision")
+		f.Bool("wake-on-blocked", true, "With --until-issues: wake early if any issue is blocked or awaiting_decision (ends the wait by default)")
+		f.Bool("continue-on-blocked", false, "With --until-issues and --wake-on-blocked: report new blockers and keep waiting for all issues until the original deadline")
 		f.String("state", "", "With --until-issue / --until-issues: ready (in_review or a done/closed category), done, ended (done or cancelled), in_review or blocked. Default: done with --until-issue, ready with --until-issues")
 		f.String("status", "", "With --until-issue / --until-issues: one exact status key instead of --state")
 		f.String("until-children-done", "", "Condition: every sub-issue of ISSUE is closed (or those up to --stage)")
@@ -233,6 +234,11 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 	status, _ := cmd.Flags().GetString("status")
 	untilIssue, _ := cmd.Flags().GetString("until-issue")
 	untilIssues, _ := cmd.Flags().GetString("until-issues")
+	wakeOnBlocked, _ := cmd.Flags().GetBool("wake-on-blocked")
+	continueOnBlocked, _ := cmd.Flags().GetBool("continue-on-blocked")
+	if continueOnBlocked && (untilIssues == "" || !wakeOnBlocked) {
+		return nil, fmt.Errorf("--continue-on-blocked requires --until-issues and --wake-on-blocked")
+	}
 	if untilIssue != "" {
 		id, err := issueID(untilIssue)
 		if err != nil {
@@ -268,11 +274,13 @@ func chatWakeupConditionFromFlags(ctx context.Context, cmd *cobra.Command, clien
 		if len(ids) == 0 {
 			return nil, fmt.Errorf("--until-issues requires at least one issue identifier or UUID")
 		}
-		wakeOnBlocked, _ := cmd.Flags().GetBool("wake-on-blocked")
 		c := map[string]any{
 			"type":            "issues",
 			"issue_ids":       ids,
 			"wake_on_blocked": wakeOnBlocked,
+		}
+		if continueOnBlocked {
+			c["continue_on_blocked"] = true
 		}
 		switch {
 		case state != "" && status != "":

@@ -303,6 +303,8 @@ Use exactly one `--until-*` condition, `--at` / `--after`, or `--every`. Creatio
 
 Conditions support `--until-issue` with `--state` or `--status`, `--until-children-done` with optional `--stage`, `--until-pr`, `--until-run`, and `--until-reply` with optional `--from <user-id>`. A PR condition uses a GitHub PR mirrored in this workspace: `owner/repo#N[:merged|closed|checks]`. `checks` waits for checks to finish on the current head, whether they pass or fail. A `checks` condition can be created only when the server reads CI status from GitHub; a self-hosted server needs `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` (see [GitHub integration](/github-integration)). An already-finished check result at creation is recorded as a baseline and does not immediately wake the agent.
 
+Use `--until-issues MUL-123,MUL-124 --state ready` to watch 1 to 50 issues. By default, the first blocker (`blocked` or `awaiting_decision`) ends the wait early. Add `--continue-on-blocked` to report each new blocker once and keep the same deadline for the final report. For the final report alone, use `--wake-on-blocked=false`.
+
 Use `list`, `get <id>`, or `cancel <id>` to inspect or cancel a wakeup. During a periodic check, `checkin <id> --note "..."` records a quiet update without sending a reply; `finish <id>` ends the check when its goal is met. The final deadline turn must report back and cannot check in quietly.
 
 ## Agents and skills
@@ -662,7 +664,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | `chat` | `history` | Read recent messages in the current chat | `--limit`, `--before`, `--around`, `--window` |
 | | `thread [id]` | Read a thread in the current Slack channel | `--limit`, `--before` |
 | | `search <query>` | [Find stored messages in the current chat](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | Manage follow-ups in the current chat run; see [Chat wakeups](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | Manage follow-ups in the current chat run; see [Chat wakeups](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--wake-on-blocked`, `--continue-on-blocked`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
 | `inbox` | `list` | [List your notifications](/inbox) without marking them read; `--archived` or `--snoozed` lists those instead | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` or `json`); `--archived` reads every page |
 | | `count` | Unread count in this workspace and in each of your workspaces; an agent run sees only its own workspace | `--output` |
 | | `read [<id>...]` | Mark notifications read, the whole issue for each; or every notification on one issue, or all | `--issue`, `--all` (needs `--yes`) |

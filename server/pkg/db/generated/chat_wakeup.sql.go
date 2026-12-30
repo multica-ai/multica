@@ -1076,31 +1076,34 @@ const recordChatWakeupFire = `-- name: RecordChatWakeupFire :one
 UPDATE chat_wakeup
 SET last_task_id = $1,
     last_fired_at = now(),
-    check_count = check_count + CASE WHEN kind = 'check' AND $2::text = '' THEN 1 ELSE 0 END,
-    status = CASE WHEN $2::text = '' THEN status ELSE $2::text END,
-    end_reason = CASE WHEN $2::text = '' THEN end_reason ELSE $3::text END,
-    ended_at = CASE WHEN $2::text = '' THEN ended_at ELSE now() END,
-    next_eval_at = $4,
+    condition_state = $2,
+    check_count = check_count + CASE WHEN kind = 'check' AND $3::text = '' THEN 1 ELSE 0 END,
+    status = CASE WHEN $3::text = '' THEN status ELSE $3::text END,
+    end_reason = CASE WHEN $3::text = '' THEN end_reason ELSE $4::text END,
+    ended_at = CASE WHEN $3::text = '' THEN ended_at ELSE now() END,
+    next_eval_at = $5,
     last_check_note = NULL,
     last_error = NULL,
     updated_at = now()
-WHERE id = $5
+WHERE id = $6
 RETURNING id, workspace_id, chat_session_id, agent_id, requester_id, source_task_id, source_message_id, title, instruction, kind, condition, condition_state, interval_seconds, fire_at, next_eval_at, expires_at, status, end_reason, ended_at, check_count, last_check_note, last_checked_at, last_checkin_task_id, last_task_id, last_fired_at, last_error, created_at, updated_at
 `
 
 type RecordChatWakeupFireParams struct {
-	TaskID     pgtype.UUID        `json:"task_id"`
-	EndStatus  string             `json:"end_status"`
-	EndReason  string             `json:"end_reason"`
-	NextEvalAt pgtype.Timestamptz `json:"next_eval_at"`
-	ID         pgtype.UUID        `json:"id"`
+	TaskID         pgtype.UUID        `json:"task_id"`
+	ConditionState string             `json:"condition_state"`
+	EndStatus      string             `json:"end_status"`
+	EndReason      string             `json:"end_reason"`
+	NextEvalAt     pgtype.Timestamptz `json:"next_eval_at"`
+	ID             pgtype.UUID        `json:"id"`
 }
 
-// One turn was started for this wakeup. A one-shot wakeup ends here; a check
-// stays active and is next evaluated at next_eval_at.
+// Checks and interim blocker reports stay active. Record the reported
+// blockers in the same transaction as the turn that reports them.
 func (q *Queries) RecordChatWakeupFire(ctx context.Context, arg RecordChatWakeupFireParams) (ChatWakeup, error) {
 	row := q.db.QueryRow(ctx, recordChatWakeupFire,
 		arg.TaskID,
+		arg.ConditionState,
 		arg.EndStatus,
 		arg.EndReason,
 		arg.NextEvalAt,

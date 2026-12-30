@@ -105,11 +105,12 @@ SET next_eval_at = @next_eval_at,
 WHERE id = @id AND status = 'active' AND updated_at = @expected_updated_at;
 
 -- name: RecordChatWakeupFire :one
--- One turn was started for this wakeup. A one-shot wakeup ends here; a check
--- stays active and is next evaluated at next_eval_at.
+-- Checks and interim blocker reports stay active. Record the reported
+-- blockers in the same transaction as the turn that reports them.
 UPDATE chat_wakeup
 SET last_task_id = @task_id,
     last_fired_at = now(),
+    condition_state = @condition_state,
     check_count = check_count + CASE WHEN kind = 'check' AND @end_status::text = '' THEN 1 ELSE 0 END,
     status = CASE WHEN @end_status::text = '' THEN status ELSE @end_status::text END,
     end_reason = CASE WHEN @end_status::text = '' THEN end_reason ELSE @end_reason::text END,
