@@ -410,9 +410,10 @@ func (b *traecliBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			b.cfg.Logger.Info("traecli session model set", "model", opts.Model)
 		}
 
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		streamingCurrentTurn.Store(true)

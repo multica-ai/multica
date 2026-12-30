@@ -437,10 +437,11 @@ func (b *mcodeBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// Steering opens only once the prompt is on the wire and closes as
 		// soon as it answers, so a supplement can never target setup or a
 		// finished turn.
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
 		_, err = c.requestAndNotifySent(runCtx, "session/prompt", map[string]any{
 			"sessionId": sessionID,
 			"prompt": []map[string]any{
-				{"type": "text", "text": prompt + mcpDropNotice},
+				{"type": "text", "text": turnPrompt + mcpDropNotice},
 			},
 		}, func() {
 			if opts.EnableTaskSupplement {

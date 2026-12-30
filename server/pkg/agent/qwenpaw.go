@@ -302,9 +302,10 @@ func (b *qwenpawBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		b.cfg.Logger.Info("qwenpaw session created", "session_id", sessionID)
 
 		// 3. Build the prompt content. If we have a system prompt, prepend it.
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		// 4. Send the prompt and wait for PromptResponse.

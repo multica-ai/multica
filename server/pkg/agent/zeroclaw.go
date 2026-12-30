@@ -496,9 +496,10 @@ func (b *zeroclawBackend) Execute(ctx context.Context, prompt string, opts ExecO
 		msgStream.send(Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 		b.cfg.Logger.Info("zeroclaw session ready", "session_id", sessionID)
 
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		streamingCurrentTurn.Store(true)

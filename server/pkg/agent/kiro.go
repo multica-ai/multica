@@ -462,9 +462,10 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 
 		applyKiroEffort(runCtx, c.request, b.cfg.Logger, sessionID, opts.ThinkingLevel)
 
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		promptBlocks := []map[string]any{
