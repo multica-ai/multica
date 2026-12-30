@@ -16,7 +16,7 @@
  * still owns the chrome (grabber, detents, drag-to-dismiss).
  */
 import { useCallback, useMemo } from "react";
-import { View } from "react-native";
+import { Platform, View, useWindowDimensions } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { EmojiKeyboard, type EmojiType } from "rn-emoji-keyboard";
@@ -67,9 +67,23 @@ export default function CommentEmojiPickerRoute() {
   );
 
   const theme = THEME[colorScheme];
+  const { height: windowHeight } = useWindowDimensions();
+  // Android formSheets measure nested flex children with an unbounded
+  // height, so the emoji grid grows to every row and clips the bottom
+  // search field that iOS shows. Pin the sheet body to the 0.6 detent
+  // and hide overflow so Categories stay on top and Search stays visible.
+  const androidSheetHeight =
+    Platform.OS === "android" ? Math.round(windowHeight * 0.52) : undefined;
 
   return (
-    <View className="flex-1">
+    <View
+      className={androidSheetHeight ? undefined : "flex-1"}
+      style={
+        androidSheetHeight
+          ? { height: androidSheetHeight, overflow: "hidden" }
+          : undefined
+      }
+    >
       <View className="px-4 pt-3 pb-2">
         <Text className="text-lg font-semibold text-foreground">
           {t("comments.add_reaction")}
@@ -81,6 +95,7 @@ export default function CommentEmojiPickerRoute() {
           enableSearchBar
           enableRecentlyUsed
           categoryPosition="top"
+          disableSafeArea={Platform.OS === "android"}
           theme={{
             backdrop: theme.background,
             knob: theme.mutedForeground,

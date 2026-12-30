@@ -10,12 +10,14 @@
  * `app/(app)/[workspace]/_layout.tsx` (assignee Stack.Screen sets
  * `headerShown: true` + `title`); the route file wires
  * `headerSearchBarOptions.onChangeText` to a local `query` state and passes
- * it in as the `query` prop. This body is just a FlatList — no chrome.
+ * it in as the `query` prop. Android formSheets do not render that native
+ * search bar, so this body draws its own search field in the list header.
  */
-import { useMemo } from "react";
-import { FlatList, Pressable, View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { FlatList, Platform, Pressable, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { TextField } from "@/components/ui/text-field";
+import { useQuery } from "@tanstack/react-query";
 import { useColorScheme } from "nativewind";
 import type {
   Agent,
@@ -67,6 +69,8 @@ function isRowSelected(value: AssigneeValue, row: Row): boolean {
 export function AssigneePickerBody({ value, query, onChange }: Props) {
   const wsId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const { t } = useT("issues");
+  const [androidQuery, setAndroidQuery] = useState("");
+  const effectiveQuery = Platform.OS === "android" ? androidQuery : query;
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
@@ -79,7 +83,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
       ),
     [agents],
   );
-  const listRef = useScrollToTopOnChange(query);
+  const listRef = useScrollToTopOnChange(effectiveQuery);
   const { colorScheme } = useColorScheme();
   // Tint color for the checkmark accessory. Project uses a monochrome
   // shadcn palette where `primary` is the canonical tint (near-black light /
@@ -89,7 +93,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
     colorScheme === "dark" ? THEME.dark.primary : THEME.light.primary;
 
   const rows = useMemo<Row[]>(() => {
-    const q = query.trim().toLowerCase();
+    const q = effectiveQuery.trim().toLowerCase();
     const matchName = (name: string) => !q || name.toLowerCase().includes(q);
 
     const memberRows: Row[] = [...members]
@@ -121,7 +125,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
       ...agentRows.filter((r) => !isRowSelected(value, r)),
       ...squadRows.filter((r) => !isRowSelected(value, r)),
     ];
-  }, [members, agents, squads, query, value]);
+  }, [members, agents, squads, effectiveQuery, value]);
 
   const isSelected = (row: Row) => isRowSelected(value, row);
 
@@ -134,10 +138,39 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
     else onChange({ type: "squad", id: row.squad.id });
   };
 
-  // FlatList is returned as the route's direct child so RNSScreenContentWrapper
-  // can find it as a direct subview and apply the iOS formSheet header offset.
-  // See react-native-screens#3634 — wrapping in a parent <View> hides the list
-  // from the native search and the rows render at y=0, overlapping the header.
+  // FlatList is returned as the route's direct child so
+  // RNSScreenContentWrapper can find it as a direct subview and apply the
+  // formSheet header offset. See react-native-screens#3634 — wrapping in a
+  // parent <View> hides the list from the native search and the rows render
+  // at y=0, overlapping the header. Android formSheets also drop sibling
+  // chrome around that list, so the search field lives in ListHeaderComponent.
+  const androidSearch =
+    Platform.OS === "android" ? (
+      <View className="border-b border-border px-4 pb-3 pt-2">
+        <View className="flex-row items-center gap-2">
+          <Ionicons
+            name="search"
+            size={18}
+            color={
+              colorScheme === "dark"
+                ? THEME.dark.mutedForeground
+                : THEME.light.mutedForeground
+            }
+          />
+          <TextField
+            value={androidQuery}
+            onChangeText={setAndroidQuery}
+            placeholder={t("picker.search_people")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoFocus
+            returnKeyType="search"
+            className="flex-1"
+          />
+        </View>
+      </View>
+    ) : null;
+
   return (
     <FlatList
       ref={listRef}
@@ -146,6 +179,7 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
+      ListHeaderComponent={androidSearch}
       keyExtractor={(row) => {
         if (row.kind === "unassigned") return "unassigned";
         if (row.kind === "member") return `m:${row.member.user_id}`;
