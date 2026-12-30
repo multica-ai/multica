@@ -187,7 +187,7 @@ export function ProjectFilter({
             variant="ghost"
             size="sm"
             aria-label={t(($) => $.filter.project_label)}
-            className="h-7 gap-1.5 px-2 text-body"
+            className="h-7 min-w-0 shrink gap-1.5 px-2 text-body"
           >
             {selected ? (
               <ProjectIcon project={selected} size="sm" />
@@ -253,7 +253,7 @@ export function SquadFilter({
             variant="ghost"
             size="sm"
             aria-label={t(($) => $.filter.attribution_label)}
-            className="h-7 gap-1.5 px-2 text-body"
+            className="h-7 min-w-0 shrink gap-1.5 px-2 text-body"
           >
             {selected ? (
               <ActorAvatarBase

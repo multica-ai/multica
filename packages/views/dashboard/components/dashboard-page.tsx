@@ -650,9 +650,10 @@ export function DashboardPage() {
     >
       {/* The two tabs are views of the same data, so they sit beside the
           title; both share the range and project filter, which is why the
-          filters live in the header and not inside a tab. */}
-      <PageHeader>
-        <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
+          filters live in the header and not inside a tab. A phone has no
+          room for both on one row, so there the filters wrap below the tabs. */}
+      <PageHeader className="max-md:h-auto max-md:flex-wrap max-md:gap-y-0">
+        <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch max-md:h-12">
           <h1 className="flex min-w-0 items-center gap-2 px-2 text-body font-medium">
             <BarChart3 aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate">{t(($) => $.title)}</span>
@@ -672,7 +673,10 @@ export function DashboardPage() {
             </TabsTrigger>
           </TabsList>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div
+          data-slot="dashboard-header-filters"
+          className="flex shrink-0 items-center gap-1 max-md:w-full max-md:pb-2"
+        >
           {tzLabel ? (
             <span className="mr-1 hidden text-caption text-muted-foreground lg:inline">
               {updatedLabel
@@ -715,7 +719,7 @@ export function DashboardPage() {
           <IconButton
             label={t(($) => $.header.refresh)}
             tooltipSide="bottom"
-            className="text-muted-foreground"
+            className="text-muted-foreground max-md:ml-auto"
             onClick={handleRefresh}
             disabled={isRefreshing}
           >

@@ -260,7 +260,7 @@ function LoginPageContent() {
 
   if (awaitingPrivateCliConfig) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center px-4">
         <Card className="w-full max-w-sm">
           <CardContent className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none text-muted-foreground" />
@@ -274,7 +274,7 @@ function LoginPageContent() {
 
   if (holdsExistingSession && existingSession === "ask" && user) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center px-4">
         <Card className="w-full max-w-sm">
           <CardHeader className="text-center">
             <CardTitle className="text-display-sm">
@@ -309,7 +309,7 @@ function LoginPageContent() {
   if (isDesktopHandoff && user && !holdsExistingSession) {
     if (desktopError) {
       return (
-        <div className="flex min-h-screen items-center justify-center">
+        <div className="flex min-h-screen items-center justify-center px-4">
           <Card className="w-full max-w-sm">
             <CardHeader className="text-center">
               <CardTitle className="text-display-sm">
@@ -322,7 +322,7 @@ function LoginPageContent() {
       );
     }
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex min-h-screen items-center justify-center px-4">
         <Card className="w-full max-w-sm">
           <CardHeader className="text-center">
             <CardTitle className="text-display-sm">

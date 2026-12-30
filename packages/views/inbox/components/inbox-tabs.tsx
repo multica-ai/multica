@@ -102,7 +102,7 @@ export function InboxTabs({
       role="tablist"
       aria-label={labels.inbox}
       onKeyDown={onKeyDown}
-      className={cn("relative flex min-w-0 items-center gap-0.5", section ? "-ml-1.5" : "-ml-2", className)}
+      className={cn("relative flex min-w-0 items-center gap-0.5", section && "-ml-1.5", className)}
     >
       {folds && (
         <motion.span

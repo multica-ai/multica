@@ -45,8 +45,10 @@ export function CollectionNameCell({
       ) : label}
       {badges}
       {description ? (
-        <span className="min-w-0 flex-1 basis-0 truncate text-muted-foreground">
-          {description}
+        // Below about three characters the ellipsis itself no longer fits and
+        // the text is cut mid-glyph, so the description gives way entirely.
+        <span className="@container min-w-0 flex-1 basis-0 text-muted-foreground">
+          <span className="hidden truncate @min-[3rem]:block">{description}</span>
         </span>
       ) : (
         <span className="flex-1" />

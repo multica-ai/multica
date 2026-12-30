@@ -88,7 +88,7 @@ export function CliAuthorizeCard({
   if (embedded) return sections;
 
   return (
-    <div className="flex min-h-svh items-center justify-center">
+    <div className="flex min-h-svh items-center justify-center px-4">
       <Card className="w-full max-w-sm">{sections}</Card>
     </div>
   );
