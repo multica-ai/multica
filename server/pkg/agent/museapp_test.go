@@ -1029,3 +1029,50 @@ func TestMuseAppPollFailureCancelsRemote(t *testing.T) {
 		t.Error("expected best-effort cancel on poll exhaustion")
 	}
 }
+
+func TestMuseAppReportsSessionIDMidRun(t *testing.T) {
+	fastMuseAppPolls(t)
+	for _, tc := range []struct {
+		name     string
+		resumeID string
+	}{
+		{name: "fresh_run"},
+		{name: "resumed_run", resumeID: "muse:prior-task"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeMuseAppReceptionist{
+				statuses:      []museappTaskStatus{{Status: "running"}},
+				cancelStopped: true,
+			}
+			srv := httptest.NewServer(fake.handler())
+			defer srv.Close()
+
+			b, err := New("museapp", museappTestConfig(t, srv.URL, "sekret"))
+			if err != nil {
+				t.Fatalf("New(museapp) = %v", err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			sess, err := b.Execute(ctx, "long task", ExecOptions{ResumeSessionID: tc.resumeID})
+			if err != nil {
+				t.Fatalf("Execute = %v", err)
+			}
+
+			var pinned string
+			for msg := range sess.Messages {
+				if msg.Type == MessageStatus && msg.SessionID != "" {
+					pinned = msg.SessionID
+					cancel() // interrupt mid-flight once the status carries the session ID
+				}
+			}
+			if pinned != "muse:task-1" {
+				t.Fatalf("mid-run status SessionID = %q, want %q", pinned, "muse:task-1")
+			}
+			res := <-sess.Result
+			if res.SessionID != "muse:task-1" {
+				t.Fatalf("result SessionID = %q, want %q", res.SessionID, "muse:task-1")
+			}
+		})
+	}
+}

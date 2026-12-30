@@ -349,7 +349,11 @@ func (b *museappBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 		var finalError string
 		pollErrs := 0
 
-		trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
+		sessionID := "muse:" + taskID
+		// Report the session ID as soon as POST /v1/execute has accepted the task
+		// so the daemon pins the resume pointer while polling is in flight
+		// (PinTaskSession keys off MessageStatus+SessionID).
+		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
 		finish := func() {
 			out := output.String()
@@ -361,7 +365,7 @@ func (b *museappBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 				Output:     out,
 				Error:      finalError,
 				DurationMs: time.Since(startTime).Milliseconds(),
-				SessionID:  "muse:" + taskID,
+				SessionID:  sessionID,
 			}
 		}
 		stopRemote := func() {
