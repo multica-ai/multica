@@ -120,9 +120,18 @@ export default function InboxNoticeDetail() {
   const body = item ? getInboxNoticeBody(item) : null;
 
   return (
-    <View className="flex-1 bg-background">
-      <View className="flex-row items-center gap-2 border-b border-border px-4 py-3">
-        <Text className="flex-1 min-w-0 text-lg font-semibold text-foreground">
+    <View className="flex-1 bg-background" collapsable={false}>
+      {/* RNScreens formSheet looks at native subviews. A flattened header
+          leaves the title, close button, and ScrollView as siblings, so the
+          ScrollView is placed at y=0 and paints over the title. */}
+      <View
+        className="flex-row items-center gap-2 border-b border-border px-4 py-3"
+        collapsable={false}
+      >
+        <Text
+          className="flex-1 min-w-0 text-lg font-semibold text-foreground"
+          numberOfLines={1}
+        >
           {item ? getInboxDisplayTitle(item) : t("detail.notification")}
         </Text>
         <IconButton
