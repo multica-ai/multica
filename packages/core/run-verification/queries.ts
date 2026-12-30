@@ -3,8 +3,23 @@ import { api } from "../api";
 import type { RunVerification } from "../types";
 
 export const runVerificationKeys = {
+  /** Every workspace's: a verification covers its machine in all of them. */
+  everywhere: () => ["run-verification"] as const,
   all: (wsId: string) => ["run-verification", wsId] as const,
 };
+
+export const instructionChangeKeys = {
+  detail: (wsId: string, id: string) => ["instruction-change", wsId, id] as const,
+};
+
+/** Null once the change no longer waits for the viewer. */
+export function instructionChangeOptions(wsId: string, id: string) {
+  return queryOptions({
+    queryKey: instructionChangeKeys.detail(wsId, id),
+    queryFn: () => api.getInstructionChange(id),
+    enabled: Boolean(wsId && id),
+  });
+}
 
 /**
  * The protected machines in this workspace, and the viewer's own runs that

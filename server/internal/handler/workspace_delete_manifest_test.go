@@ -23,6 +23,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"activity_log":                       workspaceDelete,
 	"agent":                              workspaceDelete,
 	"agent_builder_draft":                workspaceDelete,
+	"agent_instruction_change":           workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
 	"data_encryption_key":                workspaceDeleteKeep, // Global data keys, not workspace-owned.

@@ -12,7 +12,7 @@ import type {
   TwoFactorTotpSetup,
   TwoFactorVerification,
 } from "../types/two-factor";
-import type { RunVerification } from "../types/run-verification";
+import type { InstructionChange, RunVerification } from "../types/run-verification";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -458,6 +458,7 @@ import {
   TWO_FACTOR_TURNED_OFF,
   isSecondFactorRequiredBody,
   RUN_VERIFICATION_UNAVAILABLE,
+  InstructionChangeSchema,
   RunVerificationSchema,
   TWO_FACTOR_UNAVAILABLE,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
@@ -2087,6 +2088,31 @@ export class ApiClient {
       body: JSON.stringify({ task_ids: taskIds }),
       ...(proof ? { headers: secondFactorHeader(proof) } : {}),
     });
+  }
+
+  /** New instructions that wait for the caller; null once they no longer do. */
+  async getInstructionChange(id: string): Promise<InstructionChange | null> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>(`/api/instruction-changes/${id}`);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 403)) return null;
+      throw err;
+    }
+    const change = parseWithFallback<InstructionChange | null>(raw, InstructionChangeSchema, null, {
+      endpoint: "GET /api/instruction-changes/:id",
+    });
+    if (!change) throw new Error("unreadable instruction change");
+    return change;
+  }
+
+  /** Puts the stored instructions into effect. They are not sent again. */
+  async confirmInstructionChange(id: string): Promise<void> {
+    await this.fetch<unknown>(`/api/instruction-changes/${id}/confirm`, { method: "POST" });
+  }
+
+  async rejectInstructionChange(id: string): Promise<void> {
+    await this.fetch<unknown>(`/api/instruction-changes/${id}/reject`, { method: "POST" });
   }
 
   // Two-step verification settings (MUL-11964). Session-only on the server: a

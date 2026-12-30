@@ -139,11 +139,25 @@
     "app_connect_requested": "Connecter une app",
     "run_verification_required": "Validation en deux étapes requise",
     "run_verification_expired": "Exécution annulée : pas validée à temps",
+    "instruction_change_requested": "Confirmez les nouvelles instructions",
     "app_action_result": "Résultat d'action d'app",
     "doc_comment": "Nouveau commentaire sur un document",
     "doc_mentioned": "Mentionné dans un document",
     "blockers_done": "Les tâches attendues sont terminées",
     "issue_snoozed": "Rappel reporté"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} veut modifier les instructions de {{agent}}.",
+    "asks_self": "{{agent}} veut modifier ses propres instructions.",
+    "until": "Les instructions actuelles restent en vigueur tant que vous n’avez pas confirmé. Sans réponse sous 24 heures, la modification est abandonnée.",
+    "confirm": "Confirmer",
+    "reject": "Refuser",
+    "confirmed": "Confirmé. {{agent}} utilisera les nouvelles instructions dès sa prochaine exécution.",
+    "rejected": "Refusé. {{agent}} conserve ses instructions actuelles.",
+    "outdated": "Les instructions ont changé entre-temps, cette modification ne peut donc plus être confirmée. Demandez à {{submitter}} de la soumettre à nouveau.",
+    "gone": "Cette modification n’attend plus votre réponse. Elle a déjà été traitée, remplacée par une plus récente ou abandonnée après 24 heures.",
+    "load_failed": "Impossible de charger la modification.",
+    "failed": "Impossible d’enregistrer votre réponse. Réessayez."
   },
   "labels": {
     "set_status_to": "Statut défini sur",

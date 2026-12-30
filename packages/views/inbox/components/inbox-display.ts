@@ -106,14 +106,15 @@ export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
 }
 
 /**
- * Limit notices whose stored title is English fallback copy; the reader's
- * locale titles them from the type instead.
+ * Notices whose stored title is English fallback copy; the reader's locale
+ * titles them from the type instead.
  */
-export function isQuotaNotice(type: InboxItem["type"]): boolean {
+export function isTitledByType(item: Pick<InboxItem, "type">): boolean {
   return (
-    type === "autopilot_quota_exceeded" ||
-    type === "app_tool_calls_quota_exceeded" ||
-    type === "storage_quota_exceeded"
+    item.type === "autopilot_quota_exceeded" ||
+    item.type === "app_tool_calls_quota_exceeded" ||
+    item.type === "storage_quota_exceeded" ||
+    item.type === "instruction_change_requested"
   );
 }
 

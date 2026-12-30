@@ -72,6 +72,7 @@ const TYPE_KEY: Record<InboxItemType, string> = {
   app_connect_requested: "type.app_connect_requested",
   run_verification_required: "type.run_verification_required",
   run_verification_expired: "type.run_verification_expired",
+  instruction_change_requested: "type.instruction_change_requested",
   app_action_result: "type.app_action_result",
 };
 
@@ -198,6 +199,8 @@ export function InboxDetailLabel({
         return t("type.app_tool_calls_limit_blocked");
       case "storage_quota_exceeded":
         return t("type.storage_limit_blocked");
+      case "instruction_change_requested":
+        return getName("agent", details.agent_id ?? "");
       case "children_done": {
         if (details.timing !== "delivered") return t(TYPE_KEY[item.type]);
         const undelivered = Number(details.undelivered) || 0;

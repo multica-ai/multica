@@ -11,7 +11,7 @@ import {
   inboxRowHref,
   isAutopilotQuotaNotice,
   isQuickCreateOutcome,
-  isQuotaNotice,
+  isTitledByType,
   resolveDetailItem,
   QUICK_CREATE_REASON_MAX,
   QUICK_CREATE_TITLE_MAX,
@@ -157,13 +157,13 @@ describe("inbox display helpers", () => {
     expect(isAutopilotQuotaNotice("app_tool_calls_quota_exceeded")).toBe(false);
   });
 
-  // Limit notices are titled in the reader's locale, not by the stored
-  // English fallback.
-  it("titles every limit notice from its type", () => {
-    expect(isQuotaNotice("autopilot_quota_exceeded")).toBe(true);
-    expect(isQuotaNotice("app_tool_calls_quota_exceeded")).toBe(true);
-    expect(isQuotaNotice("storage_quota_exceeded")).toBe(true);
-    expect(isQuotaNotice("autopilot_paused")).toBe(false);
+  // Titled in the reader's locale, not by the stored English fallback.
+  it("titles limit notices and new instructions from their type", () => {
+    expect(isTitledByType({ type: "autopilot_quota_exceeded" })).toBe(true);
+    expect(isTitledByType({ type: "app_tool_calls_quota_exceeded" })).toBe(true);
+    expect(isTitledByType({ type: "storage_quota_exceeded" })).toBe(true);
+    expect(isTitledByType({ type: "instruction_change_requested" })).toBe(true);
+    expect(isTitledByType({ type: "autopilot_paused" })).toBe(false);
   });
 });
 

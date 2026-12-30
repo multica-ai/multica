@@ -142,6 +142,8 @@ WITH policies AS (
     DELETE FROM two_factor_policy WHERE two_factor_policy.owner_id = $1
 ), changes AS (
     DELETE FROM two_factor_policy_change WHERE two_factor_policy_change.owner_id = $1 OR two_factor_policy_change.changed_by = $1
+), instruction_changes AS (
+    DELETE FROM agent_instruction_change WHERE agent_instruction_change.user_id = $1
 )
 DELETE FROM two_factor_grant WHERE two_factor_grant.user_id = $1 OR two_factor_grant.owner_id = $1
 `

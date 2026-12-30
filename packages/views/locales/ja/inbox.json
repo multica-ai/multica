@@ -136,11 +136,25 @@
     "app_connect_requested": "アプリの接続依頼",
     "run_verification_required": "2 段階認証が必要です",
     "run_verification_expired": "実行をキャンセル：時間内に認証されませんでした",
+    "instruction_change_requested": "新しい指示の確認",
     "app_action_result": "アプリ操作の結果",
     "doc_comment": "ドキュメントへの新しいコメント",
     "doc_mentioned": "ドキュメントでメンションされました",
     "blockers_done": "待機中のタスクが終了しました",
     "issue_snoozed": "スヌーズリマインダー"
+  },
+  "instruction_change": {
+    "asks": "{{submitter}} が {{agent}} の指示を変更しようとしています。",
+    "asks_self": "{{agent}} が自分の指示を変更しようとしています。",
+    "until": "確認するまでは現在の指示が使われます。24 時間以内に回答がない場合、この変更は破棄されます。",
+    "confirm": "確認",
+    "reject": "却下",
+    "confirmed": "確認しました。{{agent}} は次の実行から新しい指示を使います。",
+    "rejected": "却下しました。{{agent}} は現在の指示を使い続けます。",
+    "outdated": "提出後に指示が変更されたため、この変更は確認できません。{{submitter}} に再提出を依頼してください。",
+    "gone": "この変更はもう確認待ちではありません。回答済みか、新しい変更に置き換えられたか、24 時間が過ぎて破棄されました。",
+    "load_failed": "変更を読み込めませんでした。",
+    "failed": "回答を保存できませんでした。もう一度お試しください。"
   },
   "labels": {
     "set_status_to": "ステータスを変更:",

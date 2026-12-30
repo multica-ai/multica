@@ -274,7 +274,7 @@ func (h *Handler) UpdateWorkspaceMcpServer(w http.ResponseWriter, r *http.Reques
 			h.runVerificationReadFailed(w, r, err)
 			return
 		}
-		if !h.requireSecondFactorOnProtected(w, r, runtimeIDs...) {
+		if !h.requireMachineGrant(w, r, runtimeIDs...) {
 			return
 		}
 	}
@@ -431,7 +431,7 @@ func (h *Handler) AddAgentMcpServer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.requireSecondFactorOnProtected(w, r, agent.RuntimeID) {
+	if !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 	tx, err := h.TxStarter.Begin(r.Context())
@@ -502,7 +502,7 @@ func (h *Handler) SetAgentMcpServerEnabled(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "enabled is required")
 		return
 	}
-	if *req.Enabled && !h.requireSecondFactorOnProtected(w, r, agent.RuntimeID) {
+	if *req.Enabled && !h.requireMachineGrant(w, r, agent.RuntimeID) {
 		return
 	}
 	rows, err := h.Queries.SetAgentMcpServerEnabled(r.Context(), db.SetAgentMcpServerEnabledParams{
