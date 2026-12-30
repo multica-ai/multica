@@ -88,7 +88,7 @@ By default it pulls the latest stable release images from GHCR. To build the bac
 If the selected GHCR tag has not been published yet, `make selfhost` now tells you to fall back to `make selfhost-build`.
 `make selfhost-build` uses local `multica-backend:dev` / `multica-web:dev` tags, so it does not overwrite the pulled `:latest` images.
 
-If the default package sources are slow or blocked on your network, set any of these in `.env` or the environment before `make selfhost-build`. Unset or empty values use the default:
+If the default package sources are slow or blocked on your network, set any of these for `make selfhost-build`. For a first build, pass them as environment variables, for example `MULTICA_BUILD_GOPROXY=<url> make selfhost-build`. Do not create a `.env` that holds only these settings: an existing `.env` is reused as is, so the required secrets are not generated and startup fails. Add them to `.env` only once it has been initialized. Unset or empty values use the default:
 
 | Variable | Default | Used for |
 |---|---|---|
