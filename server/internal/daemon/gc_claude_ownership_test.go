@@ -576,3 +576,213 @@ func TestClaudeOrphanSessionsHandleSubdirectoryCwds(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeOrphanSessionsRetainSymlinkedTaskEntry(t *testing.T) {
+	base := t.TempDir()
+	realRoot := filepath.Join(base, "real-workspaces")
+	aliasRoot := filepath.Join(base, "workspaces-alias")
+	config := filepath.Join(base, "claude")
+	if err := os.MkdirAll(filepath.Join(realRoot, "ws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(realRoot, "other"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realRoot, aliasRoot); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// <root>/ws/task -> <root>/other, where <root>/other/workdir does not exist.
+	// Resolving cwd first would inspect <root>/other/workdir and miss that
+	// <root>/ws/task itself is still present as a symlink.
+	if err := os.Symlink(filepath.Join(realRoot, "other"), filepath.Join(realRoot, "ws", "task")); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	aged := now.Add(-20 * 24 * time.Hour)
+	writeAgedTranscript := func(cwd string) string {
+		dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "session.jsonl")
+		if err := os.WriteFile(file, transcriptOwnershipLine(t, cwd), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{file, dir} {
+			if err := os.Chtimes(p, aged, aged); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	linkedCwd := filepath.Join(aliasRoot, "ws", "task", "workdir")
+	linkedDir := writeAgedTranscript(linkedCwd)
+
+	count, _ := MeasureClaudeOrphanSessions(t.Context(), config, aliasRoot, nil, 14*24*time.Hour, time.Hour, now)
+	if count != 0 {
+		t.Fatalf("preview count for symlinked task entry = %d, want 0", count)
+	}
+	removed, _ := PruneClaudeOrphanSessions(t.Context(), config, aliasRoot, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+	if removed != 0 {
+		t.Fatalf("removed for symlinked task entry = %d, want 0", removed)
+	}
+	if _, err := os.Stat(linkedDir); err != nil {
+		t.Fatalf("symlinked task transcript dir should be retained: %v", err)
+	}
+
+	// An alias workspacesRoot must still reclaim genuinely gone tasks.
+	goneCwd := filepath.Join(aliasRoot, "ws", "gone", "workdir")
+	goneDir := writeAgedTranscript(goneCwd)
+	count, _ = MeasureClaudeOrphanSessions(t.Context(), config, aliasRoot, nil, 14*24*time.Hour, time.Hour, now)
+	if count != 1 {
+		t.Fatalf("preview count for gone task under aliased root = %d, want 1", count)
+	}
+	removed, _ = PruneClaudeOrphanSessions(t.Context(), config, aliasRoot, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+	if removed != 1 {
+		t.Fatalf("removed for gone task under aliased root = %d, want 1", removed)
+	}
+	if _, err := os.Stat(goneDir); !os.IsNotExist(err) {
+		t.Fatalf("gone task transcript dir under aliased root should be removed: %v", err)
+	}
+	if _, err := os.Stat(linkedDir); err != nil {
+		t.Fatalf("symlinked task transcript dir should still be retained: %v", err)
+	}
+}
+
+func TestClaudeOrphanSessionsRetainFolderModifiedAfterScan(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, dir, file, cwd string)
+	}{
+		{
+			name: "append_record_after_scan",
+			mutate: func(t *testing.T, _, file, cwd string) {
+				f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if _, err := f.Write(transcriptOwnershipLine(t, cwd)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "new_file_after_scan",
+			mutate: func(t *testing.T, dir, _, cwd string) {
+				extra := filepath.Join(dir, "session2.jsonl")
+				if err := os.WriteFile(extra, transcriptOwnershipLine(t, cwd), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cwd := filepath.Join(root, "ws", "gone", "workdir")
+			dir := filepath.Join(config, "projects", encodeTranscriptCwd(cwd))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "session.jsonl")
+			initial := transcriptOwnershipLine(t, cwd)
+			if err := os.WriteFile(file, initial, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			aged := now.Add(-20 * 24 * time.Hour)
+			for _, p := range []string{file, dir} {
+				if err := os.Chtimes(p, aged, aged); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			prevHook := beforePruneClaudeOrphanDir
+			beforePruneClaudeOrphanDir = func(candidateDir string) {
+				if candidateDir == dir {
+					tc.mutate(t, dir, file, cwd)
+				}
+			}
+			t.Cleanup(func() { beforePruneClaudeOrphanDir = prevHook })
+
+			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+			if removed != 0 {
+				t.Fatalf("removed = %d, want 0 when directory changed after scan", removed)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				t.Fatalf("modified transcript dir should be retained: %v", err)
+			}
+		})
+	}
+}
+
+func TestClaudeOrphanSessionsRetainOversizedOrDeepCwd(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		buildCwd  func(projectCwd string) string
+	}{
+		{
+			name: "64KiB_cwd",
+			buildCwd: func(projectCwd string) string {
+				return projectCwd + strings.Repeat(string(filepath.Separator)+"a", 32<<10)
+			},
+		},
+		{
+			name: "depth_over_limit_under_byte_limit",
+			buildCwd: func(projectCwd string) string {
+				return projectCwd + strings.Repeat(string(filepath.Separator)+"d", claudeOwnershipMaxCwdDepth+5)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, config := filepath.Join(base, "workspaces"), filepath.Join(base, "claude")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			projectCwd := filepath.Join(root, "ws", "gone", "workdir")
+			dir := filepath.Join(config, "projects", encodeTranscriptCwd(projectCwd))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "session.jsonl")
+			content := append(
+				transcriptOwnershipLine(t, projectCwd),
+				transcriptOwnershipLine(t, tc.buildCwd(projectCwd))...,
+			)
+			if err := os.WriteFile(file, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			aged := now.Add(-20 * 24 * time.Hour)
+			for _, p := range []string{file, dir} {
+				if err := os.Chtimes(p, aged, aged); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			start := time.Now()
+			count, _ := MeasureClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now)
+			elapsed := time.Since(start)
+			if count != 0 {
+				t.Fatalf("preview count = %d, want 0", count)
+			}
+			if elapsed > 2*time.Second {
+				t.Fatalf("deep/oversized cwd scan took %s, expected fast rejection", elapsed)
+			}
+			removed, _ := PruneClaudeOrphanSessions(t.Context(), config, root, nil, 14*24*time.Hour, time.Hour, now, 100, nil)
+			if removed != 0 {
+				t.Fatalf("removed = %d, want 0", removed)
+			}
+			if _, err := os.Stat(dir); err != nil {
+				t.Fatalf("transcript dir with oversized/deep cwd should be retained: %v", err)
+			}
+		})
+	}
+}
