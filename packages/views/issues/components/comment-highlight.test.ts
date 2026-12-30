@@ -24,16 +24,21 @@ describe("comment-highlight", () => {
     }
   });
 
-  it("renders the card hairline border as an inset overlay inside an isolated stacking context", () => {
+  it("renders a native 1px card border without a full-height ::after overlay layer inside an isolated stacking context", () => {
     expect(commentHighlightCardClass).toContain("isolate");
-    expect(commentHighlightCardClass).toContain("border-0");
-    expect(commentHighlightCardClass).toContain("after:rounded-[inherit]");
-    expect(commentHighlightCardClass).toContain("after:border-surface-border");
-    expect(commentHighlightCardClass).not.toContain("overflow-clip-margin");
+    expect(commentHighlightCardClass).toContain("border ");
+    expect(commentHighlightCardClass).toContain("border-surface-border");
+    expect(commentHighlightCardClass).toContain("data-[comment-highlighted=true]:[overflow-clip-margin:1px]");
+    expect(commentHighlightCardClass).toContain("has-[[data-comment-highlighted=true]]:[overflow-clip-margin:1px]");
+    expect(commentHighlightCardClass).not.toContain("border-0");
+    expect(commentHighlightCardClass).not.toContain("after:z-20");
+    expect(commentHighlightCardClass).not.toContain("after:inset-0");
+    expect(commentHighlightCardClass).not.toMatch(/(?:^|\s)\[overflow-clip-margin:/);
   });
 
   it("renders a closed 1px perimeter outline flush with card sides and top/bottom dividers for thread replies", () => {
     expect(commentHighlightClass).toContain("before:inset-x-0");
+    expect(commentHighlightClass).toContain("supports-[overflow-clip-margin:1px]:before:-inset-x-px");
     expect(commentHighlightClass).toContain("before:-top-px");
     expect(commentHighlightClass).toContain("before:-bottom-px");
     expect(commentHighlightClass).toContain("before:border");
@@ -48,20 +53,25 @@ describe("comment-highlight", () => {
   it("follows card corners only on top/bottom edges and aligns cleanly to dividers on interior edges", () => {
     const rootTop = commentHighlightBlockClass({ topEdge: true, bottomEdge: false });
     expect(rootTop).toContain("before:inset-x-0");
+    expect(rootTop).toContain("supports-[overflow-clip-margin:1px]:before:-inset-x-px");
     expect(rootTop).toContain("before:top-0");
+    expect(rootTop).toContain("supports-[overflow-clip-margin:1px]:before:-top-px");
     expect(rootTop).toContain("before:rounded-t-card");
     expect(rootTop).toContain("before:-bottom-px");
     expect(rootTop).not.toContain("before:rounded-b-card");
 
     const rootCollapsed = commentHighlightBlockClass({ topEdge: true, bottomEdge: true });
     expect(rootCollapsed).toContain("before:top-0");
+    expect(rootCollapsed).toContain("supports-[overflow-clip-margin:1px]:before:-top-px");
     expect(rootCollapsed).toContain("before:rounded-t-card");
     expect(rootCollapsed).toContain("before:bottom-0");
+    expect(rootCollapsed).toContain("supports-[overflow-clip-margin:1px]:before:-bottom-px");
     expect(rootCollapsed).toContain("before:rounded-b-card");
 
     const bottomRow = commentHighlightBlockClass({ hasTopDivider: true, bottomEdge: true });
     expect(bottomRow).toContain("before:-top-px");
     expect(bottomRow).toContain("before:bottom-0");
+    expect(bottomRow).toContain("supports-[overflow-clip-margin:1px]:before:-bottom-px");
     expect(bottomRow).toContain("before:rounded-b-card");
     expect(bottomRow).not.toContain("before:rounded-t-card");
 
@@ -75,6 +85,7 @@ describe("comment-highlight", () => {
 
   it("renders a full 1px perimeter outline for whole cards, standalone run cards, and quiet rows", () => {
     expect(commentHighlightStandaloneClass).toContain("before:inset-0");
+    expect(commentHighlightStandaloneClass).toContain("supports-[overflow-clip-margin:1px]:before:-inset-px");
     expect(commentHighlightStandaloneClass).toContain("before:rounded-[inherit]");
     expect(commentHighlightStandaloneClass).toContain("before:border");
     expect(commentHighlightStandaloneClass).toContain("before:border-brand/45");

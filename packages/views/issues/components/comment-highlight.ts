@@ -26,28 +26,35 @@ const COMMENT_HIGHLIGHT_OUTLINE =
   `${COMMENT_HIGHLIGHT_MOTION} before:border before:border-brand/45 dark:before:border-brand/55`;
 
 /**
- * Draws the comment card's 1px neutral border as an inset overlay (`::after`)
- * instead of an outer CSS border. That keeps `overflow-clip` strictly at the
- * outer card corners (so opaque sticky headers never clip the rounded corner
- * arcs) while letting child rows' and whole-card `::before` 1px outlines sit
- * pixel-flush on the card's outer edges with zero double-line seam.
+ * Draws the comment card's 1px neutral border directly on the card element
+ * instead of an inset `::after` overlay spanning the entire card height.
+ *
+ * A full-height `after:z-20` pseudo-element sits above `z-10` sticky author
+ * headers (`StickyHeaderShell`) and `z-20` collapse bars inside the card,
+ * forcing Chromium's compositor to promote an extra overlap-triggered full-card
+ * layer covering the entire height of a long thread (15k–40k+ px), which can
+ * exhaust GPU tile memory and cause flicker/blank frames while scrolling.
+ *
+ * Using the native 1px outer border avoids that full-height overlay layer while
+ * keeping `overflow-clip` at the card corners. During the brief jump-highlight
+ * flash (`data-comment-highlighted="true"` on the card or a descendant row),
+ * `overflow-clip-margin: 1px` lets the `::before` 1px brand outline outset by
+ * `-1px` to sit pixel-flush over the card's outer border (zero double-line
+ * seam) without leaving a permanent overflow-clip-margin on idle cards.
  *
  * `isolate` scopes the card's internal stacking ladder so its highlight
- * (`z-21`), `::after` border (`z-20`), collapse bars (`z-20`), and sticky
- * headers (`z-10`) never escape over outer scroll-container chrome such as the
- * sticky composer (`z-10`) or composer dock, without affecting
- * `position: sticky`.
+ * (`z-21`), collapse bars (`z-20`), and sticky headers (`z-10`) never escape
+ * over outer scroll-container chrome such as the sticky composer (`z-10`) or
+ * composer dock, without affecting `position: sticky`.
  *
  * Layering inside the card:
  *   - `StickyHeaderShell`: `z-10`
  *   - Resolved/handoff collapse bars: `z-20`
- *   - Card hairline border (`::after`): `z-20` (later in DOM than children, so
- *     all four outer border arcs stay continuous over sticky headers and bars)
  *   - Active 1px highlight outline (`::before`): `z-21` (paints pure brand
- *     border right over the 1px hairline border and row dividers during flash)
+ *     border flush over the 1px card outer border and row dividers during flash)
  */
 export const commentHighlightCardClass =
-  "relative isolate border-0 after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:border after:border-surface-border";
+  "relative isolate border border-surface-border data-[comment-highlighted=true]:[overflow-clip-margin:1px] has-[[data-comment-highlighted=true]]:[overflow-clip-margin:1px]";
 
 export interface CommentHighlightEdgeOptions {
   /** Row sits at the card's top edge (no collapse bar above it). */
@@ -61,8 +68,10 @@ export interface CommentHighlightEdgeOptions {
 /**
  * Flush 1px closed perimeter outline for comment blocks and inline run slots
  * inside a multi-reply thread Card. Left/right edges overlap the card's outer
- * 1px border, top/bottom edges overlap adjacent 1px row dividers (or follow
- * `--radius-card` corners when touching the card's top or bottom edge).
+ * 1px border (via `-1px` outset where `overflow-clip-margin: 1px` is supported,
+ * falling back to `0px` otherwise), and top/bottom edges overlap adjacent 1px
+ * row dividers (or the card's outer top/bottom border & `--radius-card` corners
+ * when touching the card's top or bottom edge).
  */
 export function commentHighlightBlockClass({
   topEdge = false,
@@ -70,14 +79,14 @@ export function commentHighlightBlockClass({
   hasTopDivider = false,
 }: CommentHighlightEdgeOptions = {}): string {
   const topClass = topEdge
-    ? "before:top-0 before:rounded-t-card"
+    ? "before:top-0 supports-[overflow-clip-margin:1px]:before:-top-px before:rounded-t-card"
     : hasTopDivider
       ? "before:-top-px"
       : "before:top-0";
   const bottomClass = bottomEdge
-    ? "before:bottom-0 before:rounded-b-card"
+    ? "before:bottom-0 supports-[overflow-clip-margin:1px]:before:-bottom-px before:rounded-b-card"
     : "before:-bottom-px";
-  return `${COMMENT_HIGHLIGHT_OUTLINE} before:inset-x-0 ${topClass} ${bottomClass}`;
+  return `${COMMENT_HIGHLIGHT_OUTLINE} before:inset-x-0 supports-[overflow-clip-margin:1px]:before:-inset-x-px ${topClass} ${bottomClass}`;
 }
 
 /** Standard divider-separated row inside a thread Card (reply or inline run slot). */
@@ -86,9 +95,12 @@ export const commentHighlightClass = commentHighlightBlockClass({ hasTopDivider:
 /**
  * Whole-card 1px perimeter outline matching the card's own rounded corners —
  * used for single-comment / collapsed thread cards and standalone agent run
- * cards (`rounded-card` or `rounded-xl`).
+ * cards (`rounded-card` or `rounded-xl`). Overlays the card's outer 1px border
+ * (`-1px` outset where `overflow-clip-margin: 1px` is supported) with zero
+ * double-line seam.
  */
-export const commentHighlightStandaloneClass = `${COMMENT_HIGHLIGHT_OUTLINE} before:inset-0 before:rounded-[inherit]`;
+export const commentHighlightStandaloneClass =
+  `${COMMENT_HIGHLIGHT_OUTLINE} before:inset-0 supports-[overflow-clip-margin:1px]:before:-inset-px before:rounded-[inherit]`;
 
 /**
  * Single-line quiet run row inside the timeline activity stream (no card
