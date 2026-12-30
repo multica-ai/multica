@@ -169,6 +169,8 @@
     "prop_thinking": "Raciocínio",
     "prop_speed": "Velocidade",
     "prop_concurrency": "Concorrência",
+    "minimal_brief_label": "Resumo do runtime mínimo",
+    "minimal_brief_desc": "Nas execuções de tarefas, reduz o resumo do runtime a uma linha sobre a CLI do Multica, às instruções do agente e à lista de repositórios. As orientações de fluxo de trabalho do Multica ficam de fora.",
     "prop_owner": "Proprietário",
     "prop_created": "Criado",
     "avatar_label": "Avatar",
