@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
@@ -308,25 +307,29 @@ func TestCodeRequestsAreIndependent(t *testing.T) {
 	deletion.send().Want(http.StatusOK)
 }
 
-func TestSendCodeRemovesStaleSendRecords(t *testing.T) {
-	insert := func(name, windowAge, nextSendIn string) string {
-		email := fmt.Sprintf("code-send-%s-%s@example.test", name, uuid.NewString()[:8])
-		dbfx.InsertNoID(t, "verification_code_send", testutil.Cols{
-			"email": email, "purpose": auth.VerificationPurposeLogin, "sent_count": 1,
-			"window_started_at": testutil.Raw("now() - interval '" + windowAge + "'"),
-			"next_send_at":      testutil.Raw("now() + interval '" + nextSendIn + "'"),
-		}, "email = $1", email)
-		return email
-	}
-	stale := insert("stale", "25 hours", "-1 hour")
-	counting := insert("counting", "23 hours", "-1 hour")
-	waiting := insert("waiting", "25 hours", "1 minute")
+// Deleting the rows that are no longer used reads rows of every address, so a
+// request for a code must leave it to scheduler.VerificationCodeCleanupJob.
+func TestSendCodeLeavesOtherAddressesRowsAlone(t *testing.T) {
+	other := "code-send-other-" + uuid.NewString()[:8] + "@example.test"
+	dbfx.InsertNoID(t, "verification_code_send", testutil.Cols{
+		"email": other, "purpose": auth.VerificationPurposeLogin, "sent_count": 1,
+		"window_started_at": testutil.Raw("now() - interval '25 hours'"),
+		"next_send_at":      testutil.Raw("now() - interval '1 hour'"),
+	}, "email = $1", other)
+	dbfx.InsertNoID(t, "verification_code", testutil.Cols{
+		"email": other, "code": "", "code_hash": "unused", "purpose": auth.VerificationPurposeLogin,
+		"expires_at": testutil.Raw("now() - interval '2 hours'"),
+	}, "email = $1", other)
+	dbfx.InsertNoID(t, "verification_code_lockout", testutil.Cols{
+		"email": other, "consecutive_failures": 1,
+		"updated_at": testutil.Raw("now() - interval '25 hours'"),
+	}, "email = $1", other)
 
 	newLoginCodeRequest(t, "code-send-"+uuid.NewString()[:8]+"@example.test").send().Want(http.StatusOK)
 
-	for email, want := range map[string]int{stale: 0, counting: 1, waiting: 1} {
-		if n := dbfx.Count(t, `SELECT count(*) FROM verification_code_send WHERE email = $1`, email); n != want {
-			t.Errorf("send records for %s = %d, want %d", email, n, want)
+	for _, table := range []string{"verification_code_send", "verification_code", "verification_code_lockout"} {
+		if n := dbfx.Count(t, `SELECT count(*) FROM `+table+` WHERE email = $1`, other); n != 1 {
+			t.Errorf("%s rows of another address = %d, want 1", table, n)
 		}
 	}
 }
