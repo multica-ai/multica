@@ -33,6 +33,7 @@ var (
 func (h *Handler) workspaceFlagEvalContext(r *http.Request) context.Context {
 	ctx := r.Context()
 	if ec := featureflag.EvalContextFrom(ctx); ec.WorkspaceID == "" {
+		//txconn:ignore RequireWorkspaceMember puts the workspace in the context
 		if wsID := h.resolveWorkspaceID(r); wsID != "" {
 			ctx = featureflag.WithEvalContext(ctx, featureflag.EvalContext{
 				WorkspaceID: wsID,

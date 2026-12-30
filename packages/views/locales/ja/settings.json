@@ -1168,6 +1168,22 @@
       "toast_not_configured": "この環境では GitHub 連携が設定されていません",
       "toast_save_failed": "Git ID の保存に失敗しました"
     },
+    "linked_chats": {
+      "title": "連携済みのチャットアカウント",
+      "description": "これらのアカウントからボットに送ったメッセージは、あなたとして実行されます。",
+      "empty": "連携済みのチャットアカウントはありません。",
+      "load_failed": "連携済みのチャットアカウントを読み込めませんでした。",
+      "retry": "再試行",
+      "linked_at": "{{date}} に連携",
+      "unlink": "連携を解除",
+      "unlink_aria": "{{name}} の連携を解除",
+      "dialog_title": "このチャットアカウントの連携を解除しますか？",
+      "dialog_description": "{{account}} からのメッセージは、{{workspace}} であなたとして実行されなくなります。",
+      "dialog_slack": "ワークスペース内のすべての Slack ボットが対象です。",
+      "cancel": "キャンセル",
+      "toast_unlinked": "チャットアカウントの連携を解除しました",
+      "toast_failed": "チャットアカウントの連携を解除できませんでした"
+    },
     "email_label": "メールアドレス"
   },
   "notifications": {
@@ -1682,6 +1698,15 @@
     "description_placeholder": "説明（例: Go バックエンド + Next.js フロントエンド）",
     "add": "リポジトリを追加",
     "connect_github": "GitHub に接続",
+    "choose_from_vcs": "{{host}} から選択",
+    "vcs_picker_title": "{{host}} からリポジトリを選択",
+    "vcs_picker_description": "追加したリポジトリはワークスペースのメンバーに表示されます。ランタイムは引き続き自身の Git 認証情報を使用します。",
+    "vcs_load_failed": "リポジトリを読み込めません。接続に読み取り権限があるか確認してください。",
+    "vcs_access_denied": "アクセスが拒否されました。接続トークンに read:user と read:repository の両方の権限があるか確認してください。",
+    "vcs_url_mismatch": "クローン URL のホスト、プロトコル、ポートのいずれかが異なるため、{{count}} 件のリポジトリをスキップしました。インスタンス URL を確認するか、URL を指定してリポジトリを追加してください。",
+    "vcs_url_mismatch_other": "クローン URL のホスト、プロトコル、ポートのいずれかが異なるため、{{count}} 件のリポジトリをスキップしました。インスタンス URL を確認するか、URL を指定してリポジトリを追加してください。",
+    "vcs_empty": "この接続で利用できるリポジトリはありません。",
+    "retry": "再試行",
     "choose_from_github": "GitHub から選択",
     "github_browse_not_configured": "リポジトリの参照には GITHUB_APP_ID と GITHUB_APP_PRIVATE_KEY が必要です。",
     "github_connect_failed": "GitHub に接続できませんでした。もう一度お試しください。",

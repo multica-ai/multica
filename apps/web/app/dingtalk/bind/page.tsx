@@ -2,22 +2,19 @@
 
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { DingTalkBindPage } from "@multica/views/dingtalk";
+import { ChannelBindPage } from "@multica/views/channel-binding";
 
-// /dingtalk/bind?token=<raw> is the bot's "link your account" destination.
-// Suspense wraps useSearchParams per Next.js 15's CSR-bailout rule; the loading
-// text never paints in practice because the redemption page itself renders the
-// "redeeming…" state immediately.
-function DingTalkBindPageContent() {
-  const searchParams = useSearchParams();
-  const token = searchParams.get("token");
-  return <DingTalkBindPage token={token} />;
+// /dingtalk/bind?token=<raw> is where the bot's "link your account" message leads.
+// Suspense wraps useSearchParams per Next.js's CSR-bailout rule.
+function BindPageContent() {
+  const token = useSearchParams().get("token");
+  return <ChannelBindPage platform="dingtalk" token={token} />;
 }
 
 export default function Page() {
   return (
     <Suspense fallback={null}>
-      <DingTalkBindPageContent />
+      <BindPageContent />
     </Suspense>
   );
 }

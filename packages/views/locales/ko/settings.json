@@ -1168,6 +1168,22 @@
       "toast_not_configured": "이 배포에는 GitHub 연동이 구성되어 있지 않습니다",
       "toast_save_failed": "Git 신원 저장에 실패했습니다"
     },
+    "linked_chats": {
+      "title": "연결된 채팅 계정",
+      "description": "이 계정이 봇에게 보내는 메시지는 내 이름으로 실행됩니다.",
+      "empty": "연결된 채팅 계정이 없습니다.",
+      "load_failed": "연결된 채팅 계정을 불러오지 못했습니다.",
+      "retry": "다시 시도",
+      "linked_at": "{{date}} 연결됨",
+      "unlink": "연결 해제",
+      "unlink_aria": "{{name}} 연결 해제",
+      "dialog_title": "이 채팅 계정의 연결을 해제할까요?",
+      "dialog_description": "{{account}} 계정의 메시지가 더 이상 {{workspace}}에서 내 이름으로 실행되지 않습니다.",
+      "dialog_slack": "워크스페이스의 모든 Slack 봇에 적용됩니다.",
+      "cancel": "취소",
+      "toast_unlinked": "채팅 계정 연결을 해제했습니다",
+      "toast_failed": "채팅 계정 연결을 해제하지 못했습니다"
+    },
     "email_label": "이메일"
   },
   "notifications": {
@@ -1518,6 +1534,15 @@
     "description_placeholder": "설명(예: Go 백엔드 + Next.js 프런트엔드)",
     "add": "저장소 추가",
     "connect_github": "GitHub 연결",
+    "choose_from_vcs": "{{host}}에서 선택",
+    "vcs_picker_title": "{{host}}에서 저장소 선택",
+    "vcs_picker_description": "추가한 저장소는 워크스페이스 멤버에게 표시됩니다. 런타임은 자체 Git 자격 증명을 사용합니다.",
+    "vcs_load_failed": "저장소를 불러올 수 없습니다. 연결에 읽기 권한이 있는지 확인하세요.",
+    "vcs_access_denied": "접근이 거부되었습니다. 연결 토큰에 read:user 및 read:repository 권한이 모두 있는지 확인하세요.",
+    "vcs_url_mismatch": "복제 URL의 호스트, 프로토콜 또는 포트가 달라 저장소 {{count}}개를 건너뛰었습니다. 인스턴스 URL을 확인하거나 URL로 저장소를 추가하세요.",
+    "vcs_url_mismatch_other": "복제 URL의 호스트, 프로토콜 또는 포트가 달라 저장소 {{count}}개를 건너뛰었습니다. 인스턴스 URL을 확인하거나 URL로 저장소를 추가하세요.",
+    "vcs_empty": "이 연결에서 사용할 수 있는 저장소가 없습니다.",
+    "retry": "다시 시도",
     "choose_from_github": "GitHub에서 선택",
     "github_browse_not_configured": "저장소를 탐색하려면 GITHUB_APP_ID와 GITHUB_APP_PRIVATE_KEY가 필요합니다.",
     "github_connect_failed": "GitHub에 연결하지 못했습니다. 다시 시도해 주세요.",

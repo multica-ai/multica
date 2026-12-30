@@ -180,8 +180,7 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				supplements.activate(sid)
 				isErrorEvent := evt.Type == "error" || (evt.Type == "system" && evt.Subtype == "error")
 				if !sessionIDReported && !isErrorEvent && evt.Type != "result" && !(evt.Type == "system" && evt.Subtype == "init") {
-					sessionIDReported = true
-					trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+					sessionIDReported = trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 				}
 			}
 
@@ -191,12 +190,12 @@ func (b *cursorBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					background.Reap()
 				}
 				if evt.Subtype == "init" {
-					if sessionID != "" {
-						sessionIDReported = true
-					}
 					// Include the session ID so the daemon pins the resume pointer while
 					// the turn is in flight (PinTaskSession keys off MessageStatus+SessionID).
-					trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
+					// If the message queue is full, a later event that carries the ID retries.
+					if trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID}) && sessionID != "" {
+						sessionIDReported = true
+					}
 				}
 				if evt.Subtype == "error" {
 					errMsg := cursorErrorText(&evt)

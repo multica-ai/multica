@@ -478,7 +478,7 @@ func createWorkflowStatus(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UU
 // workspace and that the caller may hand work to it — the same gate an
 // assignment passes. Only changed handlers are checked, so an edit never
 // fails on a handler someone else picked.
-func (h *Handler) validateHandoffHandlers(ctx context.Context, r *http.Request, workspaceID string, steps, previous []issueworkflow.Step) (int, string) {
+func (h *Handler) validateHandoffHandlers(ctx context.Context, r *http.Request, q *db.Queries, workspaceID string, steps, previous []issueworkflow.Step) (int, string) {
 	before := map[issueworkflow.Handler]bool{}
 	for _, s := range previous {
 		before[s.Handler] = true
@@ -487,7 +487,7 @@ func (h *Handler) validateHandoffHandlers(ctx context.Context, r *http.Request, 
 		if before[s.Handler] {
 			continue
 		}
-		if status, msg := h.validateHandoffHandler(ctx, r, workspaceID, s); status != 0 {
+		if status, msg := h.validateHandoffHandler(ctx, r, q, workspaceID, s); status != 0 {
 			return status, msg
 		}
 	}
@@ -496,14 +496,14 @@ func (h *Handler) validateHandoffHandlers(ctx context.Context, r *http.Request, 
 
 // validateHandoffHandler checks one step's handler like
 // validateHandoffHandlers.
-func (h *Handler) validateHandoffHandler(ctx context.Context, r *http.Request, workspaceID string, s issueworkflow.Step) (int, string) {
+func (h *Handler) validateHandoffHandler(ctx context.Context, r *http.Request, q *db.Queries, workspaceID string, s issueworkflow.Step) (int, string) {
 	switch s.Handler.Type {
 	case issueworkflow.HandlerAgent, issueworkflow.HandlerSquad, issueworkflow.HandlerMember:
 		id, err := parseUUIDString(s.Handler.ID)
 		if err != nil {
 			return http.StatusBadRequest, "invalid handler id"
 		}
-		return h.validateAssigneePair(ctx, r, workspaceID, pgtype.Text{String: s.Handler.Type, Valid: true}, id)
+		return h.validateAssigneePairWithQueries(ctx, r, q, workspaceID, pgtype.Text{String: s.Handler.Type, Valid: true}, id)
 	}
 	return 0, ""
 }
@@ -585,7 +585,7 @@ func (h *Handler) CreateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
 		return
 	}
-	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, steps, nil); status != 0 {
+	if status, msg := h.validateHandoffHandlers(ctx, r, qtx, workspaceID, steps, nil); status != 0 {
 		writeErrorCode(w, status, "invalid_handoff", msg)
 		return
 	}
@@ -789,7 +789,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", err.Error())
 		return
 	}
-	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, steps, currentSteps); status != 0 {
+	if status, msg := h.validateHandoffHandlers(ctx, r, qtx, workspaceID, steps, currentSteps); status != 0 {
 		writeErrorCode(w, status, "invalid_handoff", msg)
 		return
 	}
@@ -809,6 +809,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		categoryOf := func(key string) string { return catalog[key].Category }
+		//txconn:ignore both callbacks read the definition and catalog already in memory
 		plan = mappingPlan(counts, next.Has, func(key string) string { return issueworkflow.MoveTarget(next, key, categoryOf) })
 		if req.DryRun {
 			writeJSON(w, http.StatusOK, map[string]any{"dry_run": true, "plan": plan})
@@ -1083,6 +1084,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	categoryOf := func(key string) string { return catalog[key].Category }
+	//txconn:ignore both callbacks read the definition and catalog already in memory
 	plan := mappingPlan(counts, allowed, func(key string) string {
 		if target == nil {
 			return issuestatus.Todo
@@ -1198,7 +1200,7 @@ func (h *Handler) SetIssueWorkflowHandoff(w http.ResponseWriter, r *http.Request
 		writeErrorCode(w, http.StatusBadRequest, "invalid_handoff", err.Error())
 		return
 	}
-	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, []issueworkflow.Step{step}, def.Steps); status != 0 {
+	if status, msg := h.validateHandoffHandlers(ctx, r, qtx, workspaceID, []issueworkflow.Step{step}, def.Steps); status != 0 {
 		writeErrorCode(w, status, "invalid_handoff", msg)
 		return
 	}
@@ -1380,7 +1382,7 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 			draft = append(draft, issueworkflow.NormalizeHandoff(payloadToStep(s.StatusKey, s, def.Steps)))
 		}
 		// The brief names every step's handler; check them as for the step.
-		if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, draft, def.Steps); status != 0 {
+		if status, msg := h.validateHandoffHandlers(ctx, r, h.Queries, workspaceID, draft, def.Steps); status != 0 {
 			writeError(w, status, msg)
 			return
 		}
@@ -1393,7 +1395,7 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 	}
 	// The brief names the draft's handler, so an unchecked id would let the
 	// caller read the name of a user outside this workspace.
-	if status, msg := h.validateHandoffHandlers(ctx, r, workspaceID, []issueworkflow.Step{step}, def.Steps); status != 0 {
+	if status, msg := h.validateHandoffHandlers(ctx, r, h.Queries, workspaceID, []issueworkflow.Step{step}, def.Steps); status != 0 {
 		writeError(w, status, msg)
 		return
 	}

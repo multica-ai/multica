@@ -1168,6 +1168,22 @@
       "toast_not_configured": "当前部署未配置 GitHub 集成",
       "toast_save_failed": "保存 Git 身份失败"
     },
+    "linked_chats": {
+      "title": "已绑定的聊天账号",
+      "description": "这些账号发给机器人的消息会以你的身份运行。",
+      "empty": "还没有绑定聊天账号。",
+      "load_failed": "无法加载已绑定的聊天账号。",
+      "retry": "重试",
+      "linked_at": "{{date}} 绑定",
+      "unlink": "解除绑定",
+      "unlink_aria": "解除绑定 {{name}}",
+      "dialog_title": "解除绑定这个聊天账号？",
+      "dialog_description": "{{account}} 发送的消息将不再以你的身份在 {{workspace}} 中运行。",
+      "dialog_slack": "对该工作区的所有 Slack 机器人生效。",
+      "cancel": "取消",
+      "toast_unlinked": "已解除绑定聊天账号",
+      "toast_failed": "无法解除绑定聊天账号"
+    },
     "email_label": "邮箱"
   },
   "notifications": {
@@ -1682,6 +1698,15 @@
     "description_placeholder": "描述（例如：Go 后端 + Next.js 前端）",
     "add": "添加仓库",
     "connect_github": "连接 GitHub",
+    "choose_from_vcs": "从 {{host}} 选择",
+    "vcs_picker_title": "从 {{host}} 选择仓库",
+    "vcs_picker_description": "添加后，工作区成员都能看到这些仓库。运行环境仍使用自己的 Git 凭据。",
+    "vcs_load_failed": "无法加载仓库。请检查连接是否有读取权限。",
+    "vcs_access_denied": "访问被拒绝。请检查连接令牌是否同时具有 read:user 和 read:repository 权限。",
+    "vcs_url_mismatch": "已跳过 {{count}} 个仓库，克隆地址的主机、协议或端口与实例地址不一致。请检查实例地址，或通过 URL 添加这些仓库。",
+    "vcs_url_mismatch_other": "已跳过 {{count}} 个仓库，克隆地址的主机、协议或端口与实例地址不一致。请检查实例地址，或通过 URL 添加这些仓库。",
+    "vcs_empty": "此连接没有可用的仓库。",
+    "retry": "重试",
     "choose_from_github": "从 GitHub 选择",
     "github_browse_not_configured": "浏览仓库需要配置 GITHUB_APP_ID 和 GITHUB_APP_PRIVATE_KEY。",
     "github_connect_failed": "无法连接 GitHub，请重试。",

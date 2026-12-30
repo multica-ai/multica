@@ -749,7 +749,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 	visibilityChanged := destVis != existing.Visibility
 	if visibilityChanged {
 		newOwner, ok := h.requireDocVisibilityChange(w, r, workspaceID, destVis, "doc", func(aid string, member db.Member) bool {
-			return h.canReclaimDocItem(r, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
+			return canDeleteOrReclaimDocItem(ctx, qtx, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
 		})
 		if !ok {
 			return
@@ -834,7 +834,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "doc not found")
 		return
 	}
-	if !h.requireDocDeletionFor(w, r, doc) {
+	if !h.requireDocDeletionFor(w, r, q, doc) {
 		return
 	}
 	if err = q.DeleteDoc(ctx, db.DeleteDocParams{ID: id, WorkspaceID: wsUUID}); err != nil {
@@ -1234,12 +1234,12 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 				return true
 			}
 			for _, sf := range subtreeFolders {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
+				if !canDeleteOrReclaimDocItem(ctx, qtx, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
 					return false
 				}
 			}
 			for _, sd := range subtreeDocs {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
+				if !canDeleteOrReclaimDocItem(ctx, qtx, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
 					return false
 				}
 			}
@@ -1357,7 +1357,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
-	if !h.requireDocFolderDeletionFor(w, r, folder) {
+	if !h.requireDocFolderDeletionFor(w, r, qtx, folder) {
 		return
 	}
 	children, err := qtx.CountDocFolderChildren(ctx, db.CountDocFolderChildrenParams{WorkspaceID: wsUUID, FolderID: folderUUID})
