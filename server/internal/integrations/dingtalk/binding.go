@@ -70,21 +70,23 @@ func NewBindingTokenService(q *db.Queries, tx engine.TxStarter) *BindingTokenSer
 }
 
 // Mint creates a single-use binding token for (installation, dingtalkUserID) and
-// returns the raw secret + expiry. The raw value must be delivered over DingTalk
-// (encrypted in transit by the platform) and never logged.
-func (s *BindingTokenService) Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, dingtalkUserID string) (BindingToken, error) {
+// returns the raw secret + expiry. displayName is what the confirmation page
+// calls the account; empty shows its id alone. The raw value must be delivered
+// over DingTalk (encrypted in transit by the platform) and never logged.
+func (s *BindingTokenService) Mint(ctx context.Context, workspaceID, installationID pgtype.UUID, dingtalkUserID, displayName string) (BindingToken, error) {
 	raw, err := randomBindingToken(32)
 	if err != nil {
 		return BindingToken{}, fmt.Errorf("generate token: %w", err)
 	}
 	expiresAt := s.now().Add(BindingTokenTTL)
 	if _, err := s.q.CreateChannelBindingToken(ctx, db.CreateChannelBindingTokenParams{
-		TokenHash:      hashBindingToken(raw),
-		WorkspaceID:    workspaceID,
-		InstallationID: installationID,
-		ChannelType:    string(TypeDingTalk),
-		ChannelUserID:  dingtalkUserID,
-		ExpiresAt:      pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		TokenHash:       hashBindingToken(raw),
+		WorkspaceID:     workspaceID,
+		InstallationID:  installationID,
+		ChannelType:     string(TypeDingTalk),
+		ChannelUserID:   dingtalkUserID,
+		ChannelUserName: displayName,
+		ExpiresAt:       pgtype.Timestamptz{Time: expiresAt, Valid: true},
 	}); err != nil {
 		return BindingToken{}, fmt.Errorf("persist token: %w", err)
 	}
@@ -137,7 +139,7 @@ func (s *BindingTokenService) RedeemAndBind(ctx context.Context, raw string, mul
 		InstallationID: row.InstallationID,
 		ChannelType:    string(TypeDingTalk),
 		ChannelUserID:  row.ChannelUserID,
-		Config:         []byte(`{}`),
+		Config:         engine.UserBindingConfig(row.ChannelUserName),
 	}); err != nil {
 		// pgx.ErrNoRows means the existing binding points at a different user —
 		// the ON CONFLICT DO UPDATE WHERE multica_user_id=… gating rejected it.
