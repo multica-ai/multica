@@ -23,6 +23,7 @@ SELECT
     t.chat_session_id,
     t.runtime_id,
     t.transcript_purged_at,
+    t.completed_at,
     i.workspace_id AS issue_workspace_id,
     i.project_id AS issue_project_id,
     cs.workspace_id AS chat_session_workspace_id,
@@ -179,6 +180,15 @@ ORDER BY seq ASC;
 SELECT * FROM task_message
 WHERE task_id = $1 AND seq > $2
 ORDER BY seq ASC;
+
+-- name: ListTaskMessagesPage :many
+-- seq is not unique: a daemon that does not key its messages can store a
+-- retried batch twice. WITH TIES keeps every row of the last seq on the page,
+-- so continuing after that seq skips none of them.
+SELECT * FROM task_message
+WHERE task_id = @task_id AND seq > @after_seq
+ORDER BY seq ASC
+FETCH FIRST (@page_size::int) ROWS WITH TIES;
 
 -- name: ListTaskProgressSince :many
 -- The rows a WeCom bubble shows while a run works: tool calls, reasoning and

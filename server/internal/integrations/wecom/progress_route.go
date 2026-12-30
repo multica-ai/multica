@@ -36,15 +36,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
-
-// transcriptLookup reads the rows a bubble shows. *db.Queries satisfies it.
-type transcriptLookup interface {
-	ListTaskProgressSince(ctx context.Context, arg db.ListTaskProgressSinceParams) ([]db.ListTaskProgressSinceRow, error)
-}
 
 // progressWriteTimeout bounds the work for one nudge on the round's holder:
 // the transcript read, the permission check and the frame. Well under the
@@ -388,7 +384,7 @@ func (m *TypingIndicatorManager) showProgress(ctx context.Context, n progressNud
 		if err != nil || !taskID.Valid {
 			return true
 		}
-		rows, err := m.tasks.ListTaskProgressSince(ctx, db.ListTaskProgressSinceParams{TaskID: taskID, AfterSeq: slot.folded})
+		rows, err := transcript.ProgressSince(ctx, m.tasks, taskID, slot.folded)
 		if err != nil {
 			m.log.DebugContext(ctx, "wecom typing: could not read the run's progress",
 				"task_id", n.taskID, "error", err)

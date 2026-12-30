@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Loader2, ScrollText } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { cn } from "@multica/ui/lib/utils";
 import {
   Tooltip,
@@ -23,6 +24,7 @@ import {
 } from "@multica/core/realtime";
 import type { AgentTask } from "@multica/core/types/agent";
 import type { TaskMessagePayload } from "@multica/core/types/events";
+import { useT } from "../../i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
 import { buildTimeline, type TimelineItem } from "./build-timeline";
 
@@ -75,7 +77,8 @@ interface TranscriptButtonProps {
  *    subscribe to the shared `["task-messages", taskId]` cache (seeded by the
  *    WS `task:message` stream) so the open dialog keeps growing in real time,
  *    and force a seq-merged backfill on open to heal any WS reconnect gap.
- *  - Lazy: terminal tasks fetch once on first click and cache locally.
+ *  - Lazy: terminal tasks fetch once on first click and cache locally. A
+ *    failed fetch opens nothing and the next click retries.
  */
 export function TranscriptButton({
   task,
@@ -91,6 +94,7 @@ export function TranscriptButton({
   onOpenTranscript,
   headerSlot,
 }: TranscriptButtonProps) {
+  const { t } = useT("issues");
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   // A click carrying no detail count came from Enter/Space. Only that reader
   // gets focus handed back when the dialog closes: after a pointer open it
@@ -156,13 +160,13 @@ export function TranscriptButton({
           openTerminal(timeline);
         })
         .catch((err) => {
+          // Nothing is cached, so the next click loads again.
           console.error(err);
-          setLoadedItems([]);
-          openTerminal([]);
+          toast.error(t(($) => $.inline_run.load_failed));
         })
         .finally(() => setLoading(false));
     },
-    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript],
+    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript, t],
   );
 
   useEffect(() => {

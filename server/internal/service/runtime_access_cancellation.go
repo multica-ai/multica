@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -57,7 +58,7 @@ func prepareRuntimeAccessCancellation(ctx context.Context, qtx *db.Queries, task
 			return nil, fmt.Errorf("mark revoked chat for settlement: %w", err)
 		}
 		if task.StartedAt.Valid {
-			hasMessages, err := qtx.HasTaskMessages(ctx, task.ID)
+			hasMessages, err := transcript.HasMessages(ctx, qtx, task.ID)
 			if err != nil {
 				return nil, fmt.Errorf("read revoked chat output: %w", err)
 			}

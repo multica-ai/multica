@@ -112,6 +112,13 @@ type BusinessMetrics struct {
 	// daemon used (MUL-11279). Its _count is the report rate, which that
 	// interval drives; _sum / _count is how many messages each report carries.
 	taskMessageBatchRows *prometheus.HistogramVec
+	// taskTranscriptReads counts transcript reads by calling client and by how
+	// long ago the run ended (MUL-10964).
+	taskTranscriptReads *prometheus.CounterVec
+	// taskMessageLateReport is how long after its run ended a transcript batch
+	// arrived. The server drops the ones past its closing time, so the buckets
+	// above it count lost batches.
+	taskMessageLateReport prometheus.Histogram
 	// daemonHTTPHeartbeatRuntimes is the runtime count of each HTTP heartbeat
 	// request, by the reason the daemon gave for not using its WebSocket
 	// heartbeat (MUL-11328). Its _count is the request rate, its _sum the
@@ -375,6 +382,15 @@ func NewBusinessMetrics() *BusinessMetrics {
 			Help:    "Messages per transcript batch a run reports, by the reporting daemon's major.minor version and flush tier.",
 			Buckets: taskMessageBatchRowBuckets,
 		}, metricLabels("multica_task_message_batch_rows")),
+		taskTranscriptReads: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "multica", Subsystem: "task_transcript", Name: "reads_total",
+			Help: "Total run transcript reads by calling client and by how long ago the run ended: running, or the shortest of 1h, 1d, 2d, 7d, 14d, 30d and 90d that covers it, or older.",
+		}, metricLabels("multica_task_transcript_reads_total")),
+		taskMessageLateReport: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "multica", Subsystem: "task_message", Name: "late_report_seconds",
+			Help:    "How long after its run ended a transcript batch was reported. Batches later than an hour are dropped.",
+			Buckets: []float64{1, 10, 30, 60, 300, 900, 3600, 6 * 3600, 24 * 3600, 7 * 24 * 3600},
+		}),
 		daemonHTTPHeartbeatRuntimes: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "multica", Subsystem: "daemon", Name: "http_heartbeat_runtimes",
 			Help:    "Runtimes per HTTP heartbeat request, by the reason the daemon gave for using HTTP instead of its WebSocket heartbeat (unknown for daemons that do not report one).",
@@ -457,6 +473,8 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.githubPRSnapshotViewRefresh,
 		m.githubPRSnapshotRefresh,
 		m.taskMessageBatchRows,
+		m.taskTranscriptReads,
+		m.taskMessageLateReport,
 		m.daemonHTTPHeartbeatRuntimes,
 	}, m.events.collectors()...)
 }
@@ -597,6 +615,51 @@ func (m *BusinessMetrics) RecordTaskMessageBatch(clientVersion string, flushInte
 		return
 	}
 	m.taskMessageBatchRows.WithLabelValues(daemonVersionLabel(clientVersion), flushTierLabel(flushIntervalMs)).Observe(float64(rows))
+}
+
+// transcriptAgeLabel buckets how long ago a run ended; a zero endedAt is a run
+// that has not.
+func transcriptAgeLabel(endedAt, now time.Time) string {
+	const day = 24 * time.Hour
+	age := now.Sub(endedAt)
+	switch {
+	case endedAt.IsZero():
+		return "running"
+	case age <= time.Hour:
+		return "1h"
+	case age <= day:
+		return "1d"
+	case age <= 2*day:
+		return "2d"
+	case age <= 7*day:
+		return "7d"
+	case age <= 14*day:
+		return "14d"
+	case age <= 30*day:
+		return "30d"
+	case age <= 90*day:
+		return "90d"
+	default:
+		return "older"
+	}
+}
+
+// RecordTranscriptRead counts one read of a run's transcript by a client on
+// platform. endedAt is zero while the run is going.
+func (m *BusinessMetrics) RecordTranscriptRead(platform string, endedAt time.Time) {
+	if m == nil {
+		return
+	}
+	m.taskTranscriptReads.WithLabelValues(NormalizePlatform(platform), transcriptAgeLabel(endedAt, time.Now())).Inc()
+}
+
+// RecordLateTaskMessageBatch observes a transcript batch reported late after
+// its run ended.
+func (m *BusinessMetrics) RecordLateTaskMessageBatch(late time.Duration) {
+	if m == nil {
+		return
+	}
+	m.taskMessageLateReport.Observe(late.Seconds())
 }
 
 var daemonHTTPHeartbeatRuntimeBuckets = []float64{1, 2, 5, 10, 20, 50, 100, 200}

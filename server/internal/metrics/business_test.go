@@ -157,6 +157,8 @@ func TestBusinessMetricsRegistryExposesAllFamilies(t *testing.T) {
 	m.ObserveChatClaimRolloutMissingQuery(0.01)
 	m.RecordIssueMetadataMutation("set", "changed", 10*time.Millisecond)
 	m.RecordTaskMessageBatch("v0.16.0", 150, 1)
+	m.RecordTranscriptRead("web", time.Time{})
+	m.RecordLateTaskMessageBatch(time.Minute)
 	m.RecordDaemonHTTPHeartbeat("ws_disconnected", 4)
 	m.RecordLLMUsage("issue", "local", "codex", "gpt-5.4", 1, 1, 1, 1, 0)
 	m.RecordLLMUsage("issue", "local", "custom-provider", "custom-model", 1, 0, 0, 0, 0)
@@ -533,6 +535,30 @@ func TestBusinessMetricsTaskMessageBatch(t *testing.T) {
 	}
 	var disabled *BusinessMetrics
 	disabled.RecordTaskMessageBatch("v0.16.2", 150, 1)
+}
+
+func TestBusinessMetricsTranscriptReads(t *testing.T) {
+	now := time.Now()
+	for want, endedAt := range map[string]time.Time{
+		"running": {},
+		"1h":      now.Add(-time.Minute),
+		"1d":      now.Add(-2 * time.Hour),
+		"7d":      now.Add(-3 * 24 * time.Hour),
+		"14d":     now.Add(-8 * 24 * time.Hour),
+		"older":   now.Add(-365 * 24 * time.Hour),
+	} {
+		if got := transcriptAgeLabel(endedAt, now); got != want {
+			t.Errorf("transcriptAgeLabel(%v) = %q, want %q", endedAt, got, want)
+		}
+	}
+
+	m := NewBusinessMetrics()
+	m.RecordTranscriptRead("desktop", now.Add(-8*24*time.Hour))
+	if got := testutil.ToFloat64(m.taskTranscriptReads.WithLabelValues("desktop", "14d")); got != 1 {
+		t.Fatalf("desktop/14d reads = %v, want 1", got)
+	}
+	var disabled *BusinessMetrics
+	disabled.RecordTranscriptRead("web", now)
 }
 
 func TestBusinessMetricsDaemonHTTPHeartbeat(t *testing.T) {

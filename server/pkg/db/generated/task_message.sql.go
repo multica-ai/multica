@@ -247,6 +247,7 @@ SELECT
     t.chat_session_id,
     t.runtime_id,
     t.transcript_purged_at,
+    t.completed_at,
     i.workspace_id AS issue_workspace_id,
     i.project_id AS issue_project_id,
     cs.workspace_id AS chat_session_workspace_id,
@@ -279,6 +280,7 @@ type GetTaskMessageReportTargetRow struct {
 	ChatSessionID          pgtype.UUID        `json:"chat_session_id"`
 	RuntimeID              pgtype.UUID        `json:"runtime_id"`
 	TranscriptPurgedAt     pgtype.Timestamptz `json:"transcript_purged_at"`
+	CompletedAt            pgtype.Timestamptz `json:"completed_at"`
 	IssueWorkspaceID       pgtype.UUID        `json:"issue_workspace_id"`
 	IssueProjectID         pgtype.UUID        `json:"issue_project_id"`
 	ChatSessionWorkspaceID pgtype.UUID        `json:"chat_session_workspace_id"`
@@ -317,6 +319,7 @@ func (q *Queries) GetTaskMessageReportTarget(ctx context.Context, id pgtype.UUID
 		&i.ChatSessionID,
 		&i.RuntimeID,
 		&i.TranscriptPurgedAt,
+		&i.CompletedAt,
 		&i.IssueWorkspaceID,
 		&i.IssueProjectID,
 		&i.ChatSessionWorkspaceID,
@@ -338,6 +341,54 @@ ORDER BY seq ASC
 
 func (q *Queries) ListTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]TaskMessage, error) {
 	rows, err := q.db.Query(ctx, listTaskMessages, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskMessage{}
+	for rows.Next() {
+		var i TaskMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.Seq,
+			&i.Type,
+			&i.Tool,
+			&i.Content,
+			&i.Input,
+			&i.Output,
+			&i.CreatedAt,
+			&i.OutputTruncated,
+			&i.CallID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskMessagesPage = `-- name: ListTaskMessagesPage :many
+SELECT id, task_id, seq, type, tool, content, input, output, created_at, output_truncated, call_id FROM task_message
+WHERE task_id = $1 AND seq > $2
+ORDER BY seq ASC
+FETCH FIRST ($3::int) ROWS WITH TIES
+`
+
+type ListTaskMessagesPageParams struct {
+	TaskID   pgtype.UUID `json:"task_id"`
+	AfterSeq int32       `json:"after_seq"`
+	PageSize int32       `json:"page_size"`
+}
+
+// seq is not unique: a daemon that does not key its messages can store a
+// retried batch twice. WITH TIES keeps every row of the last seq on the page,
+// so continuing after that seq skips none of them.
+func (q *Queries) ListTaskMessagesPage(ctx context.Context, arg ListTaskMessagesPageParams) ([]TaskMessage, error) {
+	rows, err := q.db.Query(ctx, listTaskMessagesPage, arg.TaskID, arg.AfterSeq, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}

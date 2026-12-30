@@ -37,6 +37,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transcript"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -6934,6 +6935,12 @@ func (h *Handler) writeTaskMessagesAccepted(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// transcriptCloseAfter is how long after a run ends its daemon can still add to
+// its log. A cancelled or timed-out run ends before its daemon has stopped the
+// agent and reported the last messages, which takes seconds; after this long
+// the log is final.
+const transcriptCloseAfter = time.Hour
+
 // ReportTaskMessages receives a batch of agent execution messages from the daemon.
 func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
@@ -6964,6 +6971,18 @@ func (h *Handler) ReportTaskMessages(w http.ResponseWriter, r *http.Request) {
 	if task.TranscriptPurgedAt.Valid {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
+	}
+	if task.CompletedAt.Valid {
+		late := time.Since(task.CompletedAt.Time)
+		h.Metrics.RecordLateTaskMessageBatch(late)
+		// The run ended long ago, so its log no longer changes. Drop the batch
+		// the same way.
+		if late > transcriptCloseAfter {
+			slog.Info("dropped task messages reported after the transcript closed",
+				"task_id", taskID, "count", len(req.Messages), "late", late)
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+			return
+		}
 	}
 
 	// Broadcast reach is deliberately unchanged: only issue- and chat-backed
@@ -7344,14 +7363,26 @@ func taskMessageCreatedAts(messages []TaskMessageRequest, serverNow time.Time) [
 	return createdAts
 }
 
-// listTaskMessages reads a task's full transcript. It may briefly lag a
-// commit: callers have already checked access to the task on primary, and the
-// web transcript merges this read with the live task:message stream by seq.
-func (h *Handler) listTaskMessages(ctx context.Context, taskID pgtype.UUID) ([]db.TaskMessage, error) {
-	return dbreader.Read(ctx, h.ReadSelector, dbreader.BusinessTaskMessages, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.TaskMessage, error) {
-			return q.ListTaskMessages(ctx, taskID)
-		})
+func (h *Handler) transcripts() transcript.Reader {
+	return transcript.Reader{Primary: h.Queries, Replica: h.ReadSelector}
+}
+
+// transcriptListOptions reads ?since= for the web and daemon transcript
+// readers. A full read may briefly lag a commit: callers have already checked
+// access to the task on primary, and the web transcript merges this read with
+// the live task:message stream by seq.
+func transcriptListOptions(w http.ResponseWriter, r *http.Request) (transcript.ListOptions, bool) {
+	since := r.URL.Query().Get("since")
+	if since == "" {
+		return transcript.ListOptions{Consistency: dbreader.EventualConsistency}, true
+	}
+	seq, err := strconv.Atoi(since)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid since parameter")
+		return transcript.ListOptions{}, false
+	}
+	after := int32(seq)
+	return transcript.ListOptions{AfterSeq: &after}, true
 }
 
 // ListTaskMessages returns the persisted messages for a task (for catch-up after reconnect).
@@ -7364,23 +7395,11 @@ func (h *Handler) ListTaskMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var (
-		messages []db.TaskMessage
-		err      error
-	)
-	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
-		sinceSeq, parseErr := strconv.Atoi(sinceStr)
-		if parseErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid since parameter")
-			return
-		}
-		messages, err = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
-			TaskID: parseUUID(taskID),
-			Seq:    int32(sinceSeq),
-		})
-	} else {
-		messages, err = h.listTaskMessages(r.Context(), task.ID)
+	opts, ok := transcriptListOptions(w, r)
+	if !ok {
+		return
 	}
+	messages, err := h.transcripts().List(r.Context(), task.ID, opts)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
 		return
@@ -7957,29 +7976,18 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	taskID := chi.URLParam(r, "taskId")
-	taskUUID := task.ID
 
-	var (
-		messages []db.TaskMessage
-		queryErr error
-	)
-	if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
-		sinceSeq, parseErr := strconv.Atoi(sinceStr)
-		if parseErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid since parameter")
-			return
-		}
-		messages, queryErr = h.Queries.ListTaskMessagesSince(r.Context(), db.ListTaskMessagesSinceParams{
-			TaskID: taskUUID,
-			Seq:    int32(sinceSeq),
-		})
-	} else {
-		messages, queryErr = h.listTaskMessages(r.Context(), taskUUID)
+	opts, ok := transcriptListOptions(w, r)
+	if !ok {
+		return
 	}
-	if queryErr != nil {
+	messages, err := h.transcripts().List(r.Context(), task.ID, opts)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list task messages")
 		return
 	}
+	platform, _, _ := middleware.ClientMetadataFromContext(r.Context())
+	h.Metrics.RecordTranscriptRead(platform, task.CompletedAt.Time)
 	// Someone is reading this run: its daemon reports it at the live interval
 	// from its next batch on.
 	h.watchTaskTranscript(r.Context(), task)
