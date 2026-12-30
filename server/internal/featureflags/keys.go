@@ -61,6 +61,12 @@ const (
 	// out, so every run gets the full brief whatever an agent has saved; the
 	// saved choice is kept and applies again once the flag is on.
 	MinimalRuntimeBrief = "minimal_runtime_brief"
+	// GitHubPRReviewWakeup gates automatic developer agent/squad wakeups when
+	// actionable GitHub PR reviews or inline review comments arrive on a linked
+	// issue. Off by default; FF_GITHUB_PR_REVIEW_WAKEUP=true enables it globally
+	// (or target specific workspaces via workspace_id rules). When off, reviews
+	// still mirror onto linked issues as comments without enqueuing tasks.
+	GitHubPRReviewWakeup = "github_pr_review_wakeup"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -134,6 +140,10 @@ func TwoFactorRunsEnabled(ctx context.Context, flags *featureflag.Service) bool 
 
 func MinimalRuntimeBriefEnabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MinimalRuntimeBrief, false)
+}
+
+func GitHubPRReviewWakeupEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, GitHubPRReviewWakeup, false)
 }
 
 // EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
