@@ -270,6 +270,7 @@ var progressKindByTool = map[string]progressKind{
 	"updatetodos":   progressPlan,
 	"update_todos":  progressPlan,
 	"update_plan":   progressPlan,
+	"update_steps":  progressPlan,
 	"exitplanmode":  progressPlan,
 	"enterplanmode": progressPlan,
 	// The ACP families expose deliberation as a tool call of its own. It is

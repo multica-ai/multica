@@ -1014,7 +1014,22 @@
     "badge_slowest": "Slowest",
     "jump_slowest_aria": "Jump to slowest step: {{name}}",
     "details_triggered_by": "Triggered by",
-    "details_source": "Source"
+    "details_source": "Source",
+    "plan_label": "Progress",
+    "plan_open_steps": "Show all plan steps",
+    "plan_hide_steps": "Hide plan steps",
+    "plan_all_steps_one": "All {{count}} step",
+    "plan_all_steps_other": "All {{count}} steps",
+    "plan_all_done_one": "{{count}} step done",
+    "plan_all_done_other": "All {{count}} steps done",
+    "plan_in_progress": "In progress",
+    "plan_skipped": "Skipped",
+    "plan_skipped_summary_one": "{{count}} step skipped",
+    "plan_skipped_summary_other": "{{count}} steps skipped",
+    "plan_failed": "Failed",
+    "plan_no_plan_unsupported": "{{provider}} does not report step progress yet (currently supported: {{supported}})",
+    "plan_no_plan_live": "No execution plan published yet (appears automatically when the agent breaks down multi-step work)",
+    "plan_no_plan_completed": "No execution plan was published for this run (single-step reply or no step breakdown)"
   },
   "task_failure": {
     "cancelled_by_system": "Cancelled by the system",

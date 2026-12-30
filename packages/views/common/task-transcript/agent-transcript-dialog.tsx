@@ -123,6 +123,8 @@ import {
   type TranscriptStep,
 } from "./transcript-steers";
 import { buildRunOutcome } from "./run-outcome";
+import { buildRunPlan } from "./task-plan";
+import { RunPlanBanner, RunPlanEmptyHint } from "./run-plan-banner";
 import {
   buildWaterfallWindow,
   computeGroupSpan,
@@ -577,6 +579,7 @@ export function AgentTranscriptDialog({
   // ── Derived model ────────────────────────────────────────────────────────
 
   const steps = useMemo(() => buildSteps(items), [items]);
+  const plan = useMemo(() => buildRunPlan(items), [items]);
   const streamingProseSeq = useMemo(() => {
     if (!isLive) return null;
     let latest: TimelineItem | null = null;
@@ -1462,6 +1465,17 @@ export function AgentTranscriptDialog({
             </dd>
           </div>
         </dl>
+
+        {/* ── Agent step-plan progress ─────────────────────────────────── */}
+        {plan ? (
+          <RunPlanBanner key={task.id} plan={plan} live={isLive} variant="dialog" />
+        ) : !contentState && !purge && !toolDetailsHidden && items.length > 0 ? (
+          <RunPlanEmptyHint
+            live={isLive}
+            runtimeProvider={runtimeInfo?.id === task.runtime_id ? runtimeInfo.provider : null}
+            providerLabel={runtimeInfo?.id === task.runtime_id ? providerLabel : null}
+          />
+        ) : null}
 
         {/* ── Optional header slot (e.g. webhook payload preview) ──────── */}
         {headerSlot && (

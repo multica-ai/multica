@@ -24,6 +24,8 @@ import { cn } from "@multica/ui/lib/utils";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { AgentTranscriptDialog, StepBody } from "../../common/task-transcript/agent-transcript-dialog";
 import { buildTimeline } from "../../common/task-transcript/build-timeline";
+import { buildRunPlan } from "../../common/task-transcript/task-plan";
+import { RunPlanBanner } from "../../common/task-transcript/run-plan-banner";
 import { callDetailsHidden, HiddenDetails, HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { buildSteps, groupSteps, isCallStep, isGroupRow, type TraceCallStep, type TraceRow, type TraceStep } from "../../common/task-transcript/build-steps";
 import { traceEventSummary, traceToolArgSummary } from "../../common/task-transcript/trace-event-presenter";
@@ -251,6 +253,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const items = useMemo(() => buildTimeline(data ?? []), [data]);
   const formatText = useTraceIssueLabels(useWorkspaceId(), task.issue_id, items, loadTranscript);
   const steps = useMemo(() => buildSteps(items), [items]);
+  const plan = useMemo(() => buildRunPlan(items), [items]);
   const rows = useMemo(() => groupSteps(steps), [steps]);
   // Messages that steered this turn, placed in its step list where it read them.
   const steers = run.steers ?? NO_STEERS;
@@ -304,6 +307,9 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const hasTranscript = !PRE_RUN_STATUSES.includes(task.status) && !held;
   const expandedSteps = expanded && (
     <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
+      {!showProgress && plan && (
+        <RunPlanBanner plan={plan} live={false} variant="inline" className="mb-2" />
+      )}
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
       {isError && <div role="alert" className="text-caption text-destructive">{t(($) => $.inline_run.load_failed)}
         <button className="ml-2 underline" type="button" onClick={() => void refetch()}>{t(($) => $.inline_run.try_again)}</button></div>}
@@ -428,6 +434,9 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       </div>
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
+        {showProgress && plan && (
+          <RunPlanBanner plan={plan} live variant="inline" className="mt-1.5" />
+        )}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
           <p

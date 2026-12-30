@@ -1014,7 +1014,22 @@
     "badge_slowest": "Plus lent",
     "jump_slowest_aria": "Aller à l’étape la plus lente : {{name}}",
     "details_triggered_by": "Déclenché par",
-    "details_source": "Origine"
+    "details_source": "Origine",
+    "plan_label": "Progression",
+    "plan_open_steps": "Afficher toutes les étapes du plan",
+    "plan_hide_steps": "Masquer les étapes du plan",
+    "plan_all_steps_one": "{{count}} étape au total",
+    "plan_all_steps_other": "Les {{count}} étapes",
+    "plan_all_done_one": "{{count}} étape terminée",
+    "plan_all_done_other": "Les {{count}} étapes terminées",
+    "plan_in_progress": "En cours",
+    "plan_skipped": "Ignorée",
+    "plan_skipped_summary_one": "{{count}} étape ignorée",
+    "plan_skipped_summary_other": "{{count}} étapes ignorées",
+    "plan_failed": "Échouée",
+    "plan_no_plan_unsupported": "{{provider}} ne remonte pas encore la progression par étapes (actuellement pris en charge : {{supported}})",
+    "plan_no_plan_live": "Aucun plan publié pour le moment (s'affiche automatiquement quand l'agent découpe le travail en étapes)",
+    "plan_no_plan_completed": "Aucun plan d'étapes n'a été publié pour cette exécution (réponse directe ou travail en une étape)"
   },
   "task_failure": {
     "cancelled_by_system": "Annulée par le système",

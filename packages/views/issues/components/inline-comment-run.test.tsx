@@ -674,3 +674,42 @@ it.each(["inline", "header"] as const)("passes steering replies to the %s full l
   fireEvent.click(screen.getByRole("button", { name: "Open full log" }));
   expect(await screen.findByRole("dialog")).toHaveTextContent("Check the boundary case.");
 });
+
+it("renders the live plan progress banner in the inline run card", async () => {
+  vi.mocked(api.listTaskMessages).mockResolvedValue([
+    {
+      task_id: id,
+      issue_id: "issue",
+      seq: 1,
+      type: "tool_use",
+      tool: "update_plan",
+      call_id: "plan-1",
+      input: {
+        plan: [
+          { step: "Read codebase", status: "completed" },
+          { step: "Apply patch", status: "inProgress" },
+          { step: "Run tests", status: "pending" },
+        ],
+      },
+      created_at: "2026-09-07T00:00:01Z",
+    },
+    {
+      task_id: id,
+      issue_id: "issue",
+      seq: 2,
+      type: "tool_result",
+      tool: "update_plan",
+      call_id: "plan-1",
+      output: "Plan updated",
+      created_at: "2026-09-07T00:00:02Z",
+    },
+  ]);
+
+  setup(task());
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+  expect(screen.getByText("Apply patch")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show all plan steps" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});

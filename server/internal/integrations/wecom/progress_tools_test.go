@@ -51,6 +51,9 @@ var toolKinds = map[string]map[string]progressKind{
 		"patch_apply":  progressEdit,
 		"update_plan":  progressPlan,
 	},
+	"antigravity": {
+		"update_steps": progressPlan,
+	},
 	"cursor": {
 		"read":        progressRead,
 		"write":       progressEdit,
