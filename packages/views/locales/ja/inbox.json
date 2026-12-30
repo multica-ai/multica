@@ -134,6 +134,8 @@
     "question_follow_up": "要フォロー",
     "app_action_reminder": "確認の期限が近い",
     "app_connect_requested": "アプリの接続依頼",
+    "run_verification_required": "2 段階認証が必要です",
+    "run_verification_expired": "実行をキャンセル：時間内に認証されませんでした",
     "app_action_result": "アプリ操作の結果",
     "doc_comment": "ドキュメントへの新しいコメント",
     "doc_mentioned": "ドキュメントでメンションされました",

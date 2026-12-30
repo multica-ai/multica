@@ -42,6 +42,7 @@ type Router struct {
 	tasks     TaskEnqueuer
 	reader    SessionReader
 	lifecycle ChannelChatLifecycle
+	appURL    string
 
 	batcher *pendingBatcher
 
@@ -79,6 +80,8 @@ type RouterConfig struct {
 	MediaConcurrency int
 	Logger           *slog.Logger
 	Lifecycle        ChannelChatLifecycle
+	// AppURL is the web app's address, for links back to it.
+	AppURL string
 }
 
 // NewRouter builds a Router around the shared (platform-agnostic) services:
@@ -105,6 +108,7 @@ func NewRouter(issues IssueCreator, tasks TaskEnqueuer, reader SessionReader, cf
 		tasks:        tasks,
 		reader:       reader,
 		lifecycle:    cfg.Lifecycle,
+		appURL:       cfg.AppURL,
 		replyTimeout: cfg.ReplyTimeout,
 		mediaTimeout: cfg.MediaTimeout,
 		mediaCtx:     mediaCtx,
@@ -1133,9 +1137,20 @@ func (r *Router) flushChatRun(
 }
 
 // emitIfAgentWaiting tells the sender when the run just queued cannot start
-// because the agent's runtime is offline. The run is safe either way, so a
-// failed lookup only costs the notice.
+// because it needs their two-step verification or because the agent's runtime is
+// offline. The run is safe either way, so a failed lookup only costs the notice.
 func (r *Router) emitIfAgentWaiting(ctx context.Context, set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, task db.AgentTaskQueue, sessionID, bindingID pgtype.UUID, routeRevision int64) {
+	held, err := r.tasks.TaskAwaitsVerification(ctx, task.ID)
+	if err != nil {
+		r.logger.Warn("channel router: verification lookup for a queued chat task failed",
+			"chat_session_id", uuidString(sessionID), "task_id", uuidString(task.ID), "err", err.Error())
+	}
+	if held {
+		// Nothing is being worked on until they verify.
+		r.clearTyping(ctx, set, sessionID, TypingSettlement{WorkspaceID: inst.WorkspaceID, InstallationID: inst.ID})
+		r.emitFlushReply(ctx, set, inst, msg, sessionID, bindingID, routeRevision, OutcomeNeedsVerification)
+		return
+	}
 	waiting, err := r.tasks.TaskAwaitsRuntime(ctx, task)
 	if err != nil {
 		r.logger.Warn("channel router: runtime lookup for a queued chat task failed",
@@ -1156,19 +1171,24 @@ func (r *Router) clearTyping(ctx context.Context, set ResolverSet, sessionID pgt
 	}
 }
 
-// emitFlushReply delivers an offline/waiting/archived notice for a flushed run.
+// emitFlushReply delivers a status notice for a flushed run.
 func (r *Router) emitFlushReply(ctx context.Context, set ResolverSet, inst ResolvedInstallation, msg channel.InboundMessage, sessionID, bindingID pgtype.UUID, routeRevision int64, outcome Outcome) {
 	if set.Replier == nil {
 		return
 	}
-	set.Replier.Reply(ctx, inst, msg, Result{
+	res := Result{
 		Outcome:              outcome,
 		InstallationID:       inst.ID,
 		ChatSessionID:        sessionID,
 		ChannelBindingID:     bindingID,
 		ChannelRouteRevision: routeRevision,
 		Sender:               msg.Source.SenderID,
-	})
+	}
+	if outcome == OutcomeNeedsVerification {
+		_, slug := r.issueWorkspaceIdentity(ctx, inst.WorkspaceID)
+		res.VerifyURL = channel.ChatWebLink(r.appURL, slug, uuidString(sessionID))
+	}
+	set.Replier.Reply(ctx, inst, msg, res)
 }
 
 // scheduleReply detaches the OutboundReplier from the ACK critical path. The

@@ -219,6 +219,9 @@ composio AS (
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
 ),
+user_acq AS (
+    DELETE FROM user_acquisition WHERE user_id = $1
+),
 private_doc_ids AS (
     SELECT id FROM doc WHERE owner_id = $1 AND visibility = 'private'
 ),

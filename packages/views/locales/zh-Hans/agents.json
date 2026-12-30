@@ -993,6 +993,8 @@
       "runtime_recovery": "守护进程已重启",
       "runtime_access_revoked": "运行时访问已撤销",
       "project_access_revoked": "已失去项目访问权限",
+      "verification_expired": "未及时完成两步验证",
+      "verification_unattributed": "找不到可以验证的人",
       "timeout": "运行超时",
       "cleanup_unconfirmed": "未能确认智能体进程已退出",
       "cleanup_blocked": "上次运行可能未结束，需手动重跑",
@@ -1030,6 +1032,29 @@
       "manual": "用户取消",
       "user_cancelled": "用户取消"
     }
+  },
+  "held_runs": {
+    "notice_other": "{{count}} 次运行在等你验证",
+    "title": "等待两步验证的运行",
+    "review": "查看",
+    "dismiss": "关闭",
+    "verify_and_start": "验证并开始",
+    "start_other": "开始 {{count}} 次运行",
+    "expiry": "24 小时内没有开始的运行会被取消。",
+    "chat": "聊天",
+    "doc": "文档",
+    "autopilot": "自动化",
+    "untitled": "运行",
+    "cancel_run": "取消运行",
+    "cancel_failed": "无法取消运行",
+    "start_failed": "无法开始运行",
+    "empty": "没有等待中的运行了。",
+    "load_failed": "无法加载运行。",
+    "retry": "重试",
+    "close": "关闭",
+    "waiting": "等待两步验证",
+    "waiting_for": "等待 {{name}} 验证",
+    "verify": "验证"
   },
   "last_active": {
     "today": "今天",

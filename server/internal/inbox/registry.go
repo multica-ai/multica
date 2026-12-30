@@ -74,6 +74,10 @@ var typeGroups = map[string]string{
 	"question_follow_up":    "",
 	"app_action_reminder":   "",
 	"app_connect_requested": "",
+	// A run waits for this person's two-step verification (MUL-12583), or
+	// waited a day and was cancelled.
+	"run_verification_required": "",
+	"run_verification_expired":  "",
 }
 
 // legacyTypes are types earlier releases wrote and this server no longer

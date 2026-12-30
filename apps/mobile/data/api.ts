@@ -806,8 +806,11 @@ class ApiClient {
     issueId: string,
     opts?: { signal?: AbortSignal },
   ): Promise<AgentTask[]> {
+    // The timeline projection drops provider output the mobile run rows do not
+    // read, while keeping result.comment for the timeline's quiet-checkin
+    // classification.
     return this.fetchValidated(
-      `/api/issues/${issueId}/task-runs`,
+      `/api/issues/${issueId}/task-runs?view=timeline`,
       AgentTaskListSchema,
       EMPTY_AGENT_TASK_LIST,
       { ...opts, endpoint: "GET /api/issues/:id/task-runs" },

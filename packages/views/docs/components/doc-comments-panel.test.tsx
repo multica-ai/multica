@@ -8,12 +8,13 @@ import type { DocComment } from "@multica/core/types";
 import { DocCommentsPanel, groupDocThreads } from "./doc-comments-panel";
 import enDocs from "../../locales/en/docs.json";
 
-const { createMock, resolveMock, removeMock, toastError, focusMock } = vi.hoisted(() => ({
+const { createMock, resolveMock, removeMock, toastError, focusMock, motionPref } = vi.hoisted(() => ({
   createMock: vi.fn(),
   resolveMock: vi.fn(),
   removeMock: vi.fn(),
   toastError: vi.fn(),
   focusMock: vi.fn(),
+  motionPref: { reduced: true },
 }));
 
 vi.mock("sonner", () => ({ toast: { error: toastError } }));
@@ -30,7 +31,7 @@ vi.mock("@multica/core/hooks", async (original) => ({
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "me" } }),
 }));
-vi.mock("@multica/core/appearance", () => ({ useReducedMotion: () => true }));
+vi.mock("@multica/core/appearance", () => ({ useReducedMotion: () => motionPref.reduced }));
 vi.mock("@multica/core/workspace/hooks", () => ({
   useActorName: () => ({ getActorName: (_type: string, id: string) => (id === "me" ? "Jiayuan" : "Lambda") }),
 }));
@@ -67,6 +68,7 @@ vi.mock("../../editor", () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  motionPref.reduced = true;
 });
 
 const QUOTE = "Migrations must rehearse";
@@ -210,6 +212,40 @@ it("does not clip thread card shadows or focus rings with overflow: hidden at re
   const thread = screen.getByRole("group", { name: QUOTE });
   const presenceSlot = thread.parentElement as HTMLElement;
   expect(presenceSlot.style.overflow).not.toBe("hidden");
+});
+
+it("keeps opening replies clipped when Reduce motion turns on midway, then stops clipping", async () => {
+  motionPref.reduced = false;
+  const { rerender, qc } = mount();
+  const open = () =>
+    rerender(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en" resources={{ en: { docs: enDocs } }}>
+          <DocCommentsPanel
+            docId="d1"
+            threads={discussion()}
+            missing={new Set()}
+            activeId="c1"
+            draft={null}
+            onActivate={vi.fn()}
+            onDeactivate={vi.fn()}
+            onDraftDone={vi.fn()}
+            onClearDraft={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+  open();
+  const replies = screen
+    .getByRole("textbox", { name: "Reply, or @ someone..." })
+    .closest<HTMLElement>('[style*="overflow"]')!;
+  expect(replies.style.overflow).toBe("hidden");
+
+  motionPref.reduced = true;
+  open();
+  expect(replies.style.overflow).toBe("hidden");
+  await waitFor(() => expect(replies.style.overflow).toBe("visible"));
 });
 
 it("says why a new discussion was refused, keeping what was typed", async () => {

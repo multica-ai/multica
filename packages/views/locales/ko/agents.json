@@ -850,6 +850,8 @@
       "runtime_recovery": "데몬 재시작됨",
       "runtime_access_revoked": "런타임 접근이 취소됨",
       "project_access_revoked": "프로젝트 접근 권한을 잃음",
+      "verification_expired": "제때 인증되지 않음",
+      "verification_unattributed": "이 실행을 인증할 사람이 없음",
       "timeout": "실행 시간 초과",
       "cleanup_unconfirmed": "에이전트 프로세스 종료를 확인하지 못함",
       "cleanup_blocked": "이전 실행이 남아 있을 수 있음. 수동 재실행",
@@ -887,6 +889,29 @@
       "manual": "사용자가 취소함",
       "user_cancelled": "사용자가 취소함"
     }
+  },
+  "held_runs": {
+    "notice_other": "실행 {{count}}개가 인증을 기다리고 있습니다",
+    "title": "2단계 인증을 기다리는 실행",
+    "review": "확인",
+    "dismiss": "닫기",
+    "verify_and_start": "인증하고 시작",
+    "start_other": "실행 {{count}}개 시작",
+    "expiry": "24시간 안에 시작하지 않은 실행은 취소됩니다.",
+    "chat": "채팅",
+    "doc": "문서",
+    "autopilot": "오토파일럿",
+    "untitled": "실행",
+    "cancel_run": "실행 취소",
+    "cancel_failed": "실행을 취소하지 못했습니다",
+    "start_failed": "실행을 시작하지 못했습니다",
+    "empty": "더 이상 기다리는 실행이 없습니다.",
+    "load_failed": "실행을 불러오지 못했습니다.",
+    "retry": "다시 시도",
+    "close": "닫기",
+    "waiting": "2단계 인증 대기 중",
+    "waiting_for": "{{name}} 님의 인증 대기 중",
+    "verify": "인증"
   },
   "last_active": {
     "today": "오늘",

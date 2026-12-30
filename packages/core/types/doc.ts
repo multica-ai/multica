@@ -87,6 +87,8 @@ export interface DocTaskRun {
   cancelledBy?: { type: string; id?: string; name?: string };
   createdAt: string;
   completedAt: string | null;
+  /** Whose two-step verification a `deferred` run waits for. */
+  needsVerificationFrom?: string;
   /** The viewer can see the agent and the run is still active. */
   canCancel: boolean;
 }

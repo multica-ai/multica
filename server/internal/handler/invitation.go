@@ -428,7 +428,7 @@ func (h *Handler) GetMyInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inv, err := h.Queries.GetInvitation(r.Context(), invitationUUID)
-	if err != nil {
+	if err != nil || inv.Status == "revoked" {
 		writeError(w, http.StatusNotFound, "invitation not found")
 		return
 	}
@@ -519,7 +519,7 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inv, err := h.Queries.GetInvitation(r.Context(), invitationUUID)
-	if err != nil {
+	if err != nil || inv.Status == "revoked" {
 		writeError(w, http.StatusNotFound, "invitation not found")
 		return
 	}
@@ -636,9 +636,12 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	member, err := qtx.CreateMember(r.Context(), db.CreateMemberParams{
-		WorkspaceID: accepted.WorkspaceID,
-		UserID:      user.ID,
-		Role:        accepted.Role,
+		WorkspaceID:  accepted.WorkspaceID,
+		UserID:       user.ID,
+		Role:         accepted.Role,
+		JoinSource:   pgtype.Text{String: memberJoinSourceEmailInvite, Valid: true},
+		JoinSourceID: accepted.ID,
+		InvitedBy:    accepted.InviterID,
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
