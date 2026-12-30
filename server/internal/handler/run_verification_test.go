@@ -252,8 +252,6 @@ func TestRunWaitsUntilItsPersonVerifies(t *testing.T) {
 	}
 }
 
-// Within the window, only what the person does in their own signed-in session
-// starts right away.
 // Every issue with a held run gets its own inbox row, which leaves the inbox
 // when nothing on that issue waits anymore.
 func TestEachIssueWithAHeldRunIsAnnounced(t *testing.T) {
@@ -289,6 +287,8 @@ func TestEachIssueWithAHeldRunIsAnnounced(t *testing.T) {
 	wantNotices(one, 0)
 }
 
+// Within the window, what the person does starts right away only in their own
+// signed-in session.
 func TestOnlyThePersonsOwnSessionIsCovered(t *testing.T) {
 	m := newProtectedMachine(t)
 	m.verify(t, m.owner, m.secret)
@@ -320,6 +320,114 @@ func TestOnlyThePersonsOwnSessionIsCovered(t *testing.T) {
 		dbfx.Exec(t, `UPDATE two_factor_grant SET expires_at = now() - interval '1 second' WHERE user_id = $1`, m.owner)
 		wantHeld(t, mentionRun(t, session(m.owner), m.owner, dbfx.Issue(t, "late"), m.agentID), true)
 	})
+}
+
+// Within the window, work an agent hands to an agent on the machine starts
+// right away when it goes back to something the person asked for.
+func TestWorkHandedOnWithinTheWindow(t *testing.T) {
+	m := newProtectedMachine(t)
+	m.verify(t, m.owner, m.secret)
+	other, _ := newVerifiableMember(t, m.outbox)
+	// The agents that hand work on are on a machine that asks for nothing.
+	open := m.addAgent(t, dbfx.Runtime(t, "unprotected "+uuid.NewString()[:8], testutil.Cols{"owner_id": m.owner, "runtime_mode": "local", "visibility": "public"}))
+	run := func(t *testing.T, over testutil.Cols) string {
+		t.Helper()
+		return dbfx.Task(t, open, testutil.Cols{
+			"runtime_id": dbText(t, `SELECT runtime_id FROM agent WHERE id = $1`, open), "issue_id": dbfx.Issue(t, "source"),
+			"status": "running", "started_at": testutil.Raw("now()"),
+			"originator_user_id": m.owner, "accountable_user_id": m.owner, "originator_source": "direct_human",
+		}, over)
+	}
+	from := func(taskID string) testutil.Cols {
+		return testutil.Cols{"originator_source": "delegation", "delegated_from_task_id": taskID}
+	}
+	schedule := testutil.Cols{"originator_source": "trigger_owner"}
+	// released gives a run the release a verification leaves on taskID.
+	released := func(t *testing.T, id, taskID string) string {
+		t.Helper()
+		dbfx.Exec(t, `UPDATE agent_task_queue SET context = jsonb_build_object('two_factor_release', jsonb_build_object('task_id', $2::text)) WHERE id = $1`, id, taskID)
+		return id
+	}
+	comment := func(t *testing.T, sourceRun string) string {
+		t.Helper()
+		as := func(r *http.Request) *http.Request { return asRun(r, open, sourceRun) }
+		return mentionRun(t, as, m.owner, dbfx.Issue(t, "handed on"), m.agentID)
+	}
+	assign := func(t *testing.T, sourceRun string) (taskID string) {
+		t.Helper()
+		// The person filed the issue, so the run's own attribution names them
+		// and not the run it came from.
+		issue := dbfx.Issue(t, "assigned", testutil.Cols{"creator_id": m.owner})
+		testutil.Call(t, testHandler.UpdateIssue, withURLParam(asRun(newRequestAs(m.owner, http.MethodPut, "/api/issues/"+issue,
+			map[string]any{"assignee_type": "agent", "assignee_id": m.agentID}), open, sourceRun), "id", issue)).Want(http.StatusOK)
+		dbfx.QueryRow(t, `SELECT id FROM agent_task_queue WHERE agent_id = $1 AND issue_id = $2`, m.agentID, issue).Scan(&taskID)
+		return taskID
+	}
+
+	for name, tc := range map[string]struct {
+		source func(t *testing.T) string
+		held   bool
+	}{
+		"from a run the person started": {func(t *testing.T) string { return run(t, nil) }, false},
+		"after several handoffs":        {func(t *testing.T) string { return run(t, from(run(t, from(run(t, nil))))) }, false},
+		"from a scheduled run the person released": {func(t *testing.T) string {
+			id := run(t, schedule)
+			return released(t, id, id)
+		}, false},
+		"from a scheduled run":  {func(t *testing.T) string { return run(t, schedule) }, true},
+		"after a scheduled run": {func(t *testing.T) string { return run(t, from(run(t, schedule))) }, true},
+		"from a wakeup": {func(t *testing.T) string {
+			return run(t, testutil.Cols{"originator_source": "trigger_owner", "trigger_evidence_kind": "issue_wakeup", "delegated_from_task_id": run(t, nil)})
+		}, true},
+		"from a run with somebody else's release": {func(t *testing.T) string { return released(t, run(t, schedule), run(t, schedule)) }, true},
+		"from work another member started": {func(t *testing.T) string {
+			return run(t, from(run(t, testutil.Cols{"originator_user_id": other, "accountable_user_id": other})))
+		}, true},
+	} {
+		t.Run("comment "+name, func(t *testing.T) { wantHeld(t, comment(t, tc.source(t)), tc.held) })
+		t.Run("assignment "+name, func(t *testing.T) { wantHeld(t, assign(t, tc.source(t)), tc.held) })
+	}
+	t.Run("in another member's name", func(t *testing.T) {
+		wantHeld(t, comment(t, run(t, testutil.Cols{"originator_user_id": other, "accountable_user_id": other})), true)
+	})
+	t.Run("after the window", func(t *testing.T) {
+		source := run(t, nil)
+		dbfx.Exec(t, `UPDATE two_factor_grant SET expires_at = now() - interval '1 second' WHERE user_id = $1`, m.owner)
+		wantHeld(t, comment(t, source), true)
+		wantHeld(t, assign(t, source), true)
+	})
+}
+
+// One verification carries a piece of work across the agents on the machine:
+// the person starts the first, it hands on, and the daemon gets both.
+func TestOneVerificationCoversTheHandoffThatFollows(t *testing.T) {
+	m := newProtectedMachine(t)
+	second := m.addAgent(t, m.runtimeID)
+	issue := dbfx.Issue(t, "handoff")
+
+	first := mentionRun(t, session(m.owner), m.owner, issue, m.agentID)
+	wantHeld(t, first, true)
+	release(t, m.owner, m.secret, first).Want(http.StatusOK)
+	if got := m.claim(t); got != first {
+		t.Fatalf("daemon was given %q, want %s", got, first)
+	}
+
+	as := func(r *http.Request) *http.Request { return asRun(r, m.agentID, first) }
+	thread := uuidToString(getTask(t, first).TriggerCommentID)
+	next := mentionRun(t, as, m.owner, issue, second, thread)
+	wantHeld(t, next, false)
+	if joined := mentionRun(t, as, m.owner, issue, second, thread); joined != next {
+		t.Fatalf("a second handoff started run %s, want it in %s", joined, next)
+	}
+	if got := heldRuns(t, m.owner); len(got) != 0 {
+		t.Fatalf("held runs = %v, want none", got)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM inbox_item WHERE recipient_id = $1 AND type = 'run_verification_required' AND NOT archived`, m.owner); n != 0 {
+		t.Fatalf("notices = %d, want none", n)
+	}
+	if got := m.claim(t); got != next {
+		t.Fatalf("daemon was given %q, want %s", got, next)
+	}
 }
 
 // The claim gate decides whatever the enqueue path did or missed.

@@ -157,6 +157,34 @@ JOIN two_factor_policy p ON p.target_type = 'machine' AND p.owner_id = r.owner_i
  AND p.target_id = COALESCE(NULLIF(r.daemon_id, ''), r.id::text)
 WHERE t.id = @task_id;
 
+-- name: RunActsOnRequestOf :one
+-- Whether the work task_id does was asked for by user_id: following the
+-- handoffs between agents back, it reaches a run they started themselves or
+-- released with a verification. A run that a schedule, a webhook or a wakeup
+-- started ends the walk without one, and so does a chain that is broken or
+-- longer than 32 handoffs. A release names its run, because retries and reruns
+-- copy the context.
+WITH RECURSIVE chain AS (
+    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
+           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false) AS released,
+           0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = @task_id
+    UNION ALL
+    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
+           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false),
+           chain.depth + 1
+    FROM chain
+    JOIN agent_task_queue t ON t.id = chain.delegated_from_task_id
+    WHERE chain.originator_source IN ('delegation', 'comment_source')
+      AND NOT chain.released AND chain.depth < 32
+)
+SELECT EXISTS (
+    SELECT 1 FROM chain
+    WHERE chain.originator_user_id = sqlc.arg(user_id)::uuid
+      AND (chain.released OR chain.originator_source = 'direct_human')
+)::bool AS requested;
+
 -- name: HoldQueuedTaskForVerification :one
 -- Parks a run that was just queued. No row when a daemon claimed it first (the
 -- claim gate decides then) or when a release arrived in between.

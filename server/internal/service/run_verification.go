@@ -28,9 +28,11 @@ import (
 // The owner of a machine can ask that every run on it is backed by a second
 // factor of the person the run acts for. One verification is a grant: that
 // person, that machine, for the owner's window. While a grant is valid, what
-// the person does themselves in a signed-in session starts right away.
-// Everything else that runs in their name (work an agent delegated, a
-// schedule, a wakeup, the CLI, a chat app) is held until they release it.
+// the person does themselves in a signed-in session starts right away, and so
+// does what agents hand on while working on it. What nobody asked for just now
+// (a schedule, a webhook, a wakeup) or what did not come from a signed-in
+// session (the CLI, a token, a chat app) is held until they release it. Others
+// can edit an autopilot or a wakeup without it changing whose name it runs in.
 //
 // The claim gate (RunVerificationError) is what protects the machine: no run
 // is handed to a daemon without a release. Holding at enqueue only spares the
@@ -66,15 +68,16 @@ func SessionUserIs(ctx context.Context, userID pgtype.UUID) bool {
 // runClearance says whether something userID does now may reach a runtime.
 type runClearance struct {
 	protected bool
-	// grantID is the person's grant for the machine, when what they do now is
-	// covered by it.
+	// grantID is the person's grant for the machine, when it covers what
+	// happens now.
 	grantID pgtype.UUID
 }
 
 func (c runClearance) cleared() bool { return !c.protected || c.grantID.Valid }
 
-// clearanceFor resolves userID's own action (own) on a runtime.
-func (s *TaskService) clearanceFor(ctx context.Context, q *db.Queries, userID pgtype.UUID, own bool, runtimeID pgtype.UUID) (runClearance, error) {
+// clearanceFor says whether the person attr names has a grant that covers what
+// attr describes on a runtime.
+func (s *TaskService) clearanceFor(ctx context.Context, q *db.Queries, attr attribution.Result, runtimeID pgtype.UUID) (runClearance, error) {
 	if !s.runVerificationEnabled(ctx) {
 		return runClearance{}, nil
 	}
@@ -85,11 +88,18 @@ func (s *TaskService) clearanceFor(ctx context.Context, q *db.Queries, userID pg
 	if err != nil {
 		return runClearance{protected: true}, fmt.Errorf("load machine policy: %w", err)
 	}
-	if !own || !SessionUserIs(ctx, userID) {
+	requested := attr.HumanAction && SessionUserIs(ctx, attr.UserID)
+	if from := handedOnBy(attr); !requested && from.Valid {
+		requested, err = q.RunActsOnRequestOf(ctx, db.RunActsOnRequestOfParams{TaskID: from, UserID: attr.UserID})
+		if err != nil {
+			return runClearance{protected: true}, fmt.Errorf("follow the handoffs behind a run: %w", err)
+		}
+	}
+	if !requested {
 		return runClearance{protected: true}, nil
 	}
 	grants, err := q.ListActiveMachineGrants(ctx, db.ListActiveMachineGrantsParams{
-		UserID: userID, OwnerID: policy.OwnerID, TargetID: pgtype.Text{String: policy.TargetID, Valid: true},
+		UserID: attr.UserID, OwnerID: policy.OwnerID, TargetID: pgtype.Text{String: policy.TargetID, Valid: true},
 	})
 	if err != nil {
 		return runClearance{protected: true}, fmt.Errorf("list machine grants: %w", err)
@@ -98,6 +108,21 @@ func (s *TaskService) clearanceFor(ctx context.Context, q *db.Queries, userID pg
 		return runClearance{protected: true}, nil
 	}
 	return runClearance{protected: true, grantID: grants[0].ID}, nil
+}
+
+// handedOnBy is the run whose agent passed on the work attr describes. Invalid
+// when no agent did.
+func handedOnBy(attr attribution.Result) pgtype.UUID {
+	switch {
+	case !attr.UserID.Valid:
+		return pgtype.UUID{}
+	case attr.ActingTaskID.Valid:
+		return attr.ActingTaskID
+	case attr.Source == attribution.SourceDelegation, attr.Source == attribution.SourceCommentSource:
+		return attr.DelegatedFromTaskID
+	default:
+		return pgtype.UUID{}
+	}
 }
 
 // MayReachMachine reports whether what userID does now may reach a runtime
@@ -109,7 +134,7 @@ func (s *TaskService) MayReachMachine(ctx context.Context, userID, runtimeID pgt
 }
 
 func (s *TaskService) mayReachMachine(ctx context.Context, q *db.Queries, userID, runtimeID pgtype.UUID) bool {
-	c, err := s.clearanceFor(ctx, q, userID, true, runtimeID)
+	c, err := s.clearanceFor(ctx, q, attribution.Result{UserID: userID, HumanAction: true}, runtimeID)
 	if err != nil {
 		slog.Warn("run verification: clearance check failed; treating as not verified",
 			"runtime_id", util.UUIDToString(runtimeID), "error", err)
@@ -131,7 +156,7 @@ func (s *TaskService) MayReachTask(ctx context.Context, userID, taskID pgtype.UU
 // which of the person's runs the input may join. See
 // MergeCommentIntoPendingTask.
 func (s *TaskService) MergeVerification(ctx context.Context, attr attribution.Result, runtimeID pgtype.UUID) pgtype.Text {
-	c, err := s.clearanceFor(ctx, s.Queries, attr.UserID, attr.HumanAction, runtimeID)
+	c, err := s.clearanceFor(ctx, s.Queries, attr, runtimeID)
 	if err != nil {
 		slog.Warn("run verification: clearance check failed; treating as not verified",
 			"runtime_id", util.UUIDToString(runtimeID), "error", err)
@@ -188,17 +213,18 @@ func (s *TaskService) HasHeldRunInThread(ctx context.Context, issueID, agentID, 
 	return err == nil && held
 }
 
-// releaseOwnRun records the person's grant on a run their own action just
-// started. Call it before NotifyTaskEnqueued, which holds a run without one.
+// releaseOwnRun records the person's grant on a run that was just started by
+// them, or by an agent working for them. Call it before NotifyTaskEnqueued,
+// which holds a run without one.
 func (s *TaskService) releaseOwnRun(ctx context.Context, attr attribution.Result, task db.AgentTaskQueue) {
-	c, err := s.clearanceFor(ctx, s.Queries, attr.UserID, attr.HumanAction, task.RuntimeID)
+	c, err := s.clearanceFor(ctx, s.Queries, attr, task.RuntimeID)
 	if err == nil && c.grantID.Valid {
 		_, err = s.Queries.ReleaseTasksWithGrant(ctx, db.ReleaseTasksWithGrantParams{
 			TaskIds: []pgtype.UUID{task.ID}, GrantID: c.grantID,
 		})
 	}
 	if err != nil {
-		slog.Warn("run verification: releasing the person's own run failed; it will be held",
+		slog.Warn("run verification: releasing a covered run failed; it will be held",
 			"task_id", util.UUIDToString(task.ID), "error", err)
 	}
 }

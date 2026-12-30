@@ -1301,6 +1301,47 @@ func (q *Queries) RevokeMachineGrants(ctx context.Context, arg RevokeMachineGran
 	return result.RowsAffected(), nil
 }
 
+const runActsOnRequestOf = `-- name: RunActsOnRequestOf :one
+WITH RECURSIVE chain AS (
+    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
+           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false) AS released,
+           0 AS depth
+    FROM agent_task_queue t
+    WHERE t.id = $2
+    UNION ALL
+    SELECT t.delegated_from_task_id, t.originator_user_id, t.originator_source,
+           COALESCE(t.context->'two_factor_release'->>'task_id' = t.id::text, false),
+           chain.depth + 1
+    FROM chain
+    JOIN agent_task_queue t ON t.id = chain.delegated_from_task_id
+    WHERE chain.originator_source IN ('delegation', 'comment_source')
+      AND NOT chain.released AND chain.depth < 32
+)
+SELECT EXISTS (
+    SELECT 1 FROM chain
+    WHERE chain.originator_user_id = $1::uuid
+      AND (chain.released OR chain.originator_source = 'direct_human')
+)::bool AS requested
+`
+
+type RunActsOnRequestOfParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	TaskID pgtype.UUID `json:"task_id"`
+}
+
+// Whether the work task_id does was asked for by user_id: following the
+// handoffs between agents back, it reaches a run they started themselves or
+// released with a verification. A run that a schedule, a webhook or a wakeup
+// started ends the walk without one, and so does a chain that is broken or
+// longer than 32 handoffs. A release names its run, because retries and reruns
+// copy the context.
+func (q *Queries) RunActsOnRequestOf(ctx context.Context, arg RunActsOnRequestOfParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runActsOnRequestOf, arg.UserID, arg.TaskID)
+	var requested bool
+	err := row.Scan(&requested)
+	return requested, err
+}
+
 const setMachinePolicy = `-- name: SetMachinePolicy :one
 WITH policy AS (
     INSERT INTO two_factor_policy (target_type, owner_id, target_id, window_seconds)
