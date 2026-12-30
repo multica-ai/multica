@@ -167,22 +167,7 @@ func (h *Handler) AssignPlatformWorkspaceMember(w http.ResponseWriter, r *http.R
 	}
 
 	ctx := r.Context()
-	tx, err := h.TxStarter.Begin(ctx)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to assign member")
-		return
-	}
-	defer tx.Rollback(ctx)
-	q := h.Queries.WithTx(tx)
-	if _, err := q.LockWorkspaceForPlatformAssignment(ctx, workspaceID); err != nil {
-		if isNotFound(err) {
-			writeError(w, http.StatusNotFound, "workspace not found")
-		} else {
-			writeError(w, http.StatusInternalServerError, "failed to verify the workspace")
-		}
-		return
-	}
-	existing, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user.ID, WorkspaceID: workspaceID})
+	existing, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user.ID, WorkspaceID: workspaceID})
 	switch {
 	case err == nil && existing.Role == "guest":
 		writeError(w, http.StatusConflict, "this user already has guest access")
@@ -200,7 +185,40 @@ func (h *Handler) AssignPlatformWorkspaceMember(w http.ResponseWriter, r *http.R
 		writeMemberLimitReached(w)
 		return
 	}
-	if err != nil || limit.lock(ctx, q) != nil {
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify the workspace member limit")
+		return
+	}
+
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to assign member")
+		return
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	if _, err := q.LockWorkspaceForPlatformAssignment(ctx, workspaceID); err != nil {
+		if isNotFound(err) {
+			writeError(w, http.StatusNotFound, "workspace not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to verify the workspace")
+		}
+		return
+	}
+	existing, err = q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user.ID, WorkspaceID: workspaceID})
+	switch {
+	case err == nil && existing.Role == "guest":
+		writeError(w, http.StatusConflict, "this user already has guest access")
+		return
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case !isNotFound(err):
+		writeError(w, http.StatusInternalServerError, "failed to verify membership")
+		return
+	}
+
+	if err := limit.lock(ctx, q); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to verify the workspace member limit")
 		return
 	}

@@ -443,7 +443,7 @@ func main() {
 		slog.Error("feature flag configuration failed to load", "error", err)
 		os.Exit(1)
 	}
-	_ = flags // adopted by the router (opts.FeatureFlags) and server-side toggle points; see server/pkg/featureflag
+	// The router wraps these deployment flags with the live platform setting snapshot.
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -846,6 +846,7 @@ func main() {
 
 	// Start background workers.
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	go h.RunPlatformSettingsRefresh(sweepCtx)
 	h.StartBrowserPush(sweepCtx, bus)
 	autopilotCtx, autopilotCancel := context.WithCancel(context.Background())
 	telemetryWorker := selfhosttelemetry.New(pool, version, telemetryConfig, slog.Default())

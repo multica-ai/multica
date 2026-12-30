@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/featureflags"
@@ -78,7 +80,76 @@ func isManagedPlatformFlag(key string) bool {
 }
 
 type platformFlagProvider struct {
-	queries *db.Queries
+	settings *platformFlagSettings
+}
+
+// Platform settings are read on a separate refresh loop so feature decisions
+// made inside a transaction never need a second pool connection. Admin writes
+// update this snapshot immediately; other replicas refresh it from the database.
+type platformFlagSettings struct {
+	mu        sync.RWMutex
+	refreshMu sync.Mutex
+	values    platformSettings
+}
+
+const platformFlagSettingsRefreshInterval = 5 * time.Second
+
+func newPlatformFlagSettings() *platformFlagSettings {
+	return &platformFlagSettings{values: make(platformSettings)}
+}
+
+func (s *platformFlagSettings) get(key string) (json.RawMessage, bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	raw, ok := s.values[key]
+	return append(json.RawMessage(nil), raw...), ok
+}
+
+func (s *platformFlagSettings) set(key string, value json.RawMessage) {
+	if s == nil {
+		return
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	values := clonePlatformSettings(s.values)
+	values[key] = append(json.RawMessage(nil), value...)
+	s.values = values
+}
+
+func (s *platformFlagSettings) refresh(ctx context.Context, queries *db.Queries) error {
+	if s == nil || queries == nil {
+		return nil
+	}
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	raw, err := queries.GetPlatformSettings(ctx)
+	if err != nil {
+		return err
+	}
+	var values platformSettings
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
+	}
+	if values == nil {
+		values = make(platformSettings)
+	}
+	s.mu.Lock()
+	s.values = clonePlatformSettings(values)
+	s.mu.Unlock()
+	return nil
+}
+
+func clonePlatformSettings(values platformSettings) platformSettings {
+	cloned := make(platformSettings, len(values))
+	for key, value := range values {
+		cloned[key] = append(json.RawMessage(nil), value...)
+	}
+	return cloned
 }
 
 type platformSettingsContextKey struct{}
@@ -90,15 +161,15 @@ func (p platformFlagProvider) Lookup(ctx context.Context, key string) (featurefl
 		return featureflag.Decision{}, false
 	}
 
-	var raw []byte
+	var raw json.RawMessage
+	var exists bool
 	if settings, ok := ctx.Value(platformSettingsContextKey{}).(platformSettings); ok {
-		raw = settings[key]
+		raw, exists = settings[key]
 	} else {
-		var err error
-		raw, err = p.queries.GetPlatformSetting(ctx, key)
-		if err != nil {
-			return featureflag.Decision{Source: p.Name(), Reason: featureflag.ReasonError}, true
-		}
+		raw, exists = p.settings.get(key)
+	}
+	if !exists {
+		return featureflag.Decision{}, false
 	}
 	var enabled *bool
 	if len(raw) == 0 || json.Unmarshal(raw, &enabled) != nil || enabled == nil {
@@ -114,8 +185,46 @@ func (p platformFlagProvider) Lookup(ctx context.Context, key string) (featurefl
 }
 
 func WithPlatformFeatureFlags(queries *db.Queries, configured *featureflag.Service) *featureflag.Service {
-	provider := featureflag.NewChainProvider(platformFlagProvider{queries}, configured.Provider())
+	settings := newPlatformFlagSettings()
+	if err := settings.refresh(context.Background(), queries); err != nil {
+		slog.Warn("platform feature settings could not be loaded; deployment defaults remain active", "error", err)
+	}
+	provider := featureflag.NewChainProvider(platformFlagProvider{settings}, configured.Provider())
 	return featureflag.NewService(provider, featureflag.WithLogger(slog.Default()))
+}
+
+func platformFlagSettingsFor(flags *featureflag.Service) *platformFlagSettings {
+	provider, ok := flags.Provider().(*featureflag.ChainProvider)
+	if !ok {
+		return nil
+	}
+	for _, candidate := range provider.Providers() {
+		if platform, ok := candidate.(platformFlagProvider); ok {
+			return platform.settings
+		}
+	}
+	return nil
+}
+
+// RunPlatformSettingsRefresh keeps platform flag snapshots on every backend
+// replica current without querying the database from feature-flag call sites.
+func (h *Handler) RunPlatformSettingsRefresh(ctx context.Context) {
+	settings := platformFlagSettingsFor(h.FeatureFlags)
+	if settings == nil || h.Queries == nil {
+		return
+	}
+	ticker := time.NewTicker(platformFlagSettingsRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := settings.refresh(ctx, h.Queries); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "platform feature settings refresh failed", "error", err)
+			}
+		}
+	}
 }
 
 type platformSetting struct {
@@ -229,6 +338,11 @@ func (h *Handler) UpdatePlatformSetting(w http.ResponseWriter, r *http.Request) 
 	if err := h.Queries.SetPlatformSetting(r.Context(), db.SetPlatformSettingParams{Key: key, Value: req.Value}); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "could not save the platform setting")
 		return
+	}
+	if isManagedPlatformFlag(key) {
+		if settings := platformFlagSettingsFor(h.FeatureFlags); settings != nil {
+			settings.set(key, req.Value)
+		}
 	}
 	slog.InfoContext(r.Context(), "platform setting updated", "user_id", r.Header.Get("X-User-ID"), "key", key)
 	w.WriteHeader(http.StatusNoContent)

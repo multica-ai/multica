@@ -503,7 +503,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		h.PRRefresh.SetRecorder(opts.BusinessMetrics)
 	}
 	h.InboxReads.Metrics = opts.InboxReadMetrics
-	h.FeatureFlags = opts.FeatureFlags
+	platformSettingsQueries := queries
+	if pool == nil {
+		platformSettingsQueries = nil
+	}
+	h.FeatureFlags = handler.WithPlatformFeatureFlags(platformSettingsQueries, opts.FeatureFlags)
 	h.AgentSecrets = opts.AgentSecrets
 	if h.TaskService != nil {
 		h.TaskService.AgentSecrets = opts.AgentSecrets
@@ -517,7 +521,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		registerCollabListeners(bus, collabClient)
 	}
 	h.ThemeStore = themeStoreFromEnv()
-	h.TaskService.FeatureFlags = opts.FeatureFlags
+	h.TaskService.FeatureFlags = h.FeatureFlags
 	h.TaskService.Metrics = opts.BusinessMetrics
 	h.IssueService.Metrics = opts.BusinessMetrics
 	if signupConfig.CloudURL != "" && signupConfig.CloudServiceToken == "" {

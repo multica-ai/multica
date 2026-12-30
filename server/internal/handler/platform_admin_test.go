@@ -41,6 +41,9 @@ func TestPlatformSettingsOverrideAndReset(t *testing.T) {
 	update(settingAllowWorkspaceCreation, `{"value":true}`, http.StatusNoContent)
 	update(settingWorkspaceCreatorEmails, `{"value":[]}`, http.StatusNoContent)
 	update(featureflags.PluginsV1, `{"value":true}`, http.StatusNoContent)
+	if !h.FeatureFlags.IsEnabled(ctx, featureflags.PluginsV1, false) {
+		t.Fatal("platform feature override was not applied to the runtime snapshot")
+	}
 	update(settingAllowWorkspaceCreation, `{"value":"true"}`, http.StatusBadRequest)
 	update("jwt_secret", `{"value":true}`, http.StatusNotFound)
 	update("docs_v1", `{"value":false}`, http.StatusNotFound)
@@ -59,6 +62,9 @@ func TestPlatformSettingsOverrideAndReset(t *testing.T) {
 	update(settingAllowWorkspaceCreation, `{"value":null}`, http.StatusNoContent)
 	update(settingWorkspaceCreatorEmails, `{"value":null}`, http.StatusNoContent)
 	update(featureflags.PluginsV1, `{"value":null}`, http.StatusNoContent)
+	if h.FeatureFlags.IsEnabled(ctx, featureflags.PluginsV1, false) {
+		t.Fatal("reset platform feature override remained active in the runtime snapshot")
+	}
 	testutil.Call(t, h.GetConfig, req).Want(http.StatusOK).JSON(&public)
 	if !public.WorkspaceCreationDisabled || public.FeatureFlags[featureflags.PluginsV1] {
 		t.Fatalf("public config did not revert to deployment settings: %+v", public)
