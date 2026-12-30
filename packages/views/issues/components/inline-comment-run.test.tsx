@@ -518,6 +518,22 @@ describe("InlineCommentRun", () => {
     expect(screen.getByText("Invalid API key · Please run /login")).toBeInTheDocument();
   });
 
+  it("shows redacted failure details without hover and omits redundant errors", () => {
+    const { rerender } = setup(task({
+      status: "failed", failure_reason: "agent_error.unknown",
+      error: "Request failed for sk-ant-api03-abcdef1234567890abcdef",
+    }));
+    const detail = screen.getByText(/Request failed for/);
+    expect(detail).toBeVisible();
+    expect(detail).not.toHaveTextContent("abcdef1234567890abcdef");
+
+    rerender(task({ status: "failed", failure_reason: "agent_error.process_failure", error: "Unexpected EOF" }));
+    expect(screen.getByText("Unexpected EOF")).toBeVisible();
+
+    rerender(task({ status: "failed", error: "Failed" }));
+    expect(screen.getAllByText("Failed")).toHaveLength(1);
+  });
+
   it("offers retry beside a reply only when that reply is the run's failure notice", () => {
     const client = new QueryClient();
     const failed = task({ status: "failed", failure_reason: "timeout", error: "run timed out" });

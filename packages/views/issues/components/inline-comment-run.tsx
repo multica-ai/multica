@@ -226,11 +226,12 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const status = useStatusLabel(task.status);
   const ended = task.status === "failed" || task.status === "cancelled";
   const cancelled = isCancelledOutcome(task);
-  // One label says how the run ended (MUL-7692). The raw error stays
-  // reachable: on hover, or in view when someone has to fix a setting.
+  // Keep cancellation details on hover. Failed runs need a readable
+  // diagnostic even on touch screens, unless the label already says it.
   const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
-  const needsAction = failureNeedsAction(task);
+  const showError = rawError && (failureNeedsAction(task) ||
+    (task.status === "failed" && !cancelled && rawError !== statusText));
   // Without a reply, how the run ended is the block's content, not metadata.
   const outcomeIsContent = showIdentity && ended;
   const active = isActiveCommentRun(task);
@@ -389,7 +390,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
           showProgress && "sr-only")}
           role="status" data-run-status>
           <TaskStatusIcon status={cancelled ? "cancelled" : task.status} />
-          {rawError && rawError !== statusText && !needsAction ? <Tooltip>
+          {rawError && rawError !== statusText && !showError ? <Tooltip>
             <TooltipTrigger render={<span className="truncate">{statusText}</span>} />
             <TooltipContent side="top" className="flex-col items-start">
               <span>{statusText}</span>
@@ -429,7 +430,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
-        {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
+        {showError && <TruncatedTooltip content={rawError} focusable>
           <p
             className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words rounded-md border bg-muted/50 px-2.5 py-1.5 font-mono text-caption text-muted-foreground">
             {rawError}
