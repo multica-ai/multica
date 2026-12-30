@@ -25,7 +25,7 @@ type facts map[ssa.Value]bool
 // is known to run after the commit. A nil begin means the transaction is open
 // from the start.
 func (a *analyzer) walkHeld(f *ssa.Function, begin *ssa.Call, block *ssa.BasicBlock, index int, visit func(ssa.CallInstruction, choices)) {
-	w := walker{a: a, f: f, held: heldBy(begin), visit: visit, seen: map[string]bool{}, relevant: relevantValues(f)}
+	w := walker{a: a, f: f, held: heldBy(begin), shared: assignedInClosures(f), visit: visit, seen: map[string]bool{}, relevant: relevantValues(f)}
 	known := facts{}
 	if begin != nil {
 		w.assumeBegun(begin, known)
@@ -37,6 +37,7 @@ type walker struct {
 	a        *analyzer
 	f        *ssa.Function
 	held     map[ssa.Value]bool // nil when the transaction was handed in
+	shared   map[ssa.Value]bool // variables a closure assigns
 	visit    func(ssa.CallInstruction, choices)
 	seen     map[string]bool
 	relevant map[ssa.Value]bool
@@ -71,15 +72,57 @@ func heldBy(begin *ssa.Call) map[ssa.Value]bool {
 }
 
 // releases reports whether a call ends the transaction being walked, rather
-// than a savepoint inside it or one begun separately.
+// than a savepoint inside it or one begun separately. When that cannot be told,
+// the transaction counts as open.
 func (w *walker) releases(call ssa.CallInstruction, chosen choices) bool {
-	ended, known := w.a.ended(w.f, call, chosen)
-	for tx := range ended {
-		if w.held[tx] || w.held == nil && !begunIn(w.f, tx) {
-			return true
+	return slices.ContainsFunc(w.a.ended(w.f, call), func(tx ssa.Value) bool {
+		txs, known := origins(tx, chosen)
+		if !known || len(txs) == 0 {
+			return false
+		}
+		for tx := range txs {
+			if w.held != nil && !w.held[tx] {
+				return false
+			}
+			if begin, ok := tx.(*ssa.Call); w.held == nil && ok && begin.Parent() == w.f {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// assignedInClosures returns f's variables that a closure assigns.
+func assignedInClosures(f *ssa.Function) map[ssa.Value]bool {
+	out := map[ssa.Value]bool{}
+	var visit func(*ssa.Function)
+	visit = func(g *ssa.Function) {
+		for _, v := range g.FreeVars {
+			if slices.ContainsFunc(*v.Referrers(), func(ref ssa.Instruction) bool {
+				store, ok := ref.(*ssa.Store)
+				return ok && store.Addr == v
+			}) {
+				var declared func(ssa.Value)
+				declared = func(v ssa.Value) {
+					if outer, ok := v.(*ssa.FreeVar); ok {
+						for binding := range bindings(outer) {
+							declared(binding)
+						}
+						return
+					}
+					out[v] = true
+				}
+				declared(v)
+			}
+		}
+		for _, inner := range g.AnonFuncs {
+			visit(inner)
 		}
 	}
-	return !known
+	for _, inner := range f.AnonFuncs {
+		visit(inner)
+	}
+	return out
 }
 
 // assumeBegun: the transaction exists and beginning it did not fail. Otherwise
@@ -128,8 +171,8 @@ func (w *walker) walk(b *ssa.BasicBlock, index int, known facts, chosen choices)
 				w.visit(instr, chosen)
 				// A closure can assign the variables it shares with f.
 				if slices.ContainsFunc(callees, func(g *ssa.Function) bool { return len(g.FreeVars) > 0 }) || takesClosure(instr) {
-					maps.DeleteFunc(known, func(v ssa.Value, _ bool) bool { _, ok := v.(*ssa.Alloc); return ok })
-					maps.DeleteFunc(chosen, func(v, _ ssa.Value) bool { _, ok := v.(*ssa.Alloc); return ok })
+					maps.DeleteFunc(known, func(v ssa.Value, _ bool) bool { return w.shared[v] })
+					maps.DeleteFunc(chosen, func(v, _ ssa.Value) bool { return w.shared[v] })
 				}
 			}
 			if v, ok := instr.(ssa.Value); ok && !isBegin(instr) {

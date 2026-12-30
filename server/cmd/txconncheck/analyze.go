@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"go/types"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,24 +17,46 @@ import (
 
 const modulePath = "github.com/multica-ai/multica/server"
 
-// source says where a database handle comes from, as a set: the pool, or a
-// parameter of the function being looked at. A handle that belongs to a
-// transaction has no source.
-type source uint64
+// source says where a database handle comes from: the pool, or what the function
+// being looked at was given. That is one of its parameters, or for a closure a
+// variable it captured. A handle that belongs to a transaction has no source.
+type source struct {
+	pool  bool
+	given []ssa.Value // *ssa.Parameter or *ssa.FreeVar
+}
+
+var fromPool = source{pool: true}
+
+func from(v ssa.Value) source { return source{given: []ssa.Value{v}} }
+
+func (s source) empty() bool { return !s.pool && len(s.given) == 0 }
+
+func (s source) covers(o source) bool {
+	return (s.pool || !o.pool) && !slices.ContainsFunc(o.given, func(v ssa.Value) bool { return !slices.Contains(s.given, v) })
+}
+
+func (s source) with(o source) source {
+	if s.covers(o) {
+		return s
+	}
+	out := source{pool: s.pool || o.pool, given: slices.Clone(s.given)}
+	for _, v := range o.given {
+		if !slices.Contains(out.given, v) {
+			out.given = append(out.given, v)
+		}
+	}
+	return out
+}
+
+// holding says what is known about the transaction open in the code being
+// looked at.
+type holding int
 
 const (
-	fromPool  source = 1
-	maxParams        = 62
-	// fromCaptured is a handle parameter of the function around a closure.
-	fromCaptured source = 1 << (maxParams + 1)
+	handed holding = iota // begun by a caller, who may also have passed handles on it
+	body                  // begun by the function that runs this one as its body
+	begun                 // begun here, on a connection of its own
 )
-
-func fromParam(i int) source {
-	if i < 0 || i >= maxParams {
-		return 0
-	}
-	return 1 << (i + 1)
-}
 
 // use is one step on the way to a pool query.
 type use struct {
@@ -48,7 +69,7 @@ type use struct {
 // connection from, and one example of each.
 type summary struct {
 	uses    source
-	example map[source]use
+	example map[ssa.Value]use // by what is given, or nil for the pool
 }
 
 type analyzer struct {
@@ -58,8 +79,8 @@ type analyzer struct {
 	funcs     []*ssa.Function
 	summaries map[*ssa.Function]*summary
 	queries   map[string]*types.Signature // methods of the generated Queries
-	// finishes holds the transactions a function ends that it did not begin,
-	// as origins names them.
+	// finishes holds the parameters and captured variables whose transaction a
+	// function ends.
 	finishes   map[*ssa.Function]map[ssa.Value]bool
 	directives *directives
 	findings   map[string]finding // by position
@@ -112,7 +133,7 @@ func check(dir string, patterns ...string) (result, error) {
 		}
 		if isOurs(f) && len(f.Blocks) > 0 {
 			a.funcs = append(a.funcs, f)
-			a.summaries[f] = &summary{example: map[source]use{}}
+			a.summaries[f] = &summary{example: map[ssa.Value]use{}}
 		}
 	}
 	slices.SortFunc(a.funcs, func(x, y *ssa.Function) int { return strings.Compare(x.String(), y.String()) })
@@ -148,11 +169,11 @@ func (a *analyzer) summarize() {
 			s := a.summaries[f]
 			for call := range calls(f) {
 				uses, via := a.usesOf(f, call, nil)
-				if uses&^s.uses == 0 {
+				if s.uses.covers(uses) {
 					continue
 				}
 				// A silenced call is silenced for every caller above it.
-				if a.ignored(f, call, uses, false) {
+				if a.ignored(f, call, uses, handed) {
 					continue
 				}
 				updates = append(updates, update{s, uses, via})
@@ -162,12 +183,15 @@ func (a *analyzer) summarize() {
 			break
 		}
 		for _, u := range updates {
-			for i := range maxParams + 1 {
-				if bit := source(1) << i; u.uses&^u.s.uses&bit != 0 {
-					u.s.example[bit] = u.via
+			if u.uses.pool && !u.s.uses.pool {
+				u.s.example[nil] = u.via
+			}
+			for _, v := range u.uses.given {
+				if !slices.Contains(u.s.uses.given, v) {
+					u.s.example[v] = u.via
 				}
 			}
-			u.s.uses |= u.uses
+			u.s.uses = u.s.uses.with(u.uses)
 		}
 	}
 	for _, f := range a.funcs {
@@ -175,7 +199,7 @@ func (a *analyzer) summarize() {
 			continue
 		}
 		for call := range calls(f) {
-			if uses, _ := a.usesOf(f, call, nil); a.reachesPool(f, uses, false) {
+			if uses, _ := a.usesOf(f, call, nil); a.reachesPool(f, uses, handed) {
 				a.directives.useFunc(f)
 				break
 			}
@@ -187,7 +211,7 @@ func (a *analyzer) summarize() {
 // chosen is what is known about the path to the call, if anything.
 func (a *analyzer) usesOf(f *ssa.Function, call ssa.CallInstruction, chosen choices) (source, use) {
 	if _, ok := call.(*ssa.Go); ok {
-		return 0, use{}
+		return source{}, use{}
 	}
 	if uses, what, ok := a.query(f, call, chosen); ok {
 		return unlessGiven(f, call.Block(), uses), use{call: call, what: what}
@@ -195,45 +219,57 @@ func (a *analyzer) usesOf(f *ssa.Function, call ssa.CallInstruction, chosen choi
 	// Calling a function f was given does what that function does, which
 	// each caller of f knows best.
 	if i := calledParam(f, call); i >= 0 {
-		return fromParam(i), use{call: call, what: "function argument"}
+		return from(f.Params[i]), use{call: call, what: "function argument"}
 	}
 	var out source
 	var via use
 	for _, callee := range a.callees(f, call) {
-		s := a.summaries[callee]
-		if s == nil || s.uses == 0 {
-			continue
-		}
-		uses := s.uses & fromPool
-		for i, arg := range arguments(call) {
-			if s.uses&fromParam(i) == 0 {
+		if s := a.summaries[callee]; s != nil {
+			uses := a.seenFrom(f, call, callee, s.uses, chosen)
+			if out.covers(uses) {
 				continue
 			}
-			if isNilConst(arg) && (isHandle(arg.Type()) || hasWithTx(arg.Type())) {
-				// Given no handle, the callee falls back to its own.
-				uses |= fromPool
-			} else if isFunc(arg.Type()) {
-				uses |= a.usesOfFunc(f, arg, callee, i)
-			} else {
-				uses |= sourceOf(f, arg, chosen)
-			}
-		}
-		if uses&^out != 0 {
-			if via.call == nil || uses&fromPool != 0 && out&fromPool == 0 {
+			if via.call == nil || uses.pool && !out.pool {
 				via = use{call: call, next: callee, what: a.name(callee)}
 			}
-			out |= uses
+			out = out.with(uses)
 		}
 	}
 	return unlessGiven(f, call.Block(), out), via
+}
+
+// seenFrom restates what callee uses in terms of f, which calls it.
+func (a *analyzer) seenFrom(f *ssa.Function, call ssa.CallInstruction, callee *ssa.Function, uses source, chosen choices) source {
+	out := source{pool: uses.pool}
+	args := arguments(call)
+	for _, given := range uses.given {
+		if v, ok := given.(*ssa.FreeVar); ok {
+			out = out.with(capturedAt(f, v, call.Common().Value, chosen))
+			continue
+		}
+		i := slices.Index(callee.Params, given.(*ssa.Parameter))
+		if i < 0 || i >= len(args) {
+			continue
+		}
+		arg := args[i]
+		if isNilConst(arg) && (isHandle(arg.Type()) || hasWithTx(arg.Type())) {
+			// Given no handle, the callee falls back to its own.
+			out = out.with(fromPool)
+		} else if isFunc(arg.Type()) {
+			out = out.with(a.usesOfFunc(f, arg, callee, i, chosen))
+		} else {
+			out = out.with(sourceOf(f, arg, chosen))
+		}
+	}
+	return out
 }
 
 // unlessGiven adjusts what is found in a block that runs only when an optional
 // handle parameter is nil, as in `if q == nil { q = s.Queries }`. That is the
 // pool only for callers that pass nil.
 func unlessGiven(f *ssa.Function, b *ssa.BasicBlock, uses source) source {
-	if uses == 0 {
-		return 0
+	if uses.empty() {
+		return uses
 	}
 	for ; b.Idom() != nil; b = b.Idom() {
 		if len(b.Preds) != 1 {
@@ -246,7 +282,7 @@ func unlessGiven(f *ssa.Function, b *ssa.BasicBlock, uses source) source {
 		v, nonNil, ok := nilTest(branch.Cond)
 		p, isParam := v.(*ssa.Parameter)
 		if ok && isParam && (isHandle(p.Type()) || hasWithTx(p.Type())) && b == b.Idom().Succs[map[bool]int{false: 0, true: 1}[nonNil]] {
-			return fromParam(slices.Index(f.Params, p))
+			return from(p)
 		}
 	}
 	return uses
@@ -254,22 +290,58 @@ func unlessGiven(f *ssa.Function, b *ssa.BasicBlock, uses source) source {
 
 // usesOfFunc returns the sources a function value takes a connection from when
 // callee calls it as its parameter i.
-func (a *analyzer) usesOfFunc(f *ssa.Function, v ssa.Value, callee *ssa.Function, i int) source {
-	switch v := v.(type) {
-	case *ssa.Const:
-		return 0
-	case *ssa.Parameter:
-		return fromParam(slices.Index(f.Params, v))
-	case *ssa.MakeClosure:
-		if s := a.summaries[v.Fn.(*ssa.Function)]; s != nil {
-			return s.uses & fromPool
+func (a *analyzer) usesOfFunc(f *ssa.Function, v ssa.Value, callee *ssa.Function, i int, chosen choices) source {
+	var out source
+	seen := map[ssa.Value]bool{}
+	hidden := false
+	var follow func(ssa.Value)
+	follow = func(v ssa.Value) {
+		if seen[v] {
+			return
 		}
-		return 0
-	case *ssa.Function:
-		if s := a.summaries[v]; s != nil {
-			return s.uses & fromPool
+		seen[v] = true
+		switch v := v.(type) {
+		case *ssa.Const:
+		case *ssa.Parameter:
+			out = out.with(from(v))
+		case *ssa.Function:
+			if s := a.summaries[v]; s != nil {
+				out = out.with(source{pool: s.uses.pool})
+			}
+		case *ssa.MakeClosure:
+			if s := a.summaries[v.Fn.(*ssa.Function)]; s != nil {
+				out = out.with(usesOfClosure(f, s, v, chosen))
+			}
+		case *ssa.Call:
+			made, ok := closuresReturned(v.Call.StaticCallee())
+			hidden = hidden || !ok
+			for _, g := range made {
+				if s := a.summaries[g]; s != nil {
+					out = out.with(usesOfClosure(f, s, v, chosen))
+				}
+			}
+		case *ssa.ChangeType:
+			follow(v.X)
+		case *ssa.Phi:
+			for _, edge := range v.Edges {
+				follow(edge)
+			}
+		case *ssa.UnOp:
+			alloc, ok := v.X.(*ssa.Alloc)
+			if !ok {
+				hidden = true
+				return
+			}
+			for value := range storedIn(alloc) {
+				follow(value)
+			}
+		default:
+			hidden = true
 		}
-		return 0
+	}
+	follow(v)
+	if !hidden {
+		return out
 	}
 	// Not visible here, such as one read from a field: assume anything the
 	// call graph allows.
@@ -278,12 +350,47 @@ func (a *analyzer) usesOfFunc(f *ssa.Function, v ssa.Value, callee *ssa.Function
 			continue
 		}
 		for _, g := range a.callees(callee, call) {
-			if s := a.summaries[g]; s != nil && s.uses&fromPool != 0 {
-				return fromPool
+			if s := a.summaries[g]; s != nil {
+				out = out.with(usesOfClosure(f, s, v, chosen))
 			}
 		}
 	}
-	return 0
+	return out
+}
+
+// closuresReturned returns the functions that f, which returns one function,
+// may return. ok is false when it returns any that is not made in f.
+func closuresReturned(f *ssa.Function) (made []*ssa.Function, ok bool) {
+	if f == nil || len(f.Blocks) == 0 || f.Signature.Results().Len() != 1 {
+		return nil, false
+	}
+	for _, b := range f.Blocks {
+		ret, isReturn := b.Instrs[len(b.Instrs)-1].(*ssa.Return)
+		if !isReturn {
+			continue
+		}
+		switch v := ret.Results[0].(type) {
+		case *ssa.MakeClosure:
+			made = append(made, v.Fn.(*ssa.Function))
+		case *ssa.Function:
+			made = append(made, v)
+		default:
+			return nil, false
+		}
+	}
+	return made, true
+}
+
+// usesOfClosure restates what a closure uses in terms of f, which passes it on.
+// What the closure is called with is up to whoever calls it.
+func usesOfClosure(f *ssa.Function, s *summary, closure ssa.Value, chosen choices) source {
+	out := source{pool: s.uses.pool}
+	for _, given := range s.uses.given {
+		if v, ok := given.(*ssa.FreeVar); ok {
+			out = out.with(capturedAt(f, v, closure, chosen))
+		}
+	}
+	return out
 }
 
 // calledParam returns the index of f's parameter that call calls, or -1.
@@ -304,7 +411,7 @@ func (a *analyzer) query(f *ssa.Function, call ssa.CallInstruction, chosen choic
 	if c.IsInvoke() {
 		name := c.Method.Name()
 		if isTx(c.Value.Type()) {
-			return 0, "", true
+			return source{}, "", true
 		}
 		if isDatabase(c.Value.Type()) && databaseMethods[name] {
 			return sourceOf(f, c.Value, chosen), typeName(c.Value.Type()) + "." + name, true
@@ -315,19 +422,19 @@ func (a *analyzer) query(f *ssa.Function, call ssa.CallInstruction, chosen choic
 		}
 		if name == "Publish" && strings.HasSuffix(typeName(c.Value.Type()), ".Publisher") {
 			// inbox.Deferred holds events back until the commit.
-			return 0, "", true
+			return source{}, "", true
 		}
-		return 0, "", false
+		return source{}, "", false
 	}
 	callee := c.StaticCallee()
 	if callee == nil || callee.Signature.Recv() == nil {
-		return 0, "", false
+		return source{}, "", false
 	}
 	recv := callee.Signature.Recv().Type()
 	switch {
 	case isQueries(recv):
 		if callee.Name() == "WithTx" {
-			return 0, "", true
+			return source{}, "", true
 		}
 		return sourceOf(f, c.Args[0], chosen), "Queries." + callee.Name(), true
 	case typeName(recv) == "*pgxpool.Pool" && databaseMethods[callee.Name()]:
@@ -335,7 +442,7 @@ func (a *analyzer) query(f *ssa.Function, call ssa.CallInstruction, chosen choic
 	case typeName(recv) == "*events.Bus" && callee.Name() == "Publish":
 		return fromPool, "Bus.Publish runs its listeners, which query the pool", true
 	}
-	return 0, "", false
+	return source{}, "", false
 }
 
 func (a *analyzer) callees(f *ssa.Function, call ssa.CallInstruction) []*ssa.Function {
@@ -353,26 +460,33 @@ func (a *analyzer) callees(f *ssa.Function, call ssa.CallInstruction) []*ssa.Fun
 	return out
 }
 
-// reachesPool decides a use at the top of a transaction. A parameter that is a
-// service or handler reads its own handle, which is the pool. One that is a
-// database handle belongs to whoever passed it and is judged there, unless f
-// took a connection for the transaction itself (own): the handle was there
-// before, so it cannot be on it. A function is always judged by its caller.
-func (a *analyzer) reachesPool(f *ssa.Function, uses source, own bool) bool {
-	if uses&fromPool != 0 || own && uses&fromCaptured != 0 {
+// reachesPool decides a use at the top of a transaction. What f was given that
+// is a service or handler reads its own handle, which is the pool. A database
+// handle belongs to whoever passed it and is judged there, unless it was there
+// before the transaction, which then has a connection of its own: the handle
+// cannot be on it. A function is always judged by its caller.
+func (a *analyzer) reachesPool(f *ssa.Function, uses source, held holding) bool {
+	if uses.pool {
 		return true
 	}
-	for i, p := range f.Params {
-		if uses&fromParam(i) != 0 && !isFunc(p.Type()) && (own || !isHandle(p.Type())) {
-			return true
+	for _, given := range uses.given {
+		switch v := given.(type) {
+		case *ssa.Parameter:
+			if !isFunc(v.Type()) && (!isHandle(v.Type()) || held == begun) {
+				return true
+			}
+		case *ssa.FreeVar:
+			if pool, handle := settle(v); pool || handle && held != handed {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 // findFinishers finds the functions that commit or roll back a transaction
-// they did not begin, such as a local commit closure. That transaction is over
-// once they return.
+// they were given, such as a local commit closure. That transaction is over once
+// they return.
 func (a *analyzer) findFinishers() {
 	for changed := true; changed; {
 		changed = false
@@ -381,49 +495,47 @@ func (a *analyzer) findFinishers() {
 				if _, ok := call.(*ssa.Call); !ok {
 					continue
 				}
-				ended, _ := a.ended(f, call, nil)
-				for tx := range ended {
-					if begunIn(f, tx) || a.finishes[f][tx] {
-						continue
+				for _, ended := range a.ended(f, call) {
+					for tx := range givenAs(ended) {
+						if a.finishes[f][tx] {
+							continue
+						}
+						if a.finishes[f] == nil {
+							a.finishes[f] = map[ssa.Value]bool{}
+						}
+						a.finishes[f][tx], changed = true, true
 					}
-					if a.finishes[f] == nil {
-						a.finishes[f] = map[ssa.Value]bool{}
-					}
-					a.finishes[f][tx], changed = true, true
 				}
 			}
 		}
 	}
 }
 
-func begunIn(f *ssa.Function, tx ssa.Value) bool {
-	call, ok := tx.(*ssa.Call)
-	return ok && call.Parent() == f
-}
-
-// ended returns the transactions a call may commit or roll back, itself or in
-// what it calls. known is false when it ends one that cannot be told.
-func (a *analyzer) ended(f *ssa.Function, call ssa.CallInstruction, chosen choices) (txs map[ssa.Value]bool, known bool) {
+// ended returns the variables in reach of f whose transactions a call commits or
+// rolls back, itself or in what it calls.
+func (a *analyzer) ended(f *ssa.Function, call ssa.CallInstruction) []ssa.Value {
 	if isFinish(call) {
-		return origins(call.Common().Value, chosen)
+		return []ssa.Value{call.Common().Value}
 	}
-	txs, known = map[ssa.Value]bool{}, true
+	var out []ssa.Value
 	args := arguments(call)
 	for _, callee := range a.callees(f, call) {
 		for tx := range a.finishes[callee] {
-			p, ok := tx.(*ssa.Parameter)
-			if !ok || p.Parent() != callee {
-				txs[tx] = true
-				continue
-			}
-			if i := slices.Index(callee.Params, p); i < len(args) {
-				from, ok := origins(args[i], chosen)
-				maps.Copy(txs, from)
-				known = known && ok
+			switch tx := tx.(type) {
+			case *ssa.Parameter:
+				if i := slices.Index(callee.Params, tx); i >= 0 && i < len(args) {
+					out = append(out, args[i])
+				}
+			case *ssa.FreeVar:
+				if tx.Parent().Parent() == f {
+					out = slices.AppendSeq(out, bindings(tx))
+				} else if within(f, tx.Parent().Parent()) {
+					out = append(out, tx)
+				}
 			}
 		}
 	}
-	return txs, known
+	return out
 }
 
 // reportHeld walks the code that runs while each transaction is open. It
@@ -431,29 +543,29 @@ func (a *analyzer) ended(f *ssa.Function, call ssa.CallInstruction, chosen choic
 func (a *analyzer) reportHeld() int {
 	// underTx holds the function parameters that are called inside a
 	// transaction, like the body passed to a runInTx helper.
-	underTx := map[*ssa.Function]map[int]bool{}
-	mark := func(f *ssa.Function, v ssa.Value) bool {
+	underTx := map[*ssa.Function]map[int]holding{}
+	mark := func(f *ssa.Function, v ssa.Value, held holding) bool {
 		p, ok := v.(*ssa.Parameter)
 		if !ok {
 			return false
 		}
 		i := slices.Index(f.Params, p)
-		if i < 0 || underTx[f][i] {
+		if was, ok := underTx[f][i]; i < 0 || ok && was >= held {
 			return false
 		}
 		if underTx[f] == nil {
-			underTx[f] = map[int]bool{}
+			underTx[f] = map[int]holding{}
 		}
-		underTx[f][i] = true
+		underTx[f][i] = held
 		return true
 	}
-	begun := 0
+	transactions := 0
 	for _, f := range a.funcs {
-		visitor := func(own bool) func(ssa.CallInstruction, choices) {
+		visitor := func(held holding) func(ssa.CallInstruction, choices) {
 			return func(call ssa.CallInstruction, chosen choices) {
-				a.report(f, call, chosen, own)
+				a.report(f, call, chosen, held)
 				if !call.Common().IsInvoke() {
-					mark(f, call.Common().Value)
+					mark(f, call.Common().Value, min(held, body))
 				}
 			}
 		}
@@ -461,23 +573,28 @@ func (a *analyzer) reportHeld() int {
 			for i, instr := range b.Instrs {
 				if call, ok := instr.(*ssa.Call); ok && returnsTx(call) {
 					if call.Pos().IsValid() { // not a wrapper the compiler added
-						begun++
+						transactions++
 					}
-					a.walkHeld(f, call, b, i+1, visitor(!isSavepoint(call)))
+					held := begun
+					if isSavepoint(call) {
+						held = handed
+					}
+					a.walkHeld(f, call, b, i+1, visitor(held))
 				}
 			}
 		}
 		// A function handed an open transaction runs inside it from the start.
-		handed := slices.ContainsFunc(f.Params, func(p *ssa.Parameter) bool { return isTx(p.Type()) }) ||
+		givenTx := slices.ContainsFunc(f.Params, func(p *ssa.Parameter) bool { return isTx(p.Type()) }) ||
 			slices.ContainsFunc(f.FreeVars, func(v *ssa.FreeVar) bool { return isTx(deref(v.Type())) }) && len(a.finishes[f]) > 0
-		if handed {
-			a.walkHeld(f, nil, f.Blocks[0], 0, visitor(false))
+		if givenTx {
+			a.walkHeld(f, nil, f.Blocks[0], 0, visitor(handed))
 		}
 	}
 
 	type argument struct {
 		f     *ssa.Function
 		value ssa.Value
+		held  holding
 	}
 	var bodies []argument
 	for changed := true; changed; {
@@ -487,19 +604,19 @@ func (a *analyzer) reportHeld() int {
 			for call := range calls(f) {
 				for _, callee := range a.callees(f, call) {
 					args := arguments(call)
-					for i := range underTx[callee] {
+					for i, held := range underTx[callee] {
 						if i < len(args) {
-							changed = mark(f, args[i]) || changed
-							bodies = append(bodies, argument{f, args[i]})
+							changed = mark(f, args[i], held) || changed
+							bodies = append(bodies, argument{f, args[i], held})
 						}
 					}
 				}
 			}
 		}
 	}
-	for _, body := range bodies {
+	for _, arg := range bodies {
 		var f *ssa.Function
-		switch v := body.value.(type) {
+		switch v := arg.value.(type) {
 		case *ssa.MakeClosure:
 			f = v.Fn.(*ssa.Function)
 		case *ssa.Function:
@@ -508,20 +625,20 @@ func (a *analyzer) reportHeld() int {
 		if f == nil || !isOurs(f) || len(f.Blocks) == 0 {
 			continue
 		}
-		a.walkHeld(f, nil, f.Blocks[0], 0, func(call ssa.CallInstruction, chosen choices) { a.report(f, call, chosen, false) })
+		a.walkHeld(f, nil, f.Blocks[0], 0, func(call ssa.CallInstruction, chosen choices) { a.report(f, call, chosen, arg.held) })
 	}
-	return begun
+	return transactions
 }
 
-func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choices, own bool) {
+func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choices, held holding) {
 	if _, ok := call.(*ssa.Defer); ok {
 		return
 	}
 	uses, via := a.usesOf(f, call, chosen)
-	if !a.reachesPool(f, uses, own) {
+	if !a.reachesPool(f, uses, held) {
 		return
 	}
-	if a.ignored(f, call, uses, own) {
+	if a.ignored(f, call, uses, held) {
 		return
 	}
 	pos := a.prog.Fset.Position(call.Pos())
@@ -538,9 +655,9 @@ func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choi
 			break
 		}
 		next := a.summaries[via.next]
-		step, ok := next.example[fromPool]
-		for i := 0; !ok && i < maxParams; i++ {
-			step, ok = next.example[fromParam(i)]
+		step, ok := next.example[nil]
+		for i := 0; !ok && i < len(next.uses.given); i++ {
+			step, ok = next.example[next.uses.given[i]]
 		}
 		via = step
 	}
@@ -548,9 +665,9 @@ func (a *analyzer) report(f *ssa.Function, call ssa.CallInstruction, chosen choi
 }
 
 // ignored reports whether a directive covers a call that uses the pool.
-func (a *analyzer) ignored(f *ssa.Function, call ssa.CallInstruction, uses source, own bool) bool {
+func (a *analyzer) ignored(f *ssa.Function, call ssa.CallInstruction, uses source, held holding) bool {
 	pos := a.prog.Fset.Position(call.Pos())
-	return a.reachesPool(f, uses, own) && a.directives.useLine(pos.Filename, pos.Line)
+	return a.reachesPool(f, uses, held) && a.directives.useLine(pos.Filename, pos.Line)
 }
 
 func (a *analyzer) name(f *ssa.Function) string {

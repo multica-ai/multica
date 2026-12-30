@@ -255,6 +255,83 @@ func beginsInClosure(starter txStarter, queries *db.Queries) func() {
 	}
 }
 
+func now(f func()) { f() }
+
+// The same through a closure that runs before the commit.
+func beginsThenCallsClosure(starter txStarter, queries *db.Queries) {
+	read := func() { queries.GetAgent(1) }
+	read()
+	tx, _ := starter.Begin()
+	bound := queries.WithTx(tx)
+	readBound := func() { bound.GetAgent(1) }
+	readBound()
+	now(readBound)
+	now(func() { bound.GetAgent(1) })
+	read()                              // want
+	now(read)                           // want
+	now(func() { queries.GetAgent(1) }) // want
+	now(func() { read() })              // want
+	tx.Commit()
+	read()
+	now(read)
+}
+
+// A captured variable means what was last assigned to it.
+func reassignsCaptured(starter txStarter, queries *db.Queries) {
+	read := func() { queries.GetAgent(1) }
+	tx, _ := starter.Begin()
+	defer tx.Rollback()
+	read() // want
+	queries = queries.WithTx(tx)
+	read()
+	now(read)
+	read()
+}
+
+func (s *Service) optionalTxInClosure(atomic bool) {
+	q := s.queries
+	var tx pgx.Tx
+	if atomic {
+		tx, _ = s.starter.Begin()
+		defer tx.Rollback()
+		q = s.queries.WithTx(tx)
+	}
+	now(func() { q.GetAgent(1) })
+	now(func() { q.GetAgent(1) })
+}
+
+// A closure's caller judges the handle its maker was given.
+func readsInClosure(queries *db.Queries) {
+	now(func() { queries.GetAgent(1) })
+}
+
+func reader(queries *db.Queries) func() {
+	return func() { queries.GetAgent(1) }
+}
+
+func (s *Service) callsReadsInClosure() {
+	tx, _ := s.starter.Begin()
+	defer tx.Rollback()
+	q := s.queries.WithTx(tx)
+	readsInClosure(q)
+	readsInClosure(s.queries) // want
+	reader(q)()
+	reader(s.queries)() // want
+	now(reader(q))
+	now(reader(s.queries)) // want
+	now(s.inner)           // want
+	now((&Service{queries: q}).inner)
+}
+
+// The body of a transaction helper has only the handle it is passed.
+func (s *Service) bodyUsesOlderHandle(queries *db.Queries) {
+	s.inTx(func(q *db.Queries) error {
+		q.GetAgent(1)
+		_, err := queries.GetAgent(1) // want
+		return err
+	})
+}
+
 func (s *Service) callsBeginsItself() {
 	beginsItself(s.starter, s.queries)
 	beginsInClosure(s.starter, s.queries)()
@@ -317,6 +394,41 @@ func (s *Service) savepointFinishedElsewhere() {
 	s.queries.GetAgent(1)
 }
 
+type holder struct {
+	tx, savepoint pgx.Tx
+}
+
+func (h *holder) end() { h.savepoint.Rollback() }
+
+func (s *Service) savepointInField() {
+	tx, _ := s.starter.Begin()
+	savepoint, _ := tx.Begin()
+	h := &holder{tx: tx, savepoint: savepoint}
+	h.savepoint.Rollback()
+	s.queries.GetAgent(1) // want
+	h.end()
+	s.queries.GetAgent(1) // want
+	h.tx.Commit()
+	s.queries.GetAgent(1)
+}
+
+func (s *Service) savepointInCapturedField() {
+	tx, _ := s.starter.Begin()
+	var h holder
+	h.savepoint, _ = tx.Begin()
+	now(func() { h.savepoint.Rollback() })
+	s.queries.GetAgent(1) // want
+	tx.Commit()
+}
+
+// Which transaction ended cannot be told, so the known one counts as open.
+func (s *Service) endsUnknown(h *holder) {
+	tx, _ := s.starter.Begin()
+	h.savepoint.Rollback()
+	s.queries.GetAgent(1) // want
+	tx.Commit()
+}
+
 // The queries of a savepoint and of the transaction around it share its
 // connection.
 
@@ -359,4 +471,92 @@ func (s *Service) badDirectives() error {
 	s.queries.GetAgent(1)
 	/* want */ //txconn:ignore nothing here uses the pool
 	return errors.Join(tx.Commit())
+}
+
+// The same rules through less direct shapes.
+
+type hooks struct{ read func() }
+
+type phase struct {
+	outer pgx.Tx
+	inner struct{ sp pgx.Tx }
+}
+
+func closureShapes(starter txStarter, queries *db.Queries) {
+	tx, _ := starter.Begin()
+	now(func() { now(func() { queries.GetAgent(1) }) }) // want
+	h := hooks{read: func() { queries.GetAgent(1) }}
+	h.read() // want
+	var late func()
+	late = func() { queries.GetAgent(1) }
+	late() // want
+	for _, f := range []func(){func() { queries.GetAgent(1) }} {
+		f() // want
+	}
+	func() { queries.GetAgent(1) }() // want
+	local := queries
+	now(func() { local.GetAgent(1) })              // want
+	func(q *db.Queries) { q.GetAgent(1) }(queries) // want
+	each(func(int) { helper(queries) })            // want
+	tx.Commit()
+}
+
+func readerInClosure(starter txStarter, r agentReader) {
+	tx, _ := starter.Begin()
+	now(func() { r.GetAgent(1) }) // want
+	tx.Commit()
+}
+
+func (s *Service) savepointShapes(ok bool) {
+	tx, _ := s.starter.Begin()
+	p := phase{outer: tx}
+	p.inner.sp, _ = tx.Begin()
+	p.inner.sp.Commit()
+	s.queries.GetAgent(1) // want
+	sps := []pgx.Tx{p.inner.sp}
+	sps[0].Rollback()
+	s.queries.GetAgent(1) // want
+	m := map[string]pgx.Tx{"a": p.inner.sp}
+	m["a"].Rollback()
+	s.queries.GetAgent(1) // want
+	var cur pgx.Tx = tx
+	if ok {
+		cur, _ = tx.Begin()
+	}
+	cur.Commit()
+	s.queries.GetAgent(1) // want
+	if ok {
+		p.outer.Commit()
+		s.queries.GetAgent(1)
+		return
+	}
+}
+
+func (s *Service) commitsInLoop() {
+	for range 3 {
+		tx, err := s.starter.Begin()
+		if err != nil {
+			continue
+		}
+		end := func() error { return tx.Commit() }
+		if err := end(); err != nil {
+			tx.Rollback()
+			s.queries.GetAgent(1)
+			continue
+		}
+		s.queries.GetAgent(1)
+	}
+}
+
+func (s *Service) savepointInClosure() {
+	tx, _ := s.starter.Begin()
+	func() {
+		sp, _ := tx.Begin()
+		defer sp.Rollback()
+		s.queries.GetAgent(1) // want
+		sp.Commit()
+	}() // want
+	s.queries.GetAgent(1) // want
+	func() { finish(tx) }()
+	s.queries.GetAgent(1)
 }

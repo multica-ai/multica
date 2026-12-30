@@ -44,6 +44,7 @@ func (s lockedReadStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '50ms'"); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx)) // the pool has no other connection
 		return nil, err
 	}
 	return lockedReadTx{tx, s}, nil

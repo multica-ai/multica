@@ -127,12 +127,19 @@ func isFinish(call ssa.CallInstruction) bool {
 
 // origins returns the transactions v may be: the calls that began them, or the
 // parameters that brought them in. A closure's captured variable is followed
-// into the function that declares it. known is false when v also comes from
-// somewhere else, such as a struct field.
+// into the function that declares it, and a struct field to what is stored in
+// it. known is false when v may also come from somewhere else.
 func origins(v ssa.Value, chosen choices) (txs map[ssa.Value]bool, known bool) {
 	txs, known = map[ssa.Value]bool{}, true
 	seen := map[ssa.Value]bool{}
 	var follow func(ssa.Value)
+	field := func(base ssa.Value, index int) {
+		values, ok := fieldValues(base, index)
+		known = known && ok
+		for _, value := range values {
+			follow(value)
+		}
+	}
 	follow = func(v ssa.Value) {
 		if seen[v] {
 			return
@@ -159,21 +166,125 @@ func origins(v ssa.Value, chosen choices) (txs map[ssa.Value]bool, known bool) {
 				follow(edge)
 			}
 		case *ssa.Alloc:
-			for _, ref := range *v.Referrers() {
-				if store, ok := ref.(*ssa.Store); ok && store.Addr == v {
-					follow(store.Val)
-				}
+			for value := range storedIn(v) {
+				follow(value)
 			}
 		case *ssa.FreeVar:
 			for binding := range bindings(v) {
 				follow(binding)
 			}
+		case *ssa.FieldAddr:
+			field(v.X, v.Field)
+		case *ssa.Field:
+			field(v.X, v.Field)
 		default:
 			known = false
 		}
 	}
 	follow(v)
 	return txs, known
+}
+
+// fieldValues returns what is stored in a field of the struct base is or points
+// to. ok is false when the struct was not made in sight.
+func fieldValues(base ssa.Value, index int) (values []ssa.Value, ok bool) {
+	ok = true
+	seen := map[ssa.Value]bool{}
+	assigned := func(refs []ssa.Instruction) {
+		for _, ref := range refs {
+			if addr, isField := ref.(*ssa.FieldAddr); isField && addr.Field == index {
+				values = slices.AppendSeq(values, storedIn(addr))
+			}
+		}
+	}
+	var follow func(ssa.Value)
+	follow = func(v ssa.Value) {
+		if seen[v] {
+			return
+		}
+		seen[v] = true
+		switch v := v.(type) {
+		case *ssa.UnOp:
+			follow(v.X)
+		case *ssa.Phi:
+			for _, edge := range v.Edges {
+				follow(edge)
+			}
+		case *ssa.FreeVar:
+			for binding := range bindings(v) {
+				follow(binding)
+			}
+		case *ssa.Alloc:
+			assigned(*v.Referrers())
+			for _, ref := range *v.Referrers() {
+				if load, isLoad := ref.(*ssa.UnOp); isLoad {
+					assigned(*load.Referrers()) // through a pointer kept in v
+				}
+			}
+			for value := range storedIn(v) {
+				follow(value)
+			}
+		default:
+			ok = false
+		}
+	}
+	follow(base)
+	return values, ok
+}
+
+// storedIn yields the values assigned to an address.
+func storedIn(addr ssa.Value) iter.Seq[ssa.Value] {
+	return func(yield func(ssa.Value) bool) {
+		for _, ref := range *addr.Referrers() {
+			if store, ok := ref.(*ssa.Store); ok && store.Addr == addr && !yield(store.Val) {
+				return
+			}
+		}
+	}
+}
+
+// givenAs yields the parameters and captured variables v may be.
+func givenAs(v ssa.Value) iter.Seq[ssa.Value] {
+	return func(yield func(ssa.Value) bool) {
+		seen := map[ssa.Value]bool{}
+		var follow func(ssa.Value) bool
+		follow = func(v ssa.Value) bool {
+			if seen[v] {
+				return true
+			}
+			seen[v] = true
+			switch v := v.(type) {
+			case *ssa.Parameter, *ssa.FreeVar:
+				return yield(v)
+			case *ssa.UnOp:
+				return follow(v.X)
+			case *ssa.MakeInterface:
+				return follow(v.X)
+			case *ssa.ChangeInterface:
+				return follow(v.X)
+			case *ssa.Phi:
+				return !slices.ContainsFunc(v.Edges, func(edge ssa.Value) bool { return !follow(edge) })
+			case *ssa.Alloc:
+				for value := range storedIn(v) {
+					if !follow(value) {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		follow(v)
+	}
+}
+
+// within reports whether f is outer or a closure declared somewhere inside it.
+func within(f, outer *ssa.Function) bool {
+	for ; f != nil; f = f.Parent() {
+		if f == outer {
+			return true
+		}
+	}
+	return false
 }
 
 // bindings yields what a closure's captured variable is bound to where the
@@ -233,7 +344,7 @@ type tracer struct {
 
 func (t tracer) trace(v ssa.Value) source {
 	if v == nil || t.seen[v] || isTx(v.Type()) {
-		return 0
+		return source{}
 	}
 	t.seen[v] = true
 	if value, ok := t.chosen[v]; ok {
@@ -241,11 +352,7 @@ func (t tracer) trace(v ssa.Value) source {
 	}
 	switch v := v.(type) {
 	case *ssa.Parameter:
-		for i, p := range t.f.Params {
-			if p == v {
-				return fromParam(i)
-			}
-		}
+		return from(v)
 	case *ssa.Global:
 		return fromPool
 	case *ssa.FreeVar:
@@ -255,7 +362,7 @@ func (t tracer) trace(v ssa.Value) source {
 	case *ssa.Phi:
 		var out source
 		for i, edge := range v.Edges {
-			out |= unlessGiven(t.f, v.Block().Preds[i], t.trace(edge))
+			out = out.with(unlessGiven(t.f, v.Block().Preds[i], t.trace(edge)))
 		}
 		return out
 	case *ssa.Extract:
@@ -287,7 +394,7 @@ func (t tracer) trace(v ssa.Value) source {
 	case *ssa.TypeAssert:
 		return t.trace(v.X)
 	}
-	return 0
+	return source{}
 }
 
 // stored traces a variable through what is assigned to it. For a struct, an
@@ -300,13 +407,13 @@ func (t tracer) stored(v *ssa.Alloc) source {
 		switch ref := ref.(type) {
 		case *ssa.Store:
 			if ref.Addr == v {
-				whole |= t.trace(ref.Val)
+				whole = whole.with(t.trace(ref.Val))
 			}
 		case *ssa.FieldAddr:
 			for _, r := range *ref.Referrers() {
 				if store, ok := r.(*ssa.Store); ok && store.Addr == ref && (isHandle(store.Val.Type()) || isHandle(deref(ref.Type()))) {
 					hasHandle = true
-					handles |= t.trace(store.Val)
+					handles = handles.with(t.trace(store.Val))
 				}
 			}
 		}
@@ -322,10 +429,10 @@ func (t tracer) stored(v *ssa.Alloc) source {
 func (t tracer) returned(call *ssa.Call) source {
 	c := call.Common()
 	if callee := c.StaticCallee(); callee != nil && callee.Name() == "WithTx" {
-		return 0
+		return source{}
 	}
 	if returnsTx(call) {
-		return 0
+		return source{}
 	}
 	args := arguments(call)
 	var out source
@@ -336,11 +443,11 @@ func (t tracer) returned(call *ssa.Call) source {
 			continue
 		}
 		if isTx(arg.Type()) {
-			return 0
+			return source{}
 		}
 		if isHandle(arg.Type()) {
 			given = true
-			out |= t.trace(arg)
+			out = out.with(t.trace(arg))
 		}
 	}
 	if given {
@@ -352,28 +459,77 @@ func (t tracer) returned(call *ssa.Call) source {
 	return fromPool
 }
 
-// captured traces a closure variable in the function that created it. The
-// closure cannot name that function's parameters, so a handle among them is
-// left to its callers and anything else counts as the pool.
+// captured returns the source of a variable that a closure captured. When its
+// handle depends on what the enclosing function was given or assigned to it, the
+// variable stands for itself and is looked up where the closure is called.
 func (t tracer) captured(v *ssa.FreeVar) source {
-	parent := t.f.Parent()
-	if parent == nil {
-		return 0
+	pool, handle := settle(v)
+	if handle || t.f.Parent() == nil || pool && assignedTwice(v) {
+		return from(v)
 	}
-	var out source
+	return source{pool: pool}
+}
+
+// settle looks a captured variable up in the enclosing functions, whatever the
+// order of assignments: whether it can hold the pool's handle, and whether it
+// can hold a handle that one of them was given.
+func settle(v *ssa.FreeVar) (pool, handle bool) {
 	for binding := range bindings(v) {
-		from := tracer{f: parent, seen: t.seen}.trace(binding)
-		out |= from & (fromPool | fromCaptured)
-		for i, p := range parent.Params {
-			if from&fromParam(i) == 0 {
-				continue
-			}
-			if isHandle(p.Type()) {
-				out |= fromCaptured
-			} else {
-				out |= fromPool
+		s := sourceOf(v.Parent().Parent(), binding, nil)
+		pool = pool || s.pool
+		for _, given := range s.given {
+			switch given := given.(type) {
+			case *ssa.Parameter:
+				switch {
+				case isHandle(given.Type()):
+					handle = true
+				case !isFunc(given.Type()):
+					pool = true
+				}
+			case *ssa.FreeVar:
+				p, h := settle(given)
+				pool, handle = pool || p, handle || h
 			}
 		}
+	}
+	return pool, handle
+}
+
+func assignedTwice(v *ssa.FreeVar) bool {
+	for binding := range bindings(v) {
+		if outer, ok := binding.(*ssa.FreeVar); ok && assignedTwice(outer) {
+			return true
+		}
+		if alloc, ok := binding.(*ssa.Alloc); ok && isHandle(deref(alloc.Type())) && len(slices.Collect(storedIn(alloc))) > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// capturedAt returns the source, as f sees it when it calls or passes on closure,
+// of a variable captured by it or by a closure it calls.
+func capturedAt(f *ssa.Function, v *ssa.FreeVar, closure ssa.Value, chosen choices) source {
+	if made, ok := closure.(*ssa.MakeClosure); ok && made.Fn == v.Parent() {
+		return sourceOf(f, made.Bindings[slices.Index(v.Parent().FreeVars, v)], chosen)
+	}
+	outer := v.Parent().Parent()
+	if outer != nil && outer != f && within(f, outer) {
+		return from(v) // still to be looked up further out
+	}
+	var out source
+	if outer == f {
+		for binding := range bindings(v) {
+			out = out.with(sourceOf(f, binding, chosen))
+		}
+		return out
+	}
+	// Made elsewhere, such as by a function that returned it: what that
+	// function was given decides.
+	pool, handle := settle(v)
+	out.pool = pool
+	if handle || outer == nil {
+		out = out.with(sourceOf(f, closure, chosen))
 	}
 	return out
 }
