@@ -403,7 +403,7 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+	if !inspectTaskWorkdir(ctx, taskDir, d.mergedPRHeadsFor(taskDir)).allCleanAndPushed() {
 		return 0, false
 	}
 	if rc.dryRun {
@@ -515,7 +515,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 	if err != nil {
 		return 0
 	}
-	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
 	var totalFreed int64
 	for _, c := range checkouts {
 		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {

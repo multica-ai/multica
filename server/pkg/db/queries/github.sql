@@ -470,3 +470,21 @@ SELECT EXISTS (
     SELECT 1 FROM github_pull_request pr
     WHERE pr.workspace_id = $1 AND pr.installation_id = 0
 )::boolean AS has_local_source;
+
+-- name: ListMergedPullRequestHeads :many
+-- Daemon GC lookup: the last commit of every pull request merged in the
+-- workspace since the given time, newest first, across GitHub and the
+-- self-hosted providers. GitLab webhooks carry no merge time, so the last
+-- update stands in for it.
+SELECT head_sha FROM (
+    SELECT gh.head_sha, COALESCE(gh.merged_at, gh.pr_updated_at) AS merged_at
+    FROM github_pull_request gh
+    WHERE gh.workspace_id = sqlc.arg('workspace_id') AND gh.state = 'merged' AND gh.head_sha <> ''
+    UNION ALL
+    SELECT vcs.head_sha, COALESCE(vcs.merged_at, vcs.pr_updated_at) AS merged_at
+    FROM vcs_pull_request vcs
+    WHERE vcs.workspace_id = sqlc.arg('workspace_id') AND vcs.state = 'merged' AND vcs.head_sha <> ''
+) merged
+WHERE merged.merged_at >= sqlc.arg('merged_since')::timestamptz
+ORDER BY merged.merged_at DESC
+LIMIT sqlc.arg('max_heads')::int;

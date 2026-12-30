@@ -1168,7 +1168,7 @@ func (d *Daemon) gcDecisionIssueResultContext(ctx context.Context, taskDir strin
 		canReclaimUnchanged := d.cfg.GCUnchangedCheckoutTTL > 0 && idle > d.cfg.GCUnchangedCheckoutTTL
 		if canReclaimMerged || canReclaimUnchanged {
 			// Only the merged rule removes the whole task directory.
-			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged)
+			repos := scanTaskWorkdir(ctx, taskDir, canReclaimMerged, d.mergedPRHeadsFor(taskDir))
 			checkouts := repos.checkouts
 			if len(checkouts) > 0 {
 				if canReclaimMerged && !repos.hasNonCheckoutContent &&
@@ -1314,7 +1314,7 @@ func (d *Daemon) gcDecisionChatResult(ctx context.Context, taskDir string, meta 
 			d.cfg.GCIdleChatCheckoutTTL > 0 &&
 			!meta.CompletedAt.IsZero() &&
 			time.Since(meta.CompletedAt) > d.cfg.GCIdleChatCheckoutTTL {
-			checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
+			checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
 			if anyCheckoutMatches(checkouts, func(s checkoutGitState) bool { return s.isCleanAndPushed() }) {
 				return gcActionCleanIdleChatCheckouts, gcRemovalDetails{
 					reason:    "idle active chat checkout retention expired",
@@ -2557,7 +2557,7 @@ func (d *Daemon) reverifyMergedTaskDirLocked(ctx context.Context, taskDir string
 	if d.cfg.GCTTL <= 0 || time.Since(meta.CompletedAt) <= d.cfg.GCTTL {
 		return false
 	}
-	repos := inspectTaskWorkdir(ctx, taskDir)
+	repos := inspectTaskWorkdir(ctx, taskDir, d.mergedPRHeadsFor(taskDir))
 	if repos.hasNonCheckoutContent || len(repos.checkouts) == 0 || !repos.allCleanAndPushed() {
 		return false
 	}

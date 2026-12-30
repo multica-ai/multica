@@ -814,6 +814,51 @@ func (q *Queries) ListLocalSyncedOpenGitHubPRsForOwner(ctx context.Context, arg 
 	return items, nil
 }
 
+const listMergedPullRequestHeads = `-- name: ListMergedPullRequestHeads :many
+SELECT head_sha FROM (
+    SELECT gh.head_sha, COALESCE(gh.merged_at, gh.pr_updated_at) AS merged_at
+    FROM github_pull_request gh
+    WHERE gh.workspace_id = $1 AND gh.state = 'merged' AND gh.head_sha <> ''
+    UNION ALL
+    SELECT vcs.head_sha, COALESCE(vcs.merged_at, vcs.pr_updated_at) AS merged_at
+    FROM vcs_pull_request vcs
+    WHERE vcs.workspace_id = $1 AND vcs.state = 'merged' AND vcs.head_sha <> ''
+) merged
+WHERE merged.merged_at >= $2::timestamptz
+ORDER BY merged.merged_at DESC
+LIMIT $3::int
+`
+
+type ListMergedPullRequestHeadsParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	MergedSince pgtype.Timestamptz `json:"merged_since"`
+	MaxHeads    int32              `json:"max_heads"`
+}
+
+// Daemon GC lookup: the last commit of every pull request merged in the
+// workspace since the given time, newest first, across GitHub and the
+// self-hosted providers. GitLab webhooks carry no merge time, so the last
+// update stands in for it.
+func (q *Queries) ListMergedPullRequestHeads(ctx context.Context, arg ListMergedPullRequestHeadsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listMergedPullRequestHeads, arg.WorkspaceID, arg.MergedSince, arg.MaxHeads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var head_sha string
+		if err := rows.Scan(&head_sha); err != nil {
+			return nil, err
+		}
+		items = append(items, head_sha)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPullRequestsByIssue = `-- name: ListPullRequestsByIssue :many
 WITH issue_prs AS (
     SELECT pr.id, pr.snapshot_head_sha

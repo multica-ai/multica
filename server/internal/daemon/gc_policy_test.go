@@ -796,11 +796,9 @@ func TestInspectCheckoutGitState_PartialCloneSkipsGitCherryNoNetworkFetch(t *tes
 	if !isCheckoutPartialClone(context.Background(), res.Path) {
 		t.Fatal("expected worktree backed by partial bare cache to be detected as partial clone")
 	}
-	// The tree-only squash check recognises the change as landed on main
-	// without git cherry and without fetching any blob.
-	got := inspectCheckoutGitState(context.Background(), res.Path)
-	if got != checkoutStateMerged {
-		t.Fatalf("inspectCheckoutGitState = %s, want merged (tree-only check, no git cherry)", got)
+	got := inspectCheckoutGitState(context.Background(), res.Path, nil)
+	if got != checkoutStateUnpushed {
+		t.Fatalf("inspectCheckoutGitState = %s, want unpushed (fail-closed without invoking git cherry)", got)
 	}
 
 	afterPacks, _ := os.ReadDir(packDir)
@@ -946,7 +944,7 @@ func TestInspectCheckoutGitState_ReadOnlySyncNotMergedAndTOCTOUReverify(t *testi
 	runGitForGC(t, res.Path, "merge", "--ff-only", "origin/main")
 	runGitForGC(t, res.Path, "rebase", "origin/main")
 
-	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnchanged {
+	if got := inspectCheckoutGitState(context.Background(), res.Path, nil); got != checkoutStateUnchanged {
 		t.Fatalf("read-only synced checkout state = %s, want unchanged (not merged)", got)
 	}
 
@@ -1006,7 +1004,7 @@ func TestInspectCheckoutGitState_LocalUpstreamTrackingNotTreatedAsPushed(t *test
 	parentBranch := strings.TrimSpace(runGitOutputForGC(t, res.Path, "symbolic-ref", "--short", "HEAD"))
 	runGitForGC(t, res.Path, "checkout", "-b", "child-local", "--track", parentBranch)
 
-	if got := inspectCheckoutGitState(context.Background(), res.Path); got != checkoutStateUnpushed {
+	if got := inspectCheckoutGitState(context.Background(), res.Path, nil); got != checkoutStateUnpushed {
 		t.Fatalf("local-upstream branch state = %s, want unpushed", got)
 	}
 	_ = d

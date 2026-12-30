@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -4258,6 +4259,73 @@ func TestGetTaskGCCheck(t *testing.T) {
 // explicit result in request order, and the single-ID endpoints' 404 cases —
 // a missing row, a row in another workspace, a task that ran on a runtime the
 // caller is not bound to — all read as found=false.
+// The merged pull request commits a daemon asks for come from every provider,
+// from this workspace only, and only when asked for.
+func TestBatchWorkspaceGCCheck_MergedPRHeads(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	foreignIssueID, _ := setupForeignWorkspaceFixture(t)
+	var foreignWorkspaceID string
+	dbfx.QueryRow(t, `SELECT workspace_id FROM issue WHERE id = $1`, foreignIssueID).Scan(&foreignWorkspaceID)
+
+	now := time.Now()
+	number := 0
+	insert := func(table string, overrides testutil.Cols) string {
+		t.Helper()
+		number++
+		sha := fmt.Sprintf("%040x", number)
+		cols := testutil.Cols{
+			"workspace_id": testWorkspaceID, "repo_owner": "acme", "repo_name": "merged-heads", "pr_number": number,
+			"title": "pr", "state": "merged", "html_url": "https://git.test/pr", "head_sha": sha,
+			"pr_created_at": now, "pr_updated_at": now, "merged_at": now.Add(-time.Duration(number) * time.Hour),
+		}
+		if table == "vcs_pull_request" {
+			cols["connection_id"], cols["provider"] = testWorkspaceID, "gitlab"
+		} else {
+			cols["installation_id"] = 0
+		}
+		for k, v := range overrides {
+			if k == "connection_id" && table != "vcs_pull_request" {
+				continue
+			}
+			cols[k] = v
+		}
+		dbfx.Insert(t, table, cols)
+		return sha
+	}
+	var want []string
+	for _, table := range []string{"github_pull_request", "vcs_pull_request"} {
+		want = append(want, insert(table, nil))
+		insert(table, testutil.Cols{"state": "open", "merged_at": nil})
+		insert(table, testutil.Cols{"state": "closed", "merged_at": nil})
+		insert(table, testutil.Cols{"head_sha": ""})
+		insert(table, testutil.Cols{"merged_at": now.Add(-mergedPRHeadsWindow - time.Hour)})
+		insert(table, testutil.Cols{"workspace_id": foreignWorkspaceID, "connection_id": foreignWorkspaceID})
+	}
+	// GitLab webhooks carry no merge time.
+	want = append(want, insert("vcs_pull_request", testutil.Cols{"merged_at": nil, "pr_updated_at": now.Add(-20 * time.Hour)}))
+
+	call := func(body map[string]any) map[string]json.RawMessage {
+		t.Helper()
+		req := newOwnerDaemonRequest("POST", "/api/daemon/workspaces/"+testWorkspaceID+"/gc-check", body)
+		req = withURLParam(req, "workspaceId", testWorkspaceID)
+		var resp map[string]json.RawMessage
+		testutil.Call(t, testHandler.BatchWorkspaceGCCheck, req).Want(http.StatusOK).JSON(&resp)
+		return resp
+	}
+	if raw, ok := call(map[string]any{})["merged_pr_heads"]; ok {
+		t.Fatalf("merged_pr_heads = %s without asking for it", raw)
+	}
+	var got []string
+	if err := json.Unmarshal(call(map[string]any{"include_merged_pr_heads": true})["merged_pr_heads"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("merged_pr_heads = %v, want %v", got, want)
+	}
+}
+
 func TestBatchWorkspaceGCCheck(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
