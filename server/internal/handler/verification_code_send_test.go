@@ -21,6 +21,9 @@ type codeRequest struct {
 	purpose string
 	email   string
 	send    func() *testutil.Response
+	// redeem uses the last code sent. Account deletion has none: using that
+	// code ends the account.
+	redeem func() *testutil.Response
 	// emails is how many codes were emailed to the address.
 	emails func() int
 }
@@ -28,7 +31,7 @@ type codeRequest struct {
 func newLoginCodeRequest(t *testing.T, email string) codeRequest {
 	t.Helper()
 	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
-	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, verificationCodeLimitEmail(email))
 	var sent atomic.Int64
 	testHandler.EmailService.SetVerificationCodeSender(func(to, code string) error {
 		if to == email {
@@ -42,6 +45,10 @@ func newLoginCodeRequest(t *testing.T, email string) codeRequest {
 		email:   email,
 		send: func() *testutil.Response {
 			return testutil.Call(t, testHandler.SendCode, testutil.JSONRequest(http.MethodPost, "/auth/send-code", map[string]string{"email": email}))
+		},
+		redeem: func() *testutil.Response {
+			return testutil.Call(t, testHandler.VerifyCode, testutil.JSONRequest(http.MethodPost, "/auth/verify-code",
+				map[string]string{"email": email, "code": lastSentVerificationCode(t, email)}))
 		},
 		emails: func() int { return int(sent.Load()) },
 	}
@@ -67,6 +74,10 @@ func newTwoFactorCodeRequest(t *testing.T) codeRequest {
 	outbox := captureAccountEmails(t)
 	userID, email := newTwoFactorUser(t)
 	return codeRequest{
+		redeem: func() *testutil.Response {
+			return testutil.Call(t, testHandler.StartTOTPSetup, sessionRequest(userID, http.MethodPost, "/api/me/two-factor/totp/setup",
+				map[string]string{"email_code": outbox.last(t).Code}))
+		},
 		purpose: auth.VerificationPurposeTwoFactor,
 		email:   email,
 		send: func() *testutil.Response {
@@ -201,6 +212,65 @@ func TestCodeRequestDailyLimit(t *testing.T) {
 		sendDailyLimit()
 		wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval)
 	})
+}
+
+func TestUsingACodeStartsTheDailyLimitOver(t *testing.T) {
+	test := func(t *testing.T, req codeRequest) {
+		for range verificationCodeDailyLimit - 1 {
+			req.send().Want(http.StatusOK)
+			req.letTimePass(t, verificationCodeSendInterval)
+		}
+		req.send().Want(http.StatusOK)
+		wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval)
+		req.redeem().Want(http.StatusOK)
+
+		for range verificationCodeDailyLimit {
+			req.send().Want(http.StatusOK)
+			req.letTimePass(t, verificationCodeSendInterval)
+		}
+		wantRetryAfter(t, req.send(), verificationCodeSlowSendInterval)
+	}
+	t.Run("sign-in", func(t *testing.T) {
+		email := "code-send-" + uuid.NewString()[:8] + "@example.test"
+		dbfx.User(t, "Code Send Test", email)
+		test(t, newLoginCodeRequest(t, email))
+	})
+	t.Run("two-step verification", func(t *testing.T) { test(t, newTwoFactorCodeRequest(t)) })
+}
+
+func TestTaggedAddressesShareTheLimit(t *testing.T) {
+	name := "code-send-" + uuid.NewString()[:8]
+	for _, email := range []string{name + "@example.test", name + "+one@example.test", name + "+two@example.test"} {
+		dbfx.User(t, "Code Send Test", email)
+	}
+	one := newLoginCodeRequest(t, name+"+one@example.test")
+	one.send().Want(http.StatusOK)
+	wantRetryAfter(t, newLoginCodeRequest(t, name+"+two@example.test").send(), verificationCodeSendInterval+time.Second)
+	wantRetryAfter(t, newLoginCodeRequest(t, name+"@example.test").send(), verificationCodeSendInterval+time.Second)
+
+	// The code itself still belongs to the exact address, and using it lets the
+	// next address ask for one.
+	code := lastSentVerificationCode(t, one.email)
+	testutil.Call(t, testHandler.VerifyCode, testutil.JSONRequest(http.MethodPost, "/auth/verify-code",
+		map[string]string{"email": name + "+two@example.test", "code": code})).Want(http.StatusBadRequest)
+	one.redeem().Want(http.StatusOK)
+	newLoginCodeRequest(t, name+"+two@example.test").send().Want(http.StatusOK)
+}
+
+func TestVerificationCodeLimitEmail(t *testing.T) {
+	for email, want := range map[string]string{
+		"name@example.test":         "name@example.test",
+		"name+tag@example.test":     "name@example.test",
+		"name+a+b@example.test":     "name@example.test",
+		"name+@example.test":        "name@example.test",
+		"+tag@example.test":         "+tag@example.test",
+		"name@exa+mple.test":        "name@exa+mple.test",
+		"name+without-an-at-symbol": "name+without-an-at-symbol",
+	} {
+		if got := verificationCodeLimitEmail(email); got != want {
+			t.Errorf("verificationCodeLimitEmail(%q) = %q, want %q", email, got, want)
+		}
+	}
 }
 
 // A send in progress holds up only requests for the same address and purpose,

@@ -3,7 +3,8 @@
 -- deleted shortly after the code expires. Rows here are deleted once they no
 -- longer limit anything (DeleteStaleVerificationCodeSends).
 --
--- purpose holds the same values as verification_code.purpose.
+-- email is the address without its +tag (verificationCodeLimitEmail). purpose
+-- holds the same values as verification_code.purpose.
 CREATE TABLE IF NOT EXISTS verification_code_send (
     email             TEXT NOT NULL,
     purpose           TEXT NOT NULL,

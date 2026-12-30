@@ -175,6 +175,22 @@ func (q *Queries) DeleteStaleVerificationCodeSends(ctx context.Context) error {
 	return err
 }
 
+const deleteVerificationCodeSend = `-- name: DeleteVerificationCodeSend :exec
+DELETE FROM verification_code_send
+WHERE email = $1
+  AND purpose = $2
+`
+
+type DeleteVerificationCodeSendParams struct {
+	Email   string `json:"email"`
+	Purpose string `json:"purpose"`
+}
+
+func (q *Queries) DeleteVerificationCodeSend(ctx context.Context, arg DeleteVerificationCodeSendParams) error {
+	_, err := q.db.Exec(ctx, deleteVerificationCodeSend, arg.Email, arg.Purpose)
+	return err
+}
+
 const deleteVerificationCodeSendsByEmail = `-- name: DeleteVerificationCodeSendsByEmail :exec
 DELETE FROM verification_code_send
 WHERE email = $1

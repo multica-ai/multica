@@ -521,9 +521,7 @@ func (h *Handler) VerifyCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Queries.ResetVerificationCodeLockout(r.Context(), email); err != nil {
-		slog.Warn("failed to reset verification code lockout", "email", email, "error", err)
-	}
+	h.clearVerificationCodeLimits(r.Context(), auth.VerificationPurposeLogin, email)
 
 	user, isNew, err := h.findOrCreateUser(r.Context(), email)
 	if err != nil {

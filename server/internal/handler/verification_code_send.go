@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -13,7 +14,8 @@ import (
 )
 
 // How often a verification code is emailed to one address. Each purpose
-// (sign-in, account deletion, two-step verification setup) counts on its own.
+// (sign-in, account deletion, two-step verification setup) counts on its own,
+// and using a code starts its count over.
 //
 // Past the daily limit codes are sent less often instead of not at all, so
 // nobody has to wait until the next day to sign in.
@@ -22,6 +24,31 @@ const (
 	verificationCodeDailyLimit       = 10
 	verificationCodeSlowSendInterval = time.Hour
 )
+
+// verificationCodeLimitEmail is the address the send limits count for: email
+// without its +tag, because tagged addresses share one mailbox. Everything else
+// about a code uses the full address.
+func verificationCodeLimitEmail(email string) string {
+	at := strings.LastIndexByte(email, '@')
+	plus := strings.IndexByte(email, '+')
+	if plus <= 0 || plus > at {
+		return email
+	}
+	return email[:plus] + email[at:]
+}
+
+// clearVerificationCodeLimits lifts the limits on an address whose code for
+// purpose was just used: the wrong attempts, and the codes sent so far.
+func (h *Handler) clearVerificationCodeLimits(ctx context.Context, purpose, email string) {
+	if err := h.Queries.ResetVerificationCodeLockout(ctx, email); err != nil {
+		slog.Warn("failed to reset verification code lockout", "purpose", purpose, "error", err)
+	}
+	if err := h.Queries.DeleteVerificationCodeSend(ctx, db.DeleteVerificationCodeSendParams{
+		Email: verificationCodeLimitEmail(email), Purpose: purpose,
+	}); err != nil {
+		slog.Warn("failed to reset verification code sends", "purpose", purpose, "error", err)
+	}
+}
 
 // issueVerificationCode replaces the address's unused codes for purpose with a
 // new one and returns it for the caller to email. When no code may be sent yet,
@@ -61,8 +88,9 @@ func (h *Handler) storeVerificationCode(ctx context.Context, purpose, email, cod
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
+	limitEmail := verificationCodeLimitEmail(email)
 	claimed, err := qtx.ClaimVerificationCodeSend(ctx, db.ClaimVerificationCodeSendParams{
-		Email:               email,
+		Email:               limitEmail,
 		Purpose:             purpose,
 		MinIntervalSeconds:  verificationCodeSendInterval.Seconds(),
 		DailyLimit:          verificationCodeDailyLimit,
@@ -72,7 +100,7 @@ func (h *Handler) storeVerificationCode(ctx context.Context, purpose, email, cod
 		return nil, err
 	}
 	if claimed == 0 {
-		send, err := qtx.GetVerificationCodeSend(ctx, db.GetVerificationCodeSendParams{Email: email, Purpose: purpose})
+		send, err := qtx.GetVerificationCodeSend(ctx, db.GetVerificationCodeSendParams{Email: limitEmail, Purpose: purpose})
 		return &send, err
 	}
 	if err := qtx.InvalidateActiveVerificationCodes(ctx, db.InvalidateActiveVerificationCodesParams{

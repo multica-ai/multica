@@ -82,6 +82,11 @@ SELECT * FROM verification_code_send
 WHERE email = @email
   AND purpose = @purpose;
 
+-- name: DeleteVerificationCodeSend :exec
+DELETE FROM verification_code_send
+WHERE email = @email
+  AND purpose = @purpose;
+
 -- name: DeleteVerificationCodeSendsByEmail :exec
 -- Every purpose: used when the account behind the email is deleted.
 DELETE FROM verification_code_send

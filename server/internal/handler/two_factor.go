@@ -415,9 +415,7 @@ func (h *Handler) redeemTwoFactorEmailCode(w http.ResponseWriter, r *http.Reques
 		writeErrorCode(w, http.StatusBadRequest, twoFactorInvalidCode, "invalid or expired code")
 		return false
 	}
-	if err := h.Queries.ResetVerificationCodeLockout(r.Context(), email); err != nil {
-		slog.Warn("failed to reset verification code lockout", "error", err)
-	}
+	h.clearVerificationCodeLimits(r.Context(), auth.VerificationPurposeTwoFactor, email)
 	return true
 }
 

@@ -697,7 +697,7 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 	}
 
 	// Before the codes, the order storeVerificationCode locks them in.
-	if err := qtx.DeleteVerificationCodeSendsByEmail(ctx, email); err != nil {
+	if err := qtx.DeleteVerificationCodeSendsByEmail(ctx, verificationCodeLimitEmail(email)); err != nil {
 		return out, err
 	}
 	used, err := qtx.MarkVerificationCodeUsed(ctx, codeID)
