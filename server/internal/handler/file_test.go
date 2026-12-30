@@ -1642,6 +1642,16 @@ func TestShouldProxyAttachmentURL(t *testing.T) {
 		{"/uploads/workspaces/abc/file.txt", true},
 		{"https://s3.example.com/test-bucket/file.txt", false},
 		{"https://bucket.s3.us-east-1.amazonaws.com/file.txt", false},
+		{"http://[::1]:9000/test-bucket/file.txt", true},
+		{"http://[fd00::1]:9000/test-bucket/file.txt", true},
+		{"http://[fe80::1%25eth0]:9000/test-bucket/file.txt", true},
+		{"http://[::ffff:127.0.0.1]:9000/test-bucket/file.txt", true},
+		{"http://[::ffff:10.0.2.15]/test-bucket/file.txt", true},
+		{"http://[::ffff:169.254.169.254]/test-bucket/file.txt", true},
+		{"http://[::ffff:0.0.0.0]:9000/test-bucket/file.txt", true},
+		{"http://[::ffff:203.0.113.10%25eth0]:9000/test-bucket/file.txt", true},
+		{"https://[2606:4700:4700::1111]/test-bucket/file.txt", false},
+		{"https://[::ffff:1.1.1.1]/test-bucket/file.txt", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.raw, func(t *testing.T) {

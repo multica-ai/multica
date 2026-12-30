@@ -1203,6 +1203,20 @@ func shouldProxyAttachmentURL(rawURL string) bool {
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		// Check the zone before Unmap, which drops zones from IPv4-mapped IPv6
+		// addresses. A zoned address scopes a server-local interface and must
+		// be proxied rather than redirected to the browser.
+		if addr.Zone() != "" {
+			return true
+		}
+		addr = addr.Unmap()
+		return addr.IsLoopback() ||
+			addr.IsPrivate() ||
+			addr.IsLinkLocalUnicast() ||
+			addr.IsLinkLocalMulticast() ||
+			addr.IsUnspecified()
+	}
 	if !strings.Contains(host, ".") {
 		return true
 	}
@@ -1214,13 +1228,6 @@ func shouldProxyAttachmentURL(rawURL string) bool {
 		strings.HasSuffix(host, ".home"),
 		strings.HasSuffix(host, ".docker"):
 		return true
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.IsLoopback() ||
-			addr.IsPrivate() ||
-			addr.IsLinkLocalUnicast() ||
-			addr.IsLinkLocalMulticast() ||
-			addr.IsUnspecified()
 	}
 	return false
 }
