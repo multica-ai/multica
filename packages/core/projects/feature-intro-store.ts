@@ -4,7 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { useAuthStore } from "../auth";
-import { MULTICA_V1_FLAG, NEW_PROJECT_FLAG } from "../feature-flags";
+import { MULTICA_V1_FLAG, isProjectWorkbenchEnabled } from "../feature-flags";
 import { defaultStorage } from "../platform/storage";
 
 const noopSubscribe = () => () => {};
@@ -25,10 +25,9 @@ function useOptionalAuthUserId(): string | null {
 }
 
 /**
- * Per-user local seen marker for the standalone `new_project` feature intro
- * modal. Keyed by `userId` so accounts sharing a browser or Desktop profile
- * remain isolated, and synchronized across same-origin tabs via `storage`
- * events.
+ * Per-user local seen marker for the Projects feature intro modal. Keyed by
+ * `userId` so accounts sharing a browser or Desktop profile remain isolated,
+ * and synchronized across same-origin tabs via `storage` events.
  *
  * Scope: current browser / Desktop profile per user (across workspaces on that
  * device). Does not sync across separate browsers or devices without a
@@ -38,7 +37,7 @@ export const PROJECTS_FEATURE_INTRO_STORAGE_KEY =
   "multica_projects_feature_intro_seen";
 
 export interface ProjectsFeatureIntroState {
-  /** Map of user IDs that have dismissed the standalone Projects intro modal. */
+  /** Map of user IDs that have dismissed the Projects intro modal. */
   seenByUserId: Record<string, true>;
   markSeen: (userId: string) => void;
 }
@@ -124,16 +123,16 @@ export function subscribeProjectsFeatureIntroStorage(): () => void {
 }
 
 /**
- * True only when a workspace enables standalone `new_project` without
- * `multica_v1`. Workspaces with `multica_v1` keep the existing 1.0 tour so
- * members never see duplicate project introductions.
+ * True when the server supports the new Projects and the workspace is still on
+ * the classic layout. Workspaces with `multica_v1` keep the existing 1.0 tour
+ * so members never see duplicate project introductions.
  */
-export function isStandaloneNewProjectWorkspace(
+export function isProjectsFeatureIntroWorkspace(
   workspace?: { feature_flags?: Record<string, boolean> | null } | null,
 ): boolean {
-  const flags = workspace?.feature_flags;
   return (
-    flags?.[NEW_PROJECT_FLAG] === true && flags?.[MULTICA_V1_FLAG] !== true
+    isProjectWorkbenchEnabled(workspace) &&
+    workspace?.feature_flags?.[MULTICA_V1_FLAG] !== true
   );
 }
 

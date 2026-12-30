@@ -2,7 +2,7 @@ import "./env";
 
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 
 // Routing matrices live in the Go handler tests. This browser regression covers
 // the reply composer, real API routing, and historical inline-run visibility.
@@ -67,10 +67,7 @@ test("reply stays with the thread agent and hides unused historical fallbacks", 
       [agentC, runtimeId, issue.id, rootId],
     );
     const controlId = control.rows[0]!.id;
-    await page.addInitScript((token) => {
-      localStorage.setItem("multica_token", token!);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, api.getToken());
+    await signIn(page, api.getToken());
     await page.setViewportSize({ width: 1440, height: 1050 });
     await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("Agent B is following this thread. Please reply here.", { exact: true })).toBeVisible({ timeout: 45_000 });

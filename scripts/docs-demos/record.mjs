@@ -2,8 +2,7 @@
 /**
  * Record real Multica Web App demo clips (English UI, light + dark) for Multica Docs.
  *
- * Usage (inside a `FF_NEW_PROJECT=true make up C=api,web ARGS="--ephemeral"` environment;
- * the `project` clip shows the Lead Agent chat behind that flag):
+ * Usage (inside a `make up C=api,web ARGS="--ephemeral"` environment):
  *   make env-exec ARGS="-- node scripts/docs-demos/record.mjs"
  *   make env-exec ARGS="-- node scripts/docs-demos/record.mjs --only assign,mention"
  *

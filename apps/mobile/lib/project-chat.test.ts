@@ -61,7 +61,7 @@ function makeProject(over: Partial<Project> = {}): Project {
 }
 
 describe("project-chat helpers", () => {
-  it("enables project workbench when either new_project or multica_v1 is true", () => {
+  it("opens the new Projects only when the server reports new_project or multica_v1", () => {
     expect(isProjectWorkbenchEnabled(undefined)).toBe(false);
     expect(isProjectWorkbenchEnabled({})).toBe(false);
     expect(
@@ -91,7 +91,7 @@ describe("project-chat helpers", () => {
     ).toBe(true);
   });
 
-  it("allows Project Chat only for non-guest owners when multica_v1 is enabled", () => {
+  it("allows Project Chat only for non-guest owners when the server supports it", () => {
     const project = makeProject();
 
     expect(
