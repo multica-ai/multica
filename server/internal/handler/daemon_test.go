@@ -4353,10 +4353,10 @@ func TestBatchWorkspaceGCCheck_MemberReportedPRs(t *testing.T) {
 	other := createPlainMember(t, "merged-heads-other@multica.test")
 	repo := fmt.Sprintf("reported-%d", time.Now().UnixNano())
 	path := "/api/daemon/workspaces/" + testWorkspaceID
-	sync := func(ownerID, sha string, updatedAt time.Time) {
+	sync := func(ownerID, state, sha string, updatedAt time.Time) {
 		t.Helper()
 		req := newLocalPRDaemonRequest("POST", path+"/github/sync-prs", map[string]any{"pull_requests": []map[string]any{{
-			"repo_owner": "acme", "repo_name": repo, "number": 1, "title": "pr", "state": "merged", "head_sha": sha,
+			"repo_owner": "acme", "repo_name": repo, "number": 1, "title": "pr", "state": state, "head_sha": sha,
 			"created_at": updatedAt.Format(time.RFC3339), "updated_at": updatedAt.Format(time.RFC3339), "merged_at": updatedAt.Format(time.RFC3339),
 		}}}, testWorkspaceID, "daemon-"+ownerID, ownerID)
 		var body struct {
@@ -4378,7 +4378,7 @@ func TestBatchWorkspaceGCCheck_MemberReportedPRs(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
-	sync(testUserID, first, now.Add(-time.Hour))
+	sync(testUserID, "merged", first, now.Add(-time.Hour))
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo)
 	})
@@ -4386,7 +4386,7 @@ func TestBatchWorkspaceGCCheck_MemberReportedPRs(t *testing.T) {
 	want("reported by the owner", other)
 	want("reported by the owner", "")
 
-	sync(other, second, now)
+	sync(other, "merged", second, now)
 	want("rewritten by another member", testUserID)
 	want("rewritten by another member", other, second)
 
@@ -4398,10 +4398,33 @@ func TestBatchWorkspaceGCCheck_MemberReportedPRs(t *testing.T) {
 	}, "pull_request_id = $1", prID)
 	want("linked by the other member", testUserID)
 
+	// During a rollout, a server that predates the reporter columns writes the
+	// row for another member and leaves them alone, whether or not the commit
+	// changes. Neither may pass for the recorded reporter's own word.
+	olderServerWrites := func(sha string) {
+		t.Helper()
+		if _, err := testPool.Exec(context.Background(),
+			`UPDATE github_pull_request SET state = 'merged', head_sha = $2, merged_at = now(), pr_updated_at = now() WHERE id = $1`, prID, sha); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(testUserID, "open", first, now.Add(time.Minute))
+	want("reported as open", testUserID)
+	olderServerWrites(first)
+	want("merged by an older server, same commit", testUserID)
+	olderServerWrites(second)
+	want("merged by an older server, new commit", testUserID)
+	sync(testUserID, "merged", first, now.Add(2*time.Hour))
+	want("reported as merged again", testUserID, first)
+	olderServerWrites(second)
+	want("rewritten by an older server", testUserID)
+	want("rewritten by an older server", other)
+
 	// A row from before the reporter was recorded proves nothing.
 	if _, err := testPool.Exec(context.Background(), `UPDATE github_pull_request SET local_reporter_id = NULL WHERE id = $1`, prID); err != nil {
 		t.Fatal(err)
 	}
+	want("unknown reporter", testUserID)
 	want("unknown reporter", other)
 }
 
