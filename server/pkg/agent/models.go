@@ -589,9 +589,10 @@ func cachedDiscovery(key string, fn func() (Catalog, error)) (Catalog, error) {
 // discoveryCacheKey so two runtimes of the same protocol family never share
 // one memo entry when they enumerate different binaries.
 func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context.Context) (Catalog, error)) (Catalog, error) {
+	live, _ := ctx.Value(liveModelDiscoveryKey{}).(bool)
 	now := modelCacheNow()
 	modelCacheMu.Lock()
-	if entry, ok := modelCache[key]; ok {
+	if entry, ok := modelCache[key]; ok && !live {
 		if now.Before(entry.freshUntil) {
 			out, unavailable := entry.models, entry.unavailable
 			modelCacheMu.Unlock()
