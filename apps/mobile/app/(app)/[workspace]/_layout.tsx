@@ -204,11 +204,9 @@ export default function WorkspaceLayout() {
             ...SHEET_OPTIONS,
             headerShown: true,
             title: t("navigation:routes.assignee"),
-            // Android formSheets clip siblings after the scroll view, which
-            // hides a bottom search bar. A modal keeps that bar on screen.
-            ...(Platform.OS === "android"
-              ? { presentation: "modal" as const, headerShown: false }
-              : {}),
+            // Android formSheets do not render the native header, so the
+            // body draws the title. Keep the shared sheet detents.
+            ...(Platform.OS === "android" ? { headerShown: false } : {}),
           }}
         />
         <Stack.Screen
@@ -283,9 +281,7 @@ export default function WorkspaceLayout() {
             ...SHEET_OPTIONS,
             headerShown: true,
             title: t("navigation:routes.assignee"),
-            ...(Platform.OS === "android"
-              ? { presentation: "modal" as const, headerShown: false }
-              : {}),
+            ...(Platform.OS === "android" ? { headerShown: false } : {}),
           }}
         />
         <Stack.Screen

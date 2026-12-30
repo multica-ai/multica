@@ -22,6 +22,7 @@ import {
   Pressable,
   ScrollView,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -272,16 +273,19 @@ export function AssigneePickerBody({ value, query, onChange }: Props) {
   // formSheet header offset. See react-native-screens#3634 — wrapping in a
   // parent <View> hides the list from the native search and the rows render
   // at y=0, overlapping the header. Android formSheets drop that native
-  // header and search bar, so Android uses its own title + bottom search.
-  // Android presents this picker as a modal because formSheets clip siblings
-  // after the scroll view and hide a bottom search bar.
+  // header and search bar, so Android draws its own title and bottom search
+  // inside the same formSheet. Pin the body height: a flex-1 column is
+  // measured with an unbounded height, which pushes the search bar off the
+  // sheet even though the sheet itself stays at the 0.6 detent.
+  const { height: windowHeight } = useWindowDimensions();
   if (Platform.OS === "android") {
     return (
-      <KeyboardAvoidingView className="flex-1 bg-background" behavior="padding">
-        <View
-          className="items-center px-4 pb-2"
-          style={{ paddingTop: insets.top + 12 }}
-        >
+      <KeyboardAvoidingView
+        className="bg-background"
+        behavior="padding"
+        style={{ height: Math.round(windowHeight * 0.58), overflow: "hidden" }}
+      >
+        <View className="items-center px-4 pb-2 pt-3">
           <Text className="text-base font-semibold text-foreground">
             {tNav("routes.assignee")}
           </Text>
