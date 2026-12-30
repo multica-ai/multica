@@ -31,7 +31,12 @@ For install script or manual installs, use:
 multica update
 ```
 
-`multica update` uses GitHub Releases by default. Self-hosted installations can
+`multica update` uses GitHub Releases by default. When `GITHUB_TOKEN` (or
+`GH_TOKEN`) is set, the CLI sends it as a bearer token on release metadata
+requests to `api.github.com`, raising the GitHub API limit from 60 to 5000
+requests per hour; the token is never sent to custom mirrors.
+
+Self-hosted installations can
 point the CLI at a GitHub Releases-compatible metadata mirror and an artifact
 mirror without changing the command. To let a daemon poll that source, also
 enable self-update explicitly because self-hosted auto-update is disabled by

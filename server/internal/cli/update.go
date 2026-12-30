@@ -253,6 +253,30 @@ func verifyAssetSHA256(data []byte, expectedHex, assetName string) error {
 	return nil
 }
 
+// addReleaseAPIAuthHeader attaches the caller's GitHub token to release
+// metadata requests sent to api.github.com. Unauthenticated GitHub API requests
+// are capped at 60/hour per IP, which shared egress IPs (self-hosted servers,
+// CI, corporate NATs) exhaust quickly, surfacing as "release API returned 403"
+// and blocking CLI updates. A token raises the limit to 5000/hour. The token is
+// only sent to api.github.com, never to a custom mirror configured via
+// MULTICA_RELEASE_API_BASE_URL.
+func addReleaseAPIAuthHeader(req *http.Request) {
+	if req == nil || req.URL == nil {
+		return
+	}
+	if !strings.EqualFold(req.URL.Hostname(), "api.github.com") {
+		return
+	}
+	token := strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	}
+	if token == "" {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+}
+
 func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
 	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/tags/"+url.PathEscape(tag), nil)
@@ -260,6 +284,7 @@ func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	addReleaseAPIAuthHeader(req)
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -286,6 +311,7 @@ func FetchLatestRelease() (*GitHubRelease, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
+	addReleaseAPIAuthHeader(req)
 
 	resp, err := client.Do(req)
 	if err != nil {
